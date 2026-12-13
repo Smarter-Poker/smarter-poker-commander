@@ -190,6 +190,7 @@ test('Members directory Linked/Unlinked filter, badges, and Add Member profile p
   await expect(dialog).toBeVisible();
   await dialog.getByPlaceholder('John').fill('Renee');
   await dialog.getByPlaceholder('Smith').fill('River');
+  await dialog.getByTestId('member-dob-input').fill('1991-05-15');
   // Step 1 requires Front+Back ID scan or Supervisor Exception
   await expect(dialog.getByRole('button', { name: /Next/i })).toBeDisabled();
   await dialog.getByTestId('supervisor-id-exception-toggle').click();

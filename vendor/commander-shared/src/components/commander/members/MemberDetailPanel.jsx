@@ -171,11 +171,11 @@ function shouldUpdateMemberIdExpiry(currentExpiryRaw, scannedExpiryRaw, now = ne
     const scannedExpiry = toDateInputValue(scannedExpiryRaw);
     if (!scannedExpiry || !/^\d{4}-\d{2}-\d{2}$/.test(scannedExpiry)) return null;
     const ref = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
-    const todayIso = `${ref.getUTCFullYear()}-${String(ref.getUTCMonth() + 1).padStart(2, '0')}-${String(ref.getUTCDate()).padStart(2, '0')}`;
+    const todayIso = `${ref.getFullYear()}-${String(ref.getMonth() + 1).padStart(2, '0')}-${String(ref.getDate()).padStart(2, '0')}`;
     if (scannedExpiry < todayIso) return null;
     const currentExpiry = toDateInputValue(currentExpiryRaw);
     if (!currentExpiry) return scannedExpiry;
-    if (currentExpiry < todayIso && scannedExpiry > currentExpiry) return scannedExpiry;
+    if (currentExpiry < todayIso || scannedExpiry > currentExpiry) return scannedExpiry;
     return null;
 }
 
@@ -1771,7 +1771,10 @@ export default function MemberDetailPanel({
                                         </select>
                                     </Field>
                                     <Field label="ID Number">
-                                        {!canViewIdImages && (activeMember.id_number_masked || activeMember.has_id_on_file) ? (
+                                        {!canViewIdImages && (
+                                            Boolean(activeMember.id_number_masked) ||
+                                            (activeMember.id_number_masked === undefined && Boolean(activeMember.has_id_on_file))
+                                        ) ? (
                                             <div
                                                 data-testid="member-detail-id-number-masked-readonly"
                                                 className="w-full px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#9FB3C8] text-sm select-none"

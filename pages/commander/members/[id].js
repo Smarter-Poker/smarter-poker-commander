@@ -336,7 +336,7 @@ function MemberProfileView({ id, staffSession }) {
   const [loadingIdImages, setLoadingIdImages] = useState(false);
   const [uploadingIdImages, setUploadingIdImages] = useState(false);
   const [idImagesError, setIdImagesError] = useState('');
-  const [idImageSides, setIdImageSides] = useState({ front: false, back: false });
+  const [idImageSides, setIdImageSides] = useState({ front: false, back: false, waiver: false });
   const [idImagesReloadKey, setIdImagesReloadKey] = useState(0);
   const [showIdCapture, setShowIdCapture] = useState(false);
   const [showIdViewPin, setShowIdViewPin] = useState(false);
@@ -347,6 +347,7 @@ function MemberProfileView({ id, staffSession }) {
   const [requireFrontAndBack, setRequireFrontAndBack] = useState(DEFAULT_ID_SECURITY.require_front_and_back !== false);
   const frontIdCanvasRef = useRef(null);
   const backIdCanvasRef = useRef(null);
+  const waiverIdCanvasRef = useRef(null);
   const idViewTokenRef = useRef(null);
   const idViewVerifierRef = useRef('');
   const idViewTtlRef = useRef(ID_VIEW_AUTO_HIDE_SECONDS);
@@ -355,7 +356,8 @@ function MemberProfileView({ id, staffSession }) {
   const collapseIdImageCanvases = useCallback(() => {
     collapseCanvas(frontIdCanvasRef.current);
     collapseCanvas(backIdCanvasRef.current);
-    setIdImageSides({ front: false, back: false });
+    collapseCanvas(waiverIdCanvasRef.current);
+    setIdImageSides({ front: false, back: false, waiver: false });
   }, []);
 
   const clearIdImageViewer = useCallback(() => {
@@ -378,6 +380,7 @@ function MemberProfileView({ id, staffSession }) {
       idViewVerifierRef.current = '';
       collapseCanvas(frontIdCanvasRef.current);
       collapseCanvas(backIdCanvasRef.current);
+      collapseCanvas(waiverIdCanvasRef.current);
     };
   }, []);
 
@@ -550,8 +553,10 @@ function MemberProfileView({ id, staffSession }) {
   activeMemberIdRef.current = activeMemberId;
   const activeFrontIdPath = member?.id_front_storage_path || null;
   const activeBackIdPath = member?.id_back_storage_path || null;
+  const activeWaiverPath = member?.waiver_signature_storage_path || null;
   const activeHasFrontId = Boolean(activeFrontIdPath || member?.has_id_front);
   const activeHasBackId = Boolean(activeBackIdPath || member?.has_id_back);
+  const activeHasWaiver = Boolean(activeWaiverPath || member?.has_waiver_signature);
   const activeIdCapturedAt = member?.id_images_captured_at || null;
   const viewerDisplayName = staffSession?.display_name || staffSession?.name || 'Authorized Supervisor';
 
@@ -700,6 +705,7 @@ function MemberProfileView({ id, staffSession }) {
 
     const frontCanvas = frontIdCanvasRef.current;
     const backCanvas = backIdCanvasRef.current;
+    const waiverCanvas = waiverIdCanvasRef.current;
     const controller = new AbortController();
     const activeVerifier = idViewVerifierRef.current || viewerDisplayName;
     let active = true;
@@ -707,10 +713,12 @@ function MemberProfileView({ id, staffSession }) {
     setIdImagesError('');
     collapseCanvas(frontCanvas);
     collapseCanvas(backCanvas);
+    collapseCanvas(waiverCanvas);
 
     const sidesToFetch = [];
-    if (activeFrontIdPath || (!activeBackIdPath && activeIdCapturedAt)) sidesToFetch.push('front');
-    if (activeBackIdPath || (!activeFrontIdPath && activeIdCapturedAt)) sidesToFetch.push('back');
+    if (activeHasFrontId || (!activeHasBackId && !activeHasWaiver && activeIdCapturedAt)) sidesToFetch.push('front');
+    if (activeHasBackId || (!activeHasFrontId && !activeHasWaiver && activeIdCapturedAt)) sidesToFetch.push('back');
+    if (activeHasWaiver) sidesToFetch.push('waiver');
     if (sidesToFetch.length === 0) sidesToFetch.push('front', 'back');
 
     const paintSide = async (side) => {
@@ -738,13 +746,32 @@ function MemberProfileView({ id, staffSession }) {
       const bitmap = await createImageBitmap(blob);
       try {
         if (!active) return { ok: false };
-        const canvas = side === 'front' ? frontIdCanvasRef.current : backIdCanvasRef.current;
+        const canvas = side === 'front'
+          ? frontIdCanvasRef.current
+          : side === 'back'
+            ? backIdCanvasRef.current
+            : waiverIdCanvasRef.current;
         if (!canvas) return { ok: false };
-        canvas.width = bitmap.width;
-        canvas.height = bitmap.height;
+        const dpr = typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
+          ? Math.min(2, Math.max(1, window.devicePixelRatio))
+          : 1;
+        const scaleFactor = Math.min(bitmap.width, bitmap.height) < 600 ? dpr : 1;
+        canvas.width = Math.max(1, Math.round(bitmap.width * scaleFactor));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scaleFactor));
         const ctx = canvas.getContext('2d');
         if (!ctx) return { ok: false };
-        ctx.drawImage(bitmap, 0, 0);
+        if (side === 'waiver') {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        if (scaleFactor !== 1) {
+          ctx.save();
+          ctx.scale(scaleFactor, scaleFactor);
+          ctx.drawImage(bitmap, 0, 0);
+          ctx.restore();
+        } else {
+          ctx.drawImage(bitmap, 0, 0);
+        }
         drawIdImageWatermark(ctx, canvas.width, canvas.height, activeVerifier);
         return { ok: true };
       } finally {
@@ -755,7 +782,7 @@ function MemberProfileView({ id, staffSession }) {
     Promise.all(sidesToFetch.map(async (side) => [side, await paintSide(side)]))
       .then((entries) => {
         if (!active) return;
-        const loaded = { front: false, back: false };
+        const loaded = { front: false, back: false, waiver: false };
         let firstError = '';
         let unauthorized = false;
         for (const [side, outcome] of entries) {
@@ -765,7 +792,7 @@ function MemberProfileView({ id, staffSession }) {
             if (outcome.error && !firstError) firstError = outcome.error;
           }
         }
-        if (unauthorized && !loaded.front && !loaded.back) {
+        if (unauthorized && !loaded.front && !loaded.back && !loaded.waiver) {
           clearIdImageViewer();
           setIdImagesError(firstError || 'Owner Or Supervisor PIN Required To View ID Images.');
           return;
@@ -773,7 +800,7 @@ function MemberProfileView({ id, staffSession }) {
         setIdImageSides(loaded);
         if (firstError) {
           setIdImagesError(firstError);
-        } else if (!loaded.front && !loaded.back) {
+        } else if (!loaded.front && !loaded.back && !loaded.waiver) {
           setIdImagesError('No Club ID Images Found On File.');
         }
       })
@@ -790,8 +817,10 @@ function MemberProfileView({ id, staffSession }) {
       controller.abort();
       collapseCanvas(frontCanvas);
       collapseCanvas(backCanvas);
+      collapseCanvas(waiverCanvas);
       collapseCanvas(frontIdCanvasRef.current);
       collapseCanvas(backIdCanvasRef.current);
+      collapseCanvas(waiverIdCanvasRef.current);
     };
   }, [
     showIdImages,
@@ -800,6 +829,10 @@ function MemberProfileView({ id, staffSession }) {
     activeMemberId,
     activeFrontIdPath,
     activeBackIdPath,
+    activeWaiverPath,
+    activeHasFrontId,
+    activeHasBackId,
+    activeHasWaiver,
     activeIdCapturedAt,
     idImagesReloadKey,
     viewerDisplayName,
@@ -848,11 +881,11 @@ function MemberProfileView({ id, staffSession }) {
     if (!cleanText(member.photo_url) && typeof portraitPhotoUrl === 'string' && portraitPhotoUrl.trim()) {
       metadataPatch.photo_url = portraitPhotoUrl.trim();
     }
-    if (
-      !cleanText(member.id_number)
-      && !cleanText(member.id_number_masked)
-      && !member.has_id_on_file
-    ) {
+    const hasMaskedField = member.id_number_masked !== undefined;
+    const isIdNumberMissing = hasMaskedField
+      ? (!cleanText(member.id_number) && !cleanText(member.id_number_masked))
+      : (!cleanText(member.id_number) && !member.has_id_on_file);
+    if (isIdNumberMissing) {
       const nextIdNumber = cleanText(decodedFields.id_number);
       if (nextIdNumber) metadataPatch.id_number = nextIdNumber;
     }
@@ -882,6 +915,9 @@ function MemberProfileView({ id, staffSession }) {
       }
       if (metaSource.id_back_storage_path !== undefined) {
         imageMetaPatch.id_back_storage_path = metaSource.id_back_storage_path;
+      }
+      if (metaSource.waiver_signature_storage_path !== undefined) {
+        imageMetaPatch.waiver_signature_storage_path = metaSource.waiver_signature_storage_path;
       }
       if (metaSource.id_images_captured_at !== undefined) {
         imageMetaPatch.id_images_captured_at = metaSource.id_images_captured_at;
@@ -1621,7 +1657,9 @@ function MemberProfileView({ id, staffSession }) {
     : 'Permanent';
   const hasFrontIdImage = Boolean(m?.id_front_storage_path || m?.has_id_front);
   const hasBackIdImage = Boolean(m?.id_back_storage_path || m?.has_id_back);
-  const hasAnyIdImages = Boolean(hasFrontIdImage || hasBackIdImage || m?.id_images_captured_at);
+  const hasWaiverImage = Boolean(m?.waiver_signature_storage_path || m?.has_waiver_signature);
+  const hasIdCardImages = Boolean(hasFrontIdImage || hasBackIdImage || m?.id_images_captured_at);
+  const hasAnyIdImages = Boolean(hasIdCardImages || hasWaiverImage);
   const isMemberIdExpired = Boolean(m?.id_expiry && isIsoDateInPast(String(m.id_expiry).slice(0, 10)));
   const isPassportMember = String(m?.id_type || '').toLowerCase() === 'passport';
   const isMissingRequiredIdImages = Boolean(
@@ -1632,7 +1670,7 @@ function MemberProfileView({ id, staffSession }) {
   );
   const displayIdNumber = canViewClubIdImages
     ? (m?.id_number || m?.id_number_masked || (m?.has_id_on_file ? 'ID On File' : null))
-    : (m?.id_number_masked || ((m?.has_id_on_file || hasAnyIdImages) ? 'ID On File' : null));
+    : (m?.id_number_masked || ((m?.has_id_on_file || hasIdCardImages) ? 'ID On File' : null));
   const idImagesStatusLabel = hasFrontIdImage && hasBackIdImage
     ? 'Front & Back On File'
     : hasFrontIdImage
@@ -1641,7 +1679,9 @@ function MemberProfileView({ id, staffSession }) {
         ? 'Back On File'
         : m?.id_images_captured_at
           ? 'ID Images On File'
-          : 'No ID Images On File';
+          : hasWaiverImage
+            ? 'Waiver On File'
+            : 'No ID Images On File';
 
   return (
     <CommanderLayout title={memberName || 'Member'} backHref="/commander/members">
@@ -2468,6 +2508,16 @@ function MemberProfileView({ id, staffSession }) {
                               <p className="text-[11px] font-medium text-[#BDD0E2]">Back Of ID</p>
                               <div className="rounded-lg overflow-hidden bg-black border border-[#445E77] p-1">
                                 <canvas ref={backIdCanvasRef} className="w-full h-auto block rounded" />
+                              </div>
+                            </div>
+                            <div className={idImageSides.waiver ? 'space-y-1' : 'hidden'}>
+                              <p className="text-[11px] font-medium text-[#BDD0E2]">Signed Club Waiver</p>
+                              <div className="rounded-lg overflow-hidden bg-black border border-[#445E77] p-1">
+                                <canvas
+                                  ref={waiverIdCanvasRef}
+                                  data-testid="profile-waiver-canvas"
+                                  className="w-full h-auto block rounded"
+                                />
                               </div>
                             </div>
                           </div>

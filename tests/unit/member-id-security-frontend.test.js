@@ -347,7 +347,13 @@ describe('8. Forensic Hardening Contracts (C1-C3, H1-H6, M1-M4, L1)', () => {
     expect(detailSrc).toMatch(/requestConfirm\(\s*'Replace Existing Stored ID Images\?',/);
     expect(detailSrc).not.toContain('showRescanConfirm');
     expect(detailSrc).toContain('!currentExpiry || isIsoDateInPast(currentExpiry) || nextExpiry > currentExpiry');
-    expect(detailSrc).toMatch(/!cleanText\(member\.id_number\)\s*&&\s*!cleanText\(member\.id_number_masked\)\s*&&\s*!member\.has_id_on_file/);
+    expect(detailSrc).toContain('const hasMaskedField = member.id_number_masked !== undefined;');
+    expect(detailSrc).toContain('!cleanText(member.id_number) && !cleanText(member.id_number_masked)');
+    expect(detailSrc).toContain('!cleanText(member.id_number) && !member.has_id_on_file');
+    expect(detailSrc).toContain('waiverIdCanvasRef');
+    expect(detailSrc).toContain("if (side === 'waiver') {");
+    expect(detailSrc).toContain('Signed Club Waiver');
+    expect(detailSrc).toContain('data-testid="profile-waiver-canvas"');
     expect(detailSrc).toContain("method: 'PUT'");
     expect(detailSrc).toContain('require_front_and_back');
     expect(detailSrc).toMatch(/const isMissingRequiredIdImages = Boolean\(\s*m\s*&&\s*requireFrontAndBack\s*&&\s*\(canCaptureClubIdImages \|\| canViewClubIdImages\)/);
@@ -362,8 +368,11 @@ describe('8. Forensic Hardening Contracts (C1-C3, H1-H6, M1-M4, L1)', () => {
     expect(modalSrc).toContain("setError('Checking Member Eligibility...');");
     expect(modalSrc).toContain('data-testid="precheck-loading-indicator"');
 
-    // H3
-    expect(modalSrc).toContain('const normalIdCaptureComplete = Boolean(form.id_number.trim()) && hasRequiredIdImages;');
+    // H3 + Step 1 server-contract parity (DOB required + normalized ID >= 4 chars)
+    expect(modalSrc).toContain('const dobReady = computedAgeYears !== null;');
+    expect(modalSrc).toContain("setError('Valid Date Of Birth Is Required');");
+    expect(modalSrc).toContain('const idNum = normalizeIdNumberToken(form.id_number);');
+    expect(modalSrc).toContain('const normalIdCaptureComplete = normalizeIdNumberToken(form.id_number).length >= 4 && hasRequiredIdImages;');
     expect(modalSrc).toContain('{requireFrontAndBack && !normalIdCaptureComplete && (');
     expect(modalSrc).toContain('...(requireFrontAndBack && !normalIdCaptureComplete && idExceptionValid ? {');
     expect(modalSrc).toContain('id_exception_reason: idExceptionReason.trim(),');
@@ -429,6 +438,10 @@ describe('8. Forensic Hardening Contracts (C1-C3, H1-H6, M1-M4, L1)', () => {
     expect(idSecPanelSrc).toContain('data-testid="id-retention-purge-progress"');
     expect(idSecPanelSrc).toContain('data-testid="id-retention-purge-continue-button"');
     expect(idSecPanelSrc).toContain('Already Purged');
+    expect(idSecPanelSrc).toContain('retentionTruncated');
+    expect(idSecPanelSrc).toContain('data-testid="id-retention-truncated-notice"');
+    expect(idSecPanelSrc).toContain('skipped_count');
+    expect(idSecPanelSrc).toContain('skippedTotal');
 
     expect(settingsSrc).toContain("'id-security': 'security'");
     expect(settingsSrc).toContain('!isDirtyRef.current && !idSecurityDirtyRef.current');

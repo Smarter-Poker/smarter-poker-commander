@@ -62,6 +62,7 @@ import {
   normalizeIdSecurityConfig,
   computeAgeYears,
   isIsoDateInPast,
+  normalizeIdNumberToken,
 } from '../../../lib/commander/idSecurityConfig';
 import { playToneSequence } from '../../../lib/commander/soundEngine';
 import { qrImageUrl } from '../../../lib/commander/qrSymbol';
@@ -514,7 +515,7 @@ export default function AddMemberModal({
 
   // Step 1 debounced (350ms) Instant Pre-Check key (hoisted so step1Ready gates in-flight/debounce window)
   const preCheckTriggerKey = useMemo(() => {
-    const idNum = form.id_number.trim();
+    const idNum = normalizeIdNumberToken(form.id_number);
     const fn = form.first_name.trim();
     const ln = form.last_name.trim();
     const dob = form.date_of_birth.trim();
@@ -541,7 +542,8 @@ export default function AddMemberModal({
   const minAgeYearsRef = useRef(minAgeYears);
   minAgeYearsRef.current = minAgeYears;
   const computedAgeYears = form.date_of_birth ? computeAgeYears(form.date_of_birth) : null;
-  const isUnderMinimumAge = computedAgeYears !== null && computedAgeYears < minAgeYears;
+  const dobReady = computedAgeYears !== null;
+  const isUnderMinimumAge = dobReady && computedAgeYears < minAgeYears;
   const isIdExpired = Boolean(form.id_expiry && isIsoDateInPast(form.id_expiry));
   const expiredOverrideValid = !isIdExpired || PIN_ENTRY_RE.test(expiredIdOverridePin.trim());
   const requireFrontAndBack = idSecurity.require_front_and_back !== false;
@@ -553,13 +555,14 @@ export default function AddMemberModal({
   const hasRequiredIdImages = isPassport
     ? idImagesAttached.front
     : (idImagesAttached.front && idImagesAttached.back);
-  const normalIdCaptureComplete = Boolean(form.id_number.trim()) && hasRequiredIdImages;
+  const normalIdCaptureComplete = normalizeIdNumberToken(form.id_number).length >= 4 && hasRequiredIdImages;
   const idCaptureSatisfied = !requireFrontAndBack
     || normalIdCaptureComplete
     || idExceptionValid;
   const step1Ready = Boolean(
     form.first_name.trim() &&
     form.last_name.trim() &&
+    dobReady &&
     idCaptureSatisfied &&
     !preCheckPending &&
     !preCheckState.excluded &&
@@ -1618,6 +1621,10 @@ export default function AddMemberModal({
     if (s === 1) {
       if (!form.first_name.trim() || !form.last_name.trim()) {
         setError('First And Last Name Are Required');
+        return false;
+      }
+      if (!dobReady) {
+        setError('Valid Date Of Birth Is Required');
         return false;
       }
       if (preCheckState.excluded) {
@@ -3396,10 +3403,12 @@ export default function AddMemberModal({
                   {/* DOB */}
                   <div>
                     <label className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
-                      <Calendar className="w-3 h-3" /> Date Of Birth
+                      <Calendar className="w-3 h-3" /> Date Of Birth *
                     </label>
                     <input
                       type="date"
+                      aria-label="Date Of Birth"
+                      data-testid="member-dob-input"
                       value={form.date_of_birth}
                       onChange={(e) => updateForm('date_of_birth', e.target.value)}
                       className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"

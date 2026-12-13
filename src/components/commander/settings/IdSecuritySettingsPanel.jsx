@@ -79,6 +79,7 @@ export default function IdSecuritySettingsPanel({
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState('');
   const [eligibleCount, setEligibleCount] = useState(0);
+  const [retentionTruncated, setRetentionTruncated] = useState(false);
   const [serverRetentionDays, setServerRetentionDays] = useState(null);
   const [auditLogs, setAuditLogs] = useState([]);
   const [purgePin, setPurgePin] = useState('');
@@ -123,6 +124,7 @@ export default function IdSecuritySettingsPanel({
       }
       const d = apiData(json);
       setEligibleCount(Number(d.eligible_count) || 0);
+      setRetentionTruncated(Boolean(d.truncated));
       setServerRetentionDays(d.id_retention_days ?? null);
       setAuditLogs(asArray(d.audit_logs));
     } catch {
@@ -255,24 +257,35 @@ export default function IdSecuritySettingsPanel({
       }
       const d = apiData(json);
       const purged = Number(d.purged_count) || 0;
+      const skipped = Number(d.skipped_count) || 0;
       const failed = Number(d.failed_count) || 0;
       const remaining = Number(d.remaining_eligible) || 0;
+      const truncated = Boolean(d.truncated);
       const nextPurgedTotal = (prior?.purgedTotal || 0) + purged;
+      const nextSkippedTotal = (prior?.skippedTotal || 0) + skipped;
       const nextFailedTotal = (prior?.failedTotal || 0) + failed;
-      const initialEligible = prior?.initialEligible || Math.max(eligibleCount, nextPurgedTotal + nextFailedTotal + remaining);
+      const initialEligible = prior?.initialEligible || Math.max(eligibleCount, nextPurgedTotal + nextSkippedTotal + nextFailedTotal + remaining);
       setEligibleCount(remaining);
+      setRetentionTruncated(truncated);
       setPurgeProgress({
         purgedTotal: nextPurgedTotal,
+        skippedTotal: nextSkippedTotal,
         failedTotal: nextFailedTotal,
         initialEligible,
         remaining,
+        truncated,
       });
-      if (remaining === 0) {
+      if (remaining === 0 && !truncated) {
         setPurgePin('');
       }
+      const statusParts = [];
+      if (nextSkippedTotal > 0) statusParts.push(`${nextSkippedTotal} Skipped`);
+      if (nextFailedTotal > 0) statusParts.push(`${nextFailedTotal} Failed`);
+      const initialEligibleLabel = `${initialEligible}${truncated ? '+' : ''}`;
+      const remainingLabel = `${remaining}${truncated ? '+' : ''}`;
       setPurgeFeedback({
         tone: failed > 0 ? 'error' : 'ok',
-        text: `Purged ${nextPurgedTotal} / ${initialEligible} Expired Member ID Image Set(s)${nextFailedTotal > 0 ? ` (${nextFailedTotal} Failed)` : ''}${remaining > 0 ? ` - ${remaining} Remaining` : ''}`,
+        text: `Purged ${nextPurgedTotal} / ${initialEligibleLabel} Expired Member ID Image Set(s)${statusParts.length > 0 ? ` (${statusParts.join(', ')})` : ''}${remaining > 0 ? ` - ${remainingLabel} Remaining` : ''}`,
       });
       loadRetentionAudit();
     } catch {
@@ -287,6 +300,10 @@ export default function IdSecuritySettingsPanel({
       setPurging(false);
     }
   }, [venueId, canManageSettings, purging, hasUnsavedRetentionEdit, purgePin, purgeProgress, eligibleCount, loadRetentionAudit]);
+
+  const eligibleCountLabel = `${eligibleCount}${retentionTruncated ? '+' : ''}`;
+  const progressInitialLabel = purgeProgress ? `${purgeProgress.initialEligible}${purgeProgress.truncated ? '+' : ''}` : '';
+  const progressRemainingLabel = purgeProgress ? `${purgeProgress.remaining}${purgeProgress.truncated ? '+' : ''}` : '';
 
   return (
     <section id="id-security" className="cmd-panel scroll-mt-40" aria-labelledby="id-security-heading" data-testid="id-security-settings-panel">
@@ -489,9 +506,14 @@ export default function IdSecuritySettingsPanel({
               </h3>
               <p className="text-xs text-[#BDD0E2]">
                 {serverRetentionDays
-                  ? `Active Saved Policy: ${serverRetentionDays} Days - ${eligibleCount} Expired / Inactive Member Record(s) Eligible For ID Image Purge`
+                  ? `Active Saved Policy: ${serverRetentionDays} Days - ${eligibleCountLabel} Expired / Inactive Member Record(s) Eligible For ID Image Purge`
                   : 'Save A Retention Period (90 To 730 Days) Above To Enable Bulk Purging Of Expired Inactive Member ID Images'}
               </p>
+              {serverRetentionDays && retentionTruncated && (
+                <p data-testid="id-retention-truncated-notice" className="text-[11px] text-[#9FB3C8] mt-0.5">
+                  Scan Limit Reached - Additional Older Records May Remain After Current Batches Complete
+                </p>
+              )}
             </div>
             <SatinButton
               variant="secondary"
@@ -551,7 +573,7 @@ export default function IdSecuritySettingsPanel({
                   className="min-h-[44px] px-4 text-xs font-bold shrink-0"
                 >
                   {purging ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
-                  {purging ? 'Purging...' : `Purge Eligible IDs (${eligibleCount})`}
+                  {purging ? 'Purging...' : `Purge Eligible IDs (${eligibleCountLabel})`}
                 </SatinButton>
               </div>
 
@@ -567,7 +589,7 @@ export default function IdSecuritySettingsPanel({
                     <div className="space-y-0.5">
                       <p className="font-bold text-[#FCA5A5]">Confirm Permanent ID Image Purge</p>
                       <p className="text-[#F2F7FF]">
-                        Permanently Delete Stored ID Images For {eligibleCount} Expired / Inactive Member Record(s) Older Than Your Saved {serverRetentionDays}-Day Retention Policy? Membership And Financial Records Stay Intact.
+                        Permanently Delete Stored ID Images For {eligibleCountLabel} Expired / Inactive Member Record(s) Older Than Your Saved {serverRetentionDays}-Day Retention Policy? Membership And Financial Records Stay Intact.
                       </p>
                     </div>
                   </div>
@@ -605,10 +627,11 @@ export default function IdSecuritySettingsPanel({
                 >
                   <div className="space-y-0.5 min-w-0">
                     <p className="font-bold text-[#F2F7FF]">
-                      Purged {purgeProgress.purgedTotal} / {purgeProgress.initialEligible}
+                      Purged {purgeProgress.purgedTotal} / {progressInitialLabel}
+                      {purgeProgress.skippedTotal > 0 ? ` (${purgeProgress.skippedTotal} Skipped)` : ''}
                     </p>
                     <p className="text-[#BDD0E2]">
-                      {purgeProgress.remaining} Remaining Eligible Record(s) Ready For Next Batch
+                      {progressRemainingLabel} Remaining Eligible Record(s) Ready For Next Batch
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -622,7 +645,7 @@ export default function IdSecuritySettingsPanel({
                       className="min-h-[40px] px-3.5 text-xs font-bold"
                     >
                       {purging ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
-                      {purging ? 'Purging...' : `Continue Next Batch (${purgeProgress.remaining})`}
+                      {purging ? 'Purging...' : `Continue Next Batch (${progressRemainingLabel})`}
                     </SatinButton>
                     <SatinButton
                       variant="secondary"
