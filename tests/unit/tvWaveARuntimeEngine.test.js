@@ -399,6 +399,14 @@ describe('7. Hardware & Wi-Fi Self-Diagnostics Telemetry', () => {
     expect(ctrl).toContain('classifyTvHealth');
     expect(ctrl).toContain('navigator.webdriver === true');
     expect(ctrl).toContain('health_status');
+
+    // Producer -> storage wiring: heartbeat API must forward Wave A diagnostics to sanitizeTvTelemetry
+    const hbApi = read('pages/api/displays/heartbeat.js');
+    expect(hbApi).toContain('fps: body.fps');
+    expect(hbApi).toContain('heap_mb: body.heap_mb');
+    expect(hbApi).toContain('ws_reconnects: body.ws_reconnects');
+    expect(hbApi).toContain('api_p95_ms');
+    expect(hbApi).toContain('health_status: body.health_status');
   });
 });
 

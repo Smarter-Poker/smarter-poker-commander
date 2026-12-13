@@ -171,9 +171,11 @@ export function isTvViewportRoute(pathname, query = {}) {
 }
 
 /**
- * True when a route should emit `<meta name="viewport" content="width=1920, viewport-fit=cover">`
+ * True when a route should activate the always-desktop 1920x1080 CSS TV stage
+ * with `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">`
  * so Smart TV browsers (Roku TV, Hisense, Fire TV Silk, Tizen, webOS, Android TV)
- * default directly into desktop 1920px layout instead of DPR=2/3 mobile viewports.
+ * render full 1920x1080 desktop layouts while keeping native resize/ResizeObserver
+ * events active across Silk toolbar and HDMI resolution transitions.
  */
 export function shouldUseDesktopTvViewport(pathname, query = {}) {
   if (!isTvViewportRoute(pathname, query)) return false;
@@ -853,6 +855,11 @@ export function applyTvStageFitToElements({
     canvasEl.dataset.tvDesktop = '1';
   } else {
     delete canvasEl.dataset.tvDesktop;
+  }
+  if (!isPreview && isTvUa) {
+    canvasEl.dataset.tvForceDesktop = '1';
+  } else {
+    delete canvasEl.dataset.tvForceDesktop;
   }
   canvasEl.style.setProperty('--tv-stage-w', `${fit.stageWidth}px`);
   canvasEl.style.setProperty('--tv-stage-h', `${fit.stageHeight}px`);

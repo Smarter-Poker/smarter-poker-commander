@@ -942,86 +942,111 @@ html[data-tv-display-active="1"][data-tv-remote-scale="1.25"] .cmd-tv-floor-stri
 }
 
 /* Enforce full 1920x1080 desktop multi-column & horizontal layouts inside the
-   scaled TV stage even when the physical TV browser reports 960x540 (DPR=2)
-   or 640x360 (DPR=3) CSS pixels below Tailwind sm/md/lg/xl breakpoints. */
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-row {
-  flex-direction: row !important;
+   scaled TV stage on landscape TV viewports even when the physical TV browser
+   reports 960x540 (DPR=2) or 640x360 (DPR=3) CSS pixels below Tailwind sm/md/lg/xl.
+   Scoped to (orientation: landscape) so transitioning into a responsive portrait
+   viewport (e.g. 320x844 / 390x844 cage countertop display) disengages landscape
+   overrides synchronously at 0ms before async JS resize events fire. */
+@media (orientation: landscape) {
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-row {
+    flex-direction: row !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-flex-1 {
+    flex: 1 1 0% !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-ml-0 {
+    margin-left: 0 !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-cols-2,
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-cols-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-cols-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-cols-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    grid-template-rows: minmax(0, 1fr) !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-rows-1 {
+    grid-template-rows: minmax(0, 1fr) !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-cols-5 {
+    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-split-2-1,
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-split-2-1 {
+    grid-template-columns: 2fr 1fr !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-wallboard,
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-wallboard {
+    grid-template-columns: repeat(12, minmax(0, 1fr)) !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-col-12,
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-col-12 {
+    grid-column: span 12 / span 12 !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-col-8,
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-col-8 {
+    grid-column: span 8 / span 8 !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-col-4,
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-col-4 {
+    grid-column: span 4 / span 4 !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-show-flex {
+    display: flex !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-show-block {
+    display: block !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-structure-row {
+    grid-template-columns: 72px 1fr 1fr 1fr 100px !important;
+    gap: 1rem !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-break-row {
+    grid-template-columns: 72px 1fr 100px !important;
+    gap: 1rem !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-px-8 {
+    padding-left: 2rem !important;
+    padding-right: 2rem !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-p-6 {
+    padding: 1.5rem !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-text-4xl {
+    font-size: 2.25rem !important;
+    line-height: 2.5rem !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-text-5xl {
+    font-size: 3rem !important;
+    line-height: 1 !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-text-3xl {
+    font-size: 1.875rem !important;
+    line-height: 2.25rem !important;
+  }
 }
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-flex-1 {
-  flex: 1 1 0% !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-ml-0 {
-  margin-left: 0 !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-cols-2,
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-cols-2 {
-  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-cols-3 {
-  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-cols-3 {
-  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-  grid-template-rows: minmax(0, 1fr) !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-rows-1 {
-  grid-template-rows: minmax(0, 1fr) !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-cols-5 {
-  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-split-2-1,
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-split-2-1 {
-  grid-template-columns: 2fr 1fr !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-wallboard,
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-wallboard {
-  grid-template-columns: repeat(12, minmax(0, 1fr)) !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-col-12,
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-col-12 {
-  grid-column: span 12 / span 12 !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-col-8,
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-col-8 {
-  grid-column: span 8 / span 8 !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-col-4,
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-col-4 {
-  grid-column: span 4 / span 4 !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-show-flex {
-  display: flex !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-show-block {
-  display: block !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-structure-row {
-  grid-template-columns: 72px 1fr 1fr 1fr 100px !important;
-  gap: 1rem !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-break-row {
-  grid-template-columns: 72px 1fr 100px !important;
-  gap: 1rem !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-px-8 {
-  padding-left: 2rem !important;
-  padding-right: 2rem !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-p-6 {
-  padding: 1.5rem !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-text-4xl {
-  font-size: 2.25rem !important;
-  line-height: 2.5rem !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-text-5xl {
-  font-size: 3rem !important;
-  line-height: 1 !important;
-}
-[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-text-3xl {
-  font-size: 1.875rem !important;
-  line-height: 2.25rem !important;
+
+/* Synchronous 0ms portrait fallback: when an unrotated, non-TV-UA display transitions
+   from a landscape viewport into a portrait viewport (320x844 / 390x844), immediately
+   release the landscape 1920px scale transform via CSS before async JS resize fires. */
+@media (orientation: portrait) {
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"][data-tv-stage-rotation="0"]:not([data-tv-force-desktop="1"]) {
+    width: 100% !important;
+    height: 100% !important;
+    transform: none !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"][data-tv-stage-rotation="0"]:not([data-tv-force-desktop="1"]) .h-screen,
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"][data-tv-stage-rotation="0"]:not([data-tv-force-desktop="1"]) .min-h-screen {
+    height: 100% !important;
+    min-height: 100% !important;
+    max-height: 100% !important;
+  }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"][data-tv-stage-rotation="0"]:not([data-tv-force-desktop="1"]) .w-screen {
+    width: 100% !important;
+  }
 }
 
 @font-face {

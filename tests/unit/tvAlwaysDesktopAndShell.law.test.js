@@ -200,7 +200,14 @@ describe('TvDisplayShell Parity, Zero Direct-TV Chrome & Runtime Guards', () => 
     const themeBridge = read('src/components/commander/shared/ThemeSyncBridge.jsx');
     expect(themeBridge).toContain('disablePolling: isDisplayRoute');
     const shell = read('src/components/commander/displays/TvDisplayShell.jsx');
-    expect(shell).toContain('content="width=1920, viewport-fit=cover"');
+    // Blink/Chromium suppresses window.resize & ResizeObserver when <meta name="viewport">
+    // pins a fixed width=1920; desktop 1920x1080 scaling is owned by [data-tv-stage-canvas="scaled"].
+    expect(shell).toContain('content="width=device-width, initial-scale=1, viewport-fit=cover"');
+    expect(shell).not.toContain('content="width=1920');
+    expect(shell).toContain("window.addEventListener('resize'");
+    const sdCss = read('styles/commander-smarterdesign.css');
+    expect(sdCss).toContain('@media (orientation: portrait)');
+    expect(sdCss).toContain('data-tv-force-desktop="1"');
     expect(shell).toContain('TvErrorBoundary');
     expect(shell).toContain('data-tv-identify-overlay');
     expect(shell).toContain('useLayoutEffect');

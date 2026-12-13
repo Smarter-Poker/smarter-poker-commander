@@ -4,7 +4,7 @@
  * Proves that Smart TV browsers running at DPR=2 (960x540 / 960x484 Roku/Fire TV)
  * and DPR=3 (640x360 4K TVs) ALWAYS render full 1920x1080 desktop layouts with:
  *  - 4-column desktop Waitlist (never 2-column mobile pagination on 7 games),
- *  - desktop viewport meta (`width=1920`),
+ *  - cover viewport meta (`width=device-width, initial-scale=1, viewport-fit=cover`) so live Silk/HDMI resize events stay active,
  *  - zero global header and zero horizontal overflow,
  *  - zero direct-TV management/nav chrome on announcements, floor-wallboard, leaderboard,
  *  - uniform preview Back button on ?preview=1,
@@ -51,11 +51,14 @@ test('Waitlist TV with 7 games renders 4 desktop columns on Roku/Fire TV (960x54
   await page.goto(screenUrl('/commander/displays/waitlist'), { waitUntil: 'domcontentloaded', timeout: 90_000 });
   await expect(page.locator('article[aria-label]').first()).toBeVisible({ timeout: 25_000 });
 
-  // Desktop viewport meta tag must declare width=1920 on live TV launch
+  // Viewport meta must keep width=device-width + viewport-fit=cover (never fixed width=1920,
+  // which causes Blink/Chromium to suppress resize & ResizeObserver events on Silk/HDMI changes).
   await expect.poll(
     async () => (await page.locator('meta[name="viewport"]').last().getAttribute('content')) || '',
     { timeout: 15_000 }
-  ).toContain('width=1920');
+  ).toMatch(/width=device-width.*viewport-fit=cover/);
+  const viewportMetaContent = (await page.locator('meta[name="viewport"]').last().getAttribute('content')) || '';
+  expect(viewportMetaContent).not.toContain('width=1920');
 
   // Live TV stages reserve a 4px OLED burn-in orbit safe inset at 1920x1080 as well,
   // keeping the 1920x1080 desktop canvas inside the safe viewport with mode='scaled'.
@@ -70,26 +73,29 @@ test('Waitlist TV with 7 games renders 4 desktop columns on Roku/Fire TV (960x54
 
     await expect.poll(
       async () =>
-        page.evaluate(() => {
+        page.evaluate((expectedW) => {
           const canvas = document.querySelector('[data-tv-stage-canvas]') as HTMLElement | null;
           const grid = document.querySelector('section[aria-label="Game Queues"]') as HTMLElement | null;
           const cards = document.querySelectorAll('section[aria-label="Game Queues"] article').length;
           const header = document.querySelector('[data-artwork="approved-global-header"], [data-public-commander-header]');
+          const canvasRectW = canvas?.getBoundingClientRect()?.width || 0;
           return {
             mode: canvas?.dataset?.tvStageCanvas || '',
             desktop: canvas?.dataset?.tvDesktop || '',
             columnsVar: grid ? getComputedStyle(grid).getPropertyValue('--columns').trim() : '',
             cardsOk: cards >= 3 && cards <= 4,
+            canvasWidthOk: canvasRectW >= expectedW - 10 && canvasRectW <= expectedW + 2,
             overflowOk: document.documentElement.scrollWidth - window.innerWidth <= 2,
             hasGlobalHeader: Boolean(header),
           };
-        }),
+        }, w),
       { timeout: 15_000, message: `${w}x${h} always-desktop waitlist stage` }
     ).toEqual({
       mode: expectMode,
       desktop: '1',
       columnsVar: '4',
       cardsOk: true,
+      canvasWidthOk: true,
       overflowOk: true,
       hasGlobalHeader: false,
     });

@@ -137,6 +137,7 @@ export default async function handler(req, res) {
               observation.reported_at = now;
           }
 
+          const { api_p95_ms } = body;
           const telemetry = sanitizeTvTelemetry({
               app_version: body.app_version,
               build_sha: body.build_sha,
@@ -156,6 +157,11 @@ export default async function handler(req, res) {
               data_age_sec: body.data_age_sec,
               last_error_code: body.last_error_code,
               last_error_at: body.last_error_at,
+              fps: body.fps,
+              heap_mb: body.heap_mb,
+              ws_reconnects: body.ws_reconnects,
+              api_p95_ms,
+              health_status: body.health_status,
           }, now);
 
           const { data: currentRow, error: readErr } = await getSupabase()

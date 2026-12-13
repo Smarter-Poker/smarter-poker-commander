@@ -8,7 +8,7 @@
 
 ## Permanent Source Fix
 1. **Triple-Layer Always-Desktop TV Engine (`src/lib/commander/tvViewportFit.js`, `src/components/commander/displays/TvViewportFitController.jsx`, `pages/_app.js`, `pages/_document.js`, `public/manifest.json`, `styles/commander-smarterdesign.css`, `styles/WaitlistDisplay.module.css`)**:
-   - Emits `<meta name="viewport" content="width=1920, viewport-fit=cover" />` on non-preview TV routes so Smart TV browsers adopt desktop 1920px viewports natively.
+   - Emits `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />` on non-preview TV routes (preserving native Blink `resize`/`ResizeObserver` firing across Silk toolbar & HDMI transitions) while applying the always-desktop `1920x1080` scaled canvas synchronously before first paint.
    - Dynamically mounts `TvViewportFitController` (`ssr: false`, zero First-Load JS on staff routes) to scale a logical `1920x1080` landscape (or `1080x1920` explicit portrait) desktop canvas edge-to-edge on any TV viewport (`640x360`, `854x480`, `960x484`, `960x540`, `1280x720`, `3840x2160`) with zero horizontal overflow, idle cursor auto-hide, W3C Screen Wake Lock, overscroll/touch-callout lockdown, and TV remote fullscreen activation.
    - Fixes `waitlist.js` column calculation via `resolveWaitlistColumnCount` so landscape TVs always display 4 desktop columns (never 2-column mobile pagination) and adds desktop layout overrides across all 13 TV displays.
 2. **Unified `<TvDisplayShell>` + `TvErrorBoundary` across all 13 TV displays**:

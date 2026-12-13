@@ -42,30 +42,15 @@ import { COMMANDER_HEALTH_PATH, extractVerifiedHealthVersion } from '../../../sr
 import { broadcastTvSignal } from '../../../src/lib/commander/tvRealtime';
 import WaitlistThemeSwatchPreview from '../../../src/components/commander/displays/WaitlistThemeSwatchPreview';
 import PublicEmbedSnippetCard from '../../../src/components/commander/displays/PublicEmbedSnippetCard';
+import TvWallZonesPanel from '../../../src/components/commander/displays/TvWallZonesPanel';
+import TvSponsorManagerPanel from '../../../src/components/commander/displays/TvSponsorManagerPanel';
+import TvDistanceSimulatorModal from '../../../src/components/commander/displays/TvDistanceSimulatorModal';
+import TvWallTemplatesModal from '../../../src/components/commander/displays/TvWallTemplatesModal';
+import TvCommissioningWizard from '../../../src/components/commander/displays/TvCommissioningWizard';
 import { degradedReasonLabel } from '../../../src/lib/commander/tvLiveProof';
 
 const TvAudioProfileEditor = dynamic(
   () => import('../../../src/components/commander/displays/TvAudioProfileEditor'),
-  { ssr: false }
-);
-const TvWallZonesPanel = dynamic(
-  () => import('../../../src/components/commander/displays/TvWallZonesPanel'),
-  { ssr: false }
-);
-const TvSponsorManagerPanel = dynamic(
-  () => import('../../../src/components/commander/displays/TvSponsorManagerPanel'),
-  { ssr: false }
-);
-const TvDistanceSimulatorModal = dynamic(
-  () => import('../../../src/components/commander/displays/TvDistanceSimulatorModal'),
-  { ssr: false }
-);
-const TvWallTemplatesModal = dynamic(
-  () => import('../../../src/components/commander/displays/TvWallTemplatesModal'),
-  { ssr: false }
-);
-const TvCommissioningWizard = dynamic(
-  () => import('../../../src/components/commander/displays/TvCommissioningWizard'),
   { ssr: false }
 );
 const TvWallGridOverview = dynamic(

@@ -316,30 +316,39 @@ export default function TvDisplayShell({
   // Synchronously size and scale the `_app.js` TV stage BEFORE the first paint
   // and BEFORE child useEffect/ResizeObserver hooks run (e.g. Waitlist row/page
   // calculation), preventing cold-boot layout jumps while the dynamic
-  // `TvViewportFitController` chunk finishes loading.
+  // `TvViewportFitController` chunk finishes loading. Also refits synchronously
+  // on window resize so rapid viewport transitions (e.g. 1280x720 -> 320x844
+  // or Silk toolbar collapse) never lag behind dynamic chunk hydration.
   const cfgRotationDeg = deviceConfig?.config?.rotation_deg;
   const cfgOverscanPct = deviceConfig?.config?.overscan_pct;
   useIsomorphicLayoutEffect(() => {
-    if (disabled || typeof document === 'undefined' || typeof window === 'undefined') return;
-    const viewportEl = document.querySelector('[data-tv-stage-viewport]');
-    const canvasEl = document.querySelector('[data-tv-stage-canvas]');
-    if (!viewportEl || !canvasEl) return;
-    let queryRot = null;
-    let queryOver = null;
-    try {
-      const params = new URLSearchParams(window.location.search || '');
-      queryRot = params.get('rotation');
-      queryOver = params.get('overscan');
-    } catch { /* ignore */ }
-    applyTvStageFitToElements({
-      viewportEl,
-      canvasEl,
-      orientation,
-      rotationDeg: queryRot != null && queryRot !== '' ? queryRot : cfgRotationDeg,
-      overscanPct: queryOver != null && queryOver !== '' ? queryOver : cfgOverscanPct,
-      isPreview,
-      userAgent: window.navigator?.userAgent || '',
-    });
+    if (disabled || typeof document === 'undefined' || typeof window === 'undefined') return undefined;
+    const applyFitNow = () => {
+      const viewportEl = document.querySelector('[data-tv-stage-viewport]');
+      const canvasEl = document.querySelector('[data-tv-stage-canvas]');
+      if (!viewportEl || !canvasEl) return;
+      let queryRot = null;
+      let queryOver = null;
+      try {
+        const params = new URLSearchParams(window.location.search || '');
+        queryRot = params.get('rotation');
+        queryOver = params.get('overscan');
+      } catch { /* ignore */ }
+      applyTvStageFitToElements({
+        viewportEl,
+        canvasEl,
+        orientation,
+        rotationDeg: queryRot != null && queryRot !== '' ? queryRot : cfgRotationDeg,
+        overscanPct: queryOver != null && queryOver !== '' ? queryOver : cfgOverscanPct,
+        isPreview,
+        userAgent: window.navigator?.userAgent || '',
+      });
+    };
+    applyFitNow();
+    window.addEventListener('resize', applyFitNow);
+    return () => {
+      window.removeEventListener('resize', applyFitNow);
+    };
   }, [disabled, orientation, isPreview, cfgRotationDeg, cfgOverscanPct]);
 
   // Client-side freeze & sustained (>20s) blank-screen self-recovery watchdog.
@@ -649,7 +658,11 @@ export default function TvDisplayShell({
     <TvErrorBoundary screenName={screenName}>
       {!isPreview && (
         <Head>
-          <meta key="viewport" name="viewport" content="width=1920, viewport-fit=cover" />
+          {/* Keep width=device-width (never a fixed width=1920): Blink/Chromium suppresses
+              window.resize, visualViewport.resize, and ResizeObserver when viewport meta locks
+              a fixed layout width, which would stall live Fire TV Silk toolbar and HDMI refits.
+              Always-desktop 1920x1080 rendering is owned by [data-tv-stage-canvas="scaled"]. */}
+          <meta key="viewport" name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         </Head>
       )}
       <TvOrientationFrame orientation={orientation} ambientMode={ambientMode}>
