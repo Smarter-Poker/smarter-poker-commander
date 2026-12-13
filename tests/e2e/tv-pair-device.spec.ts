@@ -335,17 +335,19 @@ test('Wireless Cast & One-Time QR flow invokes native PresentationRequest with a
   await staffContext.close();
 });
 
-test('revoked TV credential clears itself and returns the wall TV to /commander/displays/pair ready to reconnect', async ({ browser, baseURL }) => {
+for (const source of ['tv_pair', 'tv_short']) {
+test(source === 'tv_pair' ? 'revoked TV credential clears itself and returns the wall TV to /commander/displays/pair ready to reconnect' : 'revoked renewed legacy TV credential returns to its zero-typing pairing flow', async ({ browser, baseURL }) => {
   const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
   const backend = createPairBackend();
 
   const tvContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
-  await tvContext.addInitScript(() => {
+  await tvContext.addInitScript((source) => {
     localStorage.setItem('commander_tv_credential_v1', JSON.stringify({
       active: 'tv-101-revoked',
       byId: {
         'tv-101-revoked': {
           token: 'revoked-tv-token-xyz',
+          ...(source === 'tv_short' ? { source } : {}),
           device_id: 'tv-101-revoked',
           venue_id: '101',
           device_name: 'Old Bar TV',
@@ -353,7 +355,7 @@ test('revoked TV credential clears itself and returns the wall TV to /commander/
         },
       },
     }));
-  });
+  }, source);
   await backend.installOn(tvContext, origin);
   // Override heartbeat/config to return 401 DEVICE_CREDENTIAL_REVOKED as production does after staff removes the TV
   await tvContext.route('**/api/**/displays/heartbeat', (route) => route.fulfill({
@@ -365,15 +367,21 @@ test('revoked TV credential clears itself and returns the wall TV to /commander/
   const tvPage = await tvContext.newPage();
   await tvPage.goto(`${origin}/commander/displays/waitlist?device_id=tv-101-revoked&venue_id=101`);
 
-  await expect(tvPage).toHaveURL(/\/commander\/displays\/pair\?unpaired=1&venue=101/, { timeout: 15000 });
-  await expect(tvPage.getByTestId('tv-pair-code')).toHaveText('K7M-4P2', { timeout: 15000 });
-  await expect(tvPage.locator('[role="alert"]:not(#__next-route-announcer__)')).toContainText('This TV Was Unpaired By Staff');
+  if (source === 'tv_pair') {
+    await expect(tvPage).toHaveURL(/\/commander\/displays\/pair\?unpaired=1&venue=101/, { timeout: 15000 });
+    await expect(tvPage.getByTestId('tv-pair-code')).toHaveText('K7M-4P2', { timeout: 15000 });
+    await expect(tvPage.locator('[role="alert"]:not(#__next-route-announcer__)')).toContainText('This TV Was Unpaired By Staff');
+  } else {
+    await expect(tvPage).toHaveURL(/\/tv\?reset=1/, { timeout: 15000 });
+    await expect(tvPage.getByRole('heading', { name: 'Wall TV Quick Pairing' })).toBeVisible();
+  }
 
   const cleared = await tvPage.evaluate(() => JSON.parse(localStorage.getItem('commander_tv_credential_v1') || '{}'));
   expect(cleared?.byId?.['tv-101-revoked']).toBeUndefined();
 
   await tvContext.close();
 });
+}
 
 test('Connect / Cast QR on an existing TV survives parent fetchData refreshes without being wiped', async ({ browser, baseURL }) => {
   const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
@@ -454,4 +462,40 @@ test('/commander/displays/pair renders with zero hydration errors and /tv announ
   await expect.poll(() => backend.announces.some((a) => a.source === 'tv_short'), { timeout: 10000 }).toBe(true);
 
   await tvContext.close();
+});
+
+test('delayed old TV refusal preserves a replacement active assignment without opening pairing', async ({ browser, baseURL }) => {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
+  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  await context.addInitScript(() => {
+    localStorage.setItem('commander_tv_credential_v1', JSON.stringify({ active: 'tv-old', byId: { 'tv-old': { token: 'old-token', device_id: 'tv-old', venue_id: '101', expires_at: new Date(Date.now() + 86400000).toISOString() } } }));
+    (window as unknown as Record<string, unknown>).__revocationEvents = 0;
+    window.addEventListener('commander:tv-credential-revoked', () => { (window as unknown as Record<string, number>).__revocationEvents += 1; });
+  });
+  await createPairBackend().installOn(context, origin);
+  let releaseRefusal: () => void = () => {};
+  let reportStarted: () => void = () => {};
+  const started = new Promise<void>(resolve => { reportStarted = resolve; });
+  const released = new Promise<void>(resolve => { releaseRefusal = resolve; });
+  await context.route('**/api/**/displays/heartbeat', async route => {
+    reportStarted();
+    await released;
+    await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: { code: 'DEVICE_CREDENTIAL_REVOKED' } }) });
+  });
+  const page = await context.newPage();
+  await page.goto(`${origin}/commander/displays/waitlist?device_id=tv-old&venue_id=101`);
+  await started;
+  await page.evaluate(() => {
+    const fresh = { token: 'fresh-token', device_id: 'tv-fresh', venue_id: '101', expires_at: new Date(Date.now() + 86400000).toISOString() };
+    localStorage.setItem('commander_tv_credential_v1', JSON.stringify({ active: 'tv-fresh', byId: { 'tv-fresh': fresh } }));
+    localStorage.setItem('commander_device_credentials_v1', JSON.stringify({ '101:room': fresh }));
+  });
+  const configAfterRefusal = page.waitForRequest(request => request.url().includes('/displays/tv-old/config'));
+  releaseRefusal();
+  await configAfterRefusal;
+  await expect(page).toHaveURL(/\/commander\/displays\/waitlist/);
+  expect(await page.evaluate(() => (window as unknown as Record<string, number>).__revocationEvents)).toBe(0);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('commander_tv_credential_v1') || '{}').active)).toBe('tv-fresh');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('commander_device_credentials_v1') || '{}')['101:room']?.token)).toBe('fresh-token');
+  await context.close();
 });

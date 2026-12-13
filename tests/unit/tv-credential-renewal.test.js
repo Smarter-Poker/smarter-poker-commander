@@ -120,3 +120,27 @@ it('the maintained TV fetch wrapper never emits a stale refusal after a new acti
     window.history.replaceState({}, '', '/');
   }
 });
+
+it.each(['canonical', 'legacy', 'renewed-legacy'])('real heartbeat refusal preserves %s pairing provenance', async origin => {
+  if (origin === 'canonical') pair('old');
+  else {
+    storeDeviceCredential('12', 'legacy');
+    localStorage.setItem('commander_paired_tv_v1', JSON.stringify({ device_id: 'tv-lobby', venue_id: '12' }));
+    if (origin === 'renewed-legacy') expect(acceptTvCredentialRenewal('tv-lobby', '12', 'legacy', renewal('renewed'))).toBe(true);
+  }
+  vi.stubGlobal('fetch', vi.fn(async url => String(url).includes('health') ? Response.json({ success: true }) : Response.json({ error: { code: 'DEVICE_CREDENTIAL_REVOKED' } }, { status: 401 })));
+  renderHook(() => useDisplayHeartbeat({ venueId: '12', currentScreen: 'waitlist' }));
+  await waitFor(() => expect(router.replace).toHaveBeenCalledWith(origin === 'canonical' ? '/commander/displays/pair?unpaired=1&venue=12' : '/tv?reset=1'));
+});
+it('the wrapper preserves legacy origin after renewal migrates its token to canonical storage', async () => {
+  window.history.replaceState({}, '', '/commander/displays/waitlist?device_id=tv-lobby&venue_id=12');
+  storeDeviceCredential('12', 'legacy');
+  expect(acceptTvCredentialRenewal('tv-lobby', '12', 'legacy', renewal('renewed'))).toBe(true);
+  const revoked = vi.fn();
+  window.addEventListener(TV_CREDENTIAL_REVOKED_EVENT, revoked);
+  try {
+    await fetchWithTvCredential('/api/commander/displays/room-board', {}, async () => Response.json({ error: { code: 'DEVICE_CREDENTIAL_REVOKED' } }, { status: 401 }));
+    expect(revoked).toHaveBeenCalledOnce();
+    expect(revoked.mock.calls[0][0].detail.source).toBe('tv_short');
+  } finally { window.removeEventListener(TV_CREDENTIAL_REVOKED_EVENT, revoked); window.history.replaceState({}, '', '/'); }
+});
