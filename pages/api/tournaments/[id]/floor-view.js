@@ -27,6 +27,7 @@ import {
   resolveTableTabletCaller,
   extractEntryVerificationFields,
 } from '../../../../src/lib/commander/tableTabletAuth';
+import { shortDisplayName } from '../../../../src/lib/commander/deviceCredential';
 
 let _supabase = null;
 function getSupabase() {
@@ -246,7 +247,7 @@ export default async function handler(req, res) {
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
-    const caller = await resolveTableTabletCaller(req, res, getSupabase());
+    const caller = await resolveTableTabletCaller(req, res, getSupabase(), { allowKiosk: true });
     if (!caller.ok) return;
     res.setHeader('Cache-Control', 'private, no-store');
 
@@ -297,9 +298,14 @@ export default async function handler(req, res) {
       // chip count, seat and the alternate queue.
       if (denyCrossVenue(res, { venue_id: caller.venueId }, tournament)) return;
 
-      // Paired device scope: the tablet's table MUST actually be assigned to this tournament.
+      // Paired device scope:
+      //  - Table tablets (`kind: 'tablet'`) are strictly bound to their assigned table.
+      //  - Room Wall TVs (`kind: 'kiosk'`) are strictly venue-scoped (verified above)
+      //    and receive the sanitized wallboard clock/stats/stacks without staff-only fields.
       const isDeviceCaller = caller.access === 'device';
-      if (isDeviceCaller) {
+      const isKioskTv = isDeviceCaller && caller.device?.kind === 'kiosk';
+      const isTableTablet = isDeviceCaller && !isKioskTv;
+      if (isTableTablet) {
         const deviceTableNum = Number(caller.tableNumber);
         if (!Number.isInteger(deviceTableNum) || deviceTableNum < 1) {
           return res.status(403).json({
@@ -451,7 +457,7 @@ export default async function handler(req, res) {
       // Built only for callers that render the table map. The counts above are
       // still computed either way: the imbalance alerts need them.
       // Paired table devices ONLY see their own assigned table, without staff-attribution fields.
-      const visibleTableNumbers = isDeviceCaller
+      const visibleTableNumbers = isTableTablet
         ? tableNumbers.filter((tn) => Number(tn) === Number(caller.tableNumber))
         : tableNumbers;
       const tables = !want('tables') ? [] : visibleTableNumbers.map(tn => {
@@ -460,9 +466,10 @@ export default async function handler(req, res) {
           .filter(e => e.table_number === tn)
           .map(e => {
             const ver = extractEntryVerificationFields(e);
+            const rawPlayerName = e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name;
             return {
               entry_id: e.id,
-              player_name: e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name,
+              player_name: isKioskTv ? shortDisplayName(rawPlayerName, 'Player') : rawPlayerName,
               seat_number: e.seat_number,
               current_chips: e.current_chips,
               rebuy_count: e.rebuy_count || 0,
@@ -848,10 +855,16 @@ export default async function handler(req, res) {
             // overnight chip leader is usually the headline of the day.
             // One row per remaining player, so it is opt-out for the screens
             // that only need the counts (?include= without `stacks`).
-            ...(want('stacks') && !isDeviceCaller ? {
+            ...(want('stacks') && !isTableTablet ? {
               player_stacks: remainingEntries
                 .filter(e => e.current_chips > 0)
-                .map(e => ({ name: avatarMap[e.player_id]?.display_name || e.player_name, chips: e.current_chips }))
+                .map(e => {
+                  const rawName = avatarMap[e.player_id]?.display_name || e.player_name;
+                  return {
+                    name: isKioskTv ? shortDisplayName(rawName, 'Player') : rawName,
+                    chips: e.current_chips,
+                  };
+                })
             } : {})
       };
 
@@ -863,9 +876,11 @@ export default async function handler(req, res) {
             // B-30: manual break countdown (null for a structure break row).
             break_ends_at: clockState?.on_break ? (clockState.break_ends_at || null) : null,
             final_table: tournament.status === 'final_table',
-            seat_conflicts: isDeviceCaller
-              ? seatConflicts.filter((c) => Number(c.table_number) === Number(caller.tableNumber))
-              : seatConflicts
+            seat_conflicts: isKioskTv
+              ? []
+              : (isTableTablet
+                ? seatConflicts.filter((c) => Number(c.table_number) === Number(caller.tableNumber))
+                : seatConflicts)
       };
 
       if (want('tables')) data.tables = tables;

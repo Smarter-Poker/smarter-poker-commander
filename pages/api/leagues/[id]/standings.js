@@ -6,6 +6,7 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { syncLeagueWithFinishedEvents } from '../../../../src/lib/commander/leagueStandings';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { resolveTvOrStaffRead } from '../../../../src/lib/commander/deviceCredential';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
@@ -28,7 +29,7 @@ export default async function handler(req, res) {
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
-    const _authResult = await guardStaff(req, res);
+    const _authResult = await resolveTvOrStaffRead(req, res, getSupabase());
     if (!_authResult) return;
     res.setHeader('Cache-Control', 'private, no-store');
 

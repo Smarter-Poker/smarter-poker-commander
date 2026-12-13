@@ -6,6 +6,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { resolveTvOrStaffRead, shortDisplayName } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -86,12 +87,15 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    const _g = await guardStaff(req, res); if (!_g) return;
+    const _g = req.method === 'GET'
+      ? await resolveTvOrStaffRead(req, res, getSupabase())
+      : await guardStaff(req, res);
+    if (!_g) return;
 
     if (req.method === 'GET') {
       // Dealers submit high hands from the table tablet (POST) but the board
-      // itself is read by floor, desk and managers (wave-2 QA D-4).
-      if (denyUnlessRole(res, _g, rolesFor('highhand.view'), 'The High-Hand Board')) return;
+      // itself is read by floor, desk, managers, and paired room Wall TVs (wave-2 QA D-4).
+      if (!_g.isDeviceCredential && denyUnlessRole(res, _g, rolesFor('highhand.view'), 'The High-Hand Board')) return;
       return listHighHands(req, res, _g);
     }
 
@@ -202,7 +206,20 @@ async function listHighHands(req, res, staff) {
     // have no typed name; without this the board, the TVs and the export
     // all print "Unknown" for a known member.
     const names = await memberNamesFor(getSupabase(), [...(data || []), currentHigh, paidWinner]);
-    const named = (row) => withMemberName(enrichHighHandRow(row), names);
+    const projectForTv = (row) => {
+      if (!row || !staff?.isDeviceCredential) return row;
+      const {
+        player_id: _pid,
+        verified_by: _vb,
+        paid_by: _pb,
+        ...safe
+      } = row;
+      return {
+        ...safe,
+        player_name: shortDisplayName(safe.player_name, 'Player'),
+      };
+    };
+    const named = (row) => projectForTv(withMemberName(enrichHighHandRow(row), names));
     const enrichedList = (data || []).map(named);
     const enrichedCurrent = named(currentHigh);
 

@@ -8,6 +8,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { resolveTvOrStaffRead } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -51,7 +52,7 @@ export default async function handler(req, res) {
       });
     }
 
-    const staff = await guardStaff(req, res);
+    const staff = await resolveTvOrStaffRead(req, res, getSupabase());
     if (!staff) return;
 
     const venueId = firstQueryParam(req.query.venue_id || req.query.venueId) || staff.venue_id;
@@ -73,6 +74,12 @@ export default async function handler(req, res) {
     }
 
     const format = firstQueryParam(req.query.format).toLowerCase() === 'csv' ? 'csv' : 'json';
+    if (staff.isDeviceCredential && format === 'csv') {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'CSV Export Requires A Staff Session' },
+      });
+    }
     const rawYear = firstQueryParam(req.query.year);
     const seriesId = firstQueryParam(req.query.series_id || req.query.seriesId);
     const rawLimit = parseInt(firstQueryParam(req.query.limit), 10);

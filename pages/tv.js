@@ -22,6 +22,7 @@ import {
 } from '../src/lib/commander/deviceCredentialClient';
 import { buildScreenUrl } from '../src/hooks/useDisplayHeartbeat';
 import { apiData } from '../src/lib/commander/apiShape';
+import { useTvPairRealtime } from '../src/lib/commander/tvRealtime';
 import useWakeLock from '../src/hooks/useWakeLock';
 
 const PAIRED_TV_STORAGE_KEY = 'commander_paired_tv_v1';
@@ -63,6 +64,7 @@ export default function TvPairingPage() {
   const [status, setStatus] = useState('checking'); // checking | waiting | paired | resuming
   const [pairedInfo, setPairedInfo] = useState(null);
   const launchedRef = useRef(false);
+  const pollClaimRef = useRef(null);
 
   const resetPairing = useCallback(() => {
     launchedRef.current = false;
@@ -180,20 +182,29 @@ export default function TvPairingPage() {
       }
     };
 
+    pollClaimRef.current = pollClaim;
     pollClaim();
     const timer = setInterval(pollClaim, 3000);
     return () => {
       cancelled = true;
+      pollClaimRef.current = null;
       clearInterval(timer);
     };
   }, [status, pairCode]);
+
+  // 2b. Instant Realtime wake-up (<300ms) when staff clicks "Pair TV Now" on /commander/displays.
+  useTvPairRealtime(
+    pairCode,
+    () => { pollClaimRef.current?.(); },
+    { enabled: status === 'waiting' && Boolean(pairCode) }
+  );
 
   // 3. Dedicated post-pair launch effect (never cancelled by status -> 'paired' transition).
   useEffect(() => {
     if (status !== 'paired' || !pairedInfo?.target_url) return undefined;
     const t = setTimeout(() => {
       router.replace(pairedInfo.target_url).catch(() => {});
-    }, 800);
+    }, 450);
     return () => clearTimeout(t);
   }, [status, pairedInfo, router]);
 

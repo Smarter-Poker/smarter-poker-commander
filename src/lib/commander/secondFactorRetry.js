@@ -11,6 +11,8 @@
  * re-signed for it (CLAUDE.md 3.3). Factor steps: ./secondFactor.js.
  */
 
+export { fetchWithPairedTvCredential } from './tvDeviceFetch';
+
 export const SECOND_FACTOR_CODE = 'SECOND_FACTOR_REQUIRED';
 
 /** A Commander refusal body from the second-factor gate. */

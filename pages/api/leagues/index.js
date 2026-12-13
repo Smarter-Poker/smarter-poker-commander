@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { resolveTvOrStaffRead } from '../../../src/lib/commander/deviceCredential';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -31,7 +32,10 @@ export default async function handler(req, res) {
     // 2026-08-20 audit fix: was guardWriteStaff, which returns `true` for GET
     // without verifying anything - the league list (organizer ids, member
     // venues, prize pools) was public.
-    const _g = await guardStaff(req, res); if (!_g) return;
+    const _g = req.method === 'GET'
+      ? await resolveTvOrStaffRead(req, res, getSupabase())
+      : await guardStaff(req, res);
+    if (!_g) return;
     res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method === 'POST') {

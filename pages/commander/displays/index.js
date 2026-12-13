@@ -785,6 +785,8 @@ export default function DisplayManagement() {
         setResetState({ status: failed ? 'partial' : 'done', devices: list });
         setToast({ type: failed ? 'error' : 'success', text: failed ? `${list.length - failed} Of ${list.length} TVs Reset. ${failed} Failed.` : `${list.length} ${list.length === 1 ? 'TV' : 'TVs'} Reset To Standard` });
         broadcastChange('displays');
+        broadcastTvSignal(venueId, 'config', { reset_all: true });
+        broadcastTvSignal(venueId, 'takeover', { cleared: true });
         await fetchData();
       }
     } catch {

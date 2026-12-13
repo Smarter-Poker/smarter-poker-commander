@@ -7,6 +7,7 @@ import { advanceDealerString } from './push-string';
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardWriteStaff, guardStaff } from '../../../src/lib/commander/auth';
+import { resolveTvOrStaffRead } from '../../../src/lib/commander/deviceCredential';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -63,7 +64,7 @@ async function getRotations(req, res) {
     });
   }
 
-  const staff = await guardStaff(req, res);
+  const staff = await resolveTvOrStaffRead(req, res, getSupabase());
   if (!staff) return;
 
   if (denyCrossVenue(res, staff, { venue_id }, 'Dealer Rotations')) return;
@@ -166,9 +167,17 @@ async function getRotations(req, res) {
       }
     }
 
+    const safeRotations = staff.isDeviceCredential
+      ? rotations.map((r) => {
+          if (!r || !r.commander_dealers || typeof r.commander_dealers !== 'object') return r;
+          const { employee_id: _eid, ...safeDealer } = r.commander_dealers;
+          return { ...r, commander_dealers: safeDealer };
+        })
+      : rotations;
+
     return res.status(200).json({
       success: true,
-      data: { rotations },
+      data: { rotations: safeRotations },
     });
   } catch (error) {
     console.warn('Get rotations error:', error);

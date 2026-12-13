@@ -145,6 +145,7 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
     const caller = await resolveTableTabletCaller(req, res, supabase, {
       allowDevice: req.method === 'GET',
+      allowKiosk: req.method === 'GET',
     });
     if (!caller.ok) return;
 
@@ -166,11 +167,12 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, { venue_id: caller.venueId }, { venue_id: venueId }, 'Table House Rules')) return;
 
     if (req.method === 'GET') {
+      const isKioskTv = caller.access === 'device' && caller.device?.kind === 'kiosk';
       const rawTableNum = req.query?.table_number;
       const requestedTableNum = rawTableNum != null && rawTableNum !== ''
         ? Number(rawTableNum)
-        : (caller.access === 'device' ? caller.tableNumber : null);
-      if (caller.access === 'device' && requestedTableNum != null) {
+        : (caller.access === 'device' && !isKioskTv ? caller.tableNumber : null);
+      if (caller.access === 'device' && !isKioskTv && requestedTableNum != null) {
         if (denyWrongDeviceTable(res, caller, requestedTableNum)) return;
       }
 

@@ -29,6 +29,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { resolveTvOrStaffRead, shortDisplayName } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -74,7 +75,9 @@ export default async function handler(req, res) {
     // 2026-08-20 audit fix: was guardWriteStaff, which returns `true` for GET
     // without verifying anything - the table list embeds occupied seats with
     // player_name, so any venue's floor and seated players were public.
-    const _authResult = await guardStaff(req, res);
+    const _authResult = req.method === 'GET'
+      ? await resolveTvOrStaffRead(req, res, getSupabase())
+      : await guardStaff(req, res);
     if (!_authResult) return;
 
     switch (req.method) {
@@ -236,9 +239,23 @@ async function handleGet(req, res, staff) {
       });
     }
 
+    const safeTables = staff?.isDeviceCredential
+      ? (data || []).map((t) => ({
+          ...t,
+          seats: Array.isArray(t.seats)
+            ? t.seats.map((s) => ({
+                table_number: s.table_number,
+                seat_number: s.seat_number,
+                status: s.status,
+                player_name: shortDisplayName(s.player_name, 'Seated'),
+              }))
+            : [],
+        }))
+      : (data || []);
+
     return res.status(200).json({
       success: true,
-      data: { tables: data || [] }
+      data: { tables: safeTables }
     });
   } catch (error) {
     console.warn('Commander tables GET error:', error);

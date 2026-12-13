@@ -23,6 +23,7 @@ import { cleanTvSchedule, effectiveDisplay } from '../../../../src/lib/commander
 import { TV_ORIENTATIONS, sanitizeTvChimeProfiles } from '../../../../src/lib/commander/displayPrefs';
 import { TV_ROTATIONS, normalizeOverscanPct } from '../../../../src/lib/commander/tvViewportFit';
 import { sanitizeDisplaySlides } from '../../../../src/lib/commander/tvSlides';
+import { broadcastTvSignalServer } from '../../../../src/lib/commander/tvRealtimeServer';
 
 let _supabase = null;
 function getSupabase() {
@@ -442,6 +443,15 @@ async function handlePatch(req, res, deviceId, staff) {
       });
     }
 
+    const signalEvent = body.force_reload ? 'force_reload' : (body.identify ? 'identify' : 'config');
+    broadcastTvSignalServer({
+      venueId: existing.venue_id,
+      event: signalEvent,
+      payload: {
+        device_id: deviceId,
+        ...(body.identify ? { duration_ms: 10000, device_name: display.device_name || deviceId } : {}),
+      },
+    });
     return res.status(200).json({
       success: true,
       data: { display }
