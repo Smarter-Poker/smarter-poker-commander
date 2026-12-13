@@ -6,7 +6,8 @@
  *     structured live proof snapshot under `config.last_proof` (<4 KB total config)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { resolveFloorCaller } from '../../../src/lib/commander/deviceCredential';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { resolveFloorCaller, DEVICE_CREDENTIAL_HEADER } from '../../../src/lib/commander/deviceCredential';
 import { denyUnlessRole, DISPLAY_ROLES } from '../../../src/lib/commander/roleGuard';
 import { isSameVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -24,6 +25,7 @@ function getSupabase() {
   return _supabase;
 }
 
+// Auth: action='request' -> guardStaff + DISPLAY_ROLES; proof submit -> paired floor TV (resolveFloorCaller) OR guardStaff
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -35,18 +37,28 @@ export default async function handler(req, res) {
     if (!applyRateLimit(req, res, LIMITS.write)) return;
 
     const supabase = getSupabase();
-    const caller = await resolveFloorCaller(req, supabase);
-    if (caller.kind === 'error') {
-      return res.status(caller.error.status).json({ success: false, error: caller.error });
-    }
-    if (caller.kind !== 'staff' && caller.kind !== 'device') {
-      return res.status(401).json({
-        success: false,
-        error: { code: 'AUTH_REQUIRED', message: 'A Staff Session Or A Paired Device Is Required' },
-      });
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const action = String(body.action || 'submit').trim().toLowerCase();
+
+    let caller = null;
+    if (action !== 'request' && !req.headers['x-staff-session'] && req.headers[DEVICE_CREDENTIAL_HEADER]) {
+      const devCaller = await resolveFloorCaller(req, supabase);
+      if (devCaller.kind === 'error') {
+        return res.status(devCaller.error.status).json({ success: false, error: devCaller.error });
+      }
+      if (devCaller.kind !== 'device') {
+        return res.status(401).json({
+          success: false,
+          error: { code: 'AUTH_REQUIRED', message: 'A Staff Session Or A Paired Device Is Required' },
+        });
+      }
+      caller = devCaller;
+    } else {
+      const staff = await guardStaff(req, res);
+      if (!staff) return;
+      caller = { kind: 'staff', venue_id: staff.venue_id, staff };
     }
 
-    const body = req.body && typeof req.body === 'object' ? req.body : {};
     const deviceId = typeof body.device_id === 'string' ? body.device_id.trim().slice(0, 128) : '';
     if (!deviceId) {
       return res.status(400).json({ success: false, error: 'Device ID Is Required' });
@@ -60,6 +72,17 @@ export default async function handler(req, res) {
       return res.status(403).json({
         success: false,
         error: { code: 'WRONG_VENUE', message: 'Display Belongs To A Different Venue' },
+      });
+    }
+    // A table tablet credential is bound to one table and cannot overwrite another device's proof.
+    if (
+      caller.kind === 'device'
+      && caller.device?.kind === 'tablet'
+      && deviceId !== `tablet-${caller.venue_id}-table-${caller.device.table_number}`
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'WRONG_DEVICE', message: 'This Device Can Only Report Itself' },
       });
     }
 
@@ -87,7 +110,6 @@ export default async function handler(req, res) {
       ? { ...existing.config }
       : {};
     const nowIso = new Date().toISOString();
-    const action = String(body.action || 'submit').trim().toLowerCase();
 
     if (action === 'request') {
       if (caller.kind !== 'staff') {

@@ -8,12 +8,17 @@
  * rate limiting.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { resolveFloorCaller } from '../../../src/lib/commander/deviceCredential';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { resolveFloorCaller, DEVICE_CREDENTIAL_HEADER } from '../../../src/lib/commander/deviceCredential';
 import { isSameVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
+import {
+  DESK_VERSION_COLUMNS,
+  DESK_CONFLICT_BODY,
+  patchDeskKeyIfUnchanged,
+} from '../../../src/lib/commander/deskCustomizationWrite';
 
 let _supabase = null;
 function getSupabase() {
@@ -25,6 +30,7 @@ function getSupabase() {
   return _supabase;
 }
 
+// Auth: Paired floor TV (x-device-credential via resolveFloorCaller) OR verified staff session (guardStaff)
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -36,19 +42,29 @@ export default async function handler(req, res) {
     if (!applyRateLimit(req, res, LIMITS.write)) return;
 
     const supabase = getSupabase();
-    const caller = await resolveFloorCaller(req, supabase);
-    if (caller.kind === 'error') {
-      return res.status(caller.error.status).json({ success: false, error: caller.error });
-    }
-    if (caller.kind !== 'staff' && caller.kind !== 'device') {
-      return res.status(401).json({
-        success: false,
-        error: { code: 'AUTH_REQUIRED', message: 'A Staff Session Or A Paired Device Is Required' },
-      });
+    let venueId = null;
+    let updatedBy = null;
+
+    if (!req.headers['x-staff-session'] && req.headers[DEVICE_CREDENTIAL_HEADER]) {
+      const caller = await resolveFloorCaller(req, supabase);
+      if (caller.kind === 'error') {
+        return res.status(caller.error.status).json({ success: false, error: caller.error });
+      }
+      if (caller.kind !== 'device') {
+        return res.status(401).json({
+          success: false,
+          error: { code: 'AUTH_REQUIRED', message: 'A Staff Session Or A Paired Device Is Required' },
+        });
+      }
+      venueId = caller.venue_id;
+    } else {
+      const staff = await guardStaff(req, res);
+      if (!staff) return;
+      venueId = staff.venue_id;
+      updatedBy = staff.id || null;
     }
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const venueId = caller.venue_id;
     if (
       body.venue_id !== undefined
       && body.venue_id !== null
@@ -68,56 +84,69 @@ export default async function handler(req, res) {
     const rawDelta = body.count === undefined ? 1 : Number(body.count);
     const delta = Number.isInteger(rawDelta) && rawDelta >= 1 && rawDelta <= 20 ? rawDelta : 1;
 
-    const { data: settingsRow, error: fetchErr } = await supabase
-      .from('commander_venue_settings')
-      .select('desk_customization')
-      .eq('venue_id', venueId)
-      .maybeSingle();
+    // Optimistic read-modify-write against updated_at with 1 bounded retry so
+    // concurrent TVs or staff slide edits never silently clobber each other.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const { data: settingsRow, error: fetchErr } = await supabase
+        .from('commander_venue_settings')
+        .select(DESK_VERSION_COLUMNS)
+        .eq('venue_id', venueId)
+        .maybeSingle();
 
-    if (fetchErr) {
-      console.warn('[displays/impressions] load settings error:', fetchErr.message || fetchErr);
-      return res.status(500).json({ success: false, error: 'Failed To Load Venue Slides' });
+      if (fetchErr) {
+        console.warn('[displays/impressions] load settings error:', fetchErr.message || fetchErr);
+        return res.status(500).json({ success: false, error: 'Failed To Load Venue Slides' });
+      }
+
+      const desk = settingsRow?.desk_customization && typeof settingsRow.desk_customization === 'object'
+        ? settingsRow.desk_customization
+        : {};
+      const useDisplaySlides = Array.isArray(desk.display_slides);
+      const slides = useDisplaySlides
+        ? desk.display_slides
+        : (Array.isArray(desk.tc_config?.sponsor_slides) ? desk.tc_config.sponsor_slides : []);
+      const patchPath = useDisplaySlides ? ['display_slides'] : ['tc_config', 'sponsor_slides'];
+
+      const idx = slides.findIndex((s) => s && String(s.id || '') === slideId);
+      if (idx < 0) {
+        return res.status(404).json({ success: false, error: 'Slide Not Found' });
+      }
+
+      const prevCount = Math.max(0, Math.floor(Number(slides[idx].impressions) || 0));
+      const nextCount = Math.min(100_000_000, prevCount + delta);
+      const nextSlides = slides.map((s, i) => (
+        i === idx
+          ? { ...s, impressions: nextCount, last_impression_at: new Date().toISOString() }
+          : s
+      ));
+
+      const result = await patchDeskKeyIfUnchanged(supabase, {
+        venueId,
+        readRow: settingsRow,
+        path: patchPath,
+        value: nextSlides,
+        updatedBy,
+      });
+
+      if (result.conflict) {
+        if (attempt === 0) continue;
+        return res.status(409).json(DESK_CONFLICT_BODY);
+      }
+      if (result.error) {
+        console.warn('[displays/impressions] save error:', result.error.message || result.error);
+        return res.status(500).json({ success: false, error: 'Failed To Record Slide Impression' });
+      }
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          slide_id: slideId,
+          impressions: nextCount,
+        },
+      });
     }
 
-    const desk = settingsRow?.desk_customization && typeof settingsRow.desk_customization === 'object'
-      ? settingsRow.desk_customization
-      : {};
-    const slides = Array.isArray(desk.display_slides)
-      ? desk.display_slides
-      : (Array.isArray(desk.tc_config?.sponsor_slides) ? desk.tc_config.sponsor_slides : []);
-
-    const idx = slides.findIndex((s) => s && String(s.id || '') === slideId);
-    if (idx < 0) {
-      return res.status(404).json({ success: false, error: 'Slide Not Found' });
-    }
-
-    const prevCount = Math.max(0, Math.floor(Number(slides[idx].impressions) || 0));
-    const nextCount = Math.min(100_000_000, prevCount + delta);
-    const nextSlides = slides.map((s, i) => (
-      i === idx
-        ? { ...s, impressions: nextCount, last_impression_at: new Date().toISOString() }
-        : s
-    ));
-
-    const { error: saveErr } = await setDeskKey(supabase, {
-      venueId,
-      path: ['display_slides'],
-      value: nextSlides,
-      updatedBy: caller.kind === 'staff' ? (caller.staff?.id || null) : null,
-    });
-
-    if (saveErr) {
-      console.warn('[displays/impressions] save error:', saveErr.message || saveErr);
-      return res.status(500).json({ success: false, error: 'Failed To Record Slide Impression' });
-    }
-
-    return res.status(200).json({
-      success: true,
-      data: {
-        slide_id: slideId,
-        impressions: nextCount,
-      },
-    });
+    return res.status(409).json(DESK_CONFLICT_BODY);
   } catch (err) {
     try {
       reportApiError(err, req);

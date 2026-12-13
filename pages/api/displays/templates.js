@@ -14,7 +14,12 @@ import { denyCrossVenue, isSameVenue } from '../../../src/lib/commander/venueSco
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
+import {
+  DESK_VERSION_COLUMNS,
+  DESK_CONFLICT_BODY,
+  setDeskKey,
+  patchDeskKeyIfUnchanged,
+} from '../../../src/lib/commander/deskCustomizationWrite';
 import {
   MAX_SAVED_WALL_TEMPLATES,
   exportWallTemplate,
@@ -141,7 +146,7 @@ export default async function handler(req, res) {
     if (action === 'save') {
       const { data: settingsRow, error: readErr } = await supabase
         .from('commander_venue_settings')
-        .select('desk_customization')
+        .select(DESK_VERSION_COLUMNS)
         .eq('venue_id', venueId)
         .maybeSingle();
 
@@ -160,14 +165,18 @@ export default async function handler(req, res) {
       const nextList = [entry, ...existingList.filter((t) => t?.name !== entry.name)]
         .slice(0, MAX_SAVED_WALL_TEMPLATES);
 
-      const { error: saveErr } = await setDeskKey(supabase, {
+      const patchResult = await patchDeskKeyIfUnchanged(supabase, {
         venueId,
+        readRow: settingsRow,
         path: ['tv_wall_templates'],
         value: nextList,
         updatedBy: staff.id || null,
       });
-      if (saveErr) {
-        console.warn('[displays/templates] save template error:', saveErr.message || saveErr);
+      if (patchResult.conflict) {
+        return res.status(409).json(DESK_CONFLICT_BODY);
+      }
+      if (patchResult.error) {
+        console.warn('[displays/templates] save template error:', patchResult.error.message || patchResult.error);
         return res.status(500).json({ success: false, error: 'Failed To Save Wall Template' });
       }
       return res.status(200).json({

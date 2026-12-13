@@ -372,7 +372,7 @@ export default function TvWallTemplatesModal({
               rel="noopener noreferrer"
               className="text-xs font-semibold text-[#BDD0E2] underline"
             >
-              Preview Static Edge Failover Page (/tv-failover.html)
+              Preview Static Edge Failover Page
             </a>
             <SatinButton
               variant="primary"

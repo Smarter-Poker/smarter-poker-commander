@@ -372,7 +372,7 @@ export function FireTvSetupAndQuickStartPanel({ onCopy }) {
               Smart TV Kiosk Wrappers · Fire TV · Android TV · Samsung Tizen · LG webOS · Roku
             </h3>
             <p className="text-xs text-[#BDD0E2] mt-0.5">
-              Zero-Dependency Native Kiosk Shells Under <span className="font-mono text-[#F2F7FF]">apps/smart-tv-kiosk/</span> Auto-Launch <span className="font-mono text-[#F2F7FF]">/tv</span> With OS Keep-Awake And Offline Auto-Retry.
+              Zero-Dependency Native Kiosk Shells Under <code className="font-mono text-[#F2F7FF]">apps/smart-tv-kiosk/</code> Auto-Launch <code className="font-mono text-[#F2F7FF]">/tv</code> With OS Keep-Awake And Offline Auto-Retry.
             </p>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
