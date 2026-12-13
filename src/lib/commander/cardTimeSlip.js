@@ -7,6 +7,8 @@
  * to hidden-iframe browser printing with zero popup windows.
  */
 
+import { receiptLogoHtml } from './receiptTemplates';
+
 export function escapeSlipHtml(value) {
   if (value === null || value === undefined) return '';
   return String(value)
@@ -106,7 +108,7 @@ body { font-family: 'Courier New', Courier, monospace; background: #fff; color: 
  * Pure black-on-white 80mm HTML receipt builder for a card time adjustment.
  * Every dynamic value is HTML-escaped to prevent injection.
  */
-export function buildCardTimeReceiptHtml(receipt, member, venueName) {
+export function buildCardTimeReceiptHtml(receipt, member, venueName, venueLogoUrl) {
   const f = extractSlipFields(receipt, member, venueName);
   const safeVenue = escapeSlipHtml(f.venue);
   const safeMemberName = escapeSlipHtml(f.memberName);
@@ -124,6 +126,7 @@ export function buildCardTimeReceiptHtml(receipt, member, venueName) {
 ${SLIP_CSS}
 </style></head><body>
 <div class="slip" data-slip-kind="card_time_adjustment">
+  ${receiptLogoHtml(venueLogoUrl)}
   <div class="venue">${safeVenue}</div>
   <div class="title">Card Time Adjustment Receipt</div>
   <div class="divider"></div>
@@ -150,10 +153,11 @@ ${SLIP_CSS}
 /**
  * Pure structured thermal payload compatible with escposPrinter.js.
  */
-export function buildCardTimeThermalPayload(receipt, member, venueName) {
+export function buildCardTimeThermalPayload(receipt, member, venueName, venueLogoUrl) {
   const f = extractSlipFields(receipt, member, venueName);
   return {
     venueName: f.venue,
+    venueLogoUrl,
     title: 'CARD TIME ADJUSTMENT RECEIPT',
     lines: [
       { label: 'Member', value: f.memberName },
@@ -233,9 +237,9 @@ function printHtmlViaHiddenIframe(html, delayMs = 120) {
  * Print a card time adjustment slip to a connected thermal printer (via
  * escposPrinter.js) or fall back to hidden-iframe browser printing.
  */
-export async function printCardTimeSlip(receipt, member, venueName) {
-  const html = buildCardTimeReceiptHtml(receipt, member, venueName);
-  const thermal = buildCardTimeThermalPayload(receipt, member, venueName);
+export async function printCardTimeSlip(receipt, member, venueName, venueLogoUrl) {
+  const html = buildCardTimeReceiptHtml(receipt, member, venueName, venueLogoUrl);
+  const thermal = buildCardTimeThermalPayload(receipt, member, venueName, venueLogoUrl);
 
   if (typeof navigator !== 'undefined' || typeof window !== 'undefined') {
     try {
