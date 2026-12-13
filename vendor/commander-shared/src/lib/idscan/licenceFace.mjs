@@ -90,24 +90,30 @@ export function faceDate(value) {
  * labels (4a, 4b, 4d, DOB, EXP, DLN) match at any word boundary so side-by-side
  * layouts like "4b EXP: 08/15/2029  4a ISS: 08/15/2021" both read cleanly.
  */
+function escapeRegex(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function valueFor(lines, labels, accept = null) {
     for (const label of labels) {
         const pureNumeric = /^\d+$/.test(label);
+        const escaped = escapeRegex(label);
+        const trailingBoundary = /\w$/.test(label) ? '\\b' : '';
         const pattern = pureNumeric
-            ? new RegExp(`^[\\s|~_\\-—–•·.,;:«»"'\\\\/\\[\\](){}=+*$<>°§]*${label}\\b[\\s:.#]*(.*)$`, 'i')
-            : new RegExp(`\\b${label}\\b[\\s:.#]*(.*)$`, 'i');
+            ? new RegExp(`^[\\s|~_\\-—–•·.,;:«»"'\\\\/\\[\\](){}=+*$<>°§]*${escaped}\\b[\\s:.#]*(.*)$`, 'i')
+            : new RegExp(`\\b${escaped}${trailingBoundary}[\\s:.#]*(.*)$`, 'i');
         for (let i = 0; i < lines.length; i++) {
             const m = lines[i].match(pattern);
             if (!m) continue;
             const value = m[1].trim();
             if (value) {
-                if (!accept || accept(value, i)) return { value, line: i };
+                if (!accept || accept(value, i, false)) return { value, line: i };
                 continue;
             }
             // Some layouts print the label and its value on separate lines.
             if (i + 1 < lines.length) {
                 const nextVal = lines[i + 1].trim();
-                if (!accept || accept(nextVal, i + 1)) return { value: nextVal, line: i + 1 };
+                if (!accept || accept(nextVal, i + 1, true)) return { value: nextVal, line: i + 1 };
             }
         }
     }
@@ -155,30 +161,97 @@ export function findState(lines) {
     return null;
 }
 
-/**
- * The licence number.
- *
- * Read off its label only. A bare alphanumeric run on a card is as likely to
- * be a document discriminator, an audit number or a restriction code, and a
- * wrong licence number recorded against a member is worse than none.
- */
-export function findIdNumber(lines) {
-    const found = valueFor(lines, ['4d', 'DLN', 'DL NO', 'DL', 'LIC NO', 'LICENSE NO', 'LICENCE NO', 'ID NO']);
-    if (!found) return '';
-    // A DATE sitting next to the label is not a licence number, and it is the
-    // easy mistake: "DLN 08/15/2029" offered "2029" as an id, because the
-    // slashes break the word boundary and a year looks like a short number.
-    // The whole value is checked, not the fragment that survived matching.
-    if (faceDate(found.value)) return '';
+const ID_DATE_STRIP_RE = /\b\d{1,2}\s*[/\-.]\s*(?:\d\s?\d|\d)\s*[/\-.]\s*\d{4}\b/g;
+const ID_TRAILING_MARKER_RE = /(?:^|\s)(?:4[ab](?=[\s:.#]|$|EXP\b|ISS\b)|3(?=[\s:.#]|$)|(?:EXP|ISS|DOB|D0B|OOB|CLASS|SEX|HGT|WGT|EYES|END|RESTR?)(?=[\s:.#]|$)).*$/i;
+const ILLINOIS_DL_RE = /\b([A-Z]\d{3}[\s-]+\d{4}[\s-]+\d{4})(?![A-Z0-9-])/i;
+const GLUED_4D_RE = /(?:^|[\s|~_\-—–•·.,;:«»"'\\/[\](){}=+*$<>°§])4d(?=[A-Z0-9])(.*)$/i;
+
+function stripIdNoise(raw) {
+    return String(raw || '')
+        .replace(ID_TRAILING_MARKER_RE, ' ')
+        .replace(ID_DATE_STRIP_RE, ' ');
+}
+
+function extractIdToken(raw) {
+    const cleaned = stripIdNoise(raw);
+    const illinois = cleaned.match(ILLINOIS_DL_RE);
+    if (illinois) {
+        return illinois[1].toUpperCase().replace(/[\s-]+/g, '-');
+    }
     // Five characters minimum. No US licence number is four, and every
     // shorter match is a fragment of something else. Iterate all tokens so a
     // leading word like "LICENSE" in "DL LICENSE 12345678" is skipped instead
     // of aborting the match.
-    for (const m of found.value.matchAll(/\b([A-Z0-9][A-Z0-9-]{4,19})\b/gi)) {
-        const candidate = m[1].toUpperCase();
-        if (/^(19|20)\d{2}$/.test(candidate)) continue;
-        if (/\d/.test(candidate)) return candidate;
+    for (const m of cleaned.matchAll(/\b([A-Z0-9][A-Z0-9-]{4,19})\b/gi)) {
+        const candidate = m[1].toUpperCase().replace(/-+$/g, '');
+        if (candidate.length < 5) continue;
+        if (!/\d/.test(candidate)) continue;
+        if (/^(?:19|20)\d{2}$/.test(candidate)) continue;
+        if (/^\d{5}(?:-\d{4})?$/.test(candidate)) continue;
+        if (/^\d{3}-\d{3}-\d{4}$/.test(candidate) || /^\d{3}-\d{4}$/.test(candidate)) continue;
+        if (/^\d{1,2}-\d{1,2}-\d{2,4}$/.test(candidate) || /^\d{4}-\d{1,2}-\d{1,2}$/.test(candidate)) continue;
+        return candidate;
     }
+    return '';
+}
+
+/**
+ * The licence number.
+ *
+ * Reads off AAMVA and state labels (tolerating multi-line wraps like
+ * "4d DLN\nB212-1234-5678", inline trailing fields/dates on the same line,
+ * missing whitespace after "4d", and OCR lookalikes like "40"), plus a strict
+ * Illinois/Midwest LNNN-NNNN-NNNN standalone fallback when red-ink OCR drops
+ * the label completely. Arbitrary bare alphanumeric runs (discriminators,
+ * audit numbers, ZIPs, dates, phone numbers) are never accepted.
+ */
+export function findIdNumber(lines) {
+    const acceptIdCandidate = (val, lineIdx, isNextLine = false) => {
+        if (extractIdToken(val)) return true;
+        if (isNextLine) return false;
+        if (/\d/.test(stripIdNoise(val))) return false;
+        return lineIdx + 1 < lines.length && Boolean(extractIdToken(lines[lineIdx + 1]));
+    };
+
+    const primaryLabels = [
+        '4d', 'DLN', 'DL NO', 'DL#', 'DL', 'OLN',
+        'LIC NO', 'LICENSE NO', 'LICENCE NO', 'ID NO', 'ID#',
+    ];
+    const found = valueFor(lines, primaryLabels, acceptIdCandidate);
+    if (found) {
+        const onLine = extractIdToken(found.value);
+        if (onLine) return onLine;
+        const wrapped = extractIdToken(lines[found.line + 1]);
+        if (wrapped) return wrapped;
+    }
+
+    // Tolerate missing whitespace right after 4d (e.g. "4dB123-4567-8901").
+    for (const line of lines) {
+        const m = line.match(GLUED_4D_RE);
+        if (!m) continue;
+        const glued = extractIdToken(m[1]);
+        if (glued) return glued;
+    }
+
+    // OCR lookalike "40" for "4d" at line start.
+    const foundLookalike = valueFor(lines, ['40'], acceptIdCandidate);
+    if (foundLookalike) {
+        const onLine = extractIdToken(foundLookalike.value);
+        if (onLine) return onLine;
+        const wrapped = extractIdToken(lines[foundLookalike.line + 1]);
+        if (wrapped) return wrapped;
+    }
+
+    // Standalone Illinois / Midwest LNNN-NNNN-NNNN (or spaced) fallback when
+    // red-ink OCR drops the "4d DLN" label completely.
+    for (const line of lines) {
+        const stripped = stripIdNoise(line);
+        const standalone = stripped.match(ILLINOIS_DL_RE);
+        if (standalone) {
+            return standalone[1].toUpperCase().replace(/[\s-]+/g, '-');
+        }
+    }
+
     return '';
 }
 

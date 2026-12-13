@@ -1,0 +1,690 @@
+/**
+ * Atomic Paid Club Member Enrollment API
+ * POST /api/commander/members/enroll
+ *
+ * Enforces the full front-desk paid enrollment contract:
+ *   1. First Name, Last Name, valid Email, and complete Phone (10+ digits) required.
+ *   2. Paid Membership Plan required (no "No Plan" / $0 enrollment).
+ *   3. Payment collected (>= authoritative server plan price) + Employee PIN verified
+ *      server-side via openPinGate + verifyPin (CASHIER_ROLES required) BEFORE any
+ *      member row or cash transaction is written.
+ *   4. Single ACID Postgres RPC (`commander_enroll_member_with_payment`) atomically
+ *      creates the `commander_members` row + `commander_cash_transactions` membership
+ *      receipt + `commander_cashier_memberships` link (with idempotency replay).
+ *   5. Connects existing Smarter.Poker account to the club (and sends confirmation email),
+ *      or creates a hashed single-use invite token and emails a Smarter.Poker signup link
+ *      so new players auto-connect to the club and can update their profile photo.
+ */
+import crypto from 'crypto';
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { guardStaff, verifyPin, guardCageSecondFactor } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { hasRole, CASHIER_ROLES, CASHIER_VIEW_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { openPinGate, sendPinRefusal } from '../../../src/lib/commander/pinGuessBudget';
+import { isEnterableStaffPin } from '../../../src/lib/commander/staffPinRules';
+import { isCashTxPaymentMethod } from '../../../src/lib/commander/paymentMethods';
+import { businessDateKey } from '../../../src/lib/commander/businessDate';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { isEarnedRewardPlan } from '../../../src/lib/commander/venueRewards';
+import { logAction } from '../../../src/lib/commander/audit';
+import { coerceDateField, DUPLICATE_MEMBER_SELECT } from './index';
+import {
+  findExistingSmarterPokerUserByEmail,
+  connectUserToClub,
+} from '../../../src/lib/commander/clubAccountLink';
+import {
+  createMemberInviteToken,
+  sendMemberClubEmail,
+} from '../../../src/lib/commander/memberInviteEmail';
+
+export const config = {
+  api: {
+    bodyParser: {
+      sizeLimit: '4mb',
+    },
+  },
+};
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const HUB_BASE_URL = (process.env.NEXT_PUBLIC_HUB_URL || 'https://smarter.poker').replace(/\/+$/, '');
+const ALLOWED_ID_TYPES = new Set(['drivers_license', 'state_id', 'passport', 'military_id', 'tribal_id', 'other']);
+const RASTER_DATA_URL_RE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const MAX_PHOTO_DATA_URL_LEN = 1_500_000;
+const MAX_HTTPS_URL_LEN = 2048;
+
+function validatePhotoUrl(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return { ok: true, value: null };
+  }
+  if (typeof raw !== 'string') return { ok: false, value: null };
+  const trimmed = raw.trim();
+  if (RASTER_DATA_URL_RE.test(trimmed)) {
+    return trimmed.length <= MAX_PHOTO_DATA_URL_LEN
+      ? { ok: true, value: trimmed }
+      : { ok: false, value: null };
+  }
+  if (trimmed.length <= MAX_HTTPS_URL_LEN) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:') {
+        return { ok: true, value: trimmed };
+      }
+    } catch {
+      return { ok: false, value: null };
+    }
+  }
+  return { ok: false, value: null };
+}
+
+function sanitizeAddress(raw) {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: true, value: {} };
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, value: {} };
+  }
+  const limits = { street: 200, city: 100, state: 32, zip: 20 };
+  const clean = {};
+  for (const [key, maxLen] of Object.entries(limits)) {
+    if (raw[key] === undefined || raw[key] === null) continue;
+    if (typeof raw[key] !== 'string' && typeof raw[key] !== 'number') {
+      return { ok: false, value: {} };
+    }
+    const val = String(raw[key]).trim();
+    if (val.length > maxLen) return { ok: false, value: {} };
+    if (val) clean[key] = val;
+  }
+  return { ok: true, value: clean };
+}
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = requireServiceRoleKey('members/enroll');
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+function escapeIlike(val) {
+  return String(val || '').replace(/[\\%_]/g, '\\$&');
+}
+
+function roundMoney(v) {
+  return Math.round(Number(v) * 100) / 100;
+}
+
+function phoneDigits(val) {
+  return String(val || '').replace(/\D/g, '');
+}
+
+function resolveAuthoritativePlanPrice(plan) {
+  if (!plan || !plan.is_active || isEarnedRewardPlan(plan)) return null;
+  const tier = String(plan.tier || '').toLowerCase();
+  const toNum = (v) => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+  let price = null;
+  if (tier === 'daily') price = toNum(plan.price_daily);
+  else if (tier === 'weekly') price = toNum(plan.price_weekly);
+  else if (tier === 'monthly') price = toNum(plan.price_monthly);
+  else if (tier === 'yearly') price = toNum(plan.price_yearly);
+  else {
+    price = toNum(plan.price_monthly) ?? toNum(plan.price_yearly) ?? toNum(plan.price_weekly) ?? toNum(plan.price_daily);
+  }
+  if (price === null || price <= 0) return null;
+  return roundMoney(price);
+}
+
+export default async function handler(req, res) {
+  try {
+    if (!applyRateLimit(req, res, LIMITS.write)) return;
+
+    if (req.method !== 'POST') {
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
+
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
+
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (staff !== true && denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Enrolling Members')) {
+      return;
+    }
+
+    // Cage money asks for the second factor when the role's policy row is ON.
+    if (!(await guardCageSecondFactor(req, res, staff))) return;
+
+    const body = req.body || {};
+    const {
+      venue_id: rawVenueId,
+      first_name,
+      last_name,
+      email,
+      phone,
+      date_of_birth,
+      id_type,
+      id_number,
+      id_state,
+      id_expiry,
+      photo_url,
+      address,
+      notes,
+      user_id: rawUserId,
+      plan_id,
+      payment_method,
+      amount_collected,
+      staff_pin,
+      operation_id,
+    } = body;
+
+    const venueId = rawVenueId !== undefined && rawVenueId !== null && rawVenueId !== ''
+      ? rawVenueId
+      : staff?.venue_id;
+
+    if (!venueId) {
+      return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
+    }
+    if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
+
+    const trimmedFirst = String(first_name || '').trim();
+    const trimmedLast = String(last_name || '').trim();
+    if (!trimmedFirst || !trimmedLast) {
+      return res.status(400).json({ success: false, error: 'First Name And Last Name Are Required' });
+    }
+    if (trimmedFirst.length > 100 || trimmedLast.length > 100) {
+      return res.status(400).json({ success: false, error: 'First Name And Last Name Must Be 100 Characters Or Fewer' });
+    }
+
+    const trimmedEmail = String(email || '').trim().toLowerCase();
+    if (!trimmedEmail || trimmedEmail.length > 254 || !EMAIL_RE.test(trimmedEmail)) {
+      return res.status(400).json({ success: false, error: 'A Valid Email Address Is Required' });
+    }
+
+    const trimmedPhone = String(phone || '').trim();
+    const digits = phoneDigits(trimmedPhone);
+    if (trimmedPhone.length > 32 || digits.length < 10 || digits.length > 15) {
+      return res.status(400).json({ success: false, error: 'A Complete Phone Number (At Least 10 Digits) Is Required' });
+    }
+
+    const normalizedIdType = id_type ? String(id_type).trim().toLowerCase() : 'drivers_license';
+    if (!ALLOWED_ID_TYPES.has(normalizedIdType)) {
+      return res.status(400).json({ success: false, error: 'Invalid ID Type' });
+    }
+
+    const trimmedIdNumber = id_number ? String(id_number).trim() : '';
+    if (trimmedIdNumber.length > 64) {
+      return res.status(400).json({ success: false, error: 'ID Number Must Be 64 Characters Or Fewer' });
+    }
+
+    const trimmedIdState = id_state ? String(id_state).trim() : '';
+    if (trimmedIdState.length > 16) {
+      return res.status(400).json({ success: false, error: 'Issuing State Must Be 16 Characters Or Fewer' });
+    }
+
+    const trimmedNotes = notes ? String(notes).trim() : '';
+    if (trimmedNotes.length > 2000) {
+      return res.status(400).json({ success: false, error: 'Notes Must Be 2000 Characters Or Fewer' });
+    }
+
+    const photoCheck = validatePhotoUrl(photo_url);
+    if (!photoCheck.ok) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_PHOTO_URL',
+        error: 'Profile Photo Must Be A Valid HTTPS URL Or JPEG/PNG/WebP Image',
+      });
+    }
+
+    const addressCheck = sanitizeAddress(address);
+    if (!addressCheck.ok) {
+      return res.status(400).json({ success: false, error: 'Invalid Address Format' });
+    }
+
+    const dobResult = coerceDateField(date_of_birth);
+    const idExpiryResult = coerceDateField(id_expiry);
+    if (!dobResult.ok || !idExpiryResult.ok) {
+      return res.status(400).json({ success: false, error: 'Invalid Date Format' });
+    }
+
+    if (typeof plan_id !== 'string' || !UUID_RE.test(plan_id.trim())) {
+      return res.status(400).json({ success: false, error: 'Please Select A Membership Plan To Continue' });
+    }
+
+    if (typeof operation_id !== 'string' || !UUID_RE.test(operation_id.trim())) {
+      return res.status(400).json({ success: false, error: 'Valid Enrollment Operation ID Is Required' });
+    }
+
+    const normalizedMethod = String(payment_method || '').trim().toLowerCase();
+    if (!isCashTxPaymentMethod(normalizedMethod)) {
+      return res.status(400).json({ success: false, error: 'Please Select A Valid Payment Method' });
+    }
+
+    const parsedCollected = (typeof amount_collected === 'number' || typeof amount_collected === 'string')
+      ? Number(amount_collected)
+      : NaN;
+    if (!Number.isFinite(parsedCollected) || parsedCollected <= 0 || parsedCollected > 1000000) {
+      return res.status(400).json({ success: false, error: 'Enter The Payment Amount Collected' });
+    }
+
+    const cleanPin = String(staff_pin || '').trim();
+    if (!isEnterableStaffPin(cleanPin)) {
+      return res.status(400).json({ success: false, error: 'Enter A Valid 4 To 6 Digit Employee PIN To Confirm Payment' });
+    }
+
+    let explicitUserId = null;
+    if (rawUserId !== undefined && rawUserId !== null && String(rawUserId).trim() !== '') {
+      if (typeof rawUserId !== 'string' || !UUID_RE.test(rawUserId.trim())) {
+        return res.status(400).json({ success: false, error: 'Invalid Player Account ID' });
+      }
+      explicitUserId = rawUserId.trim();
+    }
+
+    const sb = getSupabase();
+
+    // 1. Verify employee PIN server-side BEFORE touching any member or ledger table.
+    const pinGate = await openPinGate(sb, { staff, venueId, tag: 'member-enroll-pin' });
+    if (pinGate.refusal) {
+      return sendPinRefusal(res, pinGate.refusal);
+    }
+
+    const pinStaff = await verifyPin(venueId, cleanPin);
+    if (!pinStaff || pinStaff.is_active === false || String(pinStaff.venue_id) !== String(venueId)) {
+      const down = await pinGate.fail();
+      if (down) return sendPinRefusal(res, down);
+      return res.status(401).json({
+        success: false,
+        code: 'INVALID_PIN',
+        error: 'Invalid Employee PIN. Payment Was Not Confirmed And Account Was Not Created.',
+      });
+    }
+    if (!hasRole(pinStaff, CASHIER_ROLES)) {
+      const down = await pinGate.fail();
+      if (down) return sendPinRefusal(res, down);
+      return res.status(403).json({
+        success: false,
+        code: 'FORBIDDEN_PIN_ROLE',
+        error: 'Only Cashier, Dual-Rate, Manager, Or Owner PINs Can Confirm Membership Payments.',
+      });
+    }
+
+    // 2. Validate authoritative active paid plan price server-side.
+    const { data: plan, error: planErr } = await sb
+      .from('commander_membership_plans')
+      .select('id, venue_id, tier, name, price_daily, price_weekly, price_monthly, price_yearly, is_active')
+      .eq('id', plan_id.trim())
+      .eq('venue_id', venueId)
+      .maybeSingle();
+
+    if (planErr) {
+      console.warn('[members/enroll] plan lookup error:', planErr.message || planErr);
+      return res.status(500).json({ success: false, error: 'Could Not Load Selected Membership Plan' });
+    }
+    const planPrice = resolveAuthoritativePlanPrice(plan);
+    if (!plan || planPrice === null) {
+      return res.status(400).json({
+        success: false,
+        error: 'Selected Membership Plan Is Inactive Or Has No Price Configured.',
+      });
+    }
+
+    const roundedCollected = roundMoney(parsedCollected);
+    if (roundedCollected < planPrice) {
+      return res.status(400).json({
+        success: false,
+        error: `Amount Collected ($${roundedCollected.toFixed(2)}) Must Be At Least The Membership Price ($${planPrice.toFixed(2)}).`,
+      });
+    }
+    const changeDue = roundMoney(Math.max(0, roundedCollected - planPrice));
+
+    // 3. Check whether this exact operation_id already committed so genuine
+    //    retries after a dropped response reach the authoritative SQL replay
+    //    check instead of failing with DUPLICATE_MEMBER / ALREADY_LINKED.
+    const saleKey = `cashier:${venueId}:enroll_${operation_id.trim()}`;
+    const { data: existingOpTx, error: existingOpErr } = await sb
+      .from('commander_cash_transactions')
+      .select('id')
+      .eq('venue_id', venueId)
+      .eq('idempotency_key', saleKey)
+      .maybeSingle();
+
+    if (existingOpErr) {
+      console.warn('[members/enroll] operation replay lookup failed:', existingOpErr.message || existingOpErr);
+      return res.status(500).json({ success: false, error: 'Could Not Verify Enrollment Operation Status' });
+    }
+    const isExistingOperationReplay = Boolean(existingOpTx?.id);
+
+    // Check duplicate member (name or email in same venue) before atomic insert
+    // for brand-new operations; replays are verified strictly inside the SQL RPC.
+    if (!isExistingOperationReplay) {
+      const { data: nameMatches, error: nameErr } = await sb
+        .from('commander_members')
+        .select(DUPLICATE_MEMBER_SELECT)
+        .eq('venue_id', venueId)
+        .ilike('first_name', escapeIlike(trimmedFirst))
+        .ilike('last_name', escapeIlike(trimmedLast));
+
+      if (nameErr) {
+        console.warn('[members/enroll] duplicate name check failed:', nameErr.message || nameErr);
+        return res.status(500).json({ success: false, error: 'Could Not Check Existing Members' });
+      }
+      if (Array.isArray(nameMatches) && nameMatches.length > 0) {
+        return res.status(409).json({
+          success: false,
+          code: 'DUPLICATE_MEMBER',
+          error: `Member "${trimmedFirst} ${trimmedLast}" Already Exists At This Club`,
+          data: { member: nameMatches[0] },
+        });
+      }
+
+      const { data: emailMatches, error: emailErr } = await sb
+        .from('commander_members')
+        .select(DUPLICATE_MEMBER_SELECT)
+        .eq('venue_id', venueId)
+        .ilike('email', escapeIlike(trimmedEmail));
+
+      if (emailErr) {
+        console.warn('[members/enroll] duplicate email check failed:', emailErr.message || emailErr);
+        return res.status(500).json({ success: false, error: 'Could Not Check Existing Members' });
+      }
+      if (Array.isArray(emailMatches) && emailMatches.length > 0) {
+        return res.status(409).json({
+          success: false,
+          code: 'DUPLICATE_MEMBER',
+          error: `Member With Email "${trimmedEmail}" Already Exists At This Club`,
+          data: { member: emailMatches[0] },
+        });
+      }
+    }
+
+    // 4. Resolve Smarter.Poker player account link:
+    //    - Explicit selection from Step 2 search picker, OR
+    //    - Automatic email match for an existing Smarter.Poker account.
+    let targetUserId = explicitUserId;
+    let linkedProfile = null;
+    if (targetUserId) {
+      const { data: profData, error: profErr } = await sb
+        .from('profiles')
+        .select('id, username, display_name, full_name, avatar_url')
+        .eq('id', targetUserId)
+        .maybeSingle();
+      if (profErr) {
+        console.warn('[members/enroll] profile verify error:', profErr.message || profErr);
+        return res.status(500).json({ success: false, error: 'Could Not Verify Player Account' });
+      }
+      if (!profData) {
+        return res.status(404).json({ success: false, error: 'Selected Smarter.Poker Player Account Was Not Found' });
+      }
+      linkedProfile = profData;
+    } else {
+      const foundByEmail = await findExistingSmarterPokerUserByEmail(sb, trimmedEmail);
+      if (foundByEmail.profile?.id) {
+        targetUserId = foundByEmail.profile.id;
+        linkedProfile = {
+          id: foundByEmail.profile.id,
+          username: foundByEmail.profile.username || null,
+          display_name: foundByEmail.profile.display_name || null,
+          full_name: foundByEmail.profile.full_name || null,
+          avatar_url: foundByEmail.profile.avatar_url || null,
+        };
+      }
+    }
+
+    if (targetUserId && !isExistingOperationReplay) {
+      const { data: dupLinks, error: dupLinkErr } = await sb
+        .from('commander_members')
+        .select('id')
+        .eq('venue_id', venueId)
+        .eq('user_id', targetUserId)
+        .limit(1);
+
+      if (dupLinkErr) {
+        console.warn('[members/enroll] duplicate link check failed:', dupLinkErr.message || dupLinkErr);
+        return res.status(500).json({ success: false, error: 'Could Not Verify Player Account Link' });
+      }
+      if (Array.isArray(dupLinks) && dupLinks.length > 0) {
+        if (explicitUserId) {
+          return res.status(409).json({
+            success: false,
+            code: 'ALREADY_LINKED',
+            error: 'That Smarter.Poker Account Is Already Linked To Another Member In This Room',
+          });
+        }
+        // Email matched an account already linked to another member card in this room; do not fail creation.
+        targetUserId = null;
+        linkedProfile = null;
+      }
+    }
+
+    // 5. Generate collision-safe member_number + qr_code and fetch venue details.
+    const { data: venue, error: venueErr } = await sb
+      .from('poker_venues')
+      .select('id, name, city, state')
+      .eq('id', venueId)
+      .maybeSingle();
+    if (venueErr) {
+      console.warn('[members/enroll] venue lookup warning:', venueErr.message || venueErr);
+    }
+
+    const venueName = venue?.name || 'Club Commander';
+    const prefix = venueName.replace(/[^A-Za-z]/g, '').substring(0, 4).toUpperCase() || 'CLUB';
+
+    const { count: existingCount, error: countErr } = await sb
+      .from('commander_members')
+      .select('id', { count: 'exact', head: true })
+      .eq('venue_id', venueId);
+    if (countErr) {
+      console.warn('[members/enroll] member count error:', countErr.message || countErr);
+      return res.status(500).json({ success: false, error: 'Could Not Generate Member Number' });
+    }
+
+    const baseSeq = (existingCount || 0) + 1;
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, venueId);
+    const bizDay = businessDateKey(new Date(), timeZone, rolloverHour);
+    const cashierName = pinStaff.display_name || pinStaff.name || 'Staff';
+
+    const memberPayloadBase = {
+      first_name: trimmedFirst,
+      last_name: trimmedLast,
+      email: trimmedEmail,
+      phone: trimmedPhone,
+      date_of_birth: dobResult.value ?? null,
+      id_type: normalizedIdType,
+      id_number: trimmedIdNumber || null,
+      id_state: trimmedIdState || null,
+      id_expiry: idExpiryResult.value ?? null,
+      photo_url: photoCheck.value,
+      address: addressCheck.value,
+      notes: trimmedNotes || null,
+      member_type: 'player',
+      user_id: targetUserId,
+      created_by: pinStaff.id || staff?.id || null,
+    };
+
+    // 6. Execute ACID atomic enrollment + payment RPC (retries only on auto member_number 23505).
+    let rpcResult = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const memberNumber = attempt < 3
+        ? `${prefix}-${String(baseSeq + attempt).padStart(5, '0')}`
+        : `${prefix}-${crypto.randomUUID().split('-')[0].slice(0, 6).toUpperCase()}`;
+      const qrCode = `CMD-${venueId}-${crypto.randomUUID().split('-')[0]}`;
+
+      rpcResult = await sb.rpc('commander_enroll_member_with_payment', {
+        p_venue: Number(venueId),
+        p_member: { ...memberPayloadBase, member_number: memberNumber, qr_code: qrCode },
+        p_plan: plan.id,
+        p_price: planPrice,
+        p_method: normalizedMethod,
+        p_actor: pinStaff.id,
+        p_actor_name: cashierName,
+        p_operation: operation_id.trim(),
+        p_day: bizDay,
+        p_timezone: timeZone,
+      });
+
+      if (!rpcResult.error) break;
+      const errText = `${rpcResult.error.message || ''} ${rpcResult.error.details || ''}`.toLowerCase();
+      if (String(rpcResult.error.code) === '23505' && errText.includes('member_number')) {
+        continue;
+      }
+      break;
+    }
+
+    if (rpcResult?.error) {
+      const err = rpcResult.error;
+      if (err.code === '22023') {
+        return res.status(409).json({
+          success: false,
+          code: 'ENROLLMENT_NOT_POSTED',
+          error: err.message || 'Membership Enrollment Could Not Be Completed',
+        });
+      }
+      if (err.code === '23505') {
+        const safeConflictMsg = err.message === 'The Purchase Key Belongs To Another Transaction'
+          ? err.message
+          : 'Duplicate Enrollment Or Receipt Key Conflict';
+        return res.status(409).json({
+          success: false,
+          code: 'DUPLICATE_CONFLICT',
+          error: safeConflictMsg,
+        });
+      }
+      console.error('[members/enroll] atomic RPC failed:', err.code, err.message);
+      return res.status(500).json({
+        success: false,
+        error: 'Enrollment Transaction Unconfirmed. Retry The Same Request.',
+      });
+    }
+
+    const payload = rpcResult.data || {};
+    const createdMember = payload.member;
+    const transaction = payload.transaction;
+    const replayed = Boolean(payload.replayed);
+
+    if (!createdMember || !transaction) {
+      return res.status(500).json({ success: false, error: 'Enrollment Returned Incomplete Result' });
+    }
+
+    // 7. Post-commit audit + Smarter.Poker club auto-connect / signup invite email.
+    let accountLink = {
+      status: targetUserId ? 'linked_existing' : 'invite_pending',
+      email_sent: false,
+      reason: null,
+    };
+
+    if (!replayed) {
+      await logAction({ action: 'cashier_membership', category: 'cashier' }, {
+        venueId: Number(venueId),
+        staffId: pinStaff.id,
+        targetId: transaction.id,
+        targetType: 'commander_cash_transactions',
+        targetName: `${createdMember.first_name} ${createdMember.last_name}`.trim(),
+        metadata: {
+          amount: planPrice,
+          amountCollected: roundedCollected,
+          changeDue,
+          method: normalizedMethod,
+          memberId: createdMember.id,
+          planId: plan.id,
+          enrollment: true,
+        },
+        req,
+      });
+
+      if (targetUserId) {
+        const clubConn = await connectUserToClub(sb, {
+          userId: targetUserId,
+          venueId: Number(venueId),
+          dateOfBirth: dobResult.value ?? null,
+        });
+        const clubUrl = clubConn.socialPageSlug
+          ? `${HUB_BASE_URL}/hub/social-pages/${encodeURIComponent(clubConn.socialPageSlug)}`
+          : `${HUB_BASE_URL}/hub/social-pages?tab=following`;
+
+        const emailRes = await sendMemberClubEmail({
+          email: trimmedEmail,
+          firstName: trimmedFirst,
+          venueName,
+          venueCity: venue?.city || '',
+          venueState: venue?.state || '',
+          mode: 'connected',
+          clubUrl,
+          profileEditUrl: `${HUB_BASE_URL}/hub/profile-edit`,
+        });
+
+        accountLink = {
+          status: 'linked_existing',
+          email_sent: Boolean(emailRes.sent),
+          reason: emailRes.reason || null,
+          club_connected: clubConn.venueFollower || clubConn.pageFollower || clubConn.socialPageFollower,
+        };
+      } else {
+        const invite = await createMemberInviteToken(sb, {
+          venueId: Number(venueId),
+          memberId: createdMember.id,
+          email: trimmedEmail,
+          invitedByStaffId: pinStaff.id || staff?.id || null,
+        });
+
+        if (invite.ok) {
+          const emailRes = await sendMemberClubEmail({
+            email: trimmedEmail,
+            firstName: trimmedFirst,
+            venueName,
+            venueCity: venue?.city || '',
+            venueState: venue?.state || '',
+            mode: 'invite',
+            inviteUrl: invite.inviteUrl,
+            profileEditUrl: `${HUB_BASE_URL}/hub/profile-edit`,
+          });
+          accountLink = {
+            status: emailRes.sent ? 'invite_sent' : 'invite_created',
+            email_sent: Boolean(emailRes.sent),
+            reason: emailRes.reason || null,
+            invite_expires_at: invite.expiresAt,
+          };
+        } else {
+          accountLink = {
+            status: 'invite_failed',
+            email_sent: false,
+            reason: 'invite_token_error',
+          };
+        }
+      }
+    }
+
+    const effectivePhotoUrl = linkedProfile?.avatar_url || createdMember.photo_url || null;
+
+    return res.status(replayed ? 200 : 201).json({
+      success: true,
+      replayed,
+      data: {
+        member: {
+          ...createdMember,
+          effective_photo_url: effectivePhotoUrl,
+        },
+        ...(linkedProfile ? { linked_profile: linkedProfile } : {}),
+        transaction,
+        plan_name: payload.plan_name || plan.name || plan.tier,
+        expires_at: payload.expires_at || createdMember.membership_expires,
+        amount_due: planPrice,
+        amount_collected: roundedCollected,
+        change_due: changeDue,
+        payment_method: normalizedMethod,
+        cashier_name: cashierName,
+        venue_name: venueName,
+        account_link: accountLink,
+      },
+    });
+  } catch (err) {
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('[members/enroll] exception:', err);
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: 'Failed To Enroll Member' });
+    }
+  }
+}

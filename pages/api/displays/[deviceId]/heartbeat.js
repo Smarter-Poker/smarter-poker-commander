@@ -90,35 +90,44 @@ export default async function handler(req, res) {
       const now = new Date().toISOString();
       const telemetry = sanitizeTvTelemetry({
         app_version: body.app_version,
+        build_sha: body.build_sha,
         viewport: body.viewport,
         orientation: body.orientation,
         screen: body.screen,
+        rendered_screen: body.rendered_screen,
       }, now);
+
+      const { data: currentRow, error: readErr } = await getSupabase()
+        .from('commander_table_displays')
+        .select('id, config')
+        .eq('device_id', deviceId)
+        .eq('venue_id', venueId)
+        .maybeSingle();
+      if (readErr) {
+        console.warn('Device heartbeat config read error:', readErr.message || readErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SERVER_ERROR', message: 'Heartbeat Failed' }
+        });
+      }
+      if (!currentRow) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'Display Not Registered' }
+        });
+      }
+
+      const baseCfg = currentRow.config && typeof currentRow.config === 'object' && !Array.isArray(currentRow.config)
+        ? currentRow.config
+        : {};
+      const reloadRequestedAt = typeof baseCfg.reload_requested_at === 'string' && baseCfg.reload_requested_at.trim()
+        ? baseCfg.reload_requested_at.trim()
+        : (Number.isFinite(Number(baseCfg.force_reload_nonce)) && Number(baseCfg.force_reload_nonce) > 0
+            ? new Date(Number(baseCfg.force_reload_nonce)).toISOString()
+            : null);
 
       let configPatch = {};
       if (telemetry) {
-        const { data: currentRow, error: readErr } = await getSupabase()
-          .from('commander_table_displays')
-          .select('config')
-          .eq('device_id', deviceId)
-          .eq('venue_id', venueId)
-          .maybeSingle();
-        if (readErr) {
-          console.warn('Device heartbeat config read error:', readErr.message || readErr);
-          return res.status(500).json({
-            success: false,
-            error: { code: 'SERVER_ERROR', message: 'Heartbeat Failed' }
-          });
-        }
-        if (!currentRow) {
-          return res.status(404).json({
-            success: false,
-            error: { code: 'NOT_FOUND', message: 'Display Not Registered' }
-          });
-        }
-        const baseCfg = currentRow.config && typeof currentRow.config === 'object' && !Array.isArray(currentRow.config)
-          ? currentRow.config
-          : {};
         const nextCfg = { ...baseCfg, telemetry };
         if (JSON.stringify(nextCfg).length <= 4000) {
           configPatch = { config: nextCfg };
@@ -145,7 +154,11 @@ export default async function handler(req, res) {
       }
 
       // Minimum the screen needs - no config, no rotation settings.
-      return res.status(200).json({ success: true, timestamp: now });
+      return res.status(200).json({
+        success: true,
+        timestamp: now,
+        reload_requested_at: reloadRequestedAt,
+      });
     } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
       console.error('[displays/deviceId/heartbeat] Heartbeat error:', error);

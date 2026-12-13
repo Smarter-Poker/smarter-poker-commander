@@ -1451,6 +1451,28 @@ export async function autoPrintReceipt({
     }
   }
 
+  if (html && typeof window !== 'undefined') {
+    try {
+      const {
+        isSilentAutoPrintEnabled,
+        isDesktopSilentPrintAvailable,
+        printHtmlSilentlyViaDesktop,
+      } = await import('./escposPrinter');
+      if ((forceDirect || isSilentAutoPrintEnabled()) && isDesktopSilentPrintAvailable()) {
+        const desktopRes = await printHtmlSilentlyViaDesktop(html);
+        if (desktopRes?.printed) {
+          return {
+            printed: true,
+            method: 'desktop-silent',
+            deviceName: desktopRes.deviceName || '',
+          };
+        }
+      }
+    } catch (err) {
+      console.warn('[receiptTemplates] desktop silent print fallback:', err?.message || err);
+    }
+  }
+
   if (html) {
     const ok = printHtml(html, { title, delayMs });
     return { printed: ok, method: ok ? 'browser' : 'none' };
