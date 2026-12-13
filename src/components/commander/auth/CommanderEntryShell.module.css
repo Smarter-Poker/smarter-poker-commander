@@ -540,7 +540,7 @@
   color: #0b1c2e;
 }
 
-:global(html[data-sd-theme="light"]) .shell :is(.panel, .belowHero) :is(.secondaryAction, .oauthAction) {
+:global(html[data-sd-theme="light"]) .shell :is(.secondaryAction, .oauthAction) {
   border-color: var(--sd-line, #9bb1c7);
   color: #0b1c2e;
 }

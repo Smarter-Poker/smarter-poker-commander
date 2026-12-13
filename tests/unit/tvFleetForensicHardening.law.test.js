@@ -231,7 +231,7 @@ describe('Forensic Hardening — Behavioral Anti-Regression Proofs', () => {
     });
     expect(notFound.statusCode).toBe(404);
 
-    // Real Supabase update error must return 500 SERVER_ERROR (never masked as 404)
+    // Real Supabase update/RPC error must return 500 SERVER_ERROR (never masked as 404)
     const origFrom = currentDb.client.from;
     currentDb.client.from = (table) => {
       const b = origFrom(table);
@@ -246,6 +246,13 @@ describe('Forensic Hardening — Behavioral Anti-Regression Proofs', () => {
         };
       }
       return b;
+    };
+    const origRpc = currentDb.client.rpc;
+    currentDb.client.rpc = (fn, args) => {
+      if (fn === 'fn_commander_display_heartbeat_telemetry') {
+        return Promise.resolve({ data: null, error: { message: 'db connection reset' } });
+      }
+      return origRpc(fn, args);
     };
     const dbErr = await call(deviceHeartbeatHandler, {
       method: 'POST',

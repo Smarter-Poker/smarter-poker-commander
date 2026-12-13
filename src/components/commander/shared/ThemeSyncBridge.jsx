@@ -42,14 +42,67 @@ import { apiData } from '../../../lib/commander/apiShape';
 import { installVersionSkewRecovery } from '../../../lib/commander/versionSkew';
 
 export function classifyAppThemeRoute(pathname) {
-  const p = String(pathname || '');
-  if (p === '/commander/verify-receipt') return 'public';
-  return classifyThemeRoute(p);
+  return classifyThemeRoute(pathname);
+}
+
+export function isTrustedThemeOrigin(origin) {
+  if (typeof origin !== 'string' || !origin) return false;
+  try {
+    const u = new URL(origin);
+    const host = u.hostname.toLowerCase();
+    if (host === 'smarter.poker' || host.endsWith('.smarter.poker')) {
+      return u.protocol === 'https:';
+    }
+    if (host === 'localhost' || host === '127.0.0.1') {
+      return u.protocol === 'http:' || u.protocol === 'https:';
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 const VENUE_THEME_HYDRATE_TS_KEY = 'commander_venue_theme_hydrated_at';
 const VENUE_THEME_HYDRATE_TTL_MS = 5 * 60 * 1000;
 const SYNC_CHANNEL = 'commander-sync';
+
+function getActiveCredentialIdentity() {
+  try {
+    const rawStaff = localStorage.getItem('commander_staff');
+    if (rawStaff) {
+      const s = JSON.parse(rawStaff);
+      return `staff:${s?.venue_id || ''}:${s?.id || s?.user_id || ''}`;
+    }
+    const rawTv = localStorage.getItem('commander_paired_tv_v1');
+    if (rawTv) {
+      const tv = JSON.parse(rawTv);
+      return `tv:${tv?.venue_id || ''}:${tv?.device_id || ''}`;
+    }
+  } catch { /* ignore */ }
+  return '';
+}
+
+function isVenueHydrationFresh(identity) {
+  try {
+    const raw = sessionStorage.getItem(VENUE_THEME_HYDRATE_TS_KEY);
+    if (!raw || !readCachedVenueTheme()) return false;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return false;
+    if (parsed.identity !== identity) return false;
+    return Number(parsed.ts) > 0 && (Date.now() - Number(parsed.ts)) < VENUE_THEME_HYDRATE_TTL_MS;
+  } catch {
+    return false;
+  }
+}
+
+function recordVenueHydration(identity) {
+  try {
+    sessionStorage.setItem(
+      VENUE_THEME_HYDRATE_TS_KEY,
+      JSON.stringify({ identity, ts: Date.now() })
+    );
+  } catch { /* ignore */ }
+}
 
 function buildPassiveAuthHeaders() {
   const headers = {};
@@ -112,14 +165,8 @@ export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false
     const hydrateFromServer = ({ force = false } = {}) => {
       const credKind = hasStaffOrTvCredentials();
       if (!credKind) return;
-      try {
-        if (!force) {
-          const last = Number(sessionStorage.getItem(VENUE_THEME_HYDRATE_TS_KEY) || 0);
-          if (last && Date.now() - last < VENUE_THEME_HYDRATE_TTL_MS && readCachedVenueTheme()) {
-            return;
-          }
-        }
-      } catch {
+      const identity = getActiveCredentialIdentity();
+      if (!force && isVenueHydrationFresh(identity)) {
         return;
       }
 
@@ -140,7 +187,7 @@ export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false
           const payload = apiData(json);
           if (!payload) return;
           if (payload.theme_config) {
-            try { sessionStorage.setItem(VENUE_THEME_HYDRATE_TS_KEY, String(Date.now())); } catch { /* ignore */ }
+            recordVenueHydration(identity);
             writeCachedVenueTheme(payload.theme_config, payload.venue_profile?.timezone || null);
           }
           // Cross-device personal staff preference: hydrate on fresh devices that
@@ -223,26 +270,6 @@ export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false
     let scheduleTimer = null;
 
     const syncDocument = () => {
-      const routeKind = classifyAppThemeRoute(pathname);
-      if (routeKind !== classifyThemeRoute(pathname)) {
-        let urlOverride = null;
-        try {
-          const q = new URLSearchParams(window.location.search).get('theme');
-          if (q === 'light' || q === 'dark') urlOverride = q;
-        } catch { /* ignore */ }
-        const mode = readStoredThemeMode();
-        const venue = readCachedVenueTheme();
-        const osPrefersLight = detectOsPrefersLight();
-        const effective = resolveEffectiveTheme({
-          mode,
-          venueConfig: venue,
-          osPrefersLight,
-          routeKind,
-          urlThemeOverride: urlOverride,
-        });
-        applyThemeToDocument(effective, mode || effective);
-        return;
-      }
       syncCurrentDocumentTheme({ pathname });
     };
 
@@ -314,6 +341,19 @@ export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false
       const msg = event?.data;
       if (!msg || typeof msg !== 'object' || msg.type !== 'smarter-poker:set-theme') return;
       const requested = String(msg.theme || '').trim().toLowerCase();
+      const trustedOrigin = isTrustedThemeOrigin(event?.origin);
+      if (!trustedOrigin) {
+        // Third-party host embedding a club waitlist/clock iframe may preview
+        // light or dark ephemerally without mutating .smarter.poker cookies,
+        // localStorage, or signed-in staff account preferences.
+        if (requested === 'light' || requested === 'dark') {
+          triggerThemeTransition();
+          applyThemeToDocument(requested, requested);
+        } else if (requested === 'reset') {
+          sync();
+        }
+        return;
+      }
       if (requested === 'reset') {
         clearStoredThemeOverride();
         sync();

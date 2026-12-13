@@ -169,33 +169,29 @@ export default async function handler(req, res) {
           }, now);
           const impressionDelta = sanitizeSlideImpressions(body.slide_impressions);
 
-          const { data: currentRow, error: readErr } = await getSupabase()
-              .from('commander_table_displays')
-              .select('id, config, last_heartbeat')
-              .eq('device_id', deviceId)
-              .eq('venue_id', venue_id)
-              .maybeSingle();
-          if (readErr) {
-              console.warn('Heartbeat config read error:', readErr.message);
-              return res.status(500).json({ success: false, error: 'Failed To Record Heartbeat' });
-          }
-          if (!currentRow) {
-              return res.status(404).json({ success: false, error: 'Device Not Registered' });
-          }
+          // Optional read of existing telemetry + last_heartbeat so Wave B 7-day rolling
+          // uptime buckets & degraded_reason merge cleanly before the atomic RPC writes
+          // config.telemetry via jsonb_set (preserving staff config keys & CAS updated_at).
+          let prevTele = {};
+          let prevHeartbeatIso = null;
+          try {
+              const { data: prevRow } = await getSupabase()
+                  .from('commander_table_displays')
+                  .select('config, last_heartbeat')
+                  .eq('device_id', deviceId)
+                  .eq('venue_id', venue_id)
+                  .maybeSingle();
+              if (prevRow) {
+                  prevTele = prevRow.config?.telemetry && typeof prevRow.config.telemetry === 'object'
+                      ? prevRow.config.telemetry
+                      : {};
+                  prevHeartbeatIso = prevRow.last_heartbeat || prevTele.reported_at || null;
+              }
+          } catch { /* non-fatal; authoritative existence & error handling lives in RPC */ }
 
-          const baseCfg = currentRow.config && typeof currentRow.config === 'object' && !Array.isArray(currentRow.config)
-              ? currentRow.config
-              : {};
-          const reloadRequestedAt = typeof baseCfg.reload_requested_at === 'string' && baseCfg.reload_requested_at.trim()
-              ? baseCfg.reload_requested_at.trim()
-              : (Number.isFinite(Number(baseCfg.force_reload_nonce)) && Number(baseCfg.force_reload_nonce) > 0
-                  ? new Date(Number(baseCfg.force_reload_nonce)).toISOString()
-                  : null);
-
-          const prevTele = baseCfg.telemetry && typeof baseCfg.telemetry === 'object' ? baseCfg.telemetry : {};
           const uptimePatch = updateUptimeTelemetry(prevTele, {
               nowMs: Date.parse(now) || Date.now(),
-              lastHeartbeatIso: currentRow.last_heartbeat || prevTele.reported_at || null,
+              lastHeartbeatIso: prevHeartbeatIso,
               degradedReason: body.degraded_reason,
               rttMs: body.rtt_ms,
               downlinkMbps: body.downlink_mbps,
@@ -212,32 +208,17 @@ export default async function handler(req, res) {
               delete mergedTelemetry.degraded_reason;
           }
 
-          let configPatch = {};
-          const nextCfg = {
-              ...baseCfg,
-              telemetry: mergedTelemetry,
-              ...(impressionDelta
-                  ? { slide_impressions: mergeSlideImpressions(baseCfg.slide_impressions, impressionDelta) }
-                  : {}),
-          };
-          if (JSON.stringify(nextCfg).length <= 4000) {
-              configPatch = { config: nextCfg };
-          }
-
-          // 2026-07-25 audit fix: UPDATE only - never create rows from an
-          // unauthenticated heartbeat. Unregistered devices get a 404.
-          const { data: updated, error } = await getSupabase()
-              .from('commander_table_displays')
-              .update({
-                  is_online: true,
-                  last_heartbeat: now,
-                  ...observation,
-                  ...configPatch,
-              })
-              .eq('device_id', deviceId)
-              .eq('venue_id', venue_id)
-              .select('id')
-              .maybeSingle();
+          // Single atomic DB RPC merges config.telemetry via jsonb_set without
+          // clobbering concurrent staff config edits and without bumping updated_at.
+          // Unregistered devices return { found: false } -> HTTP 404.
+          const { data: rpcData, error } = await getSupabase().rpc('fn_commander_display_heartbeat_telemetry', {
+              p_venue_id: Number(venue_id),
+              p_device_id: deviceId,
+              p_telemetry: mergedTelemetry,
+              p_reported_screen: observation.reported_screen ?? null,
+              p_reported_tournament_id: observation.reported_tournament_id ?? null,
+              p_now: now,
+          });
 
           if (error) {
               // 2026-07-25 audit fix: surface update errors instead of swallowing
@@ -245,8 +226,37 @@ export default async function handler(req, res) {
               return res.status(500).json({ success: false, error: 'Failed To Record Heartbeat' });
           }
 
-          if (!updated) {
+          if (!rpcData || rpcData.found === false) {
               return res.status(404).json({ success: false, error: 'Device Not Registered' });
+          }
+
+          const baseCfg = rpcData.config && typeof rpcData.config === 'object' && !Array.isArray(rpcData.config)
+              ? rpcData.config
+              : {};
+          const reloadRequestedAt = typeof rpcData.reload_requested_at === 'string' && rpcData.reload_requested_at.trim()
+              ? rpcData.reload_requested_at.trim()
+              : (typeof baseCfg.reload_requested_at === 'string' && baseCfg.reload_requested_at.trim()
+                  ? baseCfg.reload_requested_at.trim()
+                  : (Number.isFinite(Number(baseCfg.force_reload_nonce)) && Number(baseCfg.force_reload_nonce) > 0
+                      ? new Date(Number(baseCfg.force_reload_nonce)).toISOString()
+                      : null));
+
+          // Phase C Proof-of-Play sponsor slide impressions merge (only when a TV flushes slide counts).
+          if (impressionDelta) {
+              const nextCfg = {
+                  ...baseCfg,
+                  slide_impressions: mergeSlideImpressions(baseCfg.slide_impressions, impressionDelta),
+              };
+              if (JSON.stringify(nextCfg).length <= 4000) {
+                  const { error: impErr } = await getSupabase()
+                      .from('commander_table_displays')
+                      .update({ config: nextCfg })
+                      .eq('device_id', deviceId)
+                      .eq('venue_id', venue_id);
+                  if (impErr) {
+                      console.warn('[displays/heartbeat] slide_impressions merge warning:', impErr.message || impErr);
+                  }
+              }
           }
 
           const credentialRenewal = await renewTvHeartbeatCredential(req, caller, deviceId, getSupabase());

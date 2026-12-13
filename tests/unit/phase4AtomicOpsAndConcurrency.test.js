@@ -51,10 +51,13 @@ vi.mock('../../src/lib/commander/promotionTotals', () => ({
 const { default: expiryHandler } = await import('../../pages/api/comps/expiry.js');
 const { default: jackpotLedgerHandler } = await import('../../pages/api/promotions/jackpot-ledger.js');
 const { default: highHandIdHandler } = await import('../../pages/api/high-hands/[id].js');
+const { default: awardsHandler } = await import('../../pages/api/promotions/[id]/awards.js');
 const { default: awardIdHandler } = await import('../../pages/api/promotions/[id]/awards/[awardId].js');
 const { default: promotionIdHandler } = await import('../../pages/api/promotions/[id].js');
 const { default: compRatesHandler } = await import('../../pages/api/comps/rates.js');
 const { default: displayConfigHandler } = await import('../../pages/api/displays/[deviceId]/config.js');
+const { default: displayHeartbeatHandler } = await import('../../pages/api/displays/heartbeat.js');
+const { default: deviceHeartbeatHandler } = await import('../../pages/api/displays/[deviceId]/heartbeat.js');
 const { default: automationPauseHandler } = await import('../../pages/api/promotions/automation-pause.js');
 
 const {
@@ -65,6 +68,10 @@ const {
 } = await import('../../src/lib/commander/compRateEarning.js');
 const { announceBigWin } = await import('../../src/lib/commander/bigWinTakeover.js');
 const { readAutomationPause, isAutomationPaused } = await import('../../src/lib/commander/automationPause.js');
+const { summarizeCompLiabilityAging } = await import('../../src/lib/commander/compExpiry.js');
+const { buildPromotionsLedger, payoutSource } = await import('../../src/lib/commander/promotionsLedger.js');
+const { verifyReceiptVerificationToken } = await import('../../src/lib/commander/receiptVerification.js');
+const { buildIrsIrisW2gCsv } = await import('../../src/lib/commander/irsEfileExport.js');
 const {
   CONCURRENT_MODIFICATION_CODE,
   CONCURRENT_MODIFICATION_ERROR,
@@ -433,7 +440,7 @@ describe('1. Atomic Postgres RPC Callers', () => {
     expect(db.tables.commander_promotion_awards[0].status).toBe('approved');
   });
 
-  it('hardens jackpot-ledger transfer: single GET entry, rollback on target failure, and receipt preserved on partial failure', async () => {
+  it('executes jackpot-ledger transfer atomically in 1 RPC: single GET entry, P0001 overdraft rollback, and 23505 conflict handling', async () => {
     const now = new Date().toISOString();
     const db = seed({
       commander_jackpot_ledger: [
@@ -441,13 +448,19 @@ describe('1. Atomic Postgres RPC Callers', () => {
       ],
     });
 
-    // 1. Clean transfer shows as a SINGLE transfer entry on GET (paired [TRANSFER_IN:...] filtered out)
+    // 1. Clean transfer executes in a SINGLE RPC call and shows as ONE transfer entry on GET
     const okXfer = await call(jackpotLedgerHandler, {
       method: 'POST',
-      headers: await staffHeader(MANAGER_1),
+      headers: { ...(await staffHeader(MANAGER_1)), 'idempotency-key': 'idem-p5-xfer-1' },
       body: { venue_id: VENUE, pool: 'primary_bbj', target_pool: 'high_hand_pool', entry_type: 'transfer', amount: 200, note: 'Weekly seed' },
     });
     expect(okXfer.statusCode).toBe(200);
+    const xferRpcCalls = db.rpcCalls.filter((c) => c.fn === 'fn_commander_jackpot_ledger_mutate');
+    expect(xferRpcCalls).toHaveLength(1);
+    expect(xferRpcCalls[0].args.p_entry_type).toBe('transfer');
+    expect(xferRpcCalls[0].args.p_target_pool_key).toBe('high_hand_pool');
+    expect(xferRpcCalls[0].args.p_amount_cents).toBe(20000);
+
     const getAfter = await call(jackpotLedgerHandler, {
       method: 'GET',
       headers: await staffHeader(MANAGER_1),
@@ -459,54 +472,31 @@ describe('1. Atomic Postgres RPC Callers', () => {
     const transferEntries = getAfter.body.data.entries.filter((e) => e.entry_type === 'transfer');
     expect(transferEntries).toHaveLength(1);
     expect(transferEntries[0]).toMatchObject({ pool: 'primary_bbj', target_pool: 'high_hand_pool', amount: 200, note: 'Weekly seed' });
-    expect(getAfter.body.data.entries.some((e) => String(e.note || '').includes('[TRANSFER_IN:'))).toBe(false);
+    expect(getAfter.body.data.entries.some((e) => /\[TRANSFER_(?:IN|FROM):/i.test(String(e.note || '')))).toBe(false);
 
-    // 2. Target credit fails -> automatic compensating credit restores source pool balance
-    const realMutate = db.rpcHandlers.fn_commander_jackpot_ledger_mutate;
-    db.rpcHandlers.fn_commander_jackpot_ledger_mutate = (a) => {
-      if (a.p_pool_key === 'backup_bbj' && a.p_entry_type === 'seed_in') {
-        return { data: null, error: { code: 'XX000', message: 'simulated target failure' } };
-      }
-      return realMutate(a);
-    };
-    const rolledBack = await call(jackpotLedgerHandler, {
+    // 2. Transfer overdraft refused atomically with 400 (zero partial debit on source, zero credit on target)
+    const rowsBeforeOverdraft = db.tables.commander_jackpot_ledger.length;
+    const overdraftXfer = await call(jackpotLedgerHandler, {
       method: 'POST',
-      headers: { ...(await staffHeader(MANAGER_1)), 'idempotency-key': 'idem-xfer-rollback' },
-      body: { venue_id: VENUE, pool: 'primary_bbj', target_pool: 'backup_bbj', entry_type: 'transfer', amount: 150 },
+      headers: await staffHeader(MANAGER_1),
+      body: { venue_id: VENUE, pool: 'primary_bbj', target_pool: 'backup_bbj', entry_type: 'transfer', amount: 5000 },
     });
-    expect(rolledBack.statusCode).toBe(500);
-    expect(rolledBack.body.code).toBe('TRANSFER_ROLLED_BACK');
-    const latestSrc = db.tables.commander_jackpot_ledger
-      .filter((r) => r.pool_key === 'primary_bbj')
-      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())[0];
-    expect(latestSrc.balance_after_cents).toBe(80000);
+    expect(overdraftXfer.statusCode).toBe(400);
+    expect(overdraftXfer.body.error).toContain('Insufficient Pool Balance');
+    expect(db.tables.commander_jackpot_ledger).toHaveLength(rowsBeforeOverdraft);
 
-    // 3. Target credit fails AND compensation ALSO fails -> receipt stays reserved (no idem.fail()), retry hits 409 without double-debit
-    let debitCount = 0;
-    db.rpcHandlers.fn_commander_jackpot_ledger_mutate = (a) => {
-      if (a.p_pool_key === 'primary_bbj' && a.p_amount_cents < 0) {
-        debitCount += 1;
-        return realMutate(a);
-      }
-      return { data: null, error: { code: 'XX000', message: 'db down during transfer + compensation' } };
-    };
-    const partial = await call(jackpotLedgerHandler, {
-      method: 'POST',
-      headers: { ...(await staffHeader(MANAGER_1)), 'idempotency-key': 'idem-xfer-partial' },
-      body: { venue_id: VENUE, pool: 'primary_bbj', target_pool: 'backup_bbj', entry_type: 'transfer', amount: 100 },
+    // 3. RPC-level 23505 transfer idempotency conflict maps cleanly to HTTP 409 IDEMPOTENCY_KEY_CONFLICT
+    db.rpcHandlers.fn_commander_jackpot_ledger_mutate = () => ({
+      data: null,
+      error: { code: '23505', message: 'fn_commander_jackpot_ledger_mutate: idempotency_key conflict' },
     });
-    expect(partial.statusCode).toBe(500);
-    expect(partial.body.code).toBe('TRANSFER_PARTIAL_FAILURE');
-    expect(debitCount).toBe(1);
-
-    // Retrying with the exact same Idempotency-Key MUST NOT double-debit source pool
-    const retryAfterPartial = await call(jackpotLedgerHandler, {
+    const conflictXfer = await call(jackpotLedgerHandler, {
       method: 'POST',
-      headers: { ...(await staffHeader(MANAGER_1)), 'idempotency-key': 'idem-xfer-partial' },
-      body: { venue_id: VENUE, pool: 'primary_bbj', target_pool: 'backup_bbj', entry_type: 'transfer', amount: 100 },
+      headers: await staffHeader(MANAGER_1),
+      body: { venue_id: VENUE, pool: 'primary_bbj', target_pool: 'backup_bbj', entry_type: 'transfer', amount: 50 },
     });
-    expect(retryAfterPartial.statusCode).toBe(409);
-    expect(debitCount).toBe(1);
+    expect(conflictXfer.statusCode).toBe(409);
+    expect(conflictXfer.body.code).toBe('IDEMPOTENCY_KEY_CONFLICT');
   });
 
   it('returns 409 when awards/[awardId] void RPC returns a null record', async () => {
@@ -866,5 +856,455 @@ describe('4. PG17 CI proof and Playwright E2E registration wiring', () => {
     const specList = fs.readFileSync(path.join(ROOT, 'scripts/ci/browser-specs.txt'), 'utf8');
     expect(specList).toContain('tests/e2e/phase4-money-roundtrip.spec.ts');
     expect(fs.existsSync(path.join(ROOT, 'tests/e2e/phase4-money-roundtrip.spec.ts'))).toBe(true);
+  });
+});
+
+// ============================================================================
+// 5. Phase 5 Atomic RPC, Signed QR, W-2G TIN & Heartbeat Telemetry Hardening
+// ============================================================================
+describe('5. Phase 5 Atomic RPC, Signed QR, W-2G TIN & Heartbeat Telemetry Hardening', () => {
+  it('high-hands/[id] atomically creates linked fractional award, mints verifiable signed QR, distinguishes rejected P0001, and cascades void via awards/[awardId]', async () => {
+    const now = new Date().toISOString();
+    const db = seed({
+      commander_promotions: [
+        { id: 'promo-hh-p5', venue_id: VENUE, name: 'Hourly High Hand', promotion_type: 'high_hand', prize_type: 'cash', status: 'active' },
+      ],
+      commander_high_hands: [
+        {
+          id: 'hh-p5-1', venue_id: VENUE, promotion_id: 'promo-hh-p5', player_id: 'u-hh-p5',
+          player_name: 'Clara Cents', hand_rank: '9', table_number: 6, prize_amount: 2500.50,
+          verified: true, verified_at: now, status: 'verified', notes: 'Straight Flush', created_at: now,
+        },
+        {
+          id: 'hh-p5-rej', venue_id: VENUE, promotion_id: 'promo-hh-p5', player_id: 'u-hh-p5',
+          player_name: 'Rory Race', hand_rank: '8', table_number: 2, prize_amount: 400,
+          verified: true, verified_at: now, status: 'verified', notes: 'Quads', created_at: now,
+        },
+      ],
+    });
+
+    const payRes = await call(highHandIdHandler, {
+      method: 'PUT',
+      query: { id: 'hh-p5-1' },
+      headers: await staffHeader(MANAGER_1),
+      body: { action: 'pay', approver_pin: PIN_MGR2 },
+    });
+    expect(payRes.statusCode).toBe(200);
+    expect(payRes.body.linked_award_id).toBeTruthy();
+    expect(payRes.body.award).toBeTruthy();
+    expect(payRes.body.award.prize_value).toBe(2500.5);
+    expect(payRes.body.award.metadata.high_hand_id).toBe('hh-p5-1');
+    expect(payRes.body.verification_token).toBeTruthy();
+    expect(payRes.body.verification_url).toContain('/commander/verify-receipt?t=');
+    const verified = verifyReceiptVerificationToken(payRes.body.verification_token);
+    expect(verified).toEqual({
+      valid: true,
+      payload: { k: 'hh', id: 'hh-p5-1', v: VENUE, a: 250050 },
+    });
+    expect(db.tables.commander_print_jobs[0].payload.receipts[0].verification_token).toBe(payRes.body.verification_token);
+    expect(db.tables.commander_print_jobs[0].payload.receipts[0].verification_url).toBe(payRes.body.verification_url);
+    expect(db.rpcCalls.some((c) => c.fn === 'fn_commander_promo_payout_atomic' && c.args.p_linked_promotion_id === 'promo-hh-p5')).toBe(true);
+
+    // Void the linked award -> cascades to cage, W-2G, and commander_high_hands
+    const voidRes = await call(awardIdHandler, {
+      method: 'PUT',
+      query: { id: 'promo-hh-p5', awardId: payRes.body.linked_award_id },
+      headers: await staffHeader(MANAGER_1),
+      body: { action: 'void', notes: 'Disqualified hand' },
+    });
+    expect(voidRes.statusCode).toBe(200);
+    expect(voidRes.body.linked_high_hand_id).toBe('hh-p5-1');
+    expect(voidRes.body.linked_high_hand_voided).toBe(true);
+    expect(voidRes.body.tax_voided_count).toBe(1);
+    expect(db.tables.commander_high_hands.find((h) => h.id === 'hh-p5-1').status).toBe('rejected');
+    expect(db.tables.commander_cash_transactions[0].voided_at).toBeTruthy();
+    expect(db.tables.commander_tax_events).toHaveLength(0);
+
+    // Race where DB rejects high hand before RPC runs -> P0001 with 'rejected' returns distinct error message
+    db.rpcHandlers.fn_commander_promo_payout_atomic = () => ({
+      data: null,
+      error: { code: 'P0001', message: 'fn_commander_promo_payout_atomic: rejected high hand hh-p5-rej cannot be paid' },
+    });
+    const rejRes = await call(highHandIdHandler, {
+      method: 'PUT',
+      query: { id: 'hh-p5-rej' },
+      headers: await staffHeader(MANAGER_1),
+      body: { action: 'pay' },
+    });
+    expect(rejRes.statusCode).toBe(409);
+    expect(rejRes.body.error).toBe('Rejected High Hand Cannot Be Paid');
+  });
+
+  it('promotions/[id]/awards POST mark_paid=true routes atomically through fn_commander_promo_payout_atomic with exact cents and signed QR', async () => {
+    const db = seed({
+      commander_promotions: [
+        { id: 'promo-draw-p5', venue_id: VENUE, name: 'Cash Drawing', promotion_type: 'drawing', prize_type: 'cash', prize_value: 325.75, status: 'active' },
+      ],
+    });
+
+    const createPaid = await call(awardsHandler, {
+      method: 'POST',
+      query: { id: 'promo-draw-p5' },
+      headers: await staffHeader(MANAGER_1),
+      body: {
+        player_id: 'u-draw-1',
+        player_name: 'Devon Draw',
+        prize_value: 325.75,
+        mark_paid: true,
+      },
+    });
+    expect(createPaid.statusCode).toBe(201);
+    expect(createPaid.body.award.status).toBe('paid');
+    expect(createPaid.body.award.prize_value).toBe(325.75);
+    expect(createPaid.body.cage_tx_id).toBeTruthy();
+    expect(createPaid.body.print_job_id).toBeTruthy();
+    expect(createPaid.body.verification_token).toBeTruthy();
+    expect(createPaid.body.verification_url).toContain('/commander/verify-receipt?t=');
+    expect(verifyReceiptVerificationToken(createPaid.body.verification_token)).toEqual({
+      valid: true,
+      payload: { k: 'award', id: String(createPaid.body.award.id), v: VENUE, a: 32575 },
+    });
+    expect(db.tables.commander_cash_transactions).toHaveLength(1);
+    expect(db.tables.commander_cash_transactions[0].amount).toBe(325.75);
+    expect(db.tables.commander_print_jobs[0].payload.receipts[0].verification_token).toBe(createPaid.body.verification_token);
+    expect(db.rpcCalls.some((c) => c.fn === 'fn_commander_promo_payout_atomic' && c.args.p_source_kind === 'award' && c.args.p_action === 'pay')).toBe(true);
+  });
+
+  it('jackpot-ledger emits IRS-valid event_types, carries refused TIN 24% withholding, cross-links promotionsLedger, eliminates phantom house top-up, mirrors house top-up, and mints signed QR', async () => {
+    const now = new Date().toISOString();
+    const db = seed({
+      commander_tax_events: [
+        {
+          id: 'te-prior-refused', venue_id: VENUE, player_id: 'u-refused',
+          event_type: 'high_hand', event_date: '2026-12-01', gross_amount: 1000,
+          tin_status: 'refused', tin_status_at: '2026-12-01T10:00:00Z',
+          withholding_required: true, withholding_rate: 0.24, withholding_amount: 240,
+          w2g_generated: true, created_at: '2026-12-01T10:00:00Z',
+        },
+      ],
+      commander_jackpot_ledger: [
+        { id: 'jl-p5-main', venue_id: VENUE, pool_key: 'primary_bbj', entry_type: 'drop', amount_cents: 250000, balance_after_cents: 250000, created_by: 'Mgr', created_at: now },
+        { id: 'jl-p5-bak', venue_id: VENUE, pool_key: 'backup_bbj', entry_type: 'drop', amount_cents: 30000, balance_after_cents: 30000, created_by: 'Mgr', created_at: now },
+        { id: 'jl-p5-hh', venue_id: VENUE, pool_key: 'high_hand_pool', entry_type: 'drop', amount_cents: 250000, balance_after_cents: 250000, created_by: 'Mgr', created_at: now },
+      ],
+    });
+
+    // 1. Primary BBJ full payout with NO explicit seed_amount -> p_auto_drain_backup=true, zero house top-up, bad_beat_jackpot W-2G with 24% withholding
+    const bbjPay = await call(jackpotLedgerHandler, {
+      method: 'POST',
+      headers: { ...(await staffHeader(MANAGER_1)), 'idempotency-key': 'idem-p5-bbj-1' },
+      body: {
+        venue_id: VENUE,
+        pool: 'primary_bbj',
+        entry_type: 'payout',
+        amount: 2500,
+        winner_name: 'Refused Winner',
+        player_id: 'u-refused',
+        approver_pin: PIN_MGR2,
+        note: 'BBJ Auto Drain',
+      },
+    });
+    expect(bbjPay.statusCode).toBe(200);
+    expect(bbjPay.body.data.pools.primary_bbj).toBe(300);
+    expect(bbjPay.body.data.pools.backup_bbj).toBe(0);
+    expect(bbjPay.body.data.backup_auto_seed.house_topup_cents).toBe(0);
+    expect(bbjPay.body.verification_token).toBeTruthy();
+    expect(bbjPay.body.verification_url).toContain('/commander/verify-receipt?t=');
+    expect(verifyReceiptVerificationToken(bbjPay.body.verification_token)).toEqual({
+      valid: true,
+      payload: { k: 'award', id: bbjPay.body.data.entry.id, v: VENUE, a: 250000 },
+    });
+
+    const bbjRpc = db.rpcCalls.find((c) => c.fn === 'fn_commander_jackpot_ledger_mutate');
+    expect(bbjRpc.args.p_tax_event_type).toBe('bad_beat_jackpot');
+    expect(bbjRpc.args.p_auto_drain_backup).toBe(true);
+    expect(bbjRpc.args.p_seed_amount_cents).toBeNull();
+
+    const bbjTax = bbjPay.body.data.w2g_event;
+    expect(bbjTax.event_type).toBe('bad_beat_jackpot');
+    expect(bbjTax.tin_status).toBe('refused');
+    expect(bbjTax.withholding_required).toBe(true);
+    expect(bbjTax.withholding_rate).toBe(0.24);
+    expect(bbjTax.withholding_amount).toBe(600);
+    expect(bbjTax.notes).toContain(`[RECORD_ID:${bbjPay.body.data.entry.id}]`);
+    expect(bbjTax.notes).toContain(`[Source: pool-payout:${VENUE}:`);
+
+    // 2. High-hand pool payout emits 'high_hand' event_type and 'hh' receipt kind
+    const hhPoolPay = await call(jackpotLedgerHandler, {
+      method: 'POST',
+      headers: { ...(await staffHeader(MANAGER_1)), 'idempotency-key': 'idem-p5-hhpool-1' },
+      body: {
+        venue_id: VENUE,
+        pool: 'high_hand_pool',
+        entry_type: 'payout',
+        amount: 2500,
+        winner_name: 'Hannah High',
+        player_id: 'u-refused',
+        approver_pin: PIN_MGR2,
+      },
+    });
+    expect(hhPoolPay.statusCode).toBe(200);
+    expect(hhPoolPay.body.data.w2g_event.event_type).toBe('high_hand');
+    expect(verifyReceiptVerificationToken(hhPoolPay.body.verification_token).payload.k).toBe('hh');
+
+    // 3. Verify IRS W-2G Box 3 wagerTypeLabel for EVERY RPC-emitted event_type (never falls into 'Poker Tournament')
+    const csv = buildIrsIrisW2gCsv([bbjTax, hhPoolPay.body.data.w2g_event], { name: 'Proof Club' });
+    expect(csv).toContain('Bad Beat Jackpot');
+    expect(csv).toContain('High Hand Promotion');
+    expect(csv).not.toContain('Poker Tournament');
+
+    // 4. Verify promotionsLedger payoutSource + W-2G cross-link on BOTH cage row and pool payout row
+    const cageRow = db.tables.commander_cash_transactions[0];
+    expect(payoutSource(cageRow.idempotency_key)).toBe('jackpot_pool');
+    const builtLedger = buildPromotionsLedger({
+      startIso: new Date(Date.now() - 3600000).toISOString(),
+      endIso: new Date(Date.now() + 3600000).toISOString(),
+      payouts: [cageRow],
+      poolEntries: [{
+        id: bbjPay.body.data.entry.id,
+        at: bbjPay.body.data.entry.at,
+        pool: 'primary_bbj',
+        pool_label: 'Primary Bad Beat',
+        entry_type: 'payout',
+        amount: 2500,
+        actor: 'Manager One',
+      }],
+      taxEvents: [bbjTax],
+    });
+    const cageLedgerRow = builtLedger.rows.find((r) => r.event === 'Cage Payout');
+    const poolLedgerRow = builtLedger.rows.find((r) => r.event === 'Jackpot Pool Payout');
+    expect(cageLedgerRow.kind).toBe('jackpot_pool');
+    expect(cageLedgerRow.w2g_unfiled).toBe(true);
+    expect(cageLedgerRow.tax_event_id).toBe(bbjTax.id);
+    expect(poolLedgerRow.w2g_unfiled).toBe(true);
+    expect(poolLedgerRow.tax_event_id).toBe(bbjTax.id);
+
+    // 5. Explicit seed_amount > backup balance mirrors BOTH seed_in (exact intermediate balance) AND house_topup_entry_id
+    await call(jackpotLedgerHandler, {
+      method: 'POST',
+      headers: await staffHeader(MANAGER_1),
+      body: { venue_id: VENUE, pool: 'backup_bbj', entry_type: 'drop', amount: 150 },
+    });
+    const topupPay = await call(jackpotLedgerHandler, {
+      method: 'POST',
+      headers: await staffHeader(MANAGER_1),
+      body: {
+        venue_id: VENUE,
+        pool: 'primary_bbj',
+        entry_type: 'payout',
+        amount: 300,
+        seed_amount: 400,
+        winner_name: 'Topup Winner',
+      },
+    });
+    expect(topupPay.statusCode).toBe(200);
+    expect(topupPay.body.data.backup_auto_seed.house_topup_amount).toBe(250);
+    expect(topupPay.body.data.backup_auto_seed.house_topup_entry_id).toBeTruthy();
+    const mirrorSeedEntries = topupPay.body.data.auto_seed_entries || [];
+    const seedInMirror = mirrorSeedEntries.find((e) => e.id === topupPay.body.data.backup_auto_seed.seed_in_entry_id);
+    const houseMirror = mirrorSeedEntries.find((e) => e.id === topupPay.body.data.backup_auto_seed.house_topup_entry_id);
+    expect(seedInMirror).toMatchObject({ entry_type: 'seed_in', amount: 150, balance_after: 150 });
+    expect(houseMirror).toMatchObject({ entry_type: 'seed', amount: 250, balance_after: 400 });
+  });
+
+  it('comps/expiry validates venue_id, maps 22023 -> 400, paginates >500 expiring/eligible members via p_member_offset, and sorts deterministically', async () => {
+    const now = Date.now();
+    const expiringMembers = Array.from({ length: 505 }, (_, i) => ({
+      id: `m-exp-${String(i + 1).padStart(4, '0')}`,
+      venue_id: VENUE,
+      first_name: 'Exp',
+      last_name: String(i + 1),
+      comp_balance: 25,
+      last_visit: new Date(now - 82 * 86400000).toISOString(),
+      created_at: new Date(now - 200 * 86400000).toISOString(),
+    }));
+    const db = seed({ commander_members: expiringMembers });
+
+    // 1. Invalid venue_id rejected with 400
+    const badVenue = await call(expiryHandler, {
+      method: 'GET',
+      headers: await staffHeader({ ...OWNER, venue_id: null }),
+      query: { venue_id: 'not-a-number' },
+    });
+    expect(badVenue.statusCode).toBe(400);
+
+    // 2. Paginated send_warnings across 505 expiring members calls p_member_offset=0 and p_member_offset=500
+    const warnRes = await call(expiryHandler, {
+      method: 'POST',
+      headers: await staffHeader(OWNER),
+      body: { venue_id: VENUE, action: 'send_warnings' },
+    });
+    expect(warnRes.statusCode).toBe(200);
+    expect(warnRes.body.data.warned_count).toBe(505);
+    expect(warnRes.body.data.total_eligible_warnings).toBe(505);
+    const agingCalls = db.rpcCalls.filter((c) => c.fn === 'fn_commander_comp_liability_aging');
+    expect(agingCalls.map((c) => c.args.p_member_offset)).toEqual([0, 500]);
+
+    // 3. Deterministic ID tiebreaker in summarizeCompLiabilityAging
+    const tied = summarizeCompLiabilityAging([
+      { id: 'mem-z', comp_balance: 50, last_visit: new Date(now - 82 * 86400000).toISOString() },
+      { id: 'mem-a', comp_balance: 50, last_visit: new Date(now - 82 * 86400000).toISOString() },
+      { id: 'mem-m', comp_balance: 50, last_visit: new Date(now - 120 * 86400000).toISOString() },
+      { id: 'mem-b', comp_balance: 50, last_visit: new Date(now - 120 * 86400000).toISOString() },
+    ], { expiryDays: 90, warningDays: 14, now: new Date(now) });
+    expect(tied.expiring_soon_members.map((m) => m.id)).toEqual(['mem-a', 'mem-z']);
+    expect(tied.eligible_members.map((m) => m.id)).toEqual(['mem-b', 'mem-m']);
+
+    // 4. SQLSTATE 22023 from RPC maps cleanly to HTTP 400
+    db.rpcHandlers.fn_commander_comp_liability_aging = () => ({
+      data: null,
+      error: { code: '22023', message: 'fn_commander_comp_liability_aging: p_expiry_days must be >= 0' },
+    });
+    const invalidParam = await call(expiryHandler, {
+      method: 'GET',
+      headers: await staffHeader(OWNER),
+      query: { venue_id: String(VENUE) },
+    });
+    expect(invalidParam.statusCode).toBe(400);
+  });
+
+  it('CAS race-loss readback returns fresh current_updated_at (never null) across promotions/[id], comps/rates, and displays/[deviceId]/config', async () => {
+    const t0 = '2026-12-13T01:00:00.000Z';
+    const tWinner = '2026-12-13T09:00:00.000Z';
+    const db = seed({
+      commander_promotions: [{
+        id: 'promo-race', venue_id: VENUE, name: 'Race Promo', promotion_type: 'high_hand',
+        prize_value: 200, status: 'active', updated_at: t0,
+      }],
+      commander_comp_rates: [{
+        id: 'rate-race', venue_id: VENUE, name: 'Race Rate', rate_type: 'hourly',
+        comp_value: 2, is_default: false, updated_at: t0,
+      }],
+      commander_table_displays: [{
+        id: 'disp-race', device_id: 'tv-race-1', venue_id: VENUE,
+        display_mode: 'waitlist', rotation_screens: ['waitlist'],
+        rotation_interval: 15, is_active: true, updated_at: t0,
+      }],
+    });
+
+    // Inject mid-flight concurrent writer after first maybeSingle read on each table
+    const origFrom = db.client.from;
+    const raced = new Set();
+    db.client.from = (table) => {
+      const b = origFrom(table);
+      if (['commander_promotions', 'commander_comp_rates', 'commander_table_displays'].includes(table) && !raced.has(table)) {
+        const origMaybe = b.maybeSingle;
+        b.maybeSingle = async () => {
+          const out = await origMaybe.call(b);
+          if (!raced.has(table) && out.data?.updated_at === t0) {
+            raced.add(table);
+            const live = db.tables[table][0];
+            live.updated_at = tWinner;
+          }
+          return out;
+        };
+      }
+      return b;
+    };
+
+    const pRes = await call(promotionIdHandler, {
+      method: 'PUT',
+      query: { id: 'promo-race' },
+      headers: await staffHeader(MANAGER_1),
+      body: { name: 'Loser Edit', expected_updated_at: t0 },
+    });
+    expect(pRes.statusCode).toBe(409);
+    expect(pRes.body.current_updated_at).toBe(tWinner);
+
+    const rRes = await call(compRatesHandler, {
+      method: 'PUT',
+      headers: await staffHeader(MANAGER_1),
+      body: { id: 'rate-race', comp_value: 5, expected_updated_at: t0 },
+    });
+    expect(rRes.statusCode).toBe(409);
+    expect(rRes.body.current_updated_at).toBe(tWinner);
+
+    const dRes = await call(displayConfigHandler, {
+      method: 'PATCH',
+      query: { deviceId: 'tv-race-1' },
+      headers: await staffHeader(MANAGER_1),
+      body: { rotation_interval: 30, expected_updated_at: t0 },
+    });
+    expect(dRes.statusCode).toBe(409);
+    expect(dRes.body.current_updated_at).toBe(tWinner);
+  });
+
+  it('both heartbeat routes call fn_commander_display_heartbeat_telemetry, capture all Fire TV Pro telemetry, preserve staff config, and do not bump CAS updated_at', async () => {
+    const t0 = '2026-12-13T01:00:00.000Z';
+    const db = seed({
+      commander_table_displays: [{
+        id: 'disp-hb-1', device_id: 'tv-hb-1', venue_id: VENUE,
+        display_mode: 'waitlist', rotation_screens: ['waitlist'],
+        rotation_interval: 15, is_online: false, updated_at: t0,
+        config: {
+          tv_schedule: { enabled: true },
+          audio_profile: { volume: 75 },
+          reload_requested_at: '2026-12-13T00:30:00.000Z',
+        },
+      }],
+    });
+
+    // 1. /api/displays/[deviceId]/heartbeat captures ALL Fire TV Pro fields + reported_screen
+    const devHb = await call(deviceHeartbeatHandler, {
+      method: 'POST',
+      query: { deviceId: 'tv-hb-1' },
+      headers: await staffHeader(MANAGER_1),
+      body: {
+        screen: 'waitlist',
+        app_version: '2.9.0',
+        viewport: '1920x1080',
+        orientation: 'landscape',
+        is_fullscreen: true,
+        wake_lock: 'screen+video',
+        stage_scale: 1.25,
+        rotation_deg: 0,
+        overscan_pct: 2.5,
+        is_fire_tv: true,
+        audio_unlocked: true,
+      },
+    });
+    expect(devHb.statusCode).toBe(200);
+    expect(devHb.body.reload_requested_at).toBe('2026-12-13T00:30:00.000Z');
+    const rowAfterDev = db.tables.commander_table_displays[0];
+    expect(rowAfterDev.updated_at).toBe(t0);
+    expect(rowAfterDev.reported_screen).toBe('waitlist');
+    expect(rowAfterDev.config.tv_schedule).toEqual({ enabled: true });
+    expect(rowAfterDev.config.audio_profile).toEqual({ volume: 75 });
+    expect(rowAfterDev.config.telemetry).toMatchObject({
+      is_fullscreen: true,
+      wake_lock: 'screen+video',
+      stage_scale: 1.25,
+      rotation_deg: 0,
+      overscan_pct: 2.5,
+      is_fire_tv: true,
+      audio_unlocked: true,
+    });
+
+    // 2. /api/displays/heartbeat also uses fn_commander_display_heartbeat_telemetry and preserves updated_at
+    const mainHb = await call(displayHeartbeatHandler, {
+      method: 'POST',
+      headers: await staffHeader(MANAGER_1),
+      body: {
+        device_id: 'tv-hb-1',
+        screen: 'promotions',
+        is_fire_tv: true,
+        is_fullscreen: true,
+      },
+    });
+    expect(mainHb.statusCode).toBe(200);
+    expect(db.tables.commander_table_displays[0].updated_at).toBe(t0);
+    expect(db.tables.commander_table_displays[0].reported_screen).toBe('promotions');
+    expect(db.rpcCalls.filter((c) => c.fn === 'fn_commander_display_heartbeat_telemetry')).toHaveLength(2);
+
+    // 3. Subsequent staff CAS edit with original t0 STILL SUCCEEDS (no false 409 from heartbeats!)
+    const cfgSave = await call(displayConfigHandler, {
+      method: 'PATCH',
+      query: { deviceId: 'tv-hb-1' },
+      headers: await staffHeader(MANAGER_1),
+      body: { rotation_interval: 20, expected_updated_at: t0 },
+    });
+    expect(cfgSave.statusCode).toBe(200);
+    expect(cfgSave.body.data.display.rotation_interval).toBe(20);
+    expect(cfgSave.body.data.display.updated_at).not.toBe(t0);
   });
 });
