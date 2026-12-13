@@ -24,10 +24,16 @@ import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
 import {
   ANNOUNCER_VOICES,
   ANNOUNCER_VOICE_EVENT,
+  AUDIO_LOCK_EVENT,
   DEFAULT_ANNOUNCER_VOICE,
+  PAUSE_REASON_PRESETS,
   getSelectedAnnouncerVoice,
+  hasSavedLocalAnnouncerVoice,
   setSelectedAnnouncerVoice,
   normalizeAnnouncerVoice,
+  getAudioUnlockState,
+  armRoomAudio,
+  preloadAnnouncerVoice,
   previewAnnouncerVoice,
 } from '../../../../src/lib/commander/announcementVoices';
 import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
@@ -164,6 +170,13 @@ function formatClock(seconds) {
 // break call.
 const FLOOR_ANNOUNCEMENTS = [
   {
+    key: 'tournament_starting', label: 'Shuffle Up & Deal', icon: Play, color: '#F2F7FF',
+    message: 'Tournament Starting - Shuffle Up And Deal', messageType: 'announcement', durationSeconds: 180,
+    notifyType: 'custom',
+    notifyMessage: 'Attention Players, Welcome To The Tournament. Shuffle Up And Deal.',
+    clipKey: 'tournament_starting'
+  },
+  {
     key: 'break', label: 'Break Time', icon: Coffee, color: '#F2F7FF',
     message: 'Break Time', messageType: 'announcement', durationSeconds: 300,
     notifyType: 'break', clipKey: 'break_started'
@@ -181,6 +194,13 @@ const FLOOR_ANNOUNCEMENTS = [
     clipKey: 'registration_closing'
   },
   {
+    key: 'hand_for_hand', label: 'Hand-For-Hand', icon: Hand, color: '#EF4444',
+    message: 'Hand-For-Hand Play Active', messageType: 'hand_for_hand', durationSeconds: 300,
+    notifyType: 'custom',
+    notifyMessage: 'Attention Players, We Are Now Hand For Hand. Dealers Please Hold After The Current Hand.',
+    clipKey: 'hand_for_hand'
+  },
+  {
     key: 'final_table', label: 'Final Table', icon: Star, color: '#F2F7FF',
     message: 'Final Table', messageType: 'announcement', durationSeconds: 300,
     notifyType: 'final_table', clipKey: 'final_table'
@@ -191,6 +211,20 @@ const FLOOR_ANNOUNCEMENTS = [
     notifyType: 'custom',
     notifyMessage: 'Color Up In Progress. Please Stack Your Chips For The Race.',
     clipKey: 'color_up'
+  },
+  {
+    key: 'last_hand', label: 'Last Hand (3 More Hands)', icon: Clock, color: '#F2F7FF',
+    message: 'Last Hand - Deal Three More Hands', messageType: 'alert', durationSeconds: 180,
+    notifyType: 'custom',
+    notifyMessage: 'Attention Dealers, Please Finish The Current Hand And Deal Three More Hands.',
+    clipKey: 'last_hand'
+  },
+  {
+    key: 'seats_open', label: 'Seats Open', icon: Users, color: '#F2F7FF',
+    message: 'Seats Open - Check In At Brush Desk', messageType: 'announcement', durationSeconds: 180,
+    notifyType: 'custom',
+    notifyMessage: 'Attention Poker Players, Seats Are Now Open. Please Check In With The Brush Desk.',
+    clipKey: 'seats_open'
   }
 ];
 
@@ -274,6 +308,7 @@ export default function TDClock() {
   const [actionLoading, setActionLoading] = useState(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [messageText, setMessageText] = useState('');
+  const [broadcastOverPa, setBroadcastOverPa] = useState(true);
   const [showMessage, setShowMessage] = useState(false);
   const [showEndConfirm, setShowEndConfirm] = useState(false);
   // Key of the floor announcement currently being sent (banner + push).
@@ -288,6 +323,7 @@ export default function TDClock() {
   // Voice PA Announcements toggle & selected human announcer voice (persisted in localStorage)
   const [paEnabled, setPaEnabled] = useState(false);
   const [announcerVoice, setAnnouncerVoice] = useState(DEFAULT_ANNOUNCER_VOICE);
+  const [audioLockState, setAudioLockState] = useState('unknown');
 
   // Synchronized Hand-For-Hand Table Tracker state
   const [h4hState, setH4hState] = useState(null);
@@ -296,10 +332,10 @@ export default function TDClock() {
   // ── Toast notification state ──
   const [toast, setToast] = useState(null);
 
-  // ── Toast auto-dismiss ──
+  // ── Toast auto-dismiss (5s when an Undo action is attached) ──
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
+    const t = setTimeout(() => setToast(null), toast.undoAction ? 5500 : 4000);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -314,6 +350,8 @@ export default function TDClock() {
   const activeTournament = useRef(tournamentId);
   activeTournament.current = tournamentId;
   const warnedLevelRef = useRef(null);
+  const warned30LevelRef = useRef(null);
+  const warned10LevelRef = useRef(null);
   const lastAnnouncedLevelRef = useRef(null);
   const lastManualBreakRef = useRef(null);
   const paEnabledRef = useRef(false);
@@ -325,23 +363,47 @@ export default function TDClock() {
       const enabled = saved === 'true' || saved === '1';
       setPaEnabled(enabled);
       paEnabledRef.current = enabled;
+      if (enabled) preloadAnnouncerVoice(getSelectedAnnouncerVoice()).catch(() => {});
     } catch { /* storage unavailable */ }
     const voice = getSelectedAnnouncerVoice();
     setAnnouncerVoice(voice);
     announcerVoiceRef.current = voice;
+    setAudioLockState(getAudioUnlockState());
+    // Inherit venue-wide default announcer voice when this tablet has no local override
+    if (!hasSavedLocalAnnouncerVoice()) {
+      commanderFetch('/api/commander/settings')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => {
+          const roomVoice = j?.data?.default_announcer_voice;
+          if (roomVoice && !hasSavedLocalAnnouncerVoice()) {
+            const norm = normalizeAnnouncerVoice(roomVoice);
+            setAnnouncerVoice(norm);
+            announcerVoiceRef.current = norm;
+          }
+        })
+        .catch(() => {});
+    }
     const onVoiceChange = (ev) => {
       const next = normalizeAnnouncerVoice(ev?.detail?.voiceId || getSelectedAnnouncerVoice());
       setAnnouncerVoice(next);
       announcerVoiceRef.current = next;
     };
+    const onLockChange = (ev) => {
+      setAudioLockState(ev?.detail?.state || getAudioUnlockState());
+    };
     window.addEventListener(ANNOUNCER_VOICE_EVENT, onVoiceChange);
-    return () => window.removeEventListener(ANNOUNCER_VOICE_EVENT, onVoiceChange);
+    window.addEventListener(AUDIO_LOCK_EVENT, onLockChange);
+    return () => {
+      window.removeEventListener(ANNOUNCER_VOICE_EVENT, onVoiceChange);
+      window.removeEventListener(AUDIO_LOCK_EVENT, onLockChange);
+    };
   }, []);
 
   const handleSelectAnnouncerVoice = (nextId) => {
     const saved = setSelectedAnnouncerVoice(nextId);
     setAnnouncerVoice(saved);
     announcerVoiceRef.current = saved;
+    if (paEnabledRef.current) preloadAnnouncerVoice(saved).catch(() => {});
   };
 
   const togglePaAnnouncements = () => {
@@ -505,6 +567,16 @@ export default function TDClock() {
               }
             );
           }
+        }
+
+        // 30-second and 10-second end-of-level countdown cues
+        if (prev != null && prev > 30 && nextSecs <= 30 && nextSecs > 10 && warned30LevelRef.current !== currentIdx) {
+          warned30LevelRef.current = currentIdx;
+          playTone({ freq: 880, duration: 0.14, gain: 0.18 });
+        }
+        if (prev != null && prev > 10 && nextSecs <= 10 && nextSecs > 0 && warned10LevelRef.current !== currentIdx) {
+          warned10LevelRef.current = currentIdx;
+          playTone({ freq: 1174.66, duration: 0.18, gain: 0.22 });
         }
 
         // Level end alert
@@ -673,8 +745,29 @@ export default function TDClock() {
               force: true,
               clipKey: clipSpec.clipKey,
               voiceId: announcerVoiceRef.current,
+              dedupeKey: `td:${tournamentId}:${action}`,
             });
           }
+        }
+        if (action === 'pause' && !extra._undo) {
+          setToast({
+            type: 'success',
+            text: extra.pause_reason ? `Clock Paused (${extra.pause_reason}).` : 'Clock Paused.',
+            undoLabel: 'Undo Pause',
+            undoAction: 'resume',
+          });
+        } else if (action === 'resume' && !extra._undo) {
+          setToast({
+            type: 'success',
+            text: 'Clock Resumed.',
+            undoLabel: 'Undo Resume',
+            undoAction: 'pause',
+          });
+        } else if (action === 'set_pause_reason') {
+          setToast({
+            type: 'success',
+            text: extra.pause_reason ? `Pause Reason Set: ${extra.pause_reason}.` : 'Pause Reason Cleared.',
+          });
         }
         broadcastChange('tournaments');
         return true;
@@ -886,9 +979,16 @@ export default function TDClock() {
         setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Broadcast Failed. Please Try Again.') });
         return;
       }
+      const spokenText = messageText.trim();
+      if (broadcastOverPa && spokenText) {
+        announceCustom(spokenText, { force: true, voiceId: announcerVoiceRef.current });
+      }
       setMessageText('');
       setShowMessage(false);
-      setToast({ type: 'success', text: 'Message Is On The Clock Displays.' });
+      setToast({
+        type: 'success',
+        text: broadcastOverPa ? 'Message Broadcast To Displays And Room PA.' : 'Message Is On The Clock Displays.',
+      });
       await fetchFloor();
       broadcastChange('tournaments');
     } catch (err) {
@@ -1195,6 +1295,20 @@ export default function TDClock() {
                 >
                   Preview
                 </SatinButton>
+                {paEnabled && audioLockState === 'locked' && (
+                  <SatinButton
+                    variant="primary"
+                    type="button"
+                    onClick={() => {
+                      armRoomAudio(announcerVoice);
+                      setAudioLockState('armed');
+                      setToast({ type: 'success', text: 'Room Audio Armed.' });
+                    }}
+                    className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-bold text-white"
+                  >
+                    Arm Audio
+                  </SatinButton>
+                )}
               </div>
               {nextColorUp && (
                 <div className="w-full pt-2 mt-1 border-t border-[#1E3A5F] flex items-center gap-2 text-xs text-[#F2F7FF]">
@@ -1294,32 +1408,64 @@ export default function TDClock() {
             )}
 
             {/* PAUSED state banner when paused outside a break */}
-            {isPaused && !onBreak && (
-              <div className="w-full max-w-lg mb-5 p-4 rounded-2xl bg-[#DC2626]/15 border-2 border-[#EF4444]/50">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-11 h-11 rounded-full bg-[#DC2626]/25 flex items-center justify-center flex-shrink-0">
-                      <Pause className="w-6 h-6 text-[#F2F7FF]" />
+            {isPaused && !onBreak && (() => {
+              const pausedAtMs = clockState.pausedAt ? new Date(clockState.pausedAt).getTime() : NaN;
+              const pausedElapsedSec = Number.isFinite(pausedAtMs) && nowMs
+                ? Math.max(0, Math.floor((nowMs - pausedAtMs) / 1000))
+                : null;
+              const currentReason = clockState.pause_reason || null;
+              return (
+                <div className="w-full max-w-lg mb-5 p-4 rounded-2xl bg-[#DC2626]/15 border-2 border-[#EF4444]/50 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-11 h-11 rounded-full bg-[#DC2626]/25 flex items-center justify-center flex-shrink-0">
+                        <Pause className="w-6 h-6 text-[#F2F7FF]" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h2 className="text-base font-bold text-[#F2F7FF] uppercase tracking-wider">Clock Paused</h2>
+                          {pausedElapsedSec !== null && (
+                            <span data-testid="td-paused-elapsed" className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-[#0A1829] border border-[#EF4444]/50 text-[#F2F7FF]">
+                              Paused {formatClock(pausedElapsedSec)}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#BDD0E2] mt-0.5">
+                          Countdown Frozen At {formatClock(breakSecondsLeft)}{currentReason ? ` · ${currentReason}` : ''}.
+                        </p>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <h2 className="text-base font-bold text-[#F2F7FF] uppercase tracking-wider">Clock Paused</h2>
-                      <p className="text-xs text-[#BDD0E2]">
-                        Countdown Frozen At {formatClock(breakSecondsLeft)}.
-                      </p>
-                    </div>
+                    <SatinButton variant="primary"
+                      onClick={() => clockAction('resume')}
+                      disabled={!!actionLoading}
+                      className="h-11 px-4 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 flex-shrink-0 disabled:opacity-50"
+                    >
+                      {actionLoading === 'resume'
+                        ? <><Loader2 className="w-4 h-4 animate-spin" /> Resuming...</>
+                        : <><Play className="w-4 h-4" /> Resume Clock</>}
+                    </SatinButton>
                   </div>
-                  <SatinButton variant="primary"
-                    onClick={() => clockAction('resume')}
-                    disabled={!!actionLoading}
-                    className="h-11 px-4 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 flex-shrink-0 disabled:opacity-50"
-                  >
-                    {actionLoading === 'resume'
-                      ? <><Loader2 className="w-4 h-4 animate-spin" /> Resuming...</>
-                      : <><Play className="w-4 h-4" /> Resume Clock</>}
-                  </SatinButton>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#EF4444]/25">
+                    <span className="text-[11px] font-semibold text-[#BDD0E2] mr-1">Reason On TV:</span>
+                    {PAUSE_REASON_PRESETS.map((reason) => {
+                      const active = currentReason === reason;
+                      return (
+                        <SatinButton
+                          key={reason}
+                          type="button"
+                          variant={active ? 'primary' : 'secondary'}
+                          disabled={!!actionLoading}
+                          onClick={() => clockAction('set_pause_reason', { pause_reason: active ? null : reason })}
+                          className="min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-bold text-[#F2F7FF]"
+                        >
+                          {reason}
+                        </SatinButton>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Controls */}
             <div className="flex items-center gap-3 mb-3">
@@ -1645,6 +1791,15 @@ export default function TDClock() {
                     className="px-3 py-2 rounded-lg text-[#BDD0E2] text-xs active:bg-[#1B3753]">{q}</SatinButton>
                 ))}
               </div>
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#F2F7FF] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={broadcastOverPa}
+                  onChange={(e) => setBroadcastOverPa(e.target.checked)}
+                  className="w-4 h-4 accent-[#1054AE]"
+                />
+                Also Announce Over Room PA
+              </label>
               <div className="flex gap-3">
                 <SatinButton variant="secondary" onClick={() => setShowMessage(false)}
                   className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</SatinButton>
@@ -1716,6 +1871,20 @@ export default function TDClock() {
           maxWidth: 360,
         }}>
           <span>{toast.text}</span>
+          {toast.undoAction && (
+            <SatinButton
+              variant="secondary"
+              type="button"
+              onClick={() => {
+                const act = toast.undoAction;
+                setToast(null);
+                clockAction(act, { _undo: true });
+              }}
+              className="min-h-[28px] px-2.5 py-1 rounded-md text-xs font-bold text-white"
+            >
+              {toast.undoLabel || 'Undo'}
+            </SatinButton>
+          )}
           <button onClick={() => setToast(null)} style={{
             background: 'none', border: 'none', color: '#fff',
             cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,

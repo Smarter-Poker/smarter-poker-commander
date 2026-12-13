@@ -31,7 +31,7 @@ import {
 } from '../../../../src/lib/commander/receiptTemplates';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
-const REPORT_ARRAYS = ['corrections', 'entries', 'cashiers', 'activities', 'discrepancies', 'unpaid_itm', 'standings', 'w2g_candidates', 'bounty_leaderboard'];
+const REPORT_ARRAYS = ['corrections', 'entries', 'cashiers', 'activities', 'discrepancies', 'unpaid_itm', 'standings', 'w2g_candidates', 'bounty_leaderboard', 'pause_history'];
 const REPORT_OBJECTS = ['summary', 'tournament', 'counts', 'variance', 'expected_in', 'actual_in', 'expected_out', 'actual_out', 'derivation'];
 
 /** One shape for every report tab, whatever the server sent. */
@@ -70,6 +70,16 @@ const ACTIVITY_FILTERS = [
     { key: 'rebuy', label: 'Rebuy' },
     { key: 'addon', label: 'Add-On' },
 ];
+
+function formatPauseDuration(seconds) {
+    const s = Math.max(0, Math.round(Number(seconds) || 0));
+    const hrs = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    const rem = s % 60;
+    if (hrs > 0) return `${hrs}h ${mins}m ${rem}s`;
+    if (mins > 0) return `${mins}m ${rem}s`;
+    return `${rem}s`;
+}
 
 function formatMoney(n) {
     const num = Number(n);
@@ -790,6 +800,37 @@ td.num, th.num { text-align: right; }
                             {tab === 'activity' && reportData && (
                                 <div className="space-y-4">
                                     <SummaryCard label="Total Events" value={reportData.total_events || 0} />
+
+                                    {((reportData.pause_history || []).length > 0 || Number(reportData.total_paused_ms) > 0) && (
+                                        <div className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
+                                            <div className="px-4 py-2.5 border-b border-[#445E77] flex items-center justify-between gap-2">
+                                                <h3 className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">Clock Pause History</h3>
+                                                <span className="text-xs text-[#BDD0E2] tabular-nums">
+                                                    {(reportData.pause_history || []).length} Pause{(reportData.pause_history || []).length === 1 ? '' : 's'} · Total {formatPauseDuration(Math.round((Number(reportData.total_paused_ms) || 0) / 1000))}
+                                                </span>
+                                            </div>
+                                            <div className="divide-y divide-[#445E77]">
+                                                {(reportData.pause_history || []).slice().reverse().map((p, idx) => (
+                                                    <div key={`${p.pausedAt || idx}-${idx}`} className="px-4 py-2.5 flex items-center justify-between gap-3">
+                                                        <div className="min-w-0">
+                                                            <p className="text-sm font-medium text-[#F2F7FF] truncate">
+                                                                {p.reason || 'Clock Paused'}
+                                                            </p>
+                                                            <p className="text-xs text-[#BDD0E2]">
+                                                                {p.pausedAt ? new Date(p.pausedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
+                                                                {p.actor ? ` · ${p.actor}` : ''}
+                                                            </p>
+                                                        </div>
+                                                        <span className="text-xs font-semibold text-[#F2F7FF] tabular-nums flex-shrink-0">
+                                                            {p.resumedAt && Number.isFinite(Number(p.durationSeconds))
+                                                                ? formatPauseDuration(p.durationSeconds)
+                                                                : 'Active Pause'}
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
 
                                     <div className="flex gap-1.5 overflow-x-auto pb-1">
                                         {ACTIVITY_FILTERS.map(f => (

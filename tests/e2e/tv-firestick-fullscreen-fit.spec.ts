@@ -320,7 +320,7 @@ test('All major wall TV displays fit cleanly inside Fire TV 960x540 with zero sc
   }
 });
 
-test('Dealer Rotation and attribution share one locked bottom frame, with the Waiting List QR at its right edge', async ({ page, context, baseURL }) => {
+test('Dealer Rotation stays in a locked bottom frame and Waiting List joins sit at the top right', async ({ page, context, baseURL }) => {
   await installTournamentClockRoom(context, baseURL);
 
   for (const [vw, vh] of [[960, 540], [1920, 1080]] as const) {
@@ -335,8 +335,10 @@ test('Dealer Rotation and attribution share one locked bottom frame, with the Wa
       await expect(bar, `${name} @ ${vw}x${vh}: bottom bar visible`).toBeVisible({ timeout: 30_000 });
       const dealerStrip = bar.getByRole('complementary', { name: 'Dealer Rotation And Table Breaks' });
       await expect(dealerStrip, `${name} @ ${vw}x${vh}: dealer rotation inside bottom bar`).toContainText('Dealer Rotation');
-      const poweredBy = bar.locator('[data-tv-powered-by="1"]');
-      await expect(poweredBy, `${name} @ ${vw}x${vh}: Powered By inside same bottom bar`).toHaveText('Powered By Smarter Poker');
+      const attribution = name === 'waitlist' ? page.getByRole('group', { name: 'Mobile Waiting List' }) : bar;
+      await expect(attribution.locator('[data-tv-powered-by="1"]')).toHaveText(
+        name === 'waitlist' ? 'Powered By Smarter.Poker' : 'Powered By Smarter Poker'
+      );
 
       const geom = await page.evaluate(() => {
         const bar = document.querySelector('[data-tv-bottom-bar="1"]')!;
@@ -346,14 +348,14 @@ test('Dealer Rotation and attribution share one locked bottom frame, with the Wa
         const frameStyle = getComputedStyle(frame);
         const scale = frameRect.width / (frame as HTMLElement).offsetWidth;
         const frameBottom = frameRect.bottom - (parseFloat(frameStyle.borderBottomWidth || '0') + parseFloat(frameStyle.paddingBottom || '0')) * scale;
-        const qr = bar.querySelector('a')?.getBoundingClientRect();
+        const qr = frame.querySelector('header [aria-label="Mobile Waiting List"] a')?.getBoundingClientRect();
         const d = document.querySelector('[data-tv-bottom-bar="1"] aside')!.getBoundingClientRect();
         const p = document.querySelector('[data-tv-powered-by="1"]')!.getBoundingClientRect();
         const nothingBelow = Array.from(document.querySelectorAll('main > *, [data-tv-stage-canvas] > *'))
           .filter((el) => !el.contains(document.querySelector('[data-tv-bottom-bar="1"]')))
           .every((el) => el.getBoundingClientRect().top < b.bottom - 1);
         return {
-          frameBottom, qrRight: qr?.right, qrLeft: qr?.left, qrTop: qr?.top, qrBottom: qr?.bottom,
+          frameBottom, frameTop: frameRect.top, qrRight: qr?.right, qrLeft: qr?.left, qrTop: qr?.top, qrBottom: qr?.bottom,
           vh: window.innerHeight,
           vw: window.innerWidth,
           barBottom: b.bottom,
@@ -373,17 +375,17 @@ test('Dealer Rotation and attribution share one locked bottom frame, with the Wa
       // Locked to the very bottom edge of the viewport (nothing under it)
       expect(Math.abs(geom.barBottom - geom.frameBottom), `${name} @ ${vw}x${vh}: bottom bar flush with bottom edge`).toBeLessThanOrEqual(4);
       expect(geom.nothingBelow, `${name} @ ${vw}x${vh}: nothing appears under the bottom bar`).toBe(true);
-      // Same bottom row, inside the same frame, Powered By all the way to the right
-      expect(geom.poweredTop, `${name} @ ${vw}x${vh}: Powered By inside bar top`).toBeGreaterThanOrEqual(geom.barTop - 1);
-      expect(geom.poweredBottom, `${name} @ ${vw}x${vh}: Powered By inside bar bottom`).toBeLessThanOrEqual(geom.barBottom + 1);
-      expect(geom.poweredLeft, `${name} @ ${vw}x${vh}: Powered By to the right of Dealer Rotation`).toBeGreaterThanOrEqual(geom.dealerRight - 1);
       if (name === 'waitlist') {
-        expect(Math.abs(geom.poweredCenterY - (geom.qrTop! + geom.qrBottom!) / 2), 'Attribution is centered beside the QR in the single footer band').toBeLessThanOrEqual(4);
-        expect(geom.qrLeft, 'QR follows attribution in the same footer').toBeGreaterThanOrEqual(geom.poweredRight - 1);
-        expect(geom.barRight - geom.qrRight!, 'QR occupies the lower-right footer cell').toBeLessThanOrEqual(30);
-        expect(geom.qrTop).toBeGreaterThanOrEqual(geom.barTop - 1);
-        expect(geom.qrBottom).toBeLessThanOrEqual(geom.barBottom + 1);
+        await expect(bar.locator('[data-tv-powered-by="1"]')).toHaveCount(0);
+        expect(Math.abs(geom.poweredCenterY - (geom.qrTop! + geom.qrBottom!) / 2)).toBeLessThanOrEqual(4);
+        expect(geom.qrLeft).toBeGreaterThanOrEqual(geom.poweredRight - 1);
+        expect(geom.barRight - geom.qrRight!).toBeLessThanOrEqual(30);
+        expect(geom.qrTop).toBeGreaterThanOrEqual(geom.frameTop - 1);
+        expect(geom.qrBottom).toBeLessThan(geom.barTop);
       } else {
+        expect(geom.poweredTop).toBeGreaterThanOrEqual(geom.barTop - 1);
+        expect(geom.poweredBottom).toBeLessThanOrEqual(geom.barBottom + 1);
+        expect(geom.poweredLeft).toBeGreaterThanOrEqual(geom.dealerRight - 1);
         expect(Math.abs(geom.dealerCenterY - geom.poweredCenterY), `${name} @ ${vw}x${vh}: same row as Dealer Rotation`).toBeLessThanOrEqual(8);
         expect(geom.barRight - geom.poweredRight, 'Clock attribution stays on the right').toBeLessThanOrEqual(30);
       }
