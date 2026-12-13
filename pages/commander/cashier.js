@@ -29,7 +29,7 @@ import { busEmit } from '../../src/engine/EventBus';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
@@ -166,6 +166,8 @@ export default function Cashier() {
   const [businessDate, setBusinessDate] = useState('');
   const [message, setMessage] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
+  const [voidDraft, setVoidDraft] = useState(null);
+  const [voidReason, setVoidReason] = useState('');
   const [showLog, setShowLog] = useState(false);
   const [successOverlay, setSuccessOverlay] = useState(null);
   const [showRecentTime, setShowRecentTime] = useState(false);
@@ -1088,7 +1090,7 @@ export default function Cashier() {
     else if (action === 'membership') await doUpdateMembership(staff);
     else if (action?.type === 'cage_op') await doCageOperation(action.payload, staff);
     else if (action?.type === 'void') {
-      await executeVoid(action.txId, action.voidType, action.details, action.actionLabel, staff);
+      await executeVoid(action.txId, action.voidType, action.details, action.actionLabel, staff, action.reason);
     } else if (action?.type === 'open_drawer_no_sale') {
       await doOpenDrawerNoSale(staff);
     }
@@ -1164,13 +1166,8 @@ export default function Cashier() {
         setMessage({ type: 'success', text: `Buy-In Recorded, ${formatCurrency(amt)}, ${playerName}` });
         setShowBuyIn(false);
         const printed = await autoPrintThermalReceipt({
-          id: saved.id || null,
+          ...saved,
           type: 'buy_in',
-          player_name: playerName,
-          amount: amt,
-          payment_method: payMethod,
-          created_at: saved.created_at || new Date().toISOString(),
-          staff_name: staff?.display_name || 'Staff',
         }, receiptOptions);
         if (!printed) {
           setMessage({ type: 'warning', text: 'Buy-In Recorded, Check Print Station Before Reprinting' });
@@ -1235,15 +1232,8 @@ export default function Cashier() {
         setMessage({ type: 'success', text: `${meta.label} Recorded, ${formatCurrency(amt)}, ${payload.player_name}` });
         setCageOpMode(null);
         const printed = await autoPrintThermalReceipt({
-          id: saved.id || null,
+          ...saved,
           type: payload.type,
-          player_name: payload.player_name,
-          table_number: payload.table_number || null,
-          amount: amt,
-          payment_method: payload.payment_method || 'cash',
-          notes: saved.notes || payload.notes || null,
-          created_at: saved.created_at || new Date().toISOString(),
-          staff_name: staff?.display_name || 'Staff',
         }, receiptOptions);
         if (!printed) {
           setMessage({ type: 'warning', text: `${meta.label} Recorded, Check Print Station Before Reprinting` });
@@ -1338,7 +1328,7 @@ export default function Cashier() {
       }
       const wasReplayed = Boolean(json?.replayed || apiData(json)?.replayed);
       const newBalance = json.prepaid_balance;
-      const txId = apiData(json).id;
+      const transaction = apiData(json);
       const hours = Math.floor(mins / 60);
       const remainMins = mins % 60;
       const timeLabel = hours > 0 ? `${hours}h ${remainMins > 0 ? `${remainMins}m` : ''}`.trim() : `${mins}m`;
@@ -1376,15 +1366,10 @@ export default function Cashier() {
 
       const { autoPrintThermalReceipt } = await loadCashierUtils();
       await autoPrintThermalReceipt({
-        id: txId,
+        ...transaction,
         type: 'time_purchase',
-        player_name: selectedPlayer.player_name,
         timeLabel,
         new_balance_minutes: newBalance,
-        amount: price,
-        payment_method: timePayMethod,
-        staff_name: staff?.display_name || 'Staff',
-        created_at: new Date().toISOString(),
       }, receiptOptions);
     } catch (err) {
       console.warn('Add time error:', err);
@@ -1482,7 +1467,7 @@ export default function Cashier() {
       setMessage({ type: 'success', text: `${planName} Membership, ${formatCurrency(price)}, ${name}` });
       const { autoPrintThermalReceipt } = await loadCashierUtils();
       await autoPrintThermalReceipt({
-        ...transaction, tier: planName, expires, staff_name: staff?.display_name || 'Staff',
+        ...transaction, tier: planName, expires,
       }, receiptOptions);
     } catch (err) {
       console.warn('Membership settlement error:', err);
@@ -1493,12 +1478,22 @@ export default function Cashier() {
   };
 
   // Void or Refund a transaction
-  const voidTransaction = async (txId, type, details) => {
+  const voidTransaction = (txId, type, details) => {
+    setVoidDraft({ txId, type, details });
+    setVoidReason('');
+  };
+
+  const authorizeVoid = async (event) => {
+    event.preventDefault();
+    const reason = voidReason.trim();
+    if (!voidDraft || !reason || !club.current()) return;
+    const { txId, type, details } = voidDraft;
+    setVoidDraft(null);
     const txTime = details.created_at ? new Date(details.created_at) : new Date();
     const minutesAgo = (Date.now() - txTime.getTime()) / 60000;
     const isVoid = minutesAgo <= 15;
     const actionLabel = isVoid ? 'Void' : 'Refund';
-    const voidAction = { type: 'void', txId, voidType: type, details, actionLabel };
+    const voidAction = { type: 'void', txId, voidType: type, details, actionLabel, reason };
     const needsManager = requiresManagerDualCustody(voidAction);
 
     if (!isPinCached() || (needsManager && !isManagerOrOwner(verifiedStaff))) {
@@ -1512,11 +1507,11 @@ export default function Cashier() {
       setPinError(needsManager ? `Manager Or Owner PIN Required Over ${formatCurrency(dualCustodyThreshold)}` : '');
       return;
     }
-    await executeVoid(txId, type, details, actionLabel, verifiedStaff);
+    await executeVoid(txId, type, details, actionLabel, verifiedStaff, reason);
   };
 
   // Prepaid and membership refunds post both receipts and the card change in one request.
-  const executeVoid = async (txId, type, details, actionLabel, staff) => {
+  const executeVoid = async (txId, type, details, actionLabel, staff, reason) => {
     if (actionLoading) return;
     const taggedMember = String(details.notes || '').match(/\[MEMBER:([^\]]+)\]/);
     const memberId = details.member_id || taggedMember?.[1];
@@ -1543,7 +1538,7 @@ export default function Cashier() {
             headers,
             body: JSON.stringify({
               transaction_id: txId, prepaid_void: Boolean(cardVoid),
-              void_reason: `${actionLabel} By ${staff?.display_name || 'Staff'} - ${type}`,
+              void_reason: reason,
               override_staff_session: staff?.sig ? staff : undefined,
             }),
           });
@@ -1559,6 +1554,8 @@ export default function Cashier() {
 
           originalVoided = true;
 
+          const original = apiData(patchJson);
+          let reversalNumber = original.void_transaction_id;
           let auditConfirmed = true;
           if (patchJson.membership_settled) {
             setSelectedPlayer(prev => prev?.id === patchJson.membership_member_id ? { ...prev, ...patchJson.membership } : prev);
@@ -1578,19 +1575,20 @@ export default function Cashier() {
                 type: 'void',
                 amount: voidAmount,
                 payment_method: details.payment_method || 'cash',
-                notes: `${actionLabel.toUpperCase()} - TX #${txId}: ${details.notes || type} [By ${staff?.display_name || 'Staff'}]`,
+                notes: `${actionLabel.toUpperCase()} - TX #${txId}`,
                 override_staff_session: staff?.sig ? staff : undefined,
               }),
             });
             const voidJson = await readJson(voidRes);
             auditConfirmed = voidRes.ok && voidJson?.success;
+            reversalNumber = apiData(voidJson)?.id;
             if (!voidRes.ok || !voidJson?.success) {
               console.warn('Void audit record warning:', extractErrorMessage(voidJson, 'Audit Entry Warning'));
             }
 
           }
 
-          if (!auditConfirmed) throw new Error('Void Audit Receipt Unconfirmed');
+          if (!auditConfirmed || !reversalNumber) throw new Error('Void Audit Receipt Unconfirmed');
           // Auto-print paired *** VOIDED *** audit receipt (non-blocking; never rolls back committed void)
           try {
             const {
@@ -1601,15 +1599,17 @@ export default function Cashier() {
             const voidReceiptData = {
               venueName: receiptOptions.venueName || venueName || 'Club Commander',
               venueLogoUrl: receiptOptions.venueLogoUrl || '',
-              originalReceiptNumber: String(txId || '').slice(0, 8).toUpperCase() || '--',
+              originalReceiptNumber: txId,
+              transactionNumber: reversalNumber,
               txId,
               amount: voidAmount,
               playerName: details.player_name || 'Player',
               transactionType: type || 'Transaction',
-              reason: `${actionLabel} By ${staff?.display_name || staff?.name || 'Staff'}`,
-              staffName: staff?.display_name || staff?.name || 'Staff',
-              supervisorName: isManagerOrOwner(staff) ? (staff?.display_name || staff?.name || '') : '',
-              timestamp: new Date().toISOString(),
+              reason: original.void_reason || reason,
+              staffName: original.staff_name || original.authorized_by,
+              authorizerName: original.authorized_by,
+              supervisorName: original.authorized_by,
+              timestamp: original.voided_at,
             };
             await autoPrintReceipt({
               html: buildVoidReceiptHtml(voidReceiptData),
@@ -1702,7 +1702,7 @@ export default function Cashier() {
     .catch(() => setMessage({ type: 'error', text: 'Unable To Start NFC Reader' }));
 
   const handleThermalToolbarPrint = () => loadCashierDeviceActions()
-    .then((m) => m.runThermalToolbarPrint({ transactions, selectedPlayer, ...receiptOptions, formatCurrency, setThermalConnected, setMessage }))
+    .then((m) => m.runThermalToolbarPrint({ transactions, selectedPlayer, ...receiptOptions, setThermalConnected, setMessage }))
     .catch(() => setMessage({ type: 'error', text: 'Thermal Printer Error' }));
 
   useEffect(() => () => {
@@ -2295,6 +2295,23 @@ export default function Cashier() {
           />
         )}
 
+        {voidDraft && (
+          <SatinDialog id="cashier-void-reason" open onDismiss={() => setVoidDraft(null)} tone="danger"
+            labelledBy="cashier-void-reason-title" sheetClassName="max-w-sm p-5"
+          >
+            <form className="space-y-3" onSubmit={authorizeVoid}>
+              <h2 id="cashier-void-reason-title" className="text-lg font-bold">Reason For Void Or Refund</h2>
+              <label className="block text-sm" htmlFor="cashier-void-reason-input">Reason</label>
+              <textarea id="cashier-void-reason-input" value={voidReason} onChange={event => setVoidReason(event.target.value)}
+                required maxLength={500} rows={3} className="w-full rounded-lg p-2"
+              />
+              <div className="flex gap-2">
+                <SatinButton type="button" onClick={() => setVoidDraft(null)}>Cancel</SatinButton>
+                <SatinButton type="submit" variant="danger" disabled={!voidReason.trim()}>Continue</SatinButton>
+              </div>
+            </form>
+          </SatinDialog>
+        )}
         <ConfirmDialog />
       </div>
     </CommanderLayout>
