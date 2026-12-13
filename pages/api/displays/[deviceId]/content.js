@@ -18,7 +18,17 @@ import { evaluateTvSchedule } from '../../../../src/lib/commander/tvSchedule';
 
 // What a caller with no staff session and no paired-device credential never
 // receives (2026-12-08): database row ids, account ids and member photos.
-const PUBLIC_VIEW_DROPPED_KEYS = new Set(['id', 'display_id', 'player_id', 'member_id', 'avatar', 'avatar_url', 'photo_url']);
+const PUBLIC_VIEW_DROPPED_KEYS = new Set([
+  'id',
+  'display_id',
+  'player_id',
+  'member_id',
+  'avatar',
+  'avatar_url',
+  'photo_url',
+  'reload_requested_at',
+  'telemetry',
+]);
 
 /** Deep copy of `value` without the keys a public lobby screen has no use for. */
 export function publicDisplayView(value) {
@@ -160,6 +170,15 @@ export default async function handler(req, res) {
           break;
       }
 
+      const displayCfg = display.config && typeof display.config === 'object' && !Array.isArray(display.config)
+        ? display.config
+        : {};
+      const reloadRequestedAt = typeof displayCfg.reload_requested_at === 'string' && displayCfg.reload_requested_at.trim()
+        ? displayCfg.reload_requested_at.trim()
+        : (Number.isFinite(Number(displayCfg.force_reload_nonce)) && Number(displayCfg.force_reload_nonce) > 0
+            ? new Date(Number(displayCfg.force_reload_nonce)).toISOString()
+            : null);
+
       const data = {
         display_id: display.id,
         screen: currentScreen,
@@ -167,6 +186,8 @@ export default async function handler(req, res) {
         rotation_interval: display.rotation_interval,
         dimmed: scheduled.dimmed,
         schedule_slot: scheduled.schedule_slot,
+        reload_requested_at: reloadRequestedAt,
+        telemetry: displayCfg.telemetry && typeof displayCfg.telemetry === 'object' ? displayCfg.telemetry : null,
         venue_id: display.venue_id,
         table: display.commander_tables,
         content,

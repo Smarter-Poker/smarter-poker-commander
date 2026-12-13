@@ -566,7 +566,7 @@ export default function TournamentMaintenance() {
                         ) : (
                             /* Agenda View */
                             <div className="space-y-2">
-                                {monthTournaments.length === 0 ? (
+                                {loading && monthTournaments.length === 0 ? null : monthTournaments.length === 0 ? (
                                     <p className="text-center text-sm text-[#9FB3C8] py-8">No Tournaments Scheduled In {monthName}</p>
                                 ) : monthTournaments.map(t => {
                                     const dk = businessDateKey(t.scheduled_start, venueTz || undefined);
@@ -677,7 +677,7 @@ export default function TournamentMaintenance() {
                                         </div>
                                     ))}
                                 </div>
-                            ) : (
+                            ) : loading ? null : (
                                 <div className="cmd-panel p-4 text-center text-[#9FB3C8] text-sm">
                                     No Tournaments Scheduled For This Date
                                 </div>

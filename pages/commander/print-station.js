@@ -38,12 +38,16 @@ import {
   buildEscPosReceipt,
   isDirectPrintSupported,
   isDesktopLanPrintingAvailable,
+  isDesktopSilentPrintAvailable,
   isSilentAutoPrintEnabled,
   setSilentAutoPrintEnabled,
   connectThermalPrinter,
   discoverLanPrinters,
   connectLanPrinter,
   getSavedLanPrinter,
+  getSavedSystemPrinter,
+  setSavedSystemPrinter,
+  listDesktopSystemPrinters,
   disconnectThermalPrinter,
   tryReconnectThermalPrinter,
   getConnectedPrinterInfo,
@@ -356,6 +360,9 @@ export default function PrintStation() {
   const [nowTick, setNowTick] = useClientNow({ asNumber: true });
   const [directPrintSupported, setDirectPrintSupported] = useState(false);
   const [desktopLanSupported, setDesktopLanSupported] = useState(false);
+  const [desktopSilentSupported, setDesktopSilentSupported] = useState(false);
+  const [systemPrinters, setSystemPrinters] = useState([]);
+  const [selectedSystemPrinter, setSelectedSystemPrinter] = useState('');
   const [thermalConnected, setThermalConnected] = useState(false);
   const [printerInfo, setPrinterInfo] = useState(null);
   const [silentAutoPrint, setSilentAutoPrint] = useState(true);
@@ -403,6 +410,16 @@ export default function PrintStation() {
   useEffect(() => {
     setDirectPrintSupported(isDirectPrintSupported());
     setDesktopLanSupported(isDesktopLanPrintingAvailable());
+    const hasSilentDesktop = isDesktopSilentPrintAvailable();
+    setDesktopSilentSupported(hasSilentDesktop);
+    setSelectedSystemPrinter(getSavedSystemPrinter());
+    if (hasSilentDesktop) {
+      listDesktopSystemPrinters().then((res) => {
+        if (mountedRef.current && Array.isArray(res?.printers)) {
+          setSystemPrinters(res.printers);
+        }
+      }).catch(() => {});
+    }
     const savedLan = getSavedLanPrinter();
     if (savedLan?.host) {
       setLanHost(savedLan.host);
@@ -710,7 +727,12 @@ export default function PrintStation() {
     }
 
     if (!printed) {
-      printed = printHtml(html, { title: titleFor(job) });
+      const fallbackRes = await autoPrintReceipt({
+        html,
+        thermalReceipts: [],
+        title: titleFor(job),
+      });
+      printed = Boolean(fallbackRes?.printed);
     }
     if (!printed) {
       setPopupBlocked(true);
@@ -837,7 +859,8 @@ export default function PrintStation() {
     setLanScanning(true);
     setLanScanNote('');
     try {
-      const res = await discoverLanPrinters();
+      const extraSubnets = lanHost.trim() ? [lanHost.trim()] : [];
+      const res = await discoverLanPrinters(extraSubnets.length > 0 ? { extraSubnets } : undefined);
       const found = Array.isArray(res?.printers) ? res.printers : [];
       setDiscoveredLanPrinters(found);
       if (!res?.ok) {
@@ -865,11 +888,25 @@ export default function PrintStation() {
           });
         }
       } else {
-        setLanScanNote(`Found ${found.length} Network Printer${found.length === 1 ? '' : 's'}. Select One Below To Connect.`);
+        const thermalOnly = found.filter((p) => p.isThermalReceiptPrinter !== false);
+        if (thermalOnly.length === 0) {
+          setLanScanNote('Only Office Or Label Printers Answered On This Subnet. Hold FEED While Powering Star TSP100III On To Print Its IP Slip, Then Enter That IP Below.');
+        } else {
+          setLanScanNote(`Found ${thermalOnly.length} Network Printer${thermalOnly.length === 1 ? '' : 's'}. Select One Below To Connect.`);
+        }
       }
     } finally {
       setLanScanning(false);
     }
+  };
+
+  const handleSelectSystemPrinter = (value) => {
+    const next = setSavedSystemPrinter(value);
+    setSelectedSystemPrinter(next);
+    setToast({
+      type: 'success',
+      text: next ? `Silent Desktop Printer Set To ${next}.` : 'Silent Desktop Printer Set To Auto (Star Or Default).',
+    });
   };
 
   const handleConnectLanPrinter = async (target) => {
@@ -1555,11 +1592,11 @@ export default function PrintStation() {
                             <div className="min-w-0">
                               <p className="text-xs font-bold text-white truncate">{p.name}</p>
                               <p className="text-[11px] text-[#BDD0E2]">
-                                {p.host}:{p.port} &middot; {p.protocol === 'star-graphic' ? 'Star Graphic' : 'ESC/POS'}
+                                {p.host}:{p.port} &middot; {p.isThermalReceiptPrinter === false ? 'Office / Label' : (p.protocol === 'star-graphic' ? 'Star Graphic' : 'ESC/POS')}
                               </p>
                             </div>
                             <SatinButton
-                              variant="primary"
+                              variant={p.isThermalReceiptPrinter === false ? 'secondary' : 'primary'}
                               size="sm"
                               data-testid={`connect-discovered-lan-${p.host}`}
                               onClick={() => handleConnectLanPrinter(p)}
@@ -1570,6 +1607,28 @@ export default function PrintStation() {
                             </SatinButton>
                           </div>
                         ))}
+                      </div>
+                    )}
+
+                    {desktopSilentSupported && systemPrinters.length > 0 && (
+                      <div className="pt-2 border-t border-[#445E77]/60 flex flex-wrap items-center justify-between gap-2">
+                        <label htmlFor="desktop-silent-printer-select" className="text-xs font-bold text-[#BDD0E2]">
+                          Silent Desktop Printer (Zero Dialog)
+                        </label>
+                        <select
+                          id="desktop-silent-printer-select"
+                          data-testid="desktop-silent-printer-select"
+                          value={selectedSystemPrinter}
+                          onChange={(e) => handleSelectSystemPrinter(e.target.value)}
+                          className="min-h-[40px] rounded-xl bg-[#0A1829] border border-[#445E77] px-3 text-xs text-white max-w-full"
+                        >
+                          <option value="">Auto (Star TSP100III Or System Default)</option>
+                          {systemPrinters.map((sp) => (
+                            <option key={sp.name} value={sp.name}>
+                              {sp.displayName || sp.name}{sp.isDefault ? ' (Default)' : ''}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     )}
                   </div>

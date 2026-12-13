@@ -10,6 +10,21 @@ import { useRouter } from 'next/router';
 import { CreditCard, Check, Loader2, ExternalLink, AlertTriangle } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
+import { SUBSCRIPTION_UPDATED_EVENT } from '../../../lib/commander/routeGate';
+
+function syncLocalSubscriptionTier(data) {
+  if (!data || typeof data.tier !== 'string' || !data.tier) return;
+  if (!data.has_paid_plan && data.status !== 'active' && data.status !== 'trialing') return;
+  try {
+    const prev = JSON.parse(localStorage.getItem('commander_subscription') || '{}') || {};
+    if (prev.tier === data.tier && prev.status === data.status) return;
+    localStorage.setItem(
+      'commander_subscription',
+      JSON.stringify({ ...prev, tier: data.tier, status: data.status })
+    );
+    window.dispatchEvent(new Event(SUBSCRIPTION_UPDATED_EVENT));
+  } catch { /* storage unavailable */ }
+}
 
 const STATUS_TEXT = {
   active: 'Active',
@@ -56,6 +71,7 @@ export default function PlanBillingPanel() {
       if (typeof data.status !== 'string') throw new Error('Billing Could Not Be Loaded');
       setState(data);
       setChoice((c) => c || data.tier);
+      syncLocalSubscriptionTier(data);
     } catch (err) {
       if (err?.name === 'AbortError' || !isCurrent()) return;
       setError(err.message);
@@ -95,6 +111,7 @@ export default function PlanBillingPanel() {
         if (typeof data.status !== 'string') throw new Error('Payment Could Not Be Confirmed');
         setState(data);
         setChoice(data.tier);
+        syncLocalSubscriptionTier(data);
         setNotice(data.has_paid_plan
           ? { ok: true, text: 'Thank You. Your Plan Is Active.' }
           : { ok: false, text: 'Payment Is Still Processing. This Page Will Update Once Stripe Confirms It.' });

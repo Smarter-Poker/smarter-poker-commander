@@ -50,7 +50,7 @@ import {
 import { decodePdf417FromCandidates } from '../../../lib/idscan/pdf417.mjs';
 import { parseAamva, ageOn, isExpired } from '../../../lib/idscan/aamva.mjs';
 import { readLicenceFace, hasFaceReader } from '../../../lib/idscan/licenceFace.mjs';
-import { encodeEphemeralIdCrop } from '../../../lib/idscan/ephemeralIdImage.mjs';
+import { encodeEphemeralIdCrop, encodeIdPortraitPhoto } from '../../../lib/idscan/ephemeralIdImage.mjs';
 
 const LIVE_DETECT_DIM = 384;
 const DETECT_INTERVAL_MS = 120;
@@ -771,8 +771,12 @@ export default function IdCaptureModal({
     }, []);
 
     const finish = useCallback(() => {
-        const frontImg = frontCropRef.current ? encodeEphemeralIdCrop(frontCropRef.current) : null;
+        const front = frontCropRef.current;
+        const frontImg = front ? encodeEphemeralIdCrop(front) : null;
         const backImg = cropRef.current ? encodeEphemeralIdCrop(cropRef.current) : null;
+        const portraitPhotoUrl = front ? encodeIdPortraitPhoto(front) : null;
+        destroyImages();
+        stopCamera();
         const idImages = (frontImg || backImg)
             ? { ...(frontImg ? { front: frontImg } : {}), ...(backImg ? { back: backImg } : {}) }
             : null;
@@ -781,9 +785,8 @@ export default function IdCaptureModal({
             meta: parsed ? parsed.meta : {},
             source: 'camera',
             ...(idImages ? { idImages } : {}),
+            ...(portraitPhotoUrl ? { portraitPhotoUrl } : {}),
         };
-        destroyImages();
-        stopCamera();
         onComplete(payload);
         handleClose();
     }, [parsed, destroyImages, stopCamera, onComplete, handleClose]);
