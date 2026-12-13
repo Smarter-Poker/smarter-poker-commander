@@ -363,13 +363,13 @@ test.describe('Lane 2: Comps Engine & Kiosk Self-Service Comp Redemption', () =>
     await page.setViewportSize({ width: 1024, height: 800 });
 
     await page.goto('/commander/kiosk', { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: 'Redeem Comps' }).click();
+    await page.getByRole('button', { name: /Redeem Points/ }).click();
 
     const panel = page.getByTestId('kiosk-comp-panel');
     await expect(panel).toBeVisible({ timeout: 30000 });
 
     await panel.getByLabel('Member QR Code Or Member Number').fill('MEM-4201');
-    await panel.getByRole('button', { name: 'Check Comp Balance' }).click();
+    await panel.getByRole('button', { name: 'Check Reward Balance' }).click();
 
     await expect(page.getByTestId('kiosk-comp-balance')).toHaveText('$75.00');
     await panel.getByRole('button', { name: /Food & Beverage/i }).click();

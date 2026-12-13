@@ -1,0 +1,79 @@
+/** Card-scoped kiosk account access. A staff terminal plus the actual QR card
+ * are required; predictable member numbers and UUIDs are never account keys.
+ * Only contact/name fields can be updated. No paid/compliance fields or notes.
+ */
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { parseScanPayload } from '../../../src/lib/commander/memberQrLookup';
+
+const MEMBER_FIELDS = 'id,venue_id,first_name,last_name,phone,email,address,member_number,membership_status,membership_active,membership_expires,total_visits,total_hours_played,last_visit,time_balance_minutes,comp_balance,created_at';
+const publicMember = row => Object.fromEntries(MEMBER_FIELDS.split(',').filter(key => Object.prototype.hasOwnProperty.call(row, key)).map(key => [key, row[key]]));
+const PROFILE_FIELDS = ['first_name', 'last_name', 'phone', 'email', 'address'];
+let client;
+function db() {
+  if (!client) client = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co', requireServiceRoleKey('kiosk/account'));
+  return client;
+}
+export function cleanKioskProfile(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).some(key => !PROFILE_FIELDS.includes(key))) return { error: 'Only Personal Contact Details May Be Changed Here' };
+  const first_name = String(raw.first_name || '').trim();
+  const last_name = String(raw.last_name || '').trim();
+  const phone = String(raw.phone || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+  const email = String(raw.email || '').trim();
+  if (!first_name || !last_name || first_name.length > 60 || last_name.length > 60) return { error: 'Enter Your First And Last Name (Up To 60 Characters Each)' };
+  if (!/^\d{10}$/.test(phone)) return { error: 'Enter A 10-Digit Mobile Phone Number' };
+  if (email.length > 200 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return { error: 'Enter A Valid Email Address' };
+  const address = raw.address || {};
+  if (typeof address !== 'object' || Array.isArray(address)) return { error: 'Enter A Valid Address' };
+  const cleanAddress = {};
+  for (const [key, max] of Object.entries({ street: 200, city: 100, state: 32, zip: 20 })) {
+    if (typeof (address[key] ?? '') !== 'string' || String(address[key] || '').length > max) return { error: 'Address Is Too Long' };
+    cleanAddress[key] = String(address[key] || '').trim();
+  }
+  return { value: { first_name, last_name, phone, email: email || null, address: cleanAddress } };
+}
+
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+  if (!applyRateLimit(req, res, LIMITS.write)) return;
+  const staff = await guardStaff(req, res);
+  if (!staff) return;
+  const venueId = Number(req.body?.venue_id ?? staff.venue_id);
+  if (!Number.isInteger(venueId) || venueId <= 0) return res.status(400).json({ success: false, error: 'Venue Is Required' });
+  if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Account')) return;
+  const token = parseScanPayload(req.body?.qr_code);
+  if (!token || token.length > 300) return res.status(400).json({ success: false, error: 'Scan Your Player QR Card' });
+  if (!['read', 'update'].includes(req.body?.action || 'read')) return res.status(400).json({ success: false, error: 'Unknown Account Action' });
+  try {
+    const sb = db();
+    const found = await sb.from('commander_members').select(MEMBER_FIELDS).eq('venue_id', venueId).eq('qr_code', token).maybeSingle();
+    if (found.error) throw found.error;
+    let member = found.data;
+    if (!member) return res.status(404).json({ success: false, error: 'QR Card Not Recognized At This Venue. Please Scan Your Card Or See The Desk.' });
+    if (req.body?.action === 'update') {
+      const clean = cleanKioskProfile(req.body?.profile);
+      if (clean.error) return res.status(400).json({ success: false, error: clean.error });
+      const saved = await sb.from('commander_members').update({ ...clean.value, updated_at: new Date().toISOString() }).eq('id', member.id).eq('venue_id', venueId).eq('qr_code', token).select(MEMBER_FIELDS).maybeSingle();
+      if (saved.error) throw saved.error;
+      if (!saved.data) return res.status(409).json({ success: false, error: 'Card Changed. Please Scan Again.' });
+      // Return only the persisted row. History reads cannot turn a committed save into an apparent failed write.
+      return res.status(200).json({ success: true, data: { member: publicMember(saved.data) } });
+    }
+    const [visits, sessions, points, rewards] = await Promise.all([
+      sb.from('commander_checkins').select('id,checked_in_at').eq('venue_id', venueId).eq('member_id', member.id).order('checked_in_at', { ascending: false }).limit(50),
+      sb.from('commander_table_sessions').select('id,table_number,seat_number,status,started_at,ended_at,duration_minutes,time_allocated_minutes,time_added_minutes,paused_at,total_paused_minutes').eq('venue_id', venueId).eq('member_id', member.id).order('started_at', { ascending: false }).limit(50),
+      sb.from('commander_comp_transactions').select('id,transaction_type,amount,balance_after,created_at').eq('venue_id', venueId).eq('player_id', member.id).order('created_at', { ascending: false }).limit(50),
+      sb.rpc('commander_member_play_rewards', { p_venue: venueId, p_member: member.id }),
+    ]);
+    // Partial history is explicit, never an invented empty account or fabricated total.
+    const unavailable = [['Visit History', visits], ['Table Sessions', sessions], ['Reward Credit History', points], ['Reward Points', rewards]].filter(([, result]) => result.error).map(([label]) => label);
+    return res.status(200).json({ success: true, data: { member: publicMember(member), rewards: rewards.error ? null : rewards.data, visits: visits.error ? null : visits.data || [], sessions: sessions.error ? null : sessions.data || [], points: points.error ? null : points.data || [], unavailable } });
+  } catch (err) {
+    console.warn('[kiosk/account]', err?.code || 'read-failed');
+    return res.status(503).json({ success: false, error: 'Account Service Is Unavailable. Please Try Again Or See The Desk.' });
+  }
+}

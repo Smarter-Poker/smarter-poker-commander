@@ -575,7 +575,8 @@ describe('Source contracts: Members framed-box click & Universal Auto-Print Stan
     expect(read('src/components/commander/cashier/ThermalReceiptModal.jsx')).toContain('autoPrintThermalReceipt');
     expect(read('pages/commander/comps.js')).toContain('autoPrintReceipt');
     expect(read('pages/commander/time-billing.js')).toContain('autoPrintReceipt');
-    expect(read('pages/commander/kiosk.js')).toContain('isSilentAutoPrintEnabled');
+    expect(read('pages/commander/kiosk.js')).toContain('autoPrintReceipt');
+    expect(read('pages/commander/kiosk.js')).toContain('forceDirect: true');
     expect(read('src/components/commander/kiosk/KioskCompRedemptionPanel.jsx')).toContain('autoPrintReceipt');
   });
 });

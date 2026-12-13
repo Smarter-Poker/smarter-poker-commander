@@ -29,6 +29,7 @@ import { cashTimeMinutes } from '../../../lib/commander/compRules';
 import { parseCardPayload } from '../../../lib/commander/nfcReader';
 import { autoPrintReceipt } from '../../../lib/commander/receiptTemplates';
 import { isSilentAutoPrintEnabled } from '../../../lib/commander/escposPrinter';
+import { KioskIcon } from './KioskChrome';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
 
 const DEFAULT_MENU = [
@@ -79,6 +80,7 @@ export default function KioskCompRedemptionPanel({
   staffHeader = '',
   venueName = '',
   onBack,
+  onStartCamera, cameraActive, videoRef, onStopCamera,
 }) {
   const [scanInput, setScanInput] = useState('');
   const [lookingUp, setLookingUp] = useState(false);
@@ -284,9 +286,7 @@ export default function KioskCompRedemptionPanel({
     if (!receipt?.voucher_code) return;
     if (autoPrintedVoucherRef.current === receipt.voucher_code) return;
     autoPrintedVoucherRef.current = receipt.voucher_code;
-    if (isSilentAutoPrintEnabled()) {
-      handlePrintReceipt(receipt);
-    }
+    if (!receipt.print_job_id) handlePrintReceipt(receipt);
   }, [receipt, handlePrintReceipt]);
 
   // ── STEP 3: Voucher Receipt Screen ──
@@ -325,7 +325,7 @@ export default function KioskCompRedemptionPanel({
             </p>
           ) : !receipt.replayed ? (
             <p className="text-xs font-semibold text-[#FCA5A5]" data-testid="kiosk-print-queue-warning">
-              Print Station Queue Unavailable. Use Print Receipt Or Show This Voucher Code At The Desk.
+              Print Station Queue Unavailable. Your Receipt Is Being Sent Locally. Show This Voucher Code At The Desk If Printing Fails.
             </p>
           ) : null}
         </SatinPanel>
@@ -335,15 +335,6 @@ export default function KioskCompRedemptionPanel({
         </p>
 
         <div className="flex flex-col sm:flex-row gap-3 pt-1">
-          <SatinButton
-            variant="secondary"
-            size="lg"
-            onClick={handlePrintReceipt}
-            className="flex-1 min-h-[48px] justify-center gap-2"
-          >
-            <Printer className="w-4 h-4" aria-hidden="true" />
-            Print Receipt
-          </SatinButton>
           <SatinButton
             variant="primary"
             size="lg"
@@ -360,18 +351,9 @@ export default function KioskCompRedemptionPanel({
   return (
     <SatinPanel className="w-full max-w-xl mx-auto rounded-2xl p-5 sm:p-6 space-y-4" data-testid="kiosk-comp-panel">
       <div className="flex items-center justify-between gap-2">
-        <SatinButton
-          variant="secondary"
-          size="md"
-          onClick={onBack}
-          className="min-h-[44px] min-w-[44px] gap-1.5 px-3"
-        >
-          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          Back
-        </SatinButton>
         <div className="flex items-center gap-2 min-w-0">
-          <Gift className="w-5 h-5 text-[#F2F7FF] shrink-0" aria-hidden="true" />
-          <h2 className="text-lg font-bold text-[#F2F7FF] truncate">Redeem Comps</h2>
+          <KioskIcon name="points" className="kiosk-heading-icon" />
+          <h2 className="text-lg font-bold text-[#F2F7FF] truncate">Redeem Points</h2>
         </div>
         <div className="w-12 shrink-0" />
       </div>
@@ -389,8 +371,8 @@ export default function KioskCompRedemptionPanel({
           className="space-y-4"
         >
           <div className="text-center space-y-1">
-            <div className="w-14 h-14 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-2">
-              <QrCode className="w-7 h-7 text-[#F2F7FF]" aria-hidden="true" />
+            <div className="flex justify-center mx-auto mb-2">
+              <KioskIcon name="checkin" className="kiosk-heading-icon" />
             </div>
             <p className="text-base font-semibold text-[#F2F7FF]">Scan Your Member Card</p>
             <p className="text-sm text-[#BDD0E2]">
@@ -398,6 +380,8 @@ export default function KioskCompRedemptionPanel({
             </p>
           </div>
 
+          {onStartCamera && <SatinButton variant="primary" className="w-full py-4" onClick={() => onStartCamera(handleLookup)}>Scan Player Card</SatinButton>}
+          {cameraActive && <div><video ref={videoRef} playsInline muted className="w-full aspect-[4/3] object-cover rounded-xl" /><SatinButton variant="secondary" className="w-full py-3" onClick={onStopCamera}>Stop Camera</SatinButton></div>}
           <input
             type="text"
             value={scanInput}
@@ -416,7 +400,7 @@ export default function KioskCompRedemptionPanel({
             className="w-full min-h-[52px] justify-center gap-2 text-base font-bold"
           >
             {lookingUp ? <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" /> : <Gift className="w-5 h-5" aria-hidden="true" />}
-            Check Comp Balance
+            Check Reward Balance
           </SatinButton>
         </form>
       ) : (
@@ -432,7 +416,7 @@ export default function KioskCompRedemptionPanel({
               </p>
             </div>
             <div className="text-right">
-              <p className="text-xs uppercase tracking-wider text-[#BDD0E2]">Available Comps</p>
+              <p className="text-xs uppercase tracking-wider text-[#BDD0E2]">Available Reward Credit</p>
               <p className="text-2xl font-black text-[#F2F7FF] font-mono" data-testid="kiosk-comp-balance">
                 ${availableBalance.toFixed(2)}
               </p>

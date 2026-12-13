@@ -46,7 +46,7 @@ function readCachedVenue() {
   }
 }
 
-const CACHE_KEY = 'commander_branding';
+const CACHE_KEY = 'commander_branding_v2'; // New official club artwork must not reuse a stale logo cache.
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
 export default function useClubBranding() {

@@ -39,6 +39,7 @@ const AUDIT_SHOTS_DIR = process.env.AUDIT_SHOTS_DIR || '';
 // Routes that intentionally omit the global header (display/TV-connected screens
 // per PR #452 / isDisplayOrTvRoute in pages/_app.js, plus chroma overlays).
 const NO_GLOBAL_HEADER_ROUTES = new Set([
+  '/commander/kiosk',
   '/commander/lobby',
   '/commander/player/[tableNumber]',
   '/commander/tablet/[tableNumber]',

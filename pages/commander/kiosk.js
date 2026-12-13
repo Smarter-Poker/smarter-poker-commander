@@ -5,7 +5,7 @@
  * Self-service entrance terminal for players entering the poker room:
  * - Check In: Scan Player Card / Search By Name / Search By Phone (persists real DB check-in via /api/commander/members/checkin + waitlist arrival)
  * - Join Waitlist: Scan Card or Enter Name/Phone, select from live spreadable games (game-types + active tables + waitlist), shows instant Queue Position, Estimated Wait, SMS confirmation & Status QR
- * - Add Time / Buy Hours: Self-service time purchase wired to POST /api/commander/kiosk/buy-time
+ * - Check Balances: QR-card scoped balances, play history and personal information
  * - New Member: self sign-up form (player record, no membership; QA wave 2 A21)
  * - 60-second inactivity PII auto-reset back to the Welcome attract screen
  */
@@ -14,24 +14,21 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 
-const KioskTournamentPanel = dynamic(
-  () => import('../../src/components/commander/kiosk/KioskTournamentPanel'),
-  { ssr: false }
-);
 const KioskCompRedemptionPanel = dynamic(
   () => import('../../src/components/commander/kiosk/KioskCompRedemptionPanel'),
   { ssr: false }
 );
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  UserCheck, Users, Search, Phone, ChevronRight, Loader2, CheckCircle2,
+  Search, Phone, ChevronRight, Loader2, CheckCircle2,
   AlertTriangle, Plus, X, Timer, QrCode, Camera, ArrowLeft, Delete, MessageSquare, CreditCard,
-  Nfc, Printer, Gift
+  Nfc
 } from 'lucide-react';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import useWakeLock from '../../src/hooks/useWakeLock';
-import InlineStyle from '../../src/components/commander/shared/InlineStyle';
+import { KioskAction, KioskIcon } from '../../src/components/commander/kiosk/KioskChrome';
+const KioskAccountPanel = dynamic(() => import('../../src/components/commander/kiosk/KioskAccountPanel'), { ssr: false });
 import useClubBranding from '../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -42,29 +39,14 @@ import { getCommanderLang, setCommanderLang, t } from '../../src/lib/commander/i
 import { isWebNfcSupported, startNfcScan, parseCardPayload } from '../../src/lib/commander/nfcReader';
 import { attachWindowHardwareWedge, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
 import {
-  buildEscPosReceipt,
-  isDirectPrintSupported,
-  isSilentAutoPrintEnabled,
-  isThermalPrinterConnected,
-  connectThermalPrinter,
   tryReconnectThermalPrinter,
-  subscribeThermalPrinter,
-  disconnectThermalPrinter,
-  printEscPosReceipt,
 } from '../../src/lib/commander/escposPrinter';
-import { printHtml } from '../../src/lib/commander/receiptTemplates';
+import { autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
 import KioskSelfSignup from '../../src/components/commander/kiosk/KioskSelfSignup';
 import RoomAnnouncementBanner from '../../src/components/commander/shared/RoomAnnouncementBanner';
 
 const IDLE_RESET_MS = 60 * 1000; // 60s PII auto-reset on interactive screens
 const SUCCESS_RESET_MS = 12 * 1000; // 12s auto-reset on success screen
-
-const TIME_PACKAGES = [
-  { minutes: 60, label: '1 Hour', sub: '60 Min' },
-  { minutes: 120, label: '2 Hours', sub: '120 Min' },
-  { minutes: 240, label: '4 Hours', sub: '240 Min' },
-  { minutes: 480, label: 'Day Pass', sub: '8 Hours' }
-];
 
 function liveFormatPhone(value) {
   const digits = String(value || '').replace(/\D/g, '').slice(0, 10);
@@ -245,12 +227,11 @@ export default function MembershipKiosk() {
   const { clubName, logoUrl } = useClubBranding();
 
   // Modes: home | checkin_pick | checkin_scan | checkin_name | checkin_phone
-  // | scan_join | join_name | join_game | buy_time_scan | buy_time_select | success
+  // | scan_join | join_name | join_game | account_scan | account | signup | comps | success
   const [mode, setMode] = useState('home');
   const [submitting, setSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
-  const [successMeta, setSuccessMeta] = useState(null); // { position, estimatedWait, statusId, smsSent, timeReceipt }
-  const [showNewMemberPopup, setShowNewMemberPopup] = useState(false);
+  const [successMeta, setSuccessMeta] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [venueId, setVenueId] = useState(null);
   const [staffHeader, setStaffHeader] = useState('');
@@ -275,13 +256,6 @@ export default function MembershipKiosk() {
   const [checkinName, setCheckinName] = useState('');
   const [checkinPhone, setCheckinPhone] = useState('');
 
-  // Buy-Time Kiosk state
-  const [buyTimeMember, setBuyTimeMember] = useState(null);
-  const [selectedMinutes, setSelectedMinutes] = useState(60);
-  const [buyTimeRatePerHour, setBuyTimeRatePerHour] = useState(12);
-  const [buyTimeStaffPin, setBuyTimeStaffPin] = useState('');
-  const [buyTimeIntentKey, setBuyTimeIntentKey] = useState('');
-
   // Optional Front-Camera QR Scanner (when BarcodeDetector is available)
   const [cameraActive, setCameraActive] = useState(false);
   const videoRef = useRef(null);
@@ -292,10 +266,12 @@ export default function MembershipKiosk() {
   const [nfcSupported, setNfcSupported] = useState(false);
   const [nfcListening, setNfcListening] = useState(false);
   const stopNfcRef = useRef(null);
-  const [directPrintSupported, setDirectPrintSupported] = useState(false);
-  const [thermalConnected, setThermalConnected] = useState(false);
-  const [thermalBusy, setThermalBusy] = useState(false);
   const [printingReceipt, setPrintingReceipt] = useState(false);
+  const [printStatus, setPrintStatus] = useState('');
+  const printingRef = useRef(false);
+  const cameraRequestRef = useRef(0);
+  const scanBusyRef = useRef(false);
+  const [accountCard, setAccountCard] = useState('');
 
   // Toast notification state
   const [toast, setToast] = useState(null);
@@ -313,16 +289,8 @@ export default function MembershipKiosk() {
     if (typeof window !== 'undefined') setOrigin(window.location.origin);
     setLang(getCommanderLang());
     setNfcSupported(isWebNfcSupported());
-    setDirectPrintSupported(isDirectPrintSupported());
-    setThermalConnected(isThermalPrinterConnected());
-    const unsubPrinter = subscribeThermalPrinter((info) => {
-      setThermalConnected(Boolean(info?.connected));
-    });
-    tryReconnectThermalPrinter().then((res) => {
-      if (res?.connected) setThermalConnected(true);
-    }).catch(() => {});
+    tryReconnectThermalPrinter().catch((err) => console.warn('[kiosk printer]', err?.message));
     return () => {
-      unsubPrinter();
       if (stopNfcRef.current) {
         try { stopNfcRef.current(); } catch { /* ignore */ }
         stopNfcRef.current = null;
@@ -403,6 +371,8 @@ export default function MembershipKiosk() {
   }, [tryUnlock]);
 
   const stopCamera = useCallback(() => {
+    cameraRequestRef.current += 1;
+    scanBusyRef.current = false;
     if (scanIntervalRef.current) {
       clearInterval(scanIntervalRef.current);
       scanIntervalRef.current = null;
@@ -432,7 +402,7 @@ export default function MembershipKiosk() {
     setMode('home');
     setSuccessMsg('');
     setSuccessMeta(null);
-    setShowNewMemberPopup(false);
+
     setJoinName('');
     setJoinPhone('');
     setSelectedGames([]);
@@ -442,8 +412,9 @@ export default function MembershipKiosk() {
     setCheckinIsWaitlisted(true);
     setCheckinName('');
     setCheckinPhone('');
-    setBuyTimeMember(null);
-    setSelectedMinutes(60);
+    setAccountCard('');
+    setPrintStatus('');
+
     setIdQuickFillOpen(false);
     setIdRawInput('');
     setIdDob('');
@@ -644,40 +615,7 @@ export default function MembershipKiosk() {
     );
   };
 
-  // Connect / Disconnect ESC/POS WebSerial Thermal Printer
-  const handleToggleThermalPrinter = async () => {
-    if (thermalBusy) return;
-    if (thermalConnected) {
-      setThermalBusy(true);
-      try {
-        await disconnectThermalPrinter();
-        setThermalConnected(false);
-        setToast({ type: 'success', text: 'Thermal Printer Disconnected' });
-      } finally {
-        setThermalBusy(false);
-      }
-      return;
-    }
-    setThermalBusy(true);
-    try {
-      const result = await connectThermalPrinter();
-      if (result.connected) {
-        setThermalConnected(true);
-        const pName = result.printer?.name || 'Thermal Printer';
-        const modeLabel = result.protocol === 'star-graphic'
-          ? 'Star Graphic'
-          : (result.transport === 'usb' ? 'USB ESC/POS' : `${result.baudRate || 9600} Baud`);
-        setToast({ type: 'success', text: `${pName} Connected (${modeLabel})` });
-      } else {
-        setThermalConnected(false);
-        setToast({ type: 'error', text: result.error || 'Could Not Connect To Thermal Printer.' });
-      }
-    } finally {
-      setThermalBusy(false);
-    }
-  };
-
-  const openBrowserReceiptPrint = (receiptPayload) => {
+  const buildKioskReceiptHtml = (receiptPayload) => {
     if (typeof window === 'undefined') return false;
     const rowsHtml = (receiptPayload.lines || [])
       .map((item) => {
@@ -710,17 +648,19 @@ export default function MembershipKiosk() {
   <div class="footer">${escapeHtml(receiptPayload.footer || 'Thank You For Playing')}</div>
 </body>
 </html>`;
-    return printHtml(html, { title: receiptPayload.title || 'Kiosk Receipt' });
+    return html;
   };
 
   const handlePrintKioskReceipt = async () => {
-    if (printingReceipt) return;
+    if (printingRef.current) return;
+    printingRef.current = true;
     setPrintingReceipt(true);
+    setPrintStatus('Sending Your Receipt To The Printer...');
     try {
       const stamp = new Date();
       const venueTitle = venueName || (clubName && clubName !== 'Poker Room' ? clubName : 'Club Commander Poker Room');
       const receiptTitle = successMeta?.receiptTitle || (
-        successMeta?.timeReceipt ? 'Time Purchase Receipt' : (successMeta?.position ? 'Waitlist Ticket' : 'Member Check-In Receipt')
+        successMeta?.position ? 'Waitlist Ticket' : 'Member Check-In Receipt'
       );
       const lines = [
         { label: 'Player', value: successMeta?.playerName || 'Player' },
@@ -734,11 +674,7 @@ export default function MembershipKiosk() {
         lines.push({ label: 'Queue Position', value: `#${successMeta.position}` });
       }
       if (successMeta?.estimatedWait) {
-        lines.push({ label: 'Est Wait', value: `~${successMeta.estimatedWait} Min` });
-      }
-      if (successMeta?.timeReceipt) {
-        lines.push({ label: 'Minutes Added', value: `+${successMeta.timeReceipt.minutesAdded} Min` });
-        lines.push({ label: 'New Balance', value: `${successMeta.timeReceipt.newBalance} Min` });
+        lines.push({ label: 'Est Wait', value: `${successMeta.estimatedWait} Min` });
       }
       const receiptPayload = {
         venueName: venueTitle,
@@ -748,22 +684,15 @@ export default function MembershipKiosk() {
         footer: 'Smarter.Poker Club Commander Kiosk',
       };
 
-      const escBytes = buildEscPosReceipt(receiptPayload);
-      const result = await printEscPosReceipt(escBytes);
-      if (result.printed) {
-        setThermalConnected(true);
-        setToast({ type: 'success', text: `Receipt Printed On ${result.printer?.name || 'Thermal Printer'}` });
-        return;
-      }
-      if (result.error) setThermalConnected(false);
-
-      const opened = openBrowserReceiptPrint(receiptPayload);
-      if (opened) {
-        setToast({ type: 'success', text: 'Receipt Auto-Printed' });
-      } else {
-        setToast({ type: 'error', text: 'Could Not Auto-Print Receipt. Check Printer Settings.' });
-      }
+      const result = await autoPrintReceipt({ html: buildKioskReceiptHtml(receiptPayload), thermalReceipts: [receiptPayload], title: receiptTitle, forceDirect: true });
+      setPrintStatus(result.printed
+        ? (result.method === 'browser' ? 'Receipt Sent To Browser Print Service' : 'Receipt Sent To Thermal Printer')
+        : 'Receipt Could Not Print. Please See The Desk.');
+    } catch (err) {
+      console.warn('[kiosk receipt]', err);
+      setPrintStatus('Receipt Could Not Print. Please See The Desk.');
     } finally {
+      printingRef.current = false;
       setPrintingReceipt(false);
     }
   };
@@ -772,9 +701,7 @@ export default function MembershipKiosk() {
   useEffect(() => {
     if (!successMeta || autoPrintedMetaRef.current === successMeta) return;
     autoPrintedMetaRef.current = successMeta;
-    if (isSilentAutoPrintEnabled()) {
-      handlePrintKioskReceipt();
-    }
+    handlePrintKioskReceipt();
   }, [successMeta]);
 
   // Start optional camera QR scanner for scan modes (native BarcodeDetector + lazy zxing-wasm fallback)
@@ -784,11 +711,14 @@ export default function MembershipKiosk() {
       setScanError('Camera QR Scanner Is Unavailable On This Device. Use USB Scanner Or Type Card Number.');
       return;
     }
+    stopCamera();
+    const requestId = cameraRequestRef.current;
     setCameraActive(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
       });
+      if (requestId !== cameraRequestRef.current) { stream.getTracks().forEach(track => track.stop()); return; }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
@@ -798,24 +728,29 @@ export default function MembershipKiosk() {
         import('../../src/lib/commander/registerQrFallback'),
         import('../../src/lib/commander/qrDecode'),
       ]);
+      if (requestId !== cameraRequestRef.current) return;
       ensureQrFallbackInstalled();
       scanIntervalRef.current = setInterval(async () => {
-        if (!streamRef.current) return;
+        if (!streamRef.current || scanBusyRef.current) return;
         if (videoRef.current && videoRef.current.srcObject !== streamRef.current) {
           videoRef.current.srcObject = streamRef.current;
           videoRef.current.play().catch(() => {});
         }
         if (!videoRef.current || videoRef.current.readyState < 2) return;
         try {
+          scanBusyRef.current = true;
           const decoded = await decodeQrFromSource(videoRef.current);
+          if (requestId !== cameraRequestRef.current) return;
           if (decoded?.ok && decoded.value) {
             stopCamera();
             setScanQR(decoded.value);
             onDetected(decoded.value);
           }
-        } catch { /* ignore transient frame errors */ }
+        } catch { /* a blurred frame is retried while this scan remains active */ }
+        finally { scanBusyRef.current = false; }
       }, 220);
     } catch {
+      if (requestId !== cameraRequestRef.current) return;
       stopCamera();
       setScanError('Camera Access Denied. Please Use Scanner Or Type Card Number.');
     }
@@ -839,6 +774,7 @@ export default function MembershipKiosk() {
   const handleScanCheckIn = async (overrideCode) => {
     const rawCode = normalizeScanToken(overrideCode !== undefined ? overrideCode : scanQR);
     if (!rawCode || !venueId) return;
+    stopCamera();
     setSubmitting(true);
     setScanError('');
     try {
@@ -1091,6 +1027,7 @@ export default function MembershipKiosk() {
   const handleScanJoinWaitlist = async (overrideCode) => {
     const rawCode = normalizeScanToken(overrideCode !== undefined ? overrideCode : scanQR);
     if (!rawCode || !venueId) return;
+    stopCamera();
     setSubmitting(true);
     setScanError('');
     try {
@@ -1190,131 +1127,33 @@ export default function MembershipKiosk() {
     }
   };
 
-  // ── BUY TIME: Step 1 Scan Member Card ──
-  const handleScanBuyTime = async (overrideCode) => {
-    const rawCode = normalizeScanToken(overrideCode !== undefined ? overrideCode : scanQR);
-    if (!rawCode || !venueId) return;
-    setSubmitting(true);
-    setScanError('');
-    try {
-      const res = await commanderFetch('/api/commander/members/scan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
-        body: JSON.stringify({ qr_code: rawCode, venue_id: venueId, record_visit: false })
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success || !apiData(json).member) {
-        setScanError(extractErrorMsg(json, 'Card Not Recognized. Please Scan Again Or See Front Desk.'));
-        return;
-      }
-      const member = apiData(json).member;
-      const restrictedErr = checkMemberRestricted(member);
-      if (restrictedErr) {
-        setScanError(restrictedErr);
-        return;
-      }
-      setBuyTimeMember(member);
-      setSelectedMinutes(60);
-      setBuyTimeStaffPin('');
-      setBuyTimeIntentKey(`kiosk-${member.id}-60-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-      // Fetch venue hourly time billing rate for accurate price calculation
-      try {
-        const sRes = await commanderFetch(`/api/commander/settings?venue_id=${venueId}`);
-        if (sRes.ok) {
-          const sJson = await sRes.json().catch(() => null);
-          const rate = Number(apiData(sJson).time_billing_rate);
-          if (Number.isFinite(rate) && rate > 0) setBuyTimeRatePerHour(rate);
-        }
-      } catch { /* keep default rate */ }
-      setMode('buy_time_select');
-    } catch (err) {
-      console.warn('[kiosk.js]', err);
-      setScanError('Scan Failed. Please Try Again.');
-    } finally {
-      setSubmitting(false);
-    }
+  const handleAccountCard = (code) => {
+    stopCamera();
+    setAccountCard(normalizeScanToken(code));
+    setMode('account');
   };
 
   kioskWedgeHandlerRef.current = (code) => {
     if (submitting) return;
     setScanQR(code);
-    if (mode === 'buy_time_scan') {
-      handleScanBuyTime(code);
-    } else if (mode === 'scan_join') {
-      handleScanJoinWaitlist(code);
-    } else if (mode === 'checkin_scan' || mode === 'checkin_pick' || mode === 'home') {
-      setMode('checkin_scan');
-      handleScanCheckIn(code);
+    if (mode === 'account_scan') handleAccountCard(code);
+    else if (mode === 'scan_join') { stopCamera(); handleScanJoinWaitlist(code); }
+    else if (['checkin_scan', 'checkin_pick', 'home'].includes(mode)) {
+      stopCamera(); setMode('checkin_scan'); handleScanCheckIn(code);
     }
   };
 
-  const buyTimeCalculatedAmount = Math.max(1, Math.round((selectedMinutes / 60) * buyTimeRatePerHour * 100) / 100);
-
-  // ── BUY TIME: Step 2 Confirm Purchase -> POST /api/commander/kiosk/buy-time ──
-  const handleConfirmBuyTime = async ({ useMemberCredit = false } = {}) => {
-    if (!buyTimeMember?.id || !selectedMinutes) return;
-    if (!useMemberCredit && !/^\d{4,8}$/.test(buyTimeStaffPin.trim())) {
-      setScanError('Staff Approval PIN (4-8 Digits) Is Required To Complete Purchase.');
-      return;
-    }
-    setSubmitting(true);
-    setScanError('');
-    try {
-      const idempotencyKey = buyTimeIntentKey || `kiosk-${buyTimeMember.id}-${selectedMinutes}`;
-      const payload = useMemberCredit
-        ? {
-            member_id: buyTimeMember.id,
-            minutes: selectedMinutes,
-            payment_method: 'member_credit',
-            use_member_credit: true,
-            idempotency_key: idempotencyKey
-          }
-        : {
-            member_id: buyTimeMember.id,
-            minutes: selectedMinutes,
-            amount: buyTimeCalculatedAmount,
-            payment_method: 'kiosk',
-            staff_pin: buyTimeStaffPin.trim(),
-            idempotency_key: idempotencyKey
-          };
-      const res = await commanderFetch('/api/commander/kiosk/buy-time', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
-        body: JSON.stringify(payload)
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
-        setScanError(extractErrorMsg(json, 'Time Purchase Failed. Please See Front Desk.'));
-        return;
-      }
-      const receipt = apiData(json);
-      const displayName = buyTimeMember.first_name || buyTimeMember.name || 'Member';
-      setBuyTimeStaffPin('');
-      broadcastChange('members');
-      broadcastChange('tables');
-      setCheckinIsWaitlisted(true);
-      setSuccessMeta({
-        receiptTitle: 'Time Purchase Receipt',
-        playerName: titleCase(displayName),
-        amountPaid: useMemberCredit ? 0 : buyTimeCalculatedAmount,
-        timeReceipt: {
-          minutesAdded: receipt.minutes_added || selectedMinutes,
-          newBalance: receipt.new_balance ?? ((buyTimeMember.time_balance_minutes || 0) + selectedMinutes),
-          addedToSeat: !!receipt.added_to_active_session
-        }
-      });
-      setSuccessMsg(
-        receipt.added_to_active_session
-          ? `${titleCase(displayName)} - +${selectedMinutes} Min Added To Active Seat!`
-          : `${titleCase(displayName)} - +${selectedMinutes} Min Added To Card!`
-      );
-      setMode('success');
-    } catch (err) {
-      console.warn('[kiosk.js]', err);
-      setScanError('Purchase Failed. Please See Front Desk.');
-    } finally {
-      setSubmitting(false);
-    }
+  const openScanner = (nextMode, onDetected) => {
+    setScanQR(''); setScanError(''); setIdQuickFillOpen(false);
+    setMode(nextMode);
+    startCameraScan(onDetected);
+  };
+  const goBack = () => {
+    stopCamera(); stopNfc(); setScanError('');
+    if (['checkin_scan', 'checkin_name', 'checkin_phone'].includes(mode)) setMode('checkin_pick');
+    else if (mode === 'scan_join' || mode === 'join_game') setMode('join_name');
+    else if (mode === 'account') { setAccountCard(''); setMode('account_scan'); }
+    else reset();
   };
 
   const haptic = () => {
@@ -1355,7 +1194,7 @@ export default function MembershipKiosk() {
   const statusQrImg = useQrImage(statusQrUrl);
 
   if (staffMissing) return (
-    <div style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, color: '#F2F7FF', padding: 24, textAlign: 'center' }}>
+    <div data-player-kiosk="" style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, color: '#F2F7FF', padding: 24, textAlign: 'center' }}>
       <SEOHead title="Commander - Kiosk" description="Club Commander Poker Room Kiosk." noindex={true} />
       <AlertTriangle style={{ width: 44, height: 44, color: '#F2F7FF' }} />
       <span style={{ fontSize: 20, fontWeight: 700 }}>Staff Sign-In Required</span>
@@ -1365,7 +1204,7 @@ export default function MembershipKiosk() {
   );
 
   if (loadError) return (
-    <div style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, color: '#F2F7FF' }}>
+    <div data-player-kiosk="" style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, color: '#F2F7FF' }}>
       <span style={{ fontSize: 18 }}>{loadError}</span>
       <SatinButton variant="primary" onClick={() => setLoadError(null)} style={{ padding: '8px 20px', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer' }}>Dismiss</SatinButton>
     </div>
@@ -1375,7 +1214,7 @@ export default function MembershipKiosk() {
 
 
   return (
-    <>
+    <div data-player-kiosk="" data-kiosk-mode={mode}>
       {kioskLocked && unlockPrompt && (
         <div role="dialog" aria-modal="true" aria-label="Unlock Kiosk" className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4">
           <form
@@ -1405,49 +1244,13 @@ export default function MembershipKiosk() {
       )}
       <SEOHead
         title={displayVenueName ? `${displayVenueName} - Player Kiosk | Club Commander` : 'Player Kiosk | Club Commander'}
-        description="Self-Service Player Check-In, Waitlist Registration, And Time Purchase Kiosk."
+        description="Self-Service Player Check-In, Waiting List, Account Balances And Registration."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col items-center justify-center p-0" style={{ overflow: 'hidden' }}>
+      <div className="kiosk-stage">
+        {mode !== 'home' && <header className="kiosk-header"><button type="button" className="cmd-device-key kiosk-back" onClick={goBack}><ArrowLeft aria-hidden="true" /> Back</button><div>{displayVenueName || 'Player Kiosk'}</div></header> }
 
-        {/* Top-Right Hardware Controls (NFC + Thermal Printer) & EN / ES Language Toggle */}
-        <div
-          style={{
-            position: 'fixed', top: 'calc(var(--app-header-height, clamp(58px, 10.2vw, 168px)) + 12px)', right: '20px', zIndex: 40,
-            display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end',
-          }}
-        >
-          {nfcSupported && (
-            <span
-              className={`px-3 py-2 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 ${
-                nfcListening
-                  ? 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]'
-                  : 'bg-[#0A1829] border-[#1054AE]/60 text-[#F2F7FF]'
-              }`}
-            >
-              <Nfc className="w-3.5 h-3.5" aria-hidden="true" />
-              {nfcListening ? 'NFC Listening...' : 'NFC Ready'}
-            </span>
-          )}
-
-          {directPrintSupported && (
-            <SatinButton variant={thermalConnected ? 'primary' : 'secondary'}
-              type="button"
-              onClick={handleToggleThermalPrinter}
-              disabled={thermalBusy}
-              className={`px-3 py-2 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 disabled:opacity-50 ${
-                thermalConnected
-                  ? 'border-[#1054AE]/60 text-[#F2F7FF]'
-                  : 'border-[#445E77] text-[#F2F7FF]'
-              }`}
-            >
-              {thermalBusy
-                ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                : <Printer className="w-3.5 h-3.5" aria-hidden="true" />}
-              {thermalConnected ? 'Thermal Printer Ready' : 'Thermal Printer'}
-            </SatinButton>
-          )}
-
+        <div className="kiosk-language">
           <div
             role="group"
             aria-label="Language Selector"
@@ -1476,59 +1279,16 @@ export default function MembershipKiosk() {
           <div className="cmd-kiosk-home">
             {/* Room announcements published to TVs, Kiosk & Dealer Tablets (QA wave 2 A23) */}
             {venueId && <RoomAnnouncementBanner venueId={venueId} headers={announcementHeaders} />}
-            <section className="sd-panel cmd-kiosk-welcome" aria-labelledby="kiosk-welcome-title">
-              {logoUrl && (
-                <img
-                  src={logoUrl}
-                  alt={displayVenueName || 'Club Logo'}
-                  className="w-20 h-20 rounded-2xl object-contain mx-auto mb-3 bg-white/5 p-2 border border-[#445E77]/60"
-                />
-              )}
-              {displayVenueName && (
-                <p className="text-sm font-bold uppercase tracking-widest text-[#F2F7FF] mb-1 text-center">
-                  {displayVenueName}
-                </p>
-              )}
-              <h1 id="kiosk-welcome-title" className="cmd-kiosk-welcome__title">{t(lang, 'welcome', 'Welcome')}</h1>
-              <p className="cmd-kiosk-welcome__sub">{t(lang, 'tapToStart', 'Tap An Option To Get Started')}</p>
-              <div className="cmd-kiosk-welcome__actions">
-                <button type="button" className="sd-button sd-primary cmd-kiosk-action" onClick={() => { haptic(); setScanError(''); setNoMatchPrompt(null); setIdQuickFillOpen(false); setMode('checkin_pick'); }}>
-                  <UserCheck size={28} aria-hidden="true" /> {t(lang, 'checkIn', 'Check In')}
-                </button>
-                <button type="button" className="sd-button sd-primary cmd-kiosk-action" onClick={() => { haptic(); fetchGames(); setScanError(''); setIdQuickFillOpen(false); setMode('join_name'); }}>
-                  <Users size={28} aria-hidden="true" /> {t(lang, 'joinWaitlist', 'Join Waitlist')}
-                </button>
-                <button type="button" className="sd-button sd-primary cmd-kiosk-action" onClick={() => { haptic(); setScanQR(''); setScanError(''); setBuyTimeMember(null); setMode('buy_time_scan'); }}>
-                  <Timer size={28} aria-hidden="true" /> {t(lang, 'buyTime', 'Add Time / Buy Hours')}
-                </button>
-                <button type="button" className="sd-button cmd-kiosk-action" onClick={() => { haptic(); setShowNewMemberPopup(true); }}>
-                  <Plus size={28} aria-hidden="true" /> {t(lang, 'newMember', 'New Member')}
-                </button>
-              </div>
-              <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <SatinButton variant="primary"
-                  type="button"
-                  onClick={() => {
-                    haptic();
-                    setMode('tournaments');
-                  }}
-                  className="w-full py-3.5 px-4 rounded-xl text-sm font-bold border border-[#1054AE]/60 text-[#F2F7FF] hover:bg-[#132A42] inline-flex items-center justify-center gap-2 transition-colors"
-                >
-                  Tournament Self-Registration
-                </SatinButton>
-                <SatinButton
-                  variant="secondary"
-                  size="lg"
-                  onClick={() => {
-                    haptic();
-                    setScanError('');
-                    setMode('comps');
-                  }}
-                  className="w-full min-h-[48px] justify-center gap-2 text-sm font-bold"
-                >
-                  <Gift className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
-                  Redeem Comps
-                </SatinButton>
+            <section className="kiosk-welcome" aria-labelledby="kiosk-welcome-title">
+              {logoUrl && <img src={logoUrl} alt={displayVenueName || 'Club Logo'} className="kiosk-club-logo" />}
+              <h1 id="kiosk-welcome-title">{lang === 'es' ? 'Bienvenido A' : 'Welcome To'} {displayVenueName || 'Your Poker Room'}</h1>
+              <p className="kiosk-tagline">{lang === 'es' ? 'Tu Asiento. Tu Juego. Tu Club.' : 'Your Seat. Your Game. Your Club.'}</p>
+              <div className="kiosk-destinations">
+                <KioskAction icon="checkin" title={t(lang, 'checkIn', 'Check In')} detail="Scan Your Card And Get Seated" onClick={() => { haptic(); setScanError(''); setNoMatchPrompt(null); setMode('checkin_pick'); }} />
+                <KioskAction icon="waiting" title={lang === 'es' ? 'Unirse A La Lista' : 'Join Waiting List'} detail="Choose Your Game" onClick={() => { haptic(); fetchGames(); setScanError(''); setMode('join_name'); }} />
+                <KioskAction icon="balances" title={lang === 'es' ? 'Consultar Saldos' : 'Check Balances'} detail="Time, Points, Visits And Your Profile" onClick={() => { haptic(); setAccountCard(''); setMode('account_scan'); }} />
+                <KioskAction icon="member" title={t(lang, 'newMember', 'New Member')} detail="Create Your Player Account" onClick={() => { haptic(); setMode('signup'); }} />
+                <KioskAction icon="points" title={lang === 'es' ? 'Canjear Puntos' : 'Redeem Points'} detail="Explore Your Available Rewards" className="kiosk-rewards" onClick={() => { haptic(); setMode('comps'); }} />
               </div>
               {nfcSupported && (
                 <div className="mt-4">
@@ -1557,103 +1317,40 @@ export default function MembershipKiosk() {
           </div>
         )}
 
-        {/* ===== KIOSK TOURNAMENT SELF-REGISTRATION ===== */}
-        {mode === 'tournaments' && (
-          <div className="w-full max-w-3xl px-4 sm:px-6 py-8">
-            <KioskTournamentPanel
-              venueId={venueId}
-              onBack={() => setMode('home')}
-            />
-          </div>
-        )}
-
         {/* ===== KIOSK COMP REDEMPTION SELF-SERVICE ===== */}
         {mode === 'comps' && (
-          <div className="w-full max-w-3xl px-4 sm:px-6 py-8">
+          <div className="kiosk-flow">
             <KioskCompRedemptionPanel
               venueId={venueId}
               staffHeader={staffHeader}
               venueName={displayVenueName}
               onBack={reset}
+              onStartCamera={startCameraScan}
+              cameraActive={cameraActive}
+              videoRef={videoRef}
+              onStopCamera={stopCamera}
             />
           </div>
         )}
 
-        {/* ===== NEW MEMBER POPUP ===== */}
-        {showNewMemberPopup && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="New Player Sign-Up"
-            style={{
-              position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              zIndex: 100, padding: '24px'
-            }}
-          >
-            <div
-              className="cmd-device-sheet cmd-device-form-sheet"
-              onClick={e => e.stopPropagation()}
-              style={{
-                border: '1px solid #4b6983',
-                borderRadius: '20px', padding: '28px 22px', maxWidth: '460px',
-                width: '100%', textAlign: 'center', position: 'relative',
-                scrollPaddingBlock: '1rem'
-              }}
-            >
-              <button
-                type="button"
-                aria-label="Close"
-                onClick={() => setShowNewMemberPopup(false)}
-                className="cmd-device-close"
-                style={{
-                  position: 'absolute', top: '16px', right: '16px',
-                  borderRadius: '50%',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  cursor: 'pointer', color: '#BDD0E2'
-                }}
-              >
-                <X className="w-5 h-5" />
-              </button>
-
-              <div style={{
-                width: '56px', height: '56px', borderRadius: '50%',
-                background: 'var(--sd-cobalt, #1054AE)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                margin: '0 auto 12px'
-              }}>
-                <Users className="w-7 h-7 text-white" />
-              </div>
-
-              <KioskSelfSignup
-                venueId={venueId}
-                staffHeader={staffHeader}
-                venueName={displayVenueName}
-                onClose={() => setShowNewMemberPopup(false)}
-              />
-            </div>
-          </div>
+        {mode === 'signup' && (
+          <section className="kiosk-flow kiosk-signup">
+            <KioskIcon name="member" className="kiosk-heading-icon" />
+            <KioskSelfSignup venueId={venueId} staffHeader={staffHeader} venueName={displayVenueName} onClose={reset} />
+          </section>
         )}
+        {mode === 'account' && <section className="kiosk-flow kiosk-account"><KioskAccountPanel venueId={venueId} staffHeader={staffHeader} cardToken={accountCard} onFinish={reset} onRescan={() => { setAccountCard(''); setMode('account_scan'); }} /></section>}
 
         {/* ===== INTERACTIVE MODES ===== */}
-        {mode !== 'home' && mode !== 'tournaments' && mode !== 'comps' && (
-          <div className="w-full max-w-md mx-auto p-6" style={{ minHeight: 'var(--commander-public-viewport, 100vh)', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-
-            {/* Top-Left Back To Home Button */}
-            <SatinButton variant="secondary"
-              type="button"
-              onClick={reset}
-              style={{ position: 'fixed', top: '20px', left: '20px', border: '1px solid #445E77', borderRadius: '12px', padding: '12px 18px', color: '#F2F7FF', fontSize: '15px', fontWeight: '600', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', zIndex: 50 }}
-            >
-              <ArrowLeft className="w-4 h-4" /> {t(lang, 'home', 'Home')}
-            </SatinButton>
+        {!['home', 'signup', 'comps', 'account'].includes(mode) && (
+          <section className="kiosk-flow">
 
             {/* ===== CHECK-IN: 3-Option Picker ===== */}
             {mode === 'checkin_pick' && (
               <div className="w-full max-w-md space-y-5">
                 <div className="text-center mb-2">
                   <div className="w-20 h-20 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-4">
-                    <UserCheck className="w-10 h-10 text-[#F2F7FF]" />
+                    <KioskIcon name="checkin" className="w-10 h-10 text-[#F2F7FF]" />
                   </div>
                   <h2 className="text-3xl font-bold text-white mb-2">{t(lang, 'checkIn', 'Check In')}</h2>
                   <p className="text-[#BDD0E2] text-base">{t(lang, 'chooseCheckIn', 'Choose How You Would Like To Check In')}</p>
@@ -1661,10 +1358,10 @@ export default function MembershipKiosk() {
 
                 <SatinButton variant="primary"
                   type="button"
-                  onClick={() => { haptic(); setScanQR(''); setScanError(''); setMode('checkin_scan'); }}
+                  onClick={() => { haptic(); openScanner('checkin_scan', handleScanCheckIn); }}
                   className="w-full py-6 rounded-2xl border-2 border-[#1054AE] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
                 >
-                  <QrCode className="w-7 h-7 text-[#F2F7FF]" />
+                  <KioskIcon name="checkin" className="w-7 h-7 text-[#F2F7FF]" />
                   {t(lang, 'scanPlayerCard', 'Scan Player Card')}
                 </SatinButton>
 
@@ -1693,7 +1390,7 @@ export default function MembershipKiosk() {
               <div className="w-full max-w-md space-y-4">
                 <div className="text-center mb-2">
                   <div className="w-20 h-20 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-3">
-                    <QrCode className="w-10 h-10 text-[#F2F7FF]" />
+                    <KioskIcon name="checkin" className="w-10 h-10 text-[#F2F7FF]" />
                   </div>
                   <h2 className="text-2xl font-bold text-white mb-1">Scan Your Player Card</h2>
                   <p className="text-[#BDD0E2] text-sm">Hold Your Card QR Code Up To The Scanner Or Enter Card Number</p>
@@ -1758,7 +1455,7 @@ export default function MembershipKiosk() {
                   disabled={!scanQR.trim() || submitting}
                   className="w-full py-5 rounded-2xl text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
-                  {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <UserCheck className="w-6 h-6" />}
+                  {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <KioskIcon name="checkin" className="w-6 h-6" />}
                   Check In
                 </SatinButton>
 
@@ -1871,7 +1568,7 @@ export default function MembershipKiosk() {
                   disabled={checkinName.trim().length < 2 || submitting}
                   className="w-full py-5 rounded-2xl text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
-                  {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <UserCheck className="w-6 h-6" />}
+                  {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <KioskIcon name="checkin" className="w-6 h-6" />}
                   {t(lang, 'checkIn', 'Check In')}
                 </SatinButton>
 
@@ -1895,7 +1592,7 @@ export default function MembershipKiosk() {
                         </SatinButton>
                         <SatinButton variant="secondary"
                           type="button"
-                          onClick={() => setShowNewMemberPopup(true)}
+                          onClick={() => setMode('signup')}
                           className="flex-1 py-2.5 rounded-lg text-[#F2F7FF] text-sm font-semibold"
                         >
                           See Front Desk
@@ -1944,7 +1641,7 @@ export default function MembershipKiosk() {
                   disabled={checkinPhone.replace(/\D/g, '').length < 7 || submitting}
                   className="w-full py-4 rounded-2xl text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
-                  {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <UserCheck className="w-6 h-6" />}
+                  {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <KioskIcon name="checkin" className="w-6 h-6" />}
                   Check In
                 </SatinButton>
 
@@ -1979,178 +1676,17 @@ export default function MembershipKiosk() {
               </div>
             )}
 
-            {/* ===== BUY TIME: Step 1 Scan Card ===== */}
-            {mode === 'buy_time_scan' && (
-              <div className="w-full max-w-md space-y-4">
-                <div className="text-center mb-2">
-                  <div className="w-20 h-20 rounded-full bg-[#1054AE]/15 flex items-center justify-center mx-auto mb-3">
-                    <Timer className="w-10 h-10 text-[#F2F7FF]" />
-                  </div>
-                  <h2 className="text-2xl font-bold text-white mb-1">Add Time / Buy Hours</h2>
-                  <p className="text-[#BDD0E2] text-sm">Scan Your Player Card Or Enter Your Member Number</p>
-                </div>
-
-                {cameraActive ? (
-                  <div className="space-y-2">
-                    <div className="rounded-xl overflow-hidden border-2 border-[#1054AE] bg-black">
-                      <video ref={videoRef} playsInline muted className="w-full aspect-[4/3] object-cover" />
-                    </div>
-                    <SatinButton variant="secondary"
-                      type="button"
-                      onClick={stopCamera}
-                      className="w-full py-3 rounded-xl text-[#BDD0E2] text-sm font-semibold"
-                    >
-                      Stop Camera
-                    </SatinButton>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 gap-2">
-                    <SatinButton variant="secondary"
-                      type="button"
-                      onClick={() => startCameraScan((val) => handleScanBuyTime(val))}
-                      className="w-full py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
-                    >
-                      <Camera className="w-4 h-4" /> Use Front Camera Scanner
-                    </SatinButton>
-                    {nfcSupported && (
-                      <SatinButton variant="primary"
-                        type="button"
-                        onClick={() => {
-                          haptic();
-                          if (nfcListening) stopNfc();
-                          else startNfcTap((val) => handleScanBuyTime(val));
-                        }}
-                        className={`w-full py-3 rounded-xl border text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42] ${
-                          nfcListening
-                            ? 'border-[#1054AE] text-[#F2F7FF]'
-                            : 'border-[#1054AE]/60 text-[#F2F7FF]'
-                        }`}
-                      >
-                        <Nfc className="w-4 h-4" />
-                        {nfcListening ? 'Listening For NFC Card... (Tap To Stop)' : 'Tap NFC Member Card'}
-                      </SatinButton>
-                    )}
-                  </div>
-                )}
-
-                <input
-                  type="text"
-                  value={scanQR}
-                  onChange={e => setScanQR(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleScanBuyTime(e.currentTarget.value); } }}
-                  placeholder="Scan QR Or Enter Member Number..."
-                  autoFocus
-                  className="w-full bg-[#132A42] border-2 border-[#1054AE]/50 rounded-xl px-5 py-4 text-white text-lg text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE]"
-                />
-
-                <SatinButton variant="primary"
-                  type="button"
-                  onClick={() => handleScanBuyTime()}
-                  disabled={!scanQR.trim() || submitting}
-                  className="w-full py-5 rounded-2xl text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
-                >
-                  {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <ChevronRight className="w-6 h-6" />}
-                  Continue
-                </SatinButton>
-
-                {scanError && (
-                  <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-4 text-center">
-                    <p className="text-[#EF4444] text-sm font-semibold">{scanError}</p>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* ===== BUY TIME: Step 2 Select Package ===== */}
-            {mode === 'buy_time_select' && buyTimeMember && (
-              <div className="w-full max-w-md space-y-5">
-                <div className="text-center">
-                  <div className="w-16 h-16 rounded-full bg-[#1054AE]/15 flex items-center justify-center mx-auto mb-3">
-                    <Timer className="w-8 h-8 text-[#F2F7FF]" />
-                  </div>
-                  <h2 className="text-2xl font-bold text-white">
-                    {titleCase(`${buyTimeMember.first_name || ''} ${buyTimeMember.last_name || ''}`.trim() || buyTimeMember.name || 'Member')}
-                  </h2>
-                  <p className="text-sm text-[#BDD0E2] mt-1">
-                    Current Time Balance: <span className="text-[#F2F7FF] font-bold">{buyTimeMember.time_balance_minutes || 0} Min</span>
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  {TIME_PACKAGES.map(pkg => {
-                    const active = selectedMinutes === pkg.minutes;
-                    return (
-                      <SatinButton variant={active ? 'primary' : 'secondary'}
-                        key={pkg.minutes}
-                        type="button"
-                        onClick={() => {
-                          haptic();
-                          setSelectedMinutes(pkg.minutes);
-                          setBuyTimeIntentKey(`kiosk-${buyTimeMember?.id || 'm'}-${pkg.minutes}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-                        }}
-                        className={`py-5 rounded-2xl text-center border-2 ${active
-                          ? 'border-[#1054AE] text-white'
-                          : 'border-[#445E77] text-[#F2F7FF]'
-                          }`}
-                      >
-                        <p className="text-xl font-bold">{pkg.label}</p>
-                        <p className="text-xs text-[#BDD0E2] mt-1">
-                          {pkg.sub} · ${(Math.round((pkg.minutes / 60) * buyTimeRatePerHour * 100) / 100).toFixed(2)}
-                        </p>
-                      </SatinButton>
-                    );
-                  })}
-                </div>
-
-                {/* Staff Cashier PIN Approval Gate (prevents unpaid self-service time minting) */}
-                <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 space-y-2">
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-[#BDD0E2] font-semibold">Amount Due</span>
-                    <span className="text-xl font-black text-[#F2F7FF] font-mono">
-                      ${buyTimeCalculatedAmount.toFixed(2)}
-                    </span>
-                  </div>
-                  <label className="text-xs text-[#BDD0E2] font-semibold block">
-                    Cashier / Staff Approval PIN (Required After Collecting Payment)
-                  </label>
-                  <input
-                    type="password"
-                    inputMode="numeric"
-                    maxLength={8}
-                    value={buyTimeStaffPin}
-                    onChange={e => setBuyTimeStaffPin(e.target.value.replace(/\D/g, ''))}
-                    placeholder="Enter Staff PIN..."
-                    autoComplete="off"
-                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-lg font-mono text-center tracking-widest placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE]"
-                  />
-                </div>
-
-                {scanError && (
-                  <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-4 text-center">
-                    <p className="text-[#EF4444] text-sm font-semibold">{scanError}</p>
-                  </div>
-                )}
-
-                <SatinButton variant="primary"
-                  type="button"
-                  onClick={() => handleConfirmBuyTime({ useMemberCredit: false })}
-                  disabled={submitting || buyTimeStaffPin.trim().length < 4}
-                  className="w-full py-5 rounded-2xl text-white text-xl font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2"
-                >
-                  {submitting ? <Loader2 className="w-6 h-6 animate-spin" /> : <CheckCircle2 className="w-6 h-6" />}
-                  Confirm +{selectedMinutes} Min (${buyTimeCalculatedAmount.toFixed(2)})
-                </SatinButton>
-
-                {(buyTimeMember?.time_balance_minutes || 0) >= selectedMinutes && (
-                  <SatinButton variant="primary"
-                    type="button"
-                    onClick={() => handleConfirmBuyTime({ useMemberCredit: true })}
-                    disabled={submitting}
-                    className="w-full py-3.5 rounded-2xl border border-[#1054AE] text-[#F2F7FF] text-sm font-bold active:bg-[#0C55C0]/40 disabled:opacity-50"
-                  >
-                    Transfer +{selectedMinutes} Min From Prepaid Card Balance ({buyTimeMember.time_balance_minutes}m Available)
-                  </SatinButton>
-                )}
+            {mode === 'account_scan' && (
+              <div className="space-y-4">
+                <KioskIcon name="balances" className="kiosk-heading-icon" />
+                <h2 className="text-3xl font-bold text-center">Check Balances</h2>
+                <p className="text-center text-[#BDD0E2]">Scan Your Player QR Card To Securely Open Your Account.</p>
+                <SatinButton variant="primary" className="w-full py-5" onClick={() => startCameraScan(handleAccountCard)}><Camera aria-hidden="true" /> Scan Player Card</SatinButton>
+                {cameraActive && <div><video ref={videoRef} playsInline muted className="w-full aspect-[4/3] object-cover rounded-xl" /><SatinButton variant="secondary" className="w-full py-3 mt-2" onClick={stopCamera}>Stop Camera</SatinButton></div>}
+                <label className="block" htmlFor="account-card">Player QR Card Code</label>
+                <input id="account-card" value={scanQR} onChange={e => setScanQR(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && scanQR.trim()) handleAccountCard(scanQR); }} placeholder="Scan Or Enter The Code On Your QR Card" autoComplete="off" />
+                <SatinButton variant="primary" disabled={!scanQR.trim()} className="w-full py-5" onClick={() => handleAccountCard(scanQR)}>Open My Account</SatinButton>
+                {scanError && <p role="alert">{scanError}</p>}
               </div>
             )}
 
@@ -2159,7 +1695,7 @@ export default function MembershipKiosk() {
               <div className="w-full max-w-md space-y-4">
                 <div className="text-center mb-2">
                   <div className="w-20 h-20 rounded-full bg-[#1054AE]/20 flex items-center justify-center mx-auto mb-3">
-                    <QrCode className="w-10 h-10 text-[#F2F7FF]" />
+                    <KioskIcon name="checkin" className="w-10 h-10 text-[#F2F7FF]" />
                   </div>
                   <h2 className="text-2xl font-bold text-white mb-1">Scan Card To Join</h2>
                   <p className="text-[#BDD0E2] text-sm">Hold Your Card QR Code Up To The Scanner</p>
@@ -2224,7 +1760,7 @@ export default function MembershipKiosk() {
                   disabled={!scanQR.trim() || submitting}
                   className="w-full py-5 rounded-2xl text-white text-xl font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
-                  {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Users className="w-6 h-6" />}
+                  {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <KioskIcon name="waiting" className="w-6 h-6" />}
                   Continue To Game Select
                 </SatinButton>
 
@@ -2249,15 +1785,15 @@ export default function MembershipKiosk() {
             {/* ===== JOIN WAITLIST: Enter Name & Phone ===== */}
             {mode === 'join_name' && (
               <div className="w-full max-w-md space-y-4">
-                <h2 className="text-2xl font-bold text-white text-center mb-1">{t(lang, 'joinWaitlist', 'Join Waitlist')}</h2>
+                <h2 className="text-2xl font-bold text-white text-center mb-1">{(lang === 'es' ? 'Unirse A La Lista' : 'Join Waiting List')}</h2>
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <SatinButton variant="primary"
                     type="button"
-                    onClick={() => { setScanQR(''); setScanError(''); setIdQuickFillOpen(false); setMode('scan_join'); }}
+                    onClick={() => openScanner('scan_join', handleScanJoinWaitlist)}
                     className="py-3.5 px-3 rounded-2xl border-2 border-[#1054AE] text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
                   >
-                    <QrCode className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
+                    <KioskIcon name="checkin" className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
                     <span>{t(lang, 'scanPlayerCard', 'Scan Player Card')}</span>
                   </SatinButton>
                   <SatinButton variant="primary"
@@ -2464,7 +2000,7 @@ export default function MembershipKiosk() {
                 <h2 className="text-2xl font-bold text-white whitespace-pre-line">{successMsg}</h2>
 
                 {/* Waitlist Queue Position + SMS + Status QR */}
-                {successMeta && !successMeta.timeReceipt && (
+                {successMeta && (
                   <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 space-y-3">
                     {(successMeta.position || successMeta.estimatedWait) && (
                       <div className="flex items-center justify-center gap-6">
@@ -2477,7 +2013,7 @@ export default function MembershipKiosk() {
                         {successMeta.estimatedWait && (
                           <div>
                             <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">{t(lang, 'estimatedWait', 'Estimated Wait')}</p>
-                            <p className="text-3xl font-bold text-[#F2F7FF]">~{successMeta.estimatedWait}m</p>
+                            <p className="text-3xl font-bold text-[#F2F7FF]">{successMeta.estimatedWait} Min</p>
                           </div>
                         )}
                       </div>
@@ -2498,17 +2034,6 @@ export default function MembershipKiosk() {
                   </div>
                 )}
 
-                {/* Buy-Time Receipt */}
-                {successMeta?.timeReceipt && (
-                  <div className="bg-[#0A1829] border border-[#1054AE]/40 rounded-2xl p-4 space-y-1">
-                    <p className="text-sm text-[#BDD0E2]">
-                      {successMeta.timeReceipt.addedToSeat
-                        ? 'Minutes Added Directly To Your Active Table Clock'
-                        : `New Time Balance: ${successMeta.timeReceipt.newBalance} Min`}
-                    </p>
-                  </div>
-                )}
-
                 {!checkinIsWaitlisted && (
                   <div className="bg-[#0A1829] border border-[#1054AE]/40 rounded-2xl p-4">
                     <div className="flex items-center justify-center gap-2 mb-1">
@@ -2523,15 +2048,7 @@ export default function MembershipKiosk() {
 
                 <p className="text-[#BDD0E2] text-sm">{t(lang, 'autoResetNotice', 'This Screen Will Reset Automatically')}</p>
                 <div className="flex flex-wrap items-center justify-center gap-3">
-                  <SatinButton variant="primary"
-                    type="button"
-                    onClick={handlePrintKioskReceipt}
-                    disabled={printingReceipt}
-                    className="px-6 py-4 rounded-xl border border-[#1054AE]/50 text-[#F2F7FF] text-base font-semibold active:bg-[#0A4AA8] inline-flex items-center gap-2 disabled:opacity-50"
-                  >
-                    {printingReceipt ? <Loader2 className="w-5 h-5 animate-spin" /> : <Printer className="w-5 h-5" />}
-                    {thermalConnected ? 'Print Thermal Receipt' : 'Print Receipt'}
-                  </SatinButton>
+                  <p role="status" className="kiosk-print-status">{printingReceipt ? 'Sending Your Receipt To The Printer...' : printStatus}</p>
                   <SatinButton variant="secondary"
                     type="button"
                     onClick={reset}
@@ -2543,13 +2060,13 @@ export default function MembershipKiosk() {
               </div>
             )}
 
-          </div>
+          </section>
         )}
 
         {/* Branding */}
-        <div className="fixed bottom-4 right-6">
-          <p className="text-[#93A9C0] text-xs">Powered By Smarter.Poker</p>
-        </div>
+        <footer className="kiosk-footer">
+          <p>Powered By Smarter.Poker</p>
+        </footer>
       </div>
 
       {/* TOAST */}
@@ -2569,6 +2086,6 @@ export default function MembershipKiosk() {
           }}>×</button>
         </div>
       )}
-    </>
+    </div>
   );
 }
