@@ -21,7 +21,7 @@ async function post(text, { handler = webReply, id = 'im_' + (++sequence), to = 
   const req = Readable.from([raw]); Object.assign(req, { method: 'POST', headers: { 'x-webhook-signature': signature ? 'rsassa-pss-sha256=' + sig : 'bad' }, socket: {} });
   const res = mockRes(); await handler(req, res); return res;
 }
-const row = (venue_id = 42) => ({ id: 'w-' + venue_id, venue_id, status: 'waiting', player_phone: phone, game_type: 'nlh', stakes: '1/2', signup_method: 'web', notes: '', pass_count: 0, created_at: '2026-12-13T00:00:00Z', estimated_wait_minutes: 5 });
+const row = (venue_id = 42) => ({ id: 'w-' + venue_id, venue_id, status: 'waiting', player_phone: phone, game_type: 'nlh', stakes: '1/2', signup_method: 'web', notes: '', pass_count: 0, created_at: '2026-12-13T00:00:00Z', estimated_wait_minutes: 5, hold_expires_at: '2099-01-01T00:00:00Z', arrival_extension_used: false, checked_in_at: null });
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'unit-service');
@@ -56,7 +56,7 @@ describe('Prelude command authorization and ownership', () => {
     const res = mockRes(); await retired({ method: 'POST', body: { phone, message: 'CANCEL' } }, res);
     expect(res.statusCode).toBe(410); expect(state.db.writes).toHaveLength(0);
   });
-  for (const [text, field, value] of [['YES', 'signup_method', 'checked_in'], ['CANCEL', 'status', 'removed'], ['15', 'estimated_wait_minutes', 20]]) {
+  for (const [text, field, value] of [['YES', 'signup_method', 'checked_in'], ['CANCEL', 'status', 'removed'], ['15', 'arrival_extension_used', true]]) {
     it('preserves ' + text + ' within only the bound room', async () => {
       const res = await post(text); expect(res.body.outcome).toBe('replied');
       expect(state.db.tables.commander_waitlist[0][field]).toBe(value);
@@ -66,9 +66,78 @@ describe('Prelude command authorization and ownership', () => {
   }
   it('does not apply the 15-minute extension twice for a new inbound message', async () => {
     await post('15'); await post('15');
-    expect(state.db.tables.commander_waitlist[0].estimated_wait_minutes).toBe(20);
+    expect(state.db.tables.commander_waitlist[0].hold_expires_at).toBe('2099-01-01T00:15:00.000Z');
+    expect(state.db.tables.commander_waitlist[0].estimated_wait_minutes).toBe(5);
     expect(JSON.parse(fetch.mock.calls[1][1].body).text).toContain('Already Applied');
   });
+  for (const status of ['waiting', 'called']) it('extends the authoritative ' + status + ' deadline exactly once', async () => {
+    const entry = state.db.tables.commander_waitlist[0];
+    Object.assign(entry, { status, last_called_at: '2098-12-31T23:55:00Z', call_count: 2, call_expires_at: '2099-01-01T00:00:00Z' });
+    const column = status === 'called' ? 'call_expires_at' : 'hold_expires_at';
+    await post('15');
+    expect(entry[column]).toBe('2099-01-01T00:15:00.000Z');
+    expect(entry.arrival_extension_used).toBe(true);
+    expect(entry.estimated_wait_minutes).toBe(5);
+    await post('15');
+    expect(entry[column]).toBe('2099-01-01T00:15:00.000Z');
+  });
+  for (const unavailable of ['no deadline', 'checked in']) it('does not fabricate an extension for ' + unavailable, async () => {
+    const entry = state.db.tables.commander_waitlist[0];
+    if (unavailable === 'no deadline') entry.hold_expires_at = null;
+    else entry.checked_in_at = '2026-12-13T00:01:00Z';
+    await post('15');
+    expect(entry.arrival_extension_used).toBe(false);
+    expect(JSON.parse(fetch.mock.calls[0][1].body).text).toContain('No Arrival Hold');
+  });
+  it('honors the persisted extension flag even when the notes marker is absent', async () => {
+    const entry = state.db.tables.commander_waitlist[0];
+    entry.arrival_extension_used = true;
+    await post('15');
+    expect(entry.hold_expires_at).toBe('2099-01-01T00:00:00Z');
+    expect(JSON.parse(fetch.mock.calls[0][1].body).text).toContain('Already Applied');
+  });
+  it('rejects an extension of a waiting hold changed after the message snapshot', async () => {
+    const entry = state.db.tables.commander_waitlist[0];
+    const originalFrom = state.db.client.from;
+    state.db.client.from = table => {
+      const query = originalFrom(table);
+      if (table === 'commander_waitlist') {
+        const update = query.update;
+        query.update = values => { entry.hold_expires_at = '2099-01-01T00:30:00Z'; return update(values); };
+      }
+      return query;
+    };
+    expect((await post('15')).statusCode).toBe(503);
+    expect(entry.hold_expires_at).toBe('2099-01-01T00:30:00Z');
+    expect(entry.arrival_extension_used).toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  for (const [handler, text] of [[inbound, '1'], [inbound, '2'], [inbound, 'LEAVE'], [webReply, 'YES'], [webReply, '15'], [webReply, 'CANCEL']]) {
+    it('rejects a delayed ' + text + ' after the same entry was recalled', async () => {
+      const entry = state.db.tables.commander_waitlist[0];
+      Object.assign(entry, { status: 'called', last_called_at: '2098-12-31T23:55:00Z', call_count: 2, call_expires_at: '2099-01-01T00:00:00Z' });
+      const originalFrom = state.db.client.from;
+      state.db.client.from = table => {
+        const query = originalFrom(table);
+        if (table === 'commander_waitlist') {
+          const update = query.update;
+          query.update = values => {
+            Object.assign(entry, { last_called_at: '2099-01-01T00:01:00Z', call_count: 3, call_expires_at: '2099-01-01T00:06:00Z' });
+            return update(values);
+          };
+        }
+        return query;
+      };
+      const res = await post(text, { handler });
+      expect(res.statusCode).toBe(503);
+      expect(entry.status).toBe('called');
+      expect(entry.notes).toBe('');
+      expect(entry.pass_count).toBe(0);
+      expect(entry.arrival_extension_used).toBe(false);
+      expect(entry.call_expires_at).toBe('2099-01-01T00:06:00Z');
+      expect(fetch).not.toHaveBeenCalled();
+    });
+  }
   it('does not replay a completed command through the other callback protocol', async () => {
     await post('2', { handler: inbound, id: 'im_shared' });
     const duplicate = await post('CANCEL', { id: 'im_shared' });

@@ -4,6 +4,7 @@ import { requireServiceRoleKey } from './serviceRoleKey';
 import { readPreludeEvent } from './preludeWebhook';
 import { sendVenuePush } from './venuePush';
 import { applyRateLimit, LIMITS } from '../apiRateLimit';
+import { matchWaitlistVersion } from './waitlistDeadline';
 
 export function normalizeSmsPhone(value) {
   const digits = String(value || '').replace(/\D/g, '');
@@ -22,10 +23,10 @@ export function inboundVenue(to, env = process.env) {
   } catch { return null; }
 }
 export function guardSnapshot(query, row) {
-  for (const column of ['notes', 'pass_count']) {
+  for (const column of ['notes', 'pass_count', 'created_at', 'checked_in_at', 'arrival_extension_used']) {
     query = row[column] == null ? query.is(column, null) : query.eq(column, row[column]);
   }
-  return query;
+  return matchWaitlistVersion(query, row);
 }
 
 async function persist(supabase, id, values) {

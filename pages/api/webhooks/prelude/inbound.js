@@ -99,7 +99,7 @@ export async function processInbound({ supabase, venueId, fromPhone, bodyText })
     let activeRows;
     try { ({ rows: activeRows } = await readAllPages(() => supabase
       .from('commander_waitlist')
-      .select('id, venue_id, player_id, player_name, player_phone, game_type, stakes, status, position, notes, pass_count, hold_expires_at, call_expires_at, created_at')
+      .select('id, venue_id, player_id, player_name, player_phone, game_type, stakes, status, position, notes, pass_count, hold_expires_at, call_expires_at, created_at, last_called_at, call_count, checked_in_at, arrival_extension_used')
       .eq('venue_id', venueId)
       .in('status', ['waiting', 'called'])
       , { maxRows: 100000 })); } catch { throw new Error('Waitlist Command Failed'); }

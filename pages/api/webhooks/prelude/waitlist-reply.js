@@ -1,6 +1,7 @@
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { runPreludeInbound, normalizeSmsPhone, guardSnapshot, isActiveSmsEntry } from '../../../../src/lib/commander/preludeInbound';
 import { parseSmsReplyCommand } from '../../../../src/lib/commander/smsReplyParser';
+import { waitlistDeadline } from '../../../../src/lib/commander/waitlistDeadline';
 const EXTENDED_MARKER = '[Extended +15m]';
 const EXTENSION_MINUTES = 15;
 const reply = (text, data = {}) => ({ reply: text, ...data });
@@ -20,7 +21,7 @@ export async function processWaitlistReply({ supabase, venueId, fromPhone, bodyT
     try { ({ rows: candidates } = await readAllPages(() => supabase
       .from('commander_waitlist')
       .select(
-        'id, venue_id, player_id, player_name, player_phone, game_type, stakes, status, signup_method, position, checked_in_at, estimated_wait_minutes, notes, pass_count, hold_expires_at, call_expires_at, created_at'
+        'id, venue_id, player_id, player_name, player_phone, game_type, stakes, status, signup_method, position, checked_in_at, estimated_wait_minutes, notes, pass_count, hold_expires_at, call_expires_at, created_at, last_called_at, call_count, arrival_extension_used'
       )
       .eq('venue_id', venueId).in('status', ['waiting', 'called'])
       , { maxRows: 100000 })); } catch { throw new Error('Waitlist Reply Failed'); }
@@ -74,29 +75,34 @@ export async function processWaitlistReply({ supabase, venueId, fromPhone, bodyT
     }
 
     if (parsed.command === 'extend') {
-      if (existingNotes.includes(EXTENDED_MARKER)) {
+      if (entry.arrival_extension_used || existingNotes.includes(EXTENDED_MARKER)) {
         return reply(
           `Your +15 Minute Extension Was Already Applied For ${gameLabel}. Please Check In At The Desk.`,
           { command: 'extend', entry_id: entry.id, already_extended: true }
         );
       }
 
+      const deadline = waitlistDeadline(entry);
+      if (!deadline || entry.checked_in_at) return reply(
+        `No Arrival Hold Is Available To Extend For ${gameLabel}. Please Check In At The Desk.`,
+        { command: 'extend', entry_id: entry.id, matched: false }
+      );
+      const deadlineColumn = entry.status === 'called' ? 'call_expires_at' : 'hold_expires_at';
+      const extendedDeadline = new Date(Date.parse(deadline) + EXTENSION_MINUTES * 60000).toISOString();
+
       const nextNotes = existingNotes
         ? `${existingNotes} [On My Way +15m] ${EXTENDED_MARKER}`
         : `[On My Way +15m] ${EXTENDED_MARKER}`;
-      const nextWait = Math.max(
-        EXTENSION_MINUTES,
-        (Number(entry.estimated_wait_minutes) || 0) + EXTENSION_MINUTES
-      );
-
       const updateQuery = supabase
         .from('commander_waitlist')
         .update({
           notes: nextNotes,
-          estimated_wait_minutes: nextWait,
+          [deadlineColumn]: extendedDeadline,
+          arrival_extension_used: true,
         })
         .eq('id', entry.id)
-        .eq('venue_id', entry.venue_id).eq('status', entry.status);
+        .eq('venue_id', entry.venue_id).eq('status', entry.status)
+        .eq('arrival_extension_used', false).is('checked_in_at', null);
       const { data: changed, error: writeErr } = await guardSnapshot(updateQuery, entry).select('id');
 
       if (writeErr || !changed?.length) {

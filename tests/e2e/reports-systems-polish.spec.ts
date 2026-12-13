@@ -302,7 +302,7 @@ test('Settings tabs: one Tab stop, arrow keys, Home and End open tabs, focus is 
   expect(await page.evaluate(() => document.activeElement?.getAttribute('role'))).not.toBe('tab');
 });
 
-test('Settings switches are named switches with a visible focus ring and flip from the keyboard', async ({ page, baseURL }) => {
+test('Settings switches are named switches with a visible focus ring and flip from the keyboard', async ({ page, baseURL, browserName }) => {
   const room = await fixture(page, baseURL);
   await page.setViewportSize({ width: 1280, height: 900 });
   await visit(page, '/commander/settings#alerts');
@@ -310,10 +310,12 @@ test('Settings switches are named switches with a visible focus ring and flip fr
   await expect(sw).toBeVisible();
   expect((await sw.getAttribute('aria-label'))?.trim()).toBeTruthy();
   const before = await sw.getAttribute('aria-checked');
-  // reach it the way a keyboard user does, so the browser treats the focus as keyboard focus
+  // macOS WebKit uses Option-Tab to include buttons in keyboard navigation.
+  // https://support.apple.com/guide/safari/keyboard-shortcuts-and-gestures-cpsh003/mac
+  const optionTab = browserName === 'webkit' && process.platform === 'darwin';
   await sw.focus();
-  await page.keyboard.press('Shift+Tab');
-  await page.keyboard.press('Tab');
+  await page.keyboard.press(optionTab ? 'Alt+Shift+Tab' : 'Shift+Tab');
+  await page.keyboard.press(optionTab ? 'Alt+Tab' : 'Tab');
   await expect(sw).toBeFocused();
   expect(await focusIsVisible(page)).toBe(true);
   await page.keyboard.press('Space');
