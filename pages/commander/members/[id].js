@@ -32,7 +32,7 @@ import { getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { hasRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import PageBar from '../../../src/components/commander/shared/PageBar';
-import { SatinButton } from '../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
@@ -137,15 +137,6 @@ function extractErrText(json, fallback) {
   return fallback;
 }
 
-function escapeHtml(raw) {
-  return String(raw ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
 function formatStatus(val) {
   if (!val) return 'Unknown';
   const k = String(val).toLowerCase();
@@ -197,6 +188,10 @@ export default function MemberProfile() {
   const [addTimeAmount, setAddTimeAmount] = useState('');
   const [showAddTime, setShowAddTime] = useState(false);
   const [showCardModal, setShowCardModal] = useState(false);
+  const [printingCard, setPrintingCard] = useState(false);
+  const [cardPrintPrefs, setCardPrintPrefs] = useState({ format: '80mm', mode: 'auto' });
+  const [printerConnected, setPrinterConnected] = useState(false);
+  const [printerName, setPrinterName] = useState('');
   const [notesDraft, setNotesDraft] = useState('');
   const [savingNotes, setSavingNotes] = useState(false);
   const [submittingAction, setSubmittingAction] = useState(false);
@@ -725,70 +720,107 @@ export default function MemberProfile() {
     );
   };
 
-  // Safe card print handler (pop-up check + HTML escaping + real qr_code || member_number, never UUID)
-  const handlePrintCard = async (qrUrl) => {
-    if (!member || !qrUrl) return;
-    const printWindow = window.open('', '_blank', 'width=420,height=300');
-    if (!printWindow) {
-      setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print Card.' });
-      return;
-    }
-    const safeName = escapeHtml(`${member.first_name || ''} ${member.last_name || ''}`.trim());
-    const safeNumber = escapeHtml(member.member_number || '');
-    const safeTier = escapeHtml(formatTier(member.membership_tier).toUpperCase());
-    const safeVenue = escapeHtml(venueName || 'Club Commander');
-    const safeSince = member.created_at
-      ? escapeHtml(new Date(member.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }))
-      : '--';
+  // Load saved "Set Once" card print preferences & reconnect any paired Star TSP100III printer
+  useEffect(() => {
+    let active = true;
+    import('../../../src/lib/commander/memberCardPrint')
+      .then((mod) => {
+        if (active) setCardPrintPrefs(mod.getMemberCardPrintPrefs());
+      })
+      .catch(() => {});
+    import('../../../src/lib/commander/escposPrinter')
+      .then((mod) => {
+        if (!active) return;
+        const info = mod.getConnectedPrinterInfo();
+        if (info?.connected) {
+          setPrinterConnected(true);
+          setPrinterName(info.name || 'Thermal Printer');
+        } else {
+          mod.tryReconnectThermalPrinter().then((res) => {
+            if (active && res?.connected) {
+              setPrinterConnected(true);
+              setPrinterName(res.printer?.name || 'Thermal Printer');
+            }
+          }).catch(() => {});
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
 
-    printWindow.document.write(`<!DOCTYPE html>
-<html>
-  <head>
-    <title>Member Card - ${safeName}</title>
-    <style>
-      @page { size: 3.375in 2.125in; margin: 0; }
-      body { margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
-      .card { width: 3.375in; height: 2.125in; background: #0A1829; color: #F2F7FF; padding: 0.15in; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; border: 1px solid #445E77; }
-      .header { display: flex; justify-content: space-between; align-items: flex-start; }
-      .venue { font-size: 9pt; font-weight: 700; color: #F2F7FF; }
-      .tier { font-size: 6pt; text-transform: uppercase; letter-spacing: 1px; padding: 2px 6px; border: 1px solid #1054AE; border-radius: 3px; color: #F2F7FF; }
-      .body { display: flex; align-items: center; gap: 0.12in; }
-      .qr { width: 0.85in; height: 0.85in; background: #fff; padding: 3px; border-radius: 4px; }
-      .qr img { width: 100%; height: 100%; }
-      .name { font-size: 11pt; font-weight: 700; line-height: 1.2; }
-      .member-number { font-size: 8pt; color: #F2F7FF; font-family: monospace; margin-top: 3px; }
-      .footer { display: flex; justify-content: space-between; font-size: 6pt; color: #BDD0E2; }
-    </style>
-  </head>
-  <body>
-    <div class="card">
-      <div class="header">
-        <div class="venue">${safeVenue}</div>
-        <div class="tier">${safeTier}</div>
-      </div>
-      <div class="body">
-        <div class="qr"><img src="${qrUrl}" alt="QR Code" /></div>
-        <div>
-          <div class="name">${safeName}</div>
-          <div class="member-number">${safeNumber}</div>
-        </div>
-      </div>
-      <div class="footer">
-        <span>Member Since ${safeSince}</span>
-        <span>CLUB COMMANDER</span>
-      </div>
-    </div>
-  </body>
-</html>`);
-    printWindow.document.close();
+  const updateCardPrintPrefs = async (patch) => {
     try {
-      await printWindow.document.querySelector('.qr img').decode();
-      printWindow.focus();
-      printWindow.print();
+      const mod = await import('../../../src/lib/commander/memberCardPrint');
+      const next = mod.setMemberCardPrintPrefs(patch);
+      setCardPrintPrefs(next);
+      setToast({ type: 'success', text: 'Card Printer Preference Saved' });
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Save Printer Preference' });
+    }
+  };
+
+  const handlePairCardPrinter = async () => {
+    try {
+      const mod = await import('../../../src/lib/commander/escposPrinter');
+      const res = await mod.connectThermalPrinter();
+      if (res?.connected) {
+        mod.setSilentAutoPrintEnabled(true);
+        setPrinterConnected(true);
+        setPrinterName(res.printer?.name || 'Thermal Printer');
+        const prefMod = await import('../../../src/lib/commander/memberCardPrint');
+        setCardPrintPrefs(prefMod.setMemberCardPrintPrefs({ format: '80mm', mode: 'auto' }));
+        setToast({ type: 'success', text: `Paired ${res.printer?.name || 'Thermal Printer'} For Auto-Print` });
+      } else if (res?.error) {
+        setToast({ type: 'error', text: res.error });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Pair Thermal Printer On This Device' });
+    }
+  };
+
+  // Zero-popup, "Set Once" auto-print card handler (direct Star TSP100III -> Print Station -> hidden iframe)
+  const handlePrintCard = async () => {
+    if (!member || printingCard) return;
+    setPrintingCard(true);
+    try {
+      const { autoPrintMemberCard, getMemberCardPrintPrefs } = await import('../../../src/lib/commander/memberCardPrint');
+      const prefs = getMemberCardPrintPrefs();
+      setCardPrintPrefs(prefs);
+      const res = await autoPrintMemberCard(member, {
+        venueName: venueName || 'Club Commander',
+        format: prefs.format,
+        mode: prefs.mode,
+        queueFn: venueId ? async (receipt) => {
+          const qRes = await commanderFetch('/api/commander/print-jobs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              venue_id: venueId,
+              job_type: 'custom',
+              title: `Member Card - ${receipt.member_name}`,
+              source: 'member_profile',
+              receipts: [receipt],
+            }),
+          });
+          const qJson = await readJson(qRes);
+          return Boolean(qRes.ok && qJson?.success);
+        } : undefined,
+      });
+      if (!res?.printed) {
+        setToast({ type: 'error', text: res?.error || 'Could Not Print Member Card' });
+      } else if (res.method === 'direct') {
+        setPrinterConnected(true);
+        if (res.printer?.name) setPrinterName(res.printer.name);
+        setToast({ type: 'success', text: `Member Card Auto-Printed On ${res.printer?.name || 'Thermal Printer'}` });
+      } else if (res.method === 'print_station') {
+        setToast({ type: 'success', text: 'Member Card Sent To Print Station' });
+      } else {
+        setToast({ type: 'success', text: 'Member Card Sent To Printer' });
+      }
     } catch {
       setToast({ type: 'error', text: 'Could Not Prepare Member Card For Printing' });
     } finally {
-      printWindow.close();
+      setPrintingCard(false);
     }
   };
 
@@ -891,13 +923,28 @@ export default function MemberProfile() {
                     <Ban className="w-3.5 h-3.5" /> Banned
                   </span>
                 )}
-                <SatinButton variant="secondary"
-                  type="button"
-                  onClick={() => setShowCardModal(true)}
-                  className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-xs font-semibold transition-colors"
-                >
-                  <Printer className="w-3.5 h-3.5" /> Print Member Card
-                </SatinButton>
+                <div className="ml-auto flex items-center gap-2">
+                  <SatinButton
+                    variant="secondary"
+                    type="button"
+                    size="sm"
+                    onClick={() => setShowCardModal(true)}
+                    className="inline-flex items-center gap-1.5 text-xs"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> Print Member Card
+                  </SatinButton>
+                  <SatinButton
+                    variant="primary"
+                    type="button"
+                    size="sm"
+                    onClick={() => handlePrintCard()}
+                    disabled={printingCard}
+                    className="inline-flex items-center gap-1.5 text-xs"
+                  >
+                    {printingCard ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
+                    {printingCard ? 'Printing...' : 'Reprint Card'}
+                  </SatinButton>
+                </div>
               </div>
             </PageBar>
 
@@ -1531,6 +1578,51 @@ export default function MemberProfile() {
                   venueName={venueName}
                   onPrint={handlePrintCard}
                 />
+              </div>
+              <div className="mt-4 pt-4 border-t border-[#445E77]/60 space-y-2.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[#BDD0E2]">Set Once - Card Print Format</span>
+                  {printerConnected && (
+                    <span className="text-[11px] font-semibold text-[#F2F7FF]">
+                      Paired: {printerName || 'Thermal Printer'}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <SatinChip
+                    active={cardPrintPrefs.format === '80mm'}
+                    onClick={() => updateCardPrintPrefs({ format: '80mm' })}
+                  >
+                    80mm Thermal
+                  </SatinChip>
+                  <SatinChip
+                    active={cardPrintPrefs.format === 'cr80'}
+                    onClick={() => updateCardPrintPrefs({ format: 'cr80' })}
+                  >
+                    CR80 Card
+                  </SatinChip>
+                  <SatinChip
+                    active={cardPrintPrefs.mode === 'auto'}
+                    onClick={() => updateCardPrintPrefs({ mode: 'auto' })}
+                  >
+                    Auto-Print
+                  </SatinChip>
+                  <SatinChip
+                    active={cardPrintPrefs.mode === 'print_station'}
+                    onClick={() => updateCardPrintPrefs({ mode: 'print_station' })}
+                  >
+                    Print Station
+                  </SatinChip>
+                </div>
+                <SatinButton
+                  tone="secondary"
+                  size="sm"
+                  onClick={handlePairCardPrinter}
+                  className="w-full inline-flex items-center justify-center gap-1.5 text-xs"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  {printerConnected ? 'Change Paired Star TSP100III' : 'Pair Star TSP100III Once'}
+                </SatinButton>
               </div>
             </div>
           </div>

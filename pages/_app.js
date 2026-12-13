@@ -78,7 +78,7 @@ const TvViewportFitController = dynamic(
 );
 
 export function isTvViewportRoute(pathname, query = {}) {
-  if (!isDisplayOrTvRoute(pathname) || OUTPUT_ONLY_ROUTES.has(pathname)) return false;
+  if (!isDisplayOrTvRoute(pathname) || isOutputOnlyScreen(pathname, query)) return false;
   if (pathname.endsWith('/[tableNumber]')) return false;
   if (pathname === '/commander/displays/announcements' && String(query?.manage || '') === '1') {
     return false;
@@ -169,6 +169,16 @@ const OUTPUT_ONLY_ROUTES = new Set([
   '/commander/displays/embed',
   '/commander/displays/stream-overlay',
 ]);
+export function isOutputOnlyScreen(pathname, query = {}) {
+  if (OUTPUT_ONLY_ROUTES.has(pathname)) return true;
+  if (
+    pathname === '/commander/displays/tables'
+    && ['1', 'true'].includes(String(query.overlay || '').toLowerCase())
+  ) {
+    return true;
+  }
+  return false;
+}
 export function shouldShowPublicHeader(pathname) {
   if (!isPublicScreenRoute(pathname) || OUTPUT_ONLY_ROUTES.has(pathname)) return false;
   if (isDisplayOrTvRoute(pathname)) return false;
@@ -182,13 +192,14 @@ export default function CommanderApp({ Component, pageProps }) {
   const needsAppHeader = COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT.has(router.pathname)
     && !isPublicScreenRoute(router.pathname);
   const showPublicHeader = shouldShowPublicHeader(router.pathname, router.query);
-  const usePublicStage = isPublicScreen && !OUTPUT_ONLY_ROUTES.has(router.pathname);
+  const outputOnly = isOutputOnlyScreen(router.pathname, router.query);
+  const usePublicStage = isPublicScreen && !outputOnly;
   const useTvViewportStage = isTvViewportRoute(router.pathname, router.query);
   const staffWorkspace = router.pathname === '/commander/waitlist/desk' || (
     router.pathname.startsWith('/commander/') && !needsAppHeader && !isPublicScreen
   );
 
-  const standaloneMaterial = !staffWorkspace && !OUTPUT_ONLY_ROUTES.has(router.pathname) && (
+  const standaloneMaterial = !staffWorkspace && !outputOnly && (
     needsAppHeader || isPublicScreen || router.pathname === '/auth/callback'
   );
 

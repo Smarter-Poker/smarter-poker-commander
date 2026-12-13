@@ -12,6 +12,7 @@
  * never mounts CommanderLayout or the global header). Live updates via useCommanderSync + 15s refresh.
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import {
   Loader2, AlertTriangle, ShieldAlert, Bell, Clock, Users, Wrench,
@@ -22,6 +23,8 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
 import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
+import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
+import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth';
@@ -31,6 +34,16 @@ import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
+
+const TvTakeoverOverlay = dynamic(
+  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
+  { ssr: false }
+);
+
+const TvEmergencyOverlay = dynamic(
+  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
+  { ssr: false }
+);
 
 const DOWN_DURATION_MIN = 30;
 const WARN_DOWN_MIN = 25;
@@ -232,6 +245,7 @@ export default function FloorWallboardDisplay() {
 
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'floor-wallboard' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
+  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
 
   useEffect(() => {
     try {
@@ -374,6 +388,7 @@ export default function FloorWallboardDisplay() {
         .wb-push-due { animation: wb-push-due 1.5s ease-in-out infinite; }
       `} />
 
+      <TvOrientationFrame orientation={orientation}>
       <div className="h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none overflow-hidden flex flex-col">
         {/* Top Command Header */}
         <header className="bg-[#0A1829] border-b border-[#445E77] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
@@ -679,9 +694,12 @@ export default function FloorWallboardDisplay() {
           )}
         </main>
       </div>
+      </TvOrientationFrame>
 
       <TvStaleNote label={staleLabel} />
       <TvDimOverlay config={deviceConfig} />
+      <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
+      <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />
     </>
   );
 

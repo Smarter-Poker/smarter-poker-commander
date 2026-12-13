@@ -13,6 +13,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { memberSearchRowFor } from '../../../src/lib/commander/memberPrivacy';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { parseScanPayload, assertCardMatchesVenue } from '../../../src/lib/commander/memberQrLookup';
 
 let _supabase = null;
 function getSupabase() {
@@ -69,8 +70,11 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'private, no-store');
 
     const { q, limit = '10', venue_id } = req.query;
-    const searchQuery = typeof q === 'string' ? q.trim() : '';
-    if (searchQuery.length > 160) return res.status(400).json({ success: false, error: 'Search Is Too Long' });
+    const rawSearchQuery = typeof q === 'string' ? q.trim() : '';
+    if (rawSearchQuery.length > 160) return res.status(400).json({ success: false, error: 'Search Is Too Long' });
+    const searchQuery = (rawSearchQuery.includes('/check-in/') || /^https?:\/\//i.test(rawSearchQuery))
+      ? parseScanPayload(rawSearchQuery)
+      : rawSearchQuery;
     const limitNum = Math.min(Math.max(parseInt(limit, 10) || 10, 1), 50);
 
     // Strict fail-closed venue_id ownership check against authenticated staff session
@@ -79,6 +83,16 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
     }
     if (denyCrossVenue(res, staff, { venue_id: venueFilter }, 'Members')) return;
+
+    // Immediately detect cross-club QR card prefixes (CMD-<other>- / STAFF-<other>-) with zero PII leak
+    if (searchQuery.length >= 4 && assertCardMatchesVenue(searchQuery, venueFilter)) {
+      return res.status(200).json({
+        success: true,
+        data: [],
+        card_other_venue: true,
+        error_notice: 'This Card Belongs To A Different Club',
+      });
+    }
 
     const results = [];
 
@@ -182,7 +196,7 @@ export default async function handler(req, res) {
           const [first, ...rest] = safeTerm.split(/\s+/);
           const fullName = rest.length ? `,and(first_name.ilike.${first}%,last_name.ilike.${rest.join(' ')}%)` : '';
           query = query.or(
-            `first_name.ilike.%${safeTerm}%,last_name.ilike.%${safeTerm}%,member_number.ilike.%${safeTerm}%,phone.ilike.%${safeTerm}%,email.ilike.%${safeTerm}%${fullName}`
+            `first_name.ilike.%${safeTerm}%,last_name.ilike.%${safeTerm}%,member_number.ilike.%${safeTerm}%,qr_code.ilike.%${safeTerm}%,phone.ilike.%${safeTerm}%,email.ilike.%${safeTerm}%${fullName}`
           );
         }
       }

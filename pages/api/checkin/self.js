@@ -28,6 +28,10 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { signWaitlistSelfToken, getUser } from '../../../src/lib/commander/auth';
 import { resolveFloorCaller } from '../../../src/lib/commander/deviceCredential';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import {
+  parseScanPayload,
+  escapeIlikeExact,
+} from '../../../src/lib/commander/memberQrLookup';
 
 let _supabase = null;
 function getSupabase() {
@@ -114,11 +118,7 @@ export default async function handler(req, res) {
     }
 
     // Accept the raw code or a full check-in URL containing the code.
-    let lookupCode = code.trim();
-    if (lookupCode.includes('/check-in/')) {
-      const parts = lookupCode.split('/');
-      lookupCode = (parts[parts.length - 1] || '').split('?')[0].trim();
-    }
+    const lookupCode = parseScanPayload(code);
 
     // Strict allowlist validation — eliminates PostgREST filter injection
     if (!lookupCode || lookupCode.length > 128 || !/^[A-Za-z0-9._@+\-\s()]+$/.test(lookupCode)) {
@@ -139,17 +139,24 @@ export default async function handler(req, res) {
 
     if (isFloorCaller) {
       // A kiosk or staff terminal in the room: card QR, member number or
-      // phone, and only ever a member of that room.
-      const lookups = [['qr_code', lookupCode], ['member_number', lookupCode]];
+      // phone, and only ever a member of that room (exact hit first, then
+      // case-insensitive fallback; always 404 when absent — zero cross-room oracle).
+      const exactPattern = escapeIlikeExact(lookupCode);
+      const lookups = [
+        ['qr_code', lookupCode, 'eq'],
+        ['qr_code', exactPattern, 'ilike'],
+        ['member_number', lookupCode, 'eq'],
+        ['member_number', exactPattern, 'ilike'],
+      ];
       const digits = lookupCode.replace(/\D/g, '');
-      if (digits.length >= 10 && digits.length <= 15) lookups.push(['phone', digits]);
-      for (const [column, value] of lookups) {
-        const { data: rows, error: lookupErr } = await getSupabase()
+      if (digits.length >= 10 && digits.length <= 15) lookups.push(['phone', digits, 'eq']);
+      for (const [column, value, op] of lookups) {
+        let q = getSupabase()
           .from('commander_members')
           .select('*')
-          .eq(column, value)
-          .eq('venue_id', floorVenueId)
-          .limit(1);
+          .eq('venue_id', floorVenueId);
+        q = op === 'ilike' ? q.ilike(column, value) : q.eq(column, value);
+        const { data: rows, error: lookupErr } = await q.limit(1);
         if (lookupErr) throw lookupErr;
         member = rows?.[0] || null;
         if (member) break;
@@ -185,6 +192,16 @@ export default async function handler(req, res) {
         .limit(1);
       if (qrErr) throw qrErr;
       member = byQr?.[0] || null;
+      if (!member) {
+        const { data: byQrCi, error: qrCiErr } = await getSupabase()
+          .from('commander_members')
+          .select('*')
+          .ilike('qr_code', escapeIlikeExact(lookupCode))
+          .eq('venue_id', cardVenueId)
+          .limit(1);
+        if (qrCiErr) throw qrCiErr;
+        member = byQrCi?.[0] || null;
+      }
       if (!member) {
         await recordCardMiss(cardVenueId);
         return res.status(404).json(NOT_FOUND);
