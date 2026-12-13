@@ -33,13 +33,23 @@ describe('continuous clock conveyor', () => {
     expect(animations[1].currentTime).toBe(12500);
     expect(animations[1].options.duration).toBe(50000);
   });
-  it('wraps an old completed cycle before preserving the new offset', () => {
+  it('holds the first and last payout pages, then resets at the next cycle', () => {
     const { motion, animations } = fixture('y');
     motion.update(240, true);
-    animations[0].currentTime = 12500; // 300px = 60px into the next copy.
+    expect(animations[0].options.duration).toBe(14000);
+    expect(animations[0].frames).toEqual([
+      { transform: 'translate3d(0,0,0)', offset: 0 },
+      { transform: 'translate3d(0,0,0)', offset: 2000 / 14000 },
+      { transform: 'translate3d(0,-240px,0)', offset: 1 - 2000 / 14000 },
+      { transform: 'translate3d(0,-240px,0)', offset: 1 },
+    ]);
+    animations[0].currentTime = 16500; // Half a second of travel in the next cycle.
     motion.update(480, true);
     expect(animations[1].currentTime).toBe(2500);
-    expect(animations[1].frames[1].transform).toBe('translate3d(0,-480px,0)');
+    expect(animations[1].frames[3].transform).toBe('translate3d(0,-480px,0)');
+    animations[1].currentTime = 18000;
+    motion.update(120, true);
+    expect(animations[2].currentTime).toBe(7000); // Bottom hold begins after the list shrinks.
   });
   it('cancels for manual/reduced motion/empty content and releases on unmount', () => {
     const { motion, animations, track } = fixture();

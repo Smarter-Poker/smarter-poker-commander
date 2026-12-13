@@ -191,7 +191,8 @@ async function handleCheck(req, res, tournament) {
     .filter(t => t.players.length > 0)
     .sort((a, b) => a.players.length - b.players.length);
 
-  if (tableStats.length < 2) {
+  const hasForceParam = req.query.force_table !== undefined && req.query.force_table !== '';
+  if (!hasForceParam && tableStats.length < 2) {
     return res.status(200).json({
       success: true,
       data: { should_break: false, reason: 'Not Enough Active Tables', tables_active: tableStats.length }
@@ -200,8 +201,7 @@ async function handleCheck(req, res, tournament) {
 
   // If the TD explicitly requests to break a specific table (manual break),
   // use THAT table as the break candidate - never silently substitute a different table.
-  const hasForceParam = req.query.force_table !== undefined && req.query.force_table !== '';
-  const forceTableNum = hasForceParam ? parseInt(req.query.force_table, 10) : null;
+  const forceTableNum = hasForceParam ? Number(req.query.force_table) : null;
   if (hasForceParam && (!Number.isInteger(forceTableNum) || forceTableNum < 1)) {
     return res.status(400).json({
       success: false,
@@ -238,6 +238,12 @@ async function handleCheck(req, res, tournament) {
   }
 
   const otherTables = tableStats.filter(t => t.table_number !== breakCandidate.table_number);
+
+  // Prefer consolidation. Only an explicit Director request can bring
+  // assigned empty tables into service, and only if the live seats fall short.
+  if (hasForceParam && otherTables.reduce((n, t) => n + t.open_seats.length, 0) < breakCandidate.players.length) {
+    otherTables.push(...Object.values(tableMap).filter(t => !t.players.length && t.open_seats.length));
+  }
 
   // Count total open seats on OTHER tables
   const totalOpenSeats = otherTables.reduce((sum, t) => sum + t.open_seats.length, 0);

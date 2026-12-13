@@ -12,7 +12,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { readCashierTenderDetails } from '../../../src/lib/commander/cashierReceiptDetails.server';
+import { readCashierStaffAttribution, readCashierTenderDetails, readCashierVoidReference } from '../../../src/lib/commander/cashierReceiptDetails.server';
 
 let _supabase = null;
 function getSupabase() {
@@ -62,7 +62,7 @@ export default async function handler(req, res) {
     if (transaction_id) {
       const { data: tx, error: txErr } = await getSupabase()
         .from('commander_cash_transactions')
-        .select('id, venue_id, type, player_name, table_number, seat_number, amount, payment_method, notes, voided_at, void_reason, created_at')
+        .select('id, venue_id, type, player_name, table_number, seat_number, amount, payment_method, notes, voided_at, voided_by, void_reason, created_at, processed_by, idempotency_key, receipt_previous_dealer')
         .eq('id', transaction_id)
         .maybeSingle();
 
@@ -84,6 +84,20 @@ export default async function handler(req, res) {
       const tender = effectiveType === 'membership'
         ? (await readCashierTenderDetails(getSupabase(), tx.venue_id, [tx])).get(tx.id)
         : undefined;
+      // Void audit rows are linked by their server-defined room-scoped ledger key.
+      const reversalPrefix = `cashier:${tx.venue_id}:void_audit_`;
+      const originalId = effectiveType === 'void' && tx.idempotency_key?.startsWith(reversalPrefix)
+        ? tx.idempotency_key.slice(reversalPrefix.length) : '';
+      let original = null;
+      if (originalId) {
+        const { data, error } = await getSupabase().from('commander_cash_transactions')
+          .select('id, venue_id, processed_by, voided_at, voided_by, void_reason')
+          .eq('venue_id', tx.venue_id).eq('id', originalId).maybeSingle();
+        if (error) throw error;
+        original = data;
+      }
+      const attribution = await readCashierStaffAttribution(getSupabase(), original || tx);
+      const reversalReference = tx.voided_at ? await readCashierVoidReference(getSupabase(), tx) : null;
       const labelInfo = RECEIPT_LABELS[effectiveType] || { upper: 'TRANSACTION', title: 'Transaction' };
 
       return res.status(200).json({
@@ -101,9 +115,12 @@ export default async function handler(req, res) {
             amount: parseFloat(tx.amount) || 0,
             payment_method: tx.payment_method || 'cash',
             ...tender,
+            ...attribution,
+            ...(original ? { original_transaction_id: original.id } : {}),
+            ...(reversalReference ? { void_transaction_id: reversalReference } : {}),
             notes: tx.notes || null,
             voided_at: tx.voided_at || null,
-            void_reason: tx.void_reason || null,
+            void_reason: original?.void_reason || tx.void_reason || null,
             timestamp: tx.created_at,
           },
         },

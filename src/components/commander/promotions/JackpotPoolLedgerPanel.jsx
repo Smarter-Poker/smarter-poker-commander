@@ -806,6 +806,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
                                 description: row.note || 'Jackpot Reserve Payout',
                                 referenceId: row.id || '',
                                 paidAt: row.at || undefined,
+                                paidBy: row.actor,
                                 verificationToken: row.verification_token || null,
                                 verificationUrl: row.verification_url || null,
                                 verificationQrDataUrl: row.verification_qr_data_url || null,

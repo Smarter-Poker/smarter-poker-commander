@@ -323,6 +323,7 @@ export function buildThermalReceiptHtml(tx, options = {}) {
   const venueName = escapeHtml(options.venueName || tx?.venue_name || 'SMARTER.POKER');
   const playerName = escapeHtml(tx?.player_name || 'Walk-Up');
   const staffName = tx?.staff_name ? escapeHtml(tx.staff_name) : '';
+  const authorizerName = tx?.authorized_by ? escapeHtml(tx.authorized_by) : '';
   const paymentLabel = escapeHtml(cashTxPaymentMethodLabel(tx?.payment_method || 'cash').toUpperCase());
   const amountNum = parseFloat(tx?.amount) || 0;
   const amountFormatted = escapeHtml(formatCurrency(amountNum));
@@ -358,8 +359,18 @@ export function buildThermalReceiptHtml(tx, options = {}) {
   if (displayTxNotes(tx?.notes)) {
     extraRows.push(`<div class="row sm"><span>Notes:</span><span class="bold">${escapeHtml(displayTxNotes(tx.notes))}</span></div>`);
   }
-  if (tx?.voided_at && tx?.void_reason) {
+  if ((tx?.voided_at || type === 'void') && tx?.void_reason) {
     extraRows.push(`<div class="row sm"><span>Void Reason:</span><span class="bold">${escapeHtml(tx.void_reason)}</span></div>`);
+  }
+
+  if (tx?.previous_dealer_name) {
+    extraRows.push(`<div class="row sm"><span>Previous Dealer:</span><span class="bold">${escapeHtml(tx.previous_dealer_name)}</span></div>`);
+  }
+  if (tx?.original_transaction_id) {
+    extraRows.push(`<div class="sm receipt-reference">Original Receipt #: ${escapeHtml(tx.original_transaction_id)}</div>`);
+  }
+  if (tx?.void_transaction_id) {
+    extraRows.push(`<div class="sm receipt-reference">Void Transaction #: ${escapeHtml(tx.void_transaction_id)}</div>`);
   }
 
   const copyList = Array.isArray(options.copies) && options.copies.length > 0
@@ -376,13 +387,14 @@ export function buildThermalReceiptHtml(tx, options = {}) {
   <div class="divider"></div>
   <div class="row sm"><span>${type === 'chip_fill' || type === 'table_credit' ? 'Table / Runner:' : 'Player:'}</span><span class="bold">${playerName}</span></div>
   ${extraRows.join('\n  ')}
-  ${staffName ? `<div class="row sm"><span>Processed By:</span><span class="bold">${staffName}</span></div>` : ''}
   ${receiptRef ? `<div class="sm receipt-reference"><span>Receipt #:</span> <strong>${receiptRef}</strong></div>` : ''}
   ${tender.map(({ label, amount }) => `<div class="row sm"><span>${label}:</span><span class="bold">${escapeHtml(formatCurrency(amount))}</span></div>`).join('\n  ')}
   <div class="divider"></div>
   <div class="center bold big">${amountFormatted}</div>
   <div class="center sm">${paymentLabel}</div>
   <div class="divider"></div>
+  ${staffName ? `<div class="row sm"><span>Processed By:</span><span class="bold">${staffName}</span></div>` : ''}
+  ${authorizerName ? `<div class="row sm"><span>Authorized By:</span><span class="bold">${authorizerName}</span></div>` : ''}
   <div class="sm center" style="opacity:0.65">${timestamp}</div>
   <div class="sm center" style="opacity:0.45;margin-top:1mm">Smarter.Poker</div>
   ${copyLabel ? `<div class="sm center bold copy-label">${escapeHtml(copyLabel)}</div>` : ''}
@@ -452,7 +464,10 @@ export function buildCashierThermalPayload(tx, options = {}) {
     if (tx?.expires) lines.push({ label: 'Expires', value: tx.expires });
   }
   if (displayTxNotes(tx?.notes)) lines.push({ label: 'Notes', value: displayTxNotes(tx.notes) });
-  if (tx?.staff_name) lines.push({ label: 'Processed By', value: tx.staff_name });
+  if ((tx?.voided_at || type === 'void') && tx?.void_reason) lines.push({ label: 'Void Reason', value: tx.void_reason });
+  if (tx?.previous_dealer_name) lines.push({ label: 'Previous Dealer', value: tx.previous_dealer_name });
+  if (tx?.original_transaction_id) lines.push({ label: 'Original Receipt #', value: tx.original_transaction_id });
+  if (tx?.void_transaction_id) lines.push({ label: 'Void Transaction #', value: tx.void_transaction_id });
   if (receiptRef) lines.push({ label: 'Receipt #', value: receiptRef });
   for (const { label, amount } of cashierTenderFields(tx)) lines.push({ label, value: formatCurrency(amount) });
   lines.push({ label: 'Method', value: paymentLabel });
@@ -467,7 +482,11 @@ export function buildCashierThermalPayload(tx, options = {}) {
     ...(options.paperWidth ? { paperWidth: options.paperWidth } : {}),
     ...(options.copyLabel ? { copyLabel: options.copyLabel } : {}),
     ...(options.isReprint ? { isReprint: true } : {}),
-    footer: ['Smarter.Poker Club Commander'],
+    footer: [
+      ...(tx?.staff_name ? [`Processed By: ${tx.staff_name}`] : []),
+      ...(tx?.authorized_by ? [`Authorized By: ${tx.authorized_by}`] : []),
+      'Smarter.Poker Club Commander',
+    ],
   };
 }
 

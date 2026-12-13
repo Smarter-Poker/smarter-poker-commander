@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { getTournamentInvestment } from './tournamentInvestment.server';
 import { buildTournamentPayoutDueReceipt } from './tournamentPayoutReceipts';
 
 const BUST_PAYOUT_SOURCE = 'tournament_bust_payout';
@@ -18,9 +19,10 @@ export async function enqueueRecordedBustPayout(supabase, { tournament, entry, s
   const evidence = payoutEvidence(entry);
   if (!evidence || entry.paid_at || entry.payout_status === 'paid') return { job: null };
   try {
-    const [{ data: venue, error: venueError }, { data: settings, error: settingsError }] = await Promise.all([
+    const [{ data: venue, error: venueError }, { data: settings, error: settingsError }, totalInvested] = await Promise.all([
       supabase.from('poker_venues').select('name').eq('id', tournament.venue_id).maybeSingle(),
       supabase.from('commander_venue_settings').select('club_logo_url').eq('venue_id', tournament.venue_id).maybeSingle(),
+      getTournamentInvestment(supabase, tournament, entry),
     ]);
     if (venueError || settingsError) throw venueError || settingsError;
 
@@ -31,7 +33,7 @@ export async function enqueueRecordedBustPayout(supabase, { tournament, entry, s
     const receipt = buildTournamentPayoutDueReceipt({
       venueName: venue?.name, venueLogoUrl: settings?.club_logo_url,
       tournamentName: tournament.name, playerName: name,
-      position: evidence.position, amount: evidence.amount, recordedAt: evidence.generation, reference: id,
+      position: evidence.position, amount: evidence.amount, recordedAt: evidence.generation, reference: id, totalInvested,
     });
     const row = {
       id,
@@ -78,7 +80,7 @@ export async function canPrintRecordedBustPayout(supabase, job) {
 export async function readLiveTournamentPayouts(supabase, { venue_id: venueId, tournament_id: tournamentId }, entryId) {
   const prefix = `tournament-payout:${entryId}`;
   const { data, error } = await supabase.from('commander_cash_transactions')
-    .select('id, type, amount, payment_method, player_name, idempotency_key, created_at, voided_at')
+    .select('id, type, amount, payment_method, player_name, idempotency_key, created_at, voided_at, processed_by')
     .eq('venue_id', venueId).eq('tournament_id', tournamentId)
     .eq('type', 'cash_out').is('voided_at', null)
     .like('idempotency_key', `${prefix}%`).limit(10);

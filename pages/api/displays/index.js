@@ -305,6 +305,19 @@ async function handlePost(req, res, staff) {
     if (safeOverscanPct !== undefined) initialConfig.overscan_pct = safeOverscanPct;
     if (safeTextScale !== undefined) initialConfig.text_scale = safeTextScale;
 
+    // If the room already designated a Primary Audio TV, mute newly registered sibling TVs automatically.
+    try {
+      const { data: venueDisplays, error: primaryCheckErr } = await getSupabase()
+        .from('commander_table_displays')
+        .select('id, config')
+        .eq('venue_id', venue_id);
+      if (primaryCheckErr) {
+        console.warn('[displays/index] Primary audio check warning:', primaryCheckErr.message || primaryCheckErr);
+      } else if (Array.isArray(venueDisplays) && venueDisplays.some((d) => d?.config?.primary_audio === true)) {
+        initialConfig.primary_audio_only = true;
+      }
+    } catch { /* non-fatal */ }
+
     // Create new
     const { data: display, error } = await getSupabase()
       .from('commander_table_displays')

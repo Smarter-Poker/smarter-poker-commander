@@ -12,7 +12,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { seatConflictResponse } from '../../../../src/lib/commander/dbErrors';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
-import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
+import { LIVE_SEAT_STATUSES, rejectChangedDestination } from '../../../../src/lib/commander/tournamentSeating';
 import { createSeatSlipReference } from '../../../../src/lib/commander/seatSlipReference';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
@@ -102,6 +102,7 @@ export default async function handler(req, res) {
         return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Entry Not Found' } });
       }
       if (seatHasChanged(entry, req.body?.expected_seat)) return rejectChangedEntry(res, entry);
+      if (await rejectChangedDestination(getSupabase(), res, tournament, req.body?.expected_table_id, to_table, to_seat)) return;
 
       // Only live players hold seats. 'eliminated' was the only status blocked,
       // so a cancelled, cashed, bagged or winner entry could still be parked on

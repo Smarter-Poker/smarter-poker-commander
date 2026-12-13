@@ -29,7 +29,9 @@ export function buildCompleteReceiptSamples({ venueName, venueLogoUrl, timestamp
     scheduled_start: timestamp,
     member_number: 'SAMPLE-01',
   };
-  const comp = { ...identity, memberName: player.player_name, amount: 25, newBalance: 42, authorizedBy: 'Sample Staff' };
+  const staff = { staff_name: 'Sample Cashier', authorized_by: 'Sample Supervisor' };
+  const comp = { ...identity, memberName: player.player_name, amount: 25, newBalance: 42,
+    authorizedBy: 'Sample Supervisor', authorizedPin: true, compLogId: 'SAMPLE-COMP', reason: 'Guest Appreciation' };
   const samples = [
     ...TOURNAMENT_RECEIPT_TEMPLATES.map(({ id }, index) => buildBuyinThermalPayload(
       buyin, ['CUSTOMER COPY', 'DEALER COPY', 'CASINO COPY'][index], { templateId: id },
@@ -38,8 +40,10 @@ export function buildCompleteReceiptSamples({ venueName, venueLogoUrl, timestamp
     buildBuyinThermalPayload(buyin, 'CUSTOMER COPY', { isReprint: true }),
     ...cashierTypes.map((type, index) => buildCashierThermalPayload({
       ...identity, id: `SAMPLE-${index + 1}`, type, created_at: timestamp, amount: 40,
-      player_name: player.player_name, payment_method: 'cash',
+      ...staff, player_name: player.player_name, payment_method: 'cash',
       ...(type === 'membership' ? { amount_collected: 50, change_due: 10 } : {}),
+      ...(type === 'table_credit' ? { previous_dealer_name: 'Sample Previous Dealer' } : {}),
+      ...(type === 'void' ? { void_reason: 'Duplicate Payment' } : {}),
     }, { venueName, venueLogoUrl, copyLabel: 'CUSTOMER COPY' })),
     ...tournamentActions.flatMap(([actionType, type]) => queue(type, {
       actionType, amount: 75, chips: 1500, lines: [{ label: 'Finish', value: '4th' }],
@@ -49,12 +53,13 @@ export function buildCompleteReceiptSamples({ venueName, venueLogoUrl, timestamp
       payment: {
         tournament_name: player.tournament_name, player_name: player.player_name, amount: 75, position: 4,
         transaction_id: 'SAMPLE-PAYMENT', payment_method: 'cash', paid_at: timestamp,
+        total_invested: 125, staff_name: 'Sample Cashier',
       },
       reprint: isReprint,
     })).map((receipt) => ({ ...receipt, isReprint }))),
     ...queue('payout', buildTournamentPayoutDueReceipt({
       ...identity, tournamentName: player.tournament_name, playerName: player.player_name,
-      position: 4, amount: 75, recordedAt: timestamp, reference: 'SAMPLE-CAGE-REFERENCE',
+      position: 4, amount: 75, recordedAt: timestamp, reference: 'SAMPLE-CAGE-REFERENCE', totalInvested: 125,
     })),
     ...queue('seat_change', { from_table: 4, from_seat: 6, to_table: 12, to_seat: 3, chips: 25000 }, { copies: ["Player's Copy"] }),
     ...queue('table_break', { from_table: 4, from_seat: 6, to_table: 12, to_seat: 3, chips: 25000 }),
@@ -68,13 +73,14 @@ export function buildCompleteReceiptSamples({ venueName, venueLogoUrl, timestamp
       voucher_code: 'SAMPLE', redemption_label: 'Table Time', time_minutes_added: 60, created_at: timestamp,
     }).thermalReceipts,
     ...['time_payment', 'session_summary'].map((type) => buildTimeBillingThermalPayload({
-      ...identity, receipt: { ...player, type, staff_name: 'Sample Staff' },
+      ...identity, receipt: { ...player, ...staff, type, transaction_id: 'SAMPLE-TIME' },
       durationText: '1h 15m', rate: 20, amount: 25, methodLabel: 'Cash',
     })),
     ...['Promotion Payout Slip', 'High Hand Payout Slip', 'Jackpot Payout Slip', 'Drawing Payout Slip'].flatMap((title) =>
       buildPromoPayoutSlip({
         ...identity, title, playerName: player.player_name, amount: 25, tableNumber: 12,
         promotionName: 'Sample Promotion', referenceId: 'SAMPLE-PROMO', paidAt: timestamp,
+        paidBy: 'Sample Cashier', approverName: 'Sample Supervisor', approverMethod: 'pin',
       }).thermalReceipts
     ),
     ...['Table Fill', 'Table Credit', 'Chip Runner'].map((type) => buildFillReceiptConfig({
@@ -86,7 +92,8 @@ export function buildCompleteReceiptSamples({ venueName, venueLogoUrl, timestamp
     ...queue('custom', { receipt_kind: 'w2g', winner_name: player.player_name, gross_proceeds: 6000, wager: 100 }),
     ...queue('custom', { receipt_kind: 'test_slip', stationName: 'Sample Print Station' }),
     buildCageZReportThermalPayload(identity),
-    buildVoidThermalPayload({ ...identity, player_name: player.player_name, amount: 40, reason: 'Example correction' }),
+    buildVoidThermalPayload({ ...identity, ...staff, player_name: player.player_name, amount: 40, reason: 'Duplicate Payment',
+      originalReceiptNumber: 'SAMPLE-ORIGINAL', transactionNumber: 'SAMPLE-VOID' }),
   ];
   return samples.map((receipt, index) => ({
     ...receipt,
