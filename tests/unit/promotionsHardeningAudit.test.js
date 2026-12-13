@@ -4,12 +4,14 @@
  * Covers all 15 permanent root-cause fixes across Promotions Compliance,
  * Jackpots, W-2G, Close-Day Tie-Out, Role Matrix Parity, and Domain A hardening.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 import { resetWithExtras } from './helpers/cmdbHarness';
 import { installDeskPatch } from './helpers/cmdRpcHarness';
+
+afterEach(() => vi.useRealTimers());
 
 const ROOT = resolve(__dirname, '../..');
 const readRepoFile = (rel) => readFileSync(resolve(ROOT, rel), 'utf8');
@@ -412,6 +414,9 @@ describe('4. Self-exclusion and ban gate hardening', () => {
   });
 
   it('filters banned and self-excluded members out of drawing add_qualifying so total_tickets is not inflated', async () => {
+    // Three qualifying hours must belong to the same business-day fixture.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-12T18:30:00.000Z'));
     const now = Date.now();
     const start = new Date(now - 3 * 3600000).toISOString();
     const end = new Date(now - 60000).toISOString();

@@ -17,8 +17,6 @@ const args=['-XAtq','-v','ON_ERROR_STOP=1','-h','127.0.0.1','-p',String(port),'-
 const exec=promisify(execFile);
 const sql=async q=>(await exec(join(bin,'psql'),[...args,'-c',q])).stdout.trim();
 const file=async path=>exec(join(bin,'psql'),[...args,'-f',path]);
-const call=(seat,key)=>sql(`select commander_claim_seat_open_call(7,1,${seat},'${key}')`).then(JSON.parse);
-const reset=async()=>sql(`update poker_venues set auto_text_enabled=true; truncate commander_seat_open_calls,commander_waitlist,commander_table_sessions; delete from commander_games where id<>'00000000-0000-0000-0000-000000000002'; delete from commander_seats where game_id<>'00000000-0000-0000-0000-000000000002'; delete from commander_venue_settings; update commander_tables set mode='cash',status='in_use'; truncate commander_table_seats; insert into commander_table_seats(venue_id,table_number,seat_number,status,vacancy_key) values(7,1,1,'empty','a'),(7,1,2,'empty','b'); insert into commander_waitlist(venue_id,position,status,game_type,stakes,player_name,player_phone) values(7,1,'waiting','nlh','1/2','First',null),(7,2,'waiting','nlh','1/2','Second','15555550123'),(8,1,'waiting','nlh','1/2','Other Room','15555550124');`);
 let started=false;
 try {
   execFileSync(join(bin,'initdb'),['-D',pgdata,'-U','postgres','-A','trust','--no-locale','--no-sync','--encoding=UTF8'],{stdio:'pipe'});
