@@ -25,6 +25,7 @@
  */
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { Maximize2, RefreshCw, Activity, X, RotateCw, Tv } from 'lucide-react';
+import { getSyncedServerNowMs } from '../../../lib/commander/tvClockSync';
 import {
   TV_REMOTE_FONT_SCALES,
   applyTvStageFitToElements,
@@ -472,16 +473,17 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
 
       requestAnimationFrame(applyViewportFit);
 
-      // Handle server-persisted Identify TV flash (identify_until epoch ms).
+      // Handle server-persisted Identify TV flash (identify_until epoch ms, synced against server clock).
+      const syncedNowMs = getSyncedServerNowMs();
       const untilMs = Number(cfg.identify_until || 0);
-      if (Number.isFinite(untilMs) && untilMs > Date.now() + 500) {
-        triggerIdentifyOverlay(nextMeta.deviceName, nextMeta.deviceId, untilMs - Date.now());
+      if (Number.isFinite(untilMs) && untilMs > syncedNowMs + 500) {
+        triggerIdentifyOverlay(nextMeta.deviceName, nextMeta.deviceId, untilMs - syncedNowMs);
       }
 
-      // Handle server-persisted Overscan Alignment Grid (calibration_until epoch ms).
+      // Handle server-persisted Overscan Alignment Grid (calibration_until epoch ms, synced against server clock).
       const calUntilMs = Number(cfg.calibration_until || 0);
-      if (Number.isFinite(calUntilMs) && calUntilMs > Date.now() + 500) {
-        const dur = Math.min(30000, Math.max(3000, calUntilMs - Date.now()));
+      if (Number.isFinite(calUntilMs) && calUntilMs > syncedNowMs + 500) {
+        const dur = Math.min(30000, Math.max(3000, calUntilMs - syncedNowMs));
         setCalibrationBanner({ overscanPct: nextMeta.overscanPct, rotationDeg: nextMeta.rotationDeg, deviceName: nextMeta.deviceName || nextMeta.deviceId });
         if (calibrationTimerRef.current) clearTimeout(calibrationTimerRef.current);
         calibrationTimerRef.current = setTimeout(() => {

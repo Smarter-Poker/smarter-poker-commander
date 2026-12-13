@@ -4,6 +4,7 @@ import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../../../
 import TournamentClockBoard, { ClockDisplayHeader, clockThemeStyle } from '../../../../src/components/commander/displays/TournamentClockBoard';
 import clockStyles from '../../../../styles/TournamentClockBoard.module.css';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
+import { isTournamentDirector } from '../../../../src/lib/commander/tournamentRoles';
 import FloorStatusStrip from '../../../../src/components/commander/displays/FloorStatusStrip';
 /**
  * Tournament Clock Display - Full Tournament Director & Table Captain TV Board
@@ -300,6 +301,7 @@ export default function ClockDisplay() {
   const [showQr, setShowQr] = useState(true);
   const [publicOrigin, setPublicOrigin] = useState('');
   const [isPublicMode, setIsPublicMode] = useState(false);
+  const [canDirectClock, setCanDirectClock] = useState(false);
   const [actionError, setActionError] = useState(null);
 
   const resolvedVenueId = venueId || router.query.venue_id || router.query.venue || null;
@@ -378,10 +380,15 @@ export default function ClockDisplay() {
     voiceEnabledRef.current = Boolean(!effectivelyMuted && wantsVoice);
   }, [isMuted, mutedParam, previewParam, voiceParam, voiceOverride, preset]);
 
-  // Capture browser origin once mounted (hydration-safe for QR code URL)
+  // Capture browser origin and director authority once mounted (hydration-safe)
   useEffect(() => {
     if (typeof window !== 'undefined') {
       setPublicOrigin(window.location.origin);
+      try {
+        setCanDirectClock(isTournamentDirector(getStaffData()));
+      } catch {
+        setCanDirectClock(false);
+      }
     }
   }, []);
 
@@ -1246,6 +1253,8 @@ export default function ClockDisplay() {
   const prizeAmounts = payouts.map(p => resolvePayoutAmount(p, prizePool));
   const playAction = resolveClockPlayAction(t.status, clockState.status);
   const playLabel = playAction === 'pause' ? 'Pause' : playAction === 'start' ? 'Start Clock' : 'Resume';
+  const headerPlayLabel = playAction === 'pause' ? 'Pause Clock' : playAction === 'start' ? 'Start Clock' : 'Resume Clock';
+  const showDirectClockActions = !previewParam && !isPublicMode && !router.query.device_id && canDirectClock && !['completed', 'cancelled'].includes(t.status);
 
   const bgStyle = displayOpts.background_image_url
     ? { backgroundImage: `url(${displayOpts.background_image_url})`, backgroundSize: 'cover', backgroundPosition: 'center' }
@@ -1487,6 +1496,56 @@ export default function ClockDisplay() {
             tr={tr}
             bilingualBadge={bilingual.badgeLabel}
             bilingualMode={bilingual.mode}
+            controls={showDirectClockActions ? (
+              <div
+                data-clock-staff-controls="1"
+                style={{ display: 'flex', alignItems: 'center', gap: '0.45cqw', flexShrink: 0 }}
+                onClick={e => e.stopPropagation()}
+              >
+                <SatinButton
+                  variant={playAction === 'pause' ? 'danger' : 'primary'}
+                  type="button"
+                  disabled={actionLoading}
+                  aria-label={headerPlayLabel}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    clockAction(playAction);
+                  }}
+                  style={{
+                    minHeight: 0,
+                    padding: '0.28em 0.75em',
+                    fontSize: '1.15cqw',
+                    lineHeight: 1.15,
+                    whiteSpace: 'nowrap',
+                    color: '#FFFFFF',
+                  }}
+                >
+                  {actionLoading ? 'Updating...' : headerPlayLabel}
+                </SatinButton>
+                <SatinButton
+                  variant="ghost"
+                  type="button"
+                  aria-label={showControls ? 'Hide Clock Controls' : 'Show Clock Controls'}
+                  aria-pressed={showControls}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowControls(prev => !prev);
+                    if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current);
+                    controlsTimeoutRef.current = setTimeout(() => setShowControls(false), 12000);
+                  }}
+                  style={{
+                    minHeight: 0,
+                    padding: '0.28em 0.65em',
+                    fontSize: '1.15cqw',
+                    lineHeight: 1.15,
+                    whiteSpace: 'nowrap',
+                    color: '#F2F7FF',
+                  }}
+                >
+                  Controls
+                </SatinButton>
+              </div>
+            ) : null}
           />
         </div>
 

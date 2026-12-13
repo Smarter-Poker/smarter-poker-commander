@@ -169,6 +169,20 @@ export default function LeaderboardDisplay() {
   }, [router.query.venue_id, router.query.venue, router.query.period, router.query.mode, router.query.formula]);
 
 
+  // Hydrate immediately from reboot-resilient offline snapshot during brief Wi-Fi drops.
+  useEffect(() => {
+    if (!venueId) return;
+    const snapKey = displayMode === 'poy' ? 'leaderboard_poy' : 'leaderboard';
+    const cached = loadTvBoardSnapshot(venueId, snapKey);
+    if (cached?.data && Array.isArray(cached.data.boards) && cached.data.boards.length > 0) {
+      setBoards((prev) => (prev.length > 0 ? prev : cached.data.boards));
+      if (Number.isFinite(Number(cached.data.totalMembers))) {
+        setTotalMembers((prev) => (prev > 0 ? prev : Number(cached.data.totalMembers)));
+      }
+      setLoading(false);
+    }
+  }, [venueId, displayMode]);
+
   // Fetch full-field member roster (paginated beyond 200 so veteran regulars/VIPs are never dropped)
   const fetchFullRoster = async (vid, fetchOpts) => {
     const PAGE_SIZE = 500;
@@ -240,6 +254,10 @@ export default function LeaderboardDisplay() {
         setBoards([poyBoard]);
         setActiveIdx(0);
         markGood();
+        saveTvBoardSnapshot(venueId, 'leaderboard_poy', {
+          boards: [poyBoard],
+          totalMembers: Number(poyData.total_players || standings.length) || standings.length,
+        });
         return;
       }
 
@@ -250,6 +268,7 @@ export default function LeaderboardDisplay() {
       let customOk = false;
       let leaguesOk = false;
       let hoursOk = false;
+      let nextTotalMembers = null;
       const rosterOk = Boolean(roster.ok);
 
       const customBuilt = [];
@@ -486,7 +505,8 @@ export default function LeaderboardDisplay() {
           });
         }
         lastGoodSectionsRef.current.roster = rosterBuilt;
-        setTotalMembers(total || members.length);
+        nextTotalMembers = total || members.length;
+        setTotalMembers(nextTotalMembers);
       }
 
       const anySectionOk = customOk || leaguesOk || hoursOk || rosterOk;

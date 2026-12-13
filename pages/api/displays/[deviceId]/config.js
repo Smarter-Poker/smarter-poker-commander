@@ -397,6 +397,7 @@ async function handlePatch(req, res, deviceId, staff) {
       delete nextConfig.pairing_id;
       delete nextConfig.pair_code;
       delete nextConfig.paired_at;
+      delete nextConfig.telemetry;
       nextConfig.unpaired_at = new Date().toISOString();
       updates.is_online = false;
     }
@@ -534,8 +535,8 @@ async function handlePatch(req, res, deviceId, staff) {
         : {};
       const CLONEABLE_KEYS = [
         'orientation', 'rotation_deg', 'overscan_pct', 'text_scale', 'zone', 'dim_mode',
-        'tv_schedule', 'standard', 'audio_chimes', 'voice_callouts', 'audio_profile',
-        'sync_playlist', 'playlist_offset', 'stream_overlay', 'custom_slides',
+        'theme_override', 'tv_schedule', 'standard', 'audio_chimes', 'voice_callouts',
+        'audio_profile', 'sync_playlist', 'playlist_offset', 'stream_overlay', 'custom_slides',
       ];
       const merged = { ...(nextConfig || baseConfig) };
       for (const k of CLONEABLE_KEYS) {

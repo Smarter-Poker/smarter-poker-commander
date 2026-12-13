@@ -356,6 +356,26 @@ export default function FloorWallboardDisplay() {
     if (tvBarTimerRef.current) clearTimeout(tvBarTimerRef.current);
   }, []);
 
+  // Hydrate immediately from reboot-resilient offline snapshot during brief Wi-Fi drops.
+  useEffect(() => {
+    if (!venueId) return;
+    const cached = loadTvBoardSnapshot(venueId, 'floor-wallboard');
+    if (cached?.data) {
+      if (Array.isArray(cached.data.tables) && cached.data.tables.length > 0) {
+        setTables((prev) => (prev.length > 0 ? prev : cached.data.tables));
+      }
+      if (Array.isArray(cached.data.waitlist) && cached.data.waitlist.length > 0) {
+        setWaitlist((prev) => (prev.length > 0 ? prev : cached.data.waitlist));
+      }
+      if (Array.isArray(cached.data.rotations) && cached.data.rotations.length > 0) {
+        setRotations((prev) => (prev.length > 0 ? prev : cached.data.rotations));
+      }
+      if (cached.data.attention) setAttention((prev) => prev || cached.data.attention);
+      if (cached.data.rotationData) setRotationData((prev) => prev || cached.data.rotationData);
+      setLoading(false);
+    }
+  }, [venueId]);
+
   const fetchData = useCallback(async (signal) => {
     if (!venueId) {
       setLoading(false);
@@ -379,13 +399,17 @@ export default function FloorWallboardDisplay() {
       let nextTables = null;
       let nextRotations = null;
       let nextWaitlist = null;
+      let nextRotationData = null;
       if (attnJson?.success) setAttention(attnJson);
       if (tablesJson?.success) {
         const d = apiData(tablesJson);
         nextTables = asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tablesJson.data);
         setTables(nextTables);
       }
-      if (rotationJson?.success) setRotationData(apiData(rotationJson));
+      if (rotationJson?.success) {
+        nextRotationData = apiData(rotationJson);
+        setRotationData(nextRotationData);
+      }
       if (rotsJson?.success) {
         const d = apiData(rotsJson);
         nextRotations = asArray(d.rotations).length > 0 ? asArray(d.rotations) : asArray(rotsJson.data);
@@ -407,6 +431,7 @@ export default function FloorWallboardDisplay() {
           rotations: nextRotations || [],
           waitlist: nextWaitlist || [],
           ...(attnJson?.success ? { attention: attnJson } : {}),
+          ...(nextRotationData ? { rotationData: nextRotationData } : {}),
         });
       } else if (!boardLoadedRef.current && !tablesJson?.success && !waitlistJson?.success) {
         const snap = loadTvBoardSnapshot(venueId, 'floor-wallboard');
@@ -415,6 +440,7 @@ export default function FloorWallboardDisplay() {
           if (Array.isArray(snap.data.rotations)) setRotations(snap.data.rotations);
           if (Array.isArray(snap.data.waitlist)) setWaitlist(snap.data.waitlist);
           if (snap.data.attention) setAttention(snap.data.attention);
+          if (snap.data.rotationData) setRotationData(snap.data.rotationData);
           setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
         }
       }

@@ -164,6 +164,34 @@ export default function CombinedDisplay() {
     }
   }, [queryTournament]);
 
+  // Hydrate immediately from reboot-resilient offline snapshot during brief Wi-Fi drops.
+  useEffect(() => {
+    if (!venueId) return;
+    const cached = loadTvBoardSnapshot(venueId, 'combined');
+    if (cached?.data) {
+      if (Array.isArray(cached.data.waitlists) && cached.data.waitlists.length > 0) {
+        setWaitlists((prev) => (prev.length > 0 ? prev : cached.data.waitlists));
+      }
+      if (Array.isArray(cached.data.tables) && cached.data.tables.length > 0) {
+        setTables((prev) => (prev.length > 0 ? prev : cached.data.tables));
+      }
+      if (Array.isArray(cached.data.promotions) && cached.data.promotions.length > 0) {
+        setPromotions((prev) => (prev.length > 0 ? prev : cached.data.promotions));
+      }
+      if (cached.data.highHand) setHighHand((prev) => prev || cached.data.highHand);
+      if (Array.isArray(cached.data.recentHighHands) && cached.data.recentHighHands.length > 0) {
+        setRecentHighHands((prev) => (prev.length > 0 ? prev : cached.data.recentHighHands));
+      }
+      if (cached.data.clockData && panels.includes('clock')) {
+        setClockData((prev) => prev || cached.data.clockData);
+        if (Number.isFinite(Number(cached.data.clockData?.clock?.timeRemaining))) {
+          setClockSeconds((prev) => (prev > 0 ? prev : Number(cached.data.clockData.clock.timeRemaining)));
+        }
+      }
+      setLoading(false);
+    }
+  }, [venueId, panels]);
+
   const fetchData = useCallback(async (signal) => {
     const vid = venueId;
     const opts = signal ? { signal } : {};
@@ -191,6 +219,7 @@ export default function CombinedDisplay() {
 
       const tasks = [];
       let anyError = false;
+      const snap = {};
 
       if (panels.includes('clock') && tid) {
         tasks.push(
@@ -208,6 +237,7 @@ export default function CombinedDisplay() {
                   setClockData(null);
                   return;
                 }
+                snap.clockData = parsed;
                 setClockData(parsed);
                 setClockSeconds(parsed.clock.timeRemaining);
               }
@@ -295,6 +325,8 @@ export default function CombinedDisplay() {
                   prizeAmount: nextHh.prize_amount,
                 }, deviceConfigRef.current, { timeZone: deviceConfigRef.current?.time_zone });
               }
+              snap.highHand = nextHh;
+              snap.recentHighHands = handFeed.recent ?? [];
               setHighHand(nextHh);
               setRecentHighHands(nextRecentHh);
             })

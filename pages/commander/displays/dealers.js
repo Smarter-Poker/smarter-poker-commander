@@ -122,6 +122,25 @@ export default function DealerRotationDisplay() {
     } catch { /* ignore */ }
   }, [router.query.venue_id, router.query.venue]);
 
+  // Hydrate immediately from reboot-resilient offline snapshot during brief Wi-Fi drops.
+  useEffect(() => {
+    if (!venueId) return;
+    const cached = loadTvBoardSnapshot(venueId, 'dealers');
+    if (cached?.data) {
+      if (Array.isArray(cached.data.dealers) && cached.data.dealers.length > 0) {
+        setDealers((prev) => (prev.length > 0 ? prev : cached.data.dealers));
+      }
+      if (Array.isArray(cached.data.rotations) && cached.data.rotations.length > 0) {
+        setRotations((prev) => (prev.length > 0 ? prev : cached.data.rotations));
+      }
+      if (cached.data.pushString) setPushString((prev) => prev || cached.data.pushString);
+      if (Array.isArray(cached.data.tables) && cached.data.tables.length > 0) {
+        setTables((prev) => (prev.length > 0 ? prev : cached.data.tables));
+      }
+      setLoading(false);
+    }
+  }, [venueId]);
+
   const fetchData = useCallback(async (signal) => {
     if (!venueId) {
       setLoading(false);
