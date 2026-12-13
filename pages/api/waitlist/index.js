@@ -18,6 +18,8 @@ import { withCallDelivery } from '../../../src/lib/commander/waitlistCallDeliver
 import { expireSeatCalls } from '../../../src/lib/commander/waitlistTimeout';
 import { deadlineElapsed } from '../../../src/lib/commander/waitlistDeadline';
 import { expireRemoteHolds, withHoldExpiry } from '../../../src/lib/commander/remoteHold';
+import { cashWaitlistProjection } from '../../../src/lib/commander/cashWaitlist';
+import { readCashWaitlistContext, cashGameAdmission } from '../../../src/lib/commander/cashWaitlistAdmission';
 import { resolveMemberUserId } from '../../../src/lib/commander/resolveMemberUserId';
 
 let _supabase = null;
@@ -114,8 +116,10 @@ export default async function handler(req, res) {
           });
         }
 
-        const activeRows = (data || []).filter(row => !deadlineElapsed(row));
-        const rows = historyOnly ? data : await withLiveWaits(getSupabase(), venue_id, activeRows);
+        const cashContext = await readCashWaitlistContext(getSupabase(),venue_id);
+        const cashRows = cashWaitlistProjection({...cashContext,waitlist:data || []}).waitlist;
+        const activeRows = cashRows.filter(row => !deadlineElapsed(row));
+        const rows = historyOnly ? cashRows : await withLiveWaits(getSupabase(), venue_id, activeRows);
         const visibleRows = !historyOnly && req.query.include_call_tables === '1'
           ? await withCalledTables(getSupabase(), venue_id, rows)
           : rows;
@@ -126,7 +130,7 @@ export default async function handler(req, res) {
           const { player_phone: _pp, phone: _ph, email: _em, notes: _nt, ...safeRow } = row;
           return { ...safeRow, player_name: shortDisplayName(row.player_name) };
         });
-        return res.status(200).json({ success: true, data: payloadRows, hold_minutes: holdMinutes });
+        return res.status(200).json({ success: true, data: payloadRows, hold_minutes: holdMinutes, cash_games: cashContext.games });
       } catch (error) {
         captureException(error, { action: 'waitlist_get', endpoint: '/api/commander/waitlist' });
         return res.status(500).json({
@@ -210,6 +214,12 @@ export default async function handler(req, res) {
           success: false,
           error: { code: 'VENUE_NOT_COMMANDER', message: 'Venue Is Not Using Commander' }
         });
+      }
+
+      const cashContext = await readCashWaitlistContext(getSupabase(),venue_id);
+      const admission = cashGameAdmission(cashContext,game_type,stakes,req.body?.game_id);
+      if(req.body?.tournament_id || !admission.allowed) {
+        return res.status(409).json({success:false,error:{code:'CASH_GAME_REQUIRED',message:'Only Cash Games Can Join This Waiting List'}});
       }
 
       // Automatically propagate commander_members.user_id to player_id when a club member
@@ -365,21 +375,8 @@ export default async function handler(req, res) {
         await venueMinutesPerPosition(getSupabase(), venue_id, { gameType: game_type })
       );
 
-      // Find matching active game using normalized stakes (handles "$1/$3" vs "1/3")
-      let activeGame = null;
-      const { data: venueGames, error: gamesErr } = await getSupabase()
-        .from('commander_games')
-        .select('id, stakes')
-        .eq('venue_id', venue_id)
-        .ilike('game_type', game_type)
-        .in('status', ['waiting', 'running'])
-        .order('created_at', { ascending: true });
-
-      if (gamesErr) {
-        console.warn('Waitlist active game lookup warning:', gamesErr?.message || gamesErr);
-      } else if (Array.isArray(venueGames) && venueGames.length > 0) {
-        activeGame = venueGames.find(g => normalizeStakes(g.stakes) === normTargetStakes) || null;
-      }
+      // Reuse the verified cash game, never the first same-stakes tournament.
+      const activeGame = admission.activeGame;
 
       const insertPayload = {
         ...(clientId ? { id: clientId } : {}),

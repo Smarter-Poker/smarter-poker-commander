@@ -28,7 +28,7 @@ const TOURNAMENT_ID = 'tourn-firetv-1';
 test.use({ serviceWorkers: 'block', video: 'off' });
 test.describe.configure({ timeout: 120_000 });
 
-async function installTournamentClockRoom(context: BrowserContext, baseURL: string | undefined) {
+async function installTournamentClockRoom(context: BrowserContext, baseURL: string | undefined, options: { payouts?: number; leaders?: number; defaultTheme?: boolean } = {}) {
   await installTvRoom(context, baseURL);
   const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
 
@@ -40,7 +40,7 @@ async function installTournamentClockRoom(context: BrowserContext, baseURL: stri
     return { small_blind: base, big_blind: base * 2, ante: base * 2, duration: 20 };
   });
 
-  const playerStacks = Array.from({ length: 16 }, (_, i) => ({
+  const playerStacks = Array.from({ length: options.leaders ?? 16 }, (_, i) => ({
     id: `p-${i + 1}`,
     entry_id: `e-${i + 1}`,
     name: `Player ${i + 1} Name`,
@@ -65,7 +65,7 @@ async function installTournamentClockRoom(context: BrowserContext, baseURL: stri
       allows_rebuys: true,
       rebuy_end_level: 6,
       late_registration_levels: 6,
-      clock_color: 'red',
+      clock_color: options.defaultTheme ? undefined : 'red',
       blind_structure: blindStructure,
       payout_structure: [
         { place: 1, pct: 45 },
@@ -102,6 +102,7 @@ async function installTournamentClockRoom(context: BrowserContext, baseURL: stri
     })),
   };
 
+  if (options.payouts !== undefined) payload.tournament.payout_structure = Array.from({ length: options.payouts }, (_, i) => ({ place:i + 1, pct:100 / Math.max(1, options.payouts || 1) }));
   await context.route(`${origin}/api/commander/tournaments/${TOURNAMENT_ID}/**`, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/floor-view') || url.pathname.endsWith('/clock')) {
@@ -116,6 +117,7 @@ async function installTournamentClockRoom(context: BrowserContext, baseURL: stri
   await context.route(`${origin}/api/commander/tournaments/${TOURNAMENT_ID}`, async (route) => {
     return route.fulfill({ status: 200, json: { success: true, data: { tournament: payload.tournament } } });
   });
+  return payload;
 }
 
 async function assertZeroDocumentScroll(page: Page, label: string) {
@@ -537,4 +539,138 @@ test('Silk visual viewport changes and every burn-in extreme keep all four board
       expect(box.bottom).toBeLessThanOrEqual(height+offsetTop+.1);
     }
   }
+});
+
+test('clock leader conveyor keeps moving while focused and through live polls', async ({ page, context, baseURL }) => {
+  await installTournamentClockRoom(context, baseURL);
+  await page.setViewportSize({ width: 960, height: 540 });
+  await page.goto(`/commander/tournaments/${TOURNAMENT_ID}/clock-display?venue_id=${TV_VENUE_ID}`);
+  const viewport = page.getByLabel('Chip Leader List', { exact:true });
+  await expect(viewport).toBeVisible();
+  await viewport.focus();
+  const positions = await viewport.evaluate(async (el) => {
+    const track = el.firstElementChild as HTMLElement;
+    const start = track.getBoundingClientRect().left;
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    return { start, end: track.getBoundingClientRect().left };
+  });
+  expect(positions.start - positions.end).toBeGreaterThan(10);
+});
+
+test('clock conveyors retain motion across polls and fill short leader lists by default', async ({ page, context, baseURL }) => {
+  const payload = await installTournamentClockRoom(context, baseURL, { payouts:12, leaders:1, defaultTheme:true });
+  await page.setViewportSize({ width:960, height:540 });
+  await page.goto(`/commander/tournaments/${TOURNAMENT_ID}/clock-display?venue_id=${TV_VENUE_ID}`);
+  const leaders = page.getByLabel('Chip Leader List', { exact:true });
+  const payouts = page.getByLabel('Payout List', { exact:true });
+  await expect(leaders).toHaveAttribute('data-scrolling','true');
+  await expect(payouts).toHaveAttribute('data-scrolling','true');
+  const initial = await leaders.evaluate(el => {
+    const track = el.firstElementChild as HTMLElement;
+    return { start:track.getAnimations()[0].startTime, width:track.firstElementChild!.getBoundingClientRect().width, visible:el.getBoundingClientRect().width };
+  });
+  expect(initial.width).toBeGreaterThanOrEqual(initial.visible - 1);
+  for (const viewport of [leaders, payouts]) {
+    const seam = await viewport.evaluate(el => {
+      const track = el.firstElementChild as HTMLElement;
+      const groups = Array.from(track.children) as HTMLElement[];
+      const end = new DOMMatrix((track.getAnimations()[0].effect!.getKeyframes().at(-1) as Keyframe).transform as string);
+      const axis = (el as HTMLElement).dataset.clockTicker;
+      return { first:groups[0].textContent, second:groups[1].textContent,
+        distance:Math.abs(axis === 'x' ? end.m41 : end.m42),
+        length:parseFloat(getComputedStyle(groups[0])[axis === 'x' ? 'width' : 'height']) };
+    });
+    expect(seam.first).toBe(seam.second);
+    expect(seam.distance).toBeCloseTo(seam.length, 1);
+  }
+  payload.stats.player_stacks[0].chips = 44000;
+  await page.waitForResponse(response => response.url().includes(`/tournaments/${TOURNAMENT_ID}/floor-view`));
+  await expect(leaders.locator('[aria-hidden]').first()).toBeAttached();
+  await expect(leaders).toContainText('44,000');
+  expect(await leaders.evaluate(el => el.firstElementChild!.getAnimations()[0].startTime)).toBe(initial.start);
+  await payouts.focus();
+  const samples = await payouts.evaluate(async el => {
+    const track = el.firstElementChild as HTMLElement;
+    const result:number[]=[];
+    for(let i=0;i<8;i++) { await new Promise(resolve=>setTimeout(resolve,100)); result.push(track.getBoundingClientRect().top); }
+    return result;
+  });
+  for(let i=1;i<samples.length;i++) expect(samples[i]).toBeLessThan(samples[i-1]);
+  const geometry = await payouts.evaluate(el => ({ client:el.clientWidth, scroll:el.scrollWidth, hidden:getComputedStyle(el).overflow }));
+  expect(geometry.hidden).toBe('hidden');
+  expect(geometry.scroll).toBe(geometry.client);
+});
+
+test('clock empty lists remain readable and reduced motion exposes one static accessible copy', async ({ page, context, baseURL }) => {
+  await installTournamentClockRoom(context, baseURL, { payouts:0, leaders:0, defaultTheme:true });
+  await page.emulateMedia({ reducedMotion:'reduce' });
+  await page.goto(`/commander/tournaments/${TOURNAMENT_ID}/clock-display?venue_id=${TV_VENUE_ID}`);
+  await expect(page.getByText('Awaiting Chip Counts',{exact:true}).first()).toBeVisible();
+  for(const label of ['Chip Leader List','Payout List']) {
+    const viewport=page.getByLabel(label,{exact:true});
+    await expect(viewport).toHaveAttribute('data-scrolling','false');
+    expect(await viewport.evaluate(el=>el.getAnimations({subtree:true}).length)).toBe(0);
+  }
+});
+
+test('clock populated reduced-motion and manual payout inspection do not run hidden duplicate animations', async ({ page, context, baseURL }) => {
+  await installTournamentClockRoom(context, baseURL, { payouts:12, leaders:2, defaultTheme:true });
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.goto(`/commander/tournaments/${TOURNAMENT_ID}/clock-display?venue_id=${TV_VENUE_ID}`);
+  const payouts=page.getByLabel('Payout List',{exact:true});
+  const leaders=page.getByLabel('Chip Leader List',{exact:true});
+  for(const viewport of [payouts,leaders]) {
+    await expect(viewport).toHaveAttribute('data-scrolling','false');
+    expect(await viewport.evaluate(el=>el.getAnimations({subtree:true}).length)).toBe(0);
+  }
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await expect(payouts).toHaveAttribute('data-scrolling','true');
+  await expect(leaders).toHaveAttribute('data-scrolling','true');
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('commander-tv-remote-nav',{detail:{direction:'next'}})));
+  await expect(payouts).toHaveAttribute('data-manual','1');
+  await expect(payouts).toHaveAttribute('data-scrolling','false');
+  expect(await payouts.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('commander-tv-remote-nav',{detail:{direction:'prev'}})));
+  await expect(payouts).toHaveAttribute('data-scrolling','true');
+});
+
+test('clock always places the official venue logo before its name and uses only room branding as fallback', async ({ page, context, baseURL }) => {
+  const payload=await installTournamentClockRoom(context,baseURL,{defaultTheme:true});
+  const origin=new URL(baseURL || 'http://127.0.0.1:3001').origin;
+  const official=`${origin}/test-official-logo.svg`, roomLogo=`${origin}/test-room-logo.svg`, eventArt=`${origin}/test-event-art.svg`;
+  Object.assign(payload.tournament,{venue_name:'Charity Room',venue_logo_url:official});
+  Object.assign(payload,{preset:{id:'saved',display_options:{logo_url:eventArt}}});
+  for(const path of [official,roomLogo,eventArt])await context.route(path,route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#1054AE"/></svg>'}));
+  await context.route(`${origin}/missing-logo.svg`,route=>route.fulfill({status:404,body:'missing'}));
+  await context.route(`${origin}/api/commander/displays/live-clock?**`,route=>route.fulfill({json:{success:true,data:{venue_id:TV_VENUE_ID,venue_name:'Charity Room',venue_logo_url:official,venue_custom_logo_url:roomLogo}}}));
+  await page.goto(`/commander/tournaments/${TOURNAMENT_ID}/clock-display?venue_id=${TV_VENUE_ID}`);
+  const image=page.getByRole('img',{name:'Charity Room Logo',exact:true});
+  await expect(image).toHaveAttribute('src',official);
+  expect(await image.evaluate(el=>(el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  expect(await image.evaluate(el=>el.nextElementSibling?.textContent)).toBe('Charity Room');
+  Object.assign(payload.tournament,{venue_logo_url:`${origin}/missing-logo.svg`});
+  await page.waitForResponse(response=>response.url().includes(`/tournaments/${TOURNAMENT_ID}/floor-view`));
+  await expect(image).toHaveAttribute('src',roomLogo);
+  await expect(image).not.toHaveAttribute('src',eventArt);
+});
+
+test('cash Waiting List excludes tournament columns and names while keeping the venue logo first', async ({ page, context, baseURL }) => {
+  await installTvRoom(context,baseURL);
+  const origin=new URL(baseURL || 'http://127.0.0.1:3001').origin;
+  const official=`${origin}/test-cash-room-logo.svg`;
+  await context.route(official,route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#1054AE"/></svg>'}));
+  const tables=[{id:'cash-1',table_number:1,mode:'cash',status:'in_use',game_type:'NLH',stakes:'1/2',current_game_id:'cash-game',commander_games:[{id:'cash-game',table_id:'cash-1',game_type:'NLH',stakes:'1/2',status:'running'}]},
+    {id:'tour-4',table_number:4,mode:'tournament',tournament_id:'tour-1',status:'in_use',game_type:'NLH',stakes:'5000/10000(10000a)',current_game_id:'tour-game',commander_games:[{id:'tour-game',table_id:'tour-4',game_type:'NLH',stakes:'5000/10000(10000a)',status:'running'}]}];
+  const waitlist=[{id:'cash-row',player_name:'Cash Player',game_id:'cash-game',game_type:'NLH',stakes:'1/2',position:1,status:'waiting',created_at:new Date().toISOString()},
+    {id:'tour-row',player_name:'Tournament Only',game_id:'tour-game',game_type:'NLH',stakes:'5000/10000(10000a)',position:1,status:'waiting',created_at:new Date().toISOString()}];
+  await context.route(`${origin}/api/commander/tables?**`,route=>route.fulfill({json:{success:true,data:{tables}}}));
+  await context.route(`${origin}/api/commander/waitlist?**`,route=>route.fulfill({json:{success:true,data:{waitlist}}}));
+  await context.route(`${origin}/api/commander/settings`,route=>route.fulfill({json:{success:true,data:{venue_profile:{id:TV_VENUE_ID,name:'Cash Room',logo_url:official},show_player_names_on_display:true,desk_customization:{gameTypes:['NLH 1/2','NLH 5000/10000(10000a)']}}}}));
+  await page.setViewportSize({width:960,height:540});
+  await page.goto(`/commander/displays/waitlist?venue_id=${TV_VENUE_ID}`);
+  await expect(page.getByText('Cash Player',{exact:true})).toBeVisible();
+  await expect(page.getByText(/Tournament Only|5000\/10000/)).toHaveCount(0);
+  const logo=page.getByRole('img',{name:'Cash Room Logo',exact:true});
+  await expect(logo).toHaveAttribute('src',official);
+  expect(await logo.evaluate(el=>el.nextElementSibling?.textContent)).toBe('Cash Room');
 });

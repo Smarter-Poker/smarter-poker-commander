@@ -317,7 +317,7 @@ export default function PlayerCheckIn() {
               <span className="text-sm font-medium" style={{ color: tierColor }}>{tierLabel} Member</span>
               {playRewards?.enabled && (
                 <span className="text-xs font-semibold text-[#F2F7FF]">
-                  · {playRewards.tier} Rewards ({Math.floor(playRewards.points || 0).toLocaleString()} Pts)
+                  · {playRewards.tier_label || playRewards.tier} Rewards ({Math.floor(playRewards.points || 0).toLocaleString()} Pts)
                 </span>
               )}
             </div>

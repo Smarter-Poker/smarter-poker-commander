@@ -596,6 +596,28 @@ describe('pages/api/membership-plans.js (Manager Auth, Allowlist & Subscriber Co
     expect(res.body.data.plans.find((p) => p.tier === 'vip')).toBeUndefined();
     expect(res.body.data.member_counts.vip).toBe(1);
   });
+
+  it('auto-seeds default Monthly Membership plan at $30 per month for a new venue', async () => {
+    const { default: handler } = await import('../../pages/api/membership-plans.js');
+    let insertedRows = null;
+    mockTables.commander_membership_plans = (state) => {
+      if (state.op === 'insert') {
+        insertedRows = state.payload;
+        return { data: state.payload.map((p, idx) => ({ id: `seed-${idx}`, ...p })), error: null };
+      }
+      return { data: [], count: 0, error: null };
+    };
+    mockTables.commander_members = { data: [], error: null };
+
+    const { req, res } = makeReqRes({ method: 'GET', query: { venue_id: '101', include_inactive: 'true' } });
+    await handler(req, res);
+    expect(res.statusCode).toBe(200);
+    expect(Array.isArray(insertedRows)).toBe(true);
+    const monthly = insertedRows.find((p) => p.tier === 'monthly');
+    expect(monthly).toBeDefined();
+    expect(monthly.price_monthly).toBe(30);
+    expect(res.body.data.plans.find((p) => p.tier === 'monthly').price_monthly).toBe(30);
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -96,6 +96,12 @@ export default function useClubBranding() {
         const name = resolveClubName(json.data, readCachedVenue()) || PLACEHOLDER_CLUB_NAME;
         setClubName(name);
 
+        if (json.data.theme_config) {
+          import('@smarter-poker/commander-shared/lib/commander/themeMode')
+            .then((m) => m.writeCachedVenueTheme(json.data.theme_config, json.data?.venue_profile?.timezone || null))
+            .catch(() => {});
+        }
+
         localStorage.setItem(CACHE_KEY, JSON.stringify({
           cache_version: CACHE_VERSION,
           logo_url: url,

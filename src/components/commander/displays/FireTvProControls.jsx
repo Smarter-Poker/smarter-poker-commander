@@ -14,12 +14,34 @@ import {
   Tv, Copy, CheckCircle2, Download, Terminal, Printer, Sparkles, QrCode,
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { supabase } from '../../../lib/supabase';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { broadcastTvSignal } from '../../../lib/commander/tvRealtime';
 import { DISPLAY_MODE_OPTIONS } from '../../../lib/commander/displayHubOptions';
 import { TV_OVERSCAN_STEPS } from '../../../lib/commander/tvViewportFit';
+import { resolveCommanderDirectOrigin, tvPairChannelName } from '../../../lib/commander/tvPairing';
 import { useQrImage } from '../../../lib/commander/useQrImage';
 import { SatinButton } from '../shared/Satin';
+
+function broadcastPairClaimed(code) {
+  const chName = tvPairChannelName(code);
+  if (!chName || !supabase || typeof supabase.channel !== 'function') return;
+  try {
+    const ch = supabase.channel(chName, { config: { broadcast: { self: false } } });
+    ch.subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        try { ch.send({ type: 'broadcast', event: 'claimed', payload: { code, ts: Date.now() } }); } catch { /* ignore */ }
+        if (typeof supabase.removeChannel === 'function') {
+          try { supabase.removeChannel(ch); } catch { /* ignore */ }
+        }
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        if (typeof supabase.removeChannel === 'function') {
+          try { supabase.removeChannel(ch); } catch { /* ignore */ }
+        }
+      }
+    });
+  } catch { /* non-fatal; TV 3s poll guarantees delivery */ }
+}
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -174,9 +196,7 @@ export function PairTvByCodeBar({
     if (initialDeviceId) setDeviceId(String(initialDeviceId).trim());
   }, [initialCode, initialDeviceId]);
 
-  const tvShortUrl = typeof window !== 'undefined'
-    ? `${window.location.origin}/tv`
-    : 'https://commander.smarter.poker/tv';
+  const tvShortUrl = `${resolveCommanderDirectOrigin()}/tv`;
 
   const handleClaim = async (e) => {
     e.preventDefault();
@@ -214,6 +234,7 @@ export function PairTvByCodeBar({
         setDeviceName('');
         broadcastChange('displays');
         broadcastTvSignal(venueId, 'config', { pair_code: cleanCode });
+        broadcastPairClaimed(cleanCode);
         await onPaired?.();
       }
     } catch {
@@ -344,12 +365,9 @@ export function FireTvSetupAndQuickStartPanel({ onCopy }) {
 
   const cleanIp = String(fireTvIp || '192.168.1.50').trim().replace(/[^0-9a-zA-Z.:-]/g, '') || '192.168.1.50';
   const adbCmd = `bash scripts/ops/provision-firetv.sh ${cleanIp} --install-apk`;
-  const tvShortUrl = typeof window !== 'undefined'
-    ? `${window.location.origin}/tv`
-    : 'https://commander.smarter.poker/tv';
-  const apkUrl = typeof window !== 'undefined'
-    ? `${window.location.origin}/downloads/commander-tv-kiosk.apk`
-    : 'https://commander.smarter.poker/downloads/commander-tv-kiosk.apk';
+  const directOrigin = resolveCommanderDirectOrigin();
+  const tvShortUrl = `${directOrigin}/tv`;
+  const apkUrl = `${directOrigin}/downloads/commander-tv-kiosk.apk`;
   const tvQrDataUrl = useQrImage(tvShortUrl);
 
   const copyText = (key, value, label) => {
@@ -402,7 +420,7 @@ export function FireTvSetupAndQuickStartPanel({ onCopy }) {
             </div>
             <div className="flex flex-wrap gap-2 pt-1">
               <a
-                href="/downloads/commander-tv-kiosk.apk"
+                href={apkUrl}
                 download="commander-tv-kiosk.apk"
                 className="cmd-satin-btn min-h-[40px] px-3 py-2 rounded-lg text-xs font-bold text-[#FFFFFF] inline-flex items-center gap-1.5"
                 data-variant="primary"

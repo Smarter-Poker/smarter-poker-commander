@@ -42,9 +42,13 @@ const SettingsMorePanel = dynamic(
   () => import('../../src/components/commander/settings/SettingsMorePanel'),
   { ssr: false }
 );
+const SettingsTabletOpsPanel = dynamic(
+  () => import('../../src/components/commander/settings/SettingsTabletOpsPanel'),
+  { ssr: false }
+);
 import { apiData, apiFailed, apiError, asArray, isPlainObject, readJson } from '../../src/lib/commander/apiShape';
 import s from '../../src/components/commander/settings/SettingsPage.module.css';
-import { FLOOR_ALERT_SWITCHES, floorAlertSwitches } from '../../src/lib/commander/floorAttention';
+import { FLOOR_ALERT_SWITCHES, floorAlertSwitches, extractTabletOps } from '../../src/lib/commander/floorAttention';
 import {
   FLOOR_PERMISSION_KEYS,
   FLOOR_PERMISSION_LABELS,
@@ -67,9 +71,9 @@ const DEFAULT_THEME_CONFIG = {
   auto_schedule: { enabled: false, light_start: '07:00', dark_start: '18:00' },
 };
 
-function cacheVenueThemeAsync(cfg) {
+function cacheVenueThemeAsync(cfg, timeZone = null) {
   import('@smarter-poker/commander-shared/lib/commander/themeMode')
-    .then((m) => m.writeCachedVenueTheme(cfg))
+    .then((m) => m.writeCachedVenueTheme(cfg, timeZone))
     .catch(() => {});
 }
 
@@ -380,6 +384,7 @@ export default function CommanderSettingsPage() {
 
   // Settings & Venue profile state
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [tabletOps, setTabletOps] = useState(null);
   const [venueProfile, setVenueProfile] = useState(DEFAULT_PROFILE);
   const [savedSnapshot, setSavedSnapshot] = useState({ settings: DEFAULT_SETTINGS, profile: DEFAULT_PROFILE });
 
@@ -513,7 +518,6 @@ export default function CommanderSettingsPage() {
         : DEFAULT_THEME_CONFIG,
       member_card_theme: d.member_card_theme === 'dark' ? 'dark' : 'light',
     };
-    cacheVenueThemeAsync(nextSettings.theme_config);
     import('../../src/lib/commander/memberCardPrint')
       .then((mod) => mod.setMemberCardPrintPrefs({ theme: nextSettings.member_card_theme }))
       .catch(() => {});
@@ -533,8 +537,10 @@ export default function CommanderSettingsPage() {
         ? rawHours
         : (rawHours ? JSON.stringify(rawHours) : ''),
     };
+    cacheVenueThemeAsync(nextSettings.theme_config, nextProfile.timezone);
 
     setSettings(nextSettings);
+    setTabletOps(extractTabletOps(d));
     setVenueProfile(nextProfile);
     if (typeof d.hard_stop_available === 'boolean') {
       setServerHardStopAvailable(d.hard_stop_available);
@@ -802,7 +808,7 @@ export default function CommanderSettingsPage() {
       broadcastChange('settings');
       busEmit.celebration('confetti');
       safeWriteSecurityGate(settings.security_gate_enabled);
-      cacheVenueThemeAsync(settings.theme_config);
+      cacheVenueThemeAsync(settings.theme_config, venueProfile.timezone);
       import('../../src/lib/commander/memberCardPrint')
         .then((mod) => mod.setMemberCardPrintPrefs({ theme: settings.member_card_theme === 'dark' ? 'dark' : 'light' }))
         .catch(() => {});
@@ -2039,6 +2045,20 @@ export default function CommanderSettingsPage() {
                 />
               </div>
             </section>
+
+            {/* Table Tablet Operations (lazy-loaded to keep Settings first-load JS flat) */}
+            {currentTab.id === 'floor' && (
+              <SettingsTabletOpsPanel
+                initialTabletOps={tabletOps}
+                controlsDisabled={controlsDisabled}
+                canManageSettings={canManageSettings}
+                settingsLoaded={settingsLoaded}
+                onSaved={(nextOps) => {
+                  setTabletOps(nextOps);
+                  broadcastChange('settings');
+                }}
+              />
+            )}
 
             {/* Floor Role Permissions matrix */}
             <section id="floor-role-permissions" className="cmd-panel scroll-mt-40">

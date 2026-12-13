@@ -399,8 +399,11 @@ export default async function handler(req, res) {
           const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
           if (earned && typeof earned === 'object') {
             data.play_rewards = {
+              configured: earned.configured !== false,
               enabled: earned.enabled !== false,
               tier: earned.tier || 'Standard',
+              tier_label: earned.tier_label || earned.tier || 'Standard',
+              program_name: earned.program_name || 'Earned Venue Rewards',
               points: Number(earned.points || 0),
               hours_played: Number(earned.hours ?? earned.hours_played ?? 0),
             };

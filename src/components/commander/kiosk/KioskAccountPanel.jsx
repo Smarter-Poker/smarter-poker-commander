@@ -11,12 +11,20 @@ const tabArt = { Overview: 'account-title', 'Visit History': 'history-companion'
 const date = value => value ? new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Not Recorded';
 const number = value => Number.isFinite(Number(value)) ? Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 }) : 'Unavailable';
 const duration = value => { const minutes = Math.max(0, Number(value) || 0); return `${Math.floor(minutes / 60)} Hr ${Math.floor(minutes % 60)} Min`; };
-export default function KioskAccountPanel({ venueId, staffHeader, cardToken, onFinish, onRescan }) {
+function RecordTable({ headings, rows, empty }) {
+  if (!rows.length) return <p className="kiosk-message">{empty}</p>;
+  return <div className="kiosk-records"><table><thead><tr>{headings.map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+    <tbody>{rows.map(({ id, cells }) => <tr key={id}>{cells.map((value, index) => <td key={headings[index]}>{value ?? '–'}</td>)}</tr>)}</tbody></table></div>;
+}
+const day = value => value ? new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '–';
+const time = value => value ? new Date(value).toLocaleTimeString(undefined, { timeStyle: 'short' }) : '–';
+export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab, setTab, onFinish, onRescan }) {
   const [data, setData] = useState(null);
-  const [tab, setTab] = useState('Overview');
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [transactionSection, setTransactionSection] = useState('All Transactions');
+  const [historySection, setHistorySection] = useState('Recent Visits');
   const [profile, setProfile] = useState({});
   const alive = useRef(true);
   const request = async (action, fields) => {
@@ -50,6 +58,12 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, onF
     finally { if (alive.current) setBusy(false); }
   };
   const member = data?.member;
+  const credits = (data?.points || []).filter(row => {
+    if (transactionSection === 'All Transactions') return true;
+    if (transactionSection === 'Rewards') return ['earn', 'earned', 'bonus'].includes(row.transaction_type);
+    if (transactionSection === 'Redemptions') return row.transaction_type === 'redeem';
+    return !['earn', 'earned', 'bonus', 'redeem'].includes(row.transaction_type);
+  });
   const edit = (key, value) => setProfile(current => ({ ...current, [key]: value }));
   return <div>
     <KioskIcon name="balances" className="kiosk-heading-icon" />
@@ -58,11 +72,11 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, onF
     {error && <p role="alert" className="kiosk-message">{error}</p>}
     {!member && !busy && <SatinButton variant="primary" className="w-full py-4" onClick={onRescan}>Scan Again</SatinButton>}
     {member && <>
-      <div className="kiosk-identity"><p>{member.first_name} {member.last_name} · {member.member_number}</p>
-      <p>{member.membership_active ? 'Membership Active' : member.membership_payment_required ? 'Membership Payment Required' : `Membership ${titleCase(String(member.membership_status || 'inactive').replace(/_/g, ' '))}`}{member.membership_expires ? ` · Expires ${date(member.membership_expires)}` : ''}</p></div>
+      {tab === 'Overview' && <div className="kiosk-identity"><p>{member.first_name} {member.last_name} · {member.member_number}</p>
+      <p>{member.membership_active ? 'Membership Active' : member.membership_payment_required ? 'Membership Payment Required' : `Membership ${titleCase(String(member.membership_status || 'inactive').replace(/_/g, ' '))}`}{member.membership_expires ? ` · Expires ${date(member.membership_expires)}` : ''}</p></div>}
       {tab === 'Overview' && <div className="kiosk-stats">{[['Prepaid Time Remaining', duration(member.time_balance_minutes)], ['Hours Played', number(data.rewards?.hours ?? member.total_hours_played) + ' Hr'], ['Reward Points', data.rewards ? number(data.rewards.points) : 'Unavailable'], ['Last Visit', member.last_visit ? new Date(member.last_visit).toLocaleDateString(undefined, { dateStyle: 'medium' }) : 'Not Recorded']].map(([label, value]) => <div key={label} className="kiosk-readout"><span>{label}</span><strong>{value}</strong></div>)}</div>}
-      <div className="kiosk-tabs" role="tablist" aria-label="Account Sections">{TABS.map(label => <button key={label} type="button" role="tab" aria-selected={tab === label} aria-pressed={tab === label} id={`kiosk-tab-${label.replace(/ /g, '-')}`} aria-controls="kiosk-account-section" onClick={() => { setTab(label); setNotice(''); }}>{label}</button>)}</div>
-      <section role="tabpanel" id="kiosk-account-section" aria-labelledby={`kiosk-tab-${tab.replace(/ /g, '-')}`}>
+      {tab === 'Overview' && <div className="kiosk-tabs" role="tablist" aria-label="Account Sections">{TABS.map(label => <button key={label} type="button" role="tab" aria-selected={tab === label} aria-pressed={tab === label} id={`kiosk-tab-${label.replace(/ /g, '-')}`} aria-controls="kiosk-account-section" onClick={() => { setTab(label); setNotice(''); }}>{label}</button>)}</div>}
+      <section role="tabpanel" id="kiosk-account-section" aria-label={tab}>
         {tab === 'Overview' && <>
 
           {data.sessions?.filter(session => ['active','paused','meal_break'].includes(session.status)).map(session => <div className="kiosk-readout" key={session.id}><span>Current Table {session.table_number} · Seat {session.seat_number}</span><strong>{session.status.replace(/_/g, ' ')} · {classifySeatTimeState(session).remaining_minutes == null ? 'Open Session' : duration(classifySeatTimeState(session).remaining_minutes) + ' Remaining'}</strong><p>Started {date(session.started_at)}. The Table Clock Shows Your Live Remaining Time.</p></div>)}
@@ -72,20 +86,22 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, onF
 
         </>}
         {tab === 'Visit History' && <>
-          <h3 className="text-xl font-bold">Recent Visits And Table Sessions</h3>
-          <p className="text-[#BDD0E2] mt-2">Showing Up To 50 Recent Records. Lifetime Totals Are In Overview.</p>
-          {data.visits === null ? <p className="kiosk-message">Visit History Is Unavailable</p> : data.visits?.length ? <ul className="kiosk-history">{data.visits.map(visit => <li key={visit.id} className="kiosk-readout"><span>Checked In</span><strong>{date(visit.checked_in_at)}</strong></li>)}</ul> : <p className="kiosk-message">No Check-Ins Recorded</p>}
-          {data.sessions === null ? <p className="kiosk-message">Table Session History Is Unavailable</p> : <ul className="kiosk-history">{data.sessions?.map(session => <li key={session.id} className="kiosk-readout"><span>Table {session.table_number} · {date(session.started_at)}</span><span>{session.status} · {session.duration_minutes == null ? 'In Progress' : duration(session.duration_minutes)}</span></li>)}</ul>}
+          <div className="kiosk-tabs" aria-label="Visit Records">{['Recent Visits', 'Table Sessions', 'Rewards', 'Summary'].map(label => <button type="button" key={label} aria-pressed={historySection === label} onClick={() => setHistorySection(label)}>{label}</button>)}</div>
+          {historySection === 'Recent Visits' && <RecordTable headings={['Date', 'Time In', 'Time Out', 'Table', 'Game']} rows={(data.visits || []).map(v => ({ id: v.id, cells: [day(v.checked_in_at), time(v.checked_in_at), null, null, null] }))} empty={data.visits === null ? 'Visit History Is Unavailable' : 'No Check-Ins Recorded'} />}
+          {historySection === 'Table Sessions' && <RecordTable headings={['Date', 'Time In', 'Time Out', 'Table', 'Game']} rows={(data.sessions || []).map(v => ({ id: v.id, cells: [day(v.started_at), time(v.started_at), time(v.ended_at), v.table_number, v.game_type] }))} empty={data.sessions === null ? 'Table Session History Is Unavailable' : 'No Table Sessions Recorded'} />}
+          {historySection === 'Rewards' && <div className="kiosk-readout"><span>Reward Points</span><strong>{data.rewards ? number(data.rewards.points) : 'Unavailable'}</strong></div>}
+          {historySection === 'Summary' && <div className="kiosk-readout"><span>Total Visits</span><strong>{number(member.total_visits)}</strong><span>Hours Played</span><strong>{number(data.rewards?.hours ?? member.total_hours_played)}</strong></div>}
         </>}
         {tab === 'Transactions' && <>
-          <h3 className="text-xl font-bold">Recent Reward Credit Transactions</h3>
-          <p className="text-[#BDD0E2] mt-2">Showing Up To 50 Recent Records</p>
-          {data.points === null ? <p className="kiosk-message">Points History Is Unavailable</p> : data.points?.length ? <ul className="kiosk-history">{data.points.map(transaction => <li key={transaction.id} className="kiosk-readout"><span>{transaction.transaction_type} · {date(transaction.created_at)}</span><strong>${number(transaction.amount)} Credit</strong><span>Credit Balance After: ${number(transaction.balance_after)}</span></li>)}</ul> : <p className="kiosk-message">No Points Transactions Recorded</p>}
+          <div className="kiosk-tabs" aria-label="Reward Credit Transactions">{['All Transactions', 'Rewards', 'Redemptions', 'Adjustments'].map(label => <button type="button" aria-pressed={transactionSection === label} key={label} onClick={() => setTransactionSection(label)}>{label}</button>)}</div>
+          <RecordTable headings={['Date', 'Description', 'Amount', 'Balance']} rows={credits.map(v => ({
+            id: v.id, cells: [day(v.created_at), titleCase(String(v.transaction_type).replace(/_/g, ' ')), v.amount == null ? null : '$' + number(v.amount), v.balance_after == null ? null : '$' + number(v.balance_after)]
+          }))} empty={data.points === null ? 'Credit History Is Unavailable' : 'No Reward Credit Transactions Recorded'} />
         </>}
         {tab === 'Personal Info' && <form className="kiosk-profile" onSubmit={save}>
           {['first_name', 'last_name', 'phone', 'email'].map((key, index) => <label key={key}>{['First Name', 'Last Name', 'Mobile Phone', 'Email (Optional)'][index]}<input value={profile[key] || ''} onChange={e => edit(key, e.target.value)} type={key === 'email' ? 'email' : key === 'phone' ? 'tel' : 'text'} required={key !== 'email'} maxLength={key === 'email' ? 200 : 60} autoComplete="off" /></label>)}
           {['street', 'city', 'state', 'zip'].map((key, index) => <label key={key}>{['Street Address', 'City', 'State', 'ZIP Code'][index]}<input value={profile.address?.[key] || ''} maxLength={key === 'street' ? 200 : key === 'city' ? 100 : key === 'state' ? 32 : 20} onChange={e => edit('address', { ...profile.address, [key]: e.target.value })} autoComplete="off" /></label>)}
-          <SatinButton variant="primary" type="submit" disabled={busy} className="py-4">{busy ? 'Saving...' : 'Save Personal Info'}</SatinButton>
+          <SatinButton variant="primary" type="submit" disabled={busy} className={busy ? "py-4" : "companion-face face-save py-4"}>{busy ? 'Saving...' : 'Save Personal Info'}</SatinButton>
         </form>}
       </section>
       {data.unavailable?.length > 0 && <p className="kiosk-message" role="status">Some History Is Unavailable: {data.unavailable.join(', ')}. Please See The Desk For More Details.</p>}
