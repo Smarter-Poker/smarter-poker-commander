@@ -1,4 +1,4 @@
--- @live-proof: (to_regprocedure('public.commander_close_waitlist_interest(integer,text,text,uuid,uuid,boolean)') IS NOT NULL AND has_function_privilege('service_role','public.commander_close_waitlist_interest(integer,text,text,uuid,uuid,boolean)','EXECUTE') AND NOT has_function_privilege('authenticated','public.commander_close_waitlist_interest(integer,text,text,uuid,uuid,boolean)','EXECUTE') AND NOT has_function_privilege('anon','public.commander_close_waitlist_interest(integer,text,text,uuid,uuid,boolean)','EXECUTE') AND EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure('public.commander_close_waitlist_interest(integer,text,text,uuid,uuid,boolean)') AND p.prosecdef AND strpos(substr(p.prosrc,strpos(upper(p.prosrc),'BEGIN')),'commander_venue_settings')>0 AND strpos(substr(p.prosrc,strpos(upper(p.prosrc),'BEGIN')),'commander_venue_settings')<strpos(substr(p.prosrc,strpos(upper(p.prosrc),'BEGIN')),'commander_tables')) AND to_regprocedure('public.commander_tablet_end_cash_game(integer,uuid,integer,uuid,uuid,uuid)') IS NOT NULL AND has_function_privilege('service_role','public.commander_tablet_end_cash_game(integer,uuid,integer,uuid,uuid,uuid)','EXECUTE') AND NOT has_function_privilege('authenticated','public.commander_tablet_end_cash_game(integer,uuid,integer,uuid,uuid,uuid)','EXECUTE') AND NOT has_function_privilege('anon','public.commander_tablet_end_cash_game(integer,uuid,integer,uuid,uuid,uuid)','EXECUTE') AND EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure('public.commander_tablet_end_cash_game(integer,uuid,integer,uuid,uuid,uuid)') AND p.prosecdef AND strpos(substr(p.prosrc,strpos(upper(p.prosrc),'BEGIN')),'commander_venue_settings')>0 AND strpos(substr(p.prosrc,strpos(upper(p.prosrc),'BEGIN')),'commander_venue_settings')<strpos(substr(p.prosrc,strpos(upper(p.prosrc),'BEGIN')),'commander_tables')) AND to_regprocedure('public.commander_floor_table_change_seat(integer,uuid,jsonb)') IS NOT NULL AND has_function_privilege('service_role','public.commander_floor_table_change_seat(integer,uuid,jsonb)','EXECUTE') AND NOT has_function_privilege('authenticated','public.commander_floor_table_change_seat(integer,uuid,jsonb)','EXECUTE') AND NOT has_function_privilege('anon','public.commander_floor_table_change_seat(integer,uuid,jsonb)','EXECUTE') AND EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure('public.commander_floor_table_change_seat(integer,uuid,jsonb)') AND p.prosrc LIKE '%dst_tbl.tournament_id%' AND p.prosrc LIKE '%dst_tbl.table_purpose%' AND p.prosrc LIKE '%src_tbl.tournament_id%' AND p.prosrc LIKE '%src_tbl.table_purpose%') AND (SELECT relrowsecurity FROM pg_class WHERE oid='public.commander_member_invites'::regclass) AND has_table_privilege('service_role','public.commander_member_invites','DELETE') AND NOT has_table_privilege('anon','public.commander_member_invites','SELECT') AND NOT has_table_privilege('authenticated','public.commander_member_invites','SELECT') AND EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname='public' AND tablename='commander_member_invites' AND indexname='idx_commander_member_invites_venue_created') AND (SELECT count(*)=3 FROM pg_constraint WHERE conrelid='public.commander_member_invites'::regclass AND convalidated AND conname IN ('commander_member_invites_email_nonempty','commander_member_invites_token_hash_len','commander_member_invites_expires_after_created')) AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.commander_waitlist_closed_games'::regclass AND convalidated AND conname='commander_waitlist_closed_games_game_key_len'))
+-- @live-proof: (to_regprocedure('public.commander_close_waitlist_interest(integer,text,text,uuid,uuid,boolean)') IS NOT NULL AND has_function_privilege('service_role','public.commander_close_waitlist_interest(integer,text,text,uuid,uuid,boolean)','EXECUTE') AND NOT has_function_privilege('authenticated','public.commander_close_waitlist_interest(integer,text,text,uuid,uuid,boolean)','EXECUTE') AND NOT has_function_privilege('anon','public.commander_close_waitlist_interest(integer,text,text,uuid,uuid,boolean)','EXECUTE') AND EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure('public.commander_close_waitlist_interest(integer,text,text,uuid,uuid,boolean)') AND NOT p.prosecdef AND strpos(substr(p.prosrc,strpos(upper(p.prosrc),'BEGIN')),'commander_venue_settings')>0 AND strpos(substr(p.prosrc,strpos(upper(p.prosrc),'BEGIN')),'commander_venue_settings')<strpos(substr(p.prosrc,strpos(upper(p.prosrc),'BEGIN')),'commander_tables')) AND to_regprocedure('public.commander_tablet_end_cash_game(integer,uuid,integer,uuid,uuid,uuid)') IS NOT NULL AND has_function_privilege('service_role','public.commander_tablet_end_cash_game(integer,uuid,integer,uuid,uuid,uuid)','EXECUTE') AND NOT has_function_privilege('authenticated','public.commander_tablet_end_cash_game(integer,uuid,integer,uuid,uuid,uuid)','EXECUTE') AND NOT has_function_privilege('anon','public.commander_tablet_end_cash_game(integer,uuid,integer,uuid,uuid,uuid)','EXECUTE') AND EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure('public.commander_tablet_end_cash_game(integer,uuid,integer,uuid,uuid,uuid)') AND NOT p.prosecdef AND strpos(substr(p.prosrc,strpos(upper(p.prosrc),'BEGIN')),'commander_venue_settings')>0 AND strpos(substr(p.prosrc,strpos(upper(p.prosrc),'BEGIN')),'commander_venue_settings')<strpos(substr(p.prosrc,strpos(upper(p.prosrc),'BEGIN')),'commander_tables')) AND to_regprocedure('public.commander_floor_table_change_seat(integer,uuid,jsonb)') IS NOT NULL AND has_function_privilege('service_role','public.commander_floor_table_change_seat(integer,uuid,jsonb)','EXECUTE') AND NOT has_function_privilege('authenticated','public.commander_floor_table_change_seat(integer,uuid,jsonb)','EXECUTE') AND NOT has_function_privilege('anon','public.commander_floor_table_change_seat(integer,uuid,jsonb)','EXECUTE') AND EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure('public.commander_floor_table_change_seat(integer,uuid,jsonb)') AND NOT p.prosecdef AND p.prosrc LIKE '%dst_tbl.tournament_id%' AND p.prosrc LIKE '%dst_tbl.table_purpose%' AND p.prosrc LIKE '%src_tbl.tournament_id%' AND p.prosrc LIKE '%src_tbl.table_purpose%') AND (SELECT relrowsecurity FROM pg_class WHERE oid='public.commander_member_invites'::regclass) AND has_table_privilege('service_role','public.commander_member_invites','DELETE') AND NOT has_table_privilege('anon','public.commander_member_invites','SELECT') AND NOT has_table_privilege('authenticated','public.commander_member_invites','SELECT') AND EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname='public' AND tablename='commander_member_invites' AND indexname='idx_commander_member_invites_venue_created') AND (SELECT count(*)=2 FROM pg_constraint WHERE conrelid='public.commander_member_invites'::regclass AND convalidated AND conname IN ('commander_member_invites_email_nonempty','commander_member_invites_token_hash_len')) AND NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.commander_member_invites'::regclass AND conname='commander_member_invites_expires_after_created') AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.commander_waitlist_closed_games'::regclass AND convalidated AND conname='commander_waitlist_closed_games_game_key_len'))
 --
 -- Round 7 DB deadlock elimination, tournament seat-change guard, invite DELETE
 -- privilege, and hot index / validated CHECK constraints (2026-12-13):
@@ -38,7 +38,7 @@ CREATE OR REPLACE FUNCTION public.commander_close_waitlist_interest(
   p_keep_if_running boolean DEFAULT false
 ) RETURNS jsonb
 LANGUAGE plpgsql
-SECURITY DEFINER
+SECURITY INVOKER
 SET search_path = pg_catalog, public
 AS $$
 DECLARE
@@ -182,7 +182,7 @@ CREATE OR REPLACE FUNCTION public.commander_tablet_end_cash_game(
   p_key uuid
 ) RETURNS jsonb
 LANGUAGE plpgsql
-SECURITY DEFINER
+SECURITY INVOKER
 SET search_path = pg_catalog, public
 AS $$
 DECLARE
@@ -563,17 +563,11 @@ BEGIN
   ALTER TABLE public.commander_member_invites
     VALIDATE CONSTRAINT commander_member_invites_token_hash_len;
 
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-    WHERE conrelid = 'public.commander_member_invites'::regclass
-      AND conname = 'commander_member_invites_expires_after_created'
-  ) THEN
-    ALTER TABLE public.commander_member_invites
-      ADD CONSTRAINT commander_member_invites_expires_after_created
-      CHECK (expires_at > created_at) NOT VALID;
-  END IF;
-  ALTER TABLE public.commander_member_invites
-    VALIDATE CONSTRAINT commander_member_invites_expires_after_created;
+  -- Deliberately do NOT add CHECK (expires_at > created_at): enroll.js and
+  -- resend-invite.js revoke undelivered/rotated invites with JS
+  -- new Date().toISOString() (millisecond precision) against Postgres
+  -- DEFAULT now() (microsecond precision) or slight NTP skew, so immediate
+  -- revocation can legitimately produce expires_at <= created_at.
 END $$;
 
 DO $$

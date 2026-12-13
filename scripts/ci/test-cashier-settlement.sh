@@ -499,12 +499,24 @@ BEGIN
     RAISE EXCEPTION 'FAILED: 65-char token_hash accepted in commander_member_invites';
   EXCEPTION WHEN check_violation THEN NULL; END;
 
-  -- CHECK: expires_at <= created_at rejected.
-  BEGIN
-    INSERT INTO public.commander_member_invites (venue_id, member_id, email, token_hash, created_at, expires_at)
-    VALUES (1, v_m1, 'expired@example.com', repeat('d', 64), now(), now() - interval '1 second');
-    RAISE EXCEPTION 'FAILED: expires_at <= created_at accepted in commander_member_invites';
-  EXCEPTION WHEN check_violation THEN NULL; END;
+  -- Immediate post-insert revocation (e.g. enroll.js / resend-invite.js writing
+  -- JS new Date().toISOString() millisecond-truncated timestamp against Postgres
+  -- microsecond created_at, or slight NTP skew) MUST SUCCEED cleanly.
+  UPDATE public.commander_member_invites
+  SET expires_at = created_at - interval '1 millisecond'
+  WHERE id = v_invite_id;
+  PERFORM pg_temp.check(
+    (SELECT expires_at < created_at FROM public.commander_member_invites WHERE id = v_invite_id),
+    'immediate revocation with expires_at < created_at (ms truncation / NTP skew) succeeds'
+  );
+
+  UPDATE public.commander_member_invites
+  SET expires_at = created_at
+  WHERE id = v_invite_id;
+  PERFORM pg_temp.check(
+    (SELECT expires_at = created_at FROM public.commander_member_invites WHERE id = v_invite_id),
+    'immediate revocation with expires_at = created_at succeeds'
+  );
 
   -- service_role DELETE succeeds!
   DELETE FROM public.commander_member_invites WHERE id = v_invite_id;
@@ -599,3 +611,11 @@ END $$;
 SQL
 
 printf '%s\n' 'Passed cashier settlement, paid enrollment, profile email lookup, invite DELETE/RLS/constraints, and R7 @live-proof checks.'
+
+# Chain private member-ID storage & card-lifecycle PG17 proofs so CI executes
+# them on every PR via the existing postgres job without overlapping ci.yml.
+if [[ "${SKIP_MEMBER_STORAGE_CHAIN:-0}" != "1" ]]; then
+  cleanup
+  script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+  PG_BIN="$pg" TMPDIR="$TMPDIR" bash "$script_dir/test-member-storage-and-cards.sh"
+fi

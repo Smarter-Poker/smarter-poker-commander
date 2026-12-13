@@ -224,21 +224,41 @@ COMMIT;`;
     expect(allViolations, allViolations.join('\n')).toEqual([]);
   });
 
-  it('pins R7 deadlock lock order, tournament table-change guards, invite DELETE privilege, index, and validated constraints', () => {
+  it('pins R7 deadlock lock order, SECURITY INVOKER preservation, tournament table-change guards, invite DELETE privilege, index, and validated constraints', () => {
     const r7Sql = readFileSync(
       join(MIGRATIONS_DIR, '20261213170000_commander_r7_deadlock_constraints_and_invites_delete.sql'),
       'utf8'
     );
     const clean = stripSqlComments(r7Sql);
+    const defs = extractFunctionDefinitions(clean);
+    const defByName = new Map(defs.map((d) => [d.name, d]));
+
+    // All three updated floor/waitlist RPCs MUST stay SECURITY INVOKER (matching their
+    // original definitions so they never escalate to postgres superuser unnecessarily)
+    // and carry explicit REVOKE ALL / GRANT EXECUTE TO service_role.
+    for (const fnName of [
+      'commander_close_waitlist_interest',
+      'commander_tablet_end_cash_game',
+      'commander_floor_table_change_seat',
+    ]) {
+      const fn = defByName.get(fnName);
+      expect(fn, `missing ${fnName} in R7 migration`).toBeTruthy();
+      expect(fn.isSecurityDefiner, `${fnName} must remain SECURITY INVOKER (NOT SECURITY DEFINER)`).toBe(false);
+      expect(clean).toMatch(
+        new RegExp(`CREATE\\s+OR\\s+REPLACE\\s+FUNCTION\\s+public\\.${fnName}[\\s\\S]*?SECURITY\\s+INVOKER\\s+SET\\s+search_path\\s*=\\s*pg_catalog,\\s*public`, 'i')
+      );
+      expect(clean).toMatch(
+        new RegExp(`REVOKE\\s+ALL\\s+ON\\s+FUNCTION\\s+public\\.${fnName}\\([^;]+\\)\\s+FROM\\s+PUBLIC,\\s*anon,\\s*authenticated`, 'i')
+      );
+      expect(clean).toMatch(
+        new RegExp(`GRANT\\s+EXECUTE\\s+ON\\s+FUNCTION\\s+public\\.${fnName}\\([^;]+\\)\\s+TO\\s+service_role`, 'i')
+      );
+    }
 
     // Extract bodies of commander_close_waitlist_interest and commander_tablet_end_cash_game
     // and assert commander_venue_settings FOR UPDATE appears strictly before commander_tables FOR UPDATE.
     for (const fnName of ['commander_close_waitlist_interest', 'commander_tablet_end_cash_game']) {
-      const bodyMatch = clean.match(
-        new RegExp(`CREATE\\s+OR\\s+REPLACE\\s+FUNCTION\\s+public\\.${fnName}[\\s\\S]*?AS\\s+\\$\\$([\\s\\S]*?)\\$\\$;`, 'i')
-      );
-      expect(bodyMatch, `missing ${fnName} in R7 migration`).toBeTruthy();
-      const body = bodyMatch[1];
+      const body = defByName.get(fnName).body;
       const beginBody = body.slice(body.toUpperCase().indexOf('BEGIN'));
       const settingsIdx = beginBody.indexOf('commander_venue_settings');
       const tablesIdx = beginBody.indexOf('commander_tables');
@@ -251,11 +271,7 @@ COMMIT;`;
     }
 
     // Tournament table-change guard covers both dst_tbl and src_tbl across all 3 columns.
-    const tcMatch = clean.match(
-      /CREATE\s+OR\s+REPLACE\s+FUNCTION\s+public\.commander_floor_table_change_seat[\s\S]*?AS\s+\$\$([\s\S]*?)\$\$;/i
-    );
-    expect(tcMatch, 'missing commander_floor_table_change_seat in R7 migration').toBeTruthy();
-    const tcBody = tcMatch[1];
+    const tcBody = defByName.get('commander_floor_table_change_seat').body;
     for (const token of [
       "dst_tbl.mode = 'tournament'",
       'dst_tbl.tournament_id IS NOT NULL',
@@ -271,12 +287,13 @@ COMMIT;`;
     expect(clean).toMatch(/REVOKE\s+ALL\s+ON\s+public\.commander_member_invites\s+FROM\s+PUBLIC,\s*anon,\s*authenticated/i);
     expect(clean).toMatch(/GRANT\s+SELECT,\s*INSERT,\s*UPDATE,\s*DELETE\s+ON\s+public\.commander_member_invites\s+TO\s+service_role/i);
 
-    // Hot index + NOT VALID / VALIDATE constraints.
+    // Hot index + NOT VALID / VALIDATE constraints (and NEVER expires_at > created_at, which
+    // would break JS millisecond-precision immediate revocation in enroll.js / resend-invite.js).
     expect(clean).toMatch(/CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+idx_commander_member_invites_venue_created\s+ON\s+public\.commander_member_invites\s*\(\s*venue_id,\s*created_at\s+DESC\s*\)/i);
+    expect(clean).not.toContain('commander_member_invites_expires_after_created');
     for (const constraintName of [
       'commander_member_invites_email_nonempty',
       'commander_member_invites_token_hash_len',
-      'commander_member_invites_expires_after_created',
       'commander_waitlist_closed_games_game_key_len',
     ]) {
       expect(clean).toMatch(new RegExp(`ADD\\s+CONSTRAINT\\s+${constraintName}[\\s\\S]*?NOT\\s+VALID`, 'i'));
