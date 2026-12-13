@@ -20,6 +20,8 @@ import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSche
 import { redactPlayerNameForSocial } from '../../../src/lib/commander/socialAutoPost';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
+import { PRIORITY_REASONS } from '../../../src/lib/commander/waitlistPriority';
+
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -93,6 +95,9 @@ export function computeWaitlistFairnessTelemetry({ waitlistRows = [], auditLogs 
       player_display: redactPlayerNameForSocial(rawTargetName),
       actor_name: log.actor_name || (log.actor_type === 'staff' ? 'Floor Staff' : 'System'),
       is_manual_skip: isSkip,
+      ...(actionStr === 'reorder' && PRIORITY_REASONS.includes(log.metadata?.reason) &&
+        Number.isSafeInteger(log.metadata.from_rank) && Number.isSafeInteger(log.metadata.to_rank)
+        ? { reason: log.metadata.reason, from_rank: log.metadata.from_rank, to_rank: log.metadata.to_rank } : {}),
       created_at: log.created_at || null,
     });
   }
@@ -162,21 +167,19 @@ export default async function handler(req, res) {
           'id, action, action_category, target_type, target_id, target_name, actor_name, actor_type, staff_id, metadata, created_at'
         )
         .eq('venue_id', venueId)
+        .gte('created_at', since7dIso)
         .or('action_category.eq.waitlist,target_type.eq.commander_waitlist,target_type.eq.waitlist')
         .order('created_at', { ascending: false })
         .limit(100),
     ]);
 
-    if (waitlistRes.error) {
-      console.error('[waitlist/audit-trail] Waitlist query error:', waitlistRes.error.message);
+    if (waitlistRes.error || auditRes.error) {
+      console.error('[waitlist/audit-trail] Query error:', (waitlistRes.error || auditRes.error).message);
       timer.flush();
       return res.status(500).json({
         success: false,
         error: { code: 'DATABASE_ERROR', message: 'Failed To Load Waitlist Fairness Telemetry' },
       });
-    }
-    if (auditRes.error) {
-      console.warn('[waitlist/audit-trail] Audit log query warning:', auditRes.error.message);
     }
 
     const telemetry = computeWaitlistFairnessTelemetry({

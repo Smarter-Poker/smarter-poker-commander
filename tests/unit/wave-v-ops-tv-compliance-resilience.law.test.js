@@ -346,6 +346,16 @@ describe('Wave V.6 — Pre-Order Chips / Digital Rebuy Queue', () => {
 });
 
 describe('Wave V.7 — Waitlist Transparency & Anti-Bump Audit Trail', () => {
+  it('shows reviewed moves without disclosing arbitrary notes', () => {
+    const telemetry = computeWaitlistFairnessTelemetry({ auditLogs: [
+      { action: 'reorder', metadata: { reason: 'Manager Direction', from_rank: 2, to_rank: 1 } },
+      { action: 'reorder', metadata: { reason: 'private note', from_rank: 3, to_rank: 2 } },
+    ] });
+    expect(telemetry.audit_entries[0]).toMatchObject({ reason: 'Manager Direction', from_rank: 2, to_rank: 1 });
+    expect(telemetry.audit_entries[1]).not.toHaveProperty('reason');
+    expect(telemetry.manual_skip_count).toBe(2);
+  });
+
   it('computes call-to-seat average, manual skips, priority rate, and redacts player PII', () => {
     const telemetry = computeWaitlistFairnessTelemetry({
       waitlistRows: [

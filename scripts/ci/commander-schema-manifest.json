@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 122,
+  "tableCount": 123,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -1983,6 +1983,11 @@
       "submitted_at": "string | null",
       "venue_id": "number | null"
     },
+    "commander_waitlist_closed_games": {
+      "closed_at": "string",
+      "game_key": "string[]",
+      "venue_id": "number"
+    },
     "commander_waitlist_history": {
       "created_at": "string | null",
       "game_type": "string | null",
@@ -3298,7 +3303,21 @@
         "p_user_id",
         "p_pin_hash"
       ]
+    },
+    "commander_waitlist_reorder": {
+      "params": [
+        "p_actor",
+        "p_direction",
+        "p_entry",
+        "p_expected",
+        "p_reason",
+        "p_request",
+        "p_stakes",
+        "p_type",
+        "p_venue"
+      ],
+      "sourceMigration": "20261213110100_commander_waitlist_reorder.sql"
     }
   },
-  "rpcCount": 87
+  "rpcCount": 88
 }

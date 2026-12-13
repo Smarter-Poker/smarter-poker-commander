@@ -10,7 +10,7 @@
  * - 60-second inactivity PII auto-reset back to the Welcome attract screen
  */
 import { cashWaitlistProjection, isCashGame } from '../../src/lib/commander/cashWaitlist';
-import { waitlistGameKey } from '../../src/lib/commander/waitlistGameChoices';
+import { parseGameLabel, waitlistGameKey } from '../../src/lib/commander/waitlistGameChoices';
 import { useQrImage } from '../../src/lib/commander/useQrImage';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
@@ -79,17 +79,29 @@ function formatStakesLabel(stakes) {
   return s;
 }
 
-function normalizeGameKey(gameType, stakes) {
-  const g = String(gameType || 'NLH').trim().toUpperCase();
-  const s = String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
-  return `${g}|${s}`;
-}
-
 function extractErrorMsg(json, fallback) {
   const e = json?.error;
   if (!e) return json?.message || fallback;
   if (typeof e === 'string') return e;
   return e.message || fallback;
+}
+
+// A manual lookup can hit multiple members or unrelated waiting players.
+// Multiple game entries are safe only when the available identities agree.
+function ambiguousLookup(members, entries) {
+  if (members.length > 1) return true;
+  const member = members[0];
+  const names = entries.map(row => row.player_name);
+  const phones = entries.map(row => row.player_phone);
+  const ids = entries.map(row => row.player_id);
+  if (member) {
+    names.push(`${member.first_name || ''} ${member.last_name || ''}`);
+    phones.push(member.phone);
+    ids.push(member.user_id);
+  }
+  return new Set(names.map(value => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ')).filter(Boolean)).size > 1 ||
+    new Set(phones.map(value => String(value || '').replace(/\D/g, '').slice(-10)).filter(Boolean)).size > 1 ||
+    new Set(ids.filter(Boolean)).size > 1;
 }
 
 function checkMemberRestricted(member) {
@@ -258,6 +270,10 @@ export default function MembershipKiosk() {
   const scanBusyRef = useRef(false);
   const [accountTab, setAccountTab] = useState('Overview');
   const retryCamera = useRef(null);
+  const [compScannedCode, setCompScannedCode] = useState(null);
+  const operation = useRef(0);
+  const catalogRequest = useRef(0);
+  const signupRequests = useRef(new Map());
   const [accountCard, setAccountCard] = useState('');
 
   // Toast notification state
@@ -389,6 +405,15 @@ export default function MembershipKiosk() {
   }, []);
 
   const reset = useCallback(() => {
+    operation.current++;
+    catalogRequest.current++;
+    signupRequests.current.clear();
+    retryCamera.current = null;
+    autoPrintedMetaRef.current = null;
+    setCompScannedCode(null);
+    setAccountTab('Overview');
+    setToast(null);
+    setSubmitting(false);
     stopCamera();
     stopNfc();
     setMode('home');
@@ -436,12 +461,22 @@ export default function MembershipKiosk() {
     };
   }, [mode, reset]);
 
-  // The New Member form clears itself after a finished sign-up (in
-  // KioskSelfSignup); a half-typed form is never closed under the player.
+  // Clear private screens even when the browser freezes its idle timer.
+  useEffect(() => {
+    const hide = () => { if (document.hidden) reset(); };
+    window.addEventListener('pagehide', reset);
+    document.addEventListener('visibilitychange', hide);
+    return () => {
+      operation.current++;
+      window.removeEventListener('pagehide', reset);
+      document.removeEventListener('visibilitychange', hide);
+    };
+  }, [reset]);
 
   // Fetch spreadable games: merge venue game-types + live cash tables + existing waitlist
   const fetchGames = useCallback(async () => {
     if (!venueId) return;
+    const request = ++catalogRequest.current;
     setGamesLoading(true);
     setGamesError('');
     try {
@@ -449,7 +484,7 @@ export default function MembershipKiosk() {
       const [gtRes, tblRes, wlRes] = await Promise.all([
         commanderFetch(`/api/commander/game-types?venue_id=${venueId}`, { headers }).catch(() => null),
         commanderFetch(`/api/commander/tables?venue_id=${venueId}`, { headers }).catch(() => null),
-        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, { headers }).catch(() => null)
+        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}&include_all_active=1&include_closed_games=1`, { headers }).catch(() => null)
       ]);
 
       const [gtJson, tblJson, wlJson] = await Promise.all([
@@ -458,18 +493,23 @@ export default function MembershipKiosk() {
         wlRes && wlRes.ok ? wlRes.json().catch(() => ({})) : Promise.resolve({})
       ]);
 
-      if ((!gtRes || !gtRes.ok) && (!tblRes || !tblRes.ok) && (!wlRes || !wlRes.ok)) {
+      if (request !== catalogRequest.current) return;
+      if (!wlRes?.ok || !wlJson?.success) {
+        setAvailableGames([]);
+        setSelectedGames([]);
         setGamesError('Could Not Load Available Games. Tap Retry.');
         setGamesLoading(false);
         return;
       }
 
+      const closed = new Set(asArray(wlJson.closed_game_keys).map(key => waitlistGameKey(key[0], key[1])));
       const merged = new Map();
       const upsertGame = (gameType, stakes, patch = {}) => {
         const gCode = String(gameType || '').trim().toUpperCase();
         const sClean = formatStakesLabel(stakes);
         if (!gCode) return;
-        const key = normalizeGameKey(gCode, sClean);
+        const key = waitlistGameKey(gCode, sClean);
+        if (closed.has(key)) return;
         const existing = merged.get(key) || {
           game_type: gCode,
           stakes: sClean || '',
@@ -490,7 +530,11 @@ export default function MembershipKiosk() {
         ? tblJson.data
         : asArray(apiData(tblJson).tables);
       const wlArr = asArray(wlJson?.data);
-      const cashProjection = cashWaitlistProjection({tables:tablesArr,games:asArray(wlJson?.cash_games),waitlist:wlArr});
+      const cashProjection = cashWaitlistProjection({tables:tablesArr,games:asArray(wlJson?.cash_games),waitlist:wlArr,gameTypes:asArray(wlJson.game_types)});
+      for (const label of cashProjection.gameTypes) {
+        const { gameType, stakes } = parseGameLabel(label);
+        upsertGame(gameType, stakes);
+      }
       cashProjection.tables
         .filter(t => t && t.mode === 'cash' && ['in_use', 'reserved'].includes(t.status))
         .forEach(t => {
@@ -518,18 +562,21 @@ export default function MembershipKiosk() {
         });
 
       setAvailableGames(Array.from(merged.values()));
+      setSelectedGames(previous => previous.filter(game => merged.has(waitlistGameKey(game.game_type, game.stakes))));
     } catch (e) {
+      if (request !== catalogRequest.current) return;
       console.warn('[kiosk.js]', e);
       setGamesError('Could Not Load Available Games. Tap Retry.');
     } finally {
-      setGamesLoading(false);
+      if (request === catalogRequest.current) setGamesLoading(false);
     }
   }, [venueId, staffHeader]);
 
   useCommanderSync(venueId, () => { fetchGames(); }, { entities: ['waitlist', 'games', 'tables'] });
 
   // Helper: Check in matching waitlist entries for a member (returns matched game labels)
-  const checkInMatchingWaitlist = async (memberName, memberPhone) => {
+  const checkInMatchingWaitlist = async (memberName, memberPhone, playerId) => {
+    const request = operation.current;
     try {
       const res = await commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, {
         headers: { 'x-staff-session': staffHeader }
@@ -544,12 +591,15 @@ export default function MembershipKiosk() {
         if (w.checked_in_at) return false;
         const wName = String(w.player_name || '').toLowerCase().trim();
         const wPhone = String(w.player_phone || '').replace(/\D/g, '').slice(-10);
-        if (normPhone.length >= 7 && wPhone && normPhone === wPhone) return true;
+        if (playerId && w.player_id) return playerId === w.player_id;
+        if (normName && wName && normName !== wName) return false;
+        if (normPhone.length >= 7 && wPhone) return normPhone === wPhone;
         if (normName && wName && wName === normName) return true;
         return false;
       });
       const checkedGames = [];
       for (const entry of matches) {
+        if (request !== operation.current) return [];
         const patchRes = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
@@ -772,6 +822,7 @@ export default function MembershipKiosk() {
     const rawCode = normalizeScanToken(overrideCode !== undefined ? overrideCode : scanQR);
     if (!rawCode || !venueId) return;
     stopCamera();
+    const request = ++operation.current;
     setSubmitting(true);
     setScanError('');
     try {
@@ -782,6 +833,7 @@ export default function MembershipKiosk() {
         body: JSON.stringify({ qr_code: rawCode, venue_id: venueId, record_visit: false })
       });
       const json = await res.json().catch(() => ({}));
+      if (request !== operation.current) return;
       if (!res.ok || !json.success || !apiData(json).member) {
         setScanError(extractErrorMsg(json, 'Card Not Recognized. Please Try Again Or Search By Name.'));
         return;
@@ -795,6 +847,7 @@ export default function MembershipKiosk() {
 
       // 2. Persist real DB check-in via POST /api/commander/members/checkin
       const checkinResult = await recordMemberCheckIn(member.id);
+      if (request !== operation.current) return;
       if (!checkinResult.ok) {
         setScanError(checkinResult.error);
         return;
@@ -802,7 +855,8 @@ export default function MembershipKiosk() {
 
       // 3. Also check in matching waitlist entries
       const fullName = member.name || `${member.first_name || ''} ${member.last_name || ''}`.trim();
-      const checkedGames = await checkInMatchingWaitlist(fullName, member.phone);
+      const checkedGames = await checkInMatchingWaitlist(fullName, member.phone, member.user_id);
+      if (request !== operation.current) return;
 
       setCheckinIsWaitlisted(true);
       setSuccessMeta({
@@ -819,10 +873,11 @@ export default function MembershipKiosk() {
       );
       setMode('success');
     } catch (err) {
+      if (request !== operation.current) return;
       console.warn('[kiosk.js]', err);
       setScanError('Scan Failed. Please Try Again.');
     } finally {
-      setSubmitting(false);
+      if (request === operation.current) setSubmitting(false);
     }
   };
 
@@ -830,6 +885,7 @@ export default function MembershipKiosk() {
   const handleNameCheckIn = async () => {
     const q = checkinName.trim();
     if (!q || q.length < 2 || !venueId) return;
+    const request = ++operation.current;
     setSubmitting(true);
     setScanError('');
     setNoMatchPrompt(null);
@@ -845,18 +901,20 @@ export default function MembershipKiosk() {
 
       const wlJson = wlRes.ok ? await wlRes.json().catch(() => ({})) : {};
       const memJson = memRes.ok ? await memRes.json().catch(() => ({})) : {};
+      if (request !== operation.current) return;
 
-      if (!wlRes.ok && !memRes.ok) {
+      if (!wlRes.ok || !memRes.ok || !wlJson.success || !memJson.success) {
         setScanError('Check-In Service Temporarily Unavailable. Please See Front Desk.');
         return;
       }
 
       const qLower = q.toLowerCase();
       const membersList = asArray(memJson?.data?.members || memJson?.data);
-      const matchedMember = membersList.find(m => {
+      const matchingMembers = membersList.filter(m => {
         const full = `${m.first_name || ''} ${m.last_name || ''}`.trim().toLowerCase();
         return full === qLower || full.includes(qLower);
-      }) || null;
+      });
+      const matchedMember = matchingMembers[0];
 
       // Block banned/suspended members before any check-in write
       if (matchedMember) {
@@ -873,10 +931,15 @@ export default function MembershipKiosk() {
         !entry.checked_in_at
       );
 
+      if (ambiguousLookup(matchingMembers, wlMatches)) {
+        setScanError('Multiple Players Match. Scan Your Player Card Or See The Desk.');
+        return;
+      }
       let memberCheckedIn = false;
       let checkinPayload = null;
       if (matchedMember) {
         const ciRes = await recordMemberCheckIn(matchedMember.id);
+        if (request !== operation.current) return;
         if (!ciRes.ok) {
           setScanError(ciRes.error);
           return;
@@ -892,6 +955,7 @@ export default function MembershipKiosk() {
           headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
           body: JSON.stringify({ checked_in_at: new Date().toISOString() })
         });
+        if (request !== operation.current) return;
         if (patchRes.ok) {
           wlCheckedGames.push(`${formatStakesLabel(entry.stakes)} ${String(entry.game_type || '').toUpperCase()}`.trim());
         }
@@ -921,10 +985,11 @@ export default function MembershipKiosk() {
         setScanError('No Matching Member Or Waitlist Entry Found.');
       }
     } catch (err) {
+      if (request !== operation.current) return;
       console.warn('[kiosk.js]', err);
       setScanError('Search Failed. Please Try Again.');
     } finally {
-      setSubmitting(false);
+      if (request === operation.current) setSubmitting(false);
     }
   };
 
@@ -932,6 +997,7 @@ export default function MembershipKiosk() {
   const handlePhoneCheckIn = async () => {
     const q = checkinPhone.replace(/\D/g, '');
     if (!q || q.length < 7 || !venueId) return;
+    const request = ++operation.current;
     setSubmitting(true);
     setScanError('');
     setNoMatchPrompt(null);
@@ -947,18 +1013,20 @@ export default function MembershipKiosk() {
 
       const wlJson = wlRes.ok ? await wlRes.json().catch(() => ({})) : {};
       const memJson = memRes.ok ? await memRes.json().catch(() => ({})) : {};
+      if (request !== operation.current) return;
 
-      if (!wlRes.ok && !memRes.ok) {
+      if (!wlRes.ok || !memRes.ok || !wlJson.success || !memJson.success) {
         setScanError('Check-In Service Temporarily Unavailable. Please See Front Desk.');
         return;
       }
 
       const last10 = q.slice(-10);
       const membersList = asArray(memJson?.data?.members || memJson?.data);
-      const matchedMember = membersList.find(m => {
+      const matchingMembers = membersList.filter(m => {
         const mPhone = String(m.phone || '').replace(/\D/g, '').slice(-10);
         return mPhone && mPhone === last10;
-      }) || null;
+      });
+      const matchedMember = matchingMembers[0];
 
       if (matchedMember) {
         const restrictedErr = checkMemberRestricted(matchedMember);
@@ -975,10 +1043,15 @@ export default function MembershipKiosk() {
           !entry.checked_in_at;
       });
 
+      if (ambiguousLookup(matchingMembers, wlMatches)) {
+        setScanError('Multiple Players Match. Scan Your Player Card Or See The Desk.');
+        return;
+      }
       let memberCheckedIn = false;
       let phoneCheckinPayload = null;
       if (matchedMember) {
         const ciRes = await recordMemberCheckIn(matchedMember.id);
+        if (request !== operation.current) return;
         if (!ciRes.ok) {
           setScanError(ciRes.error);
           return;
@@ -994,6 +1067,7 @@ export default function MembershipKiosk() {
           headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
           body: JSON.stringify({ checked_in_at: new Date().toISOString() })
         });
+        if (request !== operation.current) return;
         if (patchRes.ok) {
           wlCheckedGames.push(`${formatStakesLabel(entry.stakes)} ${String(entry.game_type || '').toUpperCase()}`.trim());
         }
@@ -1023,10 +1097,11 @@ export default function MembershipKiosk() {
         setScanError('No Matching Member Or Waitlist Entry Found.');
       }
     } catch (err) {
+      if (request !== operation.current) return;
       console.warn('[kiosk.js]', err);
       setScanError('Search Failed. Please Try Again.');
     } finally {
-      setSubmitting(false);
+      if (request === operation.current) setSubmitting(false);
     }
   };
 
@@ -1035,6 +1110,7 @@ export default function MembershipKiosk() {
     const rawCode = normalizeScanToken(overrideCode !== undefined ? overrideCode : scanQR);
     if (!rawCode || !venueId) return;
     stopCamera();
+    const request = ++operation.current;
     setSubmitting(true);
     setScanError('');
     try {
@@ -1044,6 +1120,7 @@ export default function MembershipKiosk() {
         body: JSON.stringify({ qr_code: rawCode, venue_id: venueId, record_visit: false })
       });
       const json = await res.json().catch(() => ({}));
+      if (request !== operation.current) return;
       if (!res.ok || !json.success || !apiData(json).member) {
         setScanError(extractErrorMsg(json, 'Card Not Recognized. Please Enter Your Name Manually.'));
         return;
@@ -1060,23 +1137,28 @@ export default function MembershipKiosk() {
       fetchGames();
       setMode('join_game');
     } catch (err) {
+      if (request !== operation.current) return;
       console.warn('[kiosk.js]', err);
       setScanError('Scan Failed. Please Enter Your Name Manually.');
     } finally {
-      setSubmitting(false);
+      if (request === operation.current) setSubmitting(false);
     }
   };
 
   // ── JOIN WAITLIST: Submit selected games + surface position, wait time, SMS & status QR ──
   const submitJoinWaitlist = async () => {
     if (!joinName.trim() || selectedGames.length === 0 || !venueId) return;
+    const request = ++operation.current;
     setSubmitting(true);
     setScanError('');
     try {
-      let successCount = 0;
+      const joined = [];
+      const unconfirmed = [];
       let firstCreated = null;
       let lastError = '';
       for (const game of selectedGames) {
+        const intent = JSON.stringify([venueId, game.game_type, game.stakes, joinName.trim(), joinPhone.trim()]);
+        if (!signupRequests.current.has(intent)) signupRequests.current.set(intent, crypto.randomUUID());
         const res = await commanderFetch('/api/commander/waitlist', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
@@ -1086,12 +1168,14 @@ export default function MembershipKiosk() {
             stakes: game.stakes,
             player_name: joinName.trim(),
             player_phone: joinPhone.trim() || null,
+            client_entry_id: signupRequests.current.get(intent),
             signup_method: 'kiosk'
           })
-        });
-        const json = await res.json().catch(() => ({}));
-        if (res.ok && json.success) {
-          successCount++;
+        }).catch(() => null);
+        const json = await res?.json().catch(() => ({}));
+        if (request !== operation.current) return;
+        if (res?.ok && json?.success && (apiData(json).entry?.id || apiData(json).id)) {
+          joined.push(game.label);
           if (!firstCreated) {
             const payload = apiData(json);
             firstCreated = {
@@ -1103,16 +1187,18 @@ export default function MembershipKiosk() {
             };
           }
         } else {
+          unconfirmed.push(game.label);
           lastError = extractErrorMsg(json, 'Failed To Join Waitlist');
         }
       }
-      if (successCount > 0) {
-        const gameList = selectedGames.map(g => g.label).join(', ');
+      if (joined.length) {
+        const gameList = joined.join(', ');
         setCheckinIsWaitlisted(true);
         setSuccessMeta({
           receiptTitle: 'Waitlist Ticket',
           playerName: titleCase(joinName.trim()),
           gamesLabel: gameList,
+          unconfirmed,
           position: firstCreated?.position || null,
           estimatedWait: firstCreated?.estimatedWait || null,
           statusId: firstCreated?.id || null,
@@ -1127,10 +1213,11 @@ export default function MembershipKiosk() {
         setToast({ type: 'error', text: lastError || 'Could Not Join Waitlist. Please Try Again.' });
       }
     } catch (err) {
+      if (request !== operation.current) return;
       console.warn('[kiosk.js]', err);
       setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' });
     } finally {
-      setSubmitting(false);
+      if (request === operation.current) setSubmitting(false);
     }
   };
 
@@ -1141,7 +1228,6 @@ export default function MembershipKiosk() {
     setMode('account');
   };
 
-  const [compScannedCode, setCompScannedCode] = useState(null);
 
   kioskWedgeHandlerRef.current = (code) => {
     if (submitting || unlockPrompt) return;
@@ -1160,6 +1246,8 @@ export default function MembershipKiosk() {
     startCameraScan(onDetected);
   };
   const goBack = () => {
+    operation.current++;
+    setSubmitting(false);
     stopCamera(); stopNfc(); setScanError('');
     if (['checkin_scan', 'checkin_name', 'checkin_phone'].includes(mode)) setMode('checkin_pick');
     else if (mode === 'scan_join' || mode === 'join_game') setMode('join_name');
@@ -2069,6 +2157,7 @@ export default function MembershipKiosk() {
                   </div>}
                 </div>
                 <p className="kiosk-outcome-caption">{successMsg.replace(/\s*\n\s*/g, ' · ')}
+                  {successMeta?.unconfirmed?.length > 0 && <small role="alert">Please Check With The Desk. Unconfirmed Games: {successMeta.unconfirmed.join(', ')}</small>}
                   {successMeta?.smsSent && <small>SMS Seat Alerts Enabled</small>}
                   {!checkinIsWaitlisted && <small>Tap New Member On The Home Screen To Register, Or See The Desk.</small>}
                   <small role="status">{printingReceipt ? 'Sending Your Receipt To The Printer...' : printStatus}</small>

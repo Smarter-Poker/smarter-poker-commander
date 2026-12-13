@@ -8,13 +8,18 @@
 #
 # Signing key is NEVER committed to git: supply COMMANDER_APK_KEYSTORE +
 # COMMANDER_APK_KEYSTORE_PASS + COMMANDER_APK_KEY_ALIAS for release builds,
-# or an ephemeral keystore is generated in $TMPDIR for local/sideload builds.
+# explicit --developer builds may use an ephemeral key outside public/.
 # ==============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+source "${SCRIPT_DIR}/signing-policy.sh"
+DEVELOPER_BUILD=0
+if [[ "${1:-}" == "--developer" ]]; then DEVELOPER_BUILD=1; shift; fi
+if [[ "$#" -gt 1 ]]; then echo "Usage: build-apk.sh [--developer] [output.apk]" >&2; exit 1; fi
 OUT_APK="${1:-${REPO_ROOT}/public/downloads/commander-tv-kiosk.apk}"
+validate_signing_inputs
 
 ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-${HOME}/Library/Android/sdk}}"
 if [[ ! -d "${ANDROID_SDK_ROOT}" ]]; then
@@ -74,15 +79,18 @@ cp "${WORK_DIR}/base-unsigned.apk" "${WORK_DIR}/packaged.apk"
 "${ZIPALIGN}" -f -p 4 "${WORK_DIR}/packaged.apk" "${WORK_DIR}/aligned.apk"
 
 KEYSTORE="${COMMANDER_APK_KEYSTORE:-}"
-KEYSTORE_PASS="${COMMANDER_APK_KEYSTORE_PASS:-commander-tv-kiosk}"
-KEY_ALIAS="${COMMANDER_APK_KEY_ALIAS:-commandertv}"
+KEYSTORE_PASS="${COMMANDER_APK_KEYSTORE_PASS:-}"
+KEY_ALIAS="${COMMANDER_APK_KEY_ALIAS:-}"
 
-if [[ -z "${KEYSTORE}" ]]; then
+if [[ "$DEVELOPER_BUILD" -eq 1 && -z "${KEYSTORE}" ]]; then
+  KEYSTORE_PASS="developer-only"
+  KEY_ALIAS="commandertv-development"
   KEYSTORE="${WORK_DIR}/ephemeral-kiosk.jks"
+  export COMMANDER_SIGNING_PASSWORD="$KEYSTORE_PASS"
   keytool -genkeypair -v \
     -keystore "${KEYSTORE}" \
-    -storepass "${KEYSTORE_PASS}" \
-    -keypass "${KEYSTORE_PASS}" \
+    -storepass:env COMMANDER_SIGNING_PASSWORD \
+    -keypass:env COMMANDER_SIGNING_PASSWORD \
     -alias "${KEY_ALIAS}" \
     -keyalg RSA -keysize 2048 -validity 3650 \
     -dname "CN=Smarter.Poker Commander TV, OU=Club Commander, O=Smarter.Poker, C=US" \
@@ -90,17 +98,27 @@ if [[ -z "${KEYSTORE}" ]]; then
 fi
 
 echo "==> 5/5 Signing and verifying APK (apksigner)"
-mkdir -p "$(dirname "${OUT_APK}")"
+export COMMANDER_SIGNING_PASSWORD="$KEYSTORE_PASS"
 "${APKSIGNER}" sign \
   --v4-signing-enabled false \
   --ks "${KEYSTORE}" \
-  --ks-pass "pass:${KEYSTORE_PASS}" \
-  --key-pass "pass:${KEYSTORE_PASS}" \
+  --ks-pass env:COMMANDER_SIGNING_PASSWORD \
+  --key-pass env:COMMANDER_SIGNING_PASSWORD \
   --ks-key-alias "${KEY_ALIAS}" \
-  --out "${OUT_APK}" \
+  --out "${WORK_DIR}/candidate.apk" \
   "${WORK_DIR}/aligned.apk"
 
-"${APKSIGNER}" verify --verbose "${OUT_APK}"
-"${AAPT2}" dump badging "${OUT_APK}" | head -n 12
+"${APKSIGNER}" verify --verbose "${WORK_DIR}/candidate.apk"
+if [[ "$DEVELOPER_BUILD" -eq 0 ]]; then
+  verify_release_identity "${WORK_DIR}/candidate.apk"
+fi
+"${AAPT2}" dump badging "${WORK_DIR}/candidate.apk" | sed -n '1,12p'
+mkdir -p "$(dirname "${OUT_APK}")"
+# A same-directory temporary makes replacement atomic on the destination volume.
+PUBLISH_TMP="$(mktemp "${OUT_APK}.pending.XXXXXX")"
+trap 'rm -rf "${WORK_DIR}"; rm -f "${PUBLISH_TMP:-}"' EXIT
+cp "${WORK_DIR}/candidate.apk" "$PUBLISH_TMP"
+chmod 0644 "$PUBLISH_TMP"
+mv -f "$PUBLISH_TMP" "$OUT_APK"
 ls -lh "${OUT_APK}"
 echo "==> Built verified Fire TV Kiosk APK: ${OUT_APK}"

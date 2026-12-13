@@ -1,0 +1,2 @@
+# Floor and kiosk operations
+Install the waitlist reorder migration before releasing the application. Moves preserve arrival times, require a reason and reject a stale queue. Kiosk scans reject ambiguous matches and receipts reflect confirmed joins. Dealer calls require a server receipt. Tablet print preview reports blocked windows and uses the existing report renderer without unused HTML. Shift handoffs and diagnostics include outstanding work beyond the first page.
