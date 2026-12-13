@@ -146,7 +146,11 @@ export default function LiveTournamentClockDisplay() {
         if (deviceId) params.set('device_id', deviceId);
         params.set('venue_id', String(venueId));
         params.set('auto_follow', '1');
-        if (router.query.orientation) params.set('orientation', String(router.query.orientation));
+        for (const passthroughKey of ['orientation', 'voice', 'voice_id', 'muted', 'bilingual', 'lang', 'ambient', 'preset']) {
+          if (router.query[passthroughKey]) {
+            params.set(passthroughKey, String(router.query[passthroughKey]));
+          }
+        }
         router.replace(`/commander/tournaments/${encodeURIComponent(active.id)}/clock-display?${params.toString()}`).catch(() => {});
       } else if (!isPreview && !active && fallbackMode === 'waitlist') {
         const params = new URLSearchParams();

@@ -9,7 +9,6 @@ import {
   ANNOUNCER_VOICES,
   DEFAULT_ANNOUNCER_VOICE,
   normalizeAnnouncerVoice,
-  setSelectedAnnouncerVoice,
   previewAnnouncerVoice,
 } from '../../../lib/commander/announcementVoices';
 
@@ -51,7 +50,6 @@ export default function AnnouncerClockSettingsPanel({
             onChange={(e) => {
               const nextVoice = normalizeAnnouncerVoice(e.target.value);
               onChange?.('default_announcer_voice', nextVoice);
-              setSelectedAnnouncerVoice(nextVoice);
             }}
             className="flex-1 min-w-[220px] min-h-[42px] px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm font-semibold text-[#F2F7FF] disabled:opacity-50"
           >

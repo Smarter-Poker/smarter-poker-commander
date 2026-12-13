@@ -293,10 +293,19 @@ export default function TvWallGridOverview({
                       Secondary Muted
                     </span>
                   )}
-                  {dev.config?.telemetry?.voice_pa_enabled === true && (
-                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#132A42] text-[#F2F7FF]">
+                  {!(dev.config?.primary_audio_only === true && dev.config?.primary_audio !== true) &&
+                    (dev.config?.telemetry?.voice_pa_enabled === true || dev.config?.voice_callouts === true) && (
+                    <span
+                      title={dev.config?.telemetry?.last_announcement_at
+                        ? `Last Announcement: ${new Date(dev.config.telemetry.last_announcement_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                        : 'Room Voice PA Status'}
+                      className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#132A42] text-[#F2F7FF]"
+                    >
                       {dev.config?.telemetry?.audio_unlocked === false ? 'Audio Locked' : 'PA Armed'}
                       {dev.config?.telemetry?.announcer_voice ? ` · ${dev.config.telemetry.announcer_voice.charAt(0).toUpperCase()}${dev.config.telemetry.announcer_voice.slice(1)}` : ''}
+                      {dev.config?.telemetry?.last_announcement_at
+                        ? ` · ${new Date(dev.config.telemetry.last_announcement_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                        : ''}
                     </span>
                   )}
                   {sha && (

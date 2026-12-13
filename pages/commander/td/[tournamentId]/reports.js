@@ -263,6 +263,19 @@ export function buildReportCSV(tab, reportData, tournamentId) {
     (reportData.activities || []).forEach(a => {
         lines.push([a.type || '', a.player_name || '', a.details || '', a.timestamp || ''].map(csvCell).join(','));
     });
+    if ((reportData.pause_history || []).length > 0) {
+        lines.push('');
+        lines.push(['Clock Pause Reason', 'Paused At', 'Resumed At', 'Duration Seconds', 'Actor'].map(csvCell).join(','));
+        (reportData.pause_history || []).forEach(p => {
+            lines.push([
+                p.reason || 'Clock Paused',
+                p.pausedAt || '',
+                p.resumedAt || '',
+                Number.isFinite(Number(p.durationSeconds)) ? Number(p.durationSeconds) : '',
+                p.actor || ''
+            ].map(csvCell).join(','));
+        });
+    }
     return { csv: lines.join('\n') + '\n', filename: `activity_report_${tournamentId}.csv` };
 }
 

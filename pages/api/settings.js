@@ -570,6 +570,24 @@ function validateSettingsPayload(updates) {
     }
   }
 
+  if (updates.default_announcer_voice !== undefined && updates.default_announcer_voice !== null) {
+    const v = String(updates.default_announcer_voice).trim().toLowerCase();
+    if (!['gideon', 'helena', 'fraser'].includes(v)) {
+      return 'Default Announcer Voice Must Be Gideon, Helena, Or Fraser';
+    }
+  }
+
+  if (updates.auto_pause_rules !== undefined && updates.auto_pause_rules !== null) {
+    if (typeof updates.auto_pause_rules !== 'object' || Array.isArray(updates.auto_pause_rules)) {
+      return 'Auto-Pause Rules Must Be An Object';
+    }
+    for (const k of ['on_final_table', 'on_final_level_end', 'on_emergency']) {
+      if (updates.auto_pause_rules[k] !== undefined && typeof updates.auto_pause_rules[k] !== 'boolean') {
+        return 'Auto-Pause Rule Flags Must Be True Or False';
+      }
+    }
+  }
+
   if (updates.member_card_auto_print_on_enroll !== undefined && typeof updates.member_card_auto_print_on_enroll !== 'boolean') {
     return 'Auto-Print On New Sign-Up Must Be True Or False';
   }
@@ -835,7 +853,7 @@ export default async function handler(req, res) {
     let quietHoursOnly = null;
     let themePrefOnly = null;
     if (req.method === 'GET') {
-      staff = await guardStaffOrTvRead(req, res, getSupabase);
+      staff = await guardStaffOrTvRead(req, res, getSupabase, { allowKinds: ['tv', 'kiosk', 'tablet'] });
     } else if (req.method === 'PUT') {
       const bodyObj = req.body && typeof req.body === 'object' ? req.body : {};
       interestListOnly = interestListOnlyUpdate(bodyObj);
@@ -1333,8 +1351,10 @@ export default async function handler(req, res) {
             });
             if (saved.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
             if (saved.error) return res.status(500).json({ success: false, error: 'Failed To Upsert Settings' });
-            if (saved.updated_at && currentReadRow) {
-              currentReadRow = { ...currentReadRow, updated_at: saved.updated_at };
+            if (saved.updated_at) {
+              currentReadRow = currentReadRow
+                ? { ...currentReadRow, updated_at: saved.updated_at }
+                : { updated_at: saved.updated_at };
             }
           }
           if (deskPatches.hasFloorAlertsUpdate && stableObj(deskPatches.currentDesk.floor_alerts) !== stableObj(deskPatches.nextFloorAlerts)) {

@@ -34,7 +34,6 @@ import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
 import {
   getSelectedAnnouncerVoice,
   hasSavedLocalAnnouncerVoice,
-  setSelectedAnnouncerVoice,
 } from '../../../../src/lib/commander/announcementVoices';
 import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
@@ -280,10 +279,10 @@ export default function TDControlCenter() {
   // ── Toast notification state ──
   const [toast, setToast] = useState(null);
 
-  // ── Toast auto-dismiss ──
+  // ── Toast auto-dismiss (5.5s when an Undo action is attached) ──
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
+    const t = setTimeout(() => setToast(null), toast.undoAction ? 5500 : 4000);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -364,7 +363,7 @@ export default function TDControlCenter() {
 
   // Keep the TD Overview clock display live and drift-free while running,
   // and tick elapsed pause duration while paused.
-  const pausedAtIso = floor?.clock?.clock_state?.pausedAt || null;
+  const pausedAtIso = floor?.clock?.clock_state?.pause_started_at || floor?.clock?.clock_state?.pausedAt || null;
   useEffect(() => {
     if (clockTimerRef.current) clearInterval(clockTimerRef.current);
     const status = floor?.clock?.clock_state?.status;
@@ -400,10 +399,8 @@ export default function TDControlCenter() {
         if (cancelled) return;
         const defVoice = json?.data?.default_announcer_voice;
         if (typeof defVoice === 'string' && defVoice.trim()) {
+          // Keep venue default in React state only (never pollute localStorage override)
           setVenueDefaultVoice(defVoice);
-          if (!hasSavedLocalAnnouncerVoice()) {
-            setSelectedAnnouncerVoice(defVoice);
-          }
         }
       })
       .catch(() => {});
@@ -722,6 +719,9 @@ export default function TDControlCenter() {
         });
         return;
       }
+      await fetchFloor();
+      broadcastChange('tournaments');
+      setFloorControlBusy(null);
       if (undoToastTimerRef.current) clearTimeout(undoToastTimerRef.current);
       const isUndoable = !overrideAction && (action === 'pause' || action === 'resume');
       setToast({
@@ -741,8 +741,6 @@ export default function TDControlCenter() {
           setToast((prev) => (prev?.undoAction ? null : prev));
         }, 5500);
       }
-      await fetchFloor();
-      broadcastChange('tournaments');
     } catch (err) {
       console.warn('Clock pause/resume failed:', err);
       setToast({ type: 'error', text: 'Failed To Update Tournament Clock.' });
@@ -798,8 +796,12 @@ export default function TDControlCenter() {
         });
         return;
       }
+      const ftData = apiData(json);
       setConfirmFinalTable(false);
-      setToast({ type: 'success', text: 'Final Table Set.' });
+      setToast({
+        type: 'success',
+        text: ftData?.auto_paused ? 'Final Table Set. Clock Auto-Paused.' : 'Final Table Set.',
+      });
       await fetchFloor();
       broadcastChange('tournaments');
     } catch (err) {
@@ -1182,14 +1184,14 @@ export default function TDControlCenter() {
                 </SatinButton>
                 <SatinButton variant="primary"
                   onClick={() => setConfirmFinalTable(true)}
-                  disabled={!!floorControlBusy || tournament.status === 'final_table' || (stats.players_remaining || 0) > 10}
-                  className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-40 ${tournament.status === 'final_table'
+                  disabled={!!floorControlBusy || tournament.status === 'final_table' || alerts.final_table || (stats.players_remaining || 0) > 10}
+                  className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-40 ${(tournament.status === 'final_table' || alerts.final_table)
                     ? 'text-white'
                     : 'text-[#F2F7FF] border border-[#1054AE]/40'
                     }`}
                 >
                   {floorControlBusy === 'final_table' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Star className="w-4 h-4" />}
-                  {tournament.status === 'final_table' ? 'Final Table Live' : 'Final Table'}
+                  {(tournament.status === 'final_table' || alerts.final_table) ? 'Final Table Live' : 'Final Table'}
                 </SatinButton>
                 <SatinButton variant="primary"
                   onClick={() => setPushModal(true)}
@@ -2211,6 +2213,7 @@ export default function TDControlCenter() {
           {toast.undoAction && (
             <button
               type="button"
+              disabled={!!floorControlBusy}
               onClick={() => {
                 const nextAction = toast.undoAction;
                 if (undoToastTimerRef.current) clearTimeout(undoToastTimerRef.current);

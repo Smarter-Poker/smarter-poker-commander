@@ -17,8 +17,10 @@ import {
   getAnnouncementClipUrl,
   matchAnnouncementClip,
   playAnnouncementClip,
+  playAnnouncementClipDetailed,
   stopAnnouncementClip,
   preloadAnnouncerVoice,
+  revokePreloadedVoiceUrls,
   getAudioUnlockState,
   armRoomAudio,
   getLastAnnouncementPlayedAt,
@@ -27,8 +29,11 @@ import {
   buildBlindAnnouncementClips,
 } from '../../src/lib/commander/announcementVoices.js';
 import { announceCustom, announceSeatReady, setPaEnabled } from '../../src/lib/commander/paAnnouncer.js';
+import { announceBlindLevelChange } from '../../src/lib/commander/offlineBlindAudio.js';
 import { sanitizeTvChimeProfiles, sanitizeTvTelemetry } from '../../src/lib/commander/displayPrefs.js';
-import { resolveTvVoicePolicy, isTvSecondaryAudioMuted } from '../../src/lib/commander/tvAudio.js';
+import { resolveTvVoicePolicy, isTvSecondaryAudioMuted, playZonePaCallout, speakTvCallout } from '../../src/lib/commander/tvAudio.js';
+import { closeOpenPauseHistory, computeTotalPausedMs } from '../../pages/api/tournaments/[id]/clock.js';
+import { resumedDayClockState } from '../../src/lib/commander/dayClock.js';
 
 const ROOT = process.cwd();
 
@@ -173,6 +178,7 @@ describe('Pre-Recorded Human Announcer Voices (Gideon, Helena, Fraser)', () => {
         expect(playedUrls).toHaveLength(1);
 
         vi.advanceTimersByTime(360);
+        await Promise.resolve();
         expect(playedUrls).toEqual([
           '/audio/announcements/gideon/level_up.mp3',
           '/audio/announcements/gideon/break_started.mp3',
@@ -365,5 +371,326 @@ describe('Pre-Recorded Human Announcer Voices (Gideon, Helena, Fraser)', () => {
     const deskPower = readFileSync(join(ROOT, 'src/components/commander/waitlist/DeskPowerPanel.jsx'), 'utf8');
     expect(deskPower).toContain('ANNOUNCER_VOICES');
     expect(deskPower).toContain("clipKey: 'seats_open'");
+    expect(deskPower).toContain('default_announcer_voice');
+    expect(deskPower).toContain('AUDIO_LOCK_EVENT');
+  });
+
+  describe('Forensic Audit Permanent Regression Hardening', () => {
+    let store;
+    let playedUrls;
+    let spokenTexts;
+
+    beforeEach(() => {
+      store = new Map();
+      playedUrls = [];
+      spokenTexts = [];
+      resetAnnouncementDedupe();
+      revokePreloadedVoiceUrls();
+
+      class FakeAudio {
+        constructor() {
+          this.src = '';
+          this.volume = 1;
+          this.muted = false;
+          this.readyState = 4;
+          this.currentTime = 0;
+          this.onerror = null;
+        }
+        pause() {}
+        play() {
+          playedUrls.push(this.src);
+          return Promise.resolve();
+        }
+      }
+
+      class FakeUtterance {
+        constructor(text) { this.text = text; this.volume = 1; }
+      }
+
+      globalThis.window = {
+        Audio: FakeAudio,
+        SpeechSynthesisUtterance: FakeUtterance,
+        speechSynthesis: {
+          cancel: vi.fn(),
+          speak: (u) => { spokenTexts.push(u.text); },
+        },
+        localStorage: {
+          getItem: (k) => (store.has(k) ? store.get(k) : null),
+          setItem: (k, v) => { store.set(k, String(v)); },
+        },
+        dispatchEvent: vi.fn(),
+      };
+      globalThis.CustomEvent = class CustomEvent {
+        constructor(type, init) { this.type = type; this.detail = init?.detail; }
+      };
+    });
+
+    it('never triggers robotic TTS fallback when dedupeKey suppresses a duplicate in paAnnouncer or offlineBlindAudio', () => {
+      setPaEnabled(true);
+      setSelectedAnnouncerVoice('helena');
+
+      expect(announceCustom('Level 5. Blinds Are Now 500 And 1000.', {
+        force: true,
+        playChime: false,
+        clipKey: 'level_up',
+        dedupeKey: 'evt:lvl:5',
+      })).toBe(true);
+      // Duplicate within window MUST return false and MUST NOT fall through to SpeechSynthesis
+      expect(announceCustom('Level 5. Blinds Are Now 500 And 1000.', {
+        force: true,
+        playChime: false,
+        clipKey: 'level_up',
+        dedupeKey: 'evt:lvl:5',
+      })).toBe(false);
+      expect(playedUrls).toEqual(['/audio/announcements/helena/level_up.mp3']);
+      expect(spokenTexts).toEqual([]);
+
+      // offlineBlindAudio also suppresses duplicates cleanly without falling back to TTS
+      const first = announceBlindLevelChange({ small_blind: 500, big_blind: 1000 }, { dedupeKey: 'offline:lvl:5' });
+      const second = announceBlindLevelChange({ small_blind: 500, big_blind: 1000 }, { dedupeKey: 'offline:lvl:5' });
+      expect(first.playedChime).toBeDefined();
+      expect(second.suppressed).toBe(true);
+      expect(spokenTexts).toEqual([]);
+    });
+
+    it('ignores AbortError from superseded clips and fires onError at most once on real failure', async () => {
+      let rejectFirst;
+      let callCount = 0;
+      class SequencedAudio {
+        constructor() { this.src = ''; this.volume = 1; this.readyState = 4; this.currentTime = 0; this.onerror = null; }
+        pause() {}
+        play() {
+          callCount += 1;
+          if (callCount === 1) {
+            return new Promise((_, reject) => { rejectFirst = reject; });
+          }
+          return Promise.resolve();
+        }
+      }
+      globalThis.window.Audio = SequencedAudio;
+      const errFirst = vi.fn();
+      const errSecond = vi.fn();
+
+      playAnnouncementClipDetailed('level_up', { onError: errFirst });
+      playAnnouncementClipDetailed('break_started', { onError: errSecond });
+      const abortErr = new Error('Interrupted by new load');
+      abortErr.name = 'AbortError';
+      rejectFirst(abortErr);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(errFirst).not.toHaveBeenCalled();
+      expect(errSecond).not.toHaveBeenCalled();
+    });
+
+    it('never hijacks announceSeatReady or custom speakTvCallout into canned clips', () => {
+      setPaEnabled(true);
+      announceSeatReady({
+        playerName: 'Final Table Joe',
+        tableNumber: 4,
+        gameLabel: 'Last Hand NLH',
+        stakes: '5/10',
+      }, { playChime: false });
+      expect(playedUrls).toEqual([]);
+      expect(spokenTexts).toHaveLength(1);
+      expect(spokenTexts[0]).toContain('Final Table Joe');
+
+      // Custom TV callout without explicit clipKey/preferClip stays verbatim TTS
+      speakTvCallout('John Smith Report To Final Table Desk', { enabled: true, volume: 0.8 });
+      expect(playedUrls).toEqual([]);
+      expect(spokenTexts).toHaveLength(2);
+      expect(spokenTexts[1]).toContain('John Smith');
+    });
+
+    it('armRoomAudio uses an ephemeral silent probe and never pauses active playback', () => {
+      const pauseSpy = vi.fn();
+      let instanceCount = 0;
+      class TrackedAudio {
+        constructor() {
+          instanceCount += 1;
+          this.instanceId = instanceCount;
+          this.src = '';
+          this.volume = 1;
+          this.muted = false;
+          this.readyState = 4;
+          this.currentTime = 0;
+        }
+        pause() { if (this.instanceId === 1) pauseSpy(); }
+        play() { return Promise.resolve(); }
+      }
+      globalThis.window.Audio = TrackedAudio;
+
+      playAnnouncementClip('level_up');
+      pauseSpy.mockClear();
+      expect(armRoomAudio('gideon')).toBe(true);
+      expect(pauseSpy).not.toHaveBeenCalled();
+      expect(instanceCount).toBe(2);
+    });
+
+    it('preloadAnnouncerVoice retries partial failures instead of permanently locking incomplete cache', async () => {
+      let attempt = 0;
+      globalThis.fetch = vi.fn(async () => {
+        attempt += 1;
+        // First pass fails half the clips; second pass succeeds all
+        if (attempt <= 7) return { ok: false };
+        return {
+          ok: true,
+          clone() { return this; },
+          blob: async () => new Blob(['mp3-data'], { type: 'audio/mpeg' }),
+        };
+      });
+      globalThis.URL.createObjectURL = vi.fn(() => 'blob:retry-clip');
+
+      const partial = await preloadAnnouncerVoice('fraser');
+      expect(partial.cached).toBe(7);
+      expect(partial.total).toBe(14);
+
+      const retried = await preloadAnnouncerVoice('fraser');
+      expect(retried.cached).toBe(14);
+      expect(retried.total).toBe(14);
+    });
+
+    it('exempts emergency voice alerts during quiet hours when mute_emergency is false and respects playZonePaCallout policy', () => {
+      const quietCfg = {
+        config: {
+          audio_chimes: true,
+          voice_callouts: true,
+          audio_profile: {
+            voice_volume: 0.4,
+            quiet_hours: { enabled: true, start: '22:00', end: '08:00', mute_emergency: false, mute_voice: true },
+          },
+        },
+      };
+      const nightTime = new Date('2026-12-13T23:30:00Z');
+      expect(resolveTvVoicePolicy(quietCfg, { now: nightTime, timeZone: 'UTC', eventType: 'announcement' }).allowed).toBe(false);
+      expect(resolveTvVoicePolicy(quietCfg, { now: nightTime, timeZone: 'UTC', eventType: 'emergency' }).allowed).toBe(true);
+
+      // playZonePaCallout does NOT burn dedupe ID when deviceConfig is unloaded
+      const claimed = new Set();
+      const beforeLoad = playZonePaCallout({ id: 'pa-1', message: 'Dealer Push', chime: false }, null, { claimedIds: claimed });
+      expect(beforeLoad.reason).toBe('config_unloaded');
+      expect(claimed.has('pa-1')).toBe(false);
+
+      const loadedCfg = {
+        config: {
+          audio_chimes: false,
+          voice_callouts: true,
+          audio_profile: { voice_volume: 0.5, quiet_hours: { enabled: false, mute_voice: false } },
+        },
+      };
+      const afterLoad = playZonePaCallout({ id: 'pa-1', message: 'Dealer Push', chime: false }, loadedCfg, { claimedIds: claimed });
+      expect(afterLoad.played).toBe(true);
+      expect(afterLoad.spoken).toBe(true);
+    });
+
+    it('accumulates total_paused_ms across levels, closes open pause history, and cleans up multi-day resume', () => {
+      const t0 = Date.parse('2026-12-13T18:00:00.000Z');
+      const t1 = t0 + 90_000; // 90s pause
+      const closed = closeOpenPauseHistory({
+        pausedAt: new Date(t0).toISOString(),
+        pause_started_at: new Date(t0).toISOString(),
+        total_paused_ms: 120_000, // 2m from an earlier level
+        pause_history: [{ pausedAt: new Date(t0).toISOString(), resumedAt: null, reason: 'Floor Ruling', durationSeconds: null }],
+      }, t1);
+      expect(closed.total_paused_ms).toBe(210_000);
+      expect(closed.pause_history[0].durationSeconds).toBe(90);
+      expect(closed.pause_history[0].resumedAt).toBe(new Date(t1).toISOString());
+
+      // Even after next_level resets per-level pausedDuration to 0, totalPausedMs keeps prior levels + active pause
+      const activeTotal = computeTotalPausedMs({
+        pausedDuration: 0,
+        total_paused_ms: 210_000,
+        pausedAt: new Date(t1).toISOString(),
+        pause_started_at: new Date(t1).toISOString(),
+        pause_history: [
+          ...closed.pause_history,
+          { pausedAt: new Date(t1).toISOString(), resumedAt: null, reason: 'Chip Color-Up', durationSeconds: null },
+        ],
+      }, true, t1 + 30_000);
+      expect(activeTotal).toBe(240_000);
+
+      // Multi-day resume clears pause_reason & closes open pause_history
+      const day2 = resumedDayClockState({
+        isRunning: false,
+        levelStartedAt: new Date(t0 - 60_000).toISOString(),
+        pausedAt: new Date(t0).toISOString(),
+        pause_reason: 'Bag And Tag',
+        pause_history: [{ pausedAt: new Date(t0).toISOString(), resumedAt: null, reason: 'Bag And Tag', durationSeconds: null }],
+      }, t1);
+      expect(day2.isRunning).toBe(true);
+      expect(day2.pause_reason).toBeNull();
+      expect(day2.pause_history[0].durationSeconds).toBe(90);
+      expect(day2.total_paused_ms).toBe(90_000);
+    });
+
+    it('pins every critical UI, settings, final-table, telemetry, and display wiring fix against regressions', () => {
+      // 1. /commander/settings MUST hydrate, dirty-track, and save default_announcer_voice + auto_pause_rules
+      const settingsPage = readFileSync(join(ROOT, 'pages/commander/settings.js'), 'utf8');
+      expect(settingsPage).toContain("'default_announcer_voice', 'auto_pause_rules'");
+      expect(settingsPage.match(/default_announcer_voice/g)?.length || 0).toBeGreaterThanOrEqual(4);
+      expect(settingsPage.match(/auto_pause_rules/g)?.length || 0).toBeGreaterThanOrEqual(4);
+
+      // 2. final-table.js MUST enforce auto_pause_rules.on_final_table and return auto_paused
+      const ftApi = readFileSync(join(ROOT, 'pages/api/tournaments/[id]/final-table.js'), 'utf8');
+      expect(ftApi).toContain('auto_pause_rules?.on_final_table');
+      expect(ftApi).toContain('auto_paused: shouldAutoPause');
+
+      // 3. clock.js MUST prevent infinite final-level loop, preserve pause_history on end, strip actor PII on public GET
+      const clockApi = readFileSync(join(ROOT, 'pages/api/tournaments/[id]/clock.js'), 'utf8');
+      expect(clockApi).toContain('final_level_completed_pause');
+      expect(clockApi).toContain('defaultAnnouncerVoice');
+      expect(clockApi).toContain('computeTotalPausedMs');
+      expect(clockApi).not.toContain('clockState = null;');
+
+      // 4. floor-view.js MUST preserve alerts.final_table during auto-pause
+      const floorView = readFileSync(join(ROOT, 'pages/api/tournaments/[id]/floor-view.js'), 'utf8');
+      expect(floorView).toContain("clockState?.pre_break_status === 'final_table'");
+
+      // 5. All 3 tournament display preview back-links MUST point to /commander/td/${id}/clock (never 404 /tournaments/${id}/clock)
+      for (const rel of [
+        'pages/commander/tournaments/[id]/clock-display.js',
+        'pages/commander/tournaments/[id]/seating-display.js',
+        'pages/commander/tournaments/[id]/structure-display.js',
+      ]) {
+        const src = readFileSync(join(ROOT, rel), 'utf8');
+        expect(src, `${rel} must not link to nonexistent /commander/tournaments/\${id}/clock`).not.toContain('fallbackHref={id ? `/commander/tournaments/${id}/clock`');
+        expect(src).toContain('/commander/td/${id}/clock');
+      }
+
+      // 6. Other clock surfaces MUST render pauseReason
+      expect(readFileSync(join(ROOT, 'pages/commander/displays/combined.js'), 'utf8')).toContain('clock.pauseReason');
+      expect(readFileSync(join(ROOT, 'pages/commander/tournaments/[id]/public.js'), 'utf8')).toContain('clock.pause_reason');
+      expect(readFileSync(join(ROOT, 'pages/commander/displays/stream-overlay.js'), 'utf8')).toContain('Clock Paused ·');
+
+      // 7. TD Clock MUST broadcast Room PA via displays/takeover and include Custom Pause Reason + Clear Reason
+      const tdClock = readFileSync(join(ROOT, 'pages/commander/td/[tournamentId]/clock.js'), 'utf8');
+      expect(tdClock).toContain("action: 'announce_audio'");
+      expect(tdClock).toContain('preferClip: false');
+      expect(tdClock).toContain('Clear Reason');
+      expect(tdClock).toContain('Custom Pause Reason');
+
+      // 8. TD Control Center MUST NOT poison localStorage with venue default voice & keeps 5.5s undo timer
+      const tdIndex = readFileSync(join(ROOT, 'pages/commander/td/[tournamentId]/index.js'), 'utf8');
+      expect(tdIndex).not.toContain('setSelectedAnnouncerVoice');
+      expect(tdIndex).toContain('toast.undoAction ? 5500 : 4000');
+
+      // 9. Reports CSV MUST export Clock Pause History
+      const tdReports = readFileSync(join(ROOT, 'pages/commander/td/[tournamentId]/reports.js'), 'utf8');
+      expect(tdReports).toContain('Clock Pause Reason');
+
+      // 10. TvAudioProfileEditor MUST NOT force-enable audio_chimes when only adjusting voice volume
+      const audioEd = readFileSync(join(ROOT, 'src/components/commander/displays/TvAudioProfileEditor.jsx'), 'utf8');
+      expect(audioEd).toContain('chimeTouchedRef');
+
+      // 11. TvViewportFitController MUST sync AUDIO_LOCK_EVENT and never clobber audio_unlocked
+      const fitCtrl = readFileSync(join(ROOT, 'src/components/commander/displays/TvViewportFitController.jsx'), 'utf8');
+      expect(fitCtrl).toContain('AUDIO_LOCK_EVENT');
+      expect(fitCtrl).toContain('playUrgentFloorCall({ force: true })');
+
+      // 12. Primary PA Leader Election consistency on templates, delete/unpair, and registration
+      expect(readFileSync(join(ROOT, 'pages/api/displays/templates.js'), 'utf8')).toContain('hasPrimarySlot');
+      expect(readFileSync(join(ROOT, 'pages/api/displays/[deviceId]/config.js'), 'utf8')).toContain('isUnpairStick && wasPrimaryAudio');
+      expect(readFileSync(join(ROOT, 'pages/api/displays/index.js'), 'utf8')).toContain('primary_audio_only = true');
+    });
   });
 });

@@ -31,7 +31,7 @@ import {
     ANNOUNCER_VOICES,
     DEFAULT_ANNOUNCER_VOICE,
     normalizeAnnouncerVoice,
-    setSelectedAnnouncerVoice,
+    preloadAnnouncerVoice,
     previewAnnouncerVoice,
 } from '../../src/lib/commander/announcementVoices';
 
@@ -226,6 +226,25 @@ export default function ClockSetup() {
         return () => controller.abort();
     }, [staff?.venue_id, fetchPresets]);
 
+    const [venueDefaultVoice, setVenueDefaultVoice] = useState(DEFAULT_ANNOUNCER_VOICE);
+    useEffect(() => {
+        if (!staff?.venue_id) return undefined;
+        let cancelled = false;
+        commanderFetch(`/api/commander/settings?venue_id=${encodeURIComponent(staff.venue_id)}`)
+            .then((res) => (res.ok ? res.json() : null))
+            .then((json) => {
+                if (cancelled) return;
+                const v = json?.data?.default_announcer_voice;
+                if (typeof v === 'string' && v.trim()) {
+                    const norm = normalizeAnnouncerVoice(v);
+                    setVenueDefaultVoice(norm);
+                    preloadAnnouncerVoice(norm).catch(() => {});
+                }
+            })
+            .catch(() => {});
+        return () => { cancelled = true; };
+    }, [staff?.venue_id]);
+
     useCommanderSync(staff?.venue_id || '', () => { fetchPresets(); }, { entities: ['tournaments'] });
 
     const startNew = (starterTheme = null) => {
@@ -234,6 +253,7 @@ export default function ClockSetup() {
         setFormTheme(starterTheme?.theme ? { ...starterTheme.theme } : { ...DEFAULT_THEME });
         setFormDisplay({
             ...DEFAULT_DISPLAY_OPTIONS,
+            announcer_voice: venueDefaultVoice,
             chip_denominations: DEFAULT_DISPLAY_OPTIONS.chip_denominations.map(c => ({ ...c }))
         });
         setFormDefault(presets.length === 0);
@@ -245,6 +265,7 @@ export default function ClockSetup() {
         setFormTheme({ ...DEFAULT_THEME, ...(preset.theme || {}) });
         setFormDisplay({
             ...DEFAULT_DISPLAY_OPTIONS,
+            announcer_voice: venueDefaultVoice,
             ...(preset.display_options || {}),
             chip_denominations: Array.isArray(preset.display_options?.chip_denominations)
                 ? preset.display_options.chip_denominations.map(c => ({ ...c }))
@@ -562,7 +583,7 @@ export default function ClockSetup() {
                                         onChange={e => {
                                             const nextVoice = normalizeAnnouncerVoice(e.target.value);
                                             setFormDisplay({ ...formDisplay, announcer_voice: nextVoice });
-                                            setSelectedAnnouncerVoice(nextVoice);
+                                            preloadAnnouncerVoice(nextVoice).catch(() => {});
                                         }}
                                         style={{ ...inputStyle, cursor: 'pointer', flex: 1 }}
                                     >

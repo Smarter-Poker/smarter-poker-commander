@@ -387,6 +387,7 @@ async function handlePatch(req, res, deviceId, staff) {
       }
       nextConfig = { ...(nextConfig || baseConfig), text_scale: normalizeTvTextScale(rawScale) };
     }
+    const wasPrimaryAudio = baseConfig.primary_audio === true;
     const isUnpairStick = body.unpair_stick === true || body.action === 'unpair_stick';
     let unpairIdsToRevoke = [];
     if (isUnpairStick) {
@@ -398,6 +399,9 @@ async function handlePatch(req, res, deviceId, staff) {
       delete nextConfig.pair_code;
       delete nextConfig.paired_at;
       delete nextConfig.telemetry;
+      if (wasPrimaryAudio) {
+        nextConfig.primary_audio = false;
+      }
       nextConfig.unpaired_at = new Date().toISOString();
       updates.is_online = false;
     }
@@ -558,7 +562,7 @@ async function handlePatch(req, res, deviceId, staff) {
     }
     const primaryAudioRequested = body.primary_audio !== undefined;
     const primaryAudioValue = Boolean(body.primary_audio);
-    if (primaryAudioRequested) {
+    if (primaryAudioRequested || (isUnpairStick && wasPrimaryAudio)) {
       nextConfig = {
         ...(nextConfig || baseConfig),
         primary_audio: primaryAudioValue,
@@ -626,7 +630,7 @@ async function handlePatch(req, res, deviceId, staff) {
       nextConfig = { ...(nextConfig || baseConfig), schedule_hold_at: new Date().toISOString() };
     }
     if (nextConfig) {
-      if (JSON.stringify(nextConfig).length > 4000) return bad('Invalid Display Config');
+      if (JSON.stringify(nextConfig).length > 8000) return bad('Invalid Display Config');
       updates.config = nextConfig;
     }
 
@@ -678,7 +682,7 @@ async function handlePatch(req, res, deviceId, staff) {
 
     // Synchronize sibling room TVs when designating or clearing the Primary Audio TV
     // so only the designated TV plays chimes/voice alerts (zero echo across a TV wall).
-    if (primaryAudioRequested) {
+    if (primaryAudioRequested || (isUnpairStick && wasPrimaryAudio)) {
       const { data: siblings, error: sibErr } = await getSupabase()
         .from('commander_table_displays')
         .select('device_id, device_type, config')
@@ -883,6 +887,34 @@ async function handleDelete(req, res, deviceId, staff) {
         }
       } catch (revErr) {
         console.warn('[displays/config] TV credential revoke warning:', revErr?.message || revErr);
+      }
+    }
+
+    // If the Primary Audio TV was deleted, clear primary_audio_only on sibling TVs so the room is never permanently muted.
+    if (cfgObj?.primary_audio === true) {
+      try {
+        const { data: siblings, error: sibErr } = await getSupabase()
+          .from('commander_table_displays')
+          .select('id, config')
+          .eq('venue_id', existing.venue_id);
+        if (sibErr) {
+          console.warn('[displays/config] Sibling TV lookup warning on primary delete:', sibErr.message || sibErr);
+        } else {
+          for (const sib of Array.isArray(siblings) ? siblings : []) {
+            const sCfg = sib?.config && typeof sib.config === 'object' ? { ...sib.config } : null;
+            if (!sCfg || sCfg.primary_audio_only !== true) continue;
+            delete sCfg.primary_audio_only;
+            const { error: sibUpdErr } = await getSupabase()
+              .from('commander_table_displays')
+              .update({ config: sCfg })
+              .eq('id', sib.id);
+            if (sibUpdErr) {
+              console.warn('[displays/config] Clear sibling primary_audio_only warning:', sibUpdErr.message || sibUpdErr);
+            }
+          }
+        }
+      } catch (relErr) {
+        console.warn('[displays/config] Release primary_audio_only warning:', relErr?.message || relErr);
       }
     }
 
