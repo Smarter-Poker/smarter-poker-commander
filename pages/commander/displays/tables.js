@@ -257,6 +257,16 @@ export default function TablesDisplay() {
   // room wallboard header first.
   useIsomorphicLayoutEffect(() => {
     try {
+      const saved = localStorage.getItem('display_locked_table');
+      if (saved && !isOverlay) {
+        const { table_number } = JSON.parse(saved);
+        if (table_number) setLockedTableNum(table_number);
+      }
+      if (router.query.vibes === '1') {
+        setShowVibes(true);
+      }
+    } catch { /* ignore */ }
+    try {
       const staff = getStaffData();
       setHasStaffSession(Boolean(staff));
       const resolvedVid = router.query.venue_id || router.query.venue || staff?.venue_id || getVenueId() || null;
@@ -282,16 +292,6 @@ export default function TablesDisplay() {
     } catch {
       setHasStaffSession(false);
     }
-    try {
-      const saved = localStorage.getItem('display_locked_table');
-      if (saved && !isOverlay) {
-        const { table_number } = JSON.parse(saved);
-        if (table_number) setLockedTableNum(table_number);
-      }
-      if (router.query.vibes === '1') {
-        setShowVibes(true);
-      }
-    } catch { /* ignore */ }
   }, [router.query.venue_id, router.query.venue, router.query.vibes, isOverlay]);
 
   // Read persisted room-wide display settings (including show_vibe_badges, club_logo_url & per-table house rules) from Postgres
