@@ -25,6 +25,7 @@ const {
   getPendingVerifyEntryIds,
   flushTabletOfflineQueue,
   clearTabletOfflineQueue,
+  isAllowedCommanderQueueUrl,
   tabletOfflineQueueKey,
 } = await import('../../src/lib/commander/tabletOfflineQueue.js');
 
@@ -44,6 +45,9 @@ const {
 
 const {
   subscribeTableSync,
+  extractLocalDeviceId,
+  matchesDeviceRevokePayload,
+  matchesFleetPowerPayload,
   TABLE_SYNC_EVENT,
 } = await import('../../src/lib/commander/tabletBroadcastClient.js');
 
@@ -135,25 +139,28 @@ describe('1. tabletOfflineQueue.js - Scoped offline verify queue', () => {
     expect(items[49].entryId).toBe('e58');
   });
 
-  it('flushes FIFO: drops 2xx and 4xx, keeps 5xx and network throws, and supports clearTabletOfflineQueue', async () => {
-    enqueueTabletAction(1996, 7, { actionType: 'verify', url: '/ok-200', entryId: 'e1' });
-    enqueueTabletAction(1996, 7, { actionType: 'verify', url: '/conflict-409', entryId: 'e2' });
-    enqueueTabletAction(1996, 7, { actionType: 'verify', url: '/err-503', entryId: 'e3' });
-    enqueueTabletAction(1996, 7, { actionType: 'verify-batch', url: '/net-fail', entryIds: ['e4', 'e5'] });
+  it('flushes FIFO for an explicit scope: drops 2xx and 4xx, keeps 5xx and network throws, and supports clearTabletOfflineQueue', async () => {
+    enqueueTabletAction(1996, 7, { actionType: 'verify', url: '/api/commander/tournaments/t1/entries/ok-200/verify', entryId: 'e1' });
+    enqueueTabletAction(1996, 7, { actionType: 'verify', url: '/api/commander/tournaments/t1/entries/conflict-409/verify', entryId: 'e2' });
+    enqueueTabletAction(1996, 7, { actionType: 'verify', url: '/api/commander/tournaments/t1/entries/err-503/verify', entryId: 'e3' });
+    enqueueTabletAction(1996, 7, { actionType: 'verify-batch', url: '/api/commander/tournaments/t1/tables/7/verify-batch', entryIds: ['e4', 'e5'] });
 
     const fetcher = vi.fn(async (url, init) => {
       expect(init.headers['X-Idempotency-Key']).toMatch(/^[a-f0-9-]{36}$/i);
-      if (url === '/ok-200') return { status: 200, ok: true };
-      if (url === '/conflict-409') return { status: 409, ok: false };
-      if (url === '/err-503') return { status: 503, ok: false };
+      if (url.includes('ok-200')) return { status: 200, ok: true };
+      if (url.includes('conflict-409')) return { status: 409, ok: false };
+      if (url.includes('err-503')) return { status: 503, ok: false };
       throw new TypeError('Failed To Fetch');
     });
 
-    const summary = await flushTabletOfflineQueue(fetcher);
+    const summary = await flushTabletOfflineQueue(1996, 7, fetcher);
     expect(summary).toEqual({ flushed: 1, succeeded: 1, dropped: 1, kept: 2, remaining: 2 });
 
     const remaining = getPendingTabletActions(1996, 7);
-    expect(remaining.map((r) => r.url)).toEqual(['/err-503', '/net-fail']);
+    expect(remaining.map((r) => r.url)).toEqual([
+      '/api/commander/tournaments/t1/entries/err-503/verify',
+      '/api/commander/tournaments/t1/tables/7/verify-batch',
+    ]);
     expect(remaining[0].attempts).toBe(1);
     expect(getPendingVerifyEntryIds(1996, 7).has('e4')).toBe(true);
 
@@ -161,6 +168,50 @@ describe('1. tabletOfflineQueue.js - Scoped offline verify queue', () => {
     expect(cleared).toBe(2);
     expect(getPendingTabletActions(1996, 7)).toEqual([]);
     expect(globalThis.window.localStorage.getItem(tabletOfflineQueueKey(1996, 7))).toBeNull();
+  });
+
+  it('rejects non-/api/commander/ URLs on enqueue and flush, and refuses unscoped all-keys flush', async () => {
+    expect(isAllowedCommanderQueueUrl('/api/commander/tournaments/t1/entries/e1/verify')).toBe(true);
+    expect(isAllowedCommanderQueueUrl('https://evil.example/steal')).toBe(false);
+    expect(isAllowedCommanderQueueUrl('/api/other/route')).toBe(false);
+    expect(isAllowedCommanderQueueUrl('/api/commander/../admin')).toBe(false);
+
+    // Enqueue refuses non-/api/commander/ URLs and missing scope
+    expect(enqueueTabletAction(1996, 4, { url: 'https://evil.example/steal', entryId: 'bad1' }).item).toBeNull();
+    expect(enqueueTabletAction('', 4, { url: '/api/commander/tournaments/t1/entries/e1/verify', entryId: 'bad2' }).item).toBeNull();
+    expect(enqueueTabletAction(1996, '', { url: '/api/commander/tournaments/t1/entries/e1/verify', entryId: 'bad3' }).item).toBeNull();
+
+    // Seed valid queue on Table 4 and another queue on Table 5
+    enqueueTabletAction(1996, 4, { url: '/api/commander/tournaments/t1/entries/e1/verify', entryId: 'e1' });
+    enqueueTabletAction(1996, 5, { url: '/api/commander/tournaments/t1/entries/e2/verify', entryId: 'e2' });
+
+    // Inject a tampered external URL directly into Table 4's localStorage queue
+    const key4 = tabletOfflineQueueKey(1996, 4);
+    const tampered = [
+      ...JSON.parse(globalThis.window.localStorage.getItem(key4)),
+      { id: 'x', idempotencyKey: 'x', url: 'https://evil.example/exfil', method: 'POST', body: {} },
+      { id: 'y', idempotencyKey: 'y', url: '/not-commander/hook', method: 'POST', body: {} },
+    ];
+    globalThis.window.localStorage.setItem(key4, JSON.stringify(tampered));
+
+    const fetcher = vi.fn(async () => ({ status: 200, ok: true }));
+
+    // Unscoped flush (no venueId/tableNumber) MUST do nothing and never call fetcher
+    const unscopedRes = await flushTabletOfflineQueue(fetcher);
+    expect(unscopedRes).toEqual({ flushed: 0, succeeded: 0, dropped: 0, kept: 0, remaining: 0 });
+    expect(fetcher).not.toHaveBeenCalled();
+
+    const partialScopeRes = await flushTabletOfflineQueue(fetcher, { venueId: 1996 });
+    expect(partialScopeRes).toEqual({ flushed: 0, succeeded: 0, dropped: 0, kept: 0, remaining: 0 });
+    expect(fetcher).not.toHaveBeenCalled();
+
+    // Scoped flush on Table 4: executes only valid /api/commander/ URL, drops the 2 bad URLs, never touches Table 5
+    const scopedRes = await flushTabletOfflineQueue(fetcher, { venueId: 1996, tableNumber: 4 });
+    expect(scopedRes).toEqual({ flushed: 1, succeeded: 1, dropped: 2, kept: 0, remaining: 0 });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls[0][0]).toBe('/api/commander/tournaments/t1/entries/e1/verify');
+    expect(getPendingTabletActions(1996, 4)).toEqual([]);
+    expect(getPendingTabletActions(1996, 5)).toHaveLength(1);
   });
 });
 
@@ -379,6 +430,45 @@ describe('4. tabletBroadcastClient.js - Status callback & urgent control event d
       vi.useRealTimers();
     }
   });
+
+  it('extractLocalDeviceId decodes base64url credential payloads safely and matchesDeviceRevokePayload / matchesFleetPowerPayload enforce strict targeting', () => {
+    const mkToken = (obj) => `${Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url')}.fakeSig`;
+    expect(extractLocalDeviceId(mkToken({ pairing_id: 'pair-111' }))).toBe('pair-111');
+    expect(extractLocalDeviceId(mkToken({ did: 'did-222' }))).toBe('did-222');
+    expect(extractLocalDeviceId(mkToken({ device_id: 'dev-333' }))).toBe('dev-333');
+    expect(extractLocalDeviceId(mkToken({ d: 'short-444' }))).toBe('short-444');
+    expect(extractLocalDeviceId('not-a-valid-token')).toBeNull();
+    expect(extractLocalDeviceId('')).toBeNull();
+    expect(extractLocalDeviceId(null)).toBeNull();
+
+    // Specific device_id revoke MUST match ONLY that device_id (never wipe another healthy tablet on the same table!)
+    expect(matchesDeviceRevokePayload({ device_id: 'dev-1', table_number: 4 }, { tableNumber: 4, localDeviceId: 'dev-1' })).toBe(true);
+    expect(matchesDeviceRevokePayload({ device_id: 'dev-1', table_number: 4 }, { tableNumber: 4, localDeviceId: 'dev-2' })).toBe(false);
+    expect(matchesDeviceRevokePayload({ device_id: 'dev-1', table_number: 4 }, { tableNumber: 4, localDeviceId: null })).toBe(false);
+    expect(
+      matchesDeviceRevokePayload(
+        { device_id: 'paired-1996-table-4-v0-abc12345-1700000000', table_number: 4 },
+        { tableNumber: 4, localDeviceId: 'abc12345' }
+      )
+    ).toBe(true);
+
+    // Per-table revoke (device_id absent/null) matches ONLY that table_number
+    expect(matchesDeviceRevokePayload({ device_id: null, table_number: 4 }, { tableNumber: 4, localDeviceId: 'dev-2' })).toBe(true);
+    expect(matchesDeviceRevokePayload({ device_id: null, table_number: 4 }, { tableNumber: 5, localDeviceId: 'dev-2' })).toBe(false);
+
+    // Missing BOTH device_id and table_number fails closed (returns false unless explicit venue scope)
+    expect(matchesDeviceRevokePayload({ device_id: null, table_number: null }, { tableNumber: 4, localDeviceId: 'dev-1' })).toBe(false);
+    expect(matchesDeviceRevokePayload({}, { tableNumber: 4, localDeviceId: 'dev-1' })).toBe(false);
+    expect(matchesDeviceRevokePayload(null, { tableNumber: 4, localDeviceId: 'dev-1' })).toBe(false);
+    expect(matchesDeviceRevokePayload({ scope: 'venue', device_id: null, table_number: null }, { tableNumber: 4, localDeviceId: 'dev-1' })).toBe(true);
+
+    // Subset fleet_power_mode targeting
+    expect(matchesFleetPowerPayload({ mode: 'dim', table_numbers: [4, 5], table_number: null }, 4)).toBe(true);
+    expect(matchesFleetPowerPayload({ mode: 'dim', table_numbers: [4, 5], table_number: null }, 6)).toBe(false);
+    expect(matchesFleetPowerPayload({ mode: 'wake', table_number: 3 }, 3)).toBe(true);
+    expect(matchesFleetPowerPayload({ mode: 'wake', table_number: 3 }, 4)).toBe(false);
+    expect(matchesFleetPowerPayload({ mode: 'dim', table_number: null }, 8)).toBe(true);
+  });
 });
 
 describe('5. Wave 4 UI Components - SSR rendering, keypad math & contracts', () => {
@@ -463,12 +553,13 @@ describe('5. Wave 4 UI Components - SSR rendering, keypad math & contracts', () 
     expect(html).toContain('Save &amp; Next');
   });
 
-  it('TabletAuditDrawer renders registered SatinDialog shell and fetches audit-drawer API', () => {
+  it('TabletAuditDrawer renders registered SatinDialog shell, uses explicit staffSession prop (never localStorage), and fetches audit-drawer API', () => {
     const html = renderToStaticMarkup(
       React.createElement(TabletAuditDrawer, {
         open: true,
         tableNumber: 8,
         venueId: 1996,
+        staffSession: { id: 'mgr-1', role: 'manager', venue_id: 1996 },
         onClose: () => {},
       })
     );
@@ -477,6 +568,10 @@ describe('5. Wave 4 UI Components - SSR rendering, keypad math & contracts', () 
 
     const src = read('src/components/commander/tablets/TabletAuditDrawer.jsx');
     expect(src).toContain('/audit-drawer?limit=25');
+    expect(src).toContain('staffSession = null');
+    expect(src).toContain("'x-staff-session': sessionHeader");
+    expect(src).not.toContain('getStaffSession');
+    expect(src).not.toContain('commander_staff');
   });
 
   it('TabletStatusStrip renders Live/Offline/Queued, stale Last Synced age, High Hand ticker, and EN/ES toggle', () => {
@@ -515,9 +610,28 @@ describe('5. Wave 4 UI Components - SSR rendering, keypad math & contracts', () 
     expect(tablet).toContain('/api/commander/floor/seat-hold-action');
     expect(tablet).toContain('/api/commander/tables/dealer-scan');
     expect(tablet).toContain('Tablet Unpaired - Scan Or Enter Manager PIN');
+    expect(tablet).toContain("action: 'redeem_pairing_code'");
+    expect(tablet).toContain('storeDeviceCredential');
+    expect(tablet).toContain('auditStaffSession');
+    expect(tablet).toContain('staffSession={auditStaffSession}');
+    expect(tablet).toContain('setAuditStaffSession(null)');
+    expect(tablet).toContain('matchesDeviceRevokePayload');
+    expect(tablet).toContain('matchesFleetPowerPayload');
+    expect(tablet).toContain('commander_seat_timers_');
+    expect(tablet).toContain('escapeHtml(');
+    expect(tablet).not.toContain('label: `Verify ${player.player_name');
     expect(statusStrip).toContain('Print Move Slip');
     expect(statusStrip).toContain('Tablet Unpaired - Scan Or Enter Manager PIN');
     expect(tablet).not.toContain('TabletQrSeatModal');
+
+    // Audit PIN MUST return before writing localStorage.commander_staff
+    const pinStart = tablet.indexOf('const verifyPinAndSwitch');
+    const pinEnd = tablet.indexOf('const startSeatTimer');
+    const pinBlock = tablet.slice(pinStart, pinEnd);
+    expect(pinBlock.indexOf("pinPurpose === 'audit'")).toBeGreaterThan(-1);
+    expect(pinBlock.indexOf('setAuditStaffSession(verifiedSession)')).toBeLessThan(
+      pinBlock.indexOf("window.localStorage.setItem('commander_staff'")
+    );
 
     const dealer = read('pages/commander/dealer/[tableNumber].js');
     expect(dealer).toContain('TabletBatchVerifyModal');
@@ -528,10 +642,17 @@ describe('5. Wave 4 UI Components - SSR rendering, keypad math & contracts', () 
     expect(dealer).toContain('eliminated_by_entry_id');
     expect(dealer).toContain('runner_type');
     expect(dealer).toContain('/api/commander/floor/seat-hold-action');
+    expect(dealer).toContain('matchesDeviceRevokePayload');
+    expect(dealer).toContain('matchesFleetPowerPayload');
+    expect(dealer).toContain('commander_seat_timers_');
+    expect(dealer).not.toContain('label: `Verify ${player.player_name');
 
     const player = read('pages/commander/player/[tableNumber].js');
     expect(player).toContain('TabletStatusStrip');
     expect(player).toContain('useTabletKioskGuard');
     expect(player).toContain('Tablet Unpaired - Scan Or Enter Manager PIN');
+    expect(player).toContain('matchesDeviceRevokePayload');
+    expect(player).toContain('matchesFleetPowerPayload');
+    expect(player).toContain('commander_seat_timers_');
   });
 });

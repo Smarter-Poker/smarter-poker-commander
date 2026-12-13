@@ -121,7 +121,8 @@ describe('floor sandbox workflow (in-memory room)', () => {
     expect(checkpoints).toEqual(['tables-after-open', 'dealer-rotation-after-push', 'must-move-after-move', 'tables-after-close']);
     expect(result.moved).toEqual({ table: 1, seat: 1 });
     expect(result.tableChanged).toEqual({ table: 2, seat: 4 });
-    expect(result.tabletQrAndVerify).toEqual({ table: 1, seat: 1, mode: 'player_scan_in', hasTabletOps: true });
+    expect(result.tabletQrAndVerify).toEqual({ table: 1, seat: 1, mode: 'texas_no_time_fallback', hasTabletOps: true });
+    expect(room.audit().timed_sessions).toBe(0);
     expect(room.state.directives.length).toBeGreaterThanOrEqual(1);
     expect(room.state.directives.every((d) => d.dismissed)).toBe(true);
     expect(room.state.auditEntries.some((e) => e.action_type === 'dealer_push_undo')).toBe(true);
@@ -145,6 +146,21 @@ describe('floor sandbox workflow (in-memory room)', () => {
     await assertSandbox(room.api, guardInput(room));
     const result = await runFloorSandbox({ api: room.api, venueId: VENUE, runTag: 'unit-texas' });
     expect(result.tabletQrAndVerify).toEqual({ table: 1, seat: 1, mode: 'texas_no_time_fallback', hasTabletOps: true });
+    expect(room.audit().timed_sessions).toBe(0);
+    expect(baselineDifferences(room.audit())).toEqual([]);
+  });
+
+  it('skips player-scan-in on non-Texas venues so commander_table_sessions can never gain a row if venue settings drift', async () => {
+    const room = createSandboxRoom({ venueId: VENUE, venueType: 'charity', scanInNoTime: false });
+    await assertSandbox(room.api, guardInput(room));
+    const result = await runFloorSandbox({ api: room.api, venueId: VENUE, runTag: 'unit-charity-guard' });
+    expect(result.tabletQrAndVerify).toEqual({
+      table: 1,
+      seat: 1,
+      mode: 'non_texas_zero_session_fallback',
+      hasTabletOps: true,
+    });
+    expect(room.state.writes).not.toContain('POST /api/commander/dealer/player-scan-in');
     expect(room.audit().timed_sessions).toBe(0);
     expect(baselineDifferences(room.audit())).toEqual([]);
   });

@@ -490,33 +490,48 @@ export async function runFloorSandbox({ api, venueId, runTag, step = (_n, fn) =>
     }
     if (!qrCode) throw new Error('The sandbox member card has no QR code or member number');
 
+    const isTexasVenue = String(initialTablet?.venue_type || 'texas').toLowerCase() === 'texas';
     let scanMode = 'player_scan_in';
     let stepErr = null;
+    const seatViaZeroSessionWaitlist = async () => {
+      const wl = expectOk(await api('POST', '/api/commander/waitlist', {
+        venue_id: venueId, ...SANDBOX_GAME, player_name: room.playerName, signup_method: 'staff',
+        notes: `Floor sandbox tablet probe ${runTag}`,
+      }), 'Queue sandbox card for zero-money tablet check', [200, 201]);
+      const wlId = wl?.id ?? wl?.entry?.id;
+      if (!wlId) throw new Error('The waitlist did not return an entry for the tablet probe');
+      expectOk(await api('POST', '/api/commander/waitlist/seat', {
+        waitlist_id: wlId, table_id: t1.id, seat_number: TABLET_PROBE_SEAT,
+      }), 'Seat sandbox card on table 1 seat 1 for tablet check');
+    };
+
     try {
-      const scanRes = await api('POST', '/api/commander/dealer/player-scan-in', {
-        venue_id: venueId,
-        qr_code: qrCode,
-        table_number: t1.table_number,
-        seat_number: TABLET_PROBE_SEAT,
-      });
-      const errCode = scanRes?.body?.error_code || scanRes?.body?.error?.code;
-      if (scanRes?.status === 400 && errCode === 'NO_TIME') {
-        // Production Texas-mode sandbox cards hold 0 time minutes (zero-money invariant):
-        // player-scan-in verified auth, QR lookup, compliance, and the zero-time guard
-        // without creating a commander_table_sessions row. Complete live tablet-data and
-        // player-unseat verification via the zero-money seat path so timed_sessions stays 0.
-        scanMode = 'texas_no_time_fallback';
-        const wl = expectOk(await api('POST', '/api/commander/waitlist', {
-          venue_id: venueId, ...SANDBOX_GAME, player_name: room.playerName, signup_method: 'staff',
-          notes: `Floor sandbox tablet probe ${runTag}`,
-        }), 'Queue sandbox card for zero-money tablet check', [200, 201]);
-        const wlId = wl?.id ?? wl?.entry?.id;
-        if (!wlId) throw new Error('The waitlist did not return an entry for the tablet probe');
-        expectOk(await api('POST', '/api/commander/waitlist/seat', {
-          waitlist_id: wlId, table_id: t1.id, seat_number: TABLET_PROBE_SEAT,
-        }), 'Seat sandbox card on table 1 seat 1 for tablet check');
+      if (!isTexasVenue) {
+        // Non-Texas venues (e.g. charity/home_game) bypass the time-balance check in
+        // player-scan-in and insert a commander_table_sessions row immediately, which
+        // would permanently increment timed_sessions on production sandbox venue 3711.
+        // Skip player-scan-in and verify live tablet-data + player-unseat via the
+        // zero-session waitlist seat path instead.
+        scanMode = 'non_texas_zero_session_fallback';
+        await seatViaZeroSessionWaitlist();
       } else {
-        expectOk(scanRes, 'Scan sandbox member onto table 1 seat 1', [200, 201]);
+        const scanRes = await api('POST', '/api/commander/dealer/player-scan-in', {
+          venue_id: venueId,
+          qr_code: qrCode,
+          table_number: t1.table_number,
+          seat_number: TABLET_PROBE_SEAT,
+        });
+        const errCode = scanRes?.body?.error_code || scanRes?.body?.error?.code;
+        if (scanRes?.status === 400 && errCode === 'NO_TIME') {
+          // Production Texas-mode sandbox cards hold 0 time minutes (zero-money invariant):
+          // player-scan-in verified auth, QR lookup, compliance, and the zero-time guard
+          // without creating a commander_table_sessions row. Complete live tablet-data and
+          // player-unseat verification via the zero-money seat path so timed_sessions stays 0.
+          scanMode = 'texas_no_time_fallback';
+          await seatViaZeroSessionWaitlist();
+        } else {
+          expectOk(scanRes, 'Scan sandbox member onto table 1 seat 1', [200, 201]);
+        }
       }
 
       const seatedTablet = expectOk(

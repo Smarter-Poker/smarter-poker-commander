@@ -346,6 +346,10 @@ describe('5. pages/commander/tablet/[tableNumber].js — Verification UX, Lazy Q
       .toBeLessThan(pinBlock.indexOf('router.push(`/commander/dealer/${tableNumber}`)'));
     expect(pinBlock.indexOf("window.sessionStorage.setItem('commander_kiosk_pin_handoff', '1')"))
       .toBeLessThan(pinBlock.indexOf('router.push(`/commander/dealer/${tableNumber}`)'));
+    // Audit PIN holds session strictly in ephemeral React state and returns before touching localStorage
+    expect(pinBlock.indexOf("if (pinPurpose === 'audit')")).toBeLessThan(
+      pinBlock.indexOf("window.localStorage.setItem('commander_staff'")
+    );
 
     // Auto-clear kiosk PIN handoff session immediately on mount of /tablet/[tableNumber]
     const mountEnd = src.indexOf('const router = useRouter()');
@@ -480,6 +484,10 @@ describe('7. pages/commander/player/[tableNumber].js — PIN Handoff, Tournament
       .toBeLessThan(pinBlock.indexOf('router.push(`/commander/dealer/${tableNumber}`)'));
     expect(pinBlock.indexOf("window.sessionStorage.setItem('commander_kiosk_pin_handoff', '1')"))
       .toBeLessThan(pinBlock.indexOf('router.push(`/commander/dealer/${tableNumber}`)'));
+    // Audit PIN holds session strictly in ephemeral React state and returns before touching localStorage
+    expect(pinBlock.indexOf("if (pinPurpose === 'audit')")).toBeLessThan(
+      pinBlock.indexOf("window.localStorage.setItem('commander_staff'")
+    );
 
     const mountStart = src.indexOf('export default function PlayerTableDisplay');
     const mountEnd = src.indexOf('const router = useRouter()');

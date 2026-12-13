@@ -50,21 +50,28 @@ export function normalizePairingSheetItems(payload, venueId) {
       if (!item || typeof item !== 'object') return null;
       const tableNum = Number(item.table_number ?? item.number);
       if (!Number.isInteger(tableNum) || tableNum < 1) return null;
-      const tokenStr = String(item.token || item.pairing_token || item.pairing_code || '').trim();
-      const rawUrl = String(item.qr_url || item.pairing_url || item.url || '').trim();
+      const pairCode = String(item.pairing_code || '').trim();
+      const rawUrl = String(item.pairing_url || item.qr_url || item.url || '').trim();
       let qrUrl = rawUrl;
+      if (qrUrl && qrUrl.startsWith('/') && origin) {
+        qrUrl = `${origin}${qrUrl}`;
+      }
       if (!qrUrl) {
         const params = new URLSearchParams();
         if (venueId !== undefined && venueId !== null && venueId !== '') params.set('venue', String(venueId));
-        if (tokenStr) params.set('pair_token', tokenStr);
+        if (pairCode) params.set('pair', pairCode);
         qrUrl = `${origin}/commander/tablet/${tableNum}${params.toString() ? `?${params.toString()}` : ''}`;
       }
+      const rawLabel = String(item.pairing_label || item.label || '').trim();
+      const pairingLabel = rawLabel || `Table ${tableNum} - 15m QR`;
+      const rawExpiresIn = Number(item.expires_in_seconds ?? d.expires_in_seconds);
       return {
         table_number: tableNum,
         table_name: item.table_name ? String(item.table_name).trim() : `Table ${tableNum}`,
-        pairing_code: String(item.pairing_code || item.short_code || item.pairing_id || '').trim(),
+        pairing_label: pairingLabel,
         qr_url: qrUrl,
         expires_at: item.expires_at || d.expires_at || null,
+        expires_in_seconds: Number.isFinite(rawExpiresIn) && rawExpiresIn > 0 ? rawExpiresIn : null,
       };
     })
     .filter(Boolean)
@@ -243,7 +250,12 @@ export default function FleetPairingQrSheetModal({
         return;
       }
       const parsedExpiry = Date.parse(String(d.expires_at || items[0]?.expires_at || ''));
-      const resolvedExpiryMs = Number.isFinite(parsedExpiry) ? parsedExpiry : (Date.now() + DEFAULT_EXPIRY_MS);
+      const expiresInSec = Number(d.expires_in_seconds ?? items[0]?.expires_in_seconds);
+      const resolvedExpiryMs = Number.isFinite(parsedExpiry)
+        ? parsedExpiry
+        : Number.isFinite(expiresInSec) && expiresInSec > 0
+          ? (Date.now() + expiresInSec * 1000)
+          : (Date.now() + DEFAULT_EXPIRY_MS);
       setSheetItems(items);
       setExpiresAtMs(resolvedExpiryMs);
       setNowMs(Date.now());
@@ -456,7 +468,7 @@ export default function FleetPairingQrSheetModal({
                 {venueName || 'Club Commander'} - Table Tablet Pairing QR Sheet
               </div>
               <div style={{ fontSize: 12, color: '#BDD0E2', marginTop: 2 }}>
-                Scan Each Table QR Code With That Table Tablet Camera To Pair Automatically.
+                Scan Each Table QR Code With That Table Tablet Camera To Pair Automatically. Codes Expire In 15 Minutes.
               </div>
             </div>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: isExpired ? '#FCA5A5' : '#F2F7FF' }}>
@@ -502,13 +514,14 @@ export default function FleetPairingQrSheetModal({
                 <div style={{ padding: 6, borderRadius: 10, background: '#FFFFFF' }}>
                   <WallSheetQrSvg target={item.qr_url} size={148} />
                 </div>
-                {item.pairing_code && (
-                  <div style={{ fontSize: 11, fontWeight: 800, fontFamily: 'monospace', color: '#F2F7FF', letterSpacing: 0.6 }}>
-                    {item.pairing_code}
-                  </div>
-                )}
+                <div
+                  data-testid={`pairing-qr-label-${item.table_number}`}
+                  style={{ fontSize: 11, fontWeight: 800, fontFamily: 'monospace', color: '#F2F7FF', letterSpacing: 0.6 }}
+                >
+                  {item.pairing_label || `Table ${item.table_number} - 15m QR`}
+                </div>
                 <div style={{ fontSize: 10, color: '#9FB3C8' }}>
-                  Scan To Pair Table {item.table_number}
+                  Scan To Pair Table {item.table_number} · Codes Expire In 15 Minutes
                 </div>
               </div>
             ))}

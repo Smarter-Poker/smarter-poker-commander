@@ -13,7 +13,7 @@ const ACTIVE_CALL = ['pending', 'acknowledged', 'en_route'];
 
 export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, isSandbox = true, tables = 2, dealers = 2,
   members = 2, activity = {}, realTable = false, realDealer = false, realMember = false, failOn = null,
-  venueType = 'charity', scanInNoTime = false, tabletAccess = 'staff', leakTabletPii = false } = {}) {
+  venueType = 'texas', scanInNoTime = true, tabletAccess = 'staff', leakTabletPii = false } = {}) {
   const s = {
     venue: { id: venueId, is_sandbox: isSandbox, commander_enabled: true, name: 'Commander Floor Sandbox (Never A Real Room)' },
     tables: Array.from({ length: tables }, (_, i) => ({ id: randomUUID(), venue_id: venueId, table_number: i + 1,
@@ -484,7 +484,7 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
       const g = s.games.find((x) => x.table_id === t.id && x.status !== 'closed');
       if (!g) return fail(409, 'No Active Game On This Table');
       const playerName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
-      if (scanInNoTime) {
+      if (venueType === 'texas' && scanInNoTime) {
         return {
           status: 400,
           body: {
@@ -502,6 +502,10 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
       }
       const already = seatsOf(g.id).find((x) => x.seat_number === seatNum && occupied(x));
       if (already) return fail(409, `Seat ${seatNum} Is Occupied By ${already.player_name}`);
+      // Mirror production player-scan-in: inserting a cash session row permanently increments timed_sessions.
+      if (venueType !== 'texas') {
+        s.activity.timed_sessions += 1;
+      }
       occupy(g, seatNum, playerName);
       const phys = s.tableSeats.find((x) => x.table_number === t.table_number && x.seat_number === seatNum);
       if (phys) phys.member_id = member.id;

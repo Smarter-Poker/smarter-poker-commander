@@ -2,15 +2,27 @@
  * TabletAuditDrawer (Wave 4)
  * Lazy-loaded via next/dynamic({ ssr: false }) on /commander/tablet/[tableNumber].
  *
- * Fetches GET /api/commander/tables/${tableNumber}/audit-drawer?limit=25 with
- * the active Staff PIN session (`x-staff-session`) and lists the last 25 table events
- * (timestamp, kind, summary, actor).
+ * Fetches GET /api/commander/tables/${tableNumber}/audit-drawer?limit=25 using
+ * ONLY the explicit ephemeral `staffSession` prop held in parent React state
+ * (never reads browser storage) and lists the last 25 table events.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { AlertTriangle, Clock, Loader2, Lock, RefreshCw, Shield, X } from 'lucide-react';
 import { SatinButton, SatinDialog } from '../shared/Satin';
 import { apiData, apiError, asArray } from '../../../lib/commander/apiShape';
-import { getStaffSession, getToken } from '../../../lib/commander/clientAuth';
+
+function serializeStaffSession(session) {
+  if (!session) return '';
+  if (typeof session === 'string') return session.trim();
+  if (typeof session === 'object') {
+    try {
+      return JSON.stringify(session);
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
 
 function formatEventTime(iso) {
   if (!iso) return '--:--';
@@ -34,6 +46,7 @@ export default function TabletAuditDrawer({
   onClose,
   tableNumber,
   venueId = '',
+  staffSession = null,
   fetchFn = null,
   onRequirePin = null,
 }) {
@@ -41,25 +54,32 @@ export default function TabletAuditDrawer({
   const [loading, setLoading] = useState(false);
   const [errorText, setErrorText] = useState('');
   const [needsPin, setNeedsPin] = useState(false);
+  const onRequirePinRef = useRef(onRequirePin);
+  onRequirePinRef.current = onRequirePin;
 
   const loadAudit = useCallback(async (signal) => {
     if (!open || !tableNumber) return;
+    const sessionHeader = serializeStaffSession(staffSession);
+    if (!sessionHeader) {
+      setEvents([]);
+      setLoading(false);
+      setNeedsPin(true);
+      setErrorText('Staff PIN Required To View Table Audit Log.');
+      onRequirePinRef.current?.();
+      return;
+    }
     setLoading(true);
     setErrorText('');
     setNeedsPin(false);
     try {
-      const headers = {};
-      const staffSess = getStaffSession();
-      if (staffSess) headers['x-staff-session'] = staffSess;
-      const token = getToken();
-      if (token) headers.Authorization = `Bearer ${token}`;
-
+      const headers = { 'x-staff-session': sessionHeader };
       const url = `/api/commander/tables/${encodeURIComponent(tableNumber)}/audit-drawer?limit=25${venueId ? `&venue_id=${encodeURIComponent(venueId)}` : ''}`;
       const send = typeof fetchFn === 'function' ? fetchFn : (...a) => fetch(...a);
       const opts = signal instanceof AbortSignal ? { headers, signal } : { headers };
       const res = await send(url, opts);
       const json = await res.json().catch(() => null);
       if (res.status === 401 || res.status === 403) {
+        setEvents([]);
         setNeedsPin(true);
         setErrorText('Staff PIN Required To View Table Audit Log.');
         return;
@@ -77,10 +97,15 @@ export default function TabletAuditDrawer({
     } finally {
       setLoading(false);
     }
-  }, [open, tableNumber, venueId, fetchFn]);
+  }, [open, tableNumber, venueId, staffSession, fetchFn]);
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open) {
+      setEvents([]);
+      setErrorText('');
+      setNeedsPin(false);
+      return undefined;
+    }
     const ctrl = new AbortController();
     loadAudit(ctrl.signal);
     return () => ctrl.abort();

@@ -24,7 +24,7 @@ import { isUniqueViolation, conflictError, conflictMessage } from '../../../../s
 import { applyTournamentToLeagues } from '../../../../src/lib/commander/leagueStandings';
 import { releaseEventTables } from '../../../../src/lib/commander/releaseEventTables';
 import { buildPayoutTable, collectedPrizePool, effectivePrizePool as poolFor, recordPayoutsLocked, awardTournamentPoints } from './payout';
-import { applyKnockoutBounty } from '../../../../src/lib/commander/tournamentBounty';
+import { applyKnockoutBounty, hasBounties } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
@@ -159,24 +159,42 @@ export default async function handler(req, res) {
       }
 
       // Guard against Move-vs-Bust race: if the caller supplied expected_seat,
-      // reject with 409 SEAT_CHANGED when the TD just moved the player elsewhere.
-      if (expected_seat !== undefined) {
-        const expObj = expected_seat && typeof expected_seat === 'object' ? expected_seat : null;
-        const expTable = expObj ? expObj.table : undefined;
-        const expSeat = expObj ? expObj.seat : undefined;
-        const tableMatches =
-          expTable === undefined
-            ? true
-            : entry.table_number == null
-              ? expTable === null
-              : Number(entry.table_number) === Number(expTable);
-        const seatMatches =
-          expSeat === undefined
-            ? true
-            : entry.seat_number == null
-              ? expSeat === null
-              : Number(entry.seat_number) === Number(expSeat);
-        if (!expObj || !tableMatches || !seatMatches) {
+      // require a valid object containing at least one valid integer table/seat
+      // (reject empty `{}` or malformed inputs with 400 INVALID_EXPECTED_SEAT)
+      // and reject with 409 SEAT_CHANGED when the TD just moved the player elsewhere.
+      if (expected_seat !== undefined && expected_seat !== null) {
+        const expObj =
+          expected_seat && typeof expected_seat === 'object' && !Array.isArray(expected_seat)
+            ? expected_seat
+            : null;
+        const rawExpTable = expObj
+          ? (expObj.table !== undefined ? expObj.table : expObj.table_number)
+          : undefined;
+        const rawExpSeat = expObj
+          ? (expObj.seat !== undefined ? expObj.seat : expObj.seat_number)
+          : undefined;
+        const hasExpTable = rawExpTable !== undefined && rawExpTable !== null && rawExpTable !== '';
+        const hasExpSeat = rawExpSeat !== undefined && rawExpSeat !== null && rawExpSeat !== '';
+        const expTableNum = hasExpTable ? Number(rawExpTable) : null;
+        const expSeatNum = hasExpSeat ? Number(rawExpSeat) : null;
+        const tableArgValid = !hasExpTable || (Number.isInteger(expTableNum) && expTableNum >= 1 && expTableNum <= 9999);
+        const seatArgValid = !hasExpSeat || (Number.isInteger(expSeatNum) && expSeatNum >= 1 && expSeatNum <= 12);
+
+        if (!expObj || (!hasExpTable && !hasExpSeat) || !tableArgValid || !seatArgValid) {
+          return res.status(400).json({
+            success: false,
+            error: {
+              code: 'INVALID_EXPECTED_SEAT',
+              message: 'expected_seat Must Be An Object With A Valid Table Or Seat Number',
+            },
+          });
+        }
+
+        const tableMatches = !hasExpTable
+          || (entry.table_number != null && Number(entry.table_number) === expTableNum);
+        const seatMatches = !hasExpSeat
+          || (entry.seat_number != null && Number(entry.seat_number) === expSeatNum);
+        if (!tableMatches || !seatMatches) {
           return res.status(409).json({
             success: false,
             error: {
@@ -460,39 +478,45 @@ export default async function handler(req, res) {
         });
         if (bountyAward?.awarded) {
           bountiesCollected = 1;
-        } else if (!bountyAward && killerEntry) {
-          // Non-bounty/custom tournament where a knockout source was explicitly
-          // recorded (or bounty_amount > 0 without tournament_type='bounty'|'pko').
-          const nextCount = Number(killerEntry.bounties_collected || 0) + 1;
-          const flatBounty = Math.max(0, Number(tournament.bounty_amount || 0));
-          const nextWinnings =
-            flatBounty > 0
-              ? Math.round((Number(killerEntry.bounty_winnings || 0) + flatBounty + Number.EPSILON) * 100) / 100
-              : Number(killerEntry.bounty_winnings || 0);
-          const killerPatch = {
-            bounties_collected: nextCount,
-            ...(flatBounty > 0 ? { bounty_winnings: nextWinnings } : {}),
-          };
-          const { error: killerUpErr } = await getSupabase()
-            .from('commander_tournament_entries')
-            .update(killerPatch)
-            .eq('id', killerEntry.id)
-            .eq('tournament_id', tournamentId);
-          if (killerUpErr) {
-            console.warn('[eliminate.js] Knockout count update failed:', killerUpErr.message || killerUpErr);
-          } else {
-            bountiesCollected = 1;
-            if (flatBounty > 0) {
-              bountyAward = {
-                mode: 'bounty',
-                awarded: true,
-                cash: flatBounty,
-                to_head: 0,
-                head_claimed: flatBounty,
-                eliminator_bounty_value: Number(killerEntry.bounty_value || 0),
-                eliminator_bounty_winnings: nextWinnings,
-                bounties_collected: nextCount,
-              };
+        } else if (!bountyAward && killerEntry && !hasBounties(tournament)) {
+          // Non-bounty tournament knockout tracking only. Never award
+          // bounty_winnings outside hasBounties(tournament) / applyKnockoutBounty.
+          // Re-read the fresh killer row AFTER commander_claim_finish_position and
+          // increment bounties_collected via optimistic CAS (up to 3 bounded retries)
+          // so concurrent double knockouts by the same player never lose an increment.
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            const { data: freshKiller, error: freshKillerErr } = await getSupabase()
+              .from('commander_tournament_entries')
+              .select('id, bounties_collected')
+              .eq('id', killerEntry.id)
+              .eq('tournament_id', tournamentId)
+              .maybeSingle();
+            if (freshKillerErr || !freshKiller) {
+              console.warn(
+                '[eliminate.js] Fresh knockout killer lookup failed:',
+                freshKillerErr?.message || 'missing row'
+              );
+              break;
+            }
+            const prevIsNull = freshKiller.bounties_collected === null || freshKiller.bounties_collected === undefined;
+            const freshPrevCount = Number(freshKiller.bounties_collected || 0);
+            const nextCount = freshPrevCount + 1;
+            let casQuery = getSupabase()
+              .from('commander_tournament_entries')
+              .update({ bounties_collected: nextCount })
+              .eq('id', killerEntry.id)
+              .eq('tournament_id', tournamentId);
+            casQuery = prevIsNull
+              ? casQuery.is('bounties_collected', null)
+              : casQuery.eq('bounties_collected', freshPrevCount);
+            const { data: casUpdated, error: killerUpErr } = await casQuery.select('id, bounties_collected');
+            if (killerUpErr) {
+              console.warn('[eliminate.js] Knockout count update failed:', killerUpErr.message || killerUpErr);
+              break;
+            }
+            if (Array.isArray(casUpdated) && casUpdated.length > 0) {
+              bountiesCollected = 1;
+              break;
             }
           }
         }

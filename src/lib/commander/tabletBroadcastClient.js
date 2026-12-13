@@ -15,9 +15,118 @@ export const TABLE_SYNC_EVENT = 'table_sync';
 export const DEFAULT_TABLE_SYNC_DEBOUNCE_MS = 200;
 
 const IMMEDIATE_EVENT_TYPES = new Set(['device_revoked', 'fleet_power_mode']);
+const HEARTBEAT_DEVICE_ID_RE = /^paired-[^-]+-table-\d+-v\d+-([a-zA-Z0-9_-]{4,64})-\d+$/;
 
 export function tableSyncChannelName(venueId) {
   return `commander-table-sync-${venueId}`;
+}
+
+function decodeBase64UrlSegment(segment) {
+  if (typeof segment !== 'string' || !segment) return null;
+  try {
+    const normalized = segment.replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (normalized.length % 4)) % 4;
+    const b64 = normalized + '='.repeat(padLen);
+    if (typeof atob === 'function') {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      if (typeof TextDecoder === 'function') {
+        return new TextDecoder().decode(bytes);
+      }
+      return bin;
+    }
+    if (typeof Buffer !== 'undefined') {
+      return Buffer.from(b64, 'base64').toString('utf8');
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeDeviceId(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const hb = HEARTBEAT_DEVICE_ID_RE.exec(trimmed);
+  return hb ? hb[1] : trimmed;
+}
+
+/**
+ * Safely base64url-decode the first dot-separated JSON payload of a stored
+ * Commander device credential (never throws) and return the local device /
+ * pairing ID string, or null when missing or malformed.
+ */
+export function extractLocalDeviceId(rawCredential) {
+  if (typeof rawCredential !== 'string') return null;
+  const trimmed = rawCredential.trim();
+  if (!trimmed) return null;
+  const firstSegment = trimmed.split('.')[0];
+  if (!firstSegment) return null;
+  const decoded = decodeBase64UrlSegment(firstSegment);
+  if (!decoded) return null;
+  try {
+    const payload = JSON.parse(decoded);
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+    const rawId = payload.pairing_id || payload.did || payload.device_id || payload.deviceId || payload.d || null;
+    return typeof rawId === 'string' && rawId.trim() ? rawId.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Targeted `device_revoked` matcher (fail-closed):
+ *  (a) When `payload.device_id` is non-empty: matches ONLY when `localDeviceId`
+ *      is non-empty and matches `payload.device_id` (never wipes another healthy tablet).
+ *  (b) When `payload.device_id` is absent/null and `payload.table_number` is set:
+ *      matches ONLY when `Number(payload.table_number) === Number(tableNumber)`.
+ *  (c) When both `device_id` and `table_number` are absent/null: returns `false`
+ *      unless the server explicitly flags a venue-wide unpair (`scope === 'venue'` or `all_devices === true`).
+ */
+export function matchesDeviceRevokePayload(payload, { tableNumber, localDeviceId } = {}) {
+  if (!payload || typeof payload !== 'object') return false;
+  const rawTargetDevice = typeof payload.device_id === 'string' ? payload.device_id.trim() : '';
+  if (rawTargetDevice) {
+    const normLocal = normalizeDeviceId(localDeviceId);
+    const normTarget = normalizeDeviceId(rawTargetDevice);
+    return Boolean(normLocal && normTarget && normLocal === normTarget);
+  }
+  const hasEventTable = payload.table_number !== null && payload.table_number !== undefined && String(payload.table_number).trim() !== '';
+  if (hasEventTable) {
+    const hasLocalTable = tableNumber !== null && tableNumber !== undefined && String(tableNumber).trim() !== '';
+    if (!hasLocalTable) return false;
+    const eventTable = Number(payload.table_number);
+    const targetTable = Number(tableNumber);
+    return Number.isFinite(eventTable) && Number.isFinite(targetTable) && eventTable === targetTable;
+  }
+  if (payload.scope === 'venue' || payload.all_devices === true) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Targeted `fleet_power_mode` matcher:
+ *  - Subset `table_numbers` array: matches ONLY tables in the subset.
+ *  - Single `table_number`: matches ONLY that table.
+ *  - Neither set: explicit venue-wide fleet dim/wake (`true`).
+ */
+export function matchesFleetPowerPayload(payload, tableNumber) {
+  if (!payload || typeof payload !== 'object') return false;
+  const hasLocalTable = tableNumber !== null && tableNumber !== undefined && String(tableNumber).trim() !== '';
+  const targetTable = hasLocalTable ? Number(tableNumber) : NaN;
+  if (Array.isArray(payload.table_numbers) && payload.table_numbers.length > 0) {
+    if (!Number.isFinite(targetTable)) return false;
+    return payload.table_numbers.map(Number).includes(targetTable);
+  }
+  const hasEventTable = payload.table_number !== null && payload.table_number !== undefined && String(payload.table_number).trim() !== '';
+  if (hasEventTable) {
+    const eventTable = Number(payload.table_number);
+    return Number.isFinite(eventTable) && Number.isFinite(targetTable) && eventTable === targetTable;
+  }
+  return true;
 }
 
 export function matchesTableSyncPayload(payload, tableNumber) {
@@ -91,13 +200,16 @@ export function subscribeTableSync(supabase, venueId, tableNumber, onEvent, opts
         ? message.payload
         : message;
       const payload = rawPayload && typeof rawPayload === 'object' ? rawPayload : {};
-      if (!matchesTableSyncPayload(payload, tableNumber)) return;
 
       // Deliver urgent device control signals immediately with zero debounce delay
-      if (payload.event_type && IMMEDIATE_EVENT_TYPES.has(String(payload.event_type))) {
+      // so subscribers can enforce device-scoped and subset-scoped targeting locally.
+      const evtType = String(payload.event_type || payload.reason || '');
+      if (evtType && IMMEDIATE_EVENT_TYPES.has(evtType)) {
         deliver(payload);
         return;
       }
+
+      if (!matchesTableSyncPayload(payload, tableNumber)) return;
 
       latestPayload = payload;
       if (debounceTimer) clearTimeout(debounceTimer);

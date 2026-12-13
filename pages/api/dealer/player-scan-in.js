@@ -103,7 +103,7 @@ export async function seatOrVerifyTournamentMember(
 
   const { data: tournament, error: tErr } = await supabase
     .from('commander_tournaments')
-    .select('id, venue_id, name, status, tournament_type, allows_rebuys, buyin_amount, buyin_fee, starting_chips, max_entries, late_reg_open, late_registration_levels, blind_structure, current_level')
+    .select('id, venue_id, name, status, tournament_type, allows_rebuys, buyin_amount, buyin_fee, bounty_amount, starting_chips, max_entries, late_reg_open, late_registration_levels, blind_structure, current_level')
     .eq('id', tableRow.tournament_id)
     .maybeSingle();
 
@@ -450,16 +450,19 @@ export async function seatOrVerifyTournamentMember(
 
   // Case D: Not yet registered -> Walk-up QR Register + Seat + Verify
   // Paid tournaments ALWAYS require a staff session (never paired device walk-up reg).
-  // ONLY for $0 freerolls (buyin_amount === 0 && buyin_fee === 0), an explicit per-venue
-  // opt-in (`desk_customization.tablet_ops.allow_freeroll_tablet_walkup_reg === true`)
+  // ONLY for $0 freerolls (buyin_amount === 0 && buyin_fee === 0 && bounty_amount === 0),
+  // an explicit per-venue opt-in (`desk_customization.tablet_ops.allow_freeroll_tablet_walkup_reg === true`)
   // allows a paired, table-locked tablet to complete walk-up registration.
   const rawBuyinAmount = Number(tournament.buyin_amount || 0);
   const rawBuyinFee = Number(tournament.buyin_fee || 0);
+  const rawBountyAmount = Number(tournament.bounty_amount || 0);
   const isFreeRollEvent =
     Number.isFinite(rawBuyinAmount) &&
     Number.isFinite(rawBuyinFee) &&
+    Number.isFinite(rawBountyAmount) &&
     rawBuyinAmount === 0 &&
-    rawBuyinFee === 0;
+    rawBuyinFee === 0 &&
+    rawBountyAmount === 0;
   let isDeviceFreerollWalkup = false;
 
   if (caller.access === 'device') {

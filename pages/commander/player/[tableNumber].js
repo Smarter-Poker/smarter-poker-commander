@@ -29,7 +29,12 @@ import {
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 import { clearDeviceCredential, deviceCredentialFetch, getDeviceCredential, pairDevice } from '../../../src/lib/commander/deviceCredentialClient';
 import { createGuardedTabletFetch, useTabletOnlineStatus } from '../../../src/lib/commander/tabletDeviceHooks';
-import { subscribeTableSync } from '../../../src/lib/commander/tabletBroadcastClient';
+import {
+  extractLocalDeviceId,
+  matchesDeviceRevokePayload,
+  matchesFleetPowerPayload,
+  subscribeTableSync,
+} from '../../../src/lib/commander/tabletBroadcastClient';
 import { clearTabletOfflineQueue } from '../../../src/lib/commander/tabletOfflineQueue';
 import { useTabletKioskGuard } from '../../../src/lib/commander/tabletKioskGuard';
 import TabletStatusStrip, { getTabletCopy, readStoredTabletLang, writeStoredTabletLang } from '../../../src/components/commander/tablets/TabletStatusStrip';
@@ -364,13 +369,27 @@ export default function PlayerTableDisplay() {
       ? subscribeTableSync(supabase, effectiveVenueId, tableNumber, (payload) => {
             const evt = String(payload?.event_type || payload?.reason || '');
             if (evt === 'device_revoked') {
+              const localDeviceId = extractLocalDeviceId(getDeviceCredential(effectiveVenueId, tableNumber));
+              if (!matchesDeviceRevokePayload(payload, { tableNumber, localDeviceId })) return;
               clearDeviceCredential(effectiveVenueId, tableNumber);
               clearTabletOfflineQueue(effectiveVenueId, tableNumber);
+              clearTabletOfflineQueue();
               if (typeof window !== 'undefined') {
                 try {
-                  if (window.sessionStorage.getItem('commander_kiosk_pin_handoff') === '1') {
-                    window.localStorage.removeItem('commander_staff');
-                    window.sessionStorage.removeItem('commander_kiosk_pin_handoff');
+                  window.localStorage.removeItem('commander_staff');
+                  window.localStorage.removeItem('commander_staff_override');
+                  window.localStorage.removeItem('commander_device_token');
+                  window.sessionStorage.removeItem('commander_kiosk_pin_handoff');
+                  window.sessionStorage.removeItem('commander_staff_override');
+                  const keysToRemove = [];
+                  for (let i = 0; i < window.localStorage.length; i += 1) {
+                    const k = window.localStorage.key(i);
+                    if (k && (k.startsWith('commander_device_credential') || k.startsWith('commander_seat_timers_'))) {
+                      keysToRemove.push(k);
+                    }
+                  }
+                  for (const k of keysToRemove) {
+                    window.localStorage.removeItem(k);
                   }
                 } catch { /* ignore */ }
               }
@@ -379,12 +398,19 @@ export default function PlayerTableDisplay() {
               setDealer(null);
               setHighHand(null);
               setHighHandTicker(null);
+              setConciergeRequests([]);
+              setConciergePendingCount(0);
+              setSelectedPlayer(null);
+              setServiceModalOpen(false);
+              setPinModalOpen(false);
+              setPinValue('');
               setRemoteRevoked({
                 reason: payload?.reason || 'Tablet Unpaired - Scan Or Enter Manager PIN',
               });
               return;
             }
             if (evt === 'fleet_power_mode') {
+              if (!matchesFleetPowerPayload(payload, tableNumber)) return;
               const nextMode = String(payload?.mode || '').toLowerCase();
               if (nextMode === 'dim' || nextMode === 'wake') {
                 setPowerModeCommand({ mode: nextMode, ts: Date.now() });

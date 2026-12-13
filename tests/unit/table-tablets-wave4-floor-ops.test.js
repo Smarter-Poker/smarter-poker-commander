@@ -431,7 +431,7 @@ describe('1. pages/api/dealer/device-token.js (Telemetry, Revoke Broadcast, Flee
     });
     expect(missingTbl.statusCode).toBe(404);
 
-    // Valid floor request returns exact locked shape with 15-min expiry and signed credentials
+    // Valid floor request returns exact locked shape with 15-min expiry and short-lived domain-separated pairing codes
     const okSheet = await call(deviceTokenHandler, {
       method: 'POST',
       headers: await staffHeader(FLOOR_A),
@@ -439,17 +439,38 @@ describe('1. pages/api/dealer/device-token.js (Telemetry, Revoke Broadcast, Flee
     });
     expect(okSheet.statusCode).toBe(200);
     expect(okSheet.body.data.venue_id).toBe(VENUE_A);
+    expect(okSheet.body.data.expires_in_seconds).toBe(900);
     expect(Date.parse(okSheet.body.data.expires_at) - Date.now()).toBeGreaterThan(10 * MIN);
     expect(Date.parse(okSheet.body.data.expires_at) - Date.now()).toBeLessThanOrEqual(16 * MIN);
     expect(okSheet.body.data.items).toHaveLength(2);
+    expect(okSheet.body.data.tables).toHaveLength(2);
     expect(okSheet.body.data.items[0]).toMatchObject({
       table_number: 1,
       table_name: 'Table 1',
       expires_at: okSheet.body.data.expires_at,
+      expires_in_seconds: 900,
     });
-    expect(okSheet.body.data.items[0].qr_url).toContain('/commander/tablet/1?venue=42&pair=');
-    const parsedCred = dc.parseDeviceCredential(okSheet.body.data.items[0].pairing_code);
-    expect(parsedCred.credential.table_number).toBe(1);
+    expect(okSheet.body.data.items[0].token).toBeUndefined();
+    expect(okSheet.body.data.items[0].device_token).toBeUndefined();
+    expect(okSheet.body.data.items[0].device_id).toContain(`paired-${VENUE_A}-table-1-`);
+    expect(okSheet.body.data.items[0].pairing_label).toMatch(/^T01-[A-F0-9]{4}$/);
+    expect(okSheet.body.data.items[0].pairing_code.startsWith('pair1.')).toBe(true);
+    expect(okSheet.body.data.items[0].qr_url).toContain('/commander/tablet/1?venue=42&pair=pair1.');
+    expect(okSheet.body.data.items[0].pairing_url).toBe(okSheet.body.data.items[0].qr_url);
+
+    // Pairing code MUST be strictly rejected as an API bearer credential (both raw and with prefix stripped!)
+    const rawCode = okSheet.body.data.items[0].pairing_code;
+    expect(dc.parseDeviceCredential(rawCode).error).toBe('MALFORMED');
+    expect(dc.parseDeviceCredential(rawCode.slice('pair1.'.length)).error).toBe('BAD_SIGNATURE');
+    const verifiedCode = dc.verifyPairingCode(rawCode);
+    expect(verifiedCode.ok).toBe(true);
+    expect(verifiedCode.payload).toMatchObject({
+      typ: 'pairing-v1',
+      purpose: 'pairing-v1',
+      venue_id: String(VENUE_A),
+      table_number: 1,
+      device_id: okSheet.body.data.items[0].device_id,
+    });
 
     // Fleet power mode dim + broadcast
     const powerRes = await call(deviceTokenHandler, {
@@ -459,7 +480,152 @@ describe('1. pages/api/dealer/device-token.js (Telemetry, Revoke Broadcast, Flee
     });
     expect(powerRes.statusCode).toBe(200);
     expect(powerRes.body.data).toMatchObject({ mode: 'dim', count: 2 });
-    expect(broadcastPayloads().at(-1)?.payload?.reason).toBe('fleet_power_mode:dim');
+    expect(broadcastPayloads().at(-1)?.payload).toMatchObject({
+      reason: 'fleet_power_mode:dim',
+      event_type: 'fleet_power_mode',
+      mode: 'dim',
+      table_numbers: [1, 2],
+    });
+  });
+
+  it('redeems short-lived pairing codes into 180-day device credentials, blocks replay/expiry/wrong-table/revoked/deleted display, and resolves table_number on DELETE without table_number', async () => {
+    const db = seedRoom();
+
+    // 1. Mint sheet for Tables 1 and 2
+    const sheetRes = await call(deviceTokenHandler, {
+      method: 'POST',
+      headers: await staffHeader(FLOOR_A),
+      body: { action: 'fleet_pairing_sheet', venue_id: VENUE_A, table_numbers: [1, 2] },
+    });
+    expect(sheetRes.statusCode).toBe(200);
+    const [t1Item, t2Item] = sheetRes.body.data.tables;
+
+    // Unredeemed pending sheet rows MUST NOT pollute GET /api/dealer/device-token
+    const beforeRedeemList = await call(deviceTokenHandler, {
+      method: 'GET',
+      headers: await staffHeader(FLOOR_A),
+    });
+    expect(beforeRedeemList.statusCode).toBe(200);
+    expect(beforeRedeemList.body.data.devices).toHaveLength(0);
+
+    // Using pairing_code directly on tablet-data as x-device-credential -> 401 DEVICE_CREDENTIAL_INVALID
+    const directUse = await call(tabletDataHandler, {
+      method: 'GET',
+      query: { table: '1', venue_id: String(VENUE_A) },
+      headers: { 'x-device-credential': t1Item.pairing_code },
+    });
+    expect(directUse.statusCode).toBe(401);
+
+    // Wrong table_number on redeem -> 401 TABLE_MISMATCH
+    const wrongTableRedeem = await call(deviceTokenHandler, {
+      method: 'POST',
+      body: { action: 'redeem_pairing_code', pairing_code: t1Item.pairing_code, table_number: 2 },
+    });
+    expect(wrongTableRedeem.statusCode).toBe(401);
+    expect(wrongTableRedeem.body.error.code).toBe('TABLE_MISMATCH');
+
+    // Invalid / expired pairing codes -> 401
+    const badRedeem = await call(deviceTokenHandler, {
+      method: 'POST',
+      body: { action: 'redeem_pairing_code', pairing_code: 'pair1.tampered.sig', table_number: 1 },
+    });
+    expect(badRedeem.statusCode).toBe(401);
+    expect(badRedeem.body.error.code).toBe('INVALID_PAIRING_CODE');
+
+    const expiredCode = dc.signPairingCode({
+      deviceId: t1Item.device_id,
+      venueId: VENUE_A,
+      tableNumber: 1,
+      version: 2,
+      ttlSeconds: 900,
+      now: Date.now() - 20 * MIN,
+    });
+    expect(dc.verifyPairingCode(expiredCode)).toEqual({ ok: false, code: 'PAIRING_CODE_EXPIRED' });
+    const expiredRedeem = await call(deviceTokenHandler, {
+      method: 'POST',
+      body: { action: 'redeem_pairing_code', pairing_code: expiredCode, table_number: 1 },
+    });
+    expect(expiredRedeem.statusCode).toBe(401);
+    expect(expiredRedeem.body.error.code).toBe('PAIRING_CODE_EXPIRED');
+
+    // TTL > 900s is strictly clamped to 900s max
+    const clampedCode = dc.signPairingCode({ venueId: VENUE_A, tableNumber: 1, version: 2, ttlSeconds: 86400 });
+    const clampedParsed = dc.verifyPairingCode(clampedCode);
+    expect(clampedParsed.ok).toBe(true);
+    expect(clampedParsed.payload.exp - clampedParsed.payload.iat).toBe(900_000);
+
+    // 2. Valid redeem (NO staff session!) mints real 180-day device_token
+    const redeemOk = await call(deviceTokenHandler, {
+      method: 'POST',
+      body: { action: 'redeem_pairing_code', pairing_code: t1Item.pairing_code, table_number: 1 },
+    });
+    expect(redeemOk.statusCode).toBe(200);
+    expect(redeemOk.body.success).toBe(true);
+    expect(redeemOk.body.data).toMatchObject({
+      device_id: t1Item.device_id,
+      venue_id: VENUE_A,
+      table_number: 1,
+    });
+    expect(redeemOk.body.data.device_token).toBeTruthy();
+    expect(redeemOk.body.data.token).toBe(redeemOk.body.data.device_token);
+    expect(redeemOk.body.data.credential).toBe(redeemOk.body.data.device_token);
+    const parsedMinted = dc.parseDeviceCredential(redeemOk.body.data.device_token);
+    expect(parsedMinted.credential).toMatchObject({
+      kind: 'tablet',
+      venue_id: String(VENUE_A),
+      table_number: 1,
+      version: 2,
+    });
+
+    // Minted credential authenticates tablet-data as access='device'
+    const authFeed = await call(tabletDataHandler, {
+      method: 'GET',
+      query: { table: '1', venue_id: String(VENUE_A) },
+      headers: { 'x-device-credential': redeemOk.body.data.device_token },
+    });
+    expect(authFeed.statusCode).toBe(200);
+    expect(authFeed.body.data.access).toBe('device');
+
+    // Replay of already-redeemed pairing code -> 401 PAIRING_CODE_ALREADY_USED
+    const replayRedeem = await call(deviceTokenHandler, {
+      method: 'POST',
+      body: { action: 'redeem_pairing_code', pairing_code: t1Item.pairing_code, table_number: 1 },
+    });
+    expect(replayRedeem.statusCode).toBe(401);
+    expect(replayRedeem.body.error.code).toBe('PAIRING_CODE_ALREADY_USED');
+
+    // Deleted display row before redemption -> 401 PAIRING_CODE_REVOKED
+    db.tables.commander_table_displays = db.tables.commander_table_displays.filter(
+      (r) => r.device_id !== t2Item.device_id
+    );
+    const deletedDisplayRedeem = await call(deviceTokenHandler, {
+      method: 'POST',
+      body: { action: 'redeem_pairing_code', pairing_code: t2Item.pairing_code, table_number: 2 },
+    });
+    expect(deletedDisplayRedeem.statusCode).toBe(401);
+    expect(deletedDisplayRedeem.body.error.code).toBe('PAIRING_CODE_REVOKED');
+
+    // 3. DELETE with ONLY device_id (no table_number!) resolves real table_number BEFORE deletion
+    //    so instant device_revoked broadcast includes BOTH table_number and device_id!
+    broadcastFetchSpy.mockClear();
+    const delByIdOnly = await call(deviceTokenHandler, {
+      method: 'DELETE',
+      headers: await staffHeader(MGR_A),
+      body: { device_id: redeemOk.body.data.pairing_id },
+    });
+    expect(delByIdOnly.statusCode).toBe(200);
+    expect(delByIdOnly.body.data).toMatchObject({
+      revoked: true,
+      scope: 'device',
+      device_id: redeemOk.body.data.pairing_id,
+      table_number: 1,
+    });
+    expect(broadcastPayloads().at(-1)?.payload).toMatchObject({
+      event_type: 'device_revoked',
+      reason: 'device_revoked',
+      table_number: 1,
+      device_id: redeemOk.body.data.pairing_id,
+    });
   });
 });
 
@@ -906,6 +1072,94 @@ describe('4. pages/api/floor/seat-hold-action.js (Tablet Incoming Holds & Securi
     });
     expect(staffEarlyRelease.statusCode).toBe(200);
     expect(db.tables.commander_waitlist.find((w) => w.id === wl3).status).toBe('waiting');
+  });
+
+  it('rejects tournament tables (400), fails closed on unlinked waitlist rows (403 WAITLIST_NOT_ON_TABLE), and blocks hold_arrived on live/paused/meal_break timed sessions or occupied/away seats (409 SEAT_OCCUPIED / 503)', async () => {
+    const now = Date.now();
+    const futureIso = new Date(now + 5 * MIN).toISOString();
+    const wlUnlinked = '44444444-4444-4444-8444-444444444410';
+    const wlTimedSeat = '44444444-4444-4444-8444-444444444411';
+    const wlAwaySeat = '44444444-4444-4444-8444-444444444412';
+    const wlPausedTableSeat = '44444444-4444-4444-8444-444444444413';
+
+    const db = seedRoom({
+      commander_waitlist: [
+        { id: wlUnlinked, venue_id: VENUE_A, player_name: 'Unlinked Uli', game_id: null, status: 'called', notes: '', hold_expires_at: futureIso },
+        { id: wlTimedSeat, venue_id: VENUE_A, player_name: 'Incoming Ian', game_id: UUID_GAME_1, status: 'called', notes: '[SEAT_HOLD:T1:S3]', hold_expires_at: futureIso },
+        { id: wlAwaySeat, venue_id: VENUE_A, player_name: 'Incoming Ida', game_id: UUID_GAME_1, status: 'called', notes: '[SEAT_HOLD:T1:S4]', hold_expires_at: futureIso },
+        { id: wlPausedTableSeat, venue_id: VENUE_A, player_name: 'Incoming Ira', game_id: UUID_GAME_1, status: 'called', notes: '[SEAT_HOLD:T1:S6]', hold_expires_at: futureIso },
+      ],
+      commander_table_sessions: [
+        { id: 'sess-meal-3', venue_id: VENUE_A, table_number: 1, seat_number: 3, status: 'meal_break', player_name: 'Meal Break Mike' },
+      ],
+      commander_seats: [
+        { id: 'seat-1', game_id: UUID_GAME_1, seat_number: 1, status: 'occupied', player_name: 'Seated Sam' },
+        { id: 'seat-4', game_id: UUID_GAME_1, seat_number: 4, status: 'away', player_name: 'Away Alex' },
+      ],
+      commander_table_seats: [
+        { venue_id: VENUE_A, table_number: 1, seat_number: 6, status: 'occupied', away_status: 'paused', player_name: 'Paused Pat' },
+      ],
+    });
+
+    const tok1 = mintTablet(VENUE_A, 1, 2);
+    const tok3 = mintTablet(VENUE_A, 3, 2);
+
+    // 1. Tournament table (Table 3 has tournament_id) -> 400 TOURNAMENT_TABLE_UNSUPPORTED
+    for (const act of ['hold_arrived', 'hold_release_expired']) {
+      const tournRes = await call(seatHoldActionHandler, {
+        method: 'POST',
+        headers: { 'x-device-credential': tok3 },
+        body: { action: act, table_number: 3, seat_number: 2, waitlist_id: wlUnlinked },
+      });
+      expect(tournRes.statusCode).toBe(400);
+      expect(tournRes.body.code).toBe('TOURNAMENT_TABLE_UNSUPPORTED');
+    }
+
+    // 2. Unlinked waitlist row (no tag AND game_id === null) -> fail-closed 403 WAITLIST_NOT_ON_TABLE
+    const unlinkedRes = await call(seatHoldActionHandler, {
+      method: 'POST',
+      headers: { 'x-device-credential': tok1 },
+      body: { action: 'hold_arrived', table_number: 1, seat_number: 2, waitlist_id: wlUnlinked },
+    });
+    expect(unlinkedRes.statusCode).toBe(403);
+    expect(unlinkedRes.body.code).toBe('WAITLIST_NOT_ON_TABLE');
+
+    // 3. Seat with live timed session (meal_break) -> 409 SEAT_OCCUPIED
+    const mealBreakRes = await call(seatHoldActionHandler, {
+      method: 'POST',
+      headers: { 'x-device-credential': tok1 },
+      body: { action: 'hold_arrived', table_number: 1, seat_number: 3, waitlist_id: wlTimedSeat },
+    });
+    expect(mealBreakRes.statusCode).toBe(409);
+    expect(mealBreakRes.body.code).toBe('SEAT_OCCUPIED');
+
+    // 4. Seat with commander_seats.status === 'away' -> 409 SEAT_OCCUPIED
+    const awaySeatRes = await call(seatHoldActionHandler, {
+      method: 'POST',
+      headers: { 'x-device-credential': tok1 },
+      body: { action: 'hold_arrived', table_number: 1, seat_number: 4, waitlist_id: wlAwaySeat },
+    });
+    expect(awaySeatRes.statusCode).toBe(409);
+    expect(awaySeatRes.body.code).toBe('SEAT_OCCUPIED');
+
+    // 5. Seat with commander_table_seats occupied + away_status='paused' (not 'held') -> 409 SEAT_OCCUPIED
+    const pausedSeatRes = await call(seatHoldActionHandler, {
+      method: 'POST',
+      headers: { 'x-device-credential': tok1 },
+      body: { action: 'hold_arrived', table_number: 1, seat_number: 6, waitlist_id: wlPausedTableSeat },
+    });
+    expect(pausedSeatRes.statusCode).toBe(409);
+    expect(pausedSeatRes.body.code).toBe('SEAT_OCCUPIED');
+
+    // 6. Session query error -> fail closed 503
+    db.failTables.commander_table_sessions = true;
+    const dbErrRes = await call(seatHoldActionHandler, {
+      method: 'POST',
+      headers: { 'x-device-credential': tok1 },
+      body: { action: 'hold_arrived', table_number: 1, seat_number: 3, waitlist_id: wlTimedSeat },
+    });
+    expect(dbErrRes.statusCode).toBe(503);
+    delete db.failTables.commander_table_sessions;
   });
 });
 

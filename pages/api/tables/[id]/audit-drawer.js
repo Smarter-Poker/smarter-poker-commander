@@ -54,9 +54,10 @@ function scrubSensitiveText(value, maxLen = 200) {
     /\b(pin(?:_code|_hash)?|password|secret|token|sig|api[_-]?key)\s*[:=]\s*[^\s,;]+/gi,
     '$1=[redacted]'
   );
-  // Redact Bearer tokens / JWT-like segments
+  // Redact Bearer tokens, Commander pairing codes, 2-part Commander device/staff tokens, and 3-part JWTs
   text = text.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]');
-  text = text.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[redacted]');
+  text = text.replace(/\bpair1\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[redacted]');
+  text = text.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{8,})?\b/g, '[redacted]');
   // Redact phone-like digit sequences (10-15 digits with optional separators/country code)
   text = text.replace(/(?:\+?1[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}\b/g, '[redacted]');
   return text.slice(0, maxLen).trim();

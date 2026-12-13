@@ -20,6 +20,17 @@ function getStorage() {
   return window.localStorage;
 }
 
+function hasExplicitScopeValue(value) {
+  return value !== undefined && value !== null && String(value).trim() !== '';
+}
+
+export function isAllowedCommanderQueueUrl(url) {
+  const raw = String(url || '');
+  if (!raw.startsWith('/api/commander/')) return false;
+  if (raw.includes('..') || raw.includes('\\') || /[\r\n]/.test(raw)) return false;
+  return true;
+}
+
 export function tabletOfflineQueueKey(venueId, tableNumber) {
   const vid = venueId === null || venueId === undefined || String(venueId).trim() === ''
     ? 'default'
@@ -102,7 +113,7 @@ function deriveDedupeKey(action) {
  */
 export function getPendingTabletActions(venueId, tableNumber) {
   const storage = getStorage();
-  if (!storage) return [];
+  if (!storage || !hasExplicitScopeValue(venueId) || !hasExplicitScopeValue(tableNumber)) return [];
   return readQueueByKey(storage, tabletOfflineQueueKey(venueId, tableNumber));
 }
 
@@ -126,11 +137,18 @@ export function getPendingVerifyEntryIds(venueId, tableNumber) {
 
 /**
  * Enqueue a tablet mutation into `localStorage` with stable UUID idempotency key.
+ * Requires explicit `venueId`, `tableNumber`, and a relative `/api/commander/` URL.
  * Deduplicates matching pending actions and enforces MAX_TABLET_QUEUE_ITEMS (50).
  */
 export function enqueueTabletAction(venueId, tableNumber, action = {}) {
   const storage = getStorage();
-  if (!storage || !action || !action.url) {
+  if (
+    !storage
+    || !hasExplicitScopeValue(venueId)
+    || !hasExplicitScopeValue(tableNumber)
+    || !action
+    || !isAllowedCommanderQueueUrl(action.url)
+  ) {
     return { item: null, count: 0, deduplicated: false };
   }
   const key = tabletOfflineQueueKey(venueId, tableNumber);
@@ -182,7 +200,8 @@ export function enqueueTabletAction(venueId, tableNumber, action = {}) {
 
 /**
  * Clear queued actions for a specific venue + table (used on remote revoke wipe).
- * If both venueId and tableNumber are omitted, clears all tablet offline queues.
+ * Requires explicit `(venueId, tableNumber)` scoping; if both arguments are omitted
+ * during a full device wipe, clears all tablet offline queue keys on the device.
  */
 export function clearTabletOfflineQueue(venueId, tableNumber) {
   const storage = getStorage();
@@ -198,6 +217,10 @@ export function clearTabletOfflineQueue(venueId, tableNumber) {
       writeQueueByKey(storage, k, []);
     }
     return keys.length;
+  }
+
+  if (!hasExplicitScopeValue(venueId) || !hasExplicitScopeValue(tableNumber)) {
+    return 0;
   }
 
   const key = tabletOfflineQueueKey(venueId, tableNumber);
@@ -232,6 +255,10 @@ async function flushKey(storage, key, fetcher) {
   let kept = 0;
 
   for (const item of queue) {
+    if (!isAllowedCommanderQueueUrl(item?.url)) {
+      dropped += 1;
+      continue;
+    }
     try {
       const res = await fetcher(item.url, {
         method: item.method || 'POST',
@@ -267,7 +294,8 @@ async function flushKey(storage, key, fetcher) {
 }
 
 /**
- * Flush queued tablet mutations in FIFO order.
+ * Flush queued tablet mutations in FIFO order for ONE explicit `(venueId, tableNumber)` scope.
+ * Never flushes across other venues or tables so one tablet can never replay another's queue.
  *
  * Supports both:
  *  - `flushTabletOfflineQueue(fetcher, { venueId, tableNumber })`
@@ -284,36 +312,21 @@ export async function flushTabletOfflineQueue(arg1, arg2, arg3) {
 
   if (typeof arg1 === 'function') {
     fetcher = arg1;
-    if (arg2 && typeof arg2 === 'object' && (arg2.venueId !== undefined || arg2.tableNumber !== undefined)) {
+    if (arg2 && typeof arg2 === 'object' && hasExplicitScopeValue(arg2.venueId) && hasExplicitScopeValue(arg2.tableNumber)) {
       scopedKey = tabletOfflineQueueKey(arg2.venueId, arg2.tableNumber);
     }
-  } else {
+  } else if (hasExplicitScopeValue(arg1) && hasExplicitScopeValue(arg2)) {
     scopedKey = tabletOfflineQueueKey(arg1, arg2);
     fetcher = typeof arg3 === 'function' ? arg3 : (typeof fetch === 'function' ? (...a) => fetch(...a) : null);
   }
 
+  if (!scopedKey) {
+    return { flushed: 0, succeeded: 0, dropped: 0, kept: 0, remaining: 0 };
+  }
+
   if (typeof fetcher !== 'function') {
-    return { flushed: 0, succeeded: 0, dropped: 0, kept: 0, remaining: scopedKey ? readQueueByKey(storage, scopedKey).length : 0 };
+    return { flushed: 0, succeeded: 0, dropped: 0, kept: 0, remaining: readQueueByKey(storage, scopedKey).length };
   }
 
-  if (scopedKey) {
-    return flushKey(storage, scopedKey, fetcher);
-  }
-
-  const keys = [];
-  for (let i = 0; i < storage.length; i += 1) {
-    const k = storage.key(i);
-    if (k && k.startsWith(TABLET_QUEUE_PREFIX)) keys.push(k);
-  }
-
-  const totals = { flushed: 0, succeeded: 0, dropped: 0, kept: 0, remaining: 0 };
-  for (const k of keys) {
-    const res = await flushKey(storage, k, fetcher);
-    totals.flushed += res.flushed;
-    totals.succeeded += res.succeeded;
-    totals.dropped += res.dropped;
-    totals.kept += res.kept;
-    totals.remaining += res.remaining;
-  }
-  return totals;
+  return flushKey(storage, scopedKey, fetcher);
 }

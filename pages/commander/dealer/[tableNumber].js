@@ -27,7 +27,12 @@ import {
   isMemberCardScan,
 } from '../../../src/lib/commander/hardwareWedge';
 import { supabase } from '../../../src/lib/supabase';
-import { subscribeTableSync } from '../../../src/lib/commander/tabletBroadcastClient';
+import {
+  extractLocalDeviceId,
+  matchesDeviceRevokePayload,
+  matchesFleetPowerPayload,
+  subscribeTableSync,
+} from '../../../src/lib/commander/tabletBroadcastClient';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession, getVenueId } from '../../../src/lib/commander/clientAuth';
@@ -537,7 +542,7 @@ export default function DealerTablet() {
   }, [effectiveVenueId, tableNumber]);
 
   const flushScopedOfflineQueue = useCallback(async () => {
-    if (isPreview || !tableNumber) return;
+    if (isPreview || !tableNumber || !effectiveVenueId) return;
     const res = await flushTabletOfflineQueue(effectiveVenueId, tableNumber, createDealerFetch(effectiveVenueId));
     refreshOfflineQueueState();
     if (res.succeeded > 0) {
@@ -724,20 +729,64 @@ export default function DealerTablet() {
     if (!effectiveVenueId || !tableNumber) return undefined;
     const unsub = subscribeTableSync(supabase, effectiveVenueId, tableNumber, (payload) => {
         const evt = String(payload?.event_type || payload?.reason || '');
-        if (!isPreview && evt === 'device_revoked') {
+        if (evt === 'device_revoked') {
+          if (isPreview) return;
+          const localDeviceId = extractLocalDeviceId(getDeviceCredential(effectiveVenueId, tableNumber));
+          if (!matchesDeviceRevokePayload(payload, { tableNumber, localDeviceId })) return;
           clearDeviceCredential(effectiveVenueId, tableNumber);
           clearTabletOfflineQueue(effectiveVenueId, tableNumber);
-          clearKioskPinHandoff();
+          clearTabletOfflineQueue();
+          if (typeof window !== 'undefined') {
+            try {
+              window.localStorage.removeItem('commander_staff');
+              window.localStorage.removeItem('commander_staff_override');
+              window.localStorage.removeItem('commander_device_token');
+              window.sessionStorage.removeItem('commander_kiosk_pin_handoff');
+              window.sessionStorage.removeItem('commander_staff_override');
+              const keysToRemove = [];
+              for (let i = 0; i < window.localStorage.length; i += 1) {
+                const k = window.localStorage.key(i);
+                if (k && (k.startsWith('commander_device_credential') || k.startsWith('commander_seat_timers_'))) {
+                  keysToRemove.push(k);
+                }
+              }
+              for (const k of keysToRemove) {
+                window.localStorage.removeItem(k);
+              }
+            } catch { /* ignore unavailable storage */ }
+          }
           setTable(null);
           setSeatedPlayers([]);
           setDisplayPlayers([]);
           setCurrentDealer(null);
+          setTournamentMode(null);
+          setSeatTimers({});
           setActiveDirectives([]);
           setOutgoingMoveOrders([]);
           setIncomingHolds([]);
           setRunnerRequests([]);
           setQueuedActionsCount(0);
           setPendingSyncEntryIds(new Set());
+          setLastBusted(null);
+          setScannerOpen(false);
+          setTargetSeat(null);
+          setScannedMember(null);
+          setAddTimePlayer(null);
+          setCashMoveSeatFor(null);
+          setHighHandModal(false);
+          setTournamentActionPlayer(null);
+          setBountyPickerActive(false);
+          setChipEntryPlayer(null);
+          setMovePlayerFor(null);
+          setEmptySeatAction(null);
+          setSeatMovePicker(null);
+          setTdNotice(null);
+          setRestoreConfirm(null);
+          setConfirmRemoveAll(false);
+          setDealerPushMenu(false);
+          setBatchVerifyOpen(false);
+          setChipCountModalOpen(false);
+          setScreenLocked(false);
           inspectRevocationRef.current(401, {
             revoked: true,
             code: 'device_revoked',
@@ -746,7 +795,9 @@ export default function DealerTablet() {
           });
           return;
         }
-        if (!isPreview && evt === 'fleet_power_mode') {
+        if (evt === 'fleet_power_mode') {
+          if (isPreview) return;
+          if (!matchesFleetPowerPayload(payload, tableNumber)) return;
           const nextMode = String(payload?.mode || '').toLowerCase();
           if (nextMode === 'dim' || nextMode === 'wake') {
             setPowerModeCommand({ mode: nextMode, ts: Date.now() });
@@ -1196,7 +1247,9 @@ export default function DealerTablet() {
         entryId,
         seatNumber: player.seat_number,
         idempotencyKey,
-        label: `Verify ${player.player_name || 'Player'} - Table ${tableNumber}`,
+        label: player.seat_number != null
+          ? `Verify Seat ${player.seat_number} - Table ${tableNumber}`
+          : `Verify Seat - Table ${tableNumber}`,
       });
       refreshOfflineQueueState();
       setTournamentActionPlayer((cur) => (

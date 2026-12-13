@@ -337,7 +337,7 @@ export default async function handler(req, res) {
       };
     }
 
-    const { data: updated, error: updateErr } = await supabase
+    let verifyUpdate = supabase
       .from('commander_tournament_entries')
       .update({
         status: 'active',
@@ -348,6 +348,13 @@ export default async function handler(req, res) {
       })
       .eq('id', entryId)
       .eq('tournament_id', tournamentId)
+      .in('status', LIVE_SEAT_STATUSES);
+
+    if (caller.access === 'device') {
+      verifyUpdate = verifyUpdate.eq('table_number', finalTable);
+    }
+
+    const { data: updated, error: updateErr } = await verifyUpdate
       .select(ENTRY_SELECT)
       .maybeSingle();
 
@@ -379,9 +386,12 @@ export default async function handler(req, res) {
     }
 
     if (!updated) {
-      return res.status(404).json({
+      return res.status(409).json({
         success: false,
-        error: { code: 'NOT_FOUND', message: 'Tournament Entry Not Found' },
+        error: {
+          code: 'ENTRY_STATUS_CHANGED',
+          message: 'Player Status Changed Before Verification Completed - Refresh And Try Again',
+        },
       });
     }
 

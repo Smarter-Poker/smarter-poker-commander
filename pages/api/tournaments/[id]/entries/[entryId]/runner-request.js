@@ -29,13 +29,35 @@ function getSupabase() {
 }
 
 const VALID_RUNNER_TYPES = new Set(['rebuy_runner', 'addon_runner']);
-const REBUY_ELIGIBLE_STATUSES = new Set(['registered', 'seated', 'active', 'eliminated']);
+const OPEN_REQUEST_STATUSES = ['pending', 'acknowledged', 'in_progress'];
+const REBUY_ELIGIBLE_STATUSES = new Set(['registered', 'seated', 'active']);
 const ADDON_ELIGIBLE_STATUSES = new Set(['registered', 'seated', 'active']);
 const HIGH_PRIORITY_LEVEL = 2;
 
 function sanitizeNotes(raw) {
   if (typeof raw !== 'string') return '';
   return raw.replace(/[\x00-\x1F\x7F]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+}
+
+function readIdempotencyKey(req, body, fallbackKey) {
+  const fromBody = typeof body?.idempotency_key === 'string' ? body.idempotency_key.trim() : '';
+  const headers = req?.headers && typeof req.headers === 'object' ? req.headers : {};
+  let rawHeader = headers['x-idempotency-key'];
+  if (rawHeader === undefined) {
+    for (const [k, v] of Object.entries(headers)) {
+      if (k.toLowerCase() === 'x-idempotency-key') {
+        rawHeader = v;
+        break;
+      }
+    }
+  }
+  const fromHeader = Array.isArray(rawHeader)
+    ? String(rawHeader[0] || '').trim()
+    : typeof rawHeader === 'string'
+      ? rawHeader.trim()
+      : '';
+  const resolved = fromHeader || fromBody || fallbackKey;
+  return resolved ? String(resolved).slice(0, 160) : fallbackKey;
 }
 
 export default async function handler(req, res) {
@@ -88,7 +110,7 @@ export default async function handler(req, res) {
       supabase
         .from('commander_tournaments')
         .select(
-          'id, venue_id, name, status, allows_rebuys, rebuy_amount, rebuy_chips, allows_addon, addon_amount, addon_chips, starting_chips'
+          'id, venue_id, name, status, allows_rebuys, rebuy_amount, rebuy_chips, max_rebuys, rebuy_end_level, current_level, allows_addon, addon_amount, addon_chips, starting_chips'
         )
         .eq('id', tournamentId)
         .maybeSingle(),
@@ -166,14 +188,43 @@ export default async function handler(req, res) {
       if (denyWrongDeviceTable(res, caller, entry.table_number)) return;
     }
 
-    if (runnerType === 'rebuy_runner' && !REBUY_ELIGIBLE_STATUSES.has(entry.status)) {
-      return res.status(409).json({
-        success: false,
-        error: {
-          code: 'ENTRY_NOT_ELIGIBLE',
-          message: `Cannot Request A Rebuy Runner For An Entry With Status ${entry.status}`,
-        },
-      });
+    if (runnerType === 'rebuy_runner') {
+      if (tournament.rebuy_end_level != null && (Number(tournament.current_level || 0) + 1) > Number(tournament.rebuy_end_level)) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'REBUY_PERIOD_ENDED',
+            message: `Rebuys Closed After Level ${tournament.rebuy_end_level}`,
+          },
+        });
+      }
+      if (entry.status === 'eliminated' || entry.status === 'busted') {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'ENTRY_NOT_ELIGIBLE',
+            message: 'Player Is Eliminated - Use Re-Entry Instead Of Rebuy Runner',
+          },
+        });
+      }
+      if (!REBUY_ELIGIBLE_STATUSES.has(entry.status)) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'ENTRY_NOT_ELIGIBLE',
+            message: `Cannot Request A Rebuy Runner For An Entry With Status ${entry.status}`,
+          },
+        });
+      }
+      if (tournament.max_rebuys != null && Number(entry.rebuy_count || 0) >= Number(tournament.max_rebuys)) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'MAX_REBUYS_REACHED',
+            message: `Maximum Rebuys (${tournament.max_rebuys}) Reached For This Player`,
+          },
+        });
+      }
     }
 
     if (runnerType === 'addon_runner') {
@@ -186,8 +237,8 @@ export default async function handler(req, res) {
           },
         });
       }
-      if (entry.addon_taken) {
-        return res.status(409).json({
+      if (entry.addon_taken === true) {
+        return res.status(400).json({
           success: false,
           error: {
             code: 'ADDON_ALREADY_TAKEN',
@@ -197,16 +248,19 @@ export default async function handler(req, res) {
       }
     }
 
-    // Deduplicate against any existing open runner request for this entry and runner type.
-    // Stored under request_type='chips' (valid under commander_service_requests_request_type_check)
-    // with details.runner_type holding the exact 'rebuy_runner' | 'addon_runner' kind.
+    // Deduplicate against any existing open runner request for this entry and tournament.
+    // Strictly filtered in SQL by venue_id + request_type='chips' + open status + details->>entry_id + details->>tournament_id.
     const { data: openRequests, error: openErr } = await supabase
       .from('commander_service_requests')
       .select('*')
       .eq('venue_id', tournament.venue_id)
-      .in('status', ['pending', 'acknowledged'])
-      .order('created_at', { ascending: false })
-      .limit(100);
+      .eq('request_type', 'chips')
+      .in('status', OPEN_REQUEST_STATUSES)
+      .eq('details->>entry_id', String(entryId))
+      .eq('details->>tournament_id', String(tournamentId))
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .limit(20);
 
     if (openErr) {
       console.error('[tournaments/entries/runner-request] duplicate lookup error:', openErr.message || openErr);
@@ -222,6 +276,7 @@ export default async function handler(req, res) {
         const storedRunnerType = d.runner_type || d.requested_type || row.request_type;
         return (
           String(d.entry_id || '') === String(entryId) &&
+          String(d.tournament_id || '') === String(tournamentId) &&
           String(storedRunnerType || '') === runnerType
         );
       }) || null;
@@ -256,6 +311,11 @@ export default async function handler(req, res) {
         : '';
     const defaultNote = `${runnerLabel} — ${entry.player_name || 'Player'}${seatSuffix}`;
     const sanitizedNotes = userNotes || defaultNote;
+    const idempotencyKey = readIdempotencyKey(
+      req,
+      body,
+      `runner:${tournament.id}:${entry.id}:${runnerType}`
+    );
 
     // commander_service_requests.request_type CHECK allows:
     //   ('food', 'drink', 'chips', 'table_change', 'cashout', 'floor', 'other')
@@ -272,6 +332,7 @@ export default async function handler(req, res) {
         details: {
           runner_type: runnerType,
           requested_type: runnerType,
+          idempotency_key: idempotencyKey,
           tournament_id: tournament.id,
           tournament_name: tournament.name || null,
           entry_id: entry.id,
@@ -298,6 +359,56 @@ export default async function handler(req, res) {
         success: false,
         error: { code: 'DATABASE_ERROR', message: 'Failed To Create Runner Request' },
       });
+    }
+
+    // Post-insert concurrent double-tap reconciliation: if two simultaneous requests
+    // raced past the pre-check, keep only the oldest open ticket and cleanly delete
+    // our duplicate row before auditing or broadcasting.
+    const { data: postOpenRows, error: postOpenErr } = await supabase
+      .from('commander_service_requests')
+      .select('*')
+      .eq('venue_id', tournament.venue_id)
+      .eq('request_type', 'chips')
+      .in('status', OPEN_REQUEST_STATUSES)
+      .eq('details->>entry_id', String(entryId))
+      .eq('details->>tournament_id', String(tournamentId))
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .limit(20);
+
+    if (postOpenErr) {
+      console.warn('[tournaments/entries/runner-request] post-insert dedupe check warning:', postOpenErr.message || postOpenErr);
+    } else {
+      const matchingOpen = (postOpenRows || []).filter((row) => {
+        const d = row?.details && typeof row.details === 'object' ? row.details : {};
+        const storedRunnerType = d.runner_type || d.requested_type || row.request_type;
+        return (
+          String(d.entry_id || '') === String(entryId) &&
+          String(d.tournament_id || '') === String(tournamentId) &&
+          String(storedRunnerType || '') === runnerType
+        );
+      });
+      const winner = matchingOpen[0] || null;
+      if (winner && String(winner.id) !== String(created.id)) {
+        const { error: cleanupErr } = await supabase
+          .from('commander_service_requests')
+          .delete()
+          .eq('id', created.id)
+          .eq('venue_id', tournament.venue_id);
+        if (cleanupErr) {
+          console.warn('[tournaments/entries/runner-request] duplicate cleanup warning:', cleanupErr.message || cleanupErr);
+        }
+        return res.status(200).json({
+          success: true,
+          data: {
+            request: {
+              ...winner,
+              runner_type: runnerType,
+            },
+            deduplicated: true,
+          },
+        });
+      }
     }
 
     try {

@@ -167,7 +167,7 @@ describe('2. FleetPairingQrSheetModal.jsx: Printable All-Tables Pairing QR Wall 
     expect(html).toContain('Generate Pairing QR Sheet');
   });
 
-  it('normalizes bulk pairing sheet responses and formats 15-minute countdown accurately', () => {
+  it('normalizes bulk pairing sheet responses using ?pair= and short non-secret pairing_label (never printing raw secret codes)', () => {
     expect(formatCountdownMmSs(900)).toBe('15:00');
     expect(formatCountdownMmSs(65)).toBe('01:05');
     expect(formatCountdownMmSs(-10)).toBe('00:00');
@@ -175,9 +175,16 @@ describe('2. FleetPairingQrSheetModal.jsx: Printable All-Tables Pairing QR Wall 
     const normalized = normalizePairingSheetItems(
       {
         expires_at: '2026-12-13T04:30:00Z',
+        expires_in_seconds: 900,
         items: [
-          { table_number: 5, table_name: 'Table 5', pairing_code: 'AB12CD34', qr_url: 'https://smarter.poker/commander/tablet/5?pair=1' },
-          { table_number: 2, table_name: 'Feature', pairing_code: 'EF56GH78', qr_url: 'https://smarter.poker/commander/tablet/2?pair=2' },
+          { table_number: 5, table_name: 'Table 5', pairing_code: 'SECRET-CODE-5555' },
+          {
+            table_number: 2,
+            table_name: 'Feature',
+            pairing_code: 'SECRET-CODE-2222',
+            pairing_label: 'T02-EF56',
+            pairing_url: 'https://smarter.poker/commander/tablet/2?venue=1996&pair=SECRET-CODE-2222',
+          },
         ],
       },
       1996
@@ -185,7 +192,13 @@ describe('2. FleetPairingQrSheetModal.jsx: Printable All-Tables Pairing QR Wall 
     expect(normalized).toHaveLength(2);
     expect(normalized[0].table_number).toBe(2);
     expect(normalized[1].table_number).toBe(5);
-    expect(normalized[0].pairing_code).toBe('EF56GH78');
+    expect(normalized[0].pairing_label).toBe('T02-EF56');
+    expect(normalized[1].pairing_label).toBe('Table 5 - 15m QR');
+    expect(normalized[0].qr_url).toContain('?venue=1996&pair=SECRET-CODE-2222');
+    expect(normalized[1].qr_url).toContain('?venue=1996&pair=SECRET-CODE-5555');
+    expect(normalized[1].qr_url).not.toContain('pair_token');
+    expect(normalized[0].pairing_code).toBeUndefined();
+    expect(normalized[1].pairing_code).toBeUndefined();
 
     const src = read('src/components/commander/tablets/FleetPairingQrSheetModal.jsx');
     expect(src).toContain("action: 'fleet_pairing_sheet'");
@@ -193,6 +206,10 @@ describe('2. FleetPairingQrSheetModal.jsx: Printable All-Tables Pairing QR Wall 
     expect(src).toContain('window.print()');
     expect(src).toContain("import QRCode from 'qrcode'");
     expect(src).toContain('Print QR Wall Sheet');
+    expect(src).toContain('Codes Expire In 15 Minutes');
+    expect(src).toContain("params.set('pair'");
+    expect(src).not.toContain('pair_token');
+    expect(src).not.toContain('{item.pairing_code}');
     expect(src).not.toMatch(/<style[^>]*>\{/);
   });
 });

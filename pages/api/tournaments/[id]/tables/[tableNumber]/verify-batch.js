@@ -281,6 +281,10 @@ export default async function handler(req, res) {
         skipped.push({ entry_id: id, reason: 'not_eligible_on_table' });
         continue;
       }
+      if (caller.access === 'device' && entry.seat_number == null) {
+        skipped.push({ entry_id: id, reason: 'seat_not_assigned' });
+        continue;
+      }
 
       const prevMeta = entry.metadata && typeof entry.metadata === 'object' ? entry.metadata : {};
       const hasUnverifiedIncomingMove = Boolean(
@@ -330,6 +334,7 @@ export default async function handler(req, res) {
         .eq('id', entry.id)
         .eq('tournament_id', tournamentId)
         .eq('table_number', tableNum)
+        .in('status', LIVE_SEAT_STATUSES)
         .select(ENTRY_SELECT)
         .maybeSingle();
 
@@ -354,6 +359,10 @@ export default async function handler(req, res) {
       const entry = eligibleMap.get(id);
       if (!entry) {
         skipped.push({ entry_id: id, reason: 'not_eligible_on_table' });
+        continue;
+      }
+      if (caller.access === 'device' && entry.seat_number == null) {
+        skipped.push({ entry_id: id, reason: 'seat_not_assigned' });
         continue;
       }
 
@@ -384,7 +393,7 @@ export default async function handler(req, res) {
         .eq('id', entry.id)
         .eq('tournament_id', tournamentId)
         .eq('table_number', tableNum)
-        .neq('status', 'active')
+        .in('status', ['registered', 'seated'])
         .select(ENTRY_SELECT)
         .maybeSingle();
 

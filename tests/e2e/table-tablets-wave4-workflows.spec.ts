@@ -85,6 +85,8 @@ type Wave4RoomState = {
   scanInCalls: Array<{ body: Record<string, unknown>; status: number }>;
   chipCalls: Array<{ entryId: string; chips: number }>;
   pairingSheetCalls: Array<Record<string, unknown>>;
+  redeemPairCalls: Array<Record<string, unknown>>;
+  auditDrawerHeaders: Array<string>;
 };
 
 function makeTournamentSeat(overrides: Partial<MockTournamentSeat> & { entry_id: string; player_name: string; seat_number: number }): MockTournamentSeat {
@@ -128,6 +130,8 @@ function createWave4RoomState(): Wave4RoomState {
     scanInCalls: [],
     chipCalls: [],
     pairingSheetCalls: [],
+    redeemPairCalls: [],
+    auditDrawerHeaders: [],
   };
 }
 
@@ -448,10 +452,11 @@ async function attachWave4Context(
       });
     }
 
-    // POST /api/commander/dealer/device-token (fleet_pairing_sheet)
+    // POST /api/commander/dealer/device-token (fleet_pairing_sheet & redeem_pairing_code)
     if (method === 'POST' && path === '/dealer/device-token') {
       const body = (req.postDataJSON() || {}) as Record<string, unknown>;
-      if (String(body.action || '').toLowerCase() === 'fleet_pairing_sheet') {
+      const act = String(body.action || '').toLowerCase();
+      if (act === 'fleet_pairing_sheet') {
         state.pairingSheetCalls.push(body);
         const nums = Array.isArray(body.table_numbers) && body.table_numbers.length > 0
           ? body.table_numbers.map(Number)
@@ -461,13 +466,74 @@ async function attachWave4Context(
           table_number: n,
           table_name: `Table ${n}`,
           pairing_code: `PAIR-T${n}-W4`,
-          token: `tok-sheet-${n}`,
-          qr_url: `${origin}/commander/tablet/${n}?venue=${VENUE}&pair_token=tok-sheet-${n}`,
+          pairing_label: `T${String(n).padStart(2, '0')}-W4`,
+          pairing_url: `${origin}/commander/tablet/${n}?venue=${VENUE}&pair=PAIR-T${n}-W4`,
+          qr_url: `${origin}/commander/tablet/${n}?venue=${VENUE}&pair=PAIR-T${n}-W4`,
           expires_at: expiresAt,
+          expires_in_seconds: 900,
         }));
-        return ok({ items, expires_at: expiresAt });
+        return ok({ items, expires_at: expiresAt, expires_in_seconds: 900 });
       }
-      return ok({ token: 'tok-single', table_number: Number(body.table_number || 4) }, 201);
+      if (act === 'redeem_pairing_code') {
+        state.redeemPairCalls.push(body);
+        const code = String(body.pairing_code || '');
+        const tNum = Number(body.table_number || 4);
+        if (!code || code === 'EXPIRED-CODE') {
+          return errRes(410, 'PAIRING_CODE_EXPIRED', 'Pairing Code Expired Or Invalid - Regenerate Sheet');
+        }
+        const payloadB64 = Buffer.from(
+          JSON.stringify({ v: 1, k: 'tablet', vn: String(VENUE), t: tNum, did: `dev-w4-t${tNum}` }),
+          'utf8'
+        ).toString('base64url');
+        const minted = `${payloadB64}.w4sig`;
+        return ok({
+          device_token: minted,
+          token: minted,
+          venue_id: VENUE,
+          table_number: tNum,
+          expires_at: new Date(Date.now() + 864e5 * 180).toISOString(),
+        });
+      }
+      return ok({ token: 'tok-single', venue_id: VENUE, table_number: Number(body.table_number || 4) }, 201);
+    }
+
+    // POST /api/commander/staff/verify-pin (Manager PIN for ephemeral Audit Drawer session)
+    if (method === 'POST' && path === '/staff/verify-pin') {
+      return ok({
+        staff: {
+          id: 'mgr-pin-1',
+          user_id: 'mgr-pin-1',
+          role: 'manager',
+          venue_id: VENUE,
+          display_name: 'Floor Manager',
+          auth_type: 'pin',
+          pin_verified: true,
+          sig: 'synthetic-override-sig',
+        },
+      });
+    }
+
+    // GET /api/commander/tables/{n}/audit-drawer
+    const auditMatch = path.match(/^\/tables\/(\d+)\/audit-drawer$/);
+    if (method === 'GET' && auditMatch) {
+      const hdr = req.headers()['x-staff-session'] || '';
+      state.auditDrawerHeaders.push(hdr);
+      if (!hdr) {
+        return errRes(401, 'STAFF_REQUIRED', 'Staff PIN Required');
+      }
+      return ok({
+        events: [
+          {
+            id: 'aud-1',
+            kind: 'audit',
+            action: 'verify_player',
+            summary: 'Verified Seat 3 At Table 4',
+            actor_name: 'Floor Manager',
+            created_at: now,
+            status: 'success',
+          },
+        ],
+      });
     }
 
     // GET /api/commander/dealer/tablet-data
@@ -944,18 +1010,29 @@ test.describe('Table Tablets Wave 4 Workflows & Two-Device Concurrency', () => {
     await expect(page.getByText(/Sit Player.*Seat 2/i).first()).toBeVisible({ timeout: 10_000 });
     await page.keyboard.press('Escape');
 
-    // Instant Remote Revoke Wipe on Table 2
+    // Instant Remote Revoke Wipe on Table 2 (including seat timer PII & device credential)
+    await page.evaluate((venueId) => {
+      localStorage.setItem(
+        `commander_seat_timers_${venueId}_t2`,
+        JSON.stringify({ '1': { kind: 'tmw', label: 'Away / TMW (15m)', playerName: 'Taylor Rapid One', expiresAt: Date.now() + 60000 } }),
+      );
+    }, VENUE);
     state.revokedTables.add(2);
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     const revokedScreen = page.locator('[data-testid="tablet-revoked-screen"], [data-testid="tablet-remote-revoked-screen"]').first();
     await expect(revokedScreen).toBeVisible({ timeout: 15_000 });
-    const credRemaining = await page.evaluate((venueId) => {
+    const wipeCheck = await page.evaluate((venueId) => {
       const raw = localStorage.getItem('commander_device_credentials_v1');
-      if (!raw) return null;
-      const map = JSON.parse(raw);
-      return map[`${venueId}:2`] ?? null;
+      const map = raw ? JSON.parse(raw) : null;
+      return {
+        credRemaining: map ? (map[`${venueId}:2`] ?? null) : null,
+        seatTimersRemaining: localStorage.getItem(`commander_seat_timers_${venueId}_t2`),
+        staffRemaining: localStorage.getItem('commander_staff'),
+      };
     }, VENUE);
-    expect(credRemaining).toBeNull();
+    expect(wipeCheck.credRemaining).toBeNull();
+    expect(wipeCheck.seatTimersRemaining).toBeNull();
+    expect(wipeCheck.staffRemaining).toBeNull();
 
     // 4B. /commander/dealer/4: Break Chip Count keypad (25.5 + K -> 25,500)
     await page.goto('/commander/dealer/4');
@@ -1000,7 +1077,42 @@ test.describe('Table Tablets Wave 4 Workflows & Two-Device Concurrency', () => {
     await page.locator('[data-testid="generate-pairing-qr-sheet-btn"]').click();
     await expect.poll(() => state.pairingSheetCalls.length, { timeout: 10_000 }).toBe(1);
     expect(state.pairingSheetCalls[0]).toMatchObject({ action: 'fleet_pairing_sheet' });
-    await expect(page.locator('[data-testid="pairing-qr-tile-4"]')).toBeVisible({ timeout: 10_000 });
+    const tile4 = page.locator('[data-testid="pairing-qr-tile-4"]');
+    await expect(tile4).toBeVisible({ timeout: 10_000 });
+    await expect(tile4).toContainText('T04-W4');
+    await expect(tile4).toContainText('Codes Expire In 15 Minutes');
+    await expect(tile4).not.toContainText('PAIR-T4-W4');
     await expect(page.locator('[data-testid="print-qr-wall-sheet-btn"]')).toBeVisible({ timeout: 10_000 });
+
+    // 4D. Short-lived ?pair= auto-exchange + URL strip & ephemeral Audit Drawer PIN isolation
+    await page.goto(`/commander/tablet/4?venue=${VENUE}&pair=PAIR-T4-W4`);
+    await expect.poll(() => state.redeemPairCalls.length, { timeout: 10_000 }).toBe(1);
+    expect(state.redeemPairCalls[0]).toMatchObject({
+      action: 'redeem_pairing_code',
+      pairing_code: 'PAIR-T4-W4',
+      table_number: 4,
+    });
+    await expect.poll(() => page.url(), { timeout: 10_000 }).not.toContain('pair=');
+
+    // Clear commander_staff and verify Audit PIN never writes commander_staff to localStorage
+    const auditBtn = page.getByRole('button', { name: /Table Audit Log/i });
+    await expect(auditBtn).toBeVisible({ timeout: 20_000 });
+    await page.evaluate(() => localStorage.removeItem('commander_staff'));
+    await auditBtn.click();
+    for (const digit of ['1', '2', '3', '4']) {
+      await page.getByRole('button', { name: digit, exact: true }).last().click();
+    }
+    await page.getByRole('button', { name: /Unlock/i }).last().click();
+    await expect.poll(() => state.auditDrawerHeaders.length, { timeout: 10_000 }).toBe(1);
+    expect(state.auditDrawerHeaders[0]).toContain('mgr-pin-1');
+    await expect(page.getByText(/Verified Seat 3 At Table 4/i).first()).toBeVisible({ timeout: 10_000 });
+    const leakedStaff = await page.evaluate(() => localStorage.getItem('commander_staff'));
+    expect(leakedStaff).toBeNull();
+    // Closing the Audit Drawer immediately clears the ephemeral Manager PIN session
+    await page.keyboard.press('Escape');
+    await expect(page.getByText(/Verified Seat 3 At Table 4/i)).toHaveCount(0, { timeout: 10_000 });
+    await auditBtn.click();
+    await expect(page.getByText(/Enter Staff 4-Digit PIN/i).first()).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press('Escape');
   });
 });

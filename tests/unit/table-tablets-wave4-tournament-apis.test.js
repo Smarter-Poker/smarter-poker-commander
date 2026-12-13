@@ -408,10 +408,70 @@ function seedWave4Room(overrides = {}) {
     ...overrides,
   });
 
-  // Add .not() helper for eliminate.js queries when needed
+  // Support PostgREST JSONB arrow filters (`details->>key`, etc.) and `.not()`
+  // accurately in the in-memory harness, and record query filters for assertions.
+  db.recordedFilters = [];
   const origFrom = db.client.from;
   db.client.from = (table) => {
     const b = origFrom(table);
+    const jsonFilters = [];
+    const eqFilters = [];
+    let capturedLimit = null;
+    const origEq = b.eq.bind(b);
+    const origLimit = b.limit.bind(b);
+    b.eq = (col, val) => {
+      eqFilters.push([col, val]);
+      if (typeof col === 'string' && col.includes('->>') && !col.startsWith('metadata->>') && !col.startsWith('config->>')) {
+        const [jsonCol, jsonKey] = col.split('->>');
+        jsonFilters.push([jsonCol, jsonKey, val]);
+        return b;
+      }
+      return origEq(col, val);
+    };
+    b.limit = (n) => {
+      capturedLimit = n;
+      return b;
+    };
+    const applyJsonFilters = (res) => {
+      if (!res || res.error || !Array.isArray(res.data)) return res;
+      let out = res.data;
+      if (jsonFilters.length > 0) {
+        out = out.filter((row) =>
+          jsonFilters.every(([jc, jk, v]) => {
+            const obj = row?.[jc];
+            const cell = obj && typeof obj === 'object' ? obj[jk] : undefined;
+            return cell !== null && cell !== undefined && String(cell) === String(v);
+          })
+        );
+      }
+      if (capturedLimit !== null) out = out.slice(0, capturedLimit);
+      return { ...res, data: out };
+    };
+    const origThen = b.then.bind(b);
+    b.then = (ok, bad) => {
+      db.recordedFilters.push({ table, eqFilters: [...eqFilters] });
+      if (jsonFilters.length === 0 && capturedLimit !== null) {
+        origLimit(capturedLimit);
+      }
+      return origThen((res) => (ok ? ok(applyJsonFilters(res)) : applyJsonFilters(res)), bad);
+    };
+    const origMaybeSingle = b.maybeSingle.bind(b);
+    b.maybeSingle = () => {
+      db.recordedFilters.push({ table, eqFilters: [...eqFilters] });
+      if (jsonFilters.length === 0) {
+        if (capturedLimit !== null) origLimit(capturedLimit);
+        return origMaybeSingle();
+      }
+      return new Promise((resolve, reject) => {
+        origThen((res) => {
+          const filtered = applyJsonFilters(res);
+          if (filtered.error) return resolve(filtered);
+          const list = filtered.data || [];
+          if (list.length > 1) return resolve({ data: null, error: { code: 'PGRST116', message: 'multiple rows' } });
+          resolve({ data: list[0] || null, error: null });
+        }, reject);
+      });
+    };
     if (!b.not) {
       b.not = (col, op, val) => {
         if (op === 'is' && val === null) b.neq(col, 'null');
@@ -594,6 +654,75 @@ describe('1. POST /api/tournaments/[id]/tables/[tableNumber]/verify-batch', () =
     });
     expect(tooMany.statusCode).toBe(400);
   });
+
+  it('verify-batch skips seat_number == null for paired devices and enforces atomic status guards on verify & absent UPDATEs', async () => {
+    const db = seedWave4Room();
+    const tokT3 = mintTablet(VENUE_A, 3, 1);
+
+    // Entry on table 3 with seat_number == null -> skipped as seat_not_assigned for device callers
+    const NO_SEAT_ENTRY = '22222222-2222-4222-8222-222222222291';
+    db.tables.commander_tournament_entries.push({
+      id: NO_SEAT_ENTRY,
+      tournament_id: TOURN_UUID,
+      player_id: null,
+      player_name: 'NoSeat Ned',
+      table_number: 3,
+      seat_number: null,
+      current_chips: 25000,
+      status: 'seated',
+      metadata: {},
+    });
+
+    const devRes = await call(verifyBatch, {
+      method: 'POST',
+      query: { id: TOURN_UUID, tableNumber: '3' },
+      headers: { 'x-device-credential': tokT3 },
+      body: { verify_entry_ids: [NO_SEAT_ENTRY], absent_entry_ids: [] },
+    });
+    expect(devRes.statusCode).toBe(200);
+    expect(devRes.body.data.verified_count).toBe(0);
+    expect(devRes.body.data.skipped).toContainEqual({
+      entry_id: NO_SEAT_ENTRY,
+      reason: 'seat_not_assigned',
+    });
+
+    // Simulate concurrent elimination racing between initial SELECT and UPDATE on both verify & absent
+    const origFrom = db.client.from;
+    db.client.from = (table) => {
+      const b = origFrom(table);
+      if (table === 'commander_tournament_entries') {
+        const origUpdate = b.update.bind(b);
+        b.update = (payload) => {
+          // Concurrently eliminate Alice & Bob right before UPDATE executes
+          for (const id of [ENTRY_ALICE, ENTRY_BOB]) {
+            const row = db.tables.commander_tournament_entries.find((e) => e.id === id);
+            if (row) row.status = 'eliminated';
+          }
+          return origUpdate(payload);
+        };
+      }
+      return b;
+    };
+
+    const raceRes = await call(verifyBatch, {
+      method: 'POST',
+      query: { id: TOURN_UUID, tableNumber: '3' },
+      headers: { 'x-device-credential': tokT3 },
+      body: { verify_entry_ids: [ENTRY_ALICE], absent_entry_ids: [ENTRY_BOB] },
+    });
+    expect(raceRes.statusCode).toBe(200);
+    expect(raceRes.body.data.verified_count).toBe(0);
+    expect(raceRes.body.data.absent_count).toBe(0);
+    expect(raceRes.body.data.skipped).toEqual(
+      expect.arrayContaining([
+        { entry_id: ENTRY_ALICE, reason: 'seat_changed' },
+        { entry_id: ENTRY_BOB, reason: 'seat_changed' },
+      ])
+    );
+    // Neither eliminated player was resurrected
+    expect(db.tables.commander_tournament_entries.find((e) => e.id === ENTRY_ALICE).status).toBe('eliminated');
+    expect(db.tables.commander_tournament_entries.find((e) => e.id === ENTRY_BOB).status).toBe('eliminated');
+  });
 });
 
 describe('2. Cross-table move-player (incoming_move & move_order) + verify clearing incoming_move/absent', () => {
@@ -708,6 +837,33 @@ describe('2. Cross-table move-player (incoming_move & move_order) + verify clear
     expect(carol.metadata.verified_at).toBeTruthy();
     expect(carol.metadata.incoming_move.verified_at).toBeTruthy();
   });
+
+  it('verify.js returns 409 ENTRY_STATUS_CHANGED instead of resurrecting an entry eliminated concurrently', async () => {
+    const db = seedWave4Room();
+    const origFrom = db.client.from;
+    db.client.from = (table) => {
+      const b = origFrom(table);
+      if (table === 'commander_tournament_entries') {
+        const origUpdate = b.update.bind(b);
+        b.update = (payload) => {
+          const row = db.tables.commander_tournament_entries.find((e) => e.id === ENTRY_ALICE);
+          if (row) row.status = 'eliminated';
+          return origUpdate(payload);
+        };
+      }
+      return b;
+    };
+
+    const res = await call(verifyEntry, {
+      method: 'POST',
+      query: { id: TOURN_UUID, entryId: ENTRY_ALICE },
+      headers: { 'x-device-credential': mintTablet(VENUE_A, 3, 1) },
+      body: {},
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.body.error.code).toBe('ENTRY_STATUS_CHANGED');
+    expect(db.tables.commander_tournament_entries.find((e) => e.id === ENTRY_ALICE).status).toBe('eliminated');
+  });
 });
 
 describe('3. POST /api/tournaments/[id]/entries/[entryId]/runner-request', () => {
@@ -814,14 +970,15 @@ describe('3. POST /api/tournaments/[id]/entries/[entryId]/runner-request', () =>
     expect(unseatedDev.statusCode).toBe(409);
     expect(unseatedDev.body.error.code).toBe('SEAT_NOT_ASSIGNED');
 
-    // 9. Staff can dispatch rebuy_runner for a recently busted entry (201), but not addon_runner (409)
+    // 9. Eliminated entry is rejected for BOTH rebuy_runner (400 ENTRY_NOT_ELIGIBLE) and addon_runner (409)
     const bustedRebuy = await call(runnerRequest, {
       method: 'POST',
       query: { id: TOURN_UUID, entryId: ENTRY_ELIM },
       headers: await staffHeader(FLOOR_A),
       body: { request_type: 'rebuy_runner' },
     });
-    expect(bustedRebuy.statusCode).toBe(201);
+    expect(bustedRebuy.statusCode).toBe(400);
+    expect(bustedRebuy.body.error.code).toBe('ENTRY_NOT_ELIGIBLE');
     const bustedAddon = await call(runnerRequest, {
       method: 'POST',
       query: { id: TOURN_UUID, entryId: ENTRY_ELIM },
@@ -829,6 +986,141 @@ describe('3. POST /api/tournaments/[id]/entries/[entryId]/runner-request', () =>
       body: { request_type: 'addon_runner' },
     });
     expect(bustedAddon.statusCode).toBe(409);
+  });
+
+  it('enforces max_rebuys, rebuy_end_level, addon_taken, filtered SQL dedupe across >100 venue tickets, X-Idempotency-Key, and post-insert race cleanup', async () => {
+    const db = seedWave4Room();
+    const tokT3 = mintTablet(VENUE_A, 3, 1);
+    const tourn = db.tables.commander_tournaments.find((t) => t.id === TOURN_UUID);
+    const carol = db.tables.commander_tournament_entries.find((e) => e.id === ENTRY_CAROL);
+
+    // 1. max_rebuys reached -> 400 MAX_REBUYS_REACHED
+    tourn.max_rebuys = 2;
+    carol.rebuy_count = 2;
+    const maxRebuyRes = await call(runnerRequest, {
+      method: 'POST',
+      query: { id: TOURN_UUID, entryId: ENTRY_CAROL },
+      headers: { 'x-device-credential': tokT3 },
+      body: { request_type: 'rebuy_runner' },
+    });
+    expect(maxRebuyRes.statusCode).toBe(400);
+    expect(maxRebuyRes.body.error.code).toBe('MAX_REBUYS_REACHED');
+
+    // 2. rebuy_end_level exceeded ((current_level + 1) > rebuy_end_level) -> 400 REBUY_PERIOD_ENDED
+    carol.rebuy_count = 0;
+    tourn.current_level = 4; // level 5
+    tourn.rebuy_end_level = 4;
+    const endedRes = await call(runnerRequest, {
+      method: 'POST',
+      query: { id: TOURN_UUID, entryId: ENTRY_CAROL },
+      headers: { 'x-device-credential': tokT3 },
+      body: { request_type: 'rebuy_runner' },
+    });
+    expect(endedRes.statusCode).toBe(400);
+    expect(endedRes.body.error.code).toBe('REBUY_PERIOD_ENDED');
+
+    // 3. addon_taken === true -> 400 ADDON_ALREADY_TAKEN
+    carol.addon_taken = true;
+    const addonTakenRes = await call(runnerRequest, {
+      method: 'POST',
+      query: { id: TOURN_UUID, entryId: ENTRY_CAROL },
+      headers: { 'x-device-credential': tokT3 },
+      body: { request_type: 'addon_runner' },
+    });
+    expect(addonTakenRes.statusCode).toBe(400);
+    expect(addonTakenRes.body.error.code).toBe('ADDON_ALREADY_TAKEN');
+
+    // 4. Filtered SQL dedupe finds existing ticket even with 120 unrelated open venue tickets ahead of it
+    tourn.current_level = 1;
+    tourn.rebuy_end_level = 6;
+    const olderTicket = {
+      id: 100,
+      venue_id: VENUE_A,
+      request_type: 'chips',
+      status: 'pending',
+      created_at: '2026-12-13T04:00:00.000Z',
+      details: {
+        runner_type: 'rebuy_runner',
+        tournament_id: TOURN_UUID,
+        entry_id: ENTRY_CAROL,
+        idempotency_key: 'idem-carol-orig',
+      },
+    };
+    db.tables.commander_service_requests.push(olderTicket);
+    for (let i = 0; i < 120; i++) {
+      db.tables.commander_service_requests.push({
+        id: 200 + i,
+        venue_id: VENUE_A,
+        request_type: 'drink',
+        status: 'pending',
+        created_at: `2026-12-13T04:10:${String(i % 60).padStart(2, '0')}.000Z`,
+        details: { entry_id: 'other-entry', tournament_id: 'other-tourn' },
+      });
+    }
+    db.recordedFilters.length = 0;
+    const dedupOver100 = await call(runnerRequest, {
+      method: 'POST',
+      query: { id: TOURN_UUID, entryId: ENTRY_CAROL },
+      headers: { 'x-device-credential': tokT3, 'x-idempotency-key': 'idem-carol-retry' },
+      body: { request_type: 'rebuy_runner' },
+    });
+    expect(dedupOver100.statusCode).toBe(200);
+    expect(dedupOver100.body.data.deduplicated).toBe(true);
+    expect(dedupOver100.body.data.request.id).toBe(100);
+    const srQueries = db.recordedFilters.filter((q) => q.table === 'commander_service_requests');
+    expect(srQueries.length).toBeGreaterThanOrEqual(1);
+    expect(srQueries[0].eqFilters).toEqual(
+      expect.arrayContaining([
+        ['request_type', 'chips'],
+        ['details->>entry_id', ENTRY_CAROL],
+        ['details->>tournament_id', TOURN_UUID],
+      ])
+    );
+
+    // 5. Post-insert concurrent double-tap reconciliation deletes newer duplicate and returns oldest winner
+    db.tables.commander_service_requests.length = 0;
+    const origFrom = db.client.from;
+    let injectedRace = false;
+    db.client.from = (table) => {
+      const b = origFrom(table);
+      if (table === 'commander_service_requests') {
+        const origInsert = b.insert.bind(b);
+        b.insert = (payload) => {
+          if (!injectedRace) {
+            injectedRace = true;
+            // Concurrent request wins the DB with an earlier created_at & smaller id right before our insert
+            db.tables.commander_service_requests.push({
+              id: 50,
+              venue_id: VENUE_A,
+              request_type: 'chips',
+              status: 'pending',
+              created_at: '2026-12-13T03:59:59.000Z',
+              details: {
+                runner_type: 'rebuy_runner',
+                tournament_id: TOURN_UUID,
+                entry_id: ENTRY_CAROL,
+                idempotency_key: 'race-winner-key',
+              },
+            });
+          }
+          return origInsert({ created_at: '2026-12-13T04:00:05.000Z', ...payload });
+        };
+      }
+      return b;
+    };
+
+    const raceRes = await call(runnerRequest, {
+      method: 'POST',
+      query: { id: TOURN_UUID, entryId: ENTRY_CAROL },
+      headers: { 'x-device-credential': tokT3, 'x-idempotency-key': 'race-loser-key' },
+      body: { request_type: 'rebuy_runner' },
+    });
+    expect(raceRes.statusCode).toBe(200);
+    expect(raceRes.body.data.deduplicated).toBe(true);
+    expect(raceRes.body.data.request.id).toBe(50);
+    // Duplicate row was cleaned up so only ONE open ticket remains
+    expect(db.tables.commander_service_requests).toHaveLength(1);
+    expect(db.tables.commander_service_requests[0].id).toBe(50);
   });
 });
 
@@ -945,6 +1237,66 @@ describe('4. POST /api/tournaments/[id]/eliminate (Bounty Tracking + Move-vs-Bus
     expect(busted.metadata.eliminated_by_entry_id).toBe(ENTRY_DAVE);
     expect(busted.metadata.eliminated_by_name).toBe('Dave Dealer');
   });
+
+  it('rejects empty/malformed expected_seat (400 INVALID_EXPECTED_SEAT), never awards bounty_winnings on non-bounty events even if bounty_amount > 0, and retries CAS on concurrent knockout count changes', async () => {
+    const db = seedWave4Room();
+    const hdrs = await staffHeader(FLOOR_A);
+
+    // 1. Empty / malformed expected_seat -> 400 INVALID_EXPECTED_SEAT before RPC
+    for (const badExpected of [{}, [], 'table3', { table: 'abc' }, { table: null, seat: null }, { seat: 99 }]) {
+      const badRes = await call(eliminatePlayer, {
+        method: 'POST',
+        query: { id: TOURN_UUID },
+        headers: hdrs,
+        body: { entry_id: ENTRY_ALICE, expected_seat: badExpected },
+      });
+      expect(badRes.statusCode).toBe(400);
+      expect(badRes.body.error.code).toBe('INVALID_EXPECTED_SEAT');
+    }
+    expect(db.rpcCalls.some((c) => c.fn === 'commander_claim_finish_position')).toBe(false);
+
+    // 2. Non-bounty freezeout with stray bounty_amount > 0 MUST NOT award bounty_winnings,
+    //    and concurrent knockout count bump during CAS triggers bounded retry cleanly!
+    const tourn = db.tables.commander_tournaments.find((t) => t.id === TOURN_UUID);
+    tourn.tournament_type = 'freezeout';
+    tourn.bounty_amount = 75; // stray non-zero bounty_amount on a freezeout!
+
+    const origFrom = db.client.from;
+    let simulatedConcurrentKo = false;
+    db.client.from = (table) => {
+      const b = origFrom(table);
+      if (table === 'commander_tournament_entries') {
+        const origUpdate = b.update.bind(b);
+        b.update = (payload) => {
+          if (!simulatedConcurrentKo && payload && Object.keys(payload).length === 1 && payload.bounties_collected !== undefined) {
+            simulatedConcurrentKo = true;
+            // Concurrent bust bumps Dave's bounties_collected from 0 -> 1 right before first CAS write
+            const daveRow = db.tables.commander_tournament_entries.find((e) => e.id === ENTRY_DAVE);
+            if (daveRow) daveRow.bounties_collected = 1;
+          }
+          return origUpdate(payload);
+        };
+      }
+      return b;
+    };
+
+    const res = await call(eliminatePlayer, {
+      method: 'POST',
+      query: { id: TOURN_UUID },
+      headers: hdrs,
+      body: {
+        entry_id: ENTRY_ALICE,
+        expected_seat: { table_number: 3, seat_number: 2 },
+        eliminated_by_entry_id: ENTRY_DAVE,
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.bounty).toBeUndefined();
+    const dave = db.tables.commander_tournament_entries.find((e) => e.id === ENTRY_DAVE);
+    // Concurrent KO (0->1) PLUS our retried CAS (1->2) = 2 knockouts, $0 bounty_winnings!
+    expect(dave.bounties_collected).toBe(2);
+    expect(dave.bounty_winnings).toBe(0);
+  });
 });
 
 describe('5. POST /api/dealer/player-scan-in (Per-Venue Free-Roll Walk-Up Opt-In)', () => {
@@ -972,6 +1324,17 @@ describe('5. POST /api/dealer/player-scan-in (Per-Venue Free-Roll Walk-Up Opt-In
     });
     expect(feeOnlyRes.statusCode).toBe(403);
     expect(feeOnlyRes.body.error.code).toBe('STAFF_REQUIRED_FOR_REGISTRATION');
+
+    // Bounty-only ($0 buyin + $0 fee + $25 bounty) is STILL a paid event -> refused 403!
+    freeroll.buyin_fee = 0;
+    freeroll.bounty_amount = 25;
+    const bountyOnlyRes = await call(playerScanIn, {
+      method: 'POST',
+      headers: { 'x-device-credential': tokT7 },
+      body: { qr_code: 'CMD-101-WENDY', table_number: 7 },
+    });
+    expect(bountyOnlyRes.statusCode).toBe(403);
+    expect(bountyOnlyRes.body.error.code).toBe('STAFF_REQUIRED_FOR_REGISTRATION');
   });
 
   it('refuses $0 freeroll device walk-up when venue opted out (403) or settings fail (503), and allows when explicitly opted in while preserving reentry/capacity/self-exclusion guards', async () => {
@@ -1112,7 +1475,12 @@ describe('6. GET /api/tables/[id]/audit-drawer (Staff-Only Unified Sanitized Tim
       venue_id: VENUE_A,
       table_number: 3,
       reason: 'floor_ruling',
-      description: i === 0 ? 'Call player@example.com or (512) 555-8888 Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghijk' : `Ruling #${i}`,
+      description:
+        i === 0
+          ? 'Call player@example.com or (512) 555-8888 Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghijk'
+          : i === 1
+            ? `Cred leak ${mintTablet(VENUE_A, 3, 1)} and ${dc.signPairingCode({ venueId: VENUE_A, tableNumber: 3, version: 1 })}`
+            : `Ruling #${i}`,
       status: 'resolved',
       called_by: 'Table 3 Tablet',
       created_at: new Date(baseMs + (20 + i) * 60_000).toISOString(),
@@ -1187,5 +1555,7 @@ describe('6. GET /api/tables/[id]/audit-drawer (Staff-Only Unified Sanitized Tim
     expect(serialized).not.toContain('555-8888');
     expect(serialized).not.toContain('9482');
     expect(serialized).not.toContain('eyJhbGciOiJIUzI1NiJ9');
+    expect(serialized).not.toContain('eyJ2Ijox');
+    expect(serialized).not.toContain('pair1.');
   });
 });

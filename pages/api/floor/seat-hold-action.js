@@ -44,6 +44,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import {
   resolveTableTabletCaller,
   denyWrongDeviceTable,
+  isTournamentTableRow,
   broadcastTableSync,
 } from '../../../src/lib/commander/tableTabletAuth';
 
@@ -303,7 +304,7 @@ export default async function handler(req, res) {
     // 1. Verify table belongs to this venue.
     const { data: tableRow, error: tableErr } = await supabase
       .from('commander_tables')
-      .select('id, venue_id, table_number, game_type, stakes, mode, table_purpose')
+      .select('id, venue_id, table_number, game_type, stakes, mode, table_purpose, tournament_id')
       .eq('venue_id', venueId)
       .eq('table_number', tableNumber)
       .maybeSingle();
@@ -319,6 +320,14 @@ export default async function handler(req, res) {
 
     // 1b. Handle table-scoped incoming hold arrival / expired hold release (waitlist / must-move)
     if (isTabletHoldAction) {
+      if (isTournamentTableRow(tableRow)) {
+        return res.status(400).json({
+          success: false,
+          code: 'TOURNAMENT_TABLE_UNSUPPORTED',
+          error: 'Cash Seat Hold Actions Are Not Supported On Tournament Tables',
+        });
+      }
+
       const nowMs = Date.now();
       const nowIso = new Date(nowMs).toISOString();
 
@@ -406,8 +415,12 @@ export default async function handler(req, res) {
         if (tagSeat !== null && tagSeat !== seatNumber) {
           return res.status(400).json({ success: false, error: 'Seat Hold Does Not Match This Seat' });
         }
-        if (tagTable === null && row.game_id && !tableGameIds.has(String(row.game_id))) {
-          return res.status(403).json({ success: false, error: 'Seat Hold Belongs To Another Table' });
+        if (tagTable === null && (!row.game_id || !tableGameIds.has(String(row.game_id)))) {
+          return res.status(403).json({
+            success: false,
+            code: 'WAITLIST_NOT_ON_TABLE',
+            error: 'Seat Hold Belongs To Another Table Or Is Not Linked To This Table',
+          });
         }
         waitlistRow = row;
       } else {
@@ -448,14 +461,39 @@ export default async function handler(req, res) {
       const actorType = caller.access === 'device' ? 'api' : 'staff';
 
       if (action === 'hold_arrived') {
-        const occupiedByActivePlayer = Boolean(
-          (tableSeat && tableSeat.status === 'occupied' && !tableSeat.away_status)
-          || (gameSeat && gameSeat.status === 'occupied')
+        const { data: liveSessions, error: liveSessionErr } = await supabase
+          .from('commander_table_sessions')
+          .select('id, status, player_name')
+          .eq('venue_id', venueId)
+          .eq('table_number', tableNumber)
+          .eq('seat_number', seatNumber)
+          .in('status', ['active', 'paused', 'meal_break'])
+          .limit(1);
+
+        if (liveSessionErr) {
+          console.warn('[Seat Hold Action] hold_arrived live session check error:', liveSessionErr.message || liveSessionErr);
+          return res.status(503).json({
+            success: false,
+            code: 'SEAT_CHECK_UNAVAILABLE',
+            error: 'Could Not Verify Seat Occupancy - Try Again',
+          });
+        }
+
+        const hasLiveTimedSession = Array.isArray(liveSessions) && liveSessions.length > 0;
+        const occupiedByTableSeat = Boolean(
+          tableSeat
+          && tableSeat.status === 'occupied'
+          && String(tableSeat.away_status || '').toLowerCase() !== 'held'
         );
-        if (occupiedByActivePlayer) {
+        const occupiedByGameSeat = Boolean(
+          gameSeat
+          && (gameSeat.status === 'occupied' || gameSeat.status === 'away')
+        );
+        if (hasLiveTimedSession || occupiedByTableSeat || occupiedByGameSeat) {
           return res.status(409).json({
             success: false,
-            error: 'Seat Is Already Occupied By An Active Player',
+            code: 'SEAT_OCCUPIED',
+            error: 'Seat Is Already Occupied Or Has An Active Timed Session',
           });
         }
 
