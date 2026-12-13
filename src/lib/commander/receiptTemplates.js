@@ -45,6 +45,44 @@ function safeImageUrl(url) {
   return escapeHtml(raw);
 }
 
+const RECEIPT_VERIFY_TOKEN_RE = /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+
+/**
+ * Pure client-safe verification URL resolver for printed receipts and thermal
+ * QR payloads. Accepts a pre-built safe verification URL or a signed `v1.*.*`
+ * token and returns `/commander/verify-receipt?t=...` (or '' when absent/invalid).
+ */
+export function resolveReceiptVerificationUrl(receipt) {
+  if (!receipt || typeof receipt !== 'object') return '';
+  const directUrl = String(
+    receipt.verification_url ?? receipt.verificationUrl ?? receipt.qr_verify_url ?? ''
+  ).trim();
+  if (directUrl) {
+    if (/^\/commander\/verify-receipt\?t=[A-Za-z0-9_.%-]+$/i.test(directUrl)) {
+      return directUrl;
+    }
+    if (/^https?:\/\/[^/\s]+\/commander\/verify-receipt\?t=[A-Za-z0-9_.%-]+$/i.test(directUrl)) {
+      return directUrl;
+    }
+  }
+  const token = String(receipt.verification_token ?? receipt.verificationToken ?? '').trim();
+  if (token && RECEIPT_VERIFY_TOKEN_RE.test(token)) {
+    return `/commander/verify-receipt?t=${encodeURIComponent(token)}`;
+  }
+  return '';
+}
+
+function receiptVerificationHtmlBlock(receipt) {
+  const verifyUrl = resolveReceiptVerificationUrl(receipt);
+  if (!verifyUrl) return '';
+  const qrImg = safeImageUrl(receipt?.verification_qr_data_url ?? receipt?.verificationQrDataUrl ?? '');
+  return `<div class="verify-block" data-receipt-verification-url="${escapeHtml(verifyUrl)}" style="margin-top:3mm;padding-top:2mm;border-top:1px dashed #000;text-align:center;">
+  <div style="font-size:10px;font-weight:bold;letter-spacing:0.5px;">TAMPER-EVIDENT VERIFICATION</div>
+  ${qrImg ? `<div style="margin:2mm 0;"><img src="${qrImg}" alt="Verification QR" style="width:28mm;height:28mm;object-fit:contain;" /></div>` : ''}
+  <div style="font-size:9px;word-break:break-all;margin-top:1mm;">${escapeHtml(verifyUrl)}</div>
+</div>`;
+}
+
 /* ── Formatting ───────────────────────────────────────────────── */
 
 function fmtDate(ts) {
@@ -347,6 +385,7 @@ function actionReceiptFragment(receipt) {
   const costNum = Number(cost);
   const chipsNum = Number(chips);
   const extraLines = Array.isArray(r.lines) ? r.lines : [];
+  const verificationHtml = receiptVerificationHtmlBlock(r);
 
   return `<div class="r">
   <div class="c b md">${escapeHtml(tournamentName)}</div>
@@ -355,6 +394,7 @@ function actionReceiptFragment(receipt) {
   ${Number.isFinite(costNum) && costNum > 0 ? `<div class="rw md"><span>Cost:</span><span class="b">$${escapeHtml(costNum.toLocaleString())}</span></div>` : ''}
   ${Number.isFinite(chipsNum) && chipsNum > 0 ? `<div class="rw md"><span>Chips Added:</span><span class="b">${escapeHtml(chipsNum.toLocaleString())}</span></div>` : ''}
   ${extraLines.map(line => `<div class="rw md"><span>${escapeHtml(line?.label ?? '')}</span><span class="b">${escapeHtml(line?.value ?? line ?? '')}</span></div>`).join('')}
+  ${verificationHtml}
   <div class="d"></div>
   <div class="c sm" style="margin-top:2mm;opacity:.6">${escapeHtml(stamp.toLocaleTimeString())}</div>
   <div class="c sm" style="opacity:.4;margin-top:1mm">Smarter.Poker</div>
@@ -794,6 +834,7 @@ export function buildCompVoucherHtml(receipts, options = {}) {
   <div style="text-align:center;font-size:24px;font-weight:bold;margin:6px 0;">$${Number(r.amount || 0).toFixed(2)}</div>
   <div style="border-top:1px dashed #000;margin:6px 0;"></div>
   <div style="display:flex;justify-content:space-between;margin:3px 0;"><span>Remaining Comps:</span><strong>$${Number(r.new_balance || 0).toFixed(2)}</strong></div>
+  ${receiptVerificationHtmlBlock(r)}
   <div style="text-align:center;font-size:10px;margin-top:8px;">Present This Voucher At Point Of Service.</div>
 </div>`).join('\n');
   return htmlDoc(options.title || 'Comp Redemption Voucher', '@page { size: 80mm auto; margin: 0; } body { margin: 0; padding: 2mm; }', body);
@@ -976,12 +1017,14 @@ function buildActionThermalPayload(r, defaultAction = 'Receipt') {
     }
   }
   lines.push({ label: 'Time', value: `${fmtDate(receipt.timestamp)} ${fmtTime(receipt.timestamp)}`.trim() });
+  const verifyUrl = resolveReceiptVerificationUrl(receipt);
 
   return {
     venueName: receipt.venueName ?? receipt.venue_name ?? 'Club Commander',
     title: `${actionType.toUpperCase()} RECEIPT`,
     lines,
     total: Number.isFinite(costNum) && costNum > 0 ? `$${costNum.toLocaleString()}` : '',
+    ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: 'Scan To Verify Receipt', verification_url: verifyUrl } : {}),
     footer: ['Smarter.Poker Club Commander'],
   };
 }
@@ -1100,20 +1143,24 @@ export function buildThermalReceiptsForJob(job, options = {}) {
   }
 
   if (receipts.some(isCompVoucherReceipt)) {
-    return receipts.filter(isCompVoucherReceipt).map((r) => ({
-      venueName: r.venue_name || fallbackVenue,
-      title: 'COMP REDEMPTION VOUCHER',
-      lines: [
-        { label: 'Voucher Code', value: r.voucher_code || 'VOUCHER' },
-        { label: 'Member', value: r.member_name || 'Member' },
-        ...(r.member_number ? [{ label: 'Member #', value: r.member_number }] : []),
-        { label: 'Redeem For', value: r.redemption_label || r.redemption_type || 'Comp Voucher' },
-        ...(Number(r.time_minutes_added) > 0 ? [{ label: 'Table Time', value: `+${r.time_minutes_added} Min` }] : []),
-        { label: 'Remaining', value: `$${Number(r.new_balance || 0).toFixed(2)}` },
-      ],
-      total: `$${Number(r.amount || 0).toFixed(2)}`,
-      footer: ['Present Voucher At Point Of Service', 'Smarter.Poker Club Commander'],
-    }));
+    return receipts.filter(isCompVoucherReceipt).map((r) => {
+      const verifyUrl = resolveReceiptVerificationUrl(r);
+      return {
+        venueName: r.venue_name || fallbackVenue,
+        title: 'COMP REDEMPTION VOUCHER',
+        lines: [
+          { label: 'Voucher Code', value: r.voucher_code || 'VOUCHER' },
+          { label: 'Member', value: r.member_name || 'Member' },
+          ...(r.member_number ? [{ label: 'Member #', value: r.member_number }] : []),
+          { label: 'Redeem For', value: r.redemption_label || r.redemption_type || 'Comp Voucher' },
+          ...(Number(r.time_minutes_added) > 0 ? [{ label: 'Table Time', value: `+${r.time_minutes_added} Min` }] : []),
+          { label: 'Remaining', value: `$${Number(r.new_balance || 0).toFixed(2)}` },
+        ],
+        total: `$${Number(r.amount || 0).toFixed(2)}`,
+        ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: 'Scan To Verify Voucher', verification_url: verifyUrl } : {}),
+        footer: ['Present Voucher At Point Of Service', 'Smarter.Poker Club Commander'],
+      };
+    });
   }
 
   if (receipts.some(isBagTagReceipt)) {
