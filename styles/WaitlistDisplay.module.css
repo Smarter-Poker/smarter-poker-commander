@@ -60,10 +60,11 @@
 .footer { padding: 0; border-top: 1px solid #aab8c5; }
 .footer :global(.cmd-tv-bottom-bar) { width: 100%; border-top: 0; }
 .footer :global(.cmd-tv-bottom-bar--with-qr) { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 6px 12px; }
-.footer :global(.cmd-tv-bottom-copy) { min-width: 0; }
-.footer :global(.cmd-tv-powered-by) { align-self: end; padding-bottom: 4px; }
-.footer p { margin: 0; overflow-wrap: anywhere; font-size: clamp(18px, calc(var(--tv-stage-w, 100vw) * 0.0165), 34px); line-height: 1.25; font-weight: 650; }
-.join { justify-self: end; align-self: center; display: flex; align-items: center; gap: 12px; font-weight: 800; font-size: clamp(16px, calc(var(--tv-stage-w, 100vw) * 0.0125), 24px); color: var(--ink); }
+.footer :global(.cmd-tv-bottom-copy) { display: contents; }
+.footer :global(.cmd-tv-floor-strip) { grid-column: 1; grid-row: 2; }
+.footer :global(.cmd-tv-powered-by) { grid-column: 2; grid-row: 2; align-self: center; }
+.footer p { grid-column: 1 / 3; grid-row: 1; margin: 0; overflow-wrap: anywhere; font-size: clamp(18px, calc(var(--tv-stage-w, 100vw) * 0.0165), 34px); line-height: 1.25; font-weight: 650; }
+.join { grid-column: 3; grid-row: 1 / 3; justify-self: end; align-self: center; display: flex; align-items: center; gap: 12px; font-weight: 800; font-size: clamp(16px, calc(var(--tv-stage-w, 100vw) * 0.0125), 24px); color: var(--ink); }
 .join svg { display: block; width: clamp(72px, calc(var(--tv-stage-h, 100vh) * 0.085), 120px); height: auto; aspect-ratio: 1; background: white; }
 @media (max-width: 559px) {
   .header { padding: 8px 12px; gap: 6px 12px; }
@@ -72,8 +73,9 @@
   .status { padding: 5px 12px; gap: 4px; }
   .grid { padding: 6px 10px; }
   .footer :global(.cmd-tv-bottom-bar--with-qr) { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
-  .footer :global(.cmd-tv-powered-by) { grid-row: 2; grid-column: 1 / -1; }
-  .join { grid-column: 2; grid-row: 1; gap: 8px; flex-direction: column; }
+  .footer p { grid-column: 1; }
+  .footer :global(.cmd-tv-powered-by) { grid-row: 3; grid-column: 1; font-size: 12px; }
+  .join { grid-column: 2; grid-row: 1 / 4; gap: 8px; flex-direction: column; }
 }
 :global(.cmd-tv-portrait) .board {
   width: 100%;

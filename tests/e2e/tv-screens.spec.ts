@@ -90,7 +90,7 @@ test('a TV reloads once, at a quiet moment, after a new release', async ({ page,
   let loads = 0;
   page.on('load', () => { loads++; });
   await page.goto(screenUrl('/commander/displays/waitlist'), { timeout: 90_000 });
-  await expect(page.getByText('Poker Waiting List')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('heading', { name: 'Waiting List', exact: true })).toBeVisible({ timeout: 30_000 });
   await page.clock.fastForward(5 * 60_000);
   expect(loads).toBe(1);
   // A takeover is on screen when the release lands: the reload waits for it.
@@ -106,7 +106,7 @@ test('a TV reloads once, at a quiet moment, after a new release', async ({ page,
   await page.evaluate(() => document.getElementById('fixture-takeover')?.remove());
   await page.clock.fastForward(20_000);
   await expect.poll(() => loads).toBe(2);
-  await expect(page.getByText('Poker Waiting List')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('heading', { name: 'Waiting List', exact: true })).toBeVisible({ timeout: 30_000 });
   expect(await page.evaluate(() => sessionStorage.getItem('commander_tv_reloaded_for_version'))).toBe('build-b');
   // The new page treats build-b as its own version and never reloads for it again.
   await page.clock.fastForward(15 * 60_000);
@@ -132,7 +132,7 @@ test('a scheduled dim veils the board, a takeover still shows over it, and the n
   const state = await installTvRoom(context, baseURL, { dimmed: true });
   await page.clock.install();
   await page.goto(screenUrl('/commander/displays/waitlist') + '&device_id=room-tv', { timeout: 90_000 });
-  await expect(page.getByText('Poker Waiting List')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('heading', { name: 'Waiting List', exact: true })).toBeVisible({ timeout: 30_000 });
   const veil = page.locator('[data-tv-dimmed]');
   await expect(veil).toBeVisible();
   const style = await veil.evaluate(el => { const cs = getComputedStyle(el); return { position: cs.position, bg: cs.backgroundColor, events: cs.pointerEvents, inset: [cs.top, cs.left, cs.right, cs.bottom].join(' ') }; });

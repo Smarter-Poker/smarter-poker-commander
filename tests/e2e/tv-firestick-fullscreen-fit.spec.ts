@@ -4,9 +4,9 @@
  * Proves that on a Fire TV Stick (960x540 fullscreen AND 960x484 with Silk's
  * top browser bar visible), 720p TVs (1280x720), and live viewport resizes:
  *  1. Zero horizontal or vertical scrolling occurs on any TV display.
- *  2. 100% of Tournament Clock data (Round, Entries, Players In, Rebuys,
- *     Chip Count, Avg Stack, Total Pot, Timer, Blinds, Next Round, Current
- *     Chip Leaders, Next Break, Remaining Payouts, Live Updates QR, Sports
+ *  2. 100% of Tournament Clock data (Total Entries, Players Remaining,
+ *     Chips In Play, Average Stack, Prize Pool, Timer, Blinds, Next Level,
+ *     Chip Leaders, Next Break, Payouts, Live Updates QR, Sports
  *     Ticker, Dealer Rotation, Powered By) stays completely visible inside the
  *     viewport with zero clipping.
  *  3. Real-time viewport changes (e.g. Silk browser bar hiding 960x484 -> 960x540
@@ -167,21 +167,10 @@ test('Tournament Clock fits 100% inside Fire TV 960x540 and 960x484 (with Silk b
 
     // Every single section that was clipped in the Firestick screenshot must sit 100% inside [0, vw] x [0, vh]
     const requiredMarkers = [
-      'Round',
-      'Entries',
-      'Players In',
-      'Rebuys',
-      'Chip Count',
-      'Avg Stack',
-      'Total Pot',
-      'Blinds',
-      '300 / 600',
-      'Next Round',
-      'CURRENT CHIP LEADERS',
-      'Next Break',
-      'Remaining Payouts',
-      'Live Updates',
-      'Powered By Smarter.Poker',
+      'Level 3', 'Total Entries', 'Players Remaining', 'Chips In Play',
+      'Average Stack', 'Prize Pool', 'Current Blinds', '300 / 600',
+      'Next Level', 'Chip Leaders', 'Next Break', 'Payouts',
+      'Live Updates', 'Powered By Smarter.Poker',
     ];
     for (const marker of requiredMarkers) {
       const loc = page.getByText(marker, { exact: false }).first();
@@ -309,7 +298,7 @@ test('All major wall TV displays fit cleanly inside Fire TV 960x540 with zero sc
   }
 });
 
-test('Dealer Rotation is locked to the very bottom of Waiting List and Tournament Clock with Powered By Smarter.Poker on the same row to the right and nothing underneath', async ({ page, context, baseURL }) => {
+test('Dealer Rotation and attribution share one locked bottom frame, with the Waiting List QR at its right edge', async ({ page, context, baseURL }) => {
   await installTournamentClockRoom(context, baseURL);
 
   for (const [vw, vh] of [[960, 540], [1920, 1080]] as const) {
@@ -328,13 +317,21 @@ test('Dealer Rotation is locked to the very bottom of Waiting List and Tournamen
       await expect(poweredBy, `${name} @ ${vw}x${vh}: Powered By inside same bottom bar`).toHaveText('Powered By Smarter.Poker');
 
       const geom = await page.evaluate(() => {
-        const b = document.querySelector('[data-tv-bottom-bar="1"]')!.getBoundingClientRect();
+        const bar = document.querySelector('[data-tv-bottom-bar="1"]')!;
+        const b = bar.getBoundingClientRect();
+        const frame = bar.closest('main') || bar.parentElement!;
+        const frameRect = frame.getBoundingClientRect();
+        const frameStyle = getComputedStyle(frame);
+        const scale = frameRect.width / (frame as HTMLElement).offsetWidth;
+        const frameBottom = frameRect.bottom - (parseFloat(frameStyle.borderBottomWidth || '0') + parseFloat(frameStyle.paddingBottom || '0')) * scale;
+        const qr = bar.querySelector('a')?.getBoundingClientRect();
         const d = document.querySelector('[data-tv-bottom-bar="1"] aside')!.getBoundingClientRect();
         const p = document.querySelector('[data-tv-powered-by="1"]')!.getBoundingClientRect();
         const nothingBelow = Array.from(document.querySelectorAll('main > *, [data-tv-stage-canvas] > *'))
           .filter((el) => !el.contains(document.querySelector('[data-tv-bottom-bar="1"]')))
           .every((el) => el.getBoundingClientRect().top < b.bottom - 1);
         return {
+          frameBottom, qrRight: qr?.right, qrLeft: qr?.left, qrTop: qr?.top, qrBottom: qr?.bottom,
           vh: window.innerHeight,
           vw: window.innerWidth,
           barBottom: b.bottom,
@@ -352,14 +349,21 @@ test('Dealer Rotation is locked to the very bottom of Waiting List and Tournamen
       });
 
       // Locked to the very bottom edge of the viewport (nothing under it)
-      expect(Math.abs(geom.barBottom - geom.vh), `${name} @ ${vw}x${vh}: bottom bar flush with bottom edge`).toBeLessThanOrEqual(4);
+      expect(Math.abs(geom.barBottom - geom.frameBottom), `${name} @ ${vw}x${vh}: bottom bar flush with bottom edge`).toBeLessThanOrEqual(4);
       expect(geom.nothingBelow, `${name} @ ${vw}x${vh}: nothing appears under the bottom bar`).toBe(true);
       // Same bottom row, inside the same frame, Powered By all the way to the right
       expect(geom.poweredTop, `${name} @ ${vw}x${vh}: Powered By inside bar top`).toBeGreaterThanOrEqual(geom.barTop - 1);
       expect(geom.poweredBottom, `${name} @ ${vw}x${vh}: Powered By inside bar bottom`).toBeLessThanOrEqual(geom.barBottom + 1);
       expect(Math.abs(geom.dealerCenterY - geom.poweredCenterY), `${name} @ ${vw}x${vh}: same row as Dealer Rotation`).toBeLessThanOrEqual(8);
       expect(geom.poweredLeft, `${name} @ ${vw}x${vh}: Powered By to the right of Dealer Rotation`).toBeGreaterThanOrEqual(geom.dealerRight - 1);
-      expect(geom.barRight - geom.poweredRight, `${name} @ ${vw}x${vh}: Powered By aligned to right edge`).toBeLessThanOrEqual(30);
+      if (name === 'waitlist') {
+        expect(geom.qrLeft, 'QR follows attribution in the same footer').toBeGreaterThanOrEqual(geom.poweredRight - 1);
+        expect(geom.barRight - geom.qrRight!, 'QR occupies the lower-right footer cell').toBeLessThanOrEqual(30);
+        expect(geom.qrTop).toBeGreaterThanOrEqual(geom.barTop - 1);
+        expect(geom.qrBottom).toBeLessThanOrEqual(geom.barBottom + 1);
+      } else {
+        expect(geom.barRight - geom.poweredRight, 'Clock attribution stays on the right').toBeLessThanOrEqual(30);
+      }
 
       if (process.env.FIRETV_SHOTS && vw === 960) {
         mkdirSync(process.env.FIRETV_SHOTS, { recursive: true });

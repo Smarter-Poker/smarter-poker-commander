@@ -1370,7 +1370,7 @@ export default function ClockDisplay() {
             nextBreak={nextBreakSec ? formatClock(nextBreakSec) : '--:--'} colorUp={nextColorUpLabel}
             leaders={chipLeaders}
             denominations={displayOpts.show_chip_colors && chipDenoms.length > 0 ? <div style={{ display: 'flex', gap: 8, fontSize: '1cqw' }}>{chipDenoms.map((ch, i) => <span key={i}><i style={{ display: 'inline-block', width: '.7em', height: '.7em', borderRadius: '50%', marginRight: 4, background: normalizeSdColor(ch.color, '#1054AE') }} />{ch.label || formatChipCount(ch.value)}</span>)}</div> : null}
-            qr={showQr && !previewParam && qrImageUrl ? <><img src={qrImageUrl} alt="Live Tournament Public Page QR Code" /><span>Live<br />Updates</span></> : null}
+            qr={showQr && !previewParam && qrImageUrl ? <><img src={qrImageUrl} alt="Live Tournament Public Page QR Code" /><span>Live Updates</span></> : null}
           />
         )}
 
