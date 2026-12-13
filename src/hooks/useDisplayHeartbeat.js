@@ -12,6 +12,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import { commanderFetch } from '../lib/commander/commanderFetch';
+import { deviceCredentialHeaders } from '../lib/commander/deviceCredentialClient';
 import { apiData, asArray } from '../lib/commander/apiShape';
 import {
   claimTvForceReload,
@@ -37,6 +38,7 @@ const SCREEN_TO_PATH = {
   dealers: '/commander/displays/dealers',
   leaderboard: '/commander/displays/leaderboard',
   clock: '/commander/displays/combined',
+  live_clock: '/commander/displays/live-clock',
   combined: '/commander/displays/combined',
   stream_overlay: '/commander/displays/stream-overlay',
 };
@@ -145,6 +147,11 @@ export function shouldNavigateToTargetScreen({
   const cur = currentUrl ? parseLocalScreenUrl(currentUrl) : null;
   const tgt = parseLocalScreenUrl(targetUrl);
   if (cur && tgt) {
+    // Auto-following live clock stays on the active tournament's clock-display
+    // until that event completes or staff switches the TV's display_mode.
+    if (cleanMode === 'live_clock' && cur.pathname.endsWith('/clock-display') && cur.params.get('auto_follow') === '1') {
+      return false;
+    }
     if (cur.pathname !== tgt.pathname) return true;
     if (cleanMode === 'stream_overlay') {
       for (const key of ['tournamentId', 'bg', 'position']) {
@@ -229,6 +236,8 @@ export default function useDisplayHeartbeat({
     const syncDevice = async () => {
       if (cancelled) return;
 
+      const credHeaders = deviceCredentialHeaders(venueId || deviceConfigRef.current?.venue_id, null);
+
       // 1. Send heartbeat with live fleet telemetry when venueId is known
       if (venueId && screenReady) {
         try {
@@ -237,9 +246,12 @@ export default function useDisplayHeartbeat({
             ? `${Math.round(window.innerWidth)}x${Math.round(window.innerHeight)}`
             : undefined;
           const orientation = resolveTvOrientation(router?.query?.orientation, deviceConfigRef.current);
+          const tvTele = typeof window !== 'undefined' && window.__commanderTvTelemetry && typeof window.__commanderTvTelemetry === 'object'
+            ? window.__commanderTvTelemetry
+            : null;
           await commanderFetch('/api/commander/displays/heartbeat', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...credHeaders },
             body: JSON.stringify({
               device_id: deviceId,
               venue_id: venueId,
@@ -248,17 +260,27 @@ export default function useDisplayHeartbeat({
               ...(appVersion ? { app_version: appVersion } : {}),
               ...(viewport ? { viewport } : {}),
               orientation,
+              ...(tvTele && typeof tvTele.is_fullscreen === 'boolean' ? { is_fullscreen: tvTele.is_fullscreen } : {}),
+              ...(tvTele && tvTele.wake_lock ? { wake_lock: tvTele.wake_lock } : {}),
+              ...(tvTele && Number.isFinite(tvTele.stage_scale) ? { stage_scale: tvTele.stage_scale } : {}),
+              ...(tvTele && Number.isFinite(tvTele.rotation_deg) ? { rotation_deg: tvTele.rotation_deg } : {}),
+              ...(tvTele && Number.isFinite(tvTele.overscan_pct) ? { overscan_pct: tvTele.overscan_pct } : {}),
+              ...(tvTele && typeof tvTele.is_fire_tv === 'boolean' ? { is_fire_tv: tvTele.is_fire_tv } : {}),
+              ...(tvTele && typeof tvTele.audio_unlocked === 'boolean' ? { audio_unlocked: tvTele.audio_unlocked } : {}),
             }),
             signal: controller.signal,
           });
         } catch { /* non-fatal network blip */ }
       }
 
-      // 2. Poll remote config (display_mode, rotation, orientation, audio, force_reload_nonce)
+      // 2. Poll remote config (display_mode, rotation, orientation, overscan, audio, identify, force_reload_nonce)
       try {
         const res = await commanderFetch(
           `/api/commander/displays/${encodeURIComponent(deviceId)}/config`,
-          { signal: controller.signal }
+          {
+            headers: credHeaders,
+            signal: controller.signal,
+          }
         );
         if (!res || !res.ok || cancelled) return;
         const json = await res.json().catch(() => null);
@@ -266,6 +288,11 @@ export default function useDisplayHeartbeat({
         const display = apiData(json).display || null;
         if (!display) return;
         setDeviceConfig(display);
+        if (typeof window !== 'undefined') {
+          try {
+            window.dispatchEvent(new CustomEvent('commander-tv-config', { detail: display }));
+          } catch { /* ignore */ }
+        }
         if (typeof onConfigRef.current === 'function') {
           onConfigRef.current(display);
         }
@@ -336,11 +363,19 @@ export default function useDisplayHeartbeat({
     };
   }, [disabled, deviceId, venueId, currentScreen, tournamentId, screenReady, isPreview, router, scheduleForceReload]);
 
-  // React immediately (<1s) to remote config or force_reload broadcast signals
-  useTvRealtime(venueId, () => {
-    syncNowRef.current?.();
+  // React immediately (<1s) to remote config, identify, or force_reload broadcast signals
+  useTvRealtime(venueId, (batch) => {
+    const events = Array.isArray(batch?.events) ? batch.events : (batch?.event ? [batch.event] : []);
+    if (events.includes('identify') && typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent('commander-tv-identify', { detail: batch?.payload || {} }));
+      } catch { /* ignore */ }
+    }
+    if (events.length === 0 || events.includes('config') || events.includes('force_reload')) {
+      syncNowRef.current?.();
+    }
   }, {
-    events: ['config', 'force_reload'],
+    events: ['config', 'force_reload', 'identify'],
     enabled: Boolean(!disabled && !isPreview && deviceId && venueId),
   });
 

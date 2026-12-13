@@ -44,4 +44,5 @@ tests/e2e/id-scanner-webserial.spec.ts
 tests/e2e/autoprint-star-tsp100iii.spec.ts
 tests/e2e/commander-visual-contract.spec.ts
 tests/e2e/tv-firestick-fullscreen-fit.spec.ts
+tests/e2e/firetv-pro-wall.spec.ts
 tests/e2e/table-tablet-qr-and-verify.spec.ts
