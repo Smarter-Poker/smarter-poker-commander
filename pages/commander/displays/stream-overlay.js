@@ -171,6 +171,22 @@ export default function TournamentStreamOverlay() {
 
   // Resolve tournamentId directly or auto-discover active/upcoming tournament for venueId
   // When ?table=N is provided without tournamentId, run in Cash Feature Table mode.
+  const isCashTableModeRef = useRef(isCashTableMode);
+  isCashTableModeRef.current = isCashTableMode;
+
+  useEffect(() => {
+    if (!router.isReady) return;
+    if (isCashTableMode) {
+      setResolvedTournamentId('');
+      setResolvedVenueId(queryVenueId);
+    } else {
+      setCashOverlay(null);
+      if (!queryTournamentId && queryVenueId) {
+        setDetectAttempt((n) => n + 1);
+      }
+    }
+  }, [router.isReady, isCashTableMode, queryTournamentId, queryVenueId]);
+
   useEffect(() => {
     if (!router.isReady) return;
     if (queryTournamentId) {
@@ -179,9 +195,7 @@ export default function TournamentStreamOverlay() {
       if (queryVenueId) setResolvedVenueId(queryVenueId);
       return;
     }
-    if (isCashTableMode) {
-      setResolvedTournamentId('');
-      setResolvedVenueId(queryVenueId);
+    if (isCashTableModeRef.current) {
       return;
     }
     if (!queryVenueId) {
@@ -214,7 +228,7 @@ export default function TournamentStreamOverlay() {
       });
 
     return () => controller.abort();
-  }, [router.isReady, queryTournamentId, queryVenueId, isCashTableMode, detectAttempt]);
+  }, [router.isReady, queryTournamentId, queryVenueId, detectAttempt]);
 
   // Keep looking while auto-detect has found nothing yet (tournament mode only).
   useEffect(() => {
