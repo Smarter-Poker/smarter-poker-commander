@@ -344,7 +344,7 @@ async function enterPinInModal(page: Page, pin: string, { preferKeypad = true } 
     }
   }
 
-  const confirmButton = modal.getByRole('button', { name: /^(Confirm|Verify|Verify PIN|Submit|Unlock)$/i }).first();
+  const confirmButton = modal.getByRole('button', { name: /^(Confirm|Confirm PIN|Verify|Verify PIN|Submit|Unlock)$/i }).first();
   if (await confirmButton.isVisible().catch(() => false)) {
     if (await confirmButton.isEnabled().catch(() => false)) {
       await confirmButton.click();

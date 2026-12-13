@@ -390,8 +390,9 @@ export function CashierAddTimeModal({
   );
 }
 
-export function CashierPinKeypad({ pinDigits, pinError, pinVerifying, onDigit, onDelete, onClose }) {
+export function CashierPinKeypad({ pinDigits, pinError, pinVerifying, onDigit, onDelete, onSubmit, onClose }) {
   const club = useConfirmationClub();
+  const canSubmit = !pinVerifying && pinDigits.length >= 4 && pinDigits.length <= 6;
   return (
     <div className="fixed inset-0 bg-black/70 z-[60] flex items-center justify-center" onClick={onClose}>
       <div className="bg-[#0A1829] border border-[#445E77] w-full max-w-xs rounded-2xl p-5" onClick={(e) => e.stopPropagation()}>
@@ -399,54 +400,70 @@ export function CashierPinKeypad({ pinDigits, pinError, pinVerifying, onDigit, o
           <Lock className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
           <span className="text-sm font-bold text-[#F2F7FF]">Enter Employee PIN</span><span className="normal-case">{club.name}</span>
         </div>
-        <div className="flex justify-center gap-3 mb-3">
-          {[0, 1, 2, 3].map((i) => (
+        <div className="flex justify-center gap-2.5 mb-3">
+          {[0, 1, 2, 3, 4, 5].map((i) => (
             <div
               key={i}
-              className={`w-4 h-4 rounded-full border-2 ${i < pinDigits.length ? 'bg-[#0C55C0] border-[#1054AE]' : 'border-[#5A7590]'}`}
+              className={`w-4 h-4 rounded-full border-2 ${
+                i < pinDigits.length
+                  ? 'bg-[#0C55C0] border-[#1054AE]'
+                  : i < 4
+                    ? 'border-[#5A7590]'
+                    : 'border-[#445E77]/60'
+              }`}
             />
           ))}
         </div>
-        {pinError && <p className="text-xs text-[#EF4444] text-center mb-2">{pinError}</p>}
+        {pinError && <p role="alert" className="text-xs text-[#EF4444] text-center mb-2">{pinError}</p>}
         {pinVerifying ? (
           <div className="flex justify-center py-4">
             <Loader2 className="w-5 h-5 text-[#F2F7FF] animate-spin" aria-hidden="true" />
           </div>
         ) : (
-          <div className="grid grid-cols-3 gap-2">
-            {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => (
+          <>
+            <div className="grid grid-cols-3 gap-2">
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => onDigit(String(d))}
+                  className="py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-lg font-bold active:bg-[#1B3753]"
+                >
+                  {d}
+                </button>
+              ))}
               <button
-                key={d}
                 type="button"
-                onClick={() => onDigit(String(d))}
+                onClick={onClose}
+                className="py-3 rounded-xl bg-[#EF4444]/10 text-[#EF4444] text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => onDigit('0')}
                 className="py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-lg font-bold active:bg-[#1B3753]"
               >
-                {d}
+                0
               </button>
-            ))}
+              <button
+                type="button"
+                aria-label="Delete Digit"
+                onClick={onDelete}
+                className="py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] flex items-center justify-center active:bg-[#1B3753]"
+              >
+                <Delete className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
             <button
               type="button"
-              onClick={onClose}
-              className="py-3 rounded-xl bg-[#EF4444]/10 text-[#EF4444] text-xs font-bold"
+              onClick={() => onSubmit?.()}
+              disabled={!canSubmit}
+              className="w-full mt-3 py-2.5 rounded-xl bg-[#0C55C0] text-white text-sm font-bold disabled:opacity-40"
             >
-              Cancel
+              Confirm PIN
             </button>
-            <button
-              type="button"
-              onClick={() => onDigit('0')}
-              className="py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-lg font-bold active:bg-[#1B3753]"
-            >
-              0
-            </button>
-            <button
-              type="button"
-              aria-label="Delete Digit"
-              onClick={onDelete}
-              className="py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] flex items-center justify-center active:bg-[#1B3753]"
-            >
-              <Delete className="w-5 h-5" aria-hidden="true" />
-            </button>
-          </div>
+          </>
         )}
       </div>
     </div>
@@ -1005,6 +1022,7 @@ export default function CashierSecondaryModals(props) {
           pinVerifying={props.pinVerifying}
           onDigit={props.onPinDigit}
           onDelete={props.onPinDelete}
+          onSubmit={props.onPinSubmit}
           onClose={props.onClosePin}
         />
       )}

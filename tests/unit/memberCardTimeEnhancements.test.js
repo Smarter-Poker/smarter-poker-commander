@@ -433,16 +433,17 @@ describe('2. src/lib/commander/cardTimeSlip.js formatting, escaping & zero-popup
       body: { appendChild: vi.fn() },
     };
     try {
-      const res = await printCardTimeSlip(
+      const printPromise = printCardTimeSlip(
         { id: RECEIPT_1, before_minutes: 180, after_minutes: 120, reason: 'Manual time deduction', actor_name: 'Morgan' },
         { first_name: 'Jane', last_name: 'Doe', member_number: 'CLUB-0042' },
         'Club JAQK',
       );
+      await vi.advanceTimersByTimeAsync(200);
+      const res = await printPromise;
       expect(res).toEqual({ printed: true, method: 'iframe' });
       expect(writtenHtml).toContain('Card Time Adjustment Receipt');
       expect(writtenHtml).toContain('3h 0m -&gt; 2h 0m');
       expect(writtenHtml).toContain('-60m');
-      vi.advanceTimersByTime(150);
       expect(focusSpy).toHaveBeenCalledTimes(1);
       expect(printSpy).toHaveBeenCalledTimes(1);
       listeners.afterprint?.();
@@ -495,12 +496,15 @@ describe('3. pages/commander/members/[id].js source contracts', () => {
 
   it('enforces MANAGER_ROLES on Deduct Time, Reverse Adjustment, and Ban/Reinstate while keeping CASHIER_VIEW_ROLES on Add Time, Suspend, and Notes via unified StaffPinModal + scoped override cache', () => {
     expect(src).toContain('{ requiredRoles = CASHIER_VIEW_ROLES } = {}');
+    expect(src).toContain('if (submittingAction) return;');
     expect(src).toContain('<StaffPinModal');
     expect(src).toContain('purpose="override"');
     expect(src).toContain('const allowCache = hasRole(staffSession, roles)');
     expect(src).toContain('getCachedVerifiedStaffPin(venueId, roles)');
+    expect(src).toContain('clearCachedVerifiedStaffPin(venueId)');
+    expect(src).toContain('cacheVerifiedStaffPin(venueId, verifiedStaff)');
     expect(src).toContain('requiredRoles={pinModal?.requiredRoles || CASHIER_VIEW_ROLES}');
-    expect(src).toContain('cachePin={Boolean(pinModal?.allowCache)}');
+    expect(src).toContain('cachePin={false}');
     expect(src).toContain('Manager PIN Required For This Action');
     expect(src).toContain('{ requiredRoles: isDeduct ? MANAGER_ROLES : CASHIER_VIEW_ROLES }');
     expect(src).toContain('{ requiredRoles: MANAGER_ROLES }');
@@ -515,6 +519,7 @@ describe('3. pages/commander/members/[id].js source contracts', () => {
     expect(src).toContain('Reason For Reversal (Optional)');
     expect(src).toContain('Reverse With Manager PIN');
     expect(src).toContain('handleReplaceLostCard');
+    expect(src).not.toContain('handleRotateLostCard');
     expect(src).toContain('/rotate-qr');
     expect(src).not.toContain('window.open(');
     expect(src).not.toMatch(/[\u2013\u2014]/);
