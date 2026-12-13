@@ -19,7 +19,7 @@ type Card = { id: string; title: string; features: readonly Feature[] };
 
 const EXPECTED_CARDS: readonly Card[] = [
   {
-    id: 'waitlist', title: 'Waitlist', features: [
+    id: 'waitlist', title: 'Waiting List & Player Management', features: [
       ['Desk View', '/commander/waitlist/desk'],
       ['Player Maintenance', '/commander/members'],
       ['Player Kiosk', '/commander/kiosk'],
@@ -581,11 +581,11 @@ test('both Back controls return a PIN-gated report to its tool menu', async ({ p
 test('native tools dialog traps keyboard focus and restores its opener after Escape or Close', async ({ page, dashboard }) => {
   await page.setViewportSize({ width: 393, height: 900 });
   await dashboard.open();
-  const trigger = roomTrigger(page, 'Waitlist');
+  const trigger = roomTrigger(page, 'Waiting List & Player Management');
   const originalOverflow = await page.evaluate(() => document.body.style.overflow);
   await trigger.focus();
   await page.keyboard.press('Enter');
-  const dialog = roomDialog(page, 'Waitlist');
+  const dialog = roomDialog(page, 'Waiting List & Player Management');
   const close = dialog.getByRole('button', { name: 'Close Tools', exact: true });
   await expect(close).toBeFocused();
   await page.keyboard.press('Shift+Tab');
@@ -615,9 +615,9 @@ test('mobile category cards and direct bookmarks open the correct full tool list
   await expect(roomDialog(page, 'Tables & Floor')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await roomTrigger(page, 'Waitlist').click();
+  await roomTrigger(page, 'Waiting List & Player Management').click();
   await expect(page).toHaveURL(/\/commander\/dashboard\?card=waitlist$/);
-  await expect(roomDialog(page, 'Waitlist')).toBeVisible();
+  await expect(roomDialog(page, 'Waiting List & Player Management')).toBeVisible();
   await dashboard.open('/commander/dashboard?card=reports');
   await expect(roomDialog(page, 'Reports & System')).toBeVisible();
   await expect(roomDialog(page, 'Reports & System').getByRole('button')).toHaveCount(21);
