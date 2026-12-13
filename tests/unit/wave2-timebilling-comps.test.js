@@ -633,7 +633,13 @@ describe('Comps APIs (CP-P0-1, CP-P0-3, CP-P0-5, CP-P1-1)', () => {
 
 describe('Page Source Invariants (time-billing.js & comps.js)', () => {
   const tbSrc = readFileSync(join(ROOT, 'pages/commander/time-billing.js'), 'utf8');
-  const compsSrc = readFileSync(join(ROOT, 'pages/commander/comps.js'), 'utf8');
+  const compsSrc = [
+    'pages/commander/comps.js',
+    'src/components/commander/comps/tabs/compsShared.js',
+    'src/components/commander/comps/tabs/CompsIssueTab.jsx',
+    'src/components/commander/comps/tabs/CompsRedeemTab.jsx',
+    'src/components/commander/comps/tabs/CompsRatesTab.jsx',
+  ].map((p) => readFileSync(join(ROOT, p), 'utf8')).join('\n');
 
   it('time-billing.js never double-posts to /api/commander/cashier on Stop and enforces paying submit lock', () => {
     expect(tbSrc).not.toMatch(/\/api\/commander\/cashier/);

@@ -347,7 +347,10 @@ describe('Currency Reports panel reading', () => {
   });
 
   it('Close Day lists Currency Reports without blocking the close, Daily Summary shows the section', () => {
-    const close = read('pages/commander/close-day.js');
+    const close = [
+      'pages/commander/close-day.js',
+      'src/components/commander/close-day/CloseDayStep1Tables.jsx',
+    ].map(read).join('\n');
     expect(close).toContain('<CurrencyReportsPanel venueId={venueId} variant="checklist"');
     expect(close).not.toMatch(/allClear[^\n]*currency/i);
     expect(read('pages/commander/reports/daily-summary.js')).toContain('variant="section"');

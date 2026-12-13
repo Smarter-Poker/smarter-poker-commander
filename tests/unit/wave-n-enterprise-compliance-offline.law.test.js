@@ -589,7 +589,10 @@ describe('Wave N.2 — Tamper-Evident Audit Hash Chain, Dual-Approval Thresholds
     expect(settingsPage).toContain('variance_tolerance_usd');
     expect(settingsPage).toContain('/api/commander/reports/regulatory-audit-pack');
 
-    const closeDayPage = read('pages/commander/close-day.js');
+    const closeDayPage = [
+      'pages/commander/close-day.js',
+      'src/components/commander/close-day/CloseDayStep3BlindCount.jsx',
+    ].map(read).join('\n');
     expect(closeDayPage, 'close-day.js must lazy-load AnomalyRadarPanel with ssr: false').toMatch(
       /const\s+AnomalyRadarPanel\s*=\s*dynamic\(\s*\(\)\s*=>\s*import\([^)]*AnomalyRadarPanel['"]\)\s*,\s*\{\s*ssr:\s*false\s*\}\s*\)/s
     );

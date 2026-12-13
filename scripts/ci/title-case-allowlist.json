@@ -2,12 +2,12 @@
   "$comment": "Sentence-case texts the Title Case law (tests/unit/titleCase.law.test.js, scripts/title-case-scan.mjs) deliberately leaves alone. Each is a STORED or COMPARED value that happens to read like a label, so changing its case would break data, not fix copy. Add an entry only with the reason the text is a machine value; a real UI label never belongs here.",
   "entries": [
     {
-      "file": "pages/commander/high-hands.js",
+      "file": "src/components/commander/high-hands/highHandsShared.js",
       "text": "Four of a Kind",
       "reason": "hand_type value saved to high_hands rows and a key of RANK_SCORES; existing rows hold this exact text"
     },
     {
-      "file": "pages/commander/high-hands.js",
+      "file": "src/components/commander/high-hands/highHandsShared.js",
       "text": "Three of a Kind",
       "reason": "hand_type value saved to high_hands rows and a key of RANK_SCORES; existing rows hold this exact text"
     },

@@ -186,11 +186,13 @@ const readSource = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 // Load real pure helper functions from JSX .js page files (Vite does not
 // transform JSX in .js imports, so evaluate only the pure helper preamble).
 function loadHighHandsHelpers() {
-  const src = readSource('pages/commander/high-hands.js');
-  const start = src.indexOf('const CARD_RANKS = [');
-  const end = src.indexOf('function getSuitColor(');
+  // Moved out of the page with the high-hands split; the page re-exports evaluatePokerHand.
+  const src = readSource('src/components/commander/high-hands/highHandsShared.js');
+  const start = src.indexOf('export const CARD_RANKS = [');
+  const end = src.indexOf('export function getSuitColor(');
   const snippet = src.slice(start, end)
     .replace(/export function /g, 'function ')
+    .replace(/export const /g, 'const ')
     .replace(/Icon:\s*\w+/g, 'Icon: null');
   const factory = new Function(`${snippet}\nreturn { evaluatePokerHand };`);
   return factory();
@@ -303,7 +305,10 @@ describe('Wave 4C — High Hands P0 Fixes & P1 Upgrades', () => {
   });
 
   it('high-hands.js preserves allowlisted DB strings and uses venue businessDateKey for Previous Hands (HH-P0-1)', () => {
-    const src = readSource('pages/commander/high-hands.js');
+    const src = [
+      'pages/commander/high-hands.js',
+      'src/components/commander/high-hands/highHandsShared.js',
+    ].map(readSource).join('\n');
     expect(src).toContain("'Four of a Kind'");
     expect(src).toContain("'Three of a Kind'");
     expect(src).not.toContain('.startsWith(today)');

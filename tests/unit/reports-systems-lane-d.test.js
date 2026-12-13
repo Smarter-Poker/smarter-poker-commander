@@ -10,7 +10,14 @@ const read = (p) => fs.readFileSync(p, 'utf8');
 const settings = read('pages/commander/settings.js');
 const settingsBilling = read('src/components/commander/settings/SettingsBillingPanel.jsx');
 const css = read('src/components/commander/settings/SettingsPage.module.css');
-const closeDay = read('pages/commander/close-day.js');
+const closeDay = [
+  'pages/commander/close-day.js',
+  'src/components/commander/close-day/closeDayShared.js',
+  'src/components/commander/close-day/CloseDayStep1Tables.jsx',
+  'src/components/commander/close-day/CloseDayStep2ZReport.jsx',
+  'src/components/commander/close-day/CloseDayStep3BlindCount.jsx',
+  'src/components/commander/close-day/CloseDayHistoryModal.jsx',
+].map(read).join('\n');
 const systemInfo = read('pages/commander/system-info.js');
 const batch = read('src/components/commander/system/TestBatchReview.jsx');
 

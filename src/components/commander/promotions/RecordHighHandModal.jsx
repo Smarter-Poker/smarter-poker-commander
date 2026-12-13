@@ -1,15 +1,17 @@
 /**
  * Record High Hand Modal (extracted from pages/commander/promotions.js).
- * Supports felt photo proof upload/URL and request-level idempotency.
+ * Supports felt photo proof upload/URL, request-level idempotency, and
+ * 1-tap Seated-Player Picker with live self-exclusion eligibility check (Phase 4 Item #21).
  */
 import { useEffect, useState } from 'react';
-import { DollarSign, Loader2, Trophy, X } from 'lucide-react';
+import { AlertTriangle, DollarSign, Info, Loader2, Trophy, X } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
 import { makeIdempotencyKey } from '../../../lib/commander/promoPayoutSlip';
 import { canDo, reasonFor } from '../../../lib/commander/promotionRoles';
 import { SatinButton, SatinDialog } from '../shared/Satin';
 import FeltPhotoPickerField from './FeltPhotoPickerField';
+import SeatedPlayersPicker from '../high-hands/SeatedPlayersPicker';
 import { HAND_RANKS, extractError } from './tabs/promotionsShared';
 
 export default function RecordHighHandModal({ isOpen, onClose, onSubmit, onError, venueId, staff, promotionId = null }) {
@@ -18,6 +20,11 @@ export default function RecordHighHandModal({ isOpen, onClose, onSubmit, onError
 
   const [formData, setFormData] = useState({
     player_name: '',
+    member_id: null,
+    player_id: null,
+    selected_seat_number: null,
+    selected_excluded: false,
+    selected_unlinked: false,
     hand_description: '',
     hand_rank: 8,
     table_number: '',
@@ -37,8 +44,21 @@ export default function RecordHighHandModal({ isOpen, onClose, onSubmit, onError
     }));
   }, [isOpen, canSetPrize, canAutoVerify]);
 
+  function handleSelectSeatedPlayer(player) {
+    setErrorText('');
+    setFormData((prev) => ({
+      ...prev,
+      player_name: player.display_name || '',
+      member_id: player.member_id || player.id || null,
+      player_id: player.user_id || null,
+      selected_seat_number: player.seat_number ?? null,
+      selected_excluded: Boolean(player.excluded),
+      selected_unlinked: !player.linked,
+    }));
+  }
+
   async function handleSubmit() {
-    if (!formData.player_name.trim() || !formData.hand_description.trim()) return;
+    if (!formData.player_name.trim() || !formData.hand_description.trim() || formData.selected_excluded) return;
     setSubmitting(true);
     setErrorText('');
     try {
@@ -55,6 +75,8 @@ export default function RecordHighHandModal({ isOpen, onClose, onSubmit, onError
           venue_id: venueId,
           promotion_id: promotionId || null,
           player_name: formData.player_name.trim(),
+          member_id: formData.member_id || null,
+          player_id: formData.player_id || null,
           hand_description: formData.hand_description.trim(),
           hand_rank: Number(formData.hand_rank) || 8,
           table_number: formData.table_number ? parseInt(formData.table_number, 10) : null,
@@ -76,6 +98,11 @@ export default function RecordHighHandModal({ isOpen, onClose, onSubmit, onError
         onClose();
         setFormData({
           player_name: '',
+          member_id: null,
+          player_id: null,
+          selected_seat_number: null,
+          selected_excluded: false,
+          selected_unlinked: false,
           hand_description: '',
           hand_rank: 8,
           table_number: '',
@@ -130,15 +157,82 @@ export default function RecordHighHandModal({ isOpen, onClose, onSubmit, onError
           </div>
         )}
 
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <label className="block text-sm font-medium text-white mb-2">Table Number</label>
+            <input
+              type="text"
+              value={formData.table_number}
+              onChange={(e) => setFormData((prev) => ({
+                ...prev,
+                table_number: e.target.value,
+                selected_seat_number: null,
+              }))}
+              placeholder="E.g., 5"
+              className="cmd-input w-full min-h-[44px]"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-white mb-2">Prize Amount</label>
+            <div className="relative">
+              <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
+              <input
+                type="number"
+                disabled={!canSetPrize || submitting}
+                title={canSetPrize ? undefined : reasonFor('highhand.prize')}
+                value={canSetPrize ? formData.prize_amount : ''}
+                placeholder={canSetPrize ? '500' : 'Floor Sets Prize'}
+                onChange={(e) => setFormData((prev) => ({ ...prev, prize_amount: e.target.value }))}
+                className="cmd-input w-full min-h-[44px] pl-10 disabled:opacity-50"
+              />
+            </div>
+          </div>
+        </div>
+
+        <SeatedPlayersPicker
+          venueId={venueId}
+          tableNumber={formData.table_number}
+          selectedSeatNumber={formData.selected_seat_number}
+          onSelectPlayer={handleSelectSeatedPlayer}
+          disabled={submitting}
+        />
+
         <div>
           <label className="block text-sm font-medium text-white mb-2">Player Name</label>
           <input
             type="text"
             value={formData.player_name}
-            onChange={(e) => setFormData((prev) => ({ ...prev, player_name: e.target.value }))}
+            onChange={(e) => setFormData((prev) => ({
+              ...prev,
+              player_name: e.target.value,
+              member_id: null,
+              player_id: null,
+              selected_seat_number: null,
+              selected_excluded: false,
+              selected_unlinked: false,
+            }))}
             placeholder="E.g., John Smith"
             className="cmd-input w-full min-h-[44px]"
           />
+          {formData.selected_excluded && (
+            <div
+              role="alert"
+              data-testid="seated-player-excluded-badge"
+              className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/45 text-xs font-bold text-[#FCA5A5]"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              Self-Excluded - Ineligible
+            </div>
+          )}
+          {!formData.selected_excluded && formData.selected_unlinked && (
+            <div
+              data-testid="seated-player-unlinked-badge"
+              className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#BDD0E2]"
+            >
+              <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              Unlinked Member
+            </div>
+          )}
         </div>
 
         <div>
@@ -163,34 +257,6 @@ export default function RecordHighHandModal({ isOpen, onClose, onSubmit, onError
             placeholder="E.g., Aces Full Of Kings, Quad Jacks"
             className="cmd-input w-full min-h-[44px]"
           />
-        </div>
-
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className="block text-sm font-medium text-white mb-2">Table Number</label>
-            <input
-              type="text"
-              value={formData.table_number}
-              onChange={(e) => setFormData((prev) => ({ ...prev, table_number: e.target.value }))}
-              placeholder="E.g., 5"
-              className="cmd-input w-full min-h-[44px]"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-white mb-2">Prize Amount</label>
-            <div className="relative">
-              <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
-              <input
-                type="number"
-                disabled={!canSetPrize || submitting}
-                title={canSetPrize ? undefined : reasonFor('highhand.prize')}
-                value={canSetPrize ? formData.prize_amount : ''}
-                placeholder={canSetPrize ? '500' : 'Floor Sets Prize'}
-                onChange={(e) => setFormData((prev) => ({ ...prev, prize_amount: e.target.value }))}
-                className="cmd-input w-full min-h-[44px] pl-10 disabled:opacity-50"
-              />
-            </div>
-          </div>
         </div>
 
         <FeltPhotoPickerField
@@ -225,7 +291,7 @@ export default function RecordHighHandModal({ isOpen, onClose, onSubmit, onError
         <SatinButton
           variant="primary"
           onClick={handleSubmit}
-          disabled={!formData.player_name.trim() || !formData.hand_description.trim() || submitting}
+          disabled={!formData.player_name.trim() || !formData.hand_description.trim() || formData.selected_excluded || submitting}
           className="w-full min-h-[48px] font-bold flex items-center justify-center gap-2"
         >
           {submitting ? <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" /> : <Trophy className="w-5 h-5" aria-hidden="true" />}
