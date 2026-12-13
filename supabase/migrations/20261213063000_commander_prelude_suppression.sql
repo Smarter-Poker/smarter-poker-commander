@@ -128,4 +128,28 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.commander_record_prelude_receipt(jsonb) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.commander_record_prelude_receipt(jsonb) TO service_role;
+-- Prove the non-mutating refusal paths before installation commits. Each
+-- subtransaction always unwinds; behavioral writes are qualified in isolated PG.
+-- @probe-for: public.commander_record_prelude_suppression
+DO $probe$
+BEGIN
+  IF public.commander_record_prelude_suppression(NULL,'opt_out',NULL)
+     IS DISTINCT FROM '{"success":false,"reason":"invalid_phone"}'::jsonb THEN
+    RAISE EXCEPTION 'Prelude suppression refusal probe failed';
+  END IF;
+  RAISE EXCEPTION 'probe-unwind';
+EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;
+END $probe$;
+-- @probe-for: public.commander_record_prelude_receipt
+DO $probe$
+BEGIN
+  IF public.commander_record_prelude_receipt('{}'::jsonb)
+     IS DISTINCT FROM '{"success":false,"recorded":false,"reason":"invalid_event"}'::jsonb THEN
+    RAISE EXCEPTION 'Prelude receipt refusal probe failed';
+  END IF;
+  RAISE EXCEPTION 'probe-unwind';
+EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;
+END $probe$;
 COMMIT;
