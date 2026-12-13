@@ -17,7 +17,7 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import { Monitor, Users, Loader2, Trophy, Timer, Armchair, ScanLine, Maximize2, ChevronDown, ChevronUp, Link2, Activity, Send, MessageSquare } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinPanel } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -26,7 +26,7 @@ import { useConfirmAction } from "../../src/components/commander/shared/ConfirmM
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../src/components/commander/shared/ClubArenaTable';
-import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { apiData, asArray, readJson, apiError } from '../../src/lib/commander/apiShape';
 import { playSuccess, playClockWarning } from '../../src/lib/commander/soundEngine';
 import { floorAttentionRows, floorFeeds } from '../../src/lib/commander/floorAttention';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
@@ -37,6 +37,8 @@ import {
     FloorWriteRecoveryBanner,
     isNetworkInterruptionError,
 } from '../../src/lib/commander/floorReconnectRecovery';
+import { supabase } from '../../src/lib/supabase';
+import { HARDWARE_SCAN_EVENT } from '../../src/lib/commander/hardwareWedge';
 
 const TableTabletModals = dynamic(
     () => import('../../src/components/commander/tablets/TableTabletModals'),
@@ -96,13 +98,92 @@ async function parseApiResponse(res) {
     let json = null;
     try { json = await res.json(); } catch (e) { /* empty or non-JSON body */ }
     if (!res.ok) {
-        const msg = (json && (json.error?.message || (typeof json.error === 'string' ? json.error : null) || json.message))
-            || (res.status === 401 ? 'Session Expired - Sign In Again'
-            :  res.status === 403 ? 'Not Permitted For This Venue'
-            :  `Request Failed (${res.status})`);
+        const fallback = res.status === 401 ? 'Session Expired - Sign In Again'
+            : res.status === 403 ? 'Not Permitted For This Venue'
+            : `Request Failed (${res.status})`;
+        const msg = apiError(json, fallback);
         return { ...(json || {}), success: false, error: msg, httpStatus: res.status };
     }
+    if (json && json.success === false) {
+        return { ...json, error: apiError(json, 'Request Failed'), httpStatus: res.status };
+    }
     return { ...(json || {}), httpStatus: res.status };
+}
+
+export function formatOrdinal(n) {
+    const num = Number(n);
+    if (!Number.isFinite(num) || num <= 0) return String(n ?? '');
+    const mod100 = num % 100;
+    if (mod100 >= 11 && mod100 <= 13) return `${num}th`;
+    const mod10 = num % 10;
+    if (mod10 === 1) return `${num}st`;
+    if (mod10 === 2) return `${num}nd`;
+    if (mod10 === 3) return `${num}rd`;
+    return `${num}th`;
+}
+
+export function isTournamentSeatPendingVerification(seatTaken) {
+    if (!seatTaken || typeof seatTaken !== 'object') return false;
+    return Boolean(
+        seatTaken.pending_verification
+        || seatTaken.verified === false
+        || seatTaken.status === 'registered'
+        || seatTaken.status === 'seated'
+    );
+}
+
+export function reconcileFleetWrite(pending, { freshDisplays = null, freshDirectives = null, readinessDetails = null } = {}) {
+    const meta = pending?.meta || {};
+    if (meta.kind === 'send_directive' && Array.isArray(freshDirectives)) {
+        const matched = freshDirectives.some((d) => (
+            d && d.message === meta.payload?.message
+            && JSON.stringify(d.target_tables) === JSON.stringify(meta.payload?.target_tables)
+        ));
+        if (matched) return { confirmed: true, message: 'Floor Directive Confirmed After Reconnect' };
+    }
+    if (meta.kind === 'dismiss_directive' && Array.isArray(freshDirectives)) {
+        const stillActive = freshDirectives.some((d) => d && String(d.id) === String(meta.directiveId));
+        if (!stillActive) return { confirmed: true, message: 'Directive Dismissal Confirmed After Reconnect' };
+    }
+    if (meta.kind === 'revoke_device' && freshDisplays) {
+        const devices = freshDisplays[meta.tableNumber] || [];
+        const stillPresent = devices.some((d) => d.device_id === meta.deviceId);
+        if (!stillPresent) return { confirmed: true, message: 'Tablet Revocation Confirmed After Reconnect' };
+    }
+    if (meta.kind === 'revoke_table' && freshDisplays) {
+        const devices = freshDisplays[meta.tableNumber] || [];
+        if (devices.length === 0) return { confirmed: true, message: 'Table Revocation Confirmed After Reconnect' };
+    }
+    if (meta.kind === 'unpair_all' && freshDisplays) {
+        const remaining = Object.values(freshDisplays).flat();
+        if (remaining.length === 0) return { confirmed: true, message: 'All Tablets Unpair Confirmed After Reconnect' };
+    }
+    if (meta.kind === 'ping_tablet' && Array.isArray(readinessDetails)) {
+        const cutoffMs = Number(meta.startedAt || pending?.interruptedAt || 0) - 5000;
+        const matched = readinessDetails.find((d) => (
+            Number(d?.table_number) === Number(meta.tableNumber)
+            && d?.ping_requested_at
+            && Date.parse(d.ping_requested_at) >= cutoffMs
+        ));
+        if (matched) {
+            return {
+                confirmed: true,
+                message: `Ping For Table ${meta.tableNumber} Confirmed After Reconnect`,
+                ping_requested_at: matched.ping_requested_at,
+            };
+        }
+    }
+    if (meta.kind === 'reassign_tablet' && freshDisplays) {
+        const p = meta.payload || {};
+        const fromDevices = freshDisplays[p.from_table] || [];
+        const stillOnOldTable = p.device_id
+            ? fromDevices.some((d) => d.device_id === p.device_id)
+            : fromDevices.length > 0;
+        if (!stillOnOldTable) {
+            return { confirmed: true, message: `Tablet Reassignment To Table ${p.to_table} Confirmed After Reconnect` };
+        }
+    }
+    return { confirmed: false };
 }
 
 function isTournamentTable(table) {
@@ -127,11 +208,11 @@ function formatTime(seconds) {
     return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-function getTimerColor(seconds) {
+export function getTimerColor(seconds) {
     if (seconds <= 0) return '#EF4444';
     if (seconds <= 300) return '#EF4444';   // < 5 min - red
-    if (seconds <= 900) return '#1054AE';   // < 15 min - yellow
-    return '#1054AE';                       // ice blue
+    if (seconds <= 900) return '#FCA5A5';   // < 15 min - low-time warning (SMARTERDESIGN alert frost)
+    return '#1054AE';                       // normal cobalt
 }
 
 // ── Haptic feedback for tablet buttons ──
@@ -210,8 +291,10 @@ export default function TableTabletsPage() {
     const [scanCameraActive, setScanCameraActive] = useState(false);
     const [scanResult, setScanResult] = useState(null);
     const [scanError, setScanError] = useState('');
+    const [dealerScanSubmitting, setDealerScanSubmitting] = useState(false);
     const [manualDealerCode, setManualDealerCode] = useState('');
     const [manualSeatCode, setManualSeatCode] = useState('');
+    const [seatCameraFacing, setSeatCameraFacing] = useState('environment');
     const [addTimeModal, setAddTimeModal] = useState(null); // { tableNumber, seatNumber, playerName }
     const [addTimeMinutes, setAddTimeMinutes] = useState('60');
     const [crossTableMoveFor, setCrossTableMoveFor] = useState(null); // { seat, player_name, tableNumber, isTourn, entryId, tournId }
@@ -274,6 +357,9 @@ export default function TableTabletsPage() {
     const [seatScanner, setSeatScanner] = useState(null); // { tableNumber, seatNumber }
     const seatScannerVideoRef = useRef(null);
     const seatScannerStreamRef = useRef(null);
+    const scannerGenRef = useRef(0);
+    const seatScannerTimeoutRef = useRef(null);
+    const handleSeatScanRef = useRef(null);
     const [movingPlayer, setMovingPlayer] = useState(null); // { seat, player_name, tableNumber }
     // Call Clock (60-second countdown)
     const [callClockSeconds, setCallClockSeconds] = useState(null);
@@ -448,6 +534,8 @@ export default function TableTabletsPage() {
     // ── Cleanup camera streams on unmount - prevents tablet camera resource leaks ──
     useEffect(() => {
         return () => {
+            scannerGenRef.current += 1;
+            if (seatScannerTimeoutRef.current) { clearTimeout(seatScannerTimeoutRef.current); seatScannerTimeoutRef.current = null; }
             if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
             if (seatScannerStreamRef.current) { seatScannerStreamRef.current.getTracks().forEach(t => t.stop()); seatScannerStreamRef.current = null; }
             if (scanIntervalRef.current) { clearInterval(scanIntervalRef.current); scanIntervalRef.current = null; }
@@ -488,7 +576,7 @@ export default function TableTabletsPage() {
             const json = await parseApiResponse(res);
             if (json.success && json.data?.staff) {
                 const role = apiData(json).staff.role;
-                if (role === 'owner' || role === 'manager') {
+                if (role === 'owner' || role === 'manager' || role === 'admin') {
                     // Unlock!
                     playSuccess();
                     setLockedTable(null);
@@ -497,10 +585,10 @@ export default function TableTabletsPage() {
                     setPinValue('');
                     localStorage.removeItem('tablet_locked_table');
                 } else {
-                    setPinError('Owner Or Manager PIN Required');
+                    setPinError('Owner, Manager, Or Admin PIN Required');
                 }
             } else {
-                setPinError(json.error || 'Invalid PIN');
+                setPinError(apiError(json, 'Invalid PIN'));
             }
         } catch {
             setPinError('Network Error - Try Again');
@@ -587,22 +675,35 @@ export default function TableTabletsPage() {
                     tablesArr = tablesArr.map(t => {
                         const tNum = t.table_number || t.number;
 
-                        // Tournament table - merge entry data
+                        // Tournament table - merge entry data (preserving verification status & chip counts)
                         if (isTournamentTable(t) && tournamentEntriesByTable[tNum]) {
                             const tData = tournamentEntriesByTable[tNum];
                             return {
                                 ...t,
                                 _tournamentData: tData.tournament,
                                 _tournamentStats: tData.stats,
-                                seats: tData.players.map(p => ({
-                                    seat_number: p.seat_number,
-                                    player_name: p.player_name,
-                                    entry_id: p.entry_id,
-                                    tournament_id: tData.tournament_id,
-                                    current_chips: p.current_chips,
-                                    rebuy_count: p.rebuy_count || 0,
-                                    addon_taken: p.addon_taken || false,
-                                    status: 'occupied' }))
+                                seats: tData.players.map(p => {
+                                    const entryStatus = p.status || 'active';
+                                    const verified = typeof p.verified === 'boolean'
+                                        ? p.verified
+                                        : (Boolean(p.verified_at) || entryStatus === 'active');
+                                    const pendingVerification = typeof p.pending_verification === 'boolean'
+                                        ? p.pending_verification
+                                        : (!verified || entryStatus === 'registered' || entryStatus === 'seated');
+                                    return {
+                                        seat_number: p.seat_number,
+                                        player_name: p.player_name,
+                                        entry_id: p.entry_id,
+                                        tournament_id: tData.tournament_id,
+                                        current_chips: p.current_chips,
+                                        rebuy_count: p.rebuy_count || 0,
+                                        addon_taken: p.addon_taken || false,
+                                        status: entryStatus,
+                                        verified,
+                                        verified_at: p.verified_at || null,
+                                        pending_verification: pendingVerification,
+                                    };
+                                })
                             };
                         }
 
@@ -712,33 +813,22 @@ export default function TableTabletsPage() {
     // Wave 3: Reconcile interrupted mid-action Wi-Fi writes automatically on reconnect
     const writeRecovery = useFloorWriteRecovery({
         onReconcile: async (pending) => {
-            const [, freshDisplays, freshDirectives] = await Promise.all([
+            const meta = pending?.meta || {};
+            const [, freshDisplays, freshDirectives, readinessDetails] = await Promise.all([
                 fetchAll(),
                 fetchDisplayStatus(),
                 fetchDirectives(),
+                meta.kind === 'ping_tablet'
+                    ? commanderFetchJSON('/api/commander/floor/readiness-check')
+                        .then((j) => (j?.success !== false ? asArray(apiData(j)?.tablets?.details) : null))
+                        .catch(() => null)
+                    : Promise.resolve(null),
             ]);
-            const meta = pending?.meta || {};
-            if (meta.kind === 'send_directive' && Array.isArray(freshDirectives)) {
-                const matched = freshDirectives.some((d) => (
-                    d && d.message === meta.payload?.message
-                    && JSON.stringify(d.target_tables) === JSON.stringify(meta.payload?.target_tables)
-                ));
-                if (matched) return { confirmed: true, message: 'Floor Directive Confirmed After Reconnect' };
+            const result = reconcileFleetWrite(pending, { freshDisplays, freshDirectives, readinessDetails });
+            if (result.confirmed && meta.kind === 'ping_tablet' && result.ping_requested_at) {
+                setPingTimestamps((prev) => ({ ...prev, [meta.tableNumber]: result.ping_requested_at }));
             }
-            if (meta.kind === 'dismiss_directive' && Array.isArray(freshDirectives)) {
-                const stillActive = freshDirectives.some((d) => d && String(d.id) === String(meta.directiveId));
-                if (!stillActive) return { confirmed: true, message: 'Directive Dismissal Confirmed After Reconnect' };
-            }
-            if (meta.kind === 'revoke_device' && freshDisplays) {
-                const devices = freshDisplays[meta.tableNumber] || [];
-                const stillPresent = devices.some((d) => d.device_id === meta.deviceId);
-                if (!stillPresent) return { confirmed: true, message: 'Tablet Revocation Confirmed After Reconnect' };
-            }
-            if (meta.kind === 'revoke_table' && freshDisplays) {
-                const devices = freshDisplays[meta.tableNumber] || [];
-                if (devices.length === 0) return { confirmed: true, message: 'Table Revocation Confirmed After Reconnect' };
-            }
-            return { confirmed: false };
+            return result;
         },
     });
 
@@ -792,7 +882,10 @@ export default function TableTabletsPage() {
     const unpairAllTablets = async () => {
         const opKey = floorOperationKey(venueId, 'unpair-all-tablets', [venueId]);
         try {
-            const res = await commanderFetch('/api/commander/dealer/device-token', { method: 'DELETE' });
+            const res = await commanderFetch('/api/commander/dealer/device-token', {
+                method: 'DELETE',
+                headers: { 'X-Idempotency-Key': opKey },
+            });
             const json = await parseApiResponse(res);
             if (res.ok && json.success) {
                 finishFloorOperation(venueId, 'unpair-all-tablets');
@@ -800,8 +893,7 @@ export default function TableTabletsPage() {
                 setToast({ type: 'success', text: 'All Tablets Unpaired' });
                 await fetchDisplayStatus();
             } else {
-                const msg = json?.error && typeof json.error === 'object' ? json.error.message : json?.error;
-                setToast({ type: 'error', text: msg || 'Could Not Unpair Tablets' });
+                setToast({ type: 'error', text: apiError(json, 'Could Not Unpair Tablets') });
             }
         } catch (err) {
             if (isNetworkInterruptionError(err)) {
@@ -820,7 +912,7 @@ export default function TableTabletsPage() {
         try {
             const res = await commanderFetch('/api/commander/dealer/device-token', {
                 method: 'DELETE',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': opKey },
                 body: JSON.stringify({ device_id: deviceId, table_number: tableNumber }),
             });
             const json = await parseApiResponse(res);
@@ -835,8 +927,7 @@ export default function TableTabletsPage() {
                 });
                 await fetchDisplayStatus();
             } else {
-                const msg = json?.error && typeof json.error === 'object' ? json.error.message : json?.error;
-                setToast({ type: 'error', text: msg || 'Could Not Revoke Tablet' });
+                setToast({ type: 'error', text: apiError(json, 'Could Not Revoke Tablet') });
             }
         } catch (err) {
             if (isNetworkInterruptionError(err)) {
@@ -855,7 +946,7 @@ export default function TableTabletsPage() {
         try {
             const res = await commanderFetch('/api/commander/dealer/device-token', {
                 method: 'DELETE',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': opKey },
                 body: JSON.stringify({ table_number: tableNumber }),
             });
             const json = await parseApiResponse(res);
@@ -865,8 +956,7 @@ export default function TableTabletsPage() {
                 setToast({ type: 'success', text: `Table ${tableNumber} Tablets Revoked` });
                 await fetchDisplayStatus();
             } else {
-                const msg = json?.error && typeof json.error === 'object' ? json.error.message : json?.error;
-                setToast({ type: 'error', text: msg || 'Could Not Revoke Table Tablets' });
+                setToast({ type: 'error', text: apiError(json, 'Could Not Revoke Table Tablets') });
             }
         } catch (err) {
             if (isNetworkInterruptionError(err)) {
@@ -882,11 +972,12 @@ export default function TableTabletsPage() {
 
     const pingTableTablet = async (tableNumber, deviceId = null) => {
         setPingingTable(tableNumber);
+        const startedAt = Date.now();
         const opKey = floorOperationKey(venueId, `ping-table-${tableNumber}`, [tableNumber, deviceId]);
         try {
             const res = await commanderFetch('/api/commander/dealer/device-token', {
                 method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': opKey },
                 body: JSON.stringify({ action: 'ping', table_number: tableNumber, device_id: deviceId || undefined }),
             });
             const json = await parseApiResponse(res);
@@ -897,15 +988,14 @@ export default function TableTabletsPage() {
                 setPingTimestamps((prev) => ({ ...prev, [tableNumber]: pingAt }));
                 setToast({ type: 'success', text: `Ping Sent To Table ${tableNumber}` });
             } else {
-                const msg = json?.error && typeof json.error === 'object' ? json.error.message : json?.error;
-                setToast({ type: 'error', text: msg || 'Could Not Ping Tablet' });
+                setToast({ type: 'error', text: apiError(json, 'Could Not Ping Tablet') });
             }
         } catch (err) {
             if (isNetworkInterruptionError(err)) {
                 writeRecovery.recordInterrupted({
                     actionLabel: `Ping Table ${tableNumber} Tablet`,
                     operationKey: opKey,
-                    meta: { kind: 'ping_tablet', tableNumber, deviceId },
+                    meta: { kind: 'ping_tablet', tableNumber, deviceId, startedAt },
                 });
             }
             setToast({ type: 'error', text: 'Network Error - Try Again' });
@@ -918,7 +1008,7 @@ export default function TableTabletsPage() {
         try {
             const res = await commanderFetch('/api/commander/dealer/device-token', {
                 method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': opKey },
                 body: JSON.stringify({ action: 'reassign', device_id, from_table, to_table }),
             });
             const json = await parseApiResponse(res);
@@ -929,8 +1019,7 @@ export default function TableTabletsPage() {
                 await fetchDisplayStatus();
                 return true;
             }
-            const msg = json?.error && typeof json.error === 'object' ? json.error.message : json?.error;
-            setToast({ type: 'error', text: msg || 'Could Not Reassign Tablet' });
+            setToast({ type: 'error', text: apiError(json, 'Could Not Reassign Tablet') });
             return false;
         } catch (err) {
             if (isNetworkInterruptionError(err)) {
@@ -1065,6 +1154,33 @@ export default function TableTabletsPage() {
         poll: { fastMs: 30000, slowMs: 180000 }
     });
 
+    // Cross-device Broadcast sync so cage registrations & seat verifications appear immediately
+    useEffect(() => {
+        if (!venueId || !supabase || typeof supabase.channel !== 'function') return undefined;
+        let channel = null;
+        try {
+            channel = supabase
+                .channel(`commander-table-sync-${venueId}`)
+                .on('broadcast', { event: 'table_sync' }, () => {
+                    fetchAll();
+                })
+                .subscribe();
+        } catch (err) {
+            console.warn('[table-tablets] table_sync broadcast subscription warning:', err?.message || err);
+        }
+        return () => {
+            if (channel && typeof supabase.removeChannel === 'function') {
+                try { supabase.removeChannel(channel); } catch { /* ignore cleanup error */ }
+            }
+        };
+    }, [venueId, fetchAll]);
+
+    // Memoized modal callbacks so 1-second timer ticks never reset modal effects
+    const closeReadinessModal = useCallback(() => setShowReadinessModal(false), []);
+    const closeDirectiveModal = useCallback(() => setDirectiveModalTarget(null), []);
+    const refreshDisplayStatus = useCallback(() => fetchDisplayStatus(), [fetchDisplayStatus]);
+    const openDirectiveForTable = useCallback((tNum) => setDirectiveModalTarget(tNum), []);
+
     // 1-second tick for live countdown display.
     // 2026-08-19: the tick now pauses while the page is hidden (tablet screen off
     // or app backgrounded). This component is ~2,000 lines with no memoisation, so
@@ -1163,6 +1279,9 @@ export default function TableTabletsPage() {
     }, []);
 
     const getSeatedCount = useCallback((table) => {
+        if (isTournamentTable(table)) {
+            return Array.isArray(table.seats) ? table.seats.length : 0;
+        }
         const game = getTableGame(table);
         if (game && game.current_players) return game.current_players;
         if (table.seats && table.seats.length > 0) return table.seats.length;
@@ -1262,7 +1381,7 @@ export default function TableTabletsPage() {
                                 if (dealerScanSubmitRef.current) return;
                                 dealerScanSubmitRef.current = true;
                                 stopDealerCamera();
-                                handleDealerScan(decoded.value);
+                                handleDealerScan(decoded.value, { fromCamera: true });
                             }
                         } catch (e) { console.warn('[table-tablets.js]', e); }
                     }, 260);
@@ -1284,12 +1403,14 @@ export default function TableTabletsPage() {
         setScanCameraActive(false);
     };
 
-    const handleDealerScan = async (qrCode) => {
-        dealerScanSubmitRef.current = false; // allow a retry after this attempt resolves
+    const handleDealerScan = async (qrCode, { fromCamera = false } = {}) => {
+        if (!fromCamera && dealerScanSubmitRef.current) return;
+        dealerScanSubmitRef.current = true;
+        setDealerScanSubmitting(true);
         setScanError('');
         setScanResult(null);
         try {
-const res = await commanderFetch('/api/commander/dealer/scan-in', {
+            const res = await commanderFetch('/api/commander/dealer/scan-in', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ venue_id: venueId, qr_code: qrCode, table_number: scanningTable }) });
@@ -1300,13 +1421,16 @@ const res = await commanderFetch('/api/commander/dealer/scan-in', {
                     table_number: data.data?.table_number || scanningTable });
                 fetchAll();
                 broadcastChange('dealers');
-                broadcastChange('tables'); // <== NEW FIX: ensuring other clients know the dealer changed
+                broadcastChange('tables');
                 setTimeout(() => closeDealerScan(), 3000);
             } else {
-                setScanError(data.error || 'Failed To Assign Dealer');
+                setScanError(apiError(data, 'Failed To Assign Dealer'));
             }
         } catch {
             setScanError('Network Error');
+        } finally {
+            dealerScanSubmitRef.current = false;
+            setDealerScanSubmitting(false);
         }
     };
 
@@ -1503,7 +1627,7 @@ const headers = { 'Content-Type': 'application/json' };
                 // payout never rendered, and auto_break / promoted_alternate - the
                 // two things the floor MUST see - were discarded entirely.
                 const d = json.data || {};
-                const pos = d.finishPosition ? ` - Finished ${d.finishPosition}${['st', 'nd', 'rd'][d.finishPosition - 1] || 'th'}` : '';
+                const pos = d.finishPosition ? ` - Finished ${formatOrdinal(d.finishPosition)}` : '';
                 const payout = d.payoutAmount ? ` · $${d.payoutAmount.toLocaleString()}` : '';
                 setToast({ type: 'success', text: `${playerName} Eliminated${pos}${payout}` });
                 setLastBustedEntry({ tournament_id: tournamentId, entry_id: entryId, player_name: playerName });
@@ -1523,6 +1647,7 @@ const headers = { 'Content-Type': 'application/json' };
                 }
                 setShowPlayerMenu(null);
                 broadcastChange('tables');
+                broadcastChange('tournaments');
                 // If during rebuy/late-reg, notify cashier
                 const menuTable = tables.find(t => t.tournament_id === tournamentId);
                 const tData = menuTable?._tournamentData;
@@ -1557,10 +1682,11 @@ const headers = { 'Content-Type': 'application/json' };
                 setToast({ type: 'success', text: `Rebuy ${Number(d.rebuy_number || 1).toLocaleString()} For ${playerName} · ${Number(d.total_chips || 0).toLocaleString()} Chips` });
                 setShowPlayerMenu(null);
                 broadcastChange('tables');
+                broadcastChange('tournaments');
                 broadcastChange('cashier');
                 fetchAll();
             } else {
-                setToast({ type: 'error', text: json.error || 'Rebuy Failed' });
+                setToast({ type: 'error', text: apiError(json, 'Rebuy Failed') });
             }
         } catch { setToast({ type: 'error', text: 'Network Error' }); }
         setPlayerActionLoading(false);
@@ -1578,10 +1704,11 @@ const headers = { 'Content-Type': 'application/json' };
                 setToast({ type: 'success', text: `Add-On For ${playerName} · ${Number(d.total_chips || 0).toLocaleString()} Chips` });
                 setShowPlayerMenu(null);
                 broadcastChange('tables');
+                broadcastChange('tournaments');
                 broadcastChange('cashier');
                 fetchAll();
             } else {
-                setToast({ type: 'error', text: json.error || 'Add-On Failed' });
+                setToast({ type: 'error', text: apiError(json, 'Add-On Failed') });
             }
         } catch { setToast({ type: 'error', text: 'Network Error' }); }
         setPlayerActionLoading(false);
@@ -1621,34 +1748,119 @@ const headers = { 'Content-Type': 'application/json' };
                 title: `${playerName} Is Back In`,
                 lines: [raw?.data?.message || 'Elimination Undone.'] });
             broadcastChange('tables');
+            broadcastChange('tournaments');
             fetchAll();
         } catch { setToast({ type: 'error', text: 'Network Error' }); }
         setPlayerActionLoading(false);
     };
 
-    const moveTournamentPlayer = async (tournamentId, entryId, toTable, toSeat, playerName, fromTable, fromSeat) => {
+    const verifyTournamentPlayer = async (tournamentId, entryId, tableNum, seatNum, playerName) => {
+        if (!tournamentId || !entryId) {
+            setToast({ type: 'error', text: 'Missing Entry Data - Try Refreshing' });
+            return false;
+        }
         setPlayerActionLoading(true);
-const headers = { 'Content-Type': 'application/json' };
+        const opName = `verify-entry-${entryId}`;
+        const opKey = floorOperationKey(venueId, opName, [tournamentId, entryId, tableNum, seatNum]);
+        try {
+            const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${entryId}/verify`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Idempotency-Key': opKey,
+                },
+                body: JSON.stringify({
+                    table_number: tableNum,
+                    seat_number: seatNum,
+                    method: 'dealer_tap',
+                }),
+            });
+            const json = await parseApiResponse(res);
+            if (json.success) {
+                finishFloorOperation(venueId, opName);
+                const payload = apiData(json);
+                const verifiedAt = payload.verified_at || payload.entry?.verified_at || new Date().toISOString();
+                const resolvedName = payload.player_name || payload.entry?.player_name || playerName || 'Player';
+                setTables((prev) => prev.map((t) => {
+                    const num = t.table_number || t.number;
+                    if (Number(num) !== Number(tableNum)) return t;
+                    return {
+                        ...t,
+                        seats: asArray(t.seats).map((s) => (
+                            (s.entry_id && String(s.entry_id) === String(entryId)) || Number(s.seat_number) === Number(seatNum)
+                                ? { ...s, status: 'active', verified: true, verified_at: verifiedAt, pending_verification: false }
+                                : s
+                        )),
+                    };
+                }));
+                setShowPlayerMenu(null);
+                playSuccess();
+                setToast({ type: 'success', text: `${resolvedName} Verified Active` });
+                broadcastChange('tables');
+                broadcastChange('tournaments');
+                fetchAll();
+                return true;
+            }
+            setToast({ type: 'error', text: apiError(json, 'Verification Failed') });
+            return false;
+        } catch {
+            setToast({ type: 'error', text: 'Network Error' });
+            return false;
+        } finally {
+            setPlayerActionLoading(false);
+        }
+    };
+
+    const handleVerifyFromPlayerMenu = async (menuSeat) => {
+        if (!menuSeat) return;
+        const menuTable = tables.find(t => (t.table_number || t.number) === menuSeat.tableNumber);
+        const tournId = menuSeat.taken?.tournament_id || menuTable?.tournament_id;
+        const entryId = menuSeat.taken?.entry_id;
+        const pName = menuSeat.taken?.player_name || 'Player';
+        await verifyTournamentPlayer(tournId, entryId, menuSeat.tableNumber, menuSeat.number, pName);
+    };
+
+    const moveTournamentPlayer = async (tournamentId, entryId, toTable, toSeat, playerName, fromTable, fromSeat) => {
+        const parsedFromTable = Number(fromTable);
+        const parsedFromSeat = Number(fromSeat);
+        if (!Number.isInteger(parsedFromTable) || parsedFromTable < 1 || !Number.isInteger(parsedFromSeat) || parsedFromSeat < 1) {
+            setToast({ type: 'error', text: 'Missing Source Seat Info - Refresh And Try Again' });
+            return false;
+        }
+        setPlayerActionLoading(true);
+        const headers = { 'Content-Type': 'application/json' };
         try {
             const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/move-player`, {
                 method: 'POST', headers,
-                body: JSON.stringify({ entry_id: entryId, to_table: toTable, to_seat: toSeat, expected_seat: { table: fromTable, seat: fromSeat } }) });
+                body: JSON.stringify({
+                    entry_id: entryId,
+                    to_table: toTable,
+                    to_seat: toSeat,
+                    expected_seat: { table: parsedFromTable, seat: parsedFromSeat },
+                }) });
             const json = await parseApiResponse(res);
             if (json.success) {
                 const move = json.data?.move;
                 setToast({ type: 'success', text: `${playerName} Moved T${move?.from_table}S${move?.from_seat} → T${move?.to_table}S${move?.to_seat}` });
                 broadcastChange('tables');
+                broadcastChange('tournaments');
                 fetchAll();
+                return true;
             } else {
-                setToast({ type: 'error', text: json.error || 'Move Failed' });
+                setToast({ type: 'error', text: apiError(json, 'Move Failed') });
+                return false;
             }
-        } catch { setToast({ type: 'error', text: 'Network Error' }); }
-        setPlayerActionLoading(false);
+        } catch {
+            setToast({ type: 'error', text: 'Network Error' });
+            return false;
+        } finally {
+            setPlayerActionLoading(false);
+        }
     };
 
     const updateTournamentChipCount = async (tournamentId, entryId, chipCount, playerName) => {
         setPlayerActionLoading(true);
-const headers = { 'Content-Type': 'application/json' };
+        const headers = { 'Content-Type': 'application/json' };
         try {
             // Direct Supabase-backed update via a lightweight API call
             const res = await commanderFetch('/api/commander/dealer/session-action', {
@@ -1663,90 +1875,21 @@ const headers = { 'Content-Type': 'application/json' };
             if (json.success) {
                 setToast({ type: 'success', text: `Chip Count Updated: ${chipCount.toLocaleString()} - ${playerName}` });
                 broadcastChange('tables');
+                broadcastChange('tournaments');
                 fetchAll();
             } else {
-                setToast({ type: 'error', text: json.error || 'Failed To Update Chips' });
+                setToast({ type: 'error', text: apiError(json, 'Failed To Update Chips') });
             }
         } catch { setToast({ type: 'error', text: 'Network Error' }); }
         setPlayerActionLoading(false);
     };
 
-    const handleSeatScan = async (qrData, tableNumber, seatNumber) => {
-        // Previously this cleared playerActionLoading at the end without ever
-        // setting it, so seat-in showed no busy state and could re-enable
-        // buttons belonging to a different in-flight action.
-        setPlayerActionLoading(true);
-        closeSeatScanner();
-        try {
-const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ qr_code: qrData, table_number: tableNumber, seat_number: seatNumber, venue_id: venueId }) });
-            const json = await parseApiResponse(res);
-            if (json.success) {
-                setToast({ type: 'success', text: `${apiData(json).player_name} Seated At S${seatNumber}` });
-                broadcastChange('tables'); // <== NEW FIX: Realtime sync across the floor
-                fetchAll();
-            } else {
-                setToast({ type: 'error', text: json.error || 'Could Not Seat Player' });
-            }
-        } catch { setToast({ type: 'error', text: 'Network Error' }); }
-        // Release the scan guard so a declined/failed scan can be retried.
-        seatSubmitRef.current = false;
-    setPlayerActionLoading(false);
-    };
-
-    const openSeatScanner = (tableNumber, seatNumber) => {
-        seatSubmitRef.current = false; // fresh scan session
-        setManualSeatCode('');
-        setSeatScanner({ tableNumber, seatNumber });
-        setShowPlayerMenu(null);
-        // Wait for the modal + video element to mount before acquiring camera
-        setTimeout(async () => {
-            try {
-                const stream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
-                });
-                seatScannerStreamRef.current = stream;
-                // Poll for video element mount (up to 2s)
-                let attempts = 0;
-                const waitForVideo = () => {
-                    if (seatScannerVideoRef.current) {
-                        seatScannerVideoRef.current.srcObject = stream;
-                        seatScannerVideoRef.current.play().catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
-                    } else if (attempts < 20) {
-                        attempts++;
-                        setTimeout(waitForVideo, 100);
-                        return;
-                    }
-                    // Cross-browser QR decoding (native BarcodeDetector + lazy zxing-wasm fallback for iPad Safari)
-                    Promise.all([
-                        import('../../src/lib/commander/registerQrFallback'),
-                        import('../../src/lib/commander/qrDecode'),
-                    ]).then(([{ ensureQrFallbackInstalled }, { decodeQrFromSource }]) => {
-                        ensureQrFallbackInstalled();
-                        seatScanIntervalRef.current = setInterval(async () => {
-                            if (!seatScannerStreamRef.current || !seatScannerVideoRef.current) return;
-                            if (seatScannerVideoRef.current.readyState < 2) return;
-                            try {
-                                const decoded = await decodeQrFromSource(seatScannerVideoRef.current);
-                                if (decoded?.ok && decoded.value) {
-                                    if (seatSubmitRef.current) return;
-                                    seatSubmitRef.current = true;
-                                    handleSeatScan(decoded.value, tableNumber, seatNumber);
-                                }
-                            } catch (e) { console.warn('[table-tablets.js]', e); }
-                        }, 260);
-                    }).catch(() => {});
-                };
-                waitForVideo();
-            } catch {
-                setToast({ type: 'error', text: 'Camera Unavailable - Enter Member Number Or QR Below' });
-            }
-        }, 300);
-    };
-
-    const closeSeatScanner = () => {
+    const stopSeatScannerMedia = useCallback(() => {
+        scannerGenRef.current += 1;
+        if (seatScannerTimeoutRef.current) {
+            clearTimeout(seatScannerTimeoutRef.current);
+            seatScannerTimeoutRef.current = null;
+        }
         if (seatScanIntervalRef.current) {
             clearInterval(seatScanIntervalRef.current);
             seatScanIntervalRef.current = null;
@@ -1755,8 +1898,152 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
             seatScannerStreamRef.current.getTracks().forEach(t => t.stop());
             seatScannerStreamRef.current = null;
         }
+    }, []);
+
+    const closeSeatScanner = useCallback(() => {
+        stopSeatScannerMedia();
         setSeatScanner(null);
+    }, [stopSeatScannerMedia]);
+
+    const handleSeatScan = async (qrData, tableNumber, seatNumber) => {
+        // Previously this cleared playerActionLoading at the end without ever
+        // setting it, so seat-in showed no busy state and could re-enable
+        // buttons belonging to a different in-flight action.
+        setPlayerActionLoading(true);
+        closeSeatScanner();
+        try {
+            const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ qr_code: qrData, table_number: tableNumber, seat_number: seatNumber, venue_id: venueId }) });
+            const json = await parseApiResponse(res);
+            if (json.success) {
+                const payload = apiData(json);
+                const targetTable = tables.find(t => (t.table_number || t.number) === tableNumber);
+                const isTournScan = payload.mode === 'tournament' || (targetTable && isTournamentTable(targetTable));
+                setToast({
+                    type: 'success',
+                    text: isTournScan
+                        ? `${payload.player_name} Seated & Verified At S${seatNumber}`
+                        : `${payload.player_name} Seated At S${seatNumber}`,
+                });
+                broadcastChange('tables');
+                if (isTournScan) broadcastChange('tournaments');
+                fetchAll();
+            } else {
+                setToast({ type: 'error', text: apiError(json, 'Could Not Seat Player') });
+            }
+        } catch {
+            setToast({ type: 'error', text: 'Network Error' });
+        } finally {
+            // Release the scan guard so a declined/failed scan can be retried.
+            seatSubmitRef.current = false;
+            setPlayerActionLoading(false);
+        }
     };
+    handleSeatScanRef.current = handleSeatScan;
+
+    const startSeatScannerCamera = useCallback((tableNumber, seatNumber, facingMode) => {
+        stopSeatScannerMedia();
+        const gen = scannerGenRef.current;
+        // Wait for the modal + video element to mount before acquiring camera
+        seatScannerTimeoutRef.current = setTimeout(async () => {
+            seatScannerTimeoutRef.current = null;
+            if (scannerGenRef.current !== gen) return;
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode, width: { ideal: 640 }, height: { ideal: 480 } }
+                });
+                // If scanner was closed or flipped while getUserMedia was pending, release tracks immediately
+                if (scannerGenRef.current !== gen) {
+                    stream.getTracks().forEach(t => t.stop());
+                    return;
+                }
+                seatScannerStreamRef.current = stream;
+                // Poll for video element mount (up to 2s)
+                let attempts = 0;
+                const waitForVideo = () => {
+                    if (scannerGenRef.current !== gen) {
+                        if (seatScannerStreamRef.current === stream) {
+                            stream.getTracks().forEach(t => t.stop());
+                            seatScannerStreamRef.current = null;
+                        }
+                        return;
+                    }
+                    if (seatScannerVideoRef.current) {
+                        seatScannerVideoRef.current.srcObject = stream;
+                        seatScannerVideoRef.current.play().catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+                    } else if (attempts < 20) {
+                        attempts++;
+                        seatScannerTimeoutRef.current = setTimeout(waitForVideo, 100);
+                        return;
+                    }
+                    // Cross-browser QR decoding (native BarcodeDetector + lazy zxing-wasm fallback for iPad Safari)
+                    Promise.all([
+                        import('../../src/lib/commander/registerQrFallback'),
+                        import('../../src/lib/commander/qrDecode'),
+                    ]).then(([{ ensureQrFallbackInstalled }, { decodeQrFromSource }]) => {
+                        if (scannerGenRef.current !== gen) return;
+                        ensureQrFallbackInstalled();
+                        seatScanIntervalRef.current = setInterval(async () => {
+                            if (scannerGenRef.current !== gen) return;
+                            if (!seatScannerStreamRef.current || !seatScannerVideoRef.current) return;
+                            if (seatScannerVideoRef.current.readyState < 2) return;
+                            try {
+                                const decoded = await decodeQrFromSource(seatScannerVideoRef.current);
+                                if (scannerGenRef.current !== gen) return;
+                                if (decoded?.ok && decoded.value) {
+                                    if (seatSubmitRef.current) return;
+                                    seatSubmitRef.current = true;
+                                    handleSeatScanRef.current?.(decoded.value, tableNumber, seatNumber);
+                                }
+                            } catch (e) { console.warn('[table-tablets.js]', e); }
+                        }, 260);
+                    }).catch(() => {});
+                };
+                waitForVideo();
+            } catch {
+                if (scannerGenRef.current !== gen) return;
+                setToast({ type: 'error', text: 'Camera Unavailable - Enter Member Number Or QR Below' });
+            }
+        }, 300);
+    }, [stopSeatScannerMedia]);
+
+    const openSeatScanner = (tableNumber, seatNumber) => {
+        seatSubmitRef.current = false; // fresh scan session
+        setManualSeatCode('');
+        const targetTable = tables.find(t => (t.table_number || t.number) === tableNumber);
+        setSeatScanner({
+            tableNumber,
+            seatNumber,
+            isTournament: Boolean(targetTable && isTournamentTable(targetTable)),
+        });
+        setShowPlayerMenu(null);
+        startSeatScannerCamera(tableNumber, seatNumber, seatCameraFacing);
+    };
+
+    const toggleSeatCamera = useCallback(() => {
+        if (!seatScanner) return;
+        const nextFacing = seatCameraFacing === 'environment' ? 'user' : 'environment';
+        setSeatCameraFacing(nextFacing);
+        startSeatScannerCamera(seatScanner.tableNumber, seatScanner.seatNumber, nextFacing);
+    }, [seatScanner, seatCameraFacing, startSeatScannerCamera]);
+
+    // USB / Bluetooth hardware wedge listener while Seat Scanner modal is open
+    useEffect(() => {
+        if (!seatScanner || typeof window === 'undefined') return undefined;
+        const onHardwareScan = (event) => {
+            const parsed = event?.detail;
+            if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id' && parsed.kind !== 'raw_scan')) return;
+            const code = String(parsed.code || parsed.raw || '').trim();
+            if (!code || seatSubmitRef.current) return;
+            event.preventDefault();
+            seatSubmitRef.current = true;
+            handleSeatScanRef.current?.(code, seatScanner.tableNumber, seatScanner.seatNumber);
+        };
+        window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+        return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    }, [seatScanner]);
 
     // ── Renders a single table visualization (reused in grid and fullscreen) ──
     const renderTableVisual = (table, isFullscreen = false) => {
@@ -1780,10 +2067,12 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
             return { number: seatNum, taken: null };
         });
 
-        // If game has current_players but few/no seat records, fill with anonymous players
+        // If cash game has current_players but few/no seat records, fill with anonymous players.
+        // Never inject fake P1/P2 placeholders on tournament tables from stale commander_games rows.
+        const isTourn = isTournamentTable(table);
         const gamePlayers = game?.current_players || 0;
         const actuallySeated = seatArr.filter(s => s.taken).length;
-        if (gamePlayers > actuallySeated) {
+        if (!isTourn && gamePlayers > actuallySeated) {
             let toFill = gamePlayers - actuallySeated;
             let pNum = 1;
             for (let i = 0; i < seatArr.length && toFill > 0; i++) {
@@ -1884,6 +2173,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                     {seatArr.slice(0, seatPositions.length).map((seat, idx) => {
                         const pos = seatPositions[idx];
                         const isOccupied = !!seat.taken;
+                        const isPendingVerify = isOccupied && isTourn && isTournamentSeatPendingVerification(seat.taken);
                         const firstName = seat.taken?.player_name?.split(' ')[0] || '';
                         const fullName = seat.taken?.player_name || '';
                         const memberActive = seat.taken?.membership_status === 'active';
@@ -1956,27 +2246,28 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                     borderRadius: sp(12, 6),
                                     padding: `${sp(5, 2)} ${sp(10, 4)} ${sp(5, 2)} ${sp(5, 2)}`,
                                     border: `2px solid ${isOccupied
-                                        ? (memberActive ? 'rgba(16, 84, 174,0.7)' : seat.taken?.membership_status ? 'rgba(239,68,68,0.5)' : 'rgba(16, 84, 174,0.5)')
+                                        ? (isPendingVerify ? 'rgba(239, 68, 68, 0.85)' : memberActive ? 'rgba(16, 84, 174,0.7)' : seat.taken?.membership_status ? 'rgba(239,68,68,0.5)' : 'rgba(16, 84, 174,0.5)')
                                         : 'rgba(62,64,66,0.6)'}`,
                                     backdropFilter: 'blur(6px)',
                                     minWidth: sp(isFullscreen ? 80 : 70, 30) }}>
                                 {/* Avatar circle */}
                                 <div className="ca-seat__avatar" style={{
+                                    position: 'relative',
                                     width: avatarSize, height: avatarSize, borderRadius: '50%', flexShrink: 0,
                                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                                     background: isOccupied
                                         ? 'var(--sd-cobalt, #1054AE)'
                                         : 'rgba(255,255,255,0.06)',
                                     border: `2px solid ${isOccupied
-                                        ? (memberActive ? '#1054AE' : seat.taken?.membership_status ? '#EF4444' : '#1054AE')
+                                        ? (isPendingVerify ? '#EF4444' : memberActive ? '#1054AE' : seat.taken?.membership_status ? '#EF4444' : '#1054AE')
                                         : 'rgba(62,64,66,0.5)'}`,
-                                    overflow: 'hidden' }}>
+                                    overflow: 'visible' }}>
                                     {isOccupied ? (
                                         <span style={{ fontSize: sp(isFullscreen ? 24 : 20, 9), fontWeight: 800, color: '#fff' }}>{firstName.charAt(0).toUpperCase()}</span>
                                     ) : (
                                         <span style={{ fontSize: sp(isFullscreen ? 18 : 16, 8), fontWeight: 600, color: movingPlayer && isFullscreen ? '#F2F7FF' : '#BDD0E2' }}>{seat.number}</span>
                                     )}
-                                    {/* Missed Blinds Sticker - overlays top-right of avatar */}
+                                    {/* Missed Blinds Sticker - overlays top-right of avatar without clipping */}
                                     {isOccupied && (seat.taken?.missed_blinds || 0) > 0 && (
                                         <div style={{
                                             position: 'absolute', top: -4, right: -4,
@@ -1992,7 +2283,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                         </div>
                                     )}
                                 </div>
-                                {/* Name + Timer */}
+                                {/* Name + Timer / Tournament Chips & Verification */}
                                 <div className="ca-seat__text" style={{ overflow: 'hidden', textAlign: isRightSide ? 'right' : 'left' }}>
                                     <div className="ca-seat__name" style={{
                                         fontSize, fontWeight: 600, lineHeight: 1.2,
@@ -2002,9 +2293,73 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                         {isOccupied ? fullName : (movingPlayer && isFullscreen ? 'Move Here' : 'Open')}
 
                                     </div>
-                                    {/* Session Status (Paused / Meal Break) */}
-                                    {isOccupied && seat.taken?.session_status && seat.taken.session_status !== 'active' && (
-                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), fontWeight: 700, color: seat.taken.session_status === 'meal_break' ? '#F2F7FF' : '#F2F7FF', lineHeight: 1.2 }}>
+                                    {/* Tournament Chip Count */}
+                                    {isOccupied && isTourn && seat.taken?.current_chips != null && (
+                                        <div className="ca-seat__meta" style={{
+                                            fontSize: sp(isFullscreen ? 12 : 11, 8),
+                                            fontWeight: 700,
+                                            color: '#F2F7FF',
+                                            fontFamily: 'monospace',
+                                            lineHeight: 1.2 }}>
+                                            {Number(seat.taken.current_chips).toLocaleString()} Chips
+                                        </div>
+                                    )}
+                                    {/* Tournament Pending Verification Badge + One-Tap Verify */}
+                                    {isPendingVerify && (
+                                        <div className="ca-seat__meta" style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: sp(4, 2),
+                                            marginTop: sp(2, 1),
+                                            flexWrap: 'wrap' }}>
+                                            <span
+                                                data-testid={`pending-verify-badge-t${tNum}-s${seat.number}`}
+                                                style={{
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    padding: `${sp(1, 1)} ${sp(6, 3)}`,
+                                                    borderRadius: sp(999, 999),
+                                                    fontSize: sp(isFullscreen ? 10 : 9, 7),
+                                                    fontWeight: 800,
+                                                    background: 'rgba(239, 68, 68, 0.18)',
+                                                    border: '1px solid rgba(239, 68, 68, 0.75)',
+                                                    color: '#FCA5A5',
+                                                    lineHeight: 1.2,
+                                                    whiteSpace: 'nowrap' }}
+                                            >
+                                                Pending Verify
+                                            </span>
+                                            {seat.taken?.entry_id && (seat.taken?.tournament_id || table.tournament_id) && (
+                                                <SatinChip
+                                                    selected={false}
+                                                    disabled={playerActionLoading}
+                                                    data-testid={`quick-verify-btn-t${tNum}-s${seat.number}`}
+                                                    aria-label={`Verify ${fullName} Active`}
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        haptic('heavy');
+                                                        verifyTournamentPlayer(
+                                                            seat.taken.tournament_id || table.tournament_id,
+                                                            seat.taken.entry_id,
+                                                            tNum,
+                                                            seat.number,
+                                                            fullName || 'Player'
+                                                        );
+                                                    }}
+                                                    style={{
+                                                        padding: `${sp(2, 1)} ${sp(8, 4)}`,
+                                                        fontSize: sp(isFullscreen ? 10 : 9, 7),
+                                                        minHeight: isFullscreen ? sp(28, 22) : sp(22, 18),
+                                                        lineHeight: 1.1 }}
+                                                >
+                                                    Verify
+                                                </SatinChip>
+                                            )}
+                                        </div>
+                                    )}
+                                    {/* Session Status (Paused / Meal Break only - never defaults unknown/tournament status) */}
+                                    {isOccupied && (seat.taken?.session_status === 'paused' || seat.taken?.session_status === 'meal_break') && (
+                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), fontWeight: 700, color: '#FCA5A5', lineHeight: 1.2 }}>
                                             {seat.taken.session_status === 'paused' ? 'Paused' : 'Meal Break'}
                                         </div>
                                     )}
@@ -2132,13 +2487,13 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                 pingingTable={pingingTable}
                                 activeDirectives={activeDirectives}
                                 onCopyUrl={copyTabletUrl}
-                                onRefreshStatus={() => fetchDisplayStatus()}
+                                onRefreshStatus={refreshDisplayStatus}
                                 onRevokeDevice={revokeDeviceTablet}
                                 onRevokeTable={revokeTableTablets}
                                 onUnpairAll={unpairAllTablets}
                                 onPingTablet={pingTableTablet}
                                 onReassignTablet={reassignTableTablet}
-                                onOpenDirective={canManageFleet ? (tNum) => setDirectiveModalTarget(tNum) : null}
+                                onOpenDirective={canManageFleet ? openDirectiveForTable : null}
                                 setToast={setToast}
                             />
                         )}
@@ -2403,7 +2758,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
             {showReadinessModal && (
                 <FloorReadinessDiagnosticModal
                     open={showReadinessModal}
-                    onClose={() => setShowReadinessModal(false)}
+                    onClose={closeReadinessModal}
                     venueId={venueId}
                     onPingTable={canManageFleet ? pingTableTablet : null}
                 />
@@ -2419,7 +2774,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                     dismissingId={dismissingDirectiveId}
                     onSendDirective={sendFloorDirective}
                     onDismissDirective={dismissFloorDirective}
-                    onClose={() => setDirectiveModalTarget(null)}
+                    onClose={closeDirectiveModal}
                 />
             )}
 
@@ -2438,6 +2793,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                     addonTournamentPlayer={addonTournamentPlayer}
                     restoreTournamentEntry={restoreTournamentEntry}
                     updateTournamentChipCount={updateTournamentChipCount}
+                    onVerifyTournamentPlayer={handleVerifyFromPlayerMenu}
                     removePlayer={removePlayer}
                     callSessionAction={callSessionAction}
                     fetchAll={fetchAll}
@@ -2453,6 +2809,8 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                     setRestoreConfirm={setRestoreConfirm}
                     seatScanner={seatScanner}
                     seatScannerVideoRef={seatScannerVideoRef}
+                    seatCameraFacing={seatCameraFacing}
+                    onToggleSeatCamera={toggleSeatCamera}
                     manualSeatCode={manualSeatCode}
                     setManualSeatCode={setManualSeatCode}
                     handleSeatScan={handleSeatScan}
@@ -2482,6 +2840,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                     manualDealerCode={manualDealerCode}
                     setManualDealerCode={setManualDealerCode}
                     handleDealerScan={handleDealerScan}
+                    dealerScanSubmitting={dealerScanSubmitting}
                     showPinModal={showPinModal}
                     setShowPinModal={setShowPinModal}
                     pinValue={pinValue}

@@ -118,10 +118,14 @@ export default function TabletSeatScanModal({
       setSeatedBanner({
         playerName,
         seatNumber: seatNum,
-        timeMinutes: d.time_minutes ?? null,
+        mode: d.mode || 'cash',
+        action: d.action || null,
+        currentChips: d.current_chips ?? null,
+        timeMinutes: d.time_allocated_minutes ?? d.time_minutes ?? null,
       });
       setManualCode('');
       broadcastChange('tables');
+      if (d.mode === 'tournament') broadcastChange('tournaments');
       broadcastChange('members');
       onSeated?.(d);
     } catch {
@@ -348,13 +352,16 @@ export default function TabletSeatScanModal({
       )}
 
       {seatedBanner && !submitting && (
-        <div role="status" className="mb-4 p-4 rounded-xl bg-[#0C55C0]/20 border border-[#1054AE] text-center space-y-3">
+        <div role="status" className="mb-4 p-4 rounded-xl bg-[#1054AE]/20 border border-[#1054AE] text-center space-y-3">
           <CheckCircle2 className="w-10 h-10 text-[#F2F7FF] mx-auto" aria-hidden="true" />
           <div>
-            <p className="text-base font-bold text-[#F2F7FF]">{seatedBanner.playerName} Seated</p>
+            <p className="text-base font-bold text-[#F2F7FF]">
+              {seatedBanner.playerName} {seatedBanner.mode === 'tournament' ? 'Registered & Verified' : 'Seated'}
+            </p>
             <p className="text-xs text-[#BDD0E2]">
               Table {tableNumber}{seatedBanner.seatNumber ? ` · Seat ${seatedBanner.seatNumber}` : ''}
-              {seatedBanner.timeMinutes ? ` · ${seatedBanner.timeMinutes} Min` : ''}
+              {seatedBanner.currentChips ? ` · ${Number(seatedBanner.currentChips).toLocaleString()} Chips` : ''}
+              {!seatedBanner.currentChips && seatedBanner.timeMinutes ? ` · ${seatedBanner.timeMinutes} Min` : ''}
             </p>
           </div>
           <div className="grid grid-cols-2 gap-2">

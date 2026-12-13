@@ -18,7 +18,7 @@ import {
   Loader2,
   Activity,
 } from 'lucide-react';
-import { SatinButton } from '../shared/Satin';
+import { SatinButton, SatinChip } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../lib/commander/apiShape';
 
@@ -33,7 +33,18 @@ const CATEGORY_LABELS = {
   cash_variance_pattern: 'Cash Variance',
   off_hours_cage_activity: 'Off-Hours Cage',
   rapid_high_value_adjustments: 'Rapid Adjustments',
+  promo_threshold_structuring: 'Promo Structuring',
+  jackpot_manual_adjustment: 'Jackpot Adjustment',
+  rapid_repeat_high_hand: 'Repeat High Hand',
+  comp_print_then_void: 'Comp Print-Then-Void',
 };
+
+const PROMO_FRAUD_CATEGORIES = new Set([
+  'promo_threshold_structuring',
+  'jackpot_manual_adjustment',
+  'rapid_repeat_high_hand',
+  'comp_print_then_void',
+]);
 
 const RISK_LEVEL_LABELS = {
   low: 'Low Risk',
@@ -97,6 +108,9 @@ const RADAR_SOURCE_LABELS = {
   thresholds: 'Approval Thresholds',
   comp_logs: 'Comp Logs',
   time_sessions: 'Time Sessions',
+  promotion_awards: 'Promotion Awards',
+  high_hands: 'High Hands',
+  jackpot_ledger: 'Jackpot Ledger',
 };
 
 function matchesHighlightedAlert(item, target) {
@@ -135,6 +149,7 @@ export default function AnomalyRadarPanel({
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded || Boolean(highlightAlert));
   const [severityFilter, setSeverityFilter] = useState('all'); // all | critical | warning
+  const [domainFilter, setDomainFilter] = useState('all'); // all | floor_cage | promo_jackpot
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [radar, setRadar] = useState(null);
@@ -144,6 +159,7 @@ export default function AnomalyRadarPanel({
     if (highlightAlert) {
       setExpanded(true);
       setSeverityFilter('all');
+      setDomainFilter('all');
     }
   }, [highlightAlert]);
 
@@ -189,6 +205,14 @@ export default function AnomalyRadarPanel({
   const visuals = resolveRiskVisuals(riskLevel);
 
   const allAnomalies = useMemo(() => asArray(radar?.anomalies), [radar]);
+  const promoFraudCount = useMemo(
+    () => allAnomalies.filter((a) => PROMO_FRAUD_CATEGORIES.has(a.category) || PROMO_FRAUD_CATEGORIES.has(a.alert_key)).length,
+    [allAnomalies]
+  );
+  const floorCageCount = useMemo(
+    () => allAnomalies.length - promoFraudCount,
+    [allAnomalies.length, promoFraudCount]
+  );
   const criticalCount = useMemo(
     () => allAnomalies.filter((a) => a.severity === 'critical').length,
     [allAnomalies]
@@ -199,9 +223,14 @@ export default function AnomalyRadarPanel({
   );
 
   const filteredAnomalies = useMemo(() => {
-    if (severityFilter === 'all') return allAnomalies;
-    return allAnomalies.filter((a) => a.severity === severityFilter);
-  }, [allAnomalies, severityFilter]);
+    return allAnomalies.filter((a) => {
+      if (severityFilter !== 'all' && a.severity !== severityFilter) return false;
+      const isPromoFraud = PROMO_FRAUD_CATEGORIES.has(a.category) || PROMO_FRAUD_CATEGORIES.has(a.alert_key);
+      if (domainFilter === 'promo_jackpot' && !isPromoFraud) return false;
+      if (domainFilter === 'floor_cage' && isPromoFraud) return false;
+      return true;
+    });
+  }, [allAnomalies, severityFilter, domainFilter]);
 
   const evaluated = asObject(radar?.evaluated_counts);
   // r3 sweep 2026-12-11: a source the route could not read is named, never
@@ -370,6 +399,27 @@ export default function AnomalyRadarPanel({
                     );
                   })}
                 </div>
+
+                {/* Domain Filter Chips */}
+                <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Filter By Signal Domain">
+                  {[
+                    { key: 'all', label: `All Domains (${allAnomalies.length})` },
+                    { key: 'floor_cage', label: `Floor & Cage (${floorCageCount})` },
+                    { key: 'promo_jackpot', label: `Promos & Jackpots (${promoFraudCount})` },
+                  ].map((chip) => {
+                    const active = domainFilter === chip.key;
+                    return (
+                      <SatinChip
+                        key={chip.key}
+                        selected={active}
+                        onClick={() => setDomainFilter(chip.key)}
+                        className="min-h-[44px] px-3 py-1.5 text-xs font-semibold"
+                      >
+                        {chip.label}
+                      </SatinChip>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Anomaly Cards */}
@@ -379,9 +429,9 @@ export default function AnomalyRadarPanel({
                   <div>
                     <p className="text-sm font-bold text-[#FFFFFF]">No Operational Anomalies Detected</p>
                     <p className="text-xs text-[#BDD0E2] mt-0.5">
-                      {severityFilter === 'all'
-                        ? 'Floor And Cage Activity Is Within Configured Compliance Thresholds.'
-                        : 'No Alerts Match The Selected Severity Filter.'}
+                      {severityFilter === 'all' && domainFilter === 'all'
+                        ? 'Floor, Cage, And Promotion Activity Is Within Configured Compliance Thresholds.'
+                        : 'No Alerts Match The Selected Filters.'}
                     </p>
                   </div>
                 </div>

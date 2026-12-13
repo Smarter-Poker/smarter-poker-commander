@@ -97,6 +97,10 @@ export const PROMOTION_ACTIONS = Object.freeze({
 
   // Ledger and daily report for the cage.
   'ledger.view': { roles: ['owner', 'manager', 'admin', 'dualrate', 'floor', 'cashier'], reason: 'The Promotions Ledger Is Not Available For Your Role' },
+  // Jackpot solvency & reserve risk forecasting.
+  'promotion.view': { roles: ['owner', 'manager', 'admin', 'dualrate', 'floor', 'cashier'], reason: 'Promotion Solvency Forecasting Is Not Available For Your Role' },
+  // IRS W-2G pending-TIN & filing batch queue.
+  'report.tax': { roles: ['owner', 'manager', 'admin', 'cashier'], reason: 'Owner, Manager, Admin, Or Cashier Role Required For W-2G Filing Queue' },
 
   // Leaderboards (floor cannot manually adjust entries without manager role).
   'leaderboard.edit': { roles: SUPERVISORS, reason: 'A Floor Supervisor Or Manager Edits Boards' },

@@ -40,7 +40,12 @@ const { default: post } = await import('../../pages/api/accounting/post.js');
 const { default: disconnect } = await import('../../pages/api/accounting/disconnect.js');
 const { encryptToken, decryptToken, signOAuthState, verifyOAuthState } = await import('../../src/lib/commander/accountingTokens.js');
 const { businessDateKey, addDaysToKey } = await import('../../src/lib/commander/businessDate.js');
-const { DEFAULT_ACCOUNTS } = await import('../../src/lib/commander/accountingExport.js');
+const {
+  DEFAULT_ACCOUNTS,
+  buildQuickBooksJournalCsv,
+  buildXeroJournalCsv,
+  buildCloseDayAccountingSummary,
+} = await import('../../src/lib/commander/accountingExport.js');
 
 const OWNER = staffRow('11111111-0000-0000-0000-000000000001', VENUE, 'owner', { display_name: 'Olive Owner' });
 const MANAGER = staffRow('11111111-0000-0000-0000-000000000002', VENUE, 'manager', { display_name: 'Max Manager' });
@@ -384,6 +389,140 @@ describe('POST /api/accounting/post', () => {
     expect(res.statusCode).toBe(409);
     expect(res.body.error.code).toBe('RECONNECT_REQUIRED');
     expect(posts()[0]).toMatchObject({ status: 'failed' });
+  });
+
+  it('posts balanced GL 2300 jackpot drops and GL 5150 promo payouts to QuickBooks matching Close Day CSV byte-for-byte', async () => {
+    const nowIso = new Date().toISOString();
+    seed({
+      commander_accounting_connections: [connection('quickbooks', { account_map: FULL_MAP })],
+      commander_jackpot_ledger: [
+        { id: 'jl-1', venue_id: VENUE, pool_key: 'primary_bbj', entry_type: 'drop', amount_cents: 45025, balance_after_cents: 145025, created_at: nowIso },
+      ],
+      commander_promotion_awards: [
+        { id: 'aw-1', venue_id: VENUE, award_type: 'high_hand', prize_value: 200.5, status: 'paid', paid_at: nowIso, notes: '', metadata: {} },
+      ],
+      commander_high_hands: [
+        { id: 'hh-1', venue_id: VENUE, prize_amount: 125.25, status: 'paid', updated_at: nowIso, created_at: nowIso },
+      ],
+    });
+    const res = await send();
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toMatchObject({
+      status: 'posted',
+      line_count: 16,
+      jackpot_drops: 450.25,
+      promo_payouts: 325.75,
+    });
+    const sent = JSON.parse(fetch.calls.find((c) => c.url.includes('/journalentry')).body);
+    const cents = (t) => sent.Line
+      .filter((l) => l.JournalEntryLineDetail.PostingType === t)
+      .reduce((s, l) => s + Math.round(l.Amount * 100), 0);
+    expect(cents('Debit')).toBe(cents('Credit'));
+    const dropCredit = sent.Line.find((l) => l.JournalEntryLineDetail.AccountRef.value === FULL_MAP.promoFundLiability.id);
+    const payoutDebit = sent.Line.find((l) => l.JournalEntryLineDetail.AccountRef.value === FULL_MAP.promoPayoutExpense.id);
+    expect(dropCredit).toMatchObject({ Amount: 450.25, JournalEntryLineDetail: { PostingType: 'Credit' } });
+    expect(payoutDebit).toMatchObject({ Amount: 325.75, JournalEntryLineDetail: { PostingType: 'Debit' } });
+
+    // Match Close Day CSV line-by-line to the exact cent
+    const closeDaySummary = buildCloseDayAccountingSummary({
+      todayKey: today,
+      venueName: 'Club Twelve',
+      dayStats: { time_revenue: 48, membership_revenue: 120, tournament_revenue: 40, comps_awarded: 26 },
+      cageStats: { total_buy_ins: 1068.25, buy_ins_only: 900.25, total_cash_outs: 650.1 },
+      promotionsTieOut: { jackpot_drops_total: 450.25, total_promo_payouts: 325.75 },
+      hasActualCash: true,
+      cashVariance: -2.5,
+    });
+    const csvLines = buildQuickBooksJournalCsv(closeDaySummary, { date: today, venueName: 'Club Twelve' }).split('\n').slice(1);
+    expect(csvLines).toHaveLength(sent.Line.length);
+    for (let i = 0; i < sent.Line.length; i += 1) {
+      const cols = csvLines[i].split(',');
+      const csvDebit = cols[3] ? Math.round(Number(cols[3]) * 100) : 0;
+      const csvCredit = cols[4] ? Math.round(Number(cols[4]) * 100) : 0;
+      const sentCents = Math.round(sent.Line[i].Amount * 100);
+      if (sent.Line[i].JournalEntryLineDetail.PostingType === 'Debit') {
+        expect(csvDebit).toBe(sentCents);
+        expect(csvCredit).toBe(0);
+      } else {
+        expect(csvCredit).toBe(sentCents);
+        expect(csvDebit).toBe(0);
+      }
+      expect(cols[5]).toBe(sent.Line[i].Description);
+    }
+  });
+
+  it('posts balanced GL 2300 and GL 5150 to Xero matching Close Day Xero CSV byte-for-byte', async () => {
+    const nowIso = new Date().toISOString();
+    const xeroFetch = fetchDouble([
+      ['POST https://api.xero.com/api.xro/2.0/ManualJournals', () => ({ json: { ManualJournals: [{ ManualJournalID: 'xero-mj-901' }] } })],
+    ]);
+    vi.stubGlobal('fetch', xeroFetch);
+    seed({
+      commander_accounting_connections: [connection('xero', { account_map: FULL_MAP })],
+      commander_jackpot_ledger: [
+        { id: 'jl-x1', venue_id: VENUE, pool_key: 'primary_bbj', entry_type: 'drop', amount_cents: 31050, balance_after_cents: 31050, created_at: nowIso },
+      ],
+      commander_high_hands: [
+        { id: 'hh-x1', venue_id: VENUE, prize_amount: 175.0, status: 'paid', updated_at: nowIso, created_at: nowIso },
+      ],
+    });
+    const res = await send(MANAGER, { provider: 'xero' });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toMatchObject({
+      provider: 'xero',
+      provider_ref: 'xero-mj-901',
+      status: 'posted',
+      line_count: 16,
+      jackpot_drops: 310.5,
+      promo_payouts: 175,
+    });
+    const sentBody = JSON.parse(xeroFetch.calls.find((c) => c.url.includes('/ManualJournals')).body);
+    const xeroLines = sentBody.ManualJournals[0].JournalLines;
+    const netCents = xeroLines.reduce((s, l) => s + Math.round(l.LineAmount * 100), 0);
+    expect(netCents).toBe(0);
+    expect(xeroLines.find((l) => l.AccountCode === '2300')).toMatchObject({ LineAmount: -310.5 });
+    expect(xeroLines.find((l) => l.AccountCode === '5150')).toMatchObject({ LineAmount: 175 });
+
+    const closeDaySummary = buildCloseDayAccountingSummary({
+      todayKey: today,
+      venueName: 'Club Twelve',
+      dayStats: { time_revenue: 48, membership_revenue: 120, tournament_revenue: 40, comps_awarded: 26 },
+      cageStats: { total_buy_ins: 1068.25, buy_ins_only: 900.25, total_cash_outs: 650.1 },
+      promotionsTieOut: { jackpot_drops_total: 310.5, total_promo_payouts: 175 },
+      hasActualCash: true,
+      cashVariance: -2.5,
+    });
+    const xeroCsvRows = buildXeroJournalCsv(closeDaySummary, { date: today, venueName: 'Club Twelve' }).split('\n').slice(1);
+    expect(xeroCsvRows).toHaveLength(xeroLines.length);
+    for (let i = 0; i < xeroLines.length; i += 1) {
+      const cols = xeroCsvRows[i].split(',');
+      expect(cols[2]).toBe(xeroLines[i].Description);
+      expect(cols[3]).toBe(xeroLines[i].AccountCode);
+      expect(Math.round(Number(cols[5]) * 100)).toBe(Math.round(xeroLines[i].LineAmount * 100));
+    }
+  });
+
+  it('refuses with 422 UNMAPPED_ACCOUNTS when GL 2300 or GL 5150 is unmapped on a day with promo activity', async () => {
+    const nowIso = new Date().toISOString();
+    const withoutPromoAccounts = { ...FULL_MAP };
+    delete withoutPromoAccounts.promoFundLiability;
+    delete withoutPromoAccounts.promoPayoutExpense;
+    seed({
+      commander_accounting_connections: [connection('quickbooks', { account_map: withoutPromoAccounts })],
+      commander_jackpot_ledger: [
+        { id: 'jl-u1', venue_id: VENUE, pool_key: 'primary_bbj', entry_type: 'drop', amount_cents: 10000, balance_after_cents: 10000, created_at: nowIso },
+      ],
+      commander_high_hands: [
+        { id: 'hh-u1', venue_id: VENUE, prize_amount: 50, status: 'paid', updated_at: nowIso, created_at: nowIso },
+      ],
+    });
+    const res = await send();
+    expect(res.statusCode).toBe(422);
+    expect(res.body.error.code).toBe('UNMAPPED_ACCOUNTS');
+    expect(res.body.error.missing).toEqual(
+      expect.arrayContaining(['Promotional Jackpot Fund Liability', 'Promotions & Jackpot Payouts'])
+    );
+    expect(journalPosts).toBe(0);
   });
 });
 
