@@ -40,9 +40,30 @@ import { COMMANDER_HEALTH_PATH, extractVerifiedHealthVersion } from '../../../sr
 import { broadcastTvSignal } from '../../../src/lib/commander/tvRealtime';
 import WaitlistThemeSwatchPreview from '../../../src/components/commander/displays/WaitlistThemeSwatchPreview';
 import PublicEmbedSnippetCard from '../../../src/components/commander/displays/PublicEmbedSnippetCard';
+import { degradedReasonLabel } from '../../../src/lib/commander/tvLiveProof';
 
 const TvAudioProfileEditor = dynamic(
   () => import('../../../src/components/commander/displays/TvAudioProfileEditor'),
+  { ssr: false }
+);
+const TvWallZonesPanel = dynamic(
+  () => import('../../../src/components/commander/displays/TvWallZonesPanel'),
+  { ssr: false }
+);
+const TvSponsorManagerPanel = dynamic(
+  () => import('../../../src/components/commander/displays/TvSponsorManagerPanel'),
+  { ssr: false }
+);
+const TvDistanceSimulatorModal = dynamic(
+  () => import('../../../src/components/commander/displays/TvDistanceSimulatorModal'),
+  { ssr: false }
+);
+const TvWallTemplatesModal = dynamic(
+  () => import('../../../src/components/commander/displays/TvWallTemplatesModal'),
+  { ssr: false }
+);
+const TvCommissioningWizard = dynamic(
+  () => import('../../../src/components/commander/displays/TvCommissioningWizard'),
   { ssr: false }
 );
 
@@ -176,6 +197,10 @@ export default function DisplayManagement() {
   const [serverVersion, setServerVersion] = useState('');
   const [reloadingOutdated, setReloadingOutdated] = useState(false);
   const [showLiveWallPreviews, setShowLiveWallPreviews] = useState(false);
+  const [showDistanceSim, setShowDistanceSim] = useState(false);
+  const [showWallTemplates, setShowWallTemplates] = useState(false);
+  const [commissioningDevice, setCommissioningDevice] = useState(null);
+  const [requestingProofId, setRequestingProofId] = useState('');
   const [customAlert, setCustomAlert] = useState({
     headline: '',
     amount: '',
@@ -679,6 +704,34 @@ export default function DisplayManagement() {
       { identify: true },
       `Identify Flash Sent To ${dev.device_name || dev.device_id}`
     );
+  };
+
+  const handleRequestLiveProof = async (dev) => {
+    if (!venueId || !dev?.device_id || requestingProofId) return;
+    setRequestingProofId(dev.device_id);
+    try {
+      const res = await commanderFetch('/api/commander/displays/proof', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'request',
+          venue_id: venueId,
+          device_id: dev.device_id,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Request Live Proof') });
+      } else {
+        broadcastTvSignal(venueId, 'capture_proof', { device_id: dev.device_id });
+        setToast({ type: 'success', text: `Live Proof Capture Requested From ${dev.device_name || dev.device_id}` });
+        await fetchData();
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Requesting Live Proof' });
+    } finally {
+      setRequestingProofId('');
+    }
   };
 
   // A schedule save answers its own editor (inline result) as well as a toast.
@@ -1357,6 +1410,29 @@ export default function DisplayManagement() {
               <SatinButton
                 variant="secondary"
                 size="sm"
+                data-testid="open-distance-simulator-btn"
+                onClick={() => setShowDistanceSim(true)}
+                className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                Distance Legibility Preview
+              </SatinButton>
+              {canResetTvs && (
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  data-testid="open-wall-templates-btn"
+                  disabled={!venueId}
+                  onClick={() => setShowWallTemplates(true)}
+                  className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+                  Wall Templates
+                </SatinButton>
+              )}
+              <SatinButton
+                variant="secondary"
+                size="sm"
                 disabled={outdatedTvCount === 0 || reloadingOutdated || !venueId}
                 title={outdatedTvCount === 0 ? 'All Paired TVs Are Running The Current Build' : `Reload ${outdatedTvCount} Outdated TVs`}
                 onClick={handleReloadOutdatedTvs}
@@ -1386,6 +1462,7 @@ export default function DisplayManagement() {
             initialCode={claimTvCode}
             initialDeviceId={claimTvDeviceId}
             onPaired={fetchData}
+            onCommission={(pairedDev) => setCommissioningDevice(pairedDev)}
             onToast={setToast}
             onCopy={copyUrl}
           />
@@ -1580,6 +1657,11 @@ export default function DisplayManagement() {
                 const voiceCalloutsOn = dev.config?.voice_callouts === true;
                 const primaryAudioOn = dev.config?.primary_audio === true;
                 const secondaryAudioMuted = dev.config?.primary_audio_only === true && !primaryAudioOn;
+                const wallZoneLabel = typeof dev.config?.wall_zone === 'string' ? dev.config.wall_zone.trim() : '';
+                const uptimePct = Number.isFinite(Number(telemetry?.uptime_pct)) ? Number(telemetry.uptime_pct) : null;
+                const degradedText = degradedReasonLabel(telemetry?.degraded_reason || dev.config?.last_proof?.degraded_reason);
+                const lastProof = dev.config?.last_proof && typeof dev.config.last_proof === 'object' ? dev.config.last_proof : null;
+                const isCommissioned = Boolean(dev.config?.commissioned_at);
                 return (
                   <div key={dev.device_id} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1645,6 +1727,38 @@ export default function DisplayManagement() {
                                 Secondary Audio Muted
                               </span>
                             )}
+                            {isTv && wallZoneLabel && (
+                              <span
+                                data-testid="tv-wall-zone-badge"
+                                className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#132A42] border border-[#1054AE]/60 text-[#F2F7FF]"
+                              >
+                                {wallZoneLabel}
+                              </span>
+                            )}
+                            {isTv && isCommissioned && (
+                              <span
+                                data-testid="tv-commissioned-badge"
+                                className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#1054AE]/20 border border-[#1054AE] text-[#F2F7FF]"
+                              >
+                                Commissioned
+                              </span>
+                            )}
+                            {isTv && uptimePct !== null && (
+                              <span
+                                data-testid="tv-uptime-badge"
+                                className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-[#040D18] border border-[#445E77] text-[#F2F7FF]"
+                              >
+                                Uptime {uptimePct}%
+                              </span>
+                            )}
+                            {isTv && degradedText && (
+                              <span
+                                data-testid="tv-degraded-pill"
+                                className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#2A0A0A] border border-[#EF4444]/70 text-[#EF4444]"
+                              >
+                                {degradedText}
+                              </span>
+                            )}
                           </div>
                           <p className="text-xs text-[#BDD0E2] flex flex-wrap items-center gap-1.5">
                             {dev.is_online
@@ -1667,9 +1781,49 @@ export default function DisplayManagement() {
                               </>
                             )}
                           </p>
+                          {isTv && lastProof && (
+                            <p
+                              data-testid="tv-live-proof-badge"
+                              className="text-[11px] text-[#DCE8F5] mt-1 flex flex-wrap items-center gap-1.5"
+                            >
+                              <span className="font-bold text-[#F2F7FF]">Live Proof:</span>
+                              <span>{lastProof.title || lastProof.screen}</span>
+                              {lastProof.captured_at && (
+                                <span className="text-[#9FB3C8]">· {formatSeen(lastProof.captured_at)}</span>
+                              )}
+                            </p>
+                          )}
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
+                        {isTv && (
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
+                            disabled={isBusy || Boolean(requestingProofId)}
+                            data-testid={`live-proof-btn-${dev.device_id}`}
+                            onClick={() => handleRequestLiveProof(dev)}
+                            aria-label={`Capture Live Proof From ${dev.device_name || dev.device_id}`}
+                            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+                            {requestingProofId === dev.device_id ? 'Capturing...' : 'Live Proof'}
+                          </SatinButton>
+                        )}
+                        {isTv && (
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
+                            disabled={isBusy}
+                            data-testid={`commission-tv-btn-${dev.device_id}`}
+                            onClick={() => setCommissioningDevice(dev)}
+                            aria-label={`Commission ${dev.device_name || dev.device_id}`}
+                            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+                            Commission TV
+                          </SatinButton>
+                        )}
                         {isTv && (
                           <SatinButton
                             variant="secondary"
@@ -1898,6 +2052,13 @@ export default function DisplayManagement() {
           )}
         </div>
 
+        <TvWallZonesPanel
+          venueId={venueId}
+          tvList={tvList}
+          onUpdated={fetchData}
+          onToast={setToast}
+        />
+
         <FireTvSetupAndQuickStartPanel onCopy={copyUrl} />
 
         {/* Waitlist Display */}
@@ -2053,6 +2214,19 @@ export default function DisplayManagement() {
               path="/commander/displays/announcements"
               venueId={venueId}
               {...sendProps('announcements', 'announcements', 'Announcements')}
+              copied={copied}
+              onCopy={copyUrl}
+              onOpen={openDisplay}
+              color="#1054AE"
+            />
+            <DisplayCard
+              icon={Tv}
+              title="Sports & Live-TV L-Bar Overlay"
+              description="16:9 Live Sports Video Cutout With Cash Waitlist Rail, High Hand, Bad Beat Jackpot, And Seat Calls"
+              url={`${getBaseUrl()}/commander/displays/l-bar`}
+              path="/commander/displays/l-bar"
+              venueId={venueId}
+              {...sendProps('l_bar', 'l_bar', 'Sports L-Bar Overlay')}
               copied={copied}
               onCopy={copyUrl}
               onOpen={openDisplay}
@@ -2316,10 +2490,36 @@ export default function DisplayManagement() {
         {/* Custom Venue Flyer, F&B Special & Sponsor Ad Slides */}
         <TvSlidesManager venueId={venueId} onToast={setToast} />
 
+        {/* Sponsor & Break Revenue Ad Slots */}
+        <TvSponsorManagerPanel venueId={venueId} onToast={setToast} />
+
         {/* Public Website Embed Widget & Promo Links */}
         <PublicEmbedSnippetCard venueId={venueId} origin={getBaseUrl()} copied={copied} onCopy={copyUrl} />
         </>}
       </div>
+      {showDistanceSim && (
+        <TvDistanceSimulatorModal open={true} onClose={() => setShowDistanceSim(false)} />
+      )}
+      {showWallTemplates && venueId && (
+        <TvWallTemplatesModal
+          open={true}
+          venueId={venueId}
+          onClose={() => setShowWallTemplates(false)}
+          onApplied={fetchData}
+          onToast={setToast}
+          onCopy={copyUrl}
+        />
+      )}
+      {commissioningDevice && venueId && (
+        <TvCommissioningWizard
+          open={true}
+          venueId={venueId}
+          device={commissioningDevice}
+          onClose={() => setCommissioningDevice(null)}
+          onCompleted={fetchData}
+          onToast={setToast}
+        />
+      )}
       <ConfirmDialog />
     </CommanderLayout>
   );

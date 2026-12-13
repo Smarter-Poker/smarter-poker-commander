@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1920, initial-scale=1.0" />
+  <title>Smarter.Poker Commander TV - Samsung Tizen Kiosk</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #040D18;
+      color: #F2F7FF;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .shell {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      width: 100vw;
+      height: 100vh;
+      text-align: center;
+      padding: 48px;
+      box-sizing: border-box;
+    }
+    .card {
+      max-width: 780px;
+      width: 100%;
+      background: #0A1829;
+      border: 2px solid #445E77;
+      border-radius: 24px;
+      padding: 48px 56px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
+    }
+    .eyebrow {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: #BDD0E2;
+      margin: 0 0 16px;
+    }
+    h1 {
+      font-size: 48px;
+      font-weight: 900;
+      margin: 0 0 16px;
+      color: #FFFFFF;
+    }
+    p {
+      font-size: 24px;
+      line-height: 1.5;
+      color: #DCE8F5;
+      margin: 0 0 24px;
+    }
+    .status {
+      display: inline-block;
+      padding: 12px 24px;
+      border-radius: 12px;
+      background: #132A42;
+      border: 1px solid #1054AE;
+      font-size: 20px;
+      font-weight: 700;
+      color: #F2F7FF;
+    }
+  </style>
+  <script src="$WEBAPIS/webapis/webapis.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <div class="card">
+      <div class="eyebrow">Smarter.Poker Commander TV</div>
+      <h1>Connecting To Room Display</h1>
+      <p>Samsung Tizen Kiosk Shell Is Keeping This Panel Awake And Launching Your Paired Poker Room Wall Display.</p>
+      <div id="status" class="status">Checking Commander Network Status...</div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var TARGET_URL = 'https://commander.smarter.poker/tv';
+      var HEALTH_URL = 'https://commander.smarter.poker/api/health';
+      var RETRY_MS = 10000;
+      var statusEl = document.getElementById('status');
+
+      window.__COMMANDER_NATIVE_TV_KIOSK__ = true;
+
+      function disableTizenScreensaver() {
+        try {
+          if (window.webapis && window.webapis.appcommon && window.webapis.appcommon.setScreenSaver) {
+            window.webapis.appcommon.setScreenSaver(
+              window.webapis.appcommon.AppCommonScreenSaverState.SCREEN_SAVER_OFF
+            );
+          }
+        } catch (e) {
+          // Non-fatal on simulator or non-Tizen browser
+        }
+        try {
+          if (window.webapis && window.webapis.avplay) {
+            // Confirm avplay namespace presence for hardware decode readiness
+          }
+        } catch (e) {
+          // Ignore
+        }
+      }
+
+      function probeAndLaunch() {
+        disableTizenScreensaver();
+        if (statusEl) statusEl.textContent = 'Checking Commander Network Status...';
+        fetch(HEALTH_URL, { cache: 'no-store' })
+          .then(function (res) {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            if (statusEl) statusEl.textContent = 'Connected - Launching Wall Display...';
+            window.location.replace(TARGET_URL);
+          })
+          .catch(function () {
+            if (statusEl) statusEl.textContent = 'Offline - Retrying Automatically In 10 Seconds...';
+            window.setTimeout(probeAndLaunch, RETRY_MS);
+          });
+      }
+
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) disableTizenScreensaver();
+      });
+
+      probeAndLaunch();
+    })();
+  </script>
+</body>
+</html>

@@ -22,6 +22,8 @@ export const TV_REALTIME_EVENTS = Object.freeze([
   'dealer_rotation',
   'force_reload',
   'identify',
+  'commissioning_grid',
+  'capture_proof',
 ]);
 
 export const TV_REALTIME_DEBOUNCE_MS = 500;

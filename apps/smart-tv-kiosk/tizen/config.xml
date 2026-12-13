@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="https://commander.smarter.poker/tizen-kiosk" version="1.0.0" viewmodes="fullscreen">
+  <tizen:application id="SmarterPkr.CommanderTvKiosk" package="SmarterPkr" required_version="5.0" />
+  <content src="index.html" />
+  <feature name="http://tizen.org/feature/screen.size.normal.1080.1920" />
+  <icon src="icon.png" />
+  <name>Smarter.Poker Commander TV</name>
+  <tizen:privilege name="http://tizen.org/privilege/internet" />
+  <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice" />
+  <tizen:privilege name="http://tizen.org/privilege/application.launch" />
+  <tizen:profile name="tv-samsung" />
+  <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable" encryption="disable" install-location="auto" hwkey-event="enable" />
+  <access origin="https://commander.smarter.poker" subdomains="true" />
+  <access origin="https://smarter.poker" subdomains="true" />
+</widget>

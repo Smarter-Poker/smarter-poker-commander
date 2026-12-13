@@ -1,0 +1,18 @@
+{
+  "id": "poker.smarter.commander.tv",
+  "version": "1.0.0",
+  "vendor": "Smarter.Poker",
+  "type": "web",
+  "main": "index.html",
+  "title": "Smarter.Poker Commander TV",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "bgColor": "#040D18",
+  "iconColor": "#1054AE",
+  "resolution": "1920x1080",
+  "disableBackHistoryAPI": true,
+  "requiredPermissions": [
+    "time.query",
+    "system.query"
+  ]
+}

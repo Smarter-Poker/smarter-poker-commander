@@ -18,6 +18,7 @@ import { cleanTvSchedule, effectiveDisplay } from '../../../../src/lib/commander
 import { TV_ORIENTATIONS, sanitizeTvChimeProfiles } from '../../../../src/lib/commander/displayPrefs';
 import { TV_ROTATIONS, normalizeOverscanPct } from '../../../../src/lib/commander/tvViewportFit';
 import { sanitizeDisplaySlides } from '../../../../src/lib/commander/tvSlides';
+import { sanitizeWallZoneName, normalizeStaggerIndex } from '../../../../src/lib/commander/tvWallZones';
 
 let _supabase = null;
 function getSupabase() {
@@ -300,6 +301,64 @@ async function handlePatch(req, res, deviceId, staff) {
     }
     if (body.identify === true || body.action === 'identify') {
       nextConfig = { ...(nextConfig || baseConfig), identify_until: Date.now() + 10000 };
+    }
+    if (body.commissioning_grid !== undefined) {
+      nextConfig = { ...(nextConfig || baseConfig) };
+      if (body.commissioning_grid === true) {
+        nextConfig.commissioning_until = Date.now() + 90000;
+      } else {
+        delete nextConfig.commissioning_until;
+      }
+    }
+    if (body.commissioning_until !== undefined) {
+      nextConfig = { ...(nextConfig || baseConfig) };
+      if (body.commissioning_until === null || body.commissioning_until === false || body.commissioning_until === 0) {
+        delete nextConfig.commissioning_until;
+      } else {
+        const untilMs = Number(body.commissioning_until);
+        if (!Number.isFinite(untilMs) || untilMs < 0) return bad('Invalid Commissioning Expiration');
+        nextConfig.commissioning_until = Math.round(untilMs);
+      }
+    }
+    if (body.commissioned_at !== undefined) {
+      nextConfig = { ...(nextConfig || baseConfig) };
+      if (body.commissioned_at === null || body.commissioned_at === false || body.commissioned_at === '') {
+        delete nextConfig.commissioned_at;
+      } else if (body.commissioned_at === true) {
+        nextConfig.commissioned_at = new Date().toISOString();
+      } else {
+        const parsedMs = Date.parse(String(body.commissioned_at));
+        if (!Number.isFinite(parsedMs)) return bad('Invalid Commissioned Timestamp');
+        nextConfig.commissioned_at = new Date(parsedMs).toISOString();
+      }
+    }
+    if (body.wall_zone !== undefined) {
+      nextConfig = { ...(nextConfig || baseConfig) };
+      const cleanedZone = sanitizeWallZoneName(body.wall_zone);
+      if (cleanedZone) nextConfig.wall_zone = cleanedZone;
+      else delete nextConfig.wall_zone;
+    }
+    if (body.stagger_index !== undefined) {
+      nextConfig = {
+        ...(nextConfig || baseConfig),
+        stagger_index: normalizeStaggerIndex(body.stagger_index),
+      };
+    }
+    if (body.slide_step === 1 || body.slide_step === -1) {
+      const curList = Array.isArray(updates.rotation_screens ?? existing.rotation_screens)
+        ? [...(updates.rotation_screens ?? existing.rotation_screens)]
+        : ['waitlist', 'high_hand', 'promotions'];
+      if (curList.length > 1) {
+        const rotated = body.slide_step > 0
+          ? [...curList.slice(1), curList[0]]
+          : [curList[curList.length - 1], ...curList.slice(0, -1)];
+        updates.rotation_screens = rotated;
+      }
+      nextConfig = {
+        ...(nextConfig || baseConfig),
+        slide_step_at: new Date().toISOString(),
+        slide_step_dir: body.slide_step,
+      };
     }
     if (body.audio_chimes !== undefined) {
       nextConfig = { ...(nextConfig || baseConfig), audio_chimes: Boolean(body.audio_chimes) };

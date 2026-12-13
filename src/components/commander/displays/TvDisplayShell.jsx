@@ -35,6 +35,7 @@ const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffec
 
 const TvTakeoverOverlay = dynamic(() => import('./TvTakeoverOverlay'), { ssr: false });
 const TvEmergencyOverlay = dynamic(() => import('./TvEmergencyOverlay'), { ssr: false });
+const TvCommissioningOverlay = dynamic(() => import('./TvCommissioningOverlay'), { ssr: false });
 
 const IDENTIFY_DURATION_MS = 5000;
 const BURN_IN_INTERVAL_MS = 5 * 60 * 1000;
@@ -246,6 +247,7 @@ export default function TvDisplayShell({
           <TvDimOverlay config={deviceConfig} />
           {venueId && <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />}
           {venueId && <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />}
+          {venueId && <TvCommissioningOverlay venueId={venueId} deviceId={resolvedDeviceId} deviceConfig={deviceConfig} screenName={screenName} />}
         </>
       )}
 
