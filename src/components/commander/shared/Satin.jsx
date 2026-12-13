@@ -134,6 +134,7 @@ export function SatinDialog({
   open = true,
   onDismiss,
   disableEscape = false,
+  pauseFocusTrap = false,
   labelledBy,
   label,
   tone = 'info',
@@ -144,9 +145,10 @@ export function SatinDialog({
   children,
 }) {
   const sheetRef = useRef(null);
-  const metaRef = useRef({ wasOpen: false, prev: null, onDismiss, disableEscape });
+  const metaRef = useRef({ wasOpen: false, prev: null, onDismiss, disableEscape, pauseFocusTrap });
   metaRef.current.onDismiss = onDismiss;
   metaRef.current.disableEscape = disableEscape;
+  metaRef.current.pauseFocusTrap = pauseFocusTrap;
 
   if (open && !metaRef.current.wasOpen) {
     const active = typeof document !== 'undefined' ? document.activeElement : null;
@@ -180,6 +182,7 @@ export function SatinDialog({
         }
         return;
       }
+      if (meta.pauseFocusTrap) return;
       const cur = e.key === 'Tab' && sheetRef.current;
       if (!cur) return;
       const list = getFocusables(cur);

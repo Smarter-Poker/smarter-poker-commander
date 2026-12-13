@@ -11,7 +11,7 @@
  */
 
 export const HARDWARE_SCAN_EVENT = 'commander-hardware-scan';
-export const DEFAULT_MAX_INTERKEY_MS = 140;
+export const DEFAULT_MAX_INTERKEY_MS = 180;
 export const DEFAULT_MIN_SCAN_LENGTH = 6;
 export const DEFAULT_MAX_SCAN_LENGTH = 512;
 export const DEFAULT_IDLE_FLUSH_MS = 220;
@@ -175,8 +175,9 @@ export function createHardwareWedgeDetector({
   const handleKeyDown = (event, now = Date.now()) => {
     if (!event || event.ctrlKey || event.metaKey || event.altKey) return false;
     const key = String(event.key || '');
+    const code = String(event.code || '');
 
-    if (key === 'Enter' || key === 'Tab') {
+    if (key === 'Enter' || key === 'Tab' || code === 'Enter' || code === 'NumpadEnter') {
       const candidate = buffer.trim();
       const elapsed = lastKeyTs > 0 ? now - lastKeyTs : Infinity;
       reset();

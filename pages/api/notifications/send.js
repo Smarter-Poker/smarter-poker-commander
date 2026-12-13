@@ -20,6 +20,11 @@ import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessPermission } from '../../../src/lib/commander/roleGuard';
 import { isSmsNumberSuppressed } from '../../../src/lib/commander/smsSafety';
+import {
+  evaluateMemberExclusionRecord,
+  getExcludedPlayerIdsForVenue,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -148,6 +153,50 @@ export function sanitizeNotificationMetadata(raw) {
   return out;
 }
 
+const NO_LINKED_IN_APP_REASON = 'No Player Account Linked For In-App Notification';
+
+function isChannelOptedOut(prefs, channel, notificationType) {
+  if (!prefs || typeof prefs !== 'object') return false;
+  if (prefs[channel] === false || prefs[`${channel}_enabled`] === false) return true;
+  if (notificationType === 'promotion' && (prefs.promotions === false || prefs.promotional === false)) {
+    return true;
+  }
+  return false;
+}
+
+function optOutReasonFor(prefs, channel, notificationType) {
+  if (notificationType === 'promotion' && (prefs?.promotions === false || prefs?.promotional === false)) {
+    return 'Player Opted Out Of Promotional Alerts';
+  }
+  const label = channel === 'sms' ? 'SMS' : channel === 'in_app' ? 'In-App' : channel.charAt(0).toUpperCase() + channel.slice(1);
+  return `Player Opted Out Of ${label} Notifications`;
+}
+
+async function fetchPlayerNotificationPrefsMap(venueId, playerIds) {
+  const uniqueIds = Array.from(new Set((playerIds || []).filter(Boolean).map(String)));
+  const prefsByPlayer = new Map();
+  if (uniqueIds.length === 0 || venueId == null) return prefsByPlayer;
+  try {
+    const { data, error } = await getSupabase()
+      .from('commander_player_preferences')
+      .select('player_id, notification_preferences')
+      .eq('venue_id', venueId)
+      .in('player_id', uniqueIds);
+    if (error) {
+      console.warn('[notifications/send] player preferences lookup warning:', error.message || error);
+      return prefsByPlayer;
+    }
+    for (const row of data || []) {
+      if (row?.player_id && row.notification_preferences && typeof row.notification_preferences === 'object') {
+        prefsByPlayer.set(String(row.player_id), row.notification_preferences);
+      }
+    }
+  } catch (err) {
+    console.warn('[notifications/send] player preferences exception:', err?.message || err);
+  }
+  return prefsByPlayer;
+}
+
 /**
  * A direct notification goes to a player this room knows: a member of the
  * room (the composer sends the member id) or a player account the room has
@@ -159,8 +208,8 @@ async function playerBelongsToVenue(venueId, playerId) {
   if (!UUID_RE.test(id)) return { ok: false };
   const sb = getSupabase();
   const checks = [
-    sb.from('commander_members').select('id, user_id, email, phone').eq('venue_id', venueId).eq('id', id).limit(1),
-    sb.from('commander_members').select('id, user_id, email, phone').eq('venue_id', venueId).eq('user_id', id).limit(1),
+    sb.from('commander_members').select('id, user_id, email, phone, membership_status, notes').eq('venue_id', venueId).eq('id', id).limit(1),
+    sb.from('commander_members').select('id, user_id, email, phone, membership_status, notes').eq('venue_id', venueId).eq('user_id', id).limit(1),
     sb.from('commander_player_stats').select('id').eq('venue_id', venueId).eq('player_id', id).limit(1),
     sb.from('commander_waitlist').select('id').eq('venue_id', venueId).eq('player_id', id).limit(1),
     sb.from('commander_player_sessions').select('id').eq('venue_id', venueId).eq('player_id', id).limit(1),
@@ -219,15 +268,24 @@ async function resolveBroadcastRecipients(venueId, target, gameType) {
   let waitlistCount = 0;
   let seatedCount = 0;
 
-  const addRecipient = (playerId, phone, source) => {
-    const key = playerId ? `p:${playerId}` : (phone ? `ph:${phone}` : null);
+  const addRecipient = (playerId, phone, source, email = null, memberId = null) => {
+    const cleanEmail = typeof email === 'string' && email.trim() ? email.trim() : null;
+    const key = playerId ? `p:${playerId}` : (phone ? `ph:${phone}` : (cleanEmail ? `em:${cleanEmail.toLowerCase()}` : null));
     if (!key) return;
     if (!recipients.has(key)) {
-      recipients.set(key, { player_id: playerId || null, phone: phone || null });
+      recipients.set(key, {
+        player_id: playerId || null,
+        phone: phone || null,
+        email: cleanEmail,
+        member_id: memberId || null,
+      });
       if (source === 'waitlist') waitlistCount++;
       if (source === 'seated') seatedCount++;
-    } else if (phone && !recipients.get(key).phone) {
-      recipients.get(key).phone = phone;
+    } else {
+      const existing = recipients.get(key);
+      if (phone && !existing.phone) existing.phone = phone;
+      if (cleanEmail && !existing.email) existing.email = cleanEmail;
+      if (memberId && !existing.member_id) existing.member_id = memberId;
     }
   };
 
@@ -276,15 +334,15 @@ async function resolveBroadcastRecipients(venueId, target, gameType) {
       if (memberIds.length > 0) {
         const { data: seatedMembers, error: memErr } = await getSupabase()
           .from('commander_members')
-          .select('id, user_id, phone')
+          .select('id, user_id, phone, email')
           .eq('venue_id', venueId)
           .in('id', memberIds);
         if (memErr) {
           console.warn('Announcement seated members lookup error:', memErr.message || memErr);
         } else {
           for (const m of seatedMembers || []) {
-            if (m.user_id || m.phone) {
-              addRecipient(m.user_id || null, m.phone || null, 'seated');
+            if (m.user_id || m.phone || m.email) {
+              addRecipient(m.user_id || null, m.phone || null, 'seated', m.email || null, m.id || null);
             }
           }
         }
@@ -530,7 +588,32 @@ export default async function handler(req, res) {
           });
         }
 
-        const { recipients } = await resolveBroadcastRecipients(venue_id, tgt, game_type);
+        const { recipients: rawRecipients } = await resolveBroadcastRecipients(venue_id, tgt, game_type);
+        let recipients = rawRecipients;
+        if (type === 'promotion') {
+          let excludedIds;
+          try {
+            excludedIds = new Set((await getExcludedPlayerIdsForVenue(getSupabase(), venue_id)).map(String));
+          } catch (exErr) {
+            console.error('[notifications/send] promotional broadcast self-exclusion lookup failed:', exErr?.message || exErr);
+            return res.status(503).json({
+              success: false,
+              error: { code: 'EXCLUSION_CHECK_UNAVAILABLE', message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE },
+            });
+          }
+          if (excludedIds.size > 0) {
+            recipients = rawRecipients.filter((r) => {
+              if (r.player_id && excludedIds.has(String(r.player_id))) return false;
+              if (r.member_id && excludedIds.has(String(r.member_id))) return false;
+              return true;
+            });
+          }
+        }
+
+        const prefsByPlayer = await fetchPlayerNotificationPrefsMap(
+          venue_id,
+          recipients.map((r) => r.player_id).filter(Boolean)
+        );
         const nowIso = new Date().toISOString();
         const trimmedMessage = String(message).trim();
         const resolvedTitle = title ? String(title).trim() : getDefaultTitle(type);
@@ -543,7 +626,15 @@ export default async function handler(req, res) {
         const dispatchRows = [];
 
         for (const recipient of recipients) {
+          const recipientPrefs = recipient.player_id ? prefsByPlayer.get(String(recipient.player_id)) || null : null;
           for (const channel of requestedChannels) {
+            // Never insert phantom player_id=null in_app rows (inflates staff unread counts)
+            if (channel === 'in_app' && !recipient.player_id) {
+              continue;
+            }
+            if (recipient.player_id && isChannelOptedOut(recipientPrefs, channel, type)) {
+              continue;
+            }
             const baseRow = {
               venue_id,
               player_id: recipient.player_id,
@@ -553,12 +644,15 @@ export default async function handler(req, res) {
               message: trimmedMessage,
               status: channel === 'in_app' ? 'sent' : 'pending',
               ...(channel === 'in_app' ? { sent_at: nowIso } : {}),
+              ...(!recipient.player_id ? { read_at: nowIso } : {}),
               metadata: {
                 ...metadata,
                 requested_type: type,
                 target: tgt,
                 game_type: game_type || null,
-                phone: recipient.phone || null
+                phone: recipient.phone || null,
+                ...(recipient.email ? { email: recipient.email } : {}),
+                ...(recipient.member_id ? { member_id: recipient.member_id } : {}),
               }
             };
             if (channel === 'in_app') {
@@ -599,7 +693,8 @@ export default async function handler(req, res) {
               rowsToDispatch,
               DISPATCH_CONCURRENCY,
               async (row) => {
-                const outcome = await processNotification(row, row.channel, row.metadata?.phone || null);
+                const rowPrefs = row.player_id ? (prefsByPlayer.get(String(row.player_id)) || null) : null;
+                const outcome = await processNotification(row, row.channel, row.metadata?.phone || null, rowPrefs);
                 return { id: row.id, ok: Boolean(outcome?.ok), status: outcome?.status || 'failed' };
               }
             );
@@ -667,17 +762,107 @@ export default async function handler(req, res) {
       // Email and SMS still prefer the member's roster contact (typed phone wins for SMS).
       const contact = memberContactForSend(roomMember, phone);
       const resolvedPlayerId = roomMember ? (roomMember.user_id || null) : (player_id || null);
+
+      // Promotional direct sends refuse self-excluded players (fail closed)
+      if (type === 'promotion') {
+        if (roomMember && evaluateMemberExclusionRecord({ member: roomMember }).excluded) {
+          return res.status(403).json({
+            success: false,
+            code: 'SELF_EXCLUDED',
+            error: { code: 'SELF_EXCLUDED', message: 'Player Is Self-Excluded From Promotional Notifications' },
+          });
+        }
+        let excludedIds;
+        try {
+          excludedIds = new Set((await getExcludedPlayerIdsForVenue(getSupabase(), venue_id)).map(String));
+        } catch (exErr) {
+          console.error('[notifications/send] promotional direct self-exclusion lookup failed:', exErr?.message || exErr);
+          return res.status(503).json({
+            success: false,
+            error: { code: 'EXCLUSION_CHECK_UNAVAILABLE', message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE },
+          });
+        }
+        const checkIds = [resolvedPlayerId, roomMember?.id, player_id].filter(Boolean).map(String);
+        if (checkIds.some((cid) => excludedIds.has(cid))) {
+          return res.status(403).json({
+            success: false,
+            code: 'SELF_EXCLUDED',
+            error: { code: 'SELF_EXCLUDED', message: 'Player Is Self-Excluded From Promotional Notifications' },
+          });
+        }
+      }
+
       // A roster phone is a text destination like a typed one: same per-number
       // and per-room limit, so picking a member cannot route around it.
       if (!phone && contact.phone && requestedChannels.includes('sms')) {
         if (await denyTypedPhoneSms(res, venue_id, contact.phone)) return;
       }
 
+      let playerPrefs = null;
+      if (resolvedPlayerId) {
+        const prefsMap = await fetchPlayerNotificationPrefsMap(venue_id, [resolvedPlayerId]);
+        playerPrefs = prefsMap.get(String(resolvedPlayerId)) || null;
+      }
+
       const notifications = [];
       const errors = [];
       let directSentCount = 0;
+      const nowIso = new Date().toISOString();
 
       for (const channel of requestedChannels) {
+        // Never insert phantom player_id=null in_app rows (inflates staff unread counts)
+        if (channel === 'in_app' && !resolvedPlayerId) {
+          notifications.push({
+            venue_id,
+            player_id: null,
+            notification_type: storedNotificationType(type),
+            channel: 'in_app',
+            status: 'failed',
+            error: NO_LINKED_IN_APP_REASON,
+          });
+          errors.push({ channel, error: NO_LINKED_IN_APP_REASON });
+          continue;
+        }
+
+        // Enforce player channel/promotional opt-outs across SMS, push, email, and promo in-app
+        if (resolvedPlayerId && isChannelOptedOut(playerPrefs, channel, type)) {
+          const optOutError = optOutReasonFor(playerPrefs, channel, type);
+          const { data: optedOutRow, error: optInsErr } = await getSupabase()
+            .from('commander_notifications')
+            .insert({
+              venue_id,
+              player_id: resolvedPlayerId,
+              notification_type: storedNotificationType(type),
+              channel,
+              title: title ? String(title).trim() : getDefaultTitle(type),
+              message: String(message).trim(),
+              status: 'failed',
+              read_at: nowIso,
+              metadata: {
+                ...metadata,
+                requested_type: type,
+                phone: contact.phone,
+                ...contact.extra,
+                error: optOutError,
+              }
+            })
+            .select()
+            .maybeSingle();
+          if (optInsErr) {
+            console.warn(`Commander opted-out notification insert warning (${channel}):`, optInsErr);
+          }
+          notifications.push(optedOutRow || {
+            venue_id,
+            player_id: resolvedPlayerId,
+            notification_type: storedNotificationType(type),
+            channel,
+            status: 'failed',
+            error: optOutError,
+          });
+          errors.push({ channel, error: optOutError });
+          continue;
+        }
+
         const { data: notification, error } = await getSupabase()
           .from('commander_notifications')
           .insert({
@@ -688,6 +873,7 @@ export default async function handler(req, res) {
             title: title ? String(title).trim() : getDefaultTitle(type),
             message: String(message).trim(),
             status: 'pending',
+            ...(!resolvedPlayerId ? { read_at: nowIso } : {}),
             metadata: {
               ...metadata,
               requested_type: type,
@@ -702,7 +888,7 @@ export default async function handler(req, res) {
           console.warn(`Commander notification insert error (${channel}):`, error);
           errors.push({ channel, error: 'Failed To Queue Notification' });
         } else if (notification) {
-          const outcome = await processNotification(notification, channel, contact.phone);
+          const outcome = await processNotification(notification, channel, contact.phone, playerPrefs);
           notifications.push({ ...notification, status: outcome?.status || notification.status });
           if (outcome?.ok) {
             directSentCount++;
@@ -748,16 +934,46 @@ function getDefaultTitle(type) {
   return titles[type] || 'Notification';
 }
 
-async function processNotification(notification, channel, phone) {
+async function processNotification(notification, channel, phone, prefOverride = undefined) {
   try {
+    const requestedType = notification.metadata?.requested_type || notification.notification_type;
+    let prefs = prefOverride;
+    if (prefs === undefined && notification.player_id && notification.venue_id != null) {
+      const prefsMap = await fetchPlayerNotificationPrefsMap(notification.venue_id, [notification.player_id]);
+      prefs = prefsMap.get(String(notification.player_id)) || null;
+    }
+    if (notification.player_id && isChannelOptedOut(prefs, channel, requestedType)) {
+      const optOutError = optOutReasonFor(prefs, channel, requestedType);
+      noteWrite(await getSupabase()
+        .from('commander_notifications')
+        .update({
+          status: 'failed',
+          read_at: new Date().toISOString(),
+          metadata: { ...(notification.metadata || {}), error: optOutError }
+        })
+        .eq('id', notification.id), 'notifications/send:commander_notifications.update');
+      return { ok: false, status: 'failed', error: optOutError };
+    }
+
     switch (channel) {
       case 'sms':
-        return await sendSmsNotification(notification, phone);
+        return await sendSmsNotification(notification, phone, prefs);
 
       case 'push':
         return await sendPushNotification(notification);
 
       case 'in_app': {
+        if (!notification.player_id) {
+          noteWrite(await getSupabase()
+            .from('commander_notifications')
+            .update({
+              status: 'failed',
+              read_at: new Date().toISOString(),
+              metadata: { ...(notification.metadata || {}), error: NO_LINKED_IN_APP_REASON }
+            })
+            .eq('id', notification.id), 'notifications/send:commander_notifications.update');
+          return { ok: false, status: 'failed', error: NO_LINKED_IN_APP_REASON };
+        }
         const { error: inAppUpdateErr } = await getSupabase()
           .from('commander_notifications')
           .update({
@@ -788,7 +1004,7 @@ async function processNotification(notification, channel, phone) {
   }
 }
 
-async function sendSmsNotification(notification, phone) {
+async function sendSmsNotification(notification, phone, preloadedPrefs = null) {
   if (!isSmsConfigured() && !isTwilioConfigured()) {
     noteWrite(await getSupabase()
       .from('commander_notifications')
@@ -799,17 +1015,21 @@ async function sendSmsNotification(notification, phone) {
 
   let toPhone = phone;
   if (!toPhone && notification.player_id) {
-    const { data: prefs, error: prefsErr } = await getSupabase()
-      .from('commander_player_preferences')
-      .select('notification_preferences')
-      .eq('player_id', notification.player_id)
-      .eq('venue_id', notification.venue_id)
-      .maybeSingle();
-    if (prefsErr) {
-      console.error('[notifications/send] player preferences lookup error:', prefsErr.message || prefsErr);
+    let prefPhone = preloadedPrefs?.phone || null;
+    if (!prefPhone && !preloadedPrefs) {
+      const { data: prefs, error: prefsErr } = await getSupabase()
+        .from('commander_player_preferences')
+        .select('notification_preferences')
+        .eq('player_id', notification.player_id)
+        .eq('venue_id', notification.venue_id)
+        .maybeSingle();
+      if (prefsErr) {
+        console.error('[notifications/send] player preferences lookup error:', prefsErr.message || prefsErr);
+      }
+      prefPhone = prefs?.notification_preferences?.phone || null;
     }
 
-    if (!prefs?.notification_preferences?.phone) {
+    if (!prefPhone) {
       const { data: profile, error: profileErr } = await getSupabase()
         .from('profiles')
         .select('phone')
@@ -820,7 +1040,7 @@ async function sendSmsNotification(notification, phone) {
       }
       toPhone = profile?.phone;
     } else {
-      toPhone = prefs.notification_preferences.phone;
+      toPhone = prefPhone;
     }
   }
 
@@ -1000,11 +1220,11 @@ async function sendPushNotification(notification) {
     return { ok: false, status: 'failed', error: 'No Player Account For Push' };
   }
 
-  // The room's own web push (the keys this project holds) carries the push
-  // channel when no OneSignal account is connected. Before 2026-12-07 a push
-  // sent from the notification center stayed "pending" forever, while seat
-  // calls (which already used web push) were delivered.
-  if (!isOneSignalConfigured() && isWebPushConfigured() && notification.player_id) {
+  // Dispatch the room's own VAPID Web Push whenever configured (independent of
+  // OneSignal env state), because Commander browsers subscribe to VAPID keys.
+  // If Web Push has 0 active devices and OneSignal is also configured, fall
+  // through to OneSignal before reporting no active device.
+  if (isWebPushConfigured() && notification.player_id) {
     const wp = await sendWebPushToPlayer(getSupabase(), {
       venueId: notification.venue_id || null,
       playerId: notification.player_id,
@@ -1016,15 +1236,27 @@ async function sendPushNotification(notification) {
       },
     });
     const delivered = (wp?.sent || 0) > 0;
-    noteWrite(await getSupabase()
-      .from('commander_notifications')
-      .update(delivered
-        ? { status: 'sent', sent_at: new Date().toISOString(), metadata: { ...(notification.metadata || {}), web_push_sent: wp.sent } }
-        : { status: 'failed', metadata: { ...(notification.metadata || {}), error: 'Player Has Not Turned On Notifications On Any Device' } })
-      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
-    return delivered
-      ? { ok: true, status: 'sent' }
-      : { ok: false, status: 'failed', error: 'Player Has Not Turned On Notifications On Any Device' };
+    if (delivered) {
+      noteWrite(await getSupabase()
+        .from('commander_notifications')
+        .update({
+          status: 'sent',
+          sent_at: new Date().toISOString(),
+          metadata: { ...(notification.metadata || {}), web_push_sent: wp.sent }
+        })
+        .eq('id', notification.id), 'notifications/send:commander_notifications.update');
+      return { ok: true, status: 'sent' };
+    }
+    if (!isOneSignalConfigured()) {
+      noteWrite(await getSupabase()
+        .from('commander_notifications')
+        .update({
+          status: 'failed',
+          metadata: { ...(notification.metadata || {}), error: 'Player Has Not Turned On Notifications On Any Device' }
+        })
+        .eq('id', notification.id), 'notifications/send:commander_notifications.update');
+      return { ok: false, status: 'failed', error: 'Player Has Not Turned On Notifications On Any Device' };
+    }
   }
 
   if (!isOneSignalConfigured()) {

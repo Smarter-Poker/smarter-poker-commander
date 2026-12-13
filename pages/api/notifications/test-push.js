@@ -168,6 +168,7 @@ export default async function handler(req, res) {
       if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
 
       const webpushConfigured = isWebPushConfigured(process.env);
+      const vapidPublicKey = (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || process.env.VAPID_PUBLIC_KEY || '').trim() || null;
       const activeSubscriptions = await countVenueSubscriptions(supabase, venueId);
       const resolvedStaff = await resolveTargetUserId(supabase, { staff, venueId });
       let staffSubscriptionCount = 0;
@@ -189,11 +190,13 @@ export default async function handler(req, res) {
       return res.status(200).json({
         success: true,
         webpush_configured: webpushConfigured,
+        vapid_public_key: vapidPublicKey,
         active_subscriptions: activeSubscriptions,
         staff_user_id_linked: Boolean(resolvedStaff.userId),
         staff_subscription_count: staffSubscriptionCount,
         data: {
           webpush_configured: webpushConfigured,
+          vapid_public_key: vapidPublicKey,
           active_subscriptions: activeSubscriptions,
           staff_user_id_linked: Boolean(resolvedStaff.userId),
           staff_subscription_count: staffSubscriptionCount,

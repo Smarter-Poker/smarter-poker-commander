@@ -48,7 +48,7 @@ import { apiData, apiError, apiFailed, asArray, readJson } from '../../src/lib/c
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
-import { HARDWARE_SCAN_EVENT } from '../../src/lib/commander/hardwareWedge';
+import { HARDWARE_SCAN_EVENT, classifyHardwareScan } from '../../src/lib/commander/hardwareWedge';
 
 const TIER_COLORS = {
   daily: '#1054AE',
@@ -630,6 +630,21 @@ export default function MembersPage() {
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
   }, [venueId, scanMemberByCode]);
+
+  // Auto-snap when a Bluetooth/USB QR scanner types a structured member QR code into the search bar without Enter
+  const lastAutoScannedRef = useRef('');
+  useEffect(() => {
+    if (!venueId || wedgeScanning) return undefined;
+    const trimmed = searchInput.trim();
+    if (!trimmed || trimmed === lastAutoScannedRef.current) return undefined;
+    const parsed = classifyHardwareScan(trimmed);
+    if (parsed.kind !== 'member_card' || !parsed.code) return undefined;
+    const t = setTimeout(() => {
+      lastAutoScannedRef.current = trimmed;
+      scanMemberByCode(parsed.code);
+    }, 260);
+    return () => clearTimeout(t);
+  }, [searchInput, venueId, wedgeScanning, scanMemberByCode]);
 
   // USB Barcode / QR Wedge auto-scan directly in the search input
   const handleSearchKeyDown = async (e) => {
