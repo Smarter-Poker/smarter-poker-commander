@@ -25,8 +25,10 @@ import {
   classifyAppThemeRoute,
   getActiveCredentialIdentity,
   hasStaffOrTvCredentials,
+  resolveThemeHydrationRequest,
   syncAppDocumentTheme,
 } from '../../src/components/commander/shared/ThemeSyncBridge.jsx';
+import { readTvWaitlistSettings } from '../../src/lib/commander/tvWaitlistRead.js';
 import {
   DEVICE_CREDENTIAL_HEADER,
   setTvCredential,
@@ -253,6 +255,16 @@ describe('4. P1-3: ThemeSyncBridge.jsx paired TV hydration (x-device-credential)
     expect(headers[DEVICE_CREDENTIAL_HEADER]).toBe('signed-tv-cred-abc');
     expect(headers['x-device-token']).toBeUndefined();
 
+    // Paired TV hydration MUST target scoped room-board waitlist-settings and NEVER /api/commander/settings
+    const tvReq = resolveThemeHydrationRequest();
+    expect(tvReq).toEqual({
+      credKind: 'tv',
+      identity: 'tv:42:tv-lobby-1',
+      url: '/api/commander/displays/room-board?venue_id=42&section=waitlist-settings',
+      headers: { [DEVICE_CREDENTIAL_HEADER]: 'signed-tv-cred-abc' },
+    });
+    expect(tvReq.url).not.toContain('/api/commander/settings');
+
     // Legacy /tv Fire TV fallback (commander_paired_tv_v1 identity + commander_device_credentials_v1 token)
     globalThis.localStorage.clear();
     globalThis.localStorage.setItem('commander_paired_tv_v1', JSON.stringify({ venue_id: '77', device_id: 'tv-fire-2' }));
@@ -262,6 +274,108 @@ describe('4. P1-3: ThemeSyncBridge.jsx paired TV hydration (x-device-credential)
     const legacyHeaders = buildPassiveAuthHeaders();
     expect(legacyHeaders[DEVICE_CREDENTIAL_HEADER]).toBe('signed-room-kiosk-tok');
     expect(legacyHeaders['x-device-token']).toBeUndefined();
+
+    const legacyTvReq = resolveThemeHydrationRequest();
+    expect(legacyTvReq).toEqual({
+      credKind: 'tv',
+      identity: 'tv:77:tv-fire-2',
+      url: '/api/commander/displays/room-board?venue_id=77&section=waitlist-settings',
+      headers: { [DEVICE_CREDENTIAL_HEADER]: 'signed-room-kiosk-tok' },
+    });
+
+    // Native TV kiosk with query venue_id/device_id + commander_device_credentials_v1 (no staff session)
+    globalThis.localStorage.clear();
+    globalThis.window.location.search = '?venue_id=88&device_id=native-wall-tv';
+    storeDeviceCredential('88', 'synthetic-local-device', new Date(Date.now() + 86400_000).toISOString());
+    const nativeTvReq = resolveThemeHydrationRequest();
+    expect(nativeTvReq).toEqual({
+      credKind: 'tv',
+      identity: 'tv:88:native-wall-tv',
+      url: '/api/commander/displays/room-board?venue_id=88&section=waitlist-settings',
+      headers: { [DEVICE_CREDENTIAL_HEADER]: 'synthetic-local-device' },
+    });
+
+    // Staff session continues to hydrate from /api/commander/settings
+    globalThis.localStorage.clear();
+    globalThis.window.location.search = '';
+    const staffPayload = JSON.stringify({ id: 'staff-9', venue_id: '42', role: 'manager' });
+    globalThis.localStorage.setItem('commander_staff', staffPayload);
+    const staffReq = resolveThemeHydrationRequest();
+    expect(staffReq).toMatchObject({
+      credKind: 'staff',
+      identity: 'staff:42:staff-9',
+      url: '/api/commander/settings',
+    });
+    expect(staffReq.headers['x-staff-session']).toBe(staffPayload);
+
+    // Unauthenticated public visitor triggers zero hydration requests
+    globalThis.localStorage.clear();
+    expect(resolveThemeHydrationRequest()).toBeNull();
+  });
+
+  it('readTvWaitlistSettings exposes normalized theme_config and venue_profile.timezone without leaking staff settings', async () => {
+    const mockDb = {
+      from: (table) => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => {
+              if (table === 'commander_venue_settings') {
+                return {
+                  data: {
+                    show_player_names_on_display: false,
+                    auto_refresh_interval: 15,
+                    desk_customization: {
+                      tickerMessage: 'Welcome',
+                      tax_payer: { tin: '99-9999999' },
+                      staff_theme_prefs: { 'staff-1': 'light' },
+                      tc_config: {
+                        device_credential_version: 5,
+                        floor_role_permissions: { dealer: { void: true } },
+                        theme_config: {
+                          default_theme: 'light',
+                          display_theme: 'light',
+                          kiosk_theme: 'dark',
+                          night_dim: true,
+                          auto_schedule: { enabled: true, light_start: '08:00', dark_start: '20:00' },
+                          secret_junk: 'must-not-leak',
+                        },
+                      },
+                    },
+                  },
+                  error: null,
+                };
+              }
+              return {
+                data: {
+                  id: 42,
+                  name: 'Test Poker Room',
+                  logo_url: 'https://example.com/logo.png',
+                  timezone: 'America/New_York',
+                  is_active: true,
+                  is_suppressed: false,
+                  canonical_venue_id: null,
+                },
+                error: null,
+              };
+            },
+          }),
+        }),
+      }),
+    };
+
+    const result = await readTvWaitlistSettings(mockDb, 42);
+    expect(result.settings.venue_profile.timezone).toBe('America/New_York');
+    expect(result.settings.theme_config).toEqual({
+      default_theme: 'light',
+      kiosk_theme: 'dark',
+      display_theme: 'light',
+      night_dim: true,
+      auto_schedule: { enabled: true, light_start: '08:00', dark_start: '20:00' },
+    });
+    const serialized = JSON.stringify(result.settings);
+    for (const secret of ['99-9999999', 'staff_theme_prefs', 'device_credential_version', 'floor_role_permissions', 'must-not-leak']) {
+      expect(serialized).not.toContain(secret);
+    }
   });
 
   it('classifies and syncs /commander/pass/* as public and /tv & /commander/tv as tv', () => {

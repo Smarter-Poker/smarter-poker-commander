@@ -42,7 +42,7 @@ import {
   writeTvThemeOverride,
 } from '@smarter-poker/commander-shared/lib/commander/themeMode';
 import PublicThemeToggle from './PublicThemeToggle';
-import { apiData } from '../../../lib/commander/apiShape';
+import { apiData, readJson } from '../../../lib/commander/apiShape';
 import {
   DEVICE_CREDENTIAL_HEADER,
   getTvCredential,
@@ -235,6 +235,34 @@ export function hasStaffOrTvCredentials() {
   return null;
 }
 
+/**
+ * Resolve the scoped theme-hydration request for the active session:
+ *  - Staff sessions read `/api/commander/settings` (includes personal `my_theme_preference`).
+ *  - Paired TV devices (no staff session) NEVER call staff APIs like `/api/commander/settings`;
+ *    they read only the scoped display projection `/api/commander/displays/room-board?venue_id=...&section=waitlist-settings`
+ *    with `x-device-credential`.
+ */
+export function resolveThemeHydrationRequest() {
+  const credKind = hasStaffOrTvCredentials();
+  if (!credKind) return null;
+  if (credKind === 'tv') {
+    const tv = resolvePairedTvAuth();
+    if (!tv || !tv.venueId || !tv.headers?.[DEVICE_CREDENTIAL_HEADER]) return null;
+    return {
+      credKind: 'tv',
+      identity: `tv:${tv.venueId}:${tv.deviceId}`,
+      url: `/api/commander/displays/room-board?venue_id=${encodeURIComponent(tv.venueId)}&section=waitlist-settings`,
+      headers: tv.headers,
+    };
+  }
+  return {
+    credKind: 'staff',
+    identity: getActiveCredentialIdentity(),
+    url: '/api/commander/settings',
+    headers: buildPassiveAuthHeaders(),
+  };
+}
+
 export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false, isDisplayRoute = false }) {
   const hydratingPersonalRef = useRef(false);
   // Recover floor tablets, kiosks, and TVs cleanly after production deploys
@@ -250,9 +278,10 @@ export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false
     [isDisplayRoute]
   );
 
-  // Hydrate venue theme_config + timezone + personal staff my_theme_preference from
-  // /api/commander/settings (works for all staff routes AND paired TVs), bounded by a
-  // 5-min TTL AND immediately invalidated when VenuePushBridge relays a live settings save.
+  // Hydrate venue theme_config + timezone (+ personal staff my_theme_preference on staff sessions).
+  // Staff sessions read /api/commander/settings; paired native TVs read only their scoped
+  // /api/commander/displays/room-board?venue_id=...&section=waitlist-settings projection (NEVER staff APIs).
+  // Bounded by a 5-min TTL AND immediately invalidated when VenuePushBridge relays a live settings save.
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     let cancelled = false;
@@ -260,9 +289,9 @@ export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false
     let activeTimeout = null;
 
     const hydrateFromServer = ({ force = false } = {}) => {
-      const credKind = hasStaffOrTvCredentials();
-      if (!credKind) return;
-      const identity = getActiveCredentialIdentity();
+      const hydrationReq = resolveThemeHydrationRequest();
+      if (!hydrationReq) return;
+      const { credKind, identity, url, headers } = hydrationReq;
       if (!force && isVenueHydrationFresh(identity)) {
         return;
       }
@@ -276,9 +305,8 @@ export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false
       activeCtrl = ctrl;
       activeTimeout = setTimeout(() => { try { ctrl?.abort(); } catch { /* ignore */ } }, 4000);
 
-      const headers = buildPassiveAuthHeaders();
-      fetch('/api/commander/settings', { headers, signal: ctrl?.signal })
-        .then((res) => (res.ok ? res.json().catch(() => null) : null))
+      fetch(url, { headers, signal: ctrl?.signal })
+        .then((res) => (res.ok ? readJson(res) : null))
         .then((json) => {
           if (cancelled) return;
           const payload = apiData(json);
