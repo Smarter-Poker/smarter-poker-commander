@@ -131,7 +131,7 @@ export const CARDS = [
     id: 'waitlist',
     image: 'waitlist',
     featuredHrefs: ['/commander/waitlist/desk', '/commander/members'],
-    title: 'Waitlist',
+    title: 'Waiting List & Player Management',
     subtitle: 'Players, Memberships, Kiosk',
     seal: '/images/smarterdesign/headers/players-seal.webp',
     features: [
@@ -477,6 +477,7 @@ export default function CommanderDashboard() {
         return { ...card, features: roleAllowed };
       }
       const sectionMatches =
+        card.id.toLowerCase().includes(normalizedQuery) ||
         card.title.toLowerCase().includes(normalizedQuery) ||
         card.subtitle.toLowerCase().includes(normalizedQuery);
       const matchedFeatures = roleAllowed.filter(
