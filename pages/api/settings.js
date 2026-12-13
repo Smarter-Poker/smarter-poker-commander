@@ -142,8 +142,11 @@ const EXTENDED_CONFIG_KEYS = [
   'floor_role_permissions',
   // Room appearance & Light/Dark/Auto theme defaults (desk_customization.tc_config.theme_config)
   'theme_config',
-  // Member card printed sticker style ('light' = white bg / black text, 'dark' = black bg / white text)
+  // Member card printed sticker configuration (desk_customization.tc_config)
   'member_card_theme',
+  'member_card_density',
+  'member_card_default_copies',
+  'member_card_auto_print_on_enroll',
 ];
 
 const FLOOR_ALERT_KEYS = new Set([
@@ -503,9 +506,29 @@ function validateSettingsPayload(updates) {
     const rawCardTheme = typeof updates.member_card_theme === 'string'
       ? updates.member_card_theme.trim().toLowerCase()
       : '';
-    if (rawCardTheme !== 'light' && rawCardTheme !== 'dark') {
-      return 'Member Card Sticker Style Must Be "light" Or "dark"';
+    if (rawCardTheme !== 'light' && rawCardTheme !== 'dark' && rawCardTheme !== 'by_tier') {
+      return 'Member Card Sticker Style Must Be "light", "dark", Or "by_tier"';
     }
+  }
+
+  if (updates.member_card_density !== undefined && updates.member_card_density !== null) {
+    const rawDensity = typeof updates.member_card_density === 'string'
+      ? updates.member_card_density.trim().toLowerCase()
+      : '';
+    if (rawDensity !== 'normal' && rawDensity !== 'crisp' && rawDensity !== 'bold') {
+      return 'Member Card Print Darkness Must Be "normal", "crisp", Or "bold"';
+    }
+  }
+
+  if (updates.member_card_default_copies !== undefined && updates.member_card_default_copies !== null) {
+    const n = Number(updates.member_card_default_copies);
+    if (!Number.isInteger(n) || (n !== 1 && n !== 2)) {
+      return 'Member Card Default Copies Must Be 1 Or 2';
+    }
+  }
+
+  if (updates.member_card_auto_print_on_enroll !== undefined && typeof updates.member_card_auto_print_on_enroll !== 'boolean') {
+    return 'Auto-Print On New Sign-Up Must Be True Or False';
   }
 
   if (updates.staff_quiet_hours !== undefined) {
@@ -598,7 +621,14 @@ function hydrateExtendedSettings(row) {
     urgent_call_owner_delegation: floorAlerts.owner_delegation_enabled !== false,
     floor_role_permissions: normalizeFloorRolePermissions(ext.floor_role_permissions),
     theme_config: normalizeVenueThemeConfig(ext.theme_config),
-    member_card_theme: String(ext.member_card_theme || '').trim().toLowerCase() === 'dark' ? 'dark' : 'light',
+    member_card_theme: ['dark', 'by_tier'].includes(String(ext.member_card_theme || '').trim().toLowerCase())
+      ? String(ext.member_card_theme).trim().toLowerCase()
+      : 'light',
+    member_card_density: ['normal', 'bold'].includes(String(ext.member_card_density || '').trim().toLowerCase())
+      ? String(ext.member_card_density).trim().toLowerCase()
+      : 'crisp',
+    member_card_default_copies: Number(ext.member_card_default_copies) === 2 ? 2 : 1,
+    member_card_auto_print_on_enroll: ext.member_card_auto_print_on_enroll !== false,
     staff_theme_prefs: (custom.staff_theme_prefs && typeof custom.staff_theme_prefs === 'object' && !Array.isArray(custom.staff_theme_prefs))
       ? custom.staff_theme_prefs
       : {},
@@ -1036,7 +1066,21 @@ export default async function handler(req, res) {
               continue;
             }
             if (extKey === 'member_card_theme') {
-              nextTcConfig[extKey] = String(updates[extKey] || '').trim().toLowerCase() === 'dark' ? 'dark' : 'light';
+              const t = String(updates[extKey] || '').trim().toLowerCase();
+              nextTcConfig[extKey] = (t === 'dark' || t === 'by_tier') ? t : 'light';
+              continue;
+            }
+            if (extKey === 'member_card_density') {
+              const d = String(updates[extKey] || '').trim().toLowerCase();
+              nextTcConfig[extKey] = (d === 'normal' || d === 'bold') ? d : 'crisp';
+              continue;
+            }
+            if (extKey === 'member_card_default_copies') {
+              nextTcConfig[extKey] = Number(updates[extKey]) === 2 ? 2 : 1;
+              continue;
+            }
+            if (extKey === 'member_card_auto_print_on_enroll') {
+              nextTcConfig[extKey] = updates[extKey] !== false;
               continue;
             }
             if (FLOOR_ALERT_KEYS.has(extKey)) {
