@@ -694,7 +694,7 @@ test('Phase B fleet command: Wall-Grid Overview, Degraded Health warnings, Zones
     }
   );
 
-  const staffContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const staffContext = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 900 } });
   await staffContext.addInitScript((venue) => {
     localStorage.setItem('commander_staff', JSON.stringify({
       id: 'owner-e2e',
@@ -742,7 +742,7 @@ test('Phase B fleet command: Wall-Grid Overview, Degraded Health warnings, Zones
   await expect.poll(() => backend.configPatches.some((p) => p.deviceId === 'tv-101-cash' && p.body.action === 'clone_from' && p.body.source_device_id === 'tv-101-tourn'), { timeout: 10000 }).toBe(true);
 
   // Verify TvViewportFitController renders Calibration Grid & Audio Test overlays on a live TV screen
-  const tvContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const tvContext = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 720 } });
   await backend.installOn(tvContext, origin);
   const tvPage = await tvContext.newPage();
   await tvPage.goto(`${origin}/commander/displays/waitlist?device_id=tv-101-cash&venue_id=${VENUE.id}`);
@@ -786,7 +786,7 @@ test('Phase C fleet hardware, automation, OLED saver, Proof-of-Play & AV Rack fo
   });
   backend.impressionsBySlide['slide-sponsor-1'] = 42;
 
-  const staffContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const staffContext = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 900 } });
   await staffContext.addInitScript((venue) => {
     localStorage.setItem('commander_staff', JSON.stringify({
       id: 'owner-e2e',
