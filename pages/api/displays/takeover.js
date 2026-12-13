@@ -288,6 +288,14 @@ export default async function handler(req, res) {
       : sponsorSlides;
     const rawBilingualMode = String(currentTcConfig.bilingual_tv_mode || 'off').trim().toLowerCase();
     const bilingualTvMode = VALID_BILINGUAL_MODES.includes(rawBilingualMode) ? rawBilingualMode : 'off';
+    const rawAuto = currentTcConfig.tv_automation && typeof currentTcConfig.tv_automation === 'object'
+      ? currentTcConfig.tv_automation
+      : {};
+    const tvAutomation = {
+      auto_dim_when_room_closed: rawAuto.auto_dim_when_room_closed === true,
+      auto_high_hand_takeover: rawAuto.auto_high_hand_takeover === true,
+      high_hand_takeover_zone: normalizeTvZone(rawAuto.high_hand_takeover_zone) || '',
+    };
 
     if (req.method === 'GET') {
       const dedicatedRead = await readDedicatedRows(supabase, 'display_takeovers', venue_id, {
@@ -305,6 +313,7 @@ export default async function handler(req, res) {
           sponsor_slides: sponsorSlides,
           display_slides: displaySlides,
           bilingual_tv_mode: bilingualTvMode,
+          tv_automation: tvAutomation,
         },
       });
     }
@@ -440,6 +449,50 @@ export default async function handler(req, res) {
         data: {
           bilingual_tv_mode: nextMode,
         },
+      });
+    }
+
+    if (action === 'set_tv_automation') {
+      const zoneInput = body.high_hand_takeover_zone !== undefined
+        ? normalizeTvZone(body.high_hand_takeover_zone)
+        : tvAutomation.high_hand_takeover_zone;
+      if (zoneInput === null) {
+        return res.status(400).json({ success: false, error: 'Invalid Target TV Zone' });
+      }
+      const nextAuto = {
+        auto_dim_when_room_closed: body.auto_dim_when_room_closed !== undefined
+          ? Boolean(body.auto_dim_when_room_closed)
+          : tvAutomation.auto_dim_when_room_closed,
+        auto_high_hand_takeover: body.auto_high_hand_takeover !== undefined
+          ? Boolean(body.auto_high_hand_takeover)
+          : tvAutomation.auto_high_hand_takeover,
+        high_hand_takeover_zone: zoneInput || '',
+      };
+      const { error: saveErr } = await setDeskKey(supabase, {
+        venueId: venue_id,
+        path: ['tc_config', 'tv_automation'],
+        value: nextAuto,
+        updatedBy: staff.id || null,
+      });
+      if (saveErr) {
+        console.warn('TV automation save error:', saveErr);
+        return res.status(500).json({ success: false, error: 'Failed To Save TV Automation Settings' });
+      }
+      try {
+        const { error: logErr } = await supabase.from('commander_activity_log').insert({
+          venue_id,
+          event_type: 'tv_automation_updated',
+          message: 'TV Floor Automation Rules Updated',
+          detail: `Auto-Dim Closed: ${nextAuto.auto_dim_when_room_closed ? 'On' : 'Off'} · Auto High Hand Takeover: ${nextAuto.auto_high_hand_takeover ? 'On' : 'Off'}`,
+          actor_id: staff.id || null,
+          actor_name: actor,
+          metadata: nextAuto,
+        });
+        if (logErr) console.warn('TV automation log warning:', logErr.message || logErr);
+      } catch { /* non-fatal */ }
+      return res.status(200).json({
+        success: true,
+        data: { tv_automation: nextAuto },
       });
     }
 

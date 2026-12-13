@@ -158,6 +158,8 @@ export function resolveTvOrientation(queryOrientation, deviceConfig, queryRotati
 
 const VIEWPORT_RE = /^\d{2,5}x\d{2,5}$/;
 const ERROR_CODE_RE = /^[A-Za-z0-9_.:-]{1,48}$/;
+const IPV4_RE = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/;
+const NATIVE_VER_RE = /^[0-9A-Za-z._-]{1,24}$/;
 const UNVERSIONED = new Set(['', 'local', 'dev', 'unknown']);
 const WAKE_LOCK_STATES = new Set(['screen+video', 'screen', 'video', 'pending', 'active', 'none', 'starting', 'failed']);
 const VALID_TEXT_SCALES = new Set([100, 112, 125]);
@@ -207,6 +209,15 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
   const rawErrAt = typeof raw.last_error_at === 'string' ? raw.last_error_at.trim() : '';
   const parsedErrAt = rawErrAt ? Date.parse(rawErrAt) : NaN;
   const lastErrorAt = Number.isFinite(parsedErrAt) ? new Date(parsedErrAt).toISOString() : '';
+  const rawLanIp = typeof raw.lan_ip === 'string' ? raw.lan_ip.trim() : '';
+  const lanIp = IPV4_RE.test(rawLanIp) ? rawLanIp : '';
+  const rssiNum = Number(raw.wifi_rssi);
+  const wifiRssi = raw.wifi_rssi !== undefined && raw.wifi_rssi !== null && raw.wifi_rssi !== ''
+    && Number.isFinite(rssiNum) && rssiNum >= -120 && rssiNum <= 0
+    ? Math.round(rssiNum)
+    : null;
+  const rawNativeVer = typeof raw.native_app_version === 'string' ? raw.native_app_version.trim() : '';
+  const nativeAppVersion = NATIVE_VER_RE.test(rawNativeVer) ? rawNativeVer : '';
 
   if (
     !versionRaw &&
@@ -225,7 +236,10 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
     textScale === null &&
     dataAgeSec === null &&
     !lastErrorCode &&
-    !lastErrorAt
+    !lastErrorAt &&
+    !lanIp &&
+    wifiRssi === null &&
+    !nativeAppVersion
   ) {
     return null;
   }
@@ -249,6 +263,9 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
     ...(dataAgeSec !== null ? { data_age_sec: dataAgeSec } : {}),
     ...(lastErrorCode ? { last_error_code: lastErrorCode } : {}),
     ...(lastErrorAt ? { last_error_at: lastErrorAt } : {}),
+    ...(lanIp ? { lan_ip: lanIp } : {}),
+    ...(wifiRssi !== null ? { wifi_rssi: wifiRssi } : {}),
+    ...(nativeAppVersion ? { native_app_version: nativeAppVersion } : {}),
     reported_at: nowIso,
   };
 }
@@ -400,7 +417,8 @@ export function shouldTriggerForceReload({
 export function buildDisplayEmbedUrl(origin, venueId, { theme = 'dark' } = {}) {
   const base = String(origin || 'https://commander.smarter.poker').replace(/\/+$/, '');
   const vid = String(venueId ?? '').trim();
-  const cleanTheme = String(theme || 'dark').toLowerCase() === 'compact' ? 'compact' : 'dark';
+  const rawTheme = String(theme || 'dark').trim().toLowerCase();
+  const cleanTheme = rawTheme === 'compact' ? 'compact' : (rawTheme === 'light' ? 'light' : 'dark');
   if (!vid) return `${base}/commander/displays/embed?theme=${cleanTheme}`;
   return `${base}/commander/displays/embed?venue=${encodeURIComponent(vid)}&theme=${cleanTheme}`;
 }
@@ -409,7 +427,8 @@ export function buildDisplayEmbedUrl(origin, venueId, { theme = 'dark' } = {}) {
 export function buildDisplayEmbedSnippet(origin, venueId, { theme = 'dark', height = 680 } = {}) {
   const url = buildDisplayEmbedUrl(origin, venueId, { theme });
   const h = Math.max(320, Math.min(1400, Math.round(Number(height) || 680)));
-  return `<iframe src="${url}" title="Live Poker Room Board" width="100%" height="${h}" style="border:0;border-radius:16px;overflow:hidden;background:#040D18;" loading="lazy"></iframe>`;
+  const bg = String(theme || '').trim().toLowerCase() === 'light' ? '#F3F6FB' : '#040D18';
+  return `<iframe src="${url}" title="Live Poker Room Board" width="100%" height="${h}" style="border:0;border-radius:16px;overflow:hidden;background:${bg};" loading="lazy"></iframe>`;
 }
 
 /** Build a public promo / live board link for sharing on venue websites & socials. */

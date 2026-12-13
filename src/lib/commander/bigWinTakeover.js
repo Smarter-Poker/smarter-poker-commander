@@ -42,11 +42,12 @@ export async function readBigWinsEnabled(supabase, venueId) {
 }
 
 /** The takeover body for a big win. Pure. */
-export function bigWinTakeoverBody({ venueId, kind, winnerName, amount, detail }) {
+export function bigWinTakeoverBody({ venueId, kind, winnerName, amount, detail, targetZone = null, durationSeconds = 20 }) {
   const name = String(winnerName || '').trim();
   const amt = Number(amount);
   const headline = kind === 'bbj' ? 'Bad Beat Jackpot Hit' : 'High Hand Winner';
   const sub = [name, detail ? String(detail).trim() : ''].filter(Boolean).join(' - ').slice(0, 240);
+  const dur = Math.min(120, Math.max(5, Math.round(Number(durationSeconds) || 20)));
   return {
     venue_id: venueId,
     action: 'trigger',
@@ -54,7 +55,8 @@ export function bigWinTakeoverBody({ venueId, kind, winnerName, amount, detail }
     headline,
     subtext: sub,
     amount: Number.isFinite(amt) && amt > 0 ? amt : '',
-    duration_seconds: 20,
+    duration_seconds: dur,
+    ...(targetZone ? { target_zone: targetZone } : {}),
   };
 }
 
@@ -72,7 +74,7 @@ function captureResponse() {
  * Show a big win on the room's TVs when the room has it on.
  * Returns { sent, skipped, error }.
  */
-export async function announceBigWin(req, supabase, { venueId, kind, winnerName, amount, detail }) {
+export async function announceBigWin(req, supabase, { venueId, kind, winnerName, amount, detail, targetZone = null, durationSeconds = 20 }) {
   try {
     if (await isAutomationPaused(supabase, venueId)) {
       return { sent: false, skipped: true, skipped_reason: 'automation_paused', error: null };
@@ -86,7 +88,7 @@ export async function announceBigWin(req, supabase, { venueId, kind, winnerName,
       cookies: req?.cookies || {},
       socket: req?.socket,
       connection: req?.connection,
-      body: bigWinTakeoverBody({ venueId, kind, winnerName, amount, detail }),
+      body: bigWinTakeoverBody({ venueId, kind, winnerName, amount, detail, targetZone, durationSeconds }),
     };
     const res = captureResponse();
     await takeoverHandler(inner, res);
