@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
+import { autoPrintReceipt, buildThermalPayloadFallbackHtml } from '../../src/lib/commander/receiptTemplates';
 import {
   autoPrintThermalReceipt, buildCashierThermalPayload, buildThermalReceiptHtml,
 } from '../../src/components/commander/cashier/cashierUtils';
@@ -75,6 +75,19 @@ describe('cashier receipt copies', () => {
     expect(encoded).toContain('ChangeDue$0');
     expect(buildCashierThermalPayload({ id: tx.id, type: 'buy_in', amount: 25 }).lines)
       .not.toContainEqual(expect.objectContaining({ label: 'Amount Tendered' }));
+  });
+
+  it('prints the recovery copy stamp once after the receipt details in browser fallback', () => {
+    const receipt = buildCashierThermalPayload({ id: 'txn-fixture', type: 'cash_out', amount: 49 }, {
+      copyLabel: 'CASINO COPY',
+    });
+    const html = buildThermalPayloadFallbackHtml([{
+      ...receipt,
+      copyLabel: 'CASINO COPY',
+      lines: [...receipt.lines, 'Collection confirmed', 'Cashier verified'],
+    }]);
+    expect(html.match(/class="copy">CASINO COPY<\/div>/g)).toHaveLength(1);
+    expect(html.indexOf('class="copy">CASINO COPY')).toBeGreaterThan(html.indexOf('Cashier verified'));
   });
 
   it('preserves the legacy cashier dual-copy preference until the station saves a new count', async () => {
