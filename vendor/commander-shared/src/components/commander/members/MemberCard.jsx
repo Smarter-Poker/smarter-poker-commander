@@ -126,8 +126,28 @@ function sanitizePortraitUrl(rawUrl) {
     }
 
     if (trimmed.length > MAX_PORTRAIT_HTTPS_URL_LENGTH) return '';
-    if (!/^https:\/\//i.test(trimmed)) return '';
-    if (/^https:\/\/[^/?#]*@/i.test(trimmed)) return '';
+
+    if (trimmed.startsWith('/')) {
+        if (trimmed.startsWith('//') || trimmed.includes('\\')) return '';
+        let parsedRelative;
+        try {
+            parsedRelative = new URL(trimmed, 'https://relative.invalid');
+        } catch {
+            return '';
+        }
+        if (parsedRelative.origin !== 'https://relative.invalid') return '';
+        let decodedRelPath = parsedRelative.pathname;
+        try {
+            decodedRelPath = decodeURIComponent(parsedRelative.pathname);
+        } catch {
+            decodedRelPath = parsedRelative.pathname;
+        }
+        if (isDefaultAvatarUrl(parsedRelative.pathname) || isDefaultAvatarUrl(decodedRelPath)) return '';
+        return trimmed;
+    }
+
+    if (!/^https?:\/\//i.test(trimmed)) return '';
+    if (/^https?:\/\/[^/?#]*@/i.test(trimmed)) return '';
 
     let parsed;
     try {
@@ -135,7 +155,7 @@ function sanitizePortraitUrl(rawUrl) {
     } catch {
         return '';
     }
-    if (parsed.protocol !== 'https:') return '';
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
     if (parsed.username || parsed.password) return '';
     if (isPrivateOrLoopbackHost(parsed.hostname)) return '';
     let decodedPath = parsed.pathname;
@@ -146,6 +166,23 @@ function sanitizePortraitUrl(rawUrl) {
     }
     if (isDefaultAvatarUrl(parsed.pathname) || isDefaultAvatarUrl(decodedPath)) return '';
     return trimmed;
+}
+
+export function resolveMemberDisplayName(member) {
+    if (!member || typeof member !== 'object') return 'Member';
+    const combined = `${member.first_name || ''} ${member.last_name || ''}`.trim();
+    const candidates = [
+        member.name,
+        combined,
+        member.member_name,
+        member.player_name,
+        member.display_name,
+    ];
+    for (const candidate of candidates) {
+        const trimmed = String(candidate || '').trim();
+        if (trimmed) return trimmed;
+    }
+    return 'Member';
 }
 
 export function resolveCardPortraitUrl(member) {
@@ -199,7 +236,8 @@ function pickIdFontVw(id) {
 
 const DARK_TIER_NAMES = new Set([
     'yearly', 'annual', 'vip', 'platinum', 'gold', 'founding', 'founder',
-    'lifetime', 'staff', 'owner', 'manager', 'floor', 'dealer', 'dualrate',
+    'lifetime', 'staff', 'owner', 'manager', 'floor', 'dealer',
+    'dualrate', 'dual_rate', 'brush', 'cashier', 'security',
 ]);
 
 export function normalizeCardThemePref(theme) {
@@ -255,7 +293,7 @@ export function buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, o
     const pageSize = format === 'cr80' ? '86mm 54mm' : '62mm 48mm';
     const rawVenue = String(venueName || 'Club Commander').trim();
     const clubLines = splitClubLines(rawVenue);
-    const rawFullName = member.name || `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
+    const rawFullName = resolveMemberDisplayName(member);
     const safeFullName = escapeHtml(rawFullName);
     const rawTier = String(member.membership_tier || member.role || 'MEMBER').replace(/_/g, ' ').trim().toUpperCase() || 'MEMBER';
     const safeTier = escapeHtml(rawTier);
@@ -279,7 +317,7 @@ export function buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, o
     const colorAdjustCss = isDark ? '-webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;' : '';
     const strokeCss = isDark
         ? (density === 'bold' ? '-webkit-text-stroke: 0.45px #fff;' : (density === 'crisp' ? '-webkit-text-stroke: 0.22px #fff;' : ''))
-        : (density === 'bold' ? '-webkit-text-stroke: 0.35px #000;' : '');
+        : (density === 'bold' ? '-webkit-text-stroke: 0.3px #000;' : '');
     const idLetterSpacing = isDark && density === 'bold' ? '0.7px' : '0.4px';
 
     const cardMarkup = hasPortrait
@@ -316,13 +354,13 @@ export function buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, o
     <style>
       @page { size: ${pageSize}; margin: 0; }
       * { box-sizing: border-box; margin: 0; padding: 0; ${colorAdjustCss} }
-      html, body { width: 100%; height: 100%; margin: 0; padding: 0; background: ${bg}; color: ${fg}; font-family: Arial, Helvetica, sans-serif; }
+      html, body { width: 100%; height: auto; margin: 0; padding: 0; background: ${bg}; color: ${fg}; font-family: Arial, Helvetica, sans-serif; }
       .card { width: 100vw; height: 100vh; padding: 3.2mm 2mm; display: flex; flex-direction: column; justify-content: space-between; text-align: center; background: ${bg}; color: ${fg}; overflow: hidden; page-break-after: always; break-after: page; }
       .card:last-child { page-break-after: auto; break-after: auto; }
       .top-name { font-size: ${nameSize}; font-weight: 900; text-transform: uppercase; line-height: 0.96; letter-spacing: 0.2px; color: ${fg}; ${strokeCss} border-bottom: 2px solid ${fg}; padding-bottom: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .mid-row { flex: 1; min-height: 0; width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; gap: 1.2mm; padding: 0.8mm 0; }
       .flank-left { width: 100%; min-width: 0; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
-      .club-word { font-size: ${clubSize}; font-weight: 900; text-transform: uppercase; line-height: 0.98; letter-spacing: -0.2px; color: ${fg}; ${strokeCss} }
+      .club-word { max-width: 100%; font-size: ${clubSize}; font-weight: 900; text-transform: uppercase; line-height: 0.98; letter-spacing: -0.2px; color: ${fg}; ${strokeCss} white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .qr { width: 52vh; height: 52vh; max-width: 46vw; max-height: 100%; background: #fff; ${qrPaddingCss} display: flex; align-items: center; justify-content: center; }
       .qr img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
       .flank-right { width: 100%; min-width: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; }
@@ -330,7 +368,7 @@ export function buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, o
       .club-stack { width: 100%; min-width: 0; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
       .portrait-wrap { width: 100%; max-width: 24mm; height: 44vh; max-height: 24mm; border: 1.5px solid ${fg}; background: ${bg}; border-radius: 1.5mm; overflow: hidden; display: flex; align-items: center; justify-content: center; }
       .portrait { width: 100%; height: 100%; object-fit: cover; object-position: center top; display: block; }
-      .tier { display: inline-block; width: 100%; font-size: ${tierSize}; font-weight: 900; text-transform: uppercase; letter-spacing: 0.2px; line-height: 1; padding: 1.5mm 0.8mm; border: 2px solid ${fg}; border-radius: 2.5px; background: ${bg}; color: ${fg}; ${strokeCss} text-align: center; }
+      .tier { display: inline-block; width: 100%; max-width: 100%; font-size: ${tierSize}; font-weight: 900; text-transform: uppercase; letter-spacing: 0.2px; line-height: 1; padding: 1.5mm 0.8mm; border: 2px solid ${fg}; border-radius: 2.5px; background: ${bg}; color: ${fg}; ${strokeCss} text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .member-number { font-family: 'Courier New', Courier, monospace; font-size: ${idSize}; font-weight: 900; line-height: 1; letter-spacing: ${idLetterSpacing}; color: ${fg}; ${strokeCss} border-top: 2px solid ${fg}; padding-top: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     </style>
   </head>
@@ -455,7 +493,7 @@ export default function MemberCard({
         return <p role="status">Member Card Requires A Valid QR Code Or Member Number.</p>;
     }
 
-    const displayName = member.name || `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
+    const displayName = resolveMemberDisplayName(member);
     const displayNumber = member.member_number || token;
     const clubLines = splitClubLines(venueName || 'Club Commander');
     const displayTier = String(member.membership_tier || member.role || 'Member').replace(/_/g, ' ');

@@ -40,6 +40,7 @@ import { join } from 'node:path';
 import { CENSUS_ROUTES, HEADLESS_STAFF_ROUTES } from '../../src/components/commander/shared/staffRouteRegistry.js';
 import nextConfig from '../../next.config.js';
 import { assertProbeSecrets } from './probeSession';
+import { tournamentTools } from './tournamentToolDestinations';
 
 const ROOT = join(__dirname, '..', '..');
 // On the canonical repository a missing secret fails the run (probeSession.ts).
@@ -456,12 +457,7 @@ test.describe('signed-in staff pages', () => {
           const art = tools.locator('img[data-poker-tool-art]');
           // Clock Setup now lives in Tournament Clocks. Verify every destination
           // so a duplicate tile cannot silently replace the calendar entry.
-          const destinations = [
-            '/commander/tournaments', '/commander/tournament-settings',
-            '/commander/displays?filter=clock', '/commander/leagues',
-            '/commander/leagues?tab=freerolls', '/commander/tournament-maintenance',
-            '/commander/tournament-controls',
-          ];
+          const destinations = tournamentTools.map(([, href]) => href);
           await expect(art).toHaveCount(destinations.length);
           await expect.poll(() => art.evaluateAll(images =>
             images.map(image => image.getAttribute('data-poker-tool-art')))).toEqual(destinations);
