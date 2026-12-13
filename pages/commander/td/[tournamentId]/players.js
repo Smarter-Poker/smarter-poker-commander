@@ -522,6 +522,31 @@ export default function TDPlayers() {
     finally { setActionLoading(null); }
   };
 
+  const performQueuePayoutReceipt = async (player) => {
+    setActionLoading('payout-slip');
+    try {
+      const response = await apiCall(`/api/commander/tournaments/${tournamentId}/eliminate`, {
+        entry_id: player.entry_id,
+        retry_payout_receipt: true,
+      });
+      const receipt = apiData(response)?.payout_receipt;
+      if (!response.success || !receipt) {
+        setToast({ type: 'error', text: extractErrorMessage(response.error, 'Could Not Queue The Payout Due Slip.') });
+        return;
+      }
+      setToast({
+        type: 'success',
+        text: ['printed', 'voided'].includes(receipt.status)
+          ? 'Use Print Station To Reprint This Payout Due Slip.'
+          : 'Payout Due Slip Queued At The Print Station.',
+      });
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Queue The Payout Due Slip.' });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
   // Undo an elimination. On 409 PAYOUT_RECORDED, ask for confirmation before
   // retrying with force:true (the recorded payout will be cleared).
   const performRestore = async (player, force = false) => {
@@ -787,6 +812,11 @@ export default function TDPlayers() {
                 text: `${player.player_name || 'Player'} Eliminated.`
               });
             }
+          }
+          if (elimData.payout_receipt_warning || elimData.payoutWriteFailure?.message) {
+            setToast({ type: 'warning', text: elimData.payout_receipt_warning || elimData.payoutWriteFailure.message });
+          } else if (elimData.payout_receipt || elimData.winner_payout_receipt) {
+            setToast({ type: 'success', text: 'Payout Due Slip Queued At The Print Station.' });
           }
         } else {
           setToast({ type: 'error', text: extractErrorMessage(res.error, 'Elimination Failed.') });
@@ -1383,6 +1413,12 @@ export default function TDPlayers() {
                       loading={actionLoading === 'restore'}
                       onClick={() => performRestore(selectedPlayer)} />
                   </>
+                )}
+                {['eliminated', 'winner'].includes(selectedPlayer.status) && Number(selectedPlayer.payout_amount) > 0 && !selectedPlayer.metadata?.won_seat &&
+                  !selectedPlayer.paid_at && selectedPlayer.payout_status !== 'paid' && (
+                    <ActionBtn icon={Printer} label="Queue Payout Due Slip" color="#F2F7FF"
+                      loading={actionLoading === 'payout-slip'}
+                      onClick={() => performQueuePayoutReceipt(selectedPlayer)} />
                 )}
                 {/* Registered but unseated. The bulk seat draw and the late-reg
                     auto-claim both pick the chair at random, so this is the only
