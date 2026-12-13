@@ -42,7 +42,54 @@ export function chooseSeatAward(rateComps, autoCompRate, minutes) {
   return { amount: rakeback, hourlyRate: null };
 }
 
-export async function seatRateComps(client, session, minutes) {
+/**
+ * Compute consistent billable duration for an ending table session,
+ * subtracting both accumulated paused minutes and any currently open pause span.
+ */
+export function computeSessionBillableDuration(session, now = new Date()) {
+  const endDate = now instanceof Date ? now : new Date(now);
+  const nowMs = endDate.getTime();
+  const startedMs = session?.started_at ? new Date(session.started_at).getTime() : nowMs;
+  const priorPausedMinutes = Number(session?.total_paused_minutes) || 0;
+  const pausedAtMs = session?.paused_at ? new Date(session.paused_at).getTime() : NaN;
+  const openPausedMs = Number.isFinite(pausedAtMs) ? Math.max(0, nowMs - pausedAtMs) : 0;
+  const openPausedMinutes = Math.round(openPausedMs / 60000);
+  const totalPausedMinutes = priorPausedMinutes + openPausedMinutes;
+  const grossMs = Number.isFinite(startedMs) ? Math.max(0, nowMs - startedMs) : 0;
+  const billableMs = Math.max(0, grossMs - priorPausedMinutes * 60000 - openPausedMs);
+  const billableSeconds = Math.floor(billableMs / 1000);
+  const billableMinutes = Math.round(billableMs / 60000);
+  return {
+    endedAtIso: endDate.toISOString(),
+    totalPausedMinutes,
+    billableMs,
+    billableSeconds,
+    billableMinutes,
+  };
+}
+
+/**
+ * Backward-compatibility check for sessions that already earned an auto-comp
+ * under the legacy `auto_hourly:<sessionId>` key before keys unified on
+ * `auto-comp:<sessionId>`.
+ */
+export async function hasLegacySessionAutoComp(client, session) {
+  if (!client || !session?.id || !session?.venue_id) return false;
+  const { data, error } = await client
+    .from('commander_member_comp_log')
+    .select('id')
+    .eq('venue_id', session.venue_id)
+    .eq('idempotency_key', `auto_hourly:${session.id}`)
+    .limit(1)
+    .maybeSingle();
+  if (error) {
+    console.warn('[compRateEarning] legacy auto_hourly check warning:', error.message || error);
+    return false;
+  }
+  return Boolean(data?.id);
+}
+
+export async function seatRateComps(client, session, minutes, { tableMeta = null } = {}) {
   if (!session || !session.venue_id || !(Number(minutes) > 0)) return empty;
 
   const { data: rates, error: ratesErr } = await client
@@ -56,9 +103,9 @@ export async function seatRateComps(client, session, minutes) {
   const rows = Array.isArray(rates) ? rates : [];
   if (rows.length === 0) return empty;
 
-  let gameType = null;
-  let stakes = null;
-  if (session.table_number !== null && session.table_number !== undefined) {
+  let gameType = tableMeta?.game_type || null;
+  let stakes = tableMeta?.stakes || null;
+  if (!tableMeta && session.table_number !== null && session.table_number !== undefined) {
     const { data: table, error: tableErr } = await client
       .from('commander_tables')
       .select('game_type, stakes, current_game_id')
@@ -168,6 +215,7 @@ export async function awardTournamentEntryComp(
     playerId = null,
     processedBy = null,
     authorizedBy = 'Auto-Comp',
+    scopeByMember = false,
   } = {}
 ) {
   const noAward = { awarded: 0, amount: 0, rate: null, reason: null, replayed: false, error: null };
@@ -256,6 +304,10 @@ export async function awardTournamentEntryComp(
   });
   if (!result || !(result.amount > 0)) return noAward;
 
+  const idempotencyKey = scopeByMember
+    ? `tournament-entry:${tournament.id}:${member.id}`
+    : `tournament-entry:${entry.id}`;
+
   const { data, error } = await client.rpc('commander_txn_award_comp', {
     p_member_id: member.id,
     p_venue_id: tournament.venue_id,
@@ -271,7 +323,7 @@ export async function awardTournamentEntryComp(
     p_processed_by: processedBy,
     p_comp_category: 'tournament_entry',
     p_notes: `rate:${result.rate.id} | tournament:${tournament.id}`,
-    p_idempotency_key: `tournament-entry:${entry.id}`,
+    p_idempotency_key: idempotencyKey,
   });
 
   if (error) {
@@ -288,4 +340,172 @@ export async function awardTournamentEntryComp(
     replayed,
     error: null,
   };
+}
+
+/**
+ * Atomically voids/reverses any tournament entry comp awarded for a cancelled
+ * registration (supporting both entry-scoped `tournament-entry:<entryId>` and
+ * member-scoped `tournament-entry:<tournamentId>:<memberId>` keys). Idempotent
+ * via `void:<origLogId>` and tagged with `VOID-REF:<origLogId>` so comp totals
+ * and Desk Void stay accurate and cannot double-reverse.
+ */
+export async function voidTournamentEntryComp(
+  client,
+  {
+    tournamentId,
+    venueId,
+    entry = null,
+    memberId = null,
+    playerId = null,
+    processedBy = null,
+    authorizedBy = 'Auto-Comp',
+    reason = 'Tournament Registration Cancelled',
+  } = {}
+) {
+  const noVoid = { voided: 0, voidedCount: 0, error: null };
+  if (!client || !venueId) return noVoid;
+
+  let resolvedMemberId = memberId || entry?.metadata?.member_id || null;
+  let resolvedPlayerId = playerId || entry?.player_id || null;
+  if (!resolvedMemberId && resolvedPlayerId) {
+    const { data: memberRow, error: memberErr } = await client
+      .from('commander_members')
+      .select('id, user_id')
+      .eq('venue_id', venueId)
+      .eq('user_id', resolvedPlayerId)
+      .limit(1)
+      .maybeSingle();
+    if (memberErr) {
+      console.warn('[compRateEarning] tournament comp void member lookup failed:', memberErr.message || memberErr);
+      return { ...noVoid, error: memberErr.message || String(memberErr) };
+    }
+    resolvedMemberId = memberRow?.id || null;
+  } else if (resolvedMemberId && !resolvedPlayerId) {
+    const { data: memberRow, error: memberErr } = await client
+      .from('commander_members')
+      .select('id, user_id')
+      .eq('venue_id', venueId)
+      .eq('id', resolvedMemberId)
+      .limit(1)
+      .maybeSingle();
+    if (memberErr) {
+      console.warn('[compRateEarning] tournament comp void member user lookup failed:', memberErr.message || memberErr);
+      return { ...noVoid, error: memberErr.message || String(memberErr) };
+    }
+    resolvedPlayerId = memberRow?.user_id || null;
+  }
+
+  // Prefer entry-scoped comp (`tournament-entry:<entryId>`). Only fall back to
+  // member-scoped comp (`tournament-entry:<tournamentId>:<memberId>`) if NO
+  // entry-scoped comp exists AND no other non-cancelled entry for this member
+  // remains in the tournament (so cancelling one re-entry cannot void a comp
+  // belonging to another still-active or eliminated entry).
+  let rows = [];
+  if (entry?.id) {
+    const { data: entryLogs, error: entryLookupErr } = await client
+      .from('commander_member_comp_log')
+      .select('id, member_id, venue_id, amount, type, reason, comp_category, idempotency_key')
+      .eq('venue_id', venueId)
+      .eq('idempotency_key', `tournament-entry:${entry.id}`)
+      .neq('type', 'void');
+    if (entryLookupErr) {
+      console.warn('[compRateEarning] tournament comp void entry log lookup failed:', entryLookupErr.message || entryLookupErr);
+      return { ...noVoid, error: entryLookupErr.message || String(entryLookupErr) };
+    }
+    rows = Array.isArray(entryLogs) ? entryLogs : [];
+  }
+
+  if (rows.length === 0 && tournamentId && resolvedMemberId) {
+    const { data: remainingEntries, error: remainingErr } = await client
+      .from('commander_tournament_entries')
+      .select('id, player_id, status, metadata')
+      .eq('tournament_id', tournamentId)
+      .neq('status', 'cancelled')
+      .limit(500);
+    if (remainingErr) {
+      console.warn('[compRateEarning] tournament remaining entries lookup failed:', remainingErr.message || remainingErr);
+      return { ...noVoid, error: remainingErr.message || String(remainingErr) };
+    }
+    const otherNonCancelledExists = (remainingEntries || []).some((row) => {
+      if (!row?.id) return false;
+      if (entry?.id && String(row.id) === String(entry.id)) return false;
+      const matchesPlayer = Boolean(resolvedPlayerId && row.player_id && String(row.player_id) === String(resolvedPlayerId));
+      const matchesMetaMember = Boolean(row.metadata && String(row.metadata.member_id) === String(resolvedMemberId));
+      return matchesPlayer || matchesMetaMember;
+    });
+
+    if (!otherNonCancelledExists) {
+      const { data: memberLogs, error: memberLookupErr } = await client
+        .from('commander_member_comp_log')
+        .select('id, member_id, venue_id, amount, type, reason, comp_category, idempotency_key')
+        .eq('venue_id', venueId)
+        .eq('idempotency_key', `tournament-entry:${tournamentId}:${resolvedMemberId}`)
+        .neq('type', 'void');
+      if (memberLookupErr) {
+        console.warn('[compRateEarning] tournament comp void member log lookup failed:', memberLookupErr.message || memberLookupErr);
+        return { ...noVoid, error: memberLookupErr.message || String(memberLookupErr) };
+      }
+      rows = Array.isArray(memberLogs) ? memberLogs : [];
+    }
+  }
+
+  let totalVoided = 0;
+  let voidedCount = 0;
+  let firstError = null;
+
+  for (const origLog of rows) {
+    if (!origLog?.id || !origLog.member_id) continue;
+    const origAmount = Math.round(Math.abs(Number(origLog.amount) || 0) * 100) / 100;
+    if (!(origAmount > 0)) continue;
+
+    const voidKey = `void:${origLog.id}`;
+    const { data: existingVoid, error: existingVoidErr } = await client
+      .from('commander_member_comp_log')
+      .select('id')
+      .eq('venue_id', venueId)
+      .eq('member_id', origLog.member_id)
+      .eq('type', 'void')
+      .eq('idempotency_key', voidKey)
+      .limit(1)
+      .maybeSingle();
+
+    if (existingVoidErr) {
+      const msg = existingVoidErr.message || String(existingVoidErr);
+      console.warn('[compRateEarning] tournament comp existing void check failed:', msg);
+      if (!firstError) firstError = msg;
+      continue;
+    }
+    if (existingVoid) continue;
+
+    const { data: voidRes, error: voidErr } = await client.rpc('commander_txn_award_comp', {
+      p_member_id: origLog.member_id,
+      p_venue_id: venueId,
+      p_log_amount: -origAmount,
+      p_comp_delta: -origAmount,
+      p_time_delta: 0,
+      p_earned_delta: -origAmount,
+      p_redeemed_delta: 0,
+      p_type: 'void',
+      p_reason: `VOIDED: ${origLog.reason || 'Tournament Entry Comp'}`,
+      p_authorized_by: authorizedBy,
+      p_authorized_pin: false,
+      p_processed_by: processedBy,
+      p_comp_category: origLog.comp_category || 'tournament_entry',
+      p_notes: `VOID-REF:${origLog.id} | ${reason}`,
+      p_idempotency_key: voidKey,
+    });
+
+    if (voidErr) {
+      const msg = voidErr.message || String(voidErr);
+      console.warn('[compRateEarning] tournament comp void RPC failed:', msg);
+      if (!firstError) firstError = msg;
+      continue;
+    }
+    if (voidRes?.replayed !== true) {
+      totalVoided = Math.round((totalVoided + origAmount) * 100) / 100;
+      voidedCount += 1;
+    }
+  }
+
+  return { voided: totalVoided, voidedCount, error: firstError };
 }
