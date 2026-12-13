@@ -1,3 +1,6 @@
+import { useDirectorTables } from '../../../../src/hooks/useDirectorTables';
+import styles from '../../../../styles/Director.module.css';
+import { DirectorNav, PhotoKey } from '../../../../src/components/commander/td/DirectorUI';
 /**
  * Tournament Director - Tables Map
  * /commander/td/[tournamentId]/tables
@@ -27,7 +30,8 @@ import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../../src/lib/commander/apiShape';
 import { calculateOverlayRadar, pickNextAlternateToSeat } from '../../../../src/lib/commander/tournamentMath';
 import { floorOperationKey, finishFloorOperation } from '../../../../src/lib/commander/floorOperationKey';
-import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
+import { SatinPanel, SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
+const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
 
 const FlightMergeModal = dynamic(
   () => import('../../../../src/components/commander/td/FlightMergeModal'),
@@ -44,14 +48,6 @@ function formatBreakOrdinal(position) {
   return `Break #${position}`;
 }
 
-const NAV_ITEMS = [
-  { key: 'control', icon: Trophy, label: 'Control', path: '' },
-  { key: 'tables', icon: LayoutGrid, label: 'Tables', path: '/tables' },
-  { key: 'players', icon: Users, label: 'Players', path: '/players' },
-  { key: 'payouts', icon: DollarSign, label: 'Payouts', path: '/payouts' },
-  { key: 'reports', icon: FileText, label: 'Reports', path: '/reports' },
-  { key: 'clock', icon: Monitor, label: 'Clock', path: '/clock' },
-];
 
 const COLOR_MAP = {
   green: { bg: 'bg-[#1054AE]/15', border: 'border-[#1054AE]/40', dot: 'bg-[#0C55C0]', text: 'text-[#F2F7FF]' },
@@ -91,7 +87,7 @@ function getSeatPositions(maxSeats) {
   for (let i = 0; i < maxSeats; i++) {
     const angle = (i / maxSeats) * 2 * Math.PI - Math.PI / 2;
     const rx = 44;
-    const ry = 28;
+    const ry = 41;
     positions.push({
       x: 50 + Math.cos(angle) * rx,
       y: 50 + Math.sin(angle) * ry,
@@ -108,11 +104,13 @@ export default function TDTablesMap() {
 
   useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-tables'); }, []);
   const router = useRouter();
+  const [task, setTask] = useState(null);
   const { tournamentId, table: queryTable } = router.query;
   const deepLinkedTableRef = useRef(null);
   const safety = useDirectorFloorSafety(tournamentId);
   const { confirmFloor, forgetFloor } = safety;
   const [floor, setFloor] = useState(null);
+  const room = useDirectorTables(tournamentId, floor);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [selectedTable, setSelectedTable] = useState(null);
@@ -206,6 +204,7 @@ export default function TDTablesMap() {
   useEffect(() => {
     if (!selectedTable || !floor?.tables) return;
     const fresh = floor.tables.find((t) => Number(t.table_number) === Number(selectedTable.table_number));
+    if (!fresh) setSelectedTable(null);
     if (fresh && fresh !== selectedTable) {
       setSelectedTable(fresh);
     }
@@ -1066,13 +1065,14 @@ export default function TDTablesMap() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] pb-20 font-sans">
+      <div className={styles.root}>
+        <DirectorNav active="tables" id={tournamentId} />
 
         {/* Header */}
         <PageBar
           title="Table Map"
           summary="Every Table In Play With Its Seated Players. Run The Seat Draw, Get A Balance Suggestion And Apply It, And Tap A Table To See Its Players. An Alert Appears When A Table Should Break. The Pill Shows Whether The Map Is Live."
-          status={`${tables.length} Tables Active, ${floor?.stats?.players_remaining || 0} Players`}
+          status={`${floor?.tournament?.name || 'Tournament'} · ${tables.length} Tables Active, ${floor?.stats?.players_remaining || 0} Players`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
           {/* Realtime health, so the floor knows whether this map is live
@@ -1092,6 +1092,15 @@ export default function TDTablesMap() {
           </div>
         </PageBar>
 
+        {task && floor.tournament && <FloorDesk key={tournamentId} tournament={floor.tournament} task={task}
+          onClose={() => setTask(null)} onChange={fetchFloor} />}
+        <div className={styles.quick}>
+          <PhotoKey art="commander-tables" title="Assign Tables" detail="Choose Open Tables" onClick={() => setTask({mode:'assign'})} />
+          <PhotoKey art="players" title="Move Player" detail="Assign A Seat" onClick={() => setTask({mode:'move'})} />
+          <PhotoKey art="training-final-table-sim" title="Break Table" detail="Review Seat Moves" onClick={() => setTask({mode:'break'})} />
+          <PhotoKey art="commander-floor-calls" title="Release Tables" detail="Empty Tables Only" onClick={() => setTask({mode:'release'})} />
+        </div>
+        {room.failed && <p role="status">Room List Unavailable. Showing Active Tables Only.</p>}
         {/* Live Guarantee Overlay Radar & Alternates Waiting Summary Bar */}
         {(overlayRadar.status !== 'no_guarantee' || waitingAlternatesCount > 0) && (
           <div className="mx-4 mt-3 flex flex-wrap items-center gap-2.5">
@@ -1294,8 +1303,8 @@ export default function TDTablesMap() {
         )}
 
         {/* Tables Grid */}
-        <div className="p-4">
-          <div className="grid grid-cols-2 gap-4">
+        <div className="min-w-0">
+          <div className={styles.map}>
             {tables.map(table => {
               const colors = COLOR_MAP[table.color] || COLOR_MAP.green;
               const maxSeats = table.max_seats || 9;
@@ -1310,10 +1319,10 @@ export default function TDTablesMap() {
               const breakRank = breakOrder.indexOf(table.table_number) + 1;
 
               return (
-                <button
+                <SatinButton variant="card"
                   key={table.table_number}
                   onClick={() => setSelectedTable(table)}
-                  className={`relative rounded-2xl border-2 p-4 aspect-[4/3] flex flex-col items-center justify-center ${colors.bg} ${colors.border} active:scale-[0.98] transition-transform ${hasConflict ? 'ring-2 ring-[#EF4444] ring-offset-2 ring-offset-[#040D18]' : ''}`}
+                  className={styles.table}
                 >
                   {breakRank > 0 && (
                     <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-md bg-[#1054AE]/20 border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold z-10">
@@ -1327,7 +1336,7 @@ export default function TDTablesMap() {
                     </span>
                   )}
                   {/* Oval table shape with seat dots */}
-                  <div className="relative w-full h-full">
+                  <div className={styles.felt}>
                     {/* Center table info */}
                     <div className="absolute inset-0 flex flex-col items-center justify-center">
                       <span className="text-xs text-[#BDD0E2] uppercase tracking-wider">Table</span>
@@ -1373,7 +1382,11 @@ export default function TDTablesMap() {
                       return (
                         <div
                           key={pos.seat}
-                          className={`absolute w-4 h-4 rounded-full border-2 ${isConflicted
+                          data-seat={pos.seat}
+                          data-occupied={isOccupied}
+                          data-pending={isPendingSeat}
+                          data-conflict={isConflicted}
+                          className={`absolute flex items-center justify-center text-xs font-bold w-6 h-6 rounded-full border-2 ${isConflicted
                             ? 'bg-[#EF4444] border-white animate-pulse'
                             : isPendingSeat
                               ? 'bg-[#040D18] border-[#FCA5A5]'
@@ -1386,16 +1399,20 @@ export default function TDTablesMap() {
                             top: `${pos.y}%`,
                             transform: 'translate(-50%, -50%)'
                           }}
-                        />
+                        >{pos.seat}</div>
                       );
                     })}
                   </div>
-                </button>
+                </SatinButton>
               );
             })}
+            {room.empty.map(t => <SatinButton variant="card" key={t.table_number} className={styles.table}
+              onClick={() => setTask({mode:'move', destination:t.table_number})}>
+              <div className={styles.felt}><b>Table {t.table_number}</b><small>{t.max_seats} Open Seats</small>Assign A Player</div>
+            </SatinButton>)}
           </div>
 
-          {tables.length === 0 && (
+          {tables.length === 0 && !room.empty.length && (
             <div className="text-center py-16">
               <LayoutGrid className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
               <p className="text-[#BDD0E2]">No Active Tables</p>
@@ -1679,84 +1696,13 @@ export default function TDTablesMap() {
                     })}
                 </div>
 
-                {/* Break Table button */}
                 {selectedTable.players.length > 0 && (
-                  <div className="px-5 pb-5">
-                    <SatinButton variant="danger"
-                      onClick={() => {
-                        const targetTableNum = selectedTable.table_number;
-                        const playerCount = selectedTable.players.length;
-                        requestConfirm(
-                          `Break Table ${targetTableNum}? All ${playerCount} Players Will Be Auto-Assigned To Available Seats.`,
-                          async () => {
-                            setActionLoading('break');
-                            try {
-                              // Step 1: Fetch auto-break assignments for THIS specific table
-                              const breakSuggestRes = await commanderFetch(`/api/commander/tournaments/${tournamentId}/auto-break?force_table=${targetTableNum}`,
-                                {}
-                              );
-                              const breakSuggestJson = await breakSuggestRes.json().catch(() => null);
-                              const suggestData = apiData(breakSuggestJson);
-                              const assignments = asArray(suggestData.assignments);
-
-                              if (!breakSuggestRes.ok || !breakSuggestJson?.success || assignments.length === 0) {
-                                setToast({
-                                  type: 'error',
-                                  text: extractErrorMessage(
-                                    breakSuggestJson?.error,
-                                    `Cannot Auto-Break Table ${targetTableNum}: Not Enough Available Seats At Other Tables. Manually Move Players First.`
-                                  )
-                                });
-                                return;
-                              }
-
-                              // Step 2: Execute the break via break-table API
-                              const res = await safety.write(`/api/commander/tournaments/${tournamentId}/break-table`, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({
-                                  table_number: targetTableNum,
-                                  assignments
-                                })
-                              });
-                              const json = await res.json().catch(() => null);
-                              const breakData = apiData(json);
-
-                              // Step 3: Print SEAT CHANGE CARDs & offer reprint summary
-                              if (res.ok && json?.success) {
-                                const receipts = asArray(breakData.receipts);
-                                if (receipts.length > 0) {
-                                  printAutoBreakReceipts({ receipts });
-                                  setLastBreakReceipts({
-                                    title: `Table ${targetTableNum} Break Seat-Change Cards`,
-                                    receipts
-                                  });
-                                }
-                                setToast({ type: 'success', text: `Table ${targetTableNum} Broken.` });
-                              } else {
-                                setToast({ type: 'error', text: `Break Failed: ${extractErrorMessage(json?.error, 'Unknown Error')}` });
-                                return;
-                              }
-
-                              setSelectedTable(null);
-                              setBalanceSuggestion(null);
-                              await fetchFloor();
-                              broadcastChange('tournaments');
-                            } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Break Failed. Check Console.' }); }
-                            finally { setActionLoading(null); }
-                          },
-                          { confirmLabel: 'Break Table', variant: 'danger' }
-                        );
-                      }}
-                      disabled={actionLoading === 'break' || balanceExecuting}
-                      className="w-full py-4 rounded-xl border border-[#EF4444]/30 text-[#EF4444] text-base font-semibold active:bg-[#EF4444]/20 disabled:opacity-50 flex items-center justify-center gap-2"
-                    >
-                      {actionLoading === 'break'
-                        ? <><Loader2 className="w-5 h-5 animate-spin" /> Breaking Table...</>
-                        : <><Printer className="w-5 h-5" /> Break Table &amp; Print {selectedTable.players.length} Receipts</>
-                      }
-                    </SatinButton>
-                  </div>
+                  <SatinButton variant="danger" className="mt-4 w-full" disabled={tableBreakInProgress || balanceExecuting}
+                    onClick={() => {
+                      setTask({mode:'break', table:selectedTable.table_number});
+                      setSelectedTable(null);
+                      setBalanceSuggestion(null);
+                    }}>Review Break For Table {selectedTable.table_number}</SatinButton>
                 )}
               </div>
           </SatinDialog>
@@ -2202,35 +2148,18 @@ export default function TDTablesMap() {
           </SatinDialog>
         )}
 
-        {/* Bottom Nav */}
-        <nav className="fixed bottom-0 left-0 right-0 bg-[#0A1829] border-t border-[#445E77] z-40">
-          <div className="flex items-center justify-around h-16 max-w-2xl mx-auto">
-            {NAV_ITEMS.map(item => {
-              const Icon = item.icon;
-              const isActive = item.key === 'tables';
-              return (
-                <button key={item.key} onClick={() => navigateTo(item.path)}
-                  className={`flex flex-col items-center justify-center gap-0.5 w-16 h-14 rounded-lg ${isActive ? 'text-[#F2F7FF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'
-                    }`}>
-                  <Icon className="w-5 h-5" />
-                  <span className="text-[10px] font-medium">{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </nav>
       </div>
-    
+
       {/* TOAST */}
       {toast && (
         <div style={{
-          position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
+          position: 'fixed', top: 18, right: 16, left: 'auto', width: 'calc(100% - 32px)', zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
           background: toast.type === 'success' ? '#1054AE' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,
-          animation: 'slideUp 0.3s ease',
+
           maxWidth: 360,
         }}>
           <span>{toast.text}</span>
@@ -2240,7 +2169,7 @@ export default function TDTablesMap() {
           }}>×</button>
         </div>
       )}
-    
+
       {flightModalOpen && (
         <FlightMergeModal
           isOpen={flightModalOpen}
