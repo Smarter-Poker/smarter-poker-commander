@@ -171,7 +171,7 @@ describe('Reports count a rake room, not only timed seats', () => {
 
 describe('one wait estimate on every screen (2026-12-08)', () => {
   it('withLiveWaits numbers each game+stakes line by list order and uses the room pace', async () => {
-    const { withLiveWaits, groupWaitMinutes } = await import('../../src/lib/commander/waitEstimate');
+    const { withLiveWaits, groupWaitMinutes, averageWaitMinutes } = await import('../../src/lib/commander/waitEstimate');
     const rows = [
       { id: 'a', status: 'waiting', game_type: 'NLH', stakes: '$1/$2' },
       { id: 'b', status: 'called', game_type: 'NLH', stakes: '1/2' },
@@ -184,6 +184,8 @@ describe('one wait estimate on every screen (2026-12-08)', () => {
     expect(out.map((r) => r.place_in_line)).toEqual([1, undefined, 2, 1]);
     expect(out[0].live_wait_minutes).toBeGreaterThan(0);
     expect(out[2].live_wait_minutes).toBeGreaterThan(out[0].live_wait_minutes);
+    expect(averageWaitMinutes([{ live_wait_minutes: 30 }, { live_wait_minutes: 60 }, {}])).toBe(45);
+    expect(averageWaitMinutes([{}])).toBeNull();
     expect(groupWaitMinutes(out.slice(0, 3))).toBe(out[2].live_wait_minutes);
   });
 

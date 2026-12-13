@@ -134,3 +134,10 @@ export function groupWaitMinutes(entries) {
   }
   return max;
 }
+
+/** Rounded mean of the current waiting players' individual estimates. */
+export function averageWaitMinutes(entries) {
+  const estimates = entries.map(entry => entry.live_wait_minutes)
+    .filter(value => typeof value === 'number' && Number.isFinite(value) && value >= 0);
+  return estimates.length ? Math.round(estimates.reduce((sum, value) => sum + value, 0) / estimates.length) : null;
+}
