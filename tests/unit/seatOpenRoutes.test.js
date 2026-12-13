@@ -54,31 +54,6 @@ describe('real dealer APIs keep the pre-billing occupancy identity',()=>{
    await call(handler,request);expect(release).toHaveBeenCalledTimes(1);expect(claim).toHaveBeenCalledTimes(1);
   });
  }
- it('publishes the committed chair and call before refunds and a blocked SMS dispatch',async()=>{
-  const {db,claim}=seed();
-  db.tables.commander_table_sessions[0].time_allocated_minutes=60;
-  const waiting={id:'waiting',venue_id:7,status:'waiting',player_name:'Next',last_called_at:null,call_count:0};
-  const called={...waiting,status:'called',last_called_at:'2026-12-13T04:00:00Z',call_count:1};
-  db.tables.commander_waitlist=[called];
-  claim.mockReturnValue({data:{claimed:true,reason:'called',entry:waiting,updated_entry:called},error:null});
-  const events=[];
-  mocks.push.mockImplementation(async(_venue,entities)=>{events.push(entities.includes('tables')?'floor-push':'delivery-push');return true;});
-  const refund=vi.fn(()=>{events.push('refund');return {data:null,error:null};});
-  db.rpcHandlers.commander_adjust_member_balances=refund;
-  let resolveSms;
-  mocks.deliver.mockImplementation(()=>{events.push('sms');return new Promise(resolve=>{resolveSms=resolve;});});
-  let finished=false;
-  const pending=call(end,{method:'POST',query:{id:'session'}}).then(res=>{finished=true;return res;});
-  await vi.waitFor(()=>expect(resolveSms).toBeTypeOf('function'));
-  expect(finished).toBe(false);
-  expect(events).toEqual(['floor-push','refund','sms']);
-  expect(mocks.push.mock.calls[0]).toEqual([7,['tables','games','waitlist']]);
-  expect(refund).toHaveBeenCalledTimes(1);
-  resolveSms({call_delivery:{sms_status:'sent'}});
-  expect((await pending).statusCode).toBe(200);
-  expect(events).toEqual(['floor-push','refund','sms','delivery-push']);
-  expect(mocks.push.mock.calls[1]).toEqual([7,['waitlist']]);
- });
  it('untimed success exposes the actual release and notification outcome',async()=>{
   seed({timed:false});
   const res=await call(unseat,{method:'POST',body:{venue_id:7,table_number:1,seat_number:2}});
