@@ -28,6 +28,10 @@ import {
   exclusionAppliesToVenue,
   EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
 } from './selfExclusionGuard';
+import {
+  isMobilePassTokenFormat,
+  verifyMobilePassToken,
+} from './mobilePassToken';
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMBEDDED_VENUE_RE = /^(?:CMD|STAFF)-(\d{1,10})-/i;
@@ -127,6 +131,31 @@ export async function lookupVenueMemberByScan(
   const prefixRefusal = assertCardMatchesVenue(token, venueId);
   if (prefixRefusal) {
     return { ok: false, ...prefixRefusal, token };
+  }
+
+  // 0. Signed rotating mobile pass QR (`CMDV2.<venueId>.<memberId>.<window>.<sig>`)
+  if (isMobilePassTokenFormat(token)) {
+    const verified = verifyMobilePassToken(token, { expectedVenueId: venueId });
+    if (!verified.ok) {
+      return {
+        ok: false,
+        status: verified.status,
+        code: verified.code,
+        error: verified.error,
+        token,
+      };
+    }
+    const { data: mobileMember, error: mobileErr } = await supabase
+      .from('commander_members')
+      .select('*')
+      .eq('venue_id', venueId)
+      .eq('id', verified.memberId)
+      .maybeSingle();
+    if (mobileErr) throw mobileErr;
+    if (!mobileMember) {
+      return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Member Not Found', token };
+    }
+    return { ok: true, member: mobileMember, token, auth_kind: 'mobile_pass_v2' };
   }
 
   const exactPattern = escapeIlikeExact(token);
@@ -259,6 +288,30 @@ export async function lookupVenueMemberByScan(
         }
       }
     } catch { /* non-fatal on mocks or pre-migration tables: fall through */ }
+  }
+
+  // 4c. Legacy notes-tag Lost / Replaced Card Revocation Detection (within active club)
+  if (!member && !token.includes('*') && token.length >= 6) {
+    try {
+      const { data: revokedRows } = await supabase
+        .from('commander_members')
+        .select('id, first_name, last_name')
+        .eq('venue_id', venueId)
+        .ilike('notes', `%[REVOKED_QR:${exactPattern}]%`)
+        .limit(1);
+      if (revokedRows?.length > 0) {
+        const revName = `${revokedRows[0].first_name || ''} ${revokedRows[0].last_name || ''}`.trim();
+        return {
+          ok: false,
+          status: 403,
+          code: 'CARD_REVOKED',
+          error: revName
+            ? `Revoked / Lost Card For ${revName}. Ask Member For Their Replacement Card.`
+            : 'This Card Was Replaced Or Revoked. Ask Member For Their Current Card.',
+          token,
+        };
+      }
+    } catch { /* non-fatal: fall through to cross-club / 404 */ }
   }
 
   // 5. Cross-club card detection (zero PII leaked: reads only venue_id)

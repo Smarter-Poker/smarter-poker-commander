@@ -194,7 +194,7 @@ export default function JackpotSolvencyForecastPanel({
                   {formatCentsUsd(forecast?.daily_drop_velocity_cents)}
                 </p>
                 <p className="text-[11px] text-[#BDD0E2] mt-0.5">
-                  Window Drops: {formatCentsUsd(forecast?.total_drops_30d_cents)}
+                  Window Drops: {formatCentsUsd(forecast?.total_drops_window_cents ?? forecast?.total_drops_30d_cents)}
                 </p>
               </SatinPanel>
 
@@ -253,7 +253,9 @@ export default function JackpotSolvencyForecastPanel({
               </SatinPanel>
               <SatinPanel depth="inset" className="rounded-lg p-3 flex items-center justify-between gap-2">
                 <span className="text-xs text-[#9FB3C8]">Total Promo Payouts</span>
-                <span className="text-xs font-bold text-[#F2F7FF]">{formatCentsUsd(forecast?.total_payouts_30d_cents)}</span>
+                <span className="text-xs font-bold text-[#F2F7FF]">
+                  {formatCentsUsd(forecast?.total_payouts_window_cents ?? forecast?.total_payouts_30d_cents)}
+                </span>
               </SatinPanel>
             </div>
 

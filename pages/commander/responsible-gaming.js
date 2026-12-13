@@ -26,6 +26,12 @@ import ReportEmptyState from '../../src/components/commander/reports/ReportEmpty
 import {
   apiData, asArray, asNumber, asObject, apiFailed, apiError, readJson
 } from '../../src/lib/commander/apiShape';
+import {
+  HARDWARE_SCAN_EVENT,
+  isDriverLicenseScan,
+  isMemberCardScan,
+} from '../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
 
 const DURATION_PRESETS = [
   { label: '24 Hours', days: 1 },
@@ -580,6 +586,94 @@ export default function ResponsibleGaming() {
     selectMemberForEnrollment(player);
     setActiveTab('enroll');
   };
+
+  // Support deep-link ?player_id= from Incidents RG escalation button
+  const deepLinkDoneRef = useRef('');
+  useEffect(() => {
+    if (!router.isReady || !venueId) return;
+    const rawPid = Array.isArray(router.query.player_id) ? router.query.player_id[0] : router.query.player_id;
+    const pid = String(rawPid || '').trim();
+    if (!pid || deepLinkDoneRef.current === pid) return;
+    deepLinkDoneRef.current = pid;
+    commanderFetch(`/api/commander/members/${encodeURIComponent(pid)}`)
+      .then((r) => readJson(r).then((j) => ({ ok: r.ok, j })))
+      .then(({ ok, j }) => {
+        const m = apiData(j).member;
+        if (ok && m?.id) {
+          selectMemberForEnrollment(m);
+          setActiveTab('enroll');
+        }
+      })
+      .catch(() => {});
+  }, [router.isReady, router.query.player_id, venueId]);
+
+  // Hardware QR & Driver License PDF417 scan -> instant Status Check OR Enrollment selection
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const selectMemberForEnrollmentRef = useRef(selectMemberForEnrollment);
+  selectMemberForEnrollmentRef.current = selectMemberForEnrollment;
+  const executeSearchRef = useRef(executeSearch);
+  executeSearchRef.current = executeSearch;
+
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed) && !isDriverLicenseScan(parsed)) return;
+      event.preventDefault();
+      try {
+        let member = null;
+        if (isDriverLicenseScan(parsed)) {
+          const { parseAamva } = await import('../../vendor/commander-shared/src/lib/idscan/aamva.mjs');
+          const rec = parseAamva(parsed.raw);
+          const term = String(rec?.fields?.id_number || `${rec?.fields?.first_name || ''} ${rec?.fields?.last_name || ''}`).trim();
+          if (term) {
+            const res = await commanderFetch(`/api/commander/members?venue_id=${encodeURIComponent(venueId)}&search=${encodeURIComponent(term)}&limit=10`);
+            const json = await readJson(res);
+            const rows = asArray(apiData(json).members);
+            member = rows[0] || null;
+          }
+        } else {
+          const code = parsed.code || parsed.raw;
+          const res = await commanderFetch('/api/commander/members/scan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false }),
+          });
+          const json = await readJson(res);
+          member = apiData(json).member || null;
+        }
+        if (!member?.id) {
+          playScanTone('error');
+          setToast({ type: 'error', text: 'Member Not Found For Responsible Gaming Check' });
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
+        playScanTone('success');
+        recordScanTelemetry({
+          venueId,
+          eventType: 'rg_qr_scan',
+          message: `Responsible Gaming QR Scan: ${fullName}`,
+          memberId: member.id,
+        });
+        if (activeTabRef.current === 'enroll') {
+          selectMemberForEnrollmentRef.current?.(member);
+          setToast({ type: 'success', text: `Loaded ${fullName} For Exclusion Or Spending Limits` });
+        } else {
+          setActiveTab('check');
+          setSearchQuery(fullName);
+          executeSearchRef.current?.(member.member_number || member.qr_code || fullName);
+          setToast({ type: 'success', text: `Checked Responsible Gaming Status For ${fullName}` });
+        }
+      } catch {
+        playScanTone('error');
+        setToast({ type: 'error', text: 'Could Not Verify Member For Responsible Gaming' });
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [venueId]);
 
   // Submit Staff-Assisted Exclusion
   const handleEnrollExclusion = async (e) => {

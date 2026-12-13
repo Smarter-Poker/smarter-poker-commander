@@ -63,6 +63,7 @@ import {
   isDriverLicenseScan,
   isHardwareWedgeBurstActive,
   isMemberCardScan,
+  isReceiptVerifyScan,
 } from '../../../lib/commander/hardwareWedge';
 import {
   evaluateMemberScanAlerts,
@@ -450,6 +451,27 @@ export default function CommanderPowerHost() {
   const [undoBusy, setUndoBusy] = useState(false);
   const [wedgeScan, setWedgeScan] = useState(null);
   const [scanHud, setScanHud] = useState(null);
+  const [windowFocused, setWindowFocused] = useState(true);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const syncFocus = () => {
+      const hasFocus = typeof document !== 'undefined' && typeof document.hasFocus === 'function'
+        ? document.hasFocus() && document.visibilityState !== 'hidden'
+        : true;
+      setWindowFocused(hasFocus);
+    };
+    const onBlur = () => setWindowFocused(false);
+    syncFocus();
+    window.addEventListener('focus', syncFocus);
+    window.addEventListener('blur', onBlur);
+    document.addEventListener('visibilitychange', syncFocus);
+    return () => {
+      window.removeEventListener('focus', syncFocus);
+      window.removeEventListener('blur', onBlur);
+      document.removeEventListener('visibilitychange', syncFocus);
+    };
+  }, []);
 
   const venueId = staff?.venue_id || null;
   const staffRole = staff?.role || 'staff';
@@ -729,14 +751,25 @@ export default function CommanderPowerHost() {
           '';
         if (res.status === 403) {
           playScanTone('error');
+          const isRevoked = json?.code === 'CARD_REVOKED';
+          const isExpiredMobile = json?.code === 'MOBILE_PASS_EXPIRED';
           const msg = errMsg || 'Card Belongs To A Different Club Or Member Is Restricted';
-          setScanHud({ tone: 'error', title: 'Member Access Blocked', subtitle: msg, alerts: [{ code: 'RESTRICTED', severity: 'danger', label: 'Compliance Block' }] });
+          setScanHud({
+            tone: 'error',
+            title: isRevoked ? 'Revoked / Lost Card' : isExpiredMobile ? 'Mobile Pass Expired' : 'Member Access Blocked',
+            subtitle: msg,
+            alerts: [{
+              code: isRevoked ? 'CARD_REVOKED' : isExpiredMobile ? 'MOBILE_PASS_EXPIRED' : 'RESTRICTED',
+              severity: 'danger',
+              label: isRevoked ? 'Card Revoked' : isExpiredMobile ? 'Refresh Phone Pass' : 'Compliance Block',
+            }],
+          });
           recordScanTelemetry({
             venueId,
             eventType: 'qr_scan_blocked',
-            message: 'Blocked Member QR Scan',
+            message: isRevoked ? 'Blocked Revoked Lost Card Scan' : 'Blocked Member QR Scan',
             detail: msg,
-            metadata: { kind: parsed.kind, status: 403 },
+            metadata: { kind: parsed.kind, code: json?.code || null, status: 403 },
           });
           return;
         }
@@ -751,6 +784,79 @@ export default function CommanderPowerHost() {
       if (parsed.lookupQuery) {
         setQuery(parsed.lookupQuery);
         setPaletteOpen(true);
+      }
+    };
+
+    const resolveReceiptVerifyScan = async (parsed) => {
+      const token = parsed.token;
+      if (!token) return;
+      try {
+        const res = await fetch(`/api/commander/public/verify-receipt?t=${encodeURIComponent(token)}`, { cache: 'no-store' });
+        const json = await res.json().catch(() => null);
+        if (!active) return;
+        const d = apiData(json);
+        if (!res.ok || json?.success === false) {
+          playScanTone('error');
+          setScanHud({
+            tone: 'error',
+            title: 'Invalid Or Tampered Receipt',
+            subtitle: json?.error?.message || 'Receipt Signature Could Not Be Verified',
+            alerts: [{ code: 'RECEIPT_INVALID', severity: 'danger', label: 'Tamper Alert' }],
+            actionLabel: 'Open Receipt Verifier',
+            actionHref: `/commander/verify-receipt?t=${encodeURIComponent(token)}`,
+          });
+          return;
+        }
+        const authentic = Boolean(d.authentic);
+        const voided = Boolean(d.voided);
+        const amtText = Number.isFinite(Number(d.amount)) ? `$${Number(d.amount).toFixed(2)}` : '';
+        const sourceHref = d.kind === 'comp'
+          ? '/commander/comps'
+          : d.kind === 'hh'
+            ? '/commander/high-hands'
+            : '/commander/promotions';
+        const sourceLabel = d.kind === 'comp'
+          ? 'Open Comps'
+          : d.kind === 'hh'
+            ? 'Open High Hands'
+            : 'Open Promotions';
+        playScanTone(authentic ? 'success' : 'error');
+        setScanHud({
+          tone: authentic ? 'success' : 'error',
+          title: authentic
+            ? `Authentic Receipt ${amtText}`.trim()
+            : voided
+              ? `Voided Receipt ${amtText}`.trim()
+              : `Receipt Flagged ${amtText}`.trim(),
+          subtitle: [d.receipt_label, d.recipient_masked, d.audit_chain_seq ? `Audit #${d.audit_chain_seq}` : ''].filter(Boolean).join(' · '),
+          alerts: [
+            {
+              code: authentic ? 'RECEIPT_AUTHENTIC' : voided ? 'RECEIPT_VOIDED' : 'RECEIPT_MISMATCH',
+              severity: authentic ? 'info' : 'danger',
+              label: authentic ? 'Signature Valid' : voided ? 'Voided' : 'Mismatch',
+            },
+          ],
+          actionLabel: 'Open Full Receipt Audit',
+          actionHref: `/commander/verify-receipt?t=${encodeURIComponent(token)}`,
+          secondaryActionLabel: sourceLabel,
+          secondaryHref: sourceHref,
+        });
+        recordScanTelemetry({
+          venueId,
+          eventType: 'receipt_qr_verify',
+          message: `Verified Receipt QR (${d.kind || 'unknown'}): ${authentic ? 'Authentic' : voided ? 'Voided' : 'Flagged'}`,
+          detail: routerRef.current.pathname,
+          metadata: { kind: d.kind || null, authentic, voided, amount: d.amount ?? null },
+        });
+      } catch {
+        if (!active) return;
+        playScanTone('error');
+        setScanHud({
+          tone: 'error',
+          title: 'Receipt Verification Offline',
+          subtitle: 'Could Not Reach Verification Service',
+          alerts: [],
+        });
       }
     };
 
@@ -777,6 +883,10 @@ export default function CommanderPowerHost() {
           // ignore
         }
         if (handledByActivePage) return;
+        if (isReceiptVerifyScan(parsed)) {
+          resolveReceiptVerifyScan(parsed);
+          return;
+        }
         if (isDriverLicenseScan(parsed)) {
           resolveDriverLicenseScan(parsed);
           return;
@@ -1784,7 +1894,45 @@ export default function CommanderPowerHost() {
         <ScanResultHud
           hud={scanHud}
           onDismiss={() => setScanHud(null)}
+          onAction={(h) => {
+            if (h?.actionHref) {
+              setScanHud(null);
+              routerRef.current.push(h.actionHref);
+            }
+          }}
+          onSecondaryAction={(h) => {
+            if (h?.secondaryHref) {
+              setScanHud(null);
+              routerRef.current.push(h.secondaryHref);
+            }
+          }}
         />
+      )}
+
+      {/* Live Desktop Window-Focus "Scanner Armed" Pill (bottom-right, non-blocking when armed) */}
+      {venueId && !scanHud && (
+        <button
+          type="button"
+          data-power-host=""
+          data-device-check-skip=""
+          data-testid="commander-scanner-armed-pill"
+          onClick={() => {
+            try { window.focus(); } catch { /* ignore */ }
+            setWindowFocused(true);
+          }}
+          title={windowFocused ? 'Socket Mobile S740 Keyboard Wedge Is Armed On This Tab' : 'Click To Re-Arm Socket Mobile S740 Scanner Focus On This Tab'}
+          className={`hidden md:inline-flex items-center gap-1.5 fixed bottom-3 right-3 z-30 px-2.5 py-1 rounded-full text-xs font-semibold border shadow-lg transition-opacity print:hidden ${
+            windowFocused
+              ? 'bg-[#0A1829]/85 border-[#2A4560] text-[#BDD0E2] opacity-80 pointer-events-none'
+              : 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF] opacity-100 pointer-events-auto'
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`w-2 h-2 rounded-full ${windowFocused ? 'bg-[#1054AE]' : 'bg-[#EF4444]'}`}
+          />
+          {windowFocused ? 'S740 Ready' : 'Scanner Paused · Click To Arm'}
+        </button>
       )}
 
       {/* Global Scan-Anywhere Hardware Wedge Badge */}

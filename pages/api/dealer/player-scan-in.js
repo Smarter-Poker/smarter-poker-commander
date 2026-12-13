@@ -103,7 +103,7 @@ export async function seatOrVerifyTournamentMember(
 
   const { data: tournament, error: tErr } = await supabase
     .from('commander_tournaments')
-    .select('id, venue_id, name, status, tournament_type, allows_rebuys, buyin_amount, buyin_fee, starting_chips, max_entries, late_reg_open, late_registration_levels, blind_structure, current_level')
+    .select('id, venue_id, name, status, tournament_type, allows_rebuys, buyin_amount, buyin_fee, bounty_amount, starting_chips, max_entries, late_reg_open, late_registration_levels, blind_structure, current_level')
     .eq('id', tableRow.tournament_id)
     .maybeSingle();
 
@@ -251,12 +251,12 @@ export async function seatOrVerifyTournamentMember(
     };
   };
 
-  const writeTournamentAudit = async (action, entryId, seatNumber) => {
+  const writeTournamentAudit = async (action, entryId, seatNumber, extraMetadata = {}) => {
     try {
       const { error: auditErr } = await supabase.from('commander_audit_logs').insert({
         venue_id: resolvedVenueId,
         staff_id: caller.staffId || null,
-        actor_type: caller.access === 'device' ? 'device' : 'staff',
+        actor_type: caller.access === 'device' ? 'api' : 'staff',
         actor_name: caller.label,
         action,
         action_category: 'tournament',
@@ -268,6 +268,8 @@ export async function seatOrVerifyTournamentMember(
           table_number: tableNum,
           seat_number: seatNumber,
           method,
+          actor_access: caller.access,
+          ...extraMetadata,
         },
       });
       if (auditErr) {
@@ -282,6 +284,14 @@ export async function seatOrVerifyTournamentMember(
   if (existing && existing.table_number != null && Number(existing.table_number) !== tableNum) {
     return res.status(409).json({
       success: false,
+      mode: 'tournament',
+      member_name: playerName,
+      photo_url: member.photo_url || null,
+      entry_id: existing.id,
+      tournament_id: tournament.id,
+      tournament_name: tournament.name || 'Tournament',
+      current_table_number: existing.table_number,
+      current_seat_number: existing.seat_number,
       error: {
         code: 'ALREADY_SEATED_OTHER_TABLE',
         message: `${playerName} Is Already Seated At Table ${existing.table_number}, Seat ${existing.seat_number}. Use Move Player To Relocate Them.`,
@@ -298,7 +308,16 @@ export async function seatOrVerifyTournamentMember(
       targetSeat = picked.seatNumber;
     }
 
-    const prevMeta = existing.metadata && typeof existing.metadata === 'object' ? existing.metadata : {};
+    const prevMeta = existing.metadata && typeof existing.metadata === 'object' ? { ...existing.metadata } : {};
+    delete prevMeta.absent_marked_at;
+    delete prevMeta.absent_marked_by;
+    delete prevMeta.blinded_off;
+    if (prevMeta.incoming_move && typeof prevMeta.incoming_move === 'object' && !prevMeta.incoming_move.verified_at) {
+      prevMeta.incoming_move = {
+        ...prevMeta.incoming_move,
+        verified_at: nowIso,
+      };
+    }
     const nextChips =
       Number(existing.current_chips) > 0
         ? Number(existing.current_chips)
@@ -366,7 +385,16 @@ export async function seatOrVerifyTournamentMember(
     if (picked.errorStatus) return res.status(picked.errorStatus).json(picked.errorBody);
     const targetSeat = picked.seatNumber;
 
-    const prevMeta = existing.metadata && typeof existing.metadata === 'object' ? existing.metadata : {};
+    const prevMeta = existing.metadata && typeof existing.metadata === 'object' ? { ...existing.metadata } : {};
+    delete prevMeta.absent_marked_at;
+    delete prevMeta.absent_marked_by;
+    delete prevMeta.blinded_off;
+    if (prevMeta.incoming_move && typeof prevMeta.incoming_move === 'object' && !prevMeta.incoming_move.verified_at) {
+      prevMeta.incoming_move = {
+        ...prevMeta.incoming_move,
+        verified_at: nowIso,
+      };
+    }
     const nextChips =
       Number(existing.current_chips) > 0
         ? Number(existing.current_chips)
@@ -428,15 +456,68 @@ export async function seatOrVerifyTournamentMember(
     });
   }
 
-  // Case D: Not yet registered -> Walk-up QR Register + Seat + Verify (STAFF ONLY!)
+  // Case D: Not yet registered -> Walk-up QR Register + Seat + Verify
+  // Paid tournaments ALWAYS require a staff session (never paired device walk-up reg).
+  // ONLY for $0 freerolls (buyin_amount === 0 && buyin_fee === 0 && bounty_amount === 0),
+  // an explicit per-venue opt-in (`desk_customization.tablet_ops.allow_freeroll_tablet_walkup_reg === true`)
+  // allows a paired, table-locked tablet to complete walk-up registration.
+  const rawBuyinAmount = Number(tournament.buyin_amount || 0);
+  const rawBuyinFee = Number(tournament.buyin_fee || 0);
+  const rawBountyAmount = Number(tournament.bounty_amount || 0);
+  const isFreeRollEvent =
+    Number.isFinite(rawBuyinAmount) &&
+    Number.isFinite(rawBuyinFee) &&
+    Number.isFinite(rawBountyAmount) &&
+    rawBuyinAmount === 0 &&
+    rawBuyinFee === 0 &&
+    rawBountyAmount === 0;
+  let isDeviceFreerollWalkup = false;
+
   if (caller.access === 'device') {
-    return res.status(403).json({
-      success: false,
-      error: {
-        code: 'STAFF_REQUIRED_FOR_REGISTRATION',
-        message: 'Staff PIN Required To Register New Tournament Players At The Table',
-      },
-    });
+    if (!isFreeRollEvent) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'STAFF_REQUIRED_FOR_REGISTRATION',
+          message: 'Staff PIN Required To Register New Tournament Players At The Table',
+        },
+      });
+    }
+
+    const { data: venueSettingsRow, error: venueSettingsErr } = await supabase
+      .from('commander_venue_settings')
+      .select('desk_customization')
+      .eq('venue_id', tournament.venue_id)
+      .maybeSingle();
+
+    if (venueSettingsErr) {
+      console.error(
+        '[dealer/player-scan-in] venue settings freeroll policy lookup failed:',
+        venueSettingsErr.message || venueSettingsErr
+      );
+      return res.status(503).json({
+        success: false,
+        error: {
+          code: 'POLICY_CHECK_UNAVAILABLE',
+          message: 'Unable To Verify Venue Freeroll Registration Policy. Please Try Again.',
+        },
+      });
+    }
+
+    const allowFreerollWalkup =
+      venueSettingsRow?.desk_customization?.tablet_ops?.allow_freeroll_tablet_walkup_reg === true;
+
+    if (!allowFreerollWalkup) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'STAFF_REQUIRED_FOR_REGISTRATION',
+          message: 'Staff PIN Required To Register New Tournament Players At The Table',
+        },
+      });
+    }
+
+    isDeviceFreerollWalkup = true;
   }
 
   if (!['scheduled', 'registration', 'registering', 'running'].includes(tournament.status)) {
@@ -587,7 +668,8 @@ export async function seatOrVerifyTournamentMember(
       cashier_staff_id: cashierStaffId,
       metadata: {
         member_id: member.id,
-        registered_via: 'table_tablet_qr',
+        registered_via: isDeviceFreerollWalkup ? 'tablet_freeroll_qr' : 'table_tablet_qr',
+        ...(isDeviceFreerollWalkup ? { registration_method: 'tablet_freeroll_qr' } : {}),
         verified_at: nowIso,
         verified_by: caller.label,
         verified_by_staff_id: caller.staffId || null,
@@ -608,7 +690,14 @@ export async function seatOrVerifyTournamentMember(
     throw createErr;
   }
 
-  await writeTournamentAudit('tournament_player_walkup_registered', created.id, targetSeat);
+  await writeTournamentAudit(
+    'tournament_player_walkup_registered',
+    created.id,
+    targetSeat,
+    {
+      registration_method: isDeviceFreerollWalkup ? 'tablet_freeroll_qr' : 'walk_in',
+    }
+  );
   broadcastTableSync({
     venueId: resolvedVenueId,
     tournamentId: tournament.id,

@@ -710,6 +710,10 @@ export default function Cashier() {
 
   // Select a member from search results or scan
   const selectMember = (member, { fromQrScan = false } = {}) => {
+    if (!member) {
+      setSelectedPlayer(null);
+      return;
+    }
     if (member._is_staff && member._staff_id === member.id && !member.member_number) {
       setMessage({ type: 'error', text: 'This Staff Record Has No Linked Member Card' });
       return;
@@ -1960,6 +1964,8 @@ export default function Cashier() {
             businessDate={businessDate}
             selectedPlayer={selectedPlayer}
             onSelectPlayer={selectMember}
+            onClearPlayer={() => setSelectedPlayer(null)}
+            onMirrorDisplay={emitCustomerDisplay}
             onRequestScan={() => {
               setSeatOrTournMode(null);
               startScan();

@@ -4,6 +4,8 @@
  * DELETE /api/commander/notifications/subscribe - Unsubscribe from push notifications
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { getServerUserWithFallback } from '../../../src/lib/serverAuth';
+import { getUser } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -22,7 +24,15 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: PLAYER (Bearer token) for both POST (subscribe) and DELETE (unsubscribe own device)
+async function resolveAuthenticatedPlayer(req, res) {
+  const tokenResult = await getServerUserWithFallback(req, getSupabase());
+  if (tokenResult?.user?.id) return tokenResult.user;
+  const cookieUser = await getUser(req, res);
+  if (cookieUser?.id) return cookieUser;
+  return null;
+}
+
+// Auth: PLAYER (Bearer token or Supabase cookie session) for both POST (subscribe) and DELETE (unsubscribe own device)
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -53,22 +63,15 @@ export default async function handler(req, res) {
 
 async function subscribe(req, res) {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
+    const user = await resolveAuthenticatedPlayer(req, res);
+    if (!user) {
+      const hasAuthHeader = Boolean(req.headers?.authorization);
       return res.status(401).json({
         success: false,
-        error: { code: 'AUTH_REQUIRED', message: 'Authorization Required' }
-      });
-    }
-
-    const token = authHeader.replace('Bearer ', '');
-    const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-    const user = authData?.user;
-
-    if (authError || !user) {
-      return res.status(401).json({
-        success: false,
-        error: { code: 'INVALID_TOKEN', message: 'Invalid Token' }
+        error: {
+          code: hasAuthHeader ? 'INVALID_TOKEN' : 'AUTH_REQUIRED',
+          message: hasAuthHeader ? 'Invalid Token' : 'Authorization Required',
+        }
       });
     }
 
@@ -185,22 +188,15 @@ async function subscribe(req, res) {
 
 async function unsubscribe(req, res) {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
+    const user = await resolveAuthenticatedPlayer(req, res);
+    if (!user) {
+      const hasAuthHeader = Boolean(req.headers?.authorization);
       return res.status(401).json({
         success: false,
-        error: { code: 'AUTH_REQUIRED', message: 'Authorization Required' }
-      });
-    }
-
-    const token = authHeader.replace('Bearer ', '');
-    const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-    const user = authData?.user;
-
-    if (authError || !user) {
-      return res.status(401).json({
-        success: false,
-        error: { code: 'INVALID_TOKEN', message: 'Invalid Token' }
+        error: {
+          code: hasAuthHeader ? 'INVALID_TOKEN' : 'AUTH_REQUIRED',
+          message: hasAuthHeader ? 'Invalid Token' : 'Authorization Required',
+        }
       });
     }
 

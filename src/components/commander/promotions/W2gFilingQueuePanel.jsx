@@ -22,6 +22,8 @@ import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../lib/commander/apiShape';
 import { triggerTextDownload } from '../../../lib/commander/accountingExport';
+import { canDo, reasonFor } from '../../../lib/commander/promotionRoles';
+import { assertExportPermission } from '../../../lib/commander/exportPermissions';
 
 function formatMoney(v) {
   const n = Number(v);
@@ -38,8 +40,11 @@ function tinStatusLabel(status) {
 export default function W2gFilingQueuePanel({
   venueId = null,
   year = '',
+  staff = null,
   title = 'IRS W-2G Filing Queue',
 }) {
+  const canWrite = staff ? canDo(staff, 'report.tax.write') : true;
+  const canExportCsv = staff ? assertExportPermission(staff, 'w2g').allowed : true;
   const [statusFilter, setStatusFilter] = useState('all');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -84,18 +89,21 @@ export default function W2gFilingQueuePanel({
   }, [loadQueue]);
 
   const events = useMemo(() => asArray(queue?.events), [queue]);
+  const selectableEvents = useMemo(() => events.filter((e) => !e.w2g_generated && e.id), [events]);
   const summary = useMemo(() => asObject(queue?.summary), [queue]);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
-  const toggleSelect = (id) => {
+  const toggleSelect = (id, isFiled = false) => {
+    if (isFiled || !canWrite) return;
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
   const toggleSelectAll = () => {
-    if (selectedIds.length === events.length && events.length > 0) {
+    if (!canWrite || selectableEvents.length === 0) return;
+    if (selectedIds.length === selectableEvents.length && selectableEvents.length > 0) {
       setSelectedIds([]);
     } else {
-      setSelectedIds(events.map((e) => e.id).filter(Boolean));
+      setSelectedIds(selectableEvents.map((e) => e.id));
     }
   };
 
@@ -180,7 +188,8 @@ export default function W2gFilingQueuePanel({
             variant="primary"
             size="sm"
             onClick={handleExportCsv}
-            disabled={exporting || loading}
+            disabled={exporting || loading || !canExportCsv}
+            title={!canExportCsv ? 'IRS W-2G Queue CSV Export Is Not Permitted For Your Role' : undefined}
             className="min-h-[44px] px-3.5 py-2 text-xs font-bold inline-flex items-center gap-1.5"
           >
             {exporting ? (
@@ -237,11 +246,13 @@ export default function W2gFilingQueuePanel({
             {[
               { key: 'all', label: `All (${asNumber(summary.total_count, 0)})` },
               { key: 'pending_tin', label: `Pending TIN (${asNumber(summary.pending_tin_count, 0)})` },
+              { key: 'ready_to_file', label: `Ready To File (${asNumber(summary.ready_to_file_count, 0)})` },
               { key: 'ungenerated', label: `Ungenerated (${asNumber(summary.ungenerated_count, 0)})` },
               { key: 'filed', label: `Filed (${asNumber(summary.filed_count, 0)})` },
             ].map((chip) => (
               <SatinChip
                 key={chip.key}
+                data-testid={`w2g-filter-${chip.key}`}
                 selected={statusFilter === chip.key}
                 onClick={() => setStatusFilter(chip.key)}
                 className="min-h-[44px] px-3 py-1.5 text-xs font-semibold"
@@ -251,7 +262,7 @@ export default function W2gFilingQueuePanel({
             ))}
           </div>
 
-          {selectedIds.length > 0 && (
+          {canWrite && selectedIds.length > 0 && (
             <div className="flex items-center gap-2 flex-wrap">
               <SatinButton
                 variant="secondary"
@@ -319,16 +330,18 @@ export default function W2gFilingQueuePanel({
               <SatinButton
                 variant="ghost"
                 size="sm"
+                disabled={!canWrite || selectableEvents.length === 0}
                 onClick={toggleSelectAll}
                 className="min-h-[44px] px-2.5 py-1 text-xs font-semibold"
               >
-                {selectedIds.length === events.length ? 'Clear Selection' : 'Select All Visible'}
+                {selectedIds.length === selectableEvents.length && selectableEvents.length > 0 ? 'Clear Selection' : 'Select All Unfiled'}
               </SatinButton>
               <span>{events.length} Events Shown</span>
             </div>
 
             {events.map((evt) => {
-              const checked = selectedSet.has(evt.id);
+              const isFiled = Boolean(evt.w2g_generated);
+              const checked = !isFiled && selectedSet.has(evt.id);
               const hasTin = evt.tin_status === 'on_file' || evt.tin_status === 'refused';
               return (
                 <SatinPanel
@@ -340,9 +353,11 @@ export default function W2gFilingQueuePanel({
                     <input
                       type="checkbox"
                       checked={checked}
-                      onChange={() => toggleSelect(evt.id)}
+                      disabled={isFiled || !canWrite}
+                      onChange={() => toggleSelect(evt.id, isFiled)}
                       aria-label={`Select Tax Event For ${evt.player_name || 'Winner'}`}
-                      className="mt-1 w-4 h-4 accent-[#1054AE]"
+                      title={isFiled ? 'Filed W-2G Events Are Immutable' : (!canWrite ? reasonFor('report.tax.write') : undefined)}
+                      className="mt-1 w-4 h-4 accent-[#1054AE] disabled:opacity-40 disabled:cursor-not-allowed"
                     />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -369,7 +384,7 @@ export default function W2gFilingQueuePanel({
                   </div>
 
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    {!evt.tin_status && (
+                    {!isFiled && !evt.tin_status && canWrite && (
                       <>
                         <SatinButton
                           variant="secondary"
@@ -391,16 +406,22 @@ export default function W2gFilingQueuePanel({
                         </SatinButton>
                       </>
                     )}
-                    {!evt.w2g_generated ? (
-                      <SatinButton
-                        variant="primary"
-                        size="sm"
-                        disabled={busy || !hasTin}
-                        onClick={() => runBatchAction({ action: 'mark_generated', ids: [evt.id] })}
-                        className="min-h-[44px] px-3 py-1.5 text-xs font-bold"
-                      >
-                        Mark Generated
-                      </SatinButton>
+                    {!isFiled ? (
+                      canWrite ? (
+                        <SatinButton
+                          variant="primary"
+                          size="sm"
+                          disabled={busy || !hasTin}
+                          onClick={() => runBatchAction({ action: 'mark_generated', ids: [evt.id] })}
+                          className="min-h-[44px] px-3 py-1.5 text-xs font-bold"
+                        >
+                          Mark Generated
+                        </SatinButton>
+                      ) : (
+                        <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[#132A42] text-[#BDD0E2]">
+                          Read Only
+                        </span>
+                      )
                     ) : (
                       <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[#0D192E] border border-[#1054AE] text-[#F2F7FF]">
                         Filed
