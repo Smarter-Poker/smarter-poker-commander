@@ -11,6 +11,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { floorTransaction } from '../../../src/lib/commander/floorOperationServer';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { maybeTriggerAutomatedTvTakeover } from '../../../src/lib/commander/tvAutoTakeover';
 
 let _supabase = null;
 function getSupabase() {
@@ -141,7 +142,20 @@ export default async function handler(req, res) {
           max_players: safeMaxPlayers, min_buyin: min_buyin ?? null, max_buyin: max_buyin ?? null,
           parent_game_id: is_must_move ? parent_game_id || null : null, settings,
         },
-      }), 201);
+      }), 201, async (createdData) => {
+        const gameLabel = `${normalizedGameType.toUpperCase()} ${trimmedStakes}`.trim();
+        const tblNum = createdData?.table?.table_number || createdData?.game?.table_number || null;
+        await maybeTriggerAutomatedTvTakeover(getSupabase(), {
+          venueId: effectiveVenueId,
+          flagKey: 'auto_new_game_takeover',
+          kind: 'announcement',
+          headline: `New Game Now Open: ${gameLabel}`,
+          subtext: tblNum ? `Table ${tblNum} · Check In At The Brush Desk To Take A Seat` : 'Check In At The Brush Desk To Take A Seat',
+          durationSeconds: 15,
+          actor: _authResult?.display_name || _authResult?.name || 'Floor Staff',
+          updatedBy: _authResult?.id || null,
+        });
+      });
     } catch (error) {
       console.warn('Commander games API error:', error);
       return res.status(500).json({

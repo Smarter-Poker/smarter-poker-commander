@@ -29,6 +29,10 @@ import { isTvDevice, standardFor } from '../../../src/lib/commander/tvSchedule';
 import { normalizeTvZone, matchesTvZone } from '../../../src/lib/commander/tvZones';
 import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 import { runInBatches } from '../../../src/lib/commander/batchAsync';
+import { normalizeTvAutomation } from '../../../src/lib/commander/tvAutoTakeover';
+
+const PA_CALLOUT_TTL_SECONDS = 60;
+const MAX_SNAPSHOT_DEVICES = 100;
 
 const VALID_KINDS = ['high_hand', 'bbj', 'break', 'announcement'];
 const VALID_EMERGENCY_CATEGORIES = ['weather', 'evacuation', 'security', 'power', 'general'];
@@ -122,6 +126,7 @@ function getUnexpiredEmergency(raw) {
     priority: 'emergency',
     kind: 'emergency',
     sticky: true,
+    persist_until_cleared: true,
     headline,
     title: headline,
     message,
@@ -157,6 +162,7 @@ function resolveActiveEmergency(dedicatedRead, rawEmergency) {
         priority: 'emergency',
         kind: 'emergency',
         sticky: true,
+        persist_until_cleared: true,
         headline: emergencyRow.title || sameMirror?.headline || '',
         title: emergencyRow.title || sameMirror?.headline || '',
         message: sameMirror?.message || emergencyRow.message || '',
@@ -202,6 +208,86 @@ function getUnexpiredTakeover(raw) {
     target_zone: raw.target_zone || null,
     reload_nonce: raw.reload_nonce ? String(raw.reload_nonce) : null,
   };
+}
+
+function getUnexpiredPaCallout(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (!raw.id || !raw.message || !raw.expires_at) return null;
+  const expiresMs = new Date(raw.expires_at).getTime();
+  if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) return null;
+  return {
+    id: String(raw.id),
+    message: String(raw.message).trim().slice(0, 180),
+    target_zone: raw.target_zone ? String(raw.target_zone) : null,
+    chime: raw.chime !== false,
+    triggered_at: raw.triggered_at || null,
+    expires_at: raw.expires_at,
+    created_by: typeof raw.created_by === 'string' ? raw.created_by : '',
+  };
+}
+
+function summarizeFleetSnapshot(raw) {
+  if (!raw || typeof raw !== 'object' || !raw.id || !Array.isArray(raw.devices) || raw.devices.length === 0) {
+    return null;
+  }
+  return {
+    id: String(raw.id),
+    label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : 'Fleet Snapshot',
+    saved_at: raw.saved_at || null,
+    actor: typeof raw.actor === 'string' ? raw.actor : '',
+    device_count: raw.devices.length,
+  };
+}
+
+function extractDeviceSnapshotEntry(dev) {
+  const cfg = dev?.config && typeof dev.config === 'object' && !Array.isArray(dev.config) ? dev.config : {};
+  return {
+    device_id: String(dev.device_id),
+    device_name: typeof dev.device_name === 'string' ? dev.device_name.slice(0, 80) : String(dev.device_id),
+    display_mode: typeof dev.display_mode === 'string' ? dev.display_mode : 'rotation',
+    rotation_screens: Array.isArray(dev.rotation_screens) ? dev.rotation_screens.slice(0, 12) : [],
+    rotation_interval: Number(dev.rotation_interval) || 30,
+    clock_tournament_id: dev.clock_tournament_id || null,
+    zone: typeof cfg.zone === 'string' ? cfg.zone : '',
+    dim_mode: typeof cfg.dim_mode === 'string' ? cfg.dim_mode : 'branded',
+  };
+}
+
+async function captureFleetSnapshot(supabase, venueId, { label = 'Fleet Action', actor = 'Manager', updatedBy = null, targetZone = '' } = {}) {
+  const { data: rows, error: listErr } = await supabase
+    .from('commander_table_displays')
+    .select('device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, clock_tournament_id, config')
+    .eq('venue_id', venueId)
+    .limit(200);
+  if (listErr) {
+    console.warn('TV fleet snapshot read warning:', listErr.message || listErr);
+    return { ok: false, error: listErr };
+  }
+  const tvs = (rows || [])
+    .filter((d) => !isInternalPairingRow(d) && isTvDevice(d))
+    .filter((d) => (!targetZone || matchesTvZone(d, targetZone)))
+    .slice(0, MAX_SNAPSHOT_DEVICES);
+  if (tvs.length === 0) {
+    return { ok: true, snapshot: null, summary: null };
+  }
+  const snapshot = {
+    id: crypto.randomUUID(),
+    label: String(label || 'Fleet Action').trim().slice(0, 80),
+    saved_at: new Date().toISOString(),
+    actor: String(actor || 'Manager').slice(0, 80),
+    devices: tvs.map(extractDeviceSnapshotEntry),
+  };
+  const { error: saveErr } = await setDeskKey(supabase, {
+    venueId,
+    path: ['tc_config', 'tv_last_fleet_snapshot'],
+    value: snapshot,
+    updatedBy,
+  });
+  if (saveErr) {
+    console.warn('TV fleet snapshot save warning:', saveErr.message || saveErr);
+    return { ok: false, error: saveErr };
+  }
+  return { ok: true, snapshot, summary: summarizeFleetSnapshot(snapshot) };
 }
 
 function sanitizeAmount(raw) {
@@ -288,14 +374,12 @@ export default async function handler(req, res) {
       : sponsorSlides;
     const rawBilingualMode = String(currentTcConfig.bilingual_tv_mode || 'off').trim().toLowerCase();
     const bilingualTvMode = VALID_BILINGUAL_MODES.includes(rawBilingualMode) ? rawBilingualMode : 'off';
-    const rawAuto = currentTcConfig.tv_automation && typeof currentTcConfig.tv_automation === 'object'
-      ? currentTcConfig.tv_automation
-      : {};
-    const tvAutomation = {
-      auto_dim_when_room_closed: rawAuto.auto_dim_when_room_closed === true,
-      auto_high_hand_takeover: rawAuto.auto_high_hand_takeover === true,
-      high_hand_takeover_zone: normalizeTvZone(rawAuto.high_hand_takeover_zone) || '',
-    };
+    const tvAutomation = normalizeTvAutomation(currentTcConfig.tv_automation);
+    const activePaCallout = getUnexpiredPaCallout(currentTcConfig.tv_pa_callout);
+    const rawFleetSnapshot = currentTcConfig.tv_last_fleet_snapshot && typeof currentTcConfig.tv_last_fleet_snapshot === 'object'
+      ? currentTcConfig.tv_last_fleet_snapshot
+      : null;
+    const lastFleetSnapshot = summarizeFleetSnapshot(rawFleetSnapshot);
 
     if (req.method === 'GET') {
       const dedicatedRead = await readDedicatedRows(supabase, 'display_takeovers', venue_id, {
@@ -309,6 +393,8 @@ export default async function handler(req, res) {
           active_takeover: activeTakeover,
           active_emergency: activeEmergency,
           emergency_notice: activeEmergency,
+          active_pa_callout: activePaCallout,
+          last_fleet_snapshot: lastFleetSnapshot,
           reload_nonce: prevReloadNonce,
           sponsor_slides: sponsorSlides,
           display_slides: displaySlides,
@@ -459,15 +545,15 @@ export default async function handler(req, res) {
       if (zoneInput === null) {
         return res.status(400).json({ success: false, error: 'Invalid Target TV Zone' });
       }
-      const nextAuto = {
-        auto_dim_when_room_closed: body.auto_dim_when_room_closed !== undefined
-          ? Boolean(body.auto_dim_when_room_closed)
-          : tvAutomation.auto_dim_when_room_closed,
-        auto_high_hand_takeover: body.auto_high_hand_takeover !== undefined
-          ? Boolean(body.auto_high_hand_takeover)
-          : tvAutomation.auto_high_hand_takeover,
+      const nextAuto = normalizeTvAutomation({
+        ...tvAutomation,
+        ...(body.auto_dim_when_room_closed !== undefined ? { auto_dim_when_room_closed: Boolean(body.auto_dim_when_room_closed) } : {}),
+        ...(body.auto_high_hand_takeover !== undefined ? { auto_high_hand_takeover: Boolean(body.auto_high_hand_takeover) } : {}),
+        ...(body.auto_bbj_takeover !== undefined ? { auto_bbj_takeover: Boolean(body.auto_bbj_takeover) } : {}),
+        ...(body.auto_tournament_takeover !== undefined ? { auto_tournament_takeover: Boolean(body.auto_tournament_takeover) } : {}),
+        ...(body.auto_new_game_takeover !== undefined ? { auto_new_game_takeover: Boolean(body.auto_new_game_takeover) } : {}),
         high_hand_takeover_zone: zoneInput || '',
-      };
+      });
       const { error: saveErr } = await setDeskKey(supabase, {
         venueId: venue_id,
         path: ['tc_config', 'tv_automation'],
@@ -483,7 +569,7 @@ export default async function handler(req, res) {
           venue_id,
           event_type: 'tv_automation_updated',
           message: 'TV Floor Automation Rules Updated',
-          detail: `Auto-Dim Closed: ${nextAuto.auto_dim_when_room_closed ? 'On' : 'Off'} · Auto High Hand Takeover: ${nextAuto.auto_high_hand_takeover ? 'On' : 'Off'}`,
+          detail: `Auto-Dim: ${nextAuto.auto_dim_when_room_closed ? 'On' : 'Off'} · HH: ${nextAuto.auto_high_hand_takeover ? 'On' : 'Off'} · BBJ: ${nextAuto.auto_bbj_takeover ? 'On' : 'Off'} · Final Table: ${nextAuto.auto_tournament_takeover ? 'On' : 'Off'} · New Game: ${nextAuto.auto_new_game_takeover ? 'On' : 'Off'}`,
           actor_id: staff.id || null,
           actor_name: actor,
           metadata: nextAuto,
@@ -493,6 +579,159 @@ export default async function handler(req, res) {
       return res.status(200).json({
         success: true,
         data: { tv_automation: nextAuto },
+      });
+    }
+
+    if (action === 'announce_audio') {
+      const cleanMessage = typeof body.message === 'string' ? body.message.replace(/\s+/g, ' ').trim().slice(0, 180) : '';
+      if (!cleanMessage) {
+        return res.status(400).json({ success: false, error: 'PA Announcement Message Is Required' });
+      }
+      const rawZone = body.target_zone ?? body.zone;
+      const cleanZone = rawZone !== undefined && rawZone !== null && rawZone !== ''
+        ? normalizeTvZone(rawZone)
+        : '';
+      if (cleanZone === null) {
+        return res.status(400).json({ success: false, error: 'Invalid Target TV Zone' });
+      }
+      const paCallout = {
+        id: crypto.randomUUID(),
+        message: cleanMessage,
+        target_zone: cleanZone || null,
+        chime: body.chime !== false,
+        triggered_at: nowIso,
+        expires_at: new Date(nowMs + PA_CALLOUT_TTL_SECONDS * 1000).toISOString(),
+        created_by: actor,
+      };
+      const { error: saveErr } = await setDeskKey(supabase, {
+        venueId: venue_id,
+        path: ['tc_config', 'tv_pa_callout'],
+        value: paCallout,
+        updatedBy: staff.id || null,
+      });
+      if (saveErr) {
+        console.warn('TV PA callout save error:', saveErr);
+        return res.status(500).json({ success: false, error: 'Failed To Broadcast Voice PA Announcement' });
+      }
+      try {
+        const { error: logErr } = await supabase.from('commander_activity_log').insert({
+          venue_id,
+          event_type: 'tv_pa_callout',
+          message: `Floor Voice PA Broadcast${cleanZone ? ` (${cleanZone})` : ''}`,
+          detail: cleanMessage,
+          actor_id: staff.id || null,
+          actor_name: actor,
+          metadata: paCallout,
+        });
+        if (logErr) console.warn('TV PA callout log warning:', logErr.message || logErr);
+      } catch { /* non-fatal */ }
+      return res.status(200).json({
+        success: true,
+        data: { pa_callout: paCallout },
+      });
+    }
+
+    if (action === 'snapshot_fleet') {
+      const label = typeof body.label === 'string' && body.label.trim()
+        ? body.label.trim().slice(0, 80)
+        : 'Manual Fleet Snapshot';
+      const snap = await captureFleetSnapshot(supabase, venue_id, {
+        label,
+        actor,
+        updatedBy: staff.id || null,
+      });
+      if (!snap.ok) {
+        return res.status(500).json({ success: false, error: 'Failed To Save TV Fleet Snapshot' });
+      }
+      return res.status(200).json({
+        success: true,
+        data: { last_fleet_snapshot: snap.summary },
+      });
+    }
+
+    if (action === 'undo_last_fleet_action') {
+      if (!rawFleetSnapshot || !Array.isArray(rawFleetSnapshot.devices) || rawFleetSnapshot.devices.length === 0) {
+        return res.status(404).json({ success: false, error: 'No Recent Fleet Snapshot Available To Undo' });
+      }
+      const { data: currentRows, error: listErr } = await supabase
+        .from('commander_table_displays')
+        .select('device_id, device_name, config, venue_id')
+        .eq('venue_id', venue_id)
+        .limit(200);
+      if (listErr) {
+        console.warn('TV undo list error:', listErr);
+        return res.status(500).json({ success: false, error: 'Failed To Load TVs For Fleet Undo' });
+      }
+      const byId = new Map((currentRows || []).map((r) => [String(r.device_id), r]));
+      const results = await runInBatches(rawFleetSnapshot.devices, 10, async (entry) => {
+        const existing = byId.get(String(entry.device_id));
+        if (!existing) {
+          return { device_id: entry.device_id, device_name: entry.device_name || entry.device_id, ok: false, error: 'Device Removed' };
+        }
+        const cfg = existing.config && typeof existing.config === 'object' && !Array.isArray(existing.config)
+          ? { ...existing.config }
+          : {};
+        if (entry.zone) cfg.zone = entry.zone;
+        else delete cfg.zone;
+        if (entry.dim_mode) cfg.dim_mode = entry.dim_mode;
+        cfg.force_reload_nonce = nowMs;
+        cfg.reload_requested_at = nowIso;
+        cfg.reload_delay_ms = 0;
+
+        const { data: updated, error: upErr } = await supabase
+          .from('commander_table_displays')
+          .update({
+            display_mode: entry.display_mode || 'rotation',
+            rotation_screens: Array.isArray(entry.rotation_screens) ? entry.rotation_screens : [],
+            rotation_interval: Number(entry.rotation_interval) || 30,
+            clock_tournament_id: entry.clock_tournament_id || null,
+            config: cfg,
+          })
+          .eq('device_id', entry.device_id)
+          .eq('venue_id', venue_id)
+          .select('device_id')
+          .maybeSingle();
+        return {
+          device_id: entry.device_id,
+          device_name: existing.device_name || entry.device_name || entry.device_id,
+          ok: !upErr && Boolean(updated),
+          error: upErr || !updated ? 'Could Not Restore' : null,
+        };
+      });
+
+      const restoredCount = results.filter((r) => r.ok).length;
+      const failed = results.length - restoredCount;
+      const { error: clearSnapErr } = await setDeskKey(supabase, {
+        venueId: venue_id,
+        path: ['tc_config', 'tv_last_fleet_snapshot'],
+        value: null,
+        updatedBy: staff.id || null,
+      });
+      if (clearSnapErr) {
+        console.warn('TV undo clear snapshot warning:', clearSnapErr.message || clearSnapErr);
+      }
+      try {
+        const { error: logErr } = await supabase.from('commander_activity_log').insert({
+          venue_id,
+          event_type: 'tv_fleet_undo',
+          message: `Undid Fleet Action: ${rawFleetSnapshot.label || 'Fleet Action'}`,
+          detail: `Restored ${restoredCount} Of ${results.length} TVs`,
+          actor_id: staff.id || null,
+          actor_name: actor,
+          metadata: { snapshot_id: rawFleetSnapshot.id, restored_count: restoredCount, failed },
+        });
+        if (logErr) console.warn('TV undo log warning:', logErr.message || logErr);
+      } catch { /* non-fatal */ }
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          restored_count: restoredCount,
+          failed,
+          label: rawFleetSnapshot.label || 'Fleet Action',
+          devices: results,
+          last_fleet_snapshot: null,
+        },
       });
     }
 
@@ -532,6 +771,7 @@ export default async function handler(req, res) {
         kind: 'emergency',
         category: cleanCategory,
         sticky: true,
+        persist_until_cleared: true,
         headline: cleanHeadline,
         title: cleanHeadline,
         message: cleanMessage,
@@ -1044,7 +1284,7 @@ export default async function handler(req, res) {
 
       const { data: rows, error: listErr } = await supabase
         .from('commander_table_displays')
-        .select('device_id, device_name, device_type, config, venue_id')
+        .select('device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, clock_tournament_id, config, venue_id')
         .eq('venue_id', venue_id)
         .limit(200);
       if (listErr) {
@@ -1055,6 +1295,29 @@ export default async function handler(req, res) {
       const tvDevices = (rows || [])
         .filter((d) => !isInternalPairingRow(d) && isTvDevice(d))
         .filter((d) => (!cleanResetZone || matchesTvZone(d, cleanResetZone)));
+
+      // Auto-snapshot pre-reset fleet state for 1-click Undo Last Fleet Action
+      let resetSnapshotSummary = lastFleetSnapshot;
+      if (tvDevices.length > 0) {
+        const preResetSnap = {
+          id: crypto.randomUUID(),
+          label: cleanResetZone ? `Reset Zone (${cleanResetZone})` : 'Reset All TVs To Standard',
+          saved_at: nowIso,
+          actor: String(actor || 'Manager').slice(0, 80),
+          devices: tvDevices.slice(0, MAX_SNAPSHOT_DEVICES).map(extractDeviceSnapshotEntry),
+        };
+        const { error: snapSaveErr } = await setDeskKey(supabase, {
+          venueId: venue_id,
+          path: ['tc_config', 'tv_last_fleet_snapshot'],
+          value: preResetSnap,
+          updatedBy: staff.id || null,
+        });
+        if (snapSaveErr) {
+          console.warn('TV reset auto-snapshot warning:', snapSaveErr.message || snapSaveErr);
+        } else {
+          resetSnapshotSummary = summarizeFleetSnapshot(preResetSnap);
+        }
+      }
       const results = await runInBatches(tvDevices, 10, async (dev) => {
         const std = standardFor(dev);
         const cfg = dev.config && typeof dev.config === 'object' && !Array.isArray(dev.config) ? { ...dev.config } : {};
@@ -1111,7 +1374,14 @@ export default async function handler(req, res) {
 
       return res.status(200).json({
         success: true,
-        data: { active_takeover: null, reload_nonce: nextNonce, target_zone: cleanResetZone || null, devices: results, failed },
+        data: {
+          active_takeover: null,
+          reload_nonce: nextNonce,
+          target_zone: cleanResetZone || null,
+          devices: results,
+          failed,
+          last_fleet_snapshot: resetSnapshotSummary,
+        },
       });
     }
 

@@ -23,13 +23,20 @@ export function floorRejection(error, fallbackCode = 'FLOOR_OPERATION_REJECTED')
 }
 
 // Legacy API callers without a request ID still receive the same transaction guarantees.
-export async function floorTransaction(res, key, execute, status = 200) {
+export async function floorTransaction(res, key, execute, status = 200, onSuccess = null) {
   if (key && !isFloorRequestId(key)) return invalidRequestId(res);
   const { data, error } = await execute(key || randomUUID());
   if (error) {
     const rejected = floorRejection(error);
     if (rejected) return res.status(rejected.status).json({ success: false, error: rejected.error });
     throw error;
+  }
+  if (typeof onSuccess === 'function') {
+    try {
+      await onSuccess(data);
+    } catch (cbErr) {
+      console.warn('[floorTransaction] post-commit hook warning:', cbErr?.message || cbErr);
+    }
   }
   return res.status(status).json({ success: true, data });
 }
