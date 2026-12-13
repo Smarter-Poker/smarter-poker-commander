@@ -34,6 +34,11 @@ import { coerceDateField, DUPLICATE_MEMBER_SELECT } from './index';
 import {
   findExistingSmarterPokerUserByEmail,
   connectUserToClub,
+  formatBirthMonthYear,
+  resolveProfileFullName,
+  normalizeHubAvatarUrl,
+  resolveEffectiveMemberPhoto,
+  validateMemberPhotoUrl,
 } from '../../../src/lib/commander/clubAccountLink';
 import {
   createMemberInviteToken,
@@ -52,32 +57,18 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const HUB_BASE_URL = (process.env.NEXT_PUBLIC_HUB_URL || 'https://smarter.poker').replace(/\/+$/, '');
 const ALLOWED_ID_TYPES = new Set(['drivers_license', 'state_id', 'passport', 'military_id', 'tribal_id', 'other']);
-const RASTER_DATA_URL_RE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
-const MAX_PHOTO_DATA_URL_LEN = 1_500_000;
-const MAX_HTTPS_URL_LEN = 2048;
 
-function validatePhotoUrl(raw) {
-  if (raw === undefined || raw === null || String(raw).trim() === '') {
-    return { ok: true, value: null };
-  }
-  if (typeof raw !== 'string') return { ok: false, value: null };
-  const trimmed = raw.trim();
-  if (RASTER_DATA_URL_RE.test(trimmed)) {
-    return trimmed.length <= MAX_PHOTO_DATA_URL_LEN
-      ? { ok: true, value: trimmed }
-      : { ok: false, value: null };
-  }
-  if (trimmed.length <= MAX_HTTPS_URL_LEN) {
-    try {
-      const parsed = new URL(trimmed);
-      if (parsed.protocol === 'https:') {
-        return { ok: true, value: trimmed };
-      }
-    } catch {
-      return { ok: false, value: null };
-    }
-  }
-  return { ok: false, value: null };
+function buildLinkedProfileDto(prof, fallbackDob = null) {
+  if (!prof?.id) return null;
+  return {
+    id: prof.id,
+    username: prof.username || null,
+    display_name: prof.display_name || null,
+    full_name: prof.full_name || null,
+    display_full_name: resolveProfileFullName(prof),
+    avatar_url: normalizeHubAvatarUrl(prof.avatar_url),
+    birth_month_year: formatBirthMonthYear(prof.birthday || fallbackDob, prof.birth_year),
+  };
 }
 
 function sanitizeAddress(raw) {
@@ -231,7 +222,7 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Notes Must Be 2000 Characters Or Fewer' });
     }
 
-    const photoCheck = validatePhotoUrl(photo_url);
+    const photoCheck = validateMemberPhotoUrl(photo_url);
     if (!photoCheck.ok) {
       return res.status(400).json({
         success: false,
@@ -311,6 +302,9 @@ export default async function handler(req, res) {
         error: 'Only Cashier, Dual-Rate, Manager, Or Owner PINs Can Confirm Membership Payments.',
       });
     }
+    if (String(pinStaff.id) !== String(staff?.id || '')) {
+      if (!(await guardCageSecondFactor(req, res, pinStaff))) return;
+    }
 
     // 2. Validate authoritative active paid plan price server-side.
     const { data: plan, error: planErr } = await sb
@@ -339,7 +333,9 @@ export default async function handler(req, res) {
         error: `Amount Collected ($${roundedCollected.toFixed(2)}) Must Be At Least The Membership Price ($${planPrice.toFixed(2)}).`,
       });
     }
-    const changeDue = roundMoney(Math.max(0, roundedCollected - planPrice));
+    const changeDue = normalizedMethod === 'cash'
+      ? roundMoney(Math.max(0, roundedCollected - planPrice))
+      : 0;
 
     // 3. Check whether this exact operation_id already committed so genuine
     //    retries after a dropped response reach the authoritative SQL replay
@@ -405,11 +401,12 @@ export default async function handler(req, res) {
     //    - Explicit selection from Step 2 search picker, OR
     //    - Automatic email match for an existing Smarter.Poker account.
     let targetUserId = explicitUserId;
+    let existingUnlinkableUserId = null;
     let linkedProfile = null;
     if (targetUserId) {
       const { data: profData, error: profErr } = await sb
         .from('profiles')
-        .select('id, username, display_name, full_name, avatar_url')
+        .select('id, username, display_name, full_name, first_name, last_name, avatar_url, birthday, birth_year')
         .eq('id', targetUserId)
         .maybeSingle();
       if (profErr) {
@@ -419,18 +416,12 @@ export default async function handler(req, res) {
       if (!profData) {
         return res.status(404).json({ success: false, error: 'Selected Smarter.Poker Player Account Was Not Found' });
       }
-      linkedProfile = profData;
+      linkedProfile = buildLinkedProfileDto(profData, dobResult.value ?? null);
     } else {
       const foundByEmail = await findExistingSmarterPokerUserByEmail(sb, trimmedEmail);
       if (foundByEmail.profile?.id) {
         targetUserId = foundByEmail.profile.id;
-        linkedProfile = {
-          id: foundByEmail.profile.id,
-          username: foundByEmail.profile.username || null,
-          display_name: foundByEmail.profile.display_name || null,
-          full_name: foundByEmail.profile.full_name || null,
-          avatar_url: foundByEmail.profile.avatar_url || null,
-        };
+        linkedProfile = buildLinkedProfileDto(foundByEmail.profile, dobResult.value ?? null);
       }
     }
 
@@ -454,7 +445,11 @@ export default async function handler(req, res) {
             error: 'That Smarter.Poker Account Is Already Linked To Another Member In This Room',
           });
         }
-        // Email matched an account already linked to another member card in this room; do not fail creation.
+        // Email matched an existing Smarter.Poker user already linked to another
+        // member card in this room: leave this card unlinked, but still connect
+        // their existing account to the club & email confirmation (never mint a
+        // bogus "Create Smarter.Poker Account" invite for an existing user).
+        existingUnlinkableUserId = targetUserId;
         targetUserId = null;
         linkedProfile = null;
       }
@@ -527,8 +522,8 @@ export default async function handler(req, res) {
       });
 
       if (!rpcResult.error) break;
-      const errText = `${rpcResult.error.message || ''} ${rpcResult.error.details || ''}`.toLowerCase();
-      if (String(rpcResult.error.code) === '23505' && errText.includes('member_number')) {
+      const errText = `${rpcResult.error.message || ''} ${rpcResult.error.details || ''} ${rpcResult.error.constraint || ''}`.toLowerCase();
+      if (String(rpcResult.error.code) === '23505' && (errText.includes('member_number') || errText.includes('qr_code'))) {
         continue;
       }
       break;
@@ -544,6 +539,14 @@ export default async function handler(req, res) {
         });
       }
       if (err.code === '23505') {
+        const errText = `${err.message || ''} ${err.details || ''} ${err.constraint || ''}`.toLowerCase();
+        if (errText.includes('uq_commander_members_venue_user_id') || errText.includes('venue_user_id') || errText.includes('user_id')) {
+          return res.status(409).json({
+            success: false,
+            code: 'ALREADY_LINKED',
+            error: 'That Smarter.Poker Account Is Already Linked To Another Member In This Room',
+          });
+        }
         const safeConflictMsg = err.message === 'The Purchase Key Belongs To Another Transaction'
           ? err.message
           : 'Duplicate Enrollment Or Receipt Key Conflict';
@@ -570,8 +573,9 @@ export default async function handler(req, res) {
     }
 
     // 7. Post-commit audit + Smarter.Poker club auto-connect / signup invite email.
+    const connectUserId = targetUserId || existingUnlinkableUserId;
     let accountLink = {
-      status: targetUserId ? 'linked_existing' : 'invite_pending',
+      status: connectUserId ? 'linked_existing' : 'invite_pending',
       email_sent: false,
       reason: null,
     };
@@ -595,10 +599,11 @@ export default async function handler(req, res) {
         req,
       });
 
-      if (targetUserId) {
+      if (connectUserId) {
         const clubConn = await connectUserToClub(sb, {
-          userId: targetUserId,
+          userId: connectUserId,
           venueId: Number(venueId),
+          venueName,
           dateOfBirth: dobResult.value ?? null,
         });
         const clubUrl = clubConn.socialPageSlug
@@ -620,7 +625,7 @@ export default async function handler(req, res) {
           status: 'linked_existing',
           email_sent: Boolean(emailRes.sent),
           reason: emailRes.reason || null,
-          club_connected: clubConn.venueFollower || clubConn.pageFollower || clubConn.socialPageFollower,
+          club_connected: clubConn.venueFollower || clubConn.pageFollower || clubConn.socialPageFollower || clubConn.nearMeFavorite,
         };
       } else {
         const invite = await createMemberInviteToken(sb, {
@@ -655,9 +660,42 @@ export default async function handler(req, res) {
           };
         }
       }
+    } else if (createdMember.user_id || existingUnlinkableUserId) {
+      accountLink = {
+        status: 'linked_existing',
+        email_sent: false,
+        reason: null,
+        club_connected: true,
+        replayed: true,
+      };
+    } else {
+      const { data: existingInvites, error: invLookupErr } = await sb
+        .from('commander_member_invites')
+        .select('id, expires_at')
+        .eq('member_id', createdMember.id)
+        .order('created_at', { ascending: false })
+        .limit(1);
+      if (invLookupErr) {
+        console.warn('[members/enroll] replay invite lookup warning:', invLookupErr.message || invLookupErr);
+      }
+      const latestInvite = Array.isArray(existingInvites) ? existingInvites[0] : null;
+      accountLink = latestInvite
+        ? {
+            status: 'invite_created',
+            email_sent: false,
+            reason: null,
+            invite_expires_at: latestInvite.expires_at || null,
+            replayed: true,
+          }
+        : {
+            status: 'invite_pending',
+            email_sent: false,
+            reason: null,
+            replayed: true,
+          };
     }
 
-    const effectivePhotoUrl = linkedProfile?.avatar_url || createdMember.photo_url || null;
+    const effectivePhotoUrl = resolveEffectiveMemberPhoto(linkedProfile?.avatar_url, createdMember.photo_url);
 
     return res.status(replayed ? 200 : 201).json({
       success: true,

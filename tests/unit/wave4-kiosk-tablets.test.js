@@ -435,12 +435,13 @@ describe('Wave 4B UI pages preserve all P0/P1 wiring and safety invariants', () 
     expect(src).toContain('/api/commander/dealers/rotations');
   });
 
-  it('kiosk.js breaks empty-waitlist deadlock, wires real members/checkin and kiosk/buy-time, and has 60s PII idle reset', () => {
+  it('kiosk.js breaks empty-waitlist deadlock, wires real members/checkin and account balances, and has 60s PII idle reset', () => {
     const src = read('pages/commander/kiosk.js');
     expect(src).toContain('/api/commander/game-types');
     expect(src).toContain('/api/commander/tables?venue_id=');
     expect(src).toContain('/api/commander/members/checkin');
-    expect(src).toContain('/api/commander/kiosk/buy-time');
+    expect(src).toContain('KioskAccountPanel');
+    expect(src).not.toContain('/api/commander/kiosk/buy-time');
     expect(src).toContain('IDLE_RESET_MS = 60 * 1000');
   });
 

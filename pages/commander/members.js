@@ -529,12 +529,15 @@ export default function MembersPage() {
         );
         if (rendered) {
           try {
-            const encoded = encodeEphemeralIdCanvas(rendered.croppedCanvas);
+            const frontCanvas = (sideKey === 'front' && decoded.orientation === 'rotated180' && rendered.rotated180Canvas)
+              ? rendered.rotated180Canvas
+              : rendered.croppedCanvas;
+            const encoded = encodeEphemeralIdCanvas(frontCanvas);
             if (encoded) {
               flatbedImages = { [sideKey]: encoded };
             }
             if (sideKey === 'front') {
-              portraitPhotoUrl = encodeIdPortraitPhoto(rendered.croppedCanvas);
+              portraitPhotoUrl = encodeIdPortraitPhoto(frontCanvas);
             }
           } finally {
             rendered.dispose();
@@ -788,22 +791,60 @@ export default function MembersPage() {
     router.push(`/commander/cashier?action=addtime&member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
   }, [router]);
 
-  const handleMemberCreated = (newMember) => {
+  const syncedMemberIdsRef = useRef(new Set());
+
+  const handleMemberSynced = useCallback((newMember) => {
     if (!newMember?.id) return;
-    const alreadyExists = members.some((m) => m.id === newMember.id);
+    const isNew = !syncedMemberIdsRef.current.has(newMember.id);
+    syncedMemberIdsRef.current.add(newMember.id);
     setMembers((prev) => {
       if (prev.some((m) => m.id === newMember.id)) {
-        return prev.map((m) => (m.id === newMember.id ? newMember : m));
+        return prev.map((m) => (m.id === newMember.id ? { ...m, ...newMember } : m));
       }
       return [newMember, ...prev];
     });
-    if (!alreadyExists) {
+    if (isNew) {
+      setTotal((t) => t + 1);
+    }
+    broadcastChange('members');
+  }, []);
+
+  const handleMemberCreated = (newMember) => {
+    if (!newMember?.id) return;
+    const alreadySynced = syncedMemberIdsRef.current.has(newMember.id);
+    const alreadyExists = members.some((m) => m.id === newMember.id);
+    syncedMemberIdsRef.current.add(newMember.id);
+    setMembers((prev) => {
+      if (prev.some((m) => m.id === newMember.id)) {
+        return prev.map((m) => (m.id === newMember.id ? { ...m, ...newMember } : m));
+      }
+      return [newMember, ...prev];
+    });
+    if (!alreadySynced && !alreadyExists) {
       setTotal((t) => t + 1);
     }
     setSelectedMember(newMember);
     broadcastChange('members');
     busEmit.celebration('confetti');
   };
+
+  const handlePrepareIdCapture = useCallback(async () => {
+    try {
+      await Promise.all([
+        import('../../src/lib/idscan/registerPdf417Fallback'),
+        import('../../src/lib/idscan/registerFaceReader'),
+      ]);
+    } catch { /* native BarcodeDetector may still succeed */ }
+  }, []);
+
+  const handleReleaseFaceReader = useCallback(async () => {
+    try {
+      const mod = await import('../../src/lib/idscan/registerFaceReader');
+      if (typeof mod.releaseFaceReader === 'function') {
+        await mod.releaseFaceReader();
+      }
+    } catch { /* ignore cleanup errors */ }
+  }, []);
 
   const handleMemberUpdated = (updatedMember) => {
     if (!updatedMember?.id) return;
@@ -1411,6 +1452,7 @@ export default function MembersPage() {
               setOpenAddWithScanner(false);
             }}
             onSubmit={handleMemberCreated}
+            onMemberSynced={handleMemberSynced}
             venueId={venueId}
             venueName={venueName}
             initialIdData={pendingScannedId}
@@ -1433,6 +1475,8 @@ export default function MembersPage() {
             venueName={venueName}
             onClose={closeMemberDetail}
             onUpdate={handleMemberUpdated}
+            onPrepareIdCapture={handlePrepareIdCapture}
+            onReleaseFaceReader={handleReleaseFaceReader}
           />
         )}
 

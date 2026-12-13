@@ -1,101 +1,65 @@
-/**
- * Kiosk New Member self sign-up form (QA wave 2 A21, 2026-12-07).
- * Creates a player record with no membership through
- * POST /api/commander/kiosk/member-signup. Membership and time stay at the desk.
- */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-
-const field = {
-  width: '100%', padding: '14px 14px', borderRadius: 12, background: '#132A42',
-  border: '1px solid #445E77', color: '#F2F7FF', fontSize: 18, marginBottom: 10,
-};
+import { autoPrintMemberCard } from '../../../lib/commander/memberCardPrint';
+import { useQrImage } from '../../../lib/commander/useQrImage';
+import { broadcastChange } from '../../../lib/commander/useCommanderSync';
+import { SatinButton } from '../shared/Satin';
 
 export default function KioskSelfSignup({ venueId, staffHeader, venueName, onClose }) {
   const [form, setForm] = useState({ first_name: '', last_name: '', phone: '', email: '', consent: false });
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(null);
+  const [printStatus, setPrintStatus] = useState('');
+  const printed = useRef(null);
+  const cardImage = useQrImage(done?.member?.qr_code || '');
 
-  // A finished sign-up clears itself; a half-typed form does not.
   useEffect(() => {
     if (!done) return undefined;
-    const t = setTimeout(onClose, 15000);
-    return () => clearTimeout(t);
+    const timer = setTimeout(onClose, 30000);
+    return () => clearTimeout(timer);
   }, [done, onClose]);
+  useEffect(() => {
+    if (!done?.member?.qr_code || printed.current === done.member.qr_code) return;
+    printed.current = done.member.qr_code;
+    let cancelled = false;
+    setPrintStatus('Sending Your Player QR Card To The Printer...');
+    autoPrintMemberCard(done.member, { venueName, mode: 'auto', forceDirect: true }).then(result => {
+      if (!cancelled) setPrintStatus(result.printed ? 'Your Player QR Card Was Sent To The Printer' : 'Your Account Was Created. The Card Could Not Print. Please See The Desk.');
+    }).catch(() => { if (!cancelled) setPrintStatus('Your Account Was Created. The Card Could Not Print. Please See The Desk.'); });
+    return () => { cancelled = true; };
+  }, [done, venueName]);
 
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: k === 'consent' ? e.target.checked : e.target.value }));
-
-  const submit = async (e) => {
-    e.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    setError('');
+  const set = key => event => setForm(current => ({ ...current, [key]: key === 'consent' ? event.target.checked : event.target.value }));
+  const submit = async event => {
+    event.preventDefault();
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(true); setError('');
     try {
-      const res = await commanderFetch('/api/commander/kiosk/member-signup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(staffHeader ? { 'x-staff-session': staffHeader } : {}) },
-        body: JSON.stringify({ venue_id: venueId, ...form }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || json.success === false) {
-        setError(json?.error?.message || (typeof json?.error === 'string' ? json.error : 'Could Not Register. Please See The Front Desk.'));
-        return;
-      }
-      setDone(json.data?.member || {});
-    } catch {
-      setError('Network Error. Please Try Again.');
-    } finally {
-      setBusy(false);
-    }
+      const response = await commanderFetch('/api/commander/kiosk/member-signup', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(staffHeader ? { 'x-staff-session': staffHeader } : {}) }, body: JSON.stringify({ venue_id: venueId, ...form }) });
+      const json = await response.json();
+      if (!response.ok || !json.success) throw new Error(json.error?.message || (typeof json.error === 'string' ? json.error : 'Could Not Register. Please See The Desk.'));
+      setDone(json.data); broadcastChange('members');
+    } catch (err) { setError(err.message || 'Registration Was Not Confirmed. Please See The Desk Before Trying Again.'); }
+    finally { busyRef.current = false; setBusy(false); }
   };
-
-  if (done) {
-    return (
-      <div>
-        <h2 className="text-2xl font-bold text-white mb-3">Welcome, {done.first_name}!</h2>
-        <p className="text-lg text-[#F2F7FF] leading-relaxed mb-2">
-          You Are Registered At {venueName || 'This Room'}.
-        </p>
-        {done.member_number && (
-          <p className="text-base text-[#F2F7FF] font-semibold mb-2">Player Number: {done.member_number}</p>
-        )}
-        <p className="text-sm text-[#BDD0E2] mb-6">Pick Up Your Player Card And Add A Membership At The Front Desk.</p>
-        <button type="button" onClick={onClose}
-          className="px-10 py-4 rounded-xl bg-[#1054AE] text-white text-lg font-semibold">
-          Done
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <form onSubmit={submit} style={{ textAlign: 'left' }}>
-      <h2 className="text-2xl font-bold text-white mb-1 text-center">New Player Sign-Up</h2>
-      <p className="text-sm text-[#BDD0E2] mb-4 text-center">Register Here. Memberships And Time Are Added At The Desk.</p>
-      <label className="sr-only" htmlFor="ksu-first">First Name</label>
-      <input id="ksu-first" style={field} placeholder="First Name" autoComplete="given-name" value={form.first_name} onChange={set('first_name')} required />
-      <label className="sr-only" htmlFor="ksu-last">Last Name</label>
-      <input id="ksu-last" style={field} placeholder="Last Name" autoComplete="family-name" value={form.last_name} onChange={set('last_name')} required />
-      <label className="sr-only" htmlFor="ksu-phone">Mobile Phone</label>
-      <input id="ksu-phone" style={field} placeholder="Mobile Phone" type="tel" inputMode="tel" autoComplete="tel" value={form.phone} onChange={set('phone')} required />
-      <label className="sr-only" htmlFor="ksu-email">Email (Optional)</label>
-      <input id="ksu-email" style={field} placeholder="Email (Optional)" type="email" autoComplete="email" value={form.email} onChange={set('email')} />
-      <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', color: '#F2F7FF', fontSize: 14, margin: '6px 0 12px' }}>
-        <input type="checkbox" checked={form.consent} onChange={set('consent')} style={{ width: 22, height: 22, marginTop: 2 }} />
-        <span>I Agree To The Room Rules And To Be Contacted About My Seat And Account At This Number Or Email.</span>
-      </label>
-      {error && <p role="alert" className="text-sm text-[#F87171] mb-3">{error}</p>}
-      <div style={{ display: 'flex', gap: 10 }}>
-        <button type="button" onClick={onClose}
-          className="flex-1 py-4 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-lg font-semibold">
-          Cancel
-        </button>
-        <button type="submit" disabled={busy || !form.consent}
-          className="flex-1 py-4 rounded-xl bg-[#1054AE] text-white text-lg font-semibold disabled:opacity-50">
-          {busy ? 'Registering' : 'Register'}
-        </button>
-      </div>
-    </form>
-  );
+  if (done) return <div className="text-center space-y-4">
+    <h2 className="font-bold">Welcome, {done.member.first_name}!</h2>
+    <p>You Are Registered At {venueName || 'This Room'}.</p>
+    <div className="kiosk-readout"><strong>{done.membership_payment_required ? 'Membership Payment Required' : 'Your Account Is Active'}</strong><p className="mt-3">{done.membership_payment_required ? 'Visit The Desk To Pay And Activate Your Membership. Your QR Card Does Not Activate Membership.' : 'Your Player Account Is Ready To Use.'}</p></div>
+    <p>Player Number: {done.member.member_number}</p>
+    {cardImage && <img src={cardImage} alt="Your Player Card QR Code" className="w-40 h-40 mx-auto bg-white p-2" />}
+    <p role="status" className="kiosk-print-status">{printStatus}</p>
+    <p className="text-[#BDD0E2]">This Screen Clears Automatically In 30 Seconds.</p>
+    <SatinButton variant="primary" className="w-full py-4" onClick={onClose}>Done</SatinButton>
+  </div>;
+  return <form onSubmit={submit} className="space-y-4">
+    <h2 className="font-bold text-center">New Member</h2>
+    <p className="text-center text-[#BDD0E2]">Create Your Player Account. Clubs Require Membership Payment At The Desk Before Activation.</p>
+    {['first_name','last_name','phone','email'].map((key,index) => <label key={key} className="block"><span className="block mb-2">{['First Name','Last Name','Mobile Phone','Email (Optional)'][index]}</span><input value={form[key]} type={key === 'email' ? 'email' : key === 'phone' ? 'tel' : 'text'} onChange={set(key)} required={key !== 'email'} autoComplete="off" maxLength={key === 'email' ? 200 : key === 'phone' ? 24 : 60} /></label>)}
+    <label className="flex gap-3 items-start"><input type="checkbox" checked={form.consent} onChange={set('consent')} required /><span>I Agree To The Room Rules And To Be Contacted About My Seat And Account At This Number Or Email.</span></label>
+    {error && <p role="alert" className="kiosk-message">{error}</p>}
+    <SatinButton variant="primary" type="submit" disabled={busy || !form.consent} className="w-full py-5 text-xl">{busy ? 'Creating Account...' : 'Create Account'}</SatinButton>
+  </form>;
 }

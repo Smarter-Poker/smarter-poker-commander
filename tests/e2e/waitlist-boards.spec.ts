@@ -903,23 +903,29 @@ test('the TV masks cached names after a settings failure and clears them on acce
   await expect(page.getByText('Alex E.', { exact: true })).toHaveCount(0);
 });
 
-test('standalone kiosk signup keeps its satin form scrollable at phone keyboard height', async ({ page, context, baseURL }) => {
+test('full-page kiosk signup keeps the approved form reachable at phone keyboard height', async ({ page, context, baseURL }) => {
   await room(page, context, baseURL);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/commander/kiosk');
   await page.getByRole('button', { name: 'New Member' }).click();
-  const dialog = page.getByRole('dialog', { name: 'New Player Sign-Up' });
-  const sheet = dialog.locator('.cmd-device-form-sheet');
-  await expect(sheet).toBeVisible();
-  await expect(sheet).not.toHaveCSS('box-shadow', 'none');
+  const form = page.locator('.kiosk-signup');
+  await expect(form).toBeVisible();
+  await expect(form.getByRole('heading', { name: 'New Member', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 320, height: 420 });
-  expect(await sheet.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
-  await dialog.getByLabel('Email (Optional)').scrollIntoViewIfNeeded();
-  await expect(dialog.getByLabel('Email (Optional)')).toBeInViewport();
-  const close = dialog.getByRole('button', { name: 'Close' });
-  expect((await bounds(close)).width).toBeGreaterThanOrEqual(44);
-  await close.click();
-  await expect(dialog).toHaveCount(0);
+  expect(await form.evaluate(el => el.scrollHeight > window.innerHeight)).toBe(true);
+  await form.getByLabel('Email (Optional)').scrollIntoViewIfNeeded();
+  await expect(form.getByLabel('Email (Optional)')).toBeInViewport();
+  const submit = form.getByRole('button', { name: 'Create Account', exact: true });
+  await submit.scrollIntoViewIfNeeded();
+  await expect(submit).toBeInViewport();
+  await expect(submit).not.toHaveCSS('box-shadow', 'none');
+  expect((await bounds(submit)).height).toBeGreaterThanOrEqual(44);
+  const back = page.getByRole('button', { name: 'Back', exact: true });
+  await back.scrollIntoViewIfNeeded();
+  expect((await bounds(back)).width).toBeGreaterThanOrEqual(44);
+  expect((await bounds(back)).height).toBeGreaterThanOrEqual(44);
+  await back.click();
+  await expect(form).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'New Member' })).toBeVisible();
 });
 

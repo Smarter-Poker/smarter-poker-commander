@@ -1,10 +1,13 @@
 /**
  * Club Member Smarter.Poker Signup Invite & Club-Connected Email Sender
  *
- * Uses Commander's Resend HTTP API convention (RESEND_API_KEY + RESEND_FROM_EMAIL).
+ * Routes all outbound emails through Commander's unified `sendCommanderEmail()`
+ * transport (World Hub's Pro Resend relay `@mail.smarter.poker` in production,
+ * or direct Resend when `RESEND_API_KEY` is configured).
  * Stores ONLY the SHA-256 hash of each invite token in `commander_member_invites`.
  */
 import crypto from 'crypto';
+import { sendCommanderEmail } from './emailSender';
 
 const HUB_BASE_URL = (process.env.NEXT_PUBLIC_HUB_URL || 'https://smarter.poker').replace(/\/+$/, '');
 const INVITE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -79,19 +82,15 @@ export async function sendMemberClubEmail({
   inviteUrl = '',
   clubUrl = `${HUB_BASE_URL}/hub/social-pages?tab=following`,
   profileEditUrl = `${HUB_BASE_URL}/hub/profile-edit`,
+  sendEmailFn = sendCommanderEmail,
+  env,
+  fetchImpl,
 }) {
   const toEmail = String(email || '').trim();
   if (!toEmail) {
     return { sent: false, reason: 'missing_email' };
   }
 
-  const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey) {
-    console.warn('[memberInviteEmail] RESEND_API_KEY not configured; email skipped');
-    return { sent: false, reason: 'resend_unconfigured' };
-  }
-
-  const fromEmail = process.env.RESEND_FROM_EMAIL || 'Club Commander <commander@smarter.poker>';
   const safeName = escapeHtml(firstName || 'Player');
   const safeClub = escapeHtml(venueName || 'Your Poker Club');
   const location = [venueCity, venueState].filter(Boolean).join(', ');
@@ -110,8 +109,8 @@ export async function sendMemberClubEmail({
   const safeProfileUrl = escapeHtml(profileEditUrl);
 
   const bodyCopy = isInvite
-    ? `Welcome to <strong>${safeClub}</strong>${safeLocation ? ` (${safeLocation})` : ''}! Your club membership is active. Create your free Smarter.Poker account using the link below to stay automatically connected to <strong>${safeClub}</strong>, receive live waitlist &amp; tournament alerts, and customize your profile picture anytime.`
-    : `Welcome to <strong>${safeClub}</strong>${safeLocation ? ` (${safeLocation})` : ''}! Because you already have a Smarter.Poker account, <strong>${safeClub}</strong> has been automatically added to your account. You can update your profile picture anytime in Smarter.Poker and it will sync across your club profile.`;
+    ? `Welcome To <strong>${safeClub}</strong>${safeLocation ? ` (${safeLocation})` : ''}! Your Club Membership Is Active. Create Your Free Smarter.Poker Account Using The Link Below To Stay Automatically Connected To <strong>${safeClub}</strong>, Receive Live Waitlist &amp; Tournament Alerts, And Customize Your Profile Picture Anytime.`
+    : `Welcome To <strong>${safeClub}</strong>${safeLocation ? ` (${safeLocation})` : ''}! Because You Already Have A Smarter.Poker Account, <strong>${safeClub}</strong> Has Been Automatically Added To Your Account. You Can Update Your Profile Picture Anytime In Smarter.Poker And It Will Sync Across Your Club Profile.`;
 
   const html = `<!DOCTYPE html>
 <html>
@@ -146,31 +145,38 @@ export async function sendMemberClubEmail({
     : `Hi ${firstName || 'Player'},\n\n${venueName || 'Your Poker Club'} Has Been Automatically Added To Your Smarter.Poker Account.\n\nUpdate Your Profile Picture: ${profileEditUrl}\nView Your Clubs: ${clubUrl}\n`;
 
   try {
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: fromEmail,
-        to: [toEmail],
+    const senderOptions = {};
+    if (env !== undefined) senderOptions.env = env;
+    if (fetchImpl !== undefined) senderOptions.fetchImpl = fetchImpl;
+
+    const result = await sendEmailFn(
+      {
+        to: toEmail,
         subject,
         html,
         text,
-      }),
-    });
+        fromName: 'Club Commander',
+      },
+      Object.keys(senderOptions).length > 0 ? senderOptions : undefined,
+    );
 
-    if (!response.ok) {
-      const errText = await response.text().catch(() => '');
-      console.warn('[memberInviteEmail] Resend HTTP error:', response.status, errText.slice(0, 200));
-      return { sent: false, reason: `resend_http_${response.status}` };
+    if (result?.ok) {
+      return { sent: true, id: result.id || null, transport: result.transport || null };
     }
 
-    const payload = await response.json().catch(() => ({}));
-    return { sent: true, id: payload?.id || null };
+    if (result?.transport === null) {
+      console.warn('[memberInviteEmail] email provider not configured; email skipped');
+      return { sent: false, reason: 'email_unconfigured' };
+    }
+
+    console.warn('[memberInviteEmail] email delivery failed:', result?.error || 'unknown error');
+    return {
+      sent: false,
+      reason: result?.error || 'email_send_failed',
+      transport: result?.transport || null,
+    };
   } catch (err) {
-    console.warn('[memberInviteEmail] Resend request failed:', err?.message || err);
-    return { sent: false, reason: 'resend_network_error' };
+    console.warn('[memberInviteEmail] email request failed:', err?.message || err);
+    return { sent: false, reason: 'email_network_error' };
   }
 }
