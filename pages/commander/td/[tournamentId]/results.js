@@ -35,7 +35,7 @@ import {
     buildThermalReceiptsForJob,
     autoPrintReceipt,
 } from '../../../../src/lib/commander/receiptTemplates';
-import { SatinButton } from '../../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 
 const NAV_ITEMS = [
     { key: 'control', label: 'Control', path: '' },
@@ -1109,17 +1109,16 @@ export default function TDResults() {
 
                 {/* Export sheet */}
                 {exportOpen && (
-                    <div
-                        className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center no-print"
-                        onClick={() => setExportOpen(false)}
-                        role="presentation"
+                    <SatinDialog
+                        id="td-results-export-sheet"
+                        open
+                        onDismiss={() => setExportOpen(false)}
+                        labelledBy="td-results-export-title"
+                        className="items-end sm:items-center justify-center p-0 sm:p-4 no-print"
+                        sheetClassName="w-full max-w-md rounded-t-xl sm:rounded-2xl p-4 pb-8 space-y-2"
                     >
-                        <div
-                            className="w-full max-w-md bg-[#0A1829] border-t border-[#445E77] rounded-t-xl p-4 pb-8 space-y-2"
-                            onClick={(e) => e.stopPropagation()}
-                        >
                             <div className="flex items-center justify-between mb-2">
-                                <h3 className="text-sm font-bold text-white">Export Event</h3>
+                                <h3 id="td-results-export-title" className="text-sm font-bold text-white">Export Event</h3>
                                 <button onClick={() => setExportOpen(false)} aria-label="Close Export Menu"
                                     className="w-11 h-11 rounded-xl flex items-center justify-center text-[#BDD0E2] active:bg-[#132A42]">
                                     <X className="w-5 h-5" />
@@ -1161,8 +1160,7 @@ export default function TDResults() {
                                 onClick={() => { setExportOpen(false); printResults(); }}
                                 disabled={busy || standings.length === 0}
                             />
-                        </div>
-                    </div>
+                    </SatinDialog>
                 )}
 
                 {/* Toast */}

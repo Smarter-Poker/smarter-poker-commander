@@ -26,7 +26,7 @@ import SdSwatchPicker from '../../src/components/commander/shared/SdSwatchPicker
 import { normalizeClockPreset } from '../../src/lib/commander/sdPalette';
 import { asArray, apiData, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 import { playSoundPack } from '../../src/lib/commander/soundEngine';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import {
     ANNOUNCER_VOICES,
     DEFAULT_ANNOUNCER_VOICE,
@@ -453,18 +453,28 @@ export default function ClockSetup() {
                             </div>
 
                             <p style={{ ...sectionTitle, marginTop: 16 }}>Quick Themes</p>
-                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} data-dark-surface="">
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                                 {STARTER_THEMES.map(st => (
-                                    <button
+                                    <SatinChip
                                         key={st.name}
+                                        selected={formTheme.background === st.theme.background && formTheme.accent === st.theme.accent}
                                         onClick={() => setFormTheme({ ...st.theme })}
-                                        style={{
-                                            padding: '6px 12px', borderRadius: 6, border: '1px solid rgba(255,255,255,0.15)',
-                                            background: st.theme.background, color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer'
-                                        }}
+                                        style={{ padding: '6px 12px', fontSize: 12 }}
                                     >
+                                        <span
+                                            aria-hidden="true"
+                                            data-dark-surface=""
+                                            style={{
+                                                width: 12,
+                                                height: 12,
+                                                borderRadius: '50%',
+                                                background: st.theme.background,
+                                                border: `2px solid ${st.theme.accent}`,
+                                                flexShrink: 0,
+                                            }}
+                                        />
                                         {st.name}
-                                    </button>
+                                    </SatinChip>
                                 ))}
                             </div>
                         </div>
@@ -726,18 +736,27 @@ export default function ClockSetup() {
                                     <img alt="" src={`${process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || ''}/images/smarterdesign/headers/training-goals-seal.webp`} width="80" height="80" className="rounded-full mx-auto mb-3" />
                                     <p style={{ color: '#9FB3C8', marginBottom: 4 }}>No Clock Presets Yet</p>
                                     <p style={{ color: '#7F97B0', fontSize: 12, marginBottom: 16 }}>Choose A Starting Theme Or Create A Custom Preset</p>
-                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }} data-dark-surface="">
+                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
                                         {STARTER_THEMES.map(st => (
-                                            <button
+                                            <SatinChip
                                                 key={st.name}
                                                 onClick={() => startNew(st)}
-                                                style={{
-                                                    minHeight: 44, padding: '8px 14px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.15)',
-                                                    background: st.theme.background, color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer'
-                                                }}
+                                                style={{ minHeight: 44, padding: '8px 14px', fontSize: 12 }}
                                             >
+                                                <span
+                                                    aria-hidden="true"
+                                                    data-dark-surface=""
+                                                    style={{
+                                                        width: 12,
+                                                        height: 12,
+                                                        borderRadius: '50%',
+                                                        background: st.theme.background,
+                                                        border: `2px solid ${st.theme.accent}`,
+                                                        flexShrink: 0,
+                                                    }}
+                                                />
                                                 {st.name}
-                                            </button>
+                                            </SatinChip>
                                         ))}
                                     </div>
                                 </div>
@@ -808,18 +827,27 @@ export default function ClockSetup() {
 
                                     <div style={{ marginTop: 8 }} data-tour="cs-templates">
                                         <p style={{ fontSize: 12, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 6 }}>Quick Add From Template</p>
-                                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} data-dark-surface="">
+                                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                                             {STARTER_THEMES.map(st => (
-                                                <button
+                                                <SatinChip
                                                     key={st.name}
                                                     onClick={() => startNew(st)}
-                                                    style={{
-                                                        padding: '6px 12px', borderRadius: 6, border: '1px solid rgba(255,255,255,0.12)',
-                                                        background: st.theme.background, color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer'
-                                                    }}
+                                                    style={{ padding: '6px 12px', fontSize: 12 }}
                                                 >
+                                                    <span
+                                                        aria-hidden="true"
+                                                        data-dark-surface=""
+                                                        style={{
+                                                            width: 12,
+                                                            height: 12,
+                                                            borderRadius: '50%',
+                                                            background: st.theme.background,
+                                                            border: `2px solid ${st.theme.accent}`,
+                                                            flexShrink: 0,
+                                                        }}
+                                                    />
                                                     {st.name}
-                                                </button>
+                                                </SatinChip>
                                             ))}
                                         </div>
                                     </div>
