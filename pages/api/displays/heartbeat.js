@@ -148,8 +148,13 @@ export default async function handler(req, res) {
               stage_scale: body.stage_scale,
               rotation_deg: body.rotation_deg,
               overscan_pct: body.overscan_pct,
+              text_scale: body.text_scale,
               is_fire_tv: body.is_fire_tv,
               audio_unlocked: body.audio_unlocked,
+              fullscreen_recovery_required: body.fullscreen_recovery_required,
+              data_age_sec: body.data_age_sec,
+              last_error_code: body.last_error_code,
+              last_error_at: body.last_error_at,
           }, now);
 
           const { data: currentRow, error: readErr } = await getSupabase()
@@ -208,10 +213,15 @@ export default async function handler(req, res) {
               return res.status(404).json({ success: false, error: 'Device Not Registered' });
           }
 
+          const reloadDelayMs = Number.isFinite(Number(baseCfg.reload_delay_ms))
+              ? Math.max(0, Math.min(120000, Math.round(Number(baseCfg.reload_delay_ms))))
+              : 0;
           return res.status(200).json({
               success: true,
               timestamp: now,
+              server_now_ms: Date.now(),
               reload_requested_at: reloadRequestedAt,
+              ...(reloadDelayMs > 0 ? { reload_delay_ms: reloadDelayMs } : {}),
           });
 
       } catch (err) {
