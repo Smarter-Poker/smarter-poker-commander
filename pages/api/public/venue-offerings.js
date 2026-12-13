@@ -9,6 +9,7 @@
  * - Earned Venue Rewards are returned ONLY when `commander_venue_reward_rules`
  *   exists, `enabled === true`, AND `publish_on_public_page === true`.
  */
+// Auth: PUBLIC - Opt-in Poker Near Me and public venue offerings feed (zero PII).
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
