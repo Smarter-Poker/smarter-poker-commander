@@ -24,7 +24,14 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
-import { businessDateKey } from '../../../src/lib/commander/businessDate';
+import { businessDateKey, businessDayRange } from '../../../src/lib/commander/businessDate';
+import {
+  beginPromoIdempotency,
+  normalizeIdempotencyUuid,
+  readIdempotencyKey,
+} from '../../../src/lib/commander/promotionCompliance';
+import { claimFloorReceipt, settleFloorReceipt } from '../../../src/lib/commander/floorOperationServer';
+import { CHURN_WINBACK_CAMPAIGN_KIND } from '../../../src/lib/commander/churnOutreach';
 import {
   checkPlayerSelfExclusion,
   evaluateMemberExclusionRecord,
@@ -118,6 +125,23 @@ async function checkDirectMemberExclusion(supabase, venueId, memberId) {
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
+
+  let idem = { active: false, handled: false, commit: async () => {}, fail: async () => {} };
+  let dayLock = { active: false, settled: false, supabase: null, venueId: null, requestId: null };
+  const releaseDayLockOnFailure = async () => {
+    if (!dayLock.active || dayLock.settled) return;
+    dayLock.settled = true;
+    try {
+      await settleFloorReceipt(dayLock.supabase, dayLock.venueId, dayLock.requestId, { status: 'failed' });
+    } catch { /* non-fatal cleanup */ }
+  };
+  const succeedDayLock = async () => {
+    if (!dayLock.active || dayLock.settled) return;
+    dayLock.settled = true;
+    try {
+      await settleFloorReceipt(dayLock.supabase, dayLock.venueId, dayLock.requestId, { status: 'succeeded' });
+    } catch { /* non-fatal cleanup */ }
+  };
 
   try {
     if (req.method !== 'POST') {
@@ -230,6 +254,15 @@ export default async function handler(req, res) {
         },
       });
     }
+    if (evaluateMemberExclusionRecord({ member }).excluded) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'SELF_EXCLUDED',
+          message: 'Member Has An Active Self-Exclusion And Cannot Receive Win-Back Offers',
+        },
+      });
+    }
 
     const [playerExcl, memberExcl] = await Promise.all([
       checkPlayerSelfExclusion(supabase, {
@@ -258,10 +291,29 @@ export default async function handler(req, res) {
       });
     }
 
-    // 3. Deterministic same-day idempotency check (`winback:<venueId>:<memberId>:<businessDate>`)
+    // 3. Deterministic same-day idempotency + atomic floor receipt claim BEFORE dispatch
     const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
-    const businessDate = businessDateKey(new Date(), timeZone, rolloverHour);
+    const nowDate = new Date();
+    const businessDate = businessDateKey(nowDate, timeZone, rolloverHour);
+    const dayRange = businessDayRange(businessDate, timeZone, rolloverHour);
+    const dayStartIso = dayRange?.start || new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const idempotencyKey = buildWinBackIdempotencyKey(venueId, member.id, businessDate);
+
+    // If caller sent an explicit Idempotency-Key header/body, claim or replay before history check
+    const callerIdemKey = readIdempotencyKey(req);
+    if (callerIdemKey) {
+      idem = await beginPromoIdempotency(supabase, req, res, {
+        venueId,
+        operation: 'churn_winback',
+        intent: {
+          member_id: member.id,
+          business_date: businessDate,
+          comp_amount: compAmount,
+          channels,
+        },
+      });
+      if (idem.handled) return;
+    }
 
     const [priorCompRes, priorActRes] = await Promise.all([
       supabase
@@ -277,10 +329,13 @@ export default async function handler(req, res) {
         .eq('venue_id', venueId)
         .eq('member_id', member.id)
         .eq('event_type', 'win_back_outreach')
+        .gte('created_at', dayStartIso)
+        .order('created_at', { ascending: false })
         .limit(50),
     ]);
 
     if (priorCompRes.error || priorActRes.error) {
+      await idem.fail();
       console.error('[ai/churn-winback] idempotency check failed:', (priorCompRes.error || priorActRes.error)?.message);
       return res.status(500).json({
         success: false,
@@ -294,6 +349,7 @@ export default async function handler(req, res) {
     );
 
     if (alreadyInCompLog || alreadyInActivity) {
+      await idem.fail();
       return res.status(409).json({
         success: false,
         code: 'ALREADY_SENT_TODAY',
@@ -303,6 +359,63 @@ export default async function handler(req, res) {
           message: 'A Win-Back Offer Was Already Sent To This Member Today',
         },
       });
+    }
+
+    // Claim atomic receipt lock BEFORE comp award and BEFORE external SMS/email dispatch
+    // so concurrent $0 comp win-back requests can never double-send.
+    if (!callerIdemKey) {
+      idem = await beginPromoIdempotency(
+        supabase,
+        { headers: { 'idempotency-key': idempotencyKey }, body: {} },
+        res,
+        {
+          venueId,
+          operation: 'churn_winback',
+          intent: {
+            member_id: member.id,
+            business_date: businessDate,
+          },
+        }
+      );
+      if (idem.handled) return;
+    } else {
+      const dayLockRequestId = normalizeIdempotencyUuid(idempotencyKey, 'churn_winback_day');
+      if (dayLockRequestId) {
+        try {
+          const dayClaim = await claimFloorReceipt(
+            supabase,
+            venueId,
+            dayLockRequestId,
+            'churn_winback_day',
+            { member_id: member.id, business_date: businessDate }
+          );
+          if (dayClaim.state === 'claimed') {
+            dayLock = { active: true, settled: false, supabase, venueId, requestId: dayLockRequestId };
+          } else {
+            await idem.fail();
+            const isPending = dayClaim.state === 'pending';
+            return res.status(409).json({
+              success: false,
+              code: isPending ? 'REQUEST_IN_PROGRESS' : 'ALREADY_SENT_TODAY',
+              idempotency_key: idempotencyKey,
+              error: {
+                code: isPending ? 'REQUEST_IN_PROGRESS' : 'ALREADY_SENT_TODAY',
+                message: isPending
+                  ? 'A Win-Back Offer For This Member Is Already Being Sent. Refresh In A Moment.'
+                  : 'A Win-Back Offer Was Already Sent To This Member Today',
+              },
+            });
+          }
+        } catch (lockErr) {
+          const lockCode = String(lockErr?.code || '');
+          const lockMsg = String(lockErr?.message || '').toLowerCase();
+          const missingTable = lockCode === '42P01' || lockCode === 'PGRST205' || lockMsg.includes('does not exist');
+          if (!missingTable) {
+            await idem.fail();
+            throw lockErr;
+          }
+        }
+      }
     }
 
     // 4. Issue bonus comp via authoritative ledger RPC when comp_amount > 0
@@ -328,6 +441,8 @@ export default async function handler(req, res) {
       });
 
       if (compErr) {
+        await idem.fail();
+        await releaseDayLockOnFailure();
         if (compErr.code === 'P0001') {
           return res.status(400).json({
             success: false,
@@ -342,6 +457,8 @@ export default async function handler(req, res) {
       }
 
       if (compResult?.replayed === true) {
+        await idem.fail();
+        await releaseDayLockOnFailure();
         return res.status(409).json({
           success: false,
           code: 'ALREADY_SENT_TODAY',
@@ -361,22 +478,39 @@ export default async function handler(req, res) {
       }
     }
 
-    // 5. Read player notification opt-out preferences (when linked)
+    // 5. Read player notification opt-out preferences and profile contact fallback (when linked)
     const resolvedPlayerId = member.user_id && UUID_RE.test(String(member.user_id))
       ? String(member.user_id)
       : null;
     let notifPrefs = null;
+    let contactPhone = member.phone || null;
+    let contactEmail = member.email || null;
     if (resolvedPlayerId) {
-      const { data: prefRow, error: prefErr } = await supabase
-        .from('commander_player_preferences')
-        .select('notification_preferences')
-        .eq('venue_id', venueId)
-        .eq('player_id', resolvedPlayerId)
-        .maybeSingle();
-      if (prefErr) {
-        console.warn('[ai/churn-winback] player preferences lookup warning:', prefErr.message || prefErr);
+      const [prefRes, profileRes] = await Promise.all([
+        supabase
+          .from('commander_player_preferences')
+          .select('notification_preferences')
+          .eq('venue_id', venueId)
+          .eq('player_id', resolvedPlayerId)
+          .maybeSingle(),
+        (!contactPhone || !contactEmail)
+          ? supabase
+              .from('profiles')
+              .select('phone, email')
+              .eq('id', resolvedPlayerId)
+              .maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+      ]);
+      if (prefRes.error) {
+        console.warn('[ai/churn-winback] player preferences lookup warning:', prefRes.error.message || prefRes.error);
       } else {
-        notifPrefs = prefRow?.notification_preferences || null;
+        notifPrefs = prefRes.data?.notification_preferences || null;
+      }
+      if (profileRes.error) {
+        console.warn('[ai/churn-winback] profile contact fallback warning:', profileRes.error.message || profileRes.error);
+      } else if (profileRes.data) {
+        if (!contactPhone && profileRes.data.phone) contactPhone = profileRes.data.phone;
+        if (!contactEmail && profileRes.data.email) contactEmail = profileRes.data.email;
       }
     }
 
@@ -384,11 +518,25 @@ export default async function handler(req, res) {
     const nowIso = new Date().toISOString();
     const memberName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Club Member';
     const title = compAmount > 0 ? `Special $${compAmount.toFixed(2)} Come-Back Offer` : 'Special Come-Back Offer';
+    const offerCode = compAmount > 0 ? `WINBACK${Math.round(compAmount)}` : 'WINBACK';
+    const compCredited = compAmount > 0;
     const deliveries = [];
     let sentCount = 0;
     let failedCount = 0;
 
     for (const channel of channels) {
+      // Never insert phantom player_id=null in_app rows (inflates staff unread counts)
+      if (channel === 'in_app' && !resolvedPlayerId) {
+        deliveries.push({
+          channel: 'in_app',
+          ok: false,
+          status: 'failed',
+          error: 'No Player Account Linked For In-App Notification',
+        });
+        failedCount += 1;
+        continue;
+      }
+
       const isOptedOut = Boolean(
         notifPrefs &&
         (notifPrefs[channel] === false ||
@@ -407,13 +555,25 @@ export default async function handler(req, res) {
           message: trimmedMessage,
           status: channel === 'in_app' && !isOptedOut ? 'sent' : 'pending',
           ...(channel === 'in_app' && !isOptedOut ? { sent_at: nowIso } : {}),
+          ...(!resolvedPlayerId ? { read_at: nowIso } : {}),
           metadata: {
             source: 'churn_winback',
+            campaign_kind: CHURN_WINBACK_CAMPAIGN_KIND,
             member_id: member.id,
-            idempotency_key: idempotencyKey,
+            player_id: resolvedPlayerId || member.id,
+            linked_user_id: resolvedPlayerId,
+            player_name: memberName,
+            offer_title: title,
+            offer_code: offerCode,
+            offer_type: compCredited ? 'combined' : 'in_app_offer',
             comp_amount: compAmount,
-            phone: member.phone || null,
-            email: member.email || null,
+            comp_credited: compCredited,
+            channel,
+            issued_by: authorizerName,
+            issued_by_staff_id: staff.id || null,
+            idempotency_key: idempotencyKey,
+            phone: contactPhone,
+            email: contactEmail,
           },
         })
         .select('id, venue_id, player_id, channel, status, metadata')
@@ -508,7 +668,7 @@ export default async function handler(req, res) {
       }
 
       if (channel === 'sms') {
-        const rawPhone = member.phone || notifPrefs?.phone || null;
+        const rawPhone = contactPhone || notifPrefs?.phone || null;
         const normalizedPhone = rawPhone ? normalizePhoneNumber(rawPhone) : null;
         if (!normalizedPhone) {
           noteWrite(await supabase
@@ -589,7 +749,7 @@ export default async function handler(req, res) {
       }
 
       if (channel === 'email') {
-        const toEmail = member.email || null;
+        const toEmail = contactEmail || null;
         if (!toEmail) {
           noteWrite(await supabase
               .from('commander_notifications')
@@ -643,59 +803,64 @@ export default async function handler(req, res) {
       }
     }
 
-    // 7. Record activity & closed-loop 14-day attribution log
-    noteWrite(await supabase.from('commander_activity_log').insert({
-        venue_id: venueId,
-        member_id: member.id,
-        event_type: 'win_back_outreach',
-        message: compAmount > 0
-          ? `Win-Back Offer ($${compAmount.toFixed(2)}) Sent To ${memberName}`
-          : `Win-Back Offer Sent To ${memberName}`,
-        detail: `Channels: ${channels.join(', ').toUpperCase()}`,
-        actor_id: staff.id || null,
-        actor_name: authorizerName,
-        metadata: {
-          player_id: resolvedPlayerId,
-          idempotency_key: idempotencyKey,
-          comp_amount: compAmount,
-          channels,
-        },
-      }),
-      'ai/churn-winback:commander_activity_log.insert'
-    );
-
-    noteWrite(await supabase.from('commander_notification_log').insert({
-        user_id: resolvedPlayerId,
-        notification_type: 'churn_winback',
-        channel: channels[0] || 'in_app',
-        title,
-        body: trimmedMessage,
-        status: sentCount > 0 ? 'sent' : 'failed',
-        sent_at: nowIso,
-        created_at: nowIso,
-        metadata: {
+    // 7. Record activity & closed-loop 14-day attribution log (only when delivered or comp credited)
+    if (sentCount > 0 || compAmount > 0) {
+      noteWrite(await supabase.from('commander_activity_log').insert({
           venue_id: venueId,
-          player_id: resolvedPlayerId || member.id,
           member_id: member.id,
-          player_name: memberName,
-          offer_code: compAmount > 0 ? `WINBACK${Math.round(compAmount)}` : 'WINBACK',
-          offer_title: title,
-          comp_amount: compAmount,
-          idempotency_key: idempotencyKey,
-          issued_by: authorizerName,
-          issued_by_staff_id: staff.id || null,
-        },
-      }),
-      'ai/churn-winback:commander_notification_log.insert'
-    );
+          event_type: 'win_back_outreach',
+          message: compAmount > 0
+            ? `Win-Back Offer ($${compAmount.toFixed(2)}) Sent To ${memberName}`
+            : `Win-Back Offer Sent To ${memberName}`,
+          detail: `Channels: ${channels.join(', ').toUpperCase()}`,
+          actor_id: staff.id || null,
+          actor_name: authorizerName,
+          metadata: {
+            player_id: resolvedPlayerId,
+            idempotency_key: idempotencyKey,
+            comp_amount: compAmount,
+            channels,
+          },
+        }),
+        'ai/churn-winback:commander_activity_log.insert'
+      );
 
-    return res.status(201).json({
+      noteWrite(await supabase.from('commander_notification_log').insert({
+          user_id: resolvedPlayerId,
+          notification_type: 'churn_winback',
+          channel: channels[0] || 'in_app',
+          title,
+          body: trimmedMessage,
+          status: sentCount > 0 ? 'sent' : 'failed',
+          sent_at: nowIso,
+          created_at: nowIso,
+          metadata: {
+            venue_id: venueId,
+            player_id: resolvedPlayerId || member.id,
+            member_id: member.id,
+            player_name: memberName,
+            offer_code: offerCode,
+            offer_title: title,
+            comp_amount: compAmount,
+            comp_credited: compCredited,
+            idempotency_key: idempotencyKey,
+            issued_by: authorizerName,
+            issued_by_staff_id: staff.id || null,
+          },
+        }),
+        'ai/churn-winback:commander_notification_log.insert'
+      );
+    }
+
+    const responseBody = {
       success: true,
       data: {
         member_id: member.id,
         player_id: resolvedPlayerId,
         player_name: memberName,
+        offer_code: offerCode,
         comp_amount: compAmount,
+        comp_credited: compCredited,
         new_comp_balance: newCompBalance,
         idempotency_key: idempotencyKey,
         business_date: businessDate,
@@ -703,11 +868,25 @@ export default async function handler(req, res) {
         sent_count: sentCount,
         failed_count: failedCount,
       },
-      message: compAmount > 0
-        ? `Sent $${compAmount.toFixed(2)} Win-Back Offer To ${memberName}`
-        : `Sent Win-Back Offer To ${memberName}`,
-    });
+      message: sentCount === 0 && compAmount === 0
+        ? `No Delivery Channel Succeeded For ${memberName}`
+        : compAmount > 0
+          ? `Sent $${compAmount.toFixed(2)} Win-Back Offer To ${memberName}`
+          : `Sent Win-Back Offer To ${memberName}`,
+    };
+
+    if (sentCount > 0 || compAmount > 0) {
+      await idem.commit(201, responseBody);
+      await succeedDayLock();
+    } else {
+      await idem.fail();
+      await releaseDayLockOnFailure();
+    }
+
+    return res.status(201).json(responseBody);
   } catch (err) {
+    await idem.fail().catch(() => {});
+    await releaseDayLockOnFailure();
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[ai/churn-winback] error reporter failed:', _loggingErr?.message || _loggingErr); }
     console.error('[ai/churn-winback] unhandled error:', err?.message || err);
     if (!res.headersSent) {

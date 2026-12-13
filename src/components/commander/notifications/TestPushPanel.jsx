@@ -21,6 +21,7 @@ function extractErr(json, fallback) {
 export default function TestPushPanel({ venueId }) {
   const [statusLoading, setStatusLoading] = useState(true);
   const [webPushConfigured, setWebPushConfigured] = useState(null);
+  const [serverVapidPublicKey, setServerVapidPublicKey] = useState('');
   const [activeSubscriptions, setActiveSubscriptions] = useState(0);
   const [staffLinked, setStaffLinked] = useState(false);
   const [subscribing, setSubscribing] = useState(false);
@@ -43,6 +44,8 @@ export default function TestPushPanel({ venueId }) {
         setWebPushConfigured(Boolean(d.webpush_configured ?? json.webpush_configured));
         setActiveSubscriptions(Number(d.active_subscriptions ?? json.active_subscriptions) || 0);
         setStaffLinked(Boolean(d.staff_user_id_linked ?? json.staff_user_id_linked));
+        const keyFromServer = String(d.vapid_public_key ?? json.vapid_public_key ?? '').trim();
+        if (keyFromServer) setServerVapidPublicKey(keyFromServer);
       }
     } catch (err) {
       if (err?.name !== 'AbortError') {
@@ -66,7 +69,7 @@ export default function TestPushPanel({ venueId }) {
       setResult({ ok: false, text: 'Web Push Is Not Supported In This Browser.' });
       return;
     }
-    const vapidKey = (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '').trim();
+    const vapidKey = (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || serverVapidPublicKey || '').trim();
     if (!vapidKey) {
       setResult({ ok: false, text: 'VAPID Public Key Is Not Configured.' });
       return;
@@ -186,9 +189,11 @@ export default function TestPushPanel({ venueId }) {
               >
                 {statusLoading
                   ? 'Checking Web Push...'
-                  : webPushConfigured
+                  : webPushConfigured === true
                     ? 'Web Push Configured'
-                    : 'Web Push Not Configured'}
+                    : webPushConfigured === false
+                      ? 'Web Push Not Configured'
+                      : 'Web Push Status Unavailable'}
               </span>
               <span
                 data-testid="webpush-active-subs"

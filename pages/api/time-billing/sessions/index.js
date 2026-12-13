@@ -10,7 +10,12 @@ import { effectiveVenueSettings, timeRateFor } from '../../../../src/lib/command
 import { denyUnlessRole, TIME_BILLING_VIEW_ROLES, CASHIER_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
-import { exclusionAppliesToVenue } from '../../../../src/lib/commander/selfExclusionGuard';
+import {
+  evaluateMemberExclusionRecord,
+  exclusionAppliesToVenue,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../../src/lib/commander/selfExclusionGuard';
+import { ensureActivePlayerSession } from '../../../../src/lib/commander/resolveMemberUserId';
 import { refuseIfDayClosed } from '../../../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { recordFinancialRollbackFailure } from '../../../../src/lib/commander/rollbackAudit';
@@ -149,6 +154,7 @@ export default async function handler(req, res) {
 
         // Optional member verification scoped to staff's venue (banned, suspended, and self-excluded check)
         let resolvedMemberId = null;
+        let resolvedPlayerId = null;
         let memberNumber = null;
         let membershipTier = null;
         if (member_id) {
@@ -157,7 +163,7 @@ export default async function handler(req, res) {
           }
           const { data: memberRow, error: memberErr } = await getSupabase()
             .from('commander_members')
-            .select('id, venue_id, member_number, membership_tier, membership_status, time_balance_minutes')
+            .select('id, venue_id, user_id, member_number, membership_tier, membership_status, notes, time_balance_minutes')
             .eq('id', member_id)
             .maybeSingle();
 
@@ -179,36 +185,72 @@ export default async function handler(req, res) {
             return res.status(403).json({ success: false, error: 'Member Is Suspended - Cannot Start Session' });
           }
 
-          // Fail-closed responsible gaming self-exclusion check (checks both member.id and user_id)
-          const candidateIds = Array.from(new Set([memberRow.id, memberRow.user_id].filter(Boolean).map(String)));
-          const { data: exclusions, error: exErr } = await getSupabase()
-            .from('commander_self_exclusions')
-            .select('id, venue_id, scope, expires_at, lifted_at, exclusion_status')
-            .in('player_id', candidateIds)
-            .is('lifted_at', null)
-            .limit(20);
+          // Refuse members marked self_excluded or carrying an active [SELF_EXCLUSION:...] note tag
+          const memberLevelVerdict = evaluateMemberExclusionRecord({ member: memberRow });
+          if (memberLevelVerdict.excluded) {
+            return res.status(403).json({
+              success: false,
+              code: 'SELF_EXCLUDED',
+              error: 'Member Is Self-Excluded - Cannot Start Session',
+            });
+          }
 
-          if (exErr) {
-            console.warn('Time session self-exclusion check error:', exErr);
-            return res.status(500).json({ success: false, error: 'Failed To Verify Responsible Gaming Status' });
+          // Fail-closed responsible gaming self-exclusion check (checks both player_id and member_id)
+          const candidateIds = Array.from(new Set([memberRow.id, memberRow.user_id].filter(Boolean).map(String)));
+          let combinedExclusions = [];
+          try {
+            const [byPlayerRes, byMemberRes] = await Promise.all([
+              candidateIds.length > 0
+                ? getSupabase()
+                    .from('commander_self_exclusions')
+                    .select('id, player_id, member_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at')
+                    .in('player_id', candidateIds)
+                    .is('lifted_at', null)
+                    .limit(20)
+                : Promise.resolve({ data: [], error: null }),
+              getSupabase()
+                .from('commander_self_exclusions')
+                .select('id, player_id, member_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at')
+                .eq('member_id', memberRow.id)
+                .is('lifted_at', null)
+                .limit(20),
+            ]);
+
+            if (byPlayerRes.error || byMemberRes.error) {
+              const exErr = byPlayerRes.error || byMemberRes.error;
+              console.warn('Time session self-exclusion check error:', exErr);
+              return res.status(503).json({
+                success: false,
+                code: 'EXCLUSION_CHECK_UNAVAILABLE',
+                error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+              });
+            }
+            combinedExclusions = [...(byPlayerRes.data || []), ...(byMemberRes.data || [])];
+          } catch (exErr) {
+            console.warn('Time session self-exclusion check exception:', exErr?.message || exErr);
+            return res.status(503).json({
+              success: false,
+              code: 'EXCLUSION_CHECK_UNAVAILABLE',
+              error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+            });
           }
 
           const nowMs = Date.now();
-          const hasActiveExclusion = (exclusions || []).some((ex) => {
-            if (!ex || ex.lifted_at) return false;
-            if (ex.exclusion_status === 'lifted' || ex.exclusion_status === 'expired') return false;
-            if (ex.expires_at) {
-              const expMs = new Date(ex.expires_at).getTime();
-              if (Number.isFinite(expMs) && expMs <= nowMs) return false;
-            }
-            return exclusionAppliesToVenue(ex, staff.venue_id);
-          });
+          const hasActiveExclusion = combinedExclusions.some(
+            (ex) => exclusionAppliesToVenue(ex, staff.venue_id)
+              && evaluateMemberExclusionRecord({ exclusionRow: ex, nowMs }).excluded
+          );
 
           if (hasActiveExclusion) {
-            return res.status(403).json({ success: false, error: 'Member Is Self-Excluded - Cannot Start Session' });
+            return res.status(403).json({
+              success: false,
+              code: 'SELF_EXCLUDED',
+              error: 'Member Is Self-Excluded - Cannot Start Session',
+            });
           }
 
           resolvedMemberId = memberRow.id;
+          resolvedPlayerId = memberRow.user_id || null;
           memberNumber = memberRow.member_number || null;
           membershipTier = memberRow.membership_tier || null;
         }
@@ -401,6 +443,15 @@ export default async function handler(req, res) {
           }
           return res.status(500).json({ success: false, error: 'Failed To Create Session' });
         }
+        if (resolvedPlayerId) {
+          await ensureActivePlayerSession(getSupabase(), {
+            venueId: staff.venue_id,
+            playerId: resolvedPlayerId,
+            playerName: trimmedName,
+            nowIso: session.started_at || insertPayload.started_at,
+          });
+        }
+
         return res.status(201).json({
           success: true,
           data: session,
