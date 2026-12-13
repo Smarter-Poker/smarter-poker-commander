@@ -32,14 +32,54 @@ import {
 export const CARD_PRINT_PREFS_KEY = 'commander_card_print_prefs';
 export const CARD_CR80_PHOTO_KEY = 'commander_card_cr80_photo';
 
+const DARK_TIER_NAMES = new Set([
+  'yearly', 'annual', 'vip', 'platinum', 'gold', 'founding', 'founder',
+  'lifetime', 'staff', 'owner', 'manager', 'floor', 'dealer', 'dualrate',
+]);
+
 export function normalizeCardTheme(theme) {
   return String(theme || '').trim().toLowerCase() === 'dark' ? 'dark' : 'light';
+}
+
+export function normalizeCardThemePref(theme) {
+  const t = String(theme || '').trim().toLowerCase();
+  if (t === 'dark' || t === 'by_tier') return t;
+  return 'light';
+}
+
+export function normalizeCardDensity(density) {
+  const d = String(density || '').trim().toLowerCase();
+  if (d === 'normal' || d === 'bold') return d;
+  return 'crisp';
+}
+
+export function clampCardCopies(copies) {
+  const n = Number(copies);
+  if (!Number.isFinite(n)) return 1;
+  return Math.max(1, Math.min(5, Math.round(n)));
+}
+
+export function resolveEffectiveCardTheme(member, themePref = 'light') {
+  const pref = normalizeCardThemePref(themePref);
+  if (pref === 'dark') return 'dark';
+  if (pref === 'light') return 'light';
+  const rawTier = String(member?.membership_tier || member?.role || '').trim().toLowerCase().replace(/\s+/g, '_');
+  return DARK_TIER_NAMES.has(rawTier) ? 'dark' : 'light';
+}
+
+export function getCardPageSizeMicrons(format = '80mm') {
+  return format === 'cr80'
+    ? { width: 86000, height: 54000 }
+    : { width: 62000, height: 48000 };
 }
 
 const DEFAULT_PREFS = {
   format: '80mm',
   mode: 'auto',
   theme: 'light',
+  density: 'crisp',
+  copies: 1,
+  autoPrintOnEnroll: true,
 };
 
 export function getMemberCardPrintPrefs() {
@@ -52,8 +92,11 @@ export function getMemberCardPrintPrefs() {
     const parsed = JSON.parse(raw);
     const format = parsed?.format === 'cr80' ? 'cr80' : '80mm';
     const mode = parsed?.mode === 'print_station' || parsed?.mode === 'browser' ? parsed.mode : 'auto';
-    const theme = normalizeCardTheme(parsed?.theme);
-    return { format, mode, theme };
+    const theme = normalizeCardThemePref(parsed?.theme);
+    const density = normalizeCardDensity(parsed?.density);
+    const copies = clampCardCopies(parsed?.copies);
+    const autoPrintOnEnroll = parsed?.autoPrintOnEnroll !== false;
+    return { format, mode, theme, density, copies, autoPrintOnEnroll };
   } catch {
     return { ...DEFAULT_PREFS };
   }
@@ -68,9 +111,18 @@ export function setMemberCardPrintPrefs(patch = {}) {
         ? patch.mode
         : current.mode,
     theme:
-      patch.theme === 'dark' || patch.theme === 'light'
+      patch.theme === 'dark' || patch.theme === 'light' || patch.theme === 'by_tier'
         ? patch.theme
         : current.theme,
+    density:
+      patch.density === 'normal' || patch.density === 'crisp' || patch.density === 'bold'
+        ? patch.density
+        : current.density,
+    copies: patch.copies !== undefined ? clampCardCopies(patch.copies) : current.copies,
+    autoPrintOnEnroll:
+      typeof patch.autoPrintOnEnroll === 'boolean'
+        ? patch.autoPrintOnEnroll
+        : current.autoPrintOnEnroll,
   };
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
@@ -222,18 +274,21 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
   if (!qrPayload) return null;
 
   const format = options.format === 'cr80' ? 'cr80' : '80mm';
-  const theme = normalizeCardTheme(options.theme || member.card_theme);
+  const theme = resolveEffectiveCardTheme(member, options.theme || member.card_theme || 'light');
+  const density = normalizeCardDensity(options.density);
+  const copies = clampCardCopies(options.copies);
   const isDark = theme === 'dark';
   const pageSize = format === 'cr80' ? '86mm 54mm' : '62mm 48mm';
   const venueName = options.venueName || member.venue_name || member.venue?.name || 'Club Commander';
   const rawName =
     member.member_name ||
     member.player_name ||
+    member.display_name ||
     member.name ||
     `${member.first_name || ''} ${member.last_name || ''}`.trim() ||
     'Member';
   const displayId = String(member.member_number || qrPayload).trim();
-  const tierLabel = formatTierLabel(member.membership_tier);
+  const tierLabel = formatTierLabel(options.badgeLabel || member.membership_tier || member.role);
   const clubLines = splitClubLines(venueName);
 
   const safeName = escapeHtml(rawName);
@@ -255,6 +310,12 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
   const fg = isDark ? '#fff' : '#000';
   const qrPaddingCss = isDark ? 'padding: 0.8mm; border-radius: 1.5mm;' : '';
   const colorAdjustCss = isDark ? '-webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;' : '';
+  const darkStrokeCss = isDark && density === 'bold'
+    ? '-webkit-text-stroke: 0.35px #fff;'
+    : (isDark && density === 'crisp' ? '-webkit-text-stroke: 0.15px #fff;' : '');
+  const darkIdStrokeCss = isDark && density === 'bold'
+    ? '-webkit-text-stroke: 0.45px #fff;'
+    : (isDark && density === 'crisp' ? '-webkit-text-stroke: 0.2px #fff;' : '');
   const portraitCss = portraitUrl
     ? `\n  .member-portrait { width: 100%; max-width: 22mm; height: 52vh; max-height: 100%; object-fit: cover; border: 1.5px solid ${fg}; border-radius: 2px; background: ${bg}; display: block; }\n  .flank-right-stack { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.2mm; }\n  .flank-right-stack .club-word { font-size: 3.4vw; }`
     : '';
@@ -265,23 +326,7 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
     ? `<div class="flank-right-stack">${clubMarkup}<div class="tier">${safeTier}</div></div>`
     : `<div class="tier">${safeTier}</div>`;
 
-  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>Member Card - ${safeName}</title>
-<style>
-  @page { margin: 0; size: ${pageSize}; }
-  * { box-sizing: border-box; margin: 0; padding: 0; ${colorAdjustCss} }
-  html, body { width: 100%; height: 100%; margin: 0; padding: 0; background: ${bg}; color: ${fg}; font-family: Arial, Helvetica, sans-serif; overflow: hidden; }
-  .card { width: 100vw; height: 100vh; padding: 3.2mm 2mm; display: flex; flex-direction: column; justify-content: space-between; text-align: center; background: ${bg}; color: ${fg}; overflow: hidden; }
-  .top-name { font-size: ${nameSize}; font-weight: 900; text-transform: uppercase; line-height: 0.96; letter-spacing: 0.2px; color: ${fg}; border-bottom: 2px solid ${fg}; padding-bottom: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .mid-row { flex: 1; min-height: 0; width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; gap: 1.2mm; padding: 0.8mm 0; }
-  .flank-left { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
-  .club-word { font-size: ${clubSize}; font-weight: 900; text-transform: uppercase; line-height: 0.98; letter-spacing: -0.2px; color: ${fg}; }
-  .qr { width: 52vh; height: 52vh; max-width: 46vw; max-height: 100%; background: #fff; ${qrPaddingCss} display: flex; align-items: center; justify-content: center; }
-  .qr svg, .qr img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
-  .flank-right { width: 100%; display: flex; align-items: center; justify-content: center; }
-  .tier { display: inline-block; width: 100%; font-size: ${tierSize}; font-weight: 900; text-transform: uppercase; letter-spacing: 0.2px; line-height: 1; padding: 1.5mm 0.8mm; border: 2px solid ${fg}; border-radius: 2.5px; background: ${bg}; color: ${fg}; text-align: center; }
-  .member-number { font-family: 'Courier New', Courier, monospace; font-size: ${idSize}; font-weight: 900; line-height: 1; letter-spacing: 0.4px; color: ${fg}; border-top: 2px solid ${fg}; padding-top: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }${portraitCss}
-</style></head><body>
-<div class="card">
+  const singleCardHtml = `<div class="card">
   <div class="top-name">${safeName}</div>
   <div class="mid-row">
     <div class="flank-left">${leftFlankMarkup}</div>
@@ -289,7 +334,27 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
     <div class="flank-right">${rightFlankMarkup}</div>
   </div>
   <div class="member-number">${safeDisplayId}</div>
-</div>
+</div>`;
+  const cardsMarkup = Array.from({ length: copies }, () => singleCardHtml).join('\n');
+
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>Member Card - ${safeName}</title>
+<style>
+  @page { margin: 0; size: ${pageSize}; }
+  * { box-sizing: border-box; margin: 0; padding: 0; ${colorAdjustCss} }
+  html, body { width: 100%; height: 100%; margin: 0; padding: 0; background: ${bg}; color: ${fg}; font-family: Arial, Helvetica, sans-serif; }
+  .card { width: 100vw; height: 100vh; padding: 3.2mm 2mm; display: flex; flex-direction: column; justify-content: space-between; text-align: center; background: ${bg}; color: ${fg}; overflow: hidden; page-break-after: always; break-after: page; }
+  .card:last-child { page-break-after: auto; break-after: auto; }
+  .top-name { font-size: ${nameSize}; font-weight: 900; text-transform: uppercase; line-height: 0.96; letter-spacing: 0.2px; color: ${fg}; border-bottom: 2px solid ${fg}; padding-bottom: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; ${darkStrokeCss} }
+  .mid-row { flex: 1; min-height: 0; width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; gap: 1.2mm; padding: 0.8mm 0; }
+  .flank-left { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+  .club-word { font-size: ${clubSize}; font-weight: 900; text-transform: uppercase; line-height: 0.98; letter-spacing: -0.2px; color: ${fg}; ${darkStrokeCss} }
+  .qr { width: 52vh; height: 52vh; max-width: 46vw; max-height: 100%; background: #fff; ${qrPaddingCss} display: flex; align-items: center; justify-content: center; }
+  .qr svg, .qr img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+  .flank-right { width: 100%; display: flex; align-items: center; justify-content: center; }
+  .tier { display: inline-block; width: 100%; font-size: ${tierSize}; font-weight: 900; text-transform: uppercase; letter-spacing: 0.2px; line-height: 1; padding: 1.5mm 0.8mm; border: 2px solid ${fg}; border-radius: 2.5px; background: ${bg}; color: ${fg}; text-align: center; ${darkStrokeCss} }
+  .member-number { font-family: 'Courier New', Courier, monospace; font-size: ${idSize}; font-weight: 900; line-height: 1; letter-spacing: 0.4px; color: ${fg}; border-top: 2px solid ${fg}; padding-top: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; ${darkIdStrokeCss} }${portraitCss}
+</style></head><body>
+${cardsMarkup}
 </body></html>`;
 }
 
@@ -346,11 +411,15 @@ export async function autoPrintMemberCard(member, options = {}) {
   const saved = getMemberCardPrintPrefs();
   const format = options.format || saved.format || '80mm';
   const mode = options.mode || saved.mode || 'auto';
-  const theme = normalizeCardTheme(options.theme || member?.card_theme || saved.theme);
+  const themePref = normalizeCardThemePref(options.theme || member?.card_theme || saved.theme);
+  const theme = resolveEffectiveCardTheme(member, themePref);
+  const density = normalizeCardDensity(options.density || saved.density);
+  const copies = clampCardCopies(options.copies ?? saved.copies);
   const includePhoto = options.includePhoto !== undefined
     ? options.includePhoto !== false
     : getCardCr80PhotoPref();
   const venueName = options.venueName || member.venue_name || member.venue?.name || 'Club Commander';
+  const pageSizeMicrons = getCardPageSizeMicrons(format);
 
   if (mode === 'print_station' && typeof options.queueFn === 'function') {
     const queued = await options.queueFn({
@@ -359,24 +428,75 @@ export async function autoPrintMemberCard(member, options = {}) {
       member_name:
         member.member_name ||
         member.player_name ||
+        member.display_name ||
         member.name ||
         `${member.first_name || ''} ${member.last_name || ''}`.trim() ||
         'Member',
       first_name: member.first_name || '',
       last_name: member.last_name || '',
       member_number: member.member_number || '',
-      membership_tier: member.membership_tier || 'standard',
+      membership_tier: options.badgeLabel || member.membership_tier || 'standard',
       qr_code: member.qr_code || qrPayload,
       card_theme: theme,
+      card_density: density,
+      copies,
       created_at: member.created_at || null,
       timestamp: new Date().toISOString(),
     });
     if (queued) {
-      return { printed: true, method: 'print_station', format, theme };
+      return { printed: true, method: 'print_station', format, theme, density, copies };
     }
   }
 
-  const html = buildMemberCardPrintHtml(member, { venueName, format, theme, includePhoto });
+  // Zero-driver native Brother QL-820NWB ESC i TCP 9100 raster route when a
+  // Brother QL LAN IP is configured on this workstation (62x48mm stickers only).
+  if (format !== 'cr80' && mode !== 'browser' && typeof window !== 'undefined') {
+    try {
+      const { getSavedBrotherQlHost, printBrotherQlViaDesktop } = await import('./escposPrinter');
+      const brotherHost = options.brotherHost || getSavedBrotherQlHost();
+      if (brotherHost) {
+        const directBrother = await printBrotherQlViaDesktop({
+          host: brotherHost,
+          port: 9100,
+          memberName:
+            member.member_name ||
+            member.player_name ||
+            member.display_name ||
+            member.name ||
+            `${member.first_name || ''} ${member.last_name || ''}`.trim() ||
+            'Member',
+          clubName: venueName,
+          tier: formatTierLabel(options.badgeLabel || member.membership_tier || member.role),
+          memberNumber: String(member.member_number || qrPayload).trim(),
+          qrCode: qrPayload,
+          theme,
+          copies,
+        });
+        if (directBrother?.printed) {
+          return {
+            printed: true,
+            method: 'brother-ql-raster',
+            host: directBrother.host,
+            bytesWritten: directBrother.bytesWritten,
+            format,
+            theme,
+            density,
+            copies,
+          };
+        }
+      }
+    } catch { /* fall through cleanly to Desktop Silent OS / Thermal / Browser */ }
+  }
+
+  const html = buildMemberCardPrintHtml(member, {
+    venueName,
+    format,
+    theme,
+    density,
+    copies,
+    includePhoto,
+    ...(options.badgeLabel ? { badgeLabel: options.badgeLabel } : {}),
+  });
   if (!html) {
     return { printed: false, method: 'none', error: 'Could Not Build Member Card Printout.' };
   }
@@ -385,21 +505,179 @@ export async function autoPrintMemberCard(member, options = {}) {
     const res = await autoPrintReceipt({
       html,
       thermalReceipts: null,
-      title: 'Member Club Card',
+      title: options.title || 'Member Club Card',
       preferLabelPrinter: true,
+      pageSizeMicrons,
+      copies,
     });
-    return { ...res, format, theme };
+    return { ...res, format, theme, density, copies };
   }
 
   const thermalPayload = buildMemberCardThermalPayload(member, { venueName });
+  const thermalList = thermalPayload
+    ? Array.from({ length: copies }, () => thermalPayload)
+    : null;
   const res = await autoPrintReceipt({
     html,
-    thermalReceipts: thermalPayload ? [thermalPayload] : null,
-    title: 'Member Club Card',
+    thermalReceipts: thermalList,
+    title: options.title || 'Member Club Card',
     forceDirect: options.forceDirect === true,
     preferLabelPrinter: true,
+    pageSizeMicrons,
+    copies,
   });
-  return { ...res, format, theme };
+  return { ...res, format, theme, density, copies };
+}
+
+/**
+ * Build a 1-click Test Sticker HTML printout for verifying Brother QL 62x48mm
+ * roll alignment, white vs. black contrast, thermal darkness, and QR scanning.
+ */
+export function buildTestStickerHtml(options = {}) {
+  const venueName = options.venueName || 'Club Commander';
+  const theme = resolveEffectiveCardTheme({ membership_tier: 'yearly' }, options.theme || 'dark');
+  const density = normalizeCardDensity(options.density);
+  const format = options.format === 'cr80' ? 'cr80' : '80mm';
+  return buildMemberCardPrintHtml(
+    {
+      name: 'TEST STICKER',
+      member_number: 'TEST-62X48MM',
+      qr_code: 'TEST-62X48MM',
+      membership_tier: theme === 'dark' ? 'DARK' : 'WHITE',
+    },
+    { venueName, format, theme, density, copies: 1 }
+  );
+}
+
+/**
+ * Print a 1-click Test Sticker using the exact saved Member Sticker Printer.
+ */
+export async function autoPrintTestSticker(options = {}) {
+  const saved = getMemberCardPrintPrefs();
+  const format = options.format || saved.format || '80mm';
+  const themePref = normalizeCardThemePref(options.theme || saved.theme);
+  const theme = resolveEffectiveCardTheme({ membership_tier: 'yearly' }, themePref);
+  const density = normalizeCardDensity(options.density || saved.density);
+  const html = buildTestStickerHtml({
+    venueName: options.venueName || 'Club Commander',
+    format,
+    theme,
+    density,
+  });
+  if (!html) return { printed: false, method: 'none', error: 'Could Not Build Test Sticker.' };
+  const res = await autoPrintReceipt({
+    html,
+    thermalReceipts: null,
+    title: 'Brother QL Test Sticker',
+    preferLabelPrinter: true,
+    pageSizeMicrons: getCardPageSizeMicrons(format),
+    copies: 1,
+  });
+  return { ...res, format, theme, density };
+}
+
+/**
+ * Build a multi-page Batch Member Sticker HTML document so staff can print
+ * cards for every unprinted or newly enrolled member in a single print job.
+ */
+export function buildBatchMemberCardsHtml(members = [], options = {}) {
+  const list = Array.isArray(members) ? members.filter((m) => Boolean(getMemberCardQrPayload(m))) : [];
+  if (list.length === 0) return null;
+
+  const format = options.format === 'cr80' ? 'cr80' : '80mm';
+  const pageSize = format === 'cr80' ? '86mm 54mm' : '62mm 48mm';
+  const themePref = normalizeCardThemePref(options.theme || 'light');
+  const density = normalizeCardDensity(options.density);
+  const venueName = options.venueName || 'Club Commander';
+
+  const pages = list.map((member, idx) => {
+    const singleHtml = buildMemberCardPrintHtml(member, {
+      venueName: options.venueName || member.venue_name || venueName,
+      format,
+      theme: resolveEffectiveCardTheme(member, themePref),
+      density,
+      copies: 1,
+    });
+    if (!singleHtml) return null;
+    const scope = `.batch-card-${idx}`;
+    const css = scopeCssToContainer(extractStyleInner(singleHtml), scope);
+    const body = extractBodyInner(singleHtml);
+    return { scope, css, body };
+  }).filter(Boolean);
+
+  if (pages.length === 0) return null;
+
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>Batch Member Cards (${pages.length})</title>
+<style>
+  @page { margin: 0; size: ${pageSize}; }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  html, body { margin: 0; padding: 0; }
+  .batch-card-page { width: 100vw; height: 100vh; page-break-after: always; break-after: page; overflow: hidden; }
+  .batch-card-page:last-child { page-break-after: auto; break-after: auto; }
+  ${pages.map((p) => p.css).join('\n  ')}
+</style></head><body>
+${pages.map((p, idx) => `<div class="batch-card-page batch-card-${idx}">${p.body}</div>`).join('\n')}
+</body></html>`;
+}
+
+/**
+ * Print a batch of member stickers (up to 50 per job) with zero dialogs when
+ * Club Commander Desktop is running, or single hidden-iframe print in browser.
+ */
+export async function autoPrintBatchMemberCards(members = [], options = {}) {
+  const list = Array.isArray(members) ? members.filter((m) => Boolean(getMemberCardQrPayload(m))).slice(0, 50) : [];
+  if (list.length === 0) {
+    return { printed: false, count: 0, method: 'none', error: 'No Members With Scannable QR Codes Selected.' };
+  }
+  const saved = getMemberCardPrintPrefs();
+  const format = options.format || saved.format || '80mm';
+  const themePref = normalizeCardThemePref(options.theme || saved.theme);
+  const density = normalizeCardDensity(options.density || saved.density);
+  const html = buildBatchMemberCardsHtml(list, {
+    venueName: options.venueName || 'Club Commander',
+    format,
+    theme: themePref,
+    density,
+  });
+  if (!html) {
+    return { printed: false, count: 0, method: 'none', error: 'Could Not Build Batch Printout.' };
+  }
+  const res = await autoPrintReceipt({
+    html,
+    thermalReceipts: null,
+    title: `Batch Member Cards (${list.length})`,
+    preferLabelPrinter: true,
+    pageSizeMicrons: getCardPageSizeMicrons(format),
+    copies: 1,
+  });
+  return { ...res, count: list.length, memberIds: list.map((m) => m.id).filter(Boolean), format, theme: themePref };
+}
+
+/**
+ * Unified 62x48mm White/Black Sticker Printer for Staff & Dealer QR Badges
+ * (replaces legacy 80mm-auto popup badge template in /commander/staff).
+ */
+export async function autoPrintStaffBadge(staffMember, options = {}) {
+  if (!staffMember || typeof staffMember !== 'object') {
+    return { printed: false, method: 'none', error: 'Staff Member Is Required.' };
+  }
+  const qrCode = String(staffMember.qr_code || staffMember.member_number || '').trim();
+  if (!qrCode) {
+    return { printed: false, method: 'none', error: 'Staff Member Has No QR Code Assigned.' };
+  }
+  const roleBadge = String(staffMember.role || 'STAFF').replace(/_/g, ' ').toUpperCase();
+  const normalizedStaff = {
+    name: staffMember.display_name || staffMember.name || 'Staff Member',
+    member_number: staffMember.qr_code || qrCode,
+    qr_code: qrCode,
+    membership_tier: roleBadge,
+    role: staffMember.role || 'staff',
+  };
+  return autoPrintMemberCard(normalizedStaff, {
+    ...options,
+    badgeLabel: roleBadge,
+    title: `Staff Badge - ${normalizedStaff.name}`,
+  });
 }
 
 /**
@@ -521,13 +799,17 @@ export async function autoPrintEnrollmentDocs({
   const saved = getMemberCardPrintPrefs();
   const format = saved.format || '80mm';
   const mode = saved.mode || 'auto';
-  const theme = normalizeCardTheme(explicitTheme || member?.card_theme || saved.theme);
+  const themePref = normalizeCardThemePref(explicitTheme || member?.card_theme || saved.theme);
+  const theme = resolveEffectiveCardTheme(member, themePref);
+  const density = normalizeCardDensity(saved.density);
+  const copies = clampCardCopies(saved.copies);
+  const autoPrintCardEnabled = saved.autoPrintOnEnroll !== false;
   const resolvedIncludePhoto = includePhoto !== undefined ? includePhoto !== false : getCardCr80PhotoPref();
   const resolvedVenue = venueName || member?.venue_name || member?.venue?.name || 'Club Commander';
-  const qrPayload = getMemberCardQrPayload(member);
+  const qrPayload = autoPrintCardEnabled ? getMemberCardQrPayload(member) : '';
 
   const qrCardHtml = qrPayload
-    ? buildMemberCardPrintHtml(member, { venueName: resolvedVenue, format, theme, includePhoto: resolvedIncludePhoto })
+    ? buildMemberCardPrintHtml(member, { venueName: resolvedVenue, format, theme, density, copies, includePhoto: resolvedIncludePhoto })
     : null;
   const qrCardThermal = qrPayload
     ? buildMemberCardThermalPayload(member, { venueName: resolvedVenue })
