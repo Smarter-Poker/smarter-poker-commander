@@ -1,11 +1,19 @@
 /**
  * Club Commander Room PA Voice Announcer
  *
- * Web Speech API Text-to-Speech Room PA Pager with localStorage persistence
- * (`commander_pa_enabled`, default false), Web Audio chime pre-roll via
- * `soundEngine.playSeatCall()`, clean overlap cancellation, and safe SSR/no-TTS fallback.
+ * Pre-recorded studio human announcer voices (Gideon, Helena, Fraser) for
+ * standard tournament clock & room announcements, with Web Speech API
+ * Text-to-Speech fallback for personalized seat calls and custom floor text.
+ * Persists enable state in `localStorage` (`commander_pa_enabled`, default false)
+ * and pairs with Web Audio chime pre-roll via `soundEngine.playSeatCall()`.
  */
 import { playSeatCall } from './soundEngine.js';
+import {
+  getSelectedAnnouncerVoice,
+  matchAnnouncementClip,
+  playAnnouncementClip,
+  stopAnnouncementClip,
+} from './announcementVoices.js';
 
 const PA_ENABLED_KEY = 'commander_pa_enabled';
 
@@ -37,23 +45,7 @@ export function togglePaEnabled() {
   return setPaEnabled(!isPaEnabled());
 }
 
-function speakText(text, options = {}) {
-  const cleanText = String(text || '').trim();
-  if (!cleanText) return false;
-  if (typeof window === 'undefined') return false;
-
-  const force = Boolean(options?.force);
-  if (!force && !isPaEnabled()) return false;
-
-  const shouldChime = options?.playChime !== false;
-  if (shouldChime) {
-    try {
-      playSeatCall({ force });
-    } catch {
-      // ignore audio errors
-    }
-  }
-
+function speakWithSynthesis(cleanText, options = {}) {
   const synth = window.speechSynthesis;
   const UtteranceCtor = window.SpeechSynthesisUtterance;
   if (!synth || typeof synth.speak !== 'function' || typeof UtteranceCtor !== 'function') {
@@ -74,6 +66,44 @@ function speakText(text, options = {}) {
   } catch {
     return false;
   }
+}
+
+function speakText(text, options = {}) {
+  const cleanText = String(text || '').trim();
+  const explicitClip = options?.clipKey ? matchAnnouncementClip(options.clipKey) : null;
+  if (!cleanText && !explicitClip) return false;
+  if (typeof window === 'undefined') return false;
+
+  const force = Boolean(options?.force);
+  if (!force && !isPaEnabled()) return false;
+
+  const shouldChime = options?.playChime !== false;
+  if (shouldChime) {
+    try {
+      playSeatCall({ force });
+    } catch {
+      // ignore audio errors
+    }
+  }
+
+  const clipKey = explicitClip || (options?.preferClip !== false ? matchAnnouncementClip(cleanText) : null);
+  if (clipKey && options?.disablePreRecorded !== true) {
+    const synth = window.speechSynthesis;
+    if (synth && typeof synth.cancel === 'function') {
+      try { synth.cancel(); } catch { /* ignore */ }
+    }
+    const played = playAnnouncementClip(clipKey, {
+      voiceId: options?.voiceId || getSelectedAnnouncerVoice(),
+      volume: typeof options?.volume === 'number' ? options.volume : 1.0,
+      onError: cleanText ? () => speakWithSynthesis(cleanText, options) : undefined,
+    });
+    if (played) return true;
+  } else {
+    stopAnnouncementClip();
+  }
+
+  if (!cleanText) return false;
+  return speakWithSynthesis(cleanText, options);
 }
 
 export function announceCustom(text, options = {}) {

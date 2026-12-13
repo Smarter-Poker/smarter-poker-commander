@@ -13,6 +13,14 @@ import {
 import { commanderFetchJSON } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, asNumber } from '../../../lib/commander/apiShape';
 import { isPaEnabled, togglePaEnabled, announceCustom } from '../../../lib/commander/paAnnouncer';
+import {
+  ANNOUNCER_VOICES,
+  ANNOUNCER_VOICE_EVENT,
+  DEFAULT_ANNOUNCER_VOICE,
+  getSelectedAnnouncerVoice,
+  setSelectedAnnouncerVoice,
+  normalizeAnnouncerVoice,
+} from '../../../lib/commander/announcementVoices';
 
 function normStakes(stakes) {
   return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
@@ -38,13 +46,15 @@ export default function DeskPowerPanel({
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [paOn, setPaOn] = useState(false);
+  const [announcerVoice, setAnnouncerVoice] = useState(DEFAULT_ANNOUNCER_VOICE);
   const [aiGameStarts, setAiGameStarts] = useState([]);
   const [aiWaitTimes, setAiWaitTimes] = useState([]);
   const [loadingAi, setLoadingAi] = useState(false);
 
-  // Sync PA voice toggle state on mount and across components
+  // Sync PA voice toggle & announcer voice state on mount and across components
   useEffect(() => {
     setPaOn(isPaEnabled());
+    setAnnouncerVoice(getSelectedAnnouncerVoice());
     const onPaChange = (ev) => {
       if (typeof ev?.detail?.enabled === 'boolean') {
         setPaOn(ev.detail.enabled);
@@ -52,9 +62,14 @@ export default function DeskPowerPanel({
         setPaOn(isPaEnabled());
       }
     };
+    const onVoiceChange = (ev) => {
+      setAnnouncerVoice(normalizeAnnouncerVoice(ev?.detail?.voiceId || getSelectedAnnouncerVoice()));
+    };
     window.addEventListener('commander-pa-enabled-change', onPaChange);
+    window.addEventListener(ANNOUNCER_VOICE_EVENT, onVoiceChange);
     return () => {
       window.removeEventListener('commander-pa-enabled-change', onPaChange);
+      window.removeEventListener(ANNOUNCER_VOICE_EVENT, onVoiceChange);
     };
   }, []);
 
@@ -264,7 +279,7 @@ export default function DeskPowerPanel({
   const handleTestPa = () => {
     const spoken = announceCustom(
       'Attention Poker Players. Club Commander Room Paging Is Online.',
-      { force: true }
+      { force: true, clipKey: 'seats_open', voiceId: announcerVoice }
     );
     if (typeof onToast === 'function') {
       onToast({
@@ -338,6 +353,30 @@ export default function DeskPowerPanel({
             {paOn ? <Volume2 size={14} /> : <VolumeX size={14} />}
             {paOn ? 'PA Voice On' : 'PA Voice Off'}
           </button>
+
+          {/* Announcer Voice Selector */}
+          <select
+            aria-label="Announcer Voice"
+            value={announcerVoice}
+            onChange={(e) => {
+              const nextVoice = setSelectedAnnouncerVoice(e.target.value);
+              setAnnouncerVoice(nextVoice);
+            }}
+            style={{
+              padding: '5px 8px',
+              borderRadius: '6px',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              background: '#132A42',
+              border: '1px solid #2A4560',
+              color: '#F2F7FF',
+            }}
+          >
+            {ANNOUNCER_VOICES.map((v) => (
+              <option key={v.id} value={v.id}>{v.label}</option>
+            ))}
+          </select>
 
           {/* 1-Tap Test PA */}
           <button
