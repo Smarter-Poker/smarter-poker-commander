@@ -292,7 +292,7 @@ export default function MemberCard({
     const displayName = member.name || `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
     const displayNumber = member.member_number || token;
     const clubLines = splitClubLines(venueName || 'Club Commander');
-    const displayTier = String(member.membership_tier || member.role || 'Member').replace(/_/g, ' ').toUpperCase();
+    const displayTier = String(member.membership_tier || member.role || 'Member').replace(/_/g, ' ');
     const previewBg = isDark ? '#000000' : '#FFFFFF';
     const previewFg = isDark ? '#FFFFFF' : '#000000';
 

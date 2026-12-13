@@ -1055,15 +1055,6 @@ export default function MembersPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <SatinButton
                   variant="secondary"
-                  onClick={handleBatchPrintCards}
-                  disabled={batchPrinting || members.length === 0}
-                  className="gap-1.5 px-3 py-2 text-sm font-medium"
-                >
-                  {batchPrinting ? <Loader2 className="w-4 h-4 animate-spin" /> : <QrCode className="w-4 h-4" />}
-                  {quickFilter === 'needs_card' ? `Print Batch (${members.length})` : 'Print Unprinted Batch'}
-                </SatinButton>
-                <SatinButton
-                  variant="secondary"
                   onClick={() => router.push('/commander/member-import')}
                   className="gap-1.5 px-3 py-2 text-sm font-medium"
                 >
@@ -1185,6 +1176,16 @@ export default function MembersPage() {
                     </SatinChip>
                   );
                 })}
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleBatchPrintCards}
+                  disabled={batchPrinting || members.length === 0}
+                  className="gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold"
+                >
+                  {batchPrinting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <QrCode className="w-3.5 h-3.5" />}
+                  {quickFilter === 'needs_card' ? `Print Batch (${members.length})` : 'Print Unprinted Batch'}
+                </SatinButton>
               </div>
 
               {/* Account Link Filter Chips */}
