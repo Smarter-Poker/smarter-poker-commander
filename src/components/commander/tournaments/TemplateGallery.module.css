@@ -183,6 +183,7 @@
     box-shadow: 0 2px 6px #1054ae66;
 }
 .workspace .frame .copy h2 {
+    max-width: 93%;
     margin: 0;
     font: italic 900 clamp(1.18rem, 8.1cqw, 2.9rem)/1.02 Arial, sans-serif;
     letter-spacing: -.037em;
