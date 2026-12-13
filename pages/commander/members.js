@@ -1619,17 +1619,17 @@ export default function MembersPage() {
                           </div>
 
                           <div className="cmd-member-balances">
-                            <div className="rounded-lg border border-[#445E77]/70 bg-[#0D2136]/70 p-2 text-center">
+                            <div className="rounded-lg border border-[#445E77]/70 bg-[#0D2136] p-2 text-center">
                               <div className="text-[10px] text-[#BDD0E2] mb-0.5">Expires</div>
                               <div className={`text-xs font-bold ${isExpired ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`}>{expiresStr}</div>
                             </div>
-                            <div className="rounded-lg border border-[#445E77]/70 bg-[#0D2136]/70 p-2 text-center">
+                            <div className="rounded-lg border border-[#445E77]/70 bg-[#0D2136] p-2 text-center">
                               <div className="text-[10px] text-[#BDD0E2] mb-0.5">Time</div>
                               <div className={`text-xs font-bold flex items-center justify-center gap-1 ${timeMin > 0 ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'}`}>
                                 <Clock className="w-3 h-3" aria-hidden="true" />{timeStr}
                               </div>
                             </div>
-                            <div className="rounded-lg border border-[#445E77]/70 bg-[#0D2136]/70 p-2 text-center">
+                            <div className="rounded-lg border border-[#445E77]/70 bg-[#0D2136] p-2 text-center">
                               <div className="text-[10px] text-[#BDD0E2] mb-0.5">Comps</div>
                               <div className={`text-xs font-bold flex items-center justify-center gap-0.5 ${compBal > 0 ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'}`}>
                                 <DollarSign className="w-3 h-3" aria-hidden="true" />{Number(compBal).toFixed(2)}

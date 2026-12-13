@@ -28,8 +28,12 @@ import {
   detectOsPrefersLight,
   getThemeDiagnosticsSnapshot,
   hasExplicitThemeOverride,
+  normalizeTimeZone,
   readCachedVenueTheme,
+  readHighContrast,
+  readNightDim,
   readStoredThemeMode,
+  readTvThemeOverride,
   resolveEffectiveTheme,
   syncCurrentDocumentTheme,
   triggerThemeTransition,
@@ -39,10 +43,61 @@ import {
 } from '@smarter-poker/commander-shared/lib/commander/themeMode';
 import PublicThemeToggle from './PublicThemeToggle';
 import { apiData } from '../../../lib/commander/apiShape';
+import {
+  DEVICE_CREDENTIAL_HEADER,
+  getTvCredential,
+  tvCredentialHeaders,
+} from '../../../lib/commander/deviceCredentialClient';
 import { installVersionSkewRecovery } from '../../../lib/commander/versionSkew';
 
 export function classifyAppThemeRoute(pathname) {
-  return classifyThemeRoute(pathname);
+  const p = String(pathname || '');
+  if (p === '/tv' || p === '/commander/tv') return 'tv';
+  if (p === '/commander/pass/[token]' || p.startsWith('/commander/pass/')) return 'public';
+  return classifyThemeRoute(p);
+}
+
+export function syncAppDocumentTheme({ pathname = null } = {}) {
+  if (typeof window === 'undefined') return 'dark';
+  const path = pathname || window.location.pathname || '';
+  const routeKind = classifyAppThemeRoute(path);
+  if (routeKind === classifyThemeRoute(path)) {
+    return syncCurrentDocumentTheme({ pathname });
+  }
+  let urlOverride = null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const q = (params.get('theme') || '').trim().toLowerCase();
+    if (q === 'reset') {
+      clearStoredThemeOverride();
+      params.delete('theme');
+      const nextSearch = params.toString();
+      const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash || ''}`;
+      try { window.history.replaceState(null, '', cleanUrl); } catch { /* ignore */ }
+    } else if (q === 'light' || q === 'dark') {
+      urlOverride = q;
+    }
+  } catch { /* ignore */ }
+  const mode = readStoredThemeMode();
+  const venue = readCachedVenueTheme();
+  const osPrefersLight = detectOsPrefersLight();
+  const resolvedTimeZone = normalizeTimeZone(venue?.time_zone) || null;
+  const resolvedTvOverride = readTvThemeOverride();
+  const effective = resolveEffectiveTheme({
+    mode,
+    venueConfig: venue,
+    osPrefersLight,
+    routeKind,
+    urlThemeOverride: urlOverride,
+    tvDeviceOverride: resolvedTvOverride,
+    timeZone: resolvedTimeZone,
+  });
+  const highContrastActive = readHighContrast();
+  const nightDimActive = !highContrastActive && (readNightDim() || Boolean(venue?.night_dim === true));
+  return applyThemeToDocument(effective, mode || effective, {
+    highContrast: highContrastActive,
+    nightDim: nightDimActive,
+  });
 }
 
 export function isTrustedThemeOrigin(origin) {
@@ -66,17 +121,60 @@ const VENUE_THEME_HYDRATE_TS_KEY = 'commander_venue_theme_hydrated_at';
 const VENUE_THEME_HYDRATE_TTL_MS = 5 * 60 * 1000;
 const SYNC_CHANNEL = 'commander-sync';
 
-function getActiveCredentialIdentity() {
+function resolvePairedTvAuth() {
+  try {
+    let queryDeviceId = null;
+    let queryVenueId = null;
+    if (typeof window !== 'undefined' && window.location?.search) {
+      const sp = new URLSearchParams(window.location.search);
+      queryDeviceId = sp.get('device_id');
+      queryVenueId = sp.get('venue_id') || sp.get('venue');
+    }
+    const tvCred = getTvCredential(queryDeviceId) || getTvCredential(null);
+    if (tvCred && tvCred.venue_id) {
+      const headers = tvCredentialHeaders(tvCred.device_id || queryDeviceId || null, tvCred.venue_id);
+      if (headers[DEVICE_CREDENTIAL_HEADER]) {
+        return {
+          venueId: String(tvCred.venue_id),
+          deviceId: String(tvCred.device_id || ''),
+          headers,
+        };
+      }
+    }
+    // Legacy /tv Fire TV fallback: venue_id + device_id live in commander_paired_tv_v1
+    // while the signed credential token lives in commander_device_credentials_v1.
+    let fallbackVenue = queryVenueId;
+    let fallbackDeviceId = queryDeviceId || '';
+    const rawPaired = localStorage.getItem('commander_paired_tv_v1');
+    if (rawPaired) {
+      const parsed = JSON.parse(rawPaired);
+      if (!fallbackVenue && parsed?.venue_id) fallbackVenue = String(parsed.venue_id);
+      if (!fallbackDeviceId && parsed?.device_id) fallbackDeviceId = String(parsed.device_id);
+    }
+    if (fallbackVenue) {
+      const headers = tvCredentialHeaders(fallbackDeviceId || null, fallbackVenue);
+      if (headers[DEVICE_CREDENTIAL_HEADER]) {
+        return {
+          venueId: String(fallbackVenue),
+          deviceId: String(fallbackDeviceId || ''),
+          headers,
+        };
+      }
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
+export function getActiveCredentialIdentity() {
   try {
     const rawStaff = localStorage.getItem('commander_staff');
     if (rawStaff) {
       const s = JSON.parse(rawStaff);
       return `staff:${s?.venue_id || ''}:${s?.id || s?.user_id || ''}`;
     }
-    const rawTv = localStorage.getItem('commander_paired_tv_v1');
-    if (rawTv) {
-      const tv = JSON.parse(rawTv);
-      return `tv:${tv?.venue_id || ''}:${tv?.device_id || ''}`;
+    const tv = resolvePairedTvAuth();
+    if (tv) {
+      return `tv:${tv.venueId}:${tv.deviceId}`;
     }
   } catch { /* ignore */ }
   return '';
@@ -104,7 +202,7 @@ function recordVenueHydration(identity) {
   } catch { /* ignore */ }
 }
 
-function buildPassiveAuthHeaders() {
+export function buildPassiveAuthHeaders() {
   const headers = {};
   try {
     const rawStaff = localStorage.getItem('commander_staff') || '';
@@ -115,10 +213,9 @@ function buildPassiveAuthHeaders() {
       const token = parsed?.access_token || parsed?.currentSession?.access_token || null;
       if (token) headers.Authorization = `Bearer ${token}`;
     }
-    const tvRaw = localStorage.getItem('commander_paired_tv_v1');
-    if (tvRaw) {
-      const tv = JSON.parse(tvRaw);
-      if (tv?.token) headers['x-device-token'] = tv.token;
+    const tv = resolvePairedTvAuth();
+    if (tv?.headers?.[DEVICE_CREDENTIAL_HEADER]) {
+      headers[DEVICE_CREDENTIAL_HEADER] = tv.headers[DEVICE_CREDENTIAL_HEADER];
     }
   } catch { /* ignore */ }
   return headers;
@@ -130,10 +227,10 @@ function isEditableTarget(target) {
   return tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(target.isContentEditable);
 }
 
-function hasStaffOrTvCredentials() {
+export function hasStaffOrTvCredentials() {
   try {
     if (localStorage.getItem('commander_staff')) return 'staff';
-    if (localStorage.getItem('commander_paired_tv_v1')) return 'tv';
+    if (resolvePairedTvAuth()) return 'tv';
   } catch { /* ignore */ }
   return null;
 }
@@ -270,7 +367,7 @@ export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false
     let scheduleTimer = null;
 
     const syncDocument = () => {
-      syncCurrentDocumentTheme({ pathname });
+      syncAppDocumentTheme({ pathname });
     };
 
     const refreshScheduleTimer = () => {
@@ -292,7 +389,10 @@ export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false
 
     // First-party read-only theme diagnostics helper.
     try {
-      window.__SP_THEME_DIAGNOSTICS__ = () => getThemeDiagnosticsSnapshot(pathname);
+      window.__SP_THEME_DIAGNOSTICS__ = () => ({
+        ...getThemeDiagnosticsSnapshot(pathname),
+        routeKind: classifyAppThemeRoute(pathname || window.location.pathname || ''),
+      });
     } catch { /* ignore */ }
 
     const applyTvConfigDetail = (detail) => {
@@ -304,7 +404,7 @@ export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false
     };
 
     // Hydrate any per-TV theme override already fetched by useDisplayHeartbeat.
-    if (classifyThemeRoute(pathname) === 'tv' && window.__commanderLastTvConfig) {
+    if (classifyAppThemeRoute(pathname) === 'tv' && window.__commanderLastTvConfig) {
       applyTvConfigDetail(window.__commanderLastTvConfig);
     }
 

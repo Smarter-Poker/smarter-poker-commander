@@ -23,13 +23,11 @@ import { getTvCredential } from '../../../src/lib/commander/deviceCredentialClie
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import useWakeLock from '../../../src/hooks/useWakeLock';
 import useClientNow from '../../../src/hooks/useClientNow';
-import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
-import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import { apiData, asArray, readJson } from '../../../src/lib/commander/apiShape';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
-import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
-import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
-import TvTakeoverOverlay from '../../../src/components/commander/displays/TvTakeoverOverlay';
-import TvEmergencyOverlay from '../../../src/components/commander/displays/TvEmergencyOverlay';
+import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
+import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
 import FloorStatusStrip from '../../../src/components/commander/displays/FloorStatusStrip';
 
 function formatCountdown(targetIso, nowMs) {
@@ -102,9 +100,9 @@ export default function LiveTournamentClockDisplay() {
     disabled: isPreview,
     screenReady: !loading,
   });
+  const { staleLabel, markGood } = useTvScreen();
   const bilingual = useVenueBilingualMode(venueId || null, router.query.bilingual || router.query.lang);
   const tr = bilingual.tr;
-  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
 
   // Hydrate immediately from reboot-resilient offline snapshot if booting during a Wi-Fi blip.
   useEffect(() => {
@@ -125,7 +123,8 @@ export default function LiveTournamentClockDisplay() {
         { cache: 'no-store', signal }
       );
       if (!res.ok) return;
-      const json = await res.json().catch(() => null);
+      const json = await readJson(res);
+      if (signal?.aborted) return;
       if (!json?.success) return;
       const payload = apiData(json);
       if (String(payload?.venue_id) !== String(venueId)) return;
@@ -139,6 +138,7 @@ export default function LiveTournamentClockDisplay() {
         upcoming: upcomingList,
       });
       setLoading(false);
+      markGood();
 
       if (!isPreview && active?.id && redirectedRef.current !== active.id) {
         redirectedRef.current = active.id;
@@ -155,7 +155,7 @@ export default function LiveTournamentClockDisplay() {
         router.replace(`/commander/displays/waitlist?${params.toString()}`).catch(() => {});
       }
     } catch { /* retry on next sync */ }
-  }, [venueId, isPreview, deviceId, fallbackMode, router]);
+  }, [venueId, isPreview, deviceId, fallbackMode, router, markGood]);
 
   useEffect(() => {
     if (!venueId) return undefined;
@@ -179,11 +179,20 @@ export default function LiveTournamentClockDisplay() {
         description="Auto-following poker room tournament clock display."
         noindex={true}
       />
-      <TvOrientationFrame orientation={orientation}>
+      <TvDisplayShell
+        screenName="Live Tournament Clock"
+        venueId={venueId || null}
+        venueName={venueName || ''}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        staleLabel={tr(staleLabel)}
+        isPreview={isPreview}
+      >
         <div
           className="h-screen w-screen overflow-hidden flex flex-col justify-between select-none"
           data-tv-live-clock-board="1"
-          style={{ background: '#040D18', color: '#F2F7FF' }}
+          style={{ height: 'var(--commander-public-viewport, 100vh)', background: '#040D18', color: '#F2F7FF' }}
         >
           {/* Header */}
           <header style={{
@@ -195,6 +204,7 @@ export default function LiveTournamentClockDisplay() {
             justifyContent: 'space-between',
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+              {isPreview && <DisplayPreviewBackButton />}
               <VenueBrandMark logo={venueLogo} fallbackLogo={venueFallbackLogo} name={venueName || 'Club Commander'} className="h-12 w-12 shrink-0 object-contain" />
               <div>
                 <div style={{ fontSize: 16, fontWeight: 800, letterSpacing: 2.5, textTransform: 'uppercase', color: '#BDD0E2' }}>
@@ -315,10 +325,7 @@ export default function LiveTournamentClockDisplay() {
 
           <FloorStatusStrip venueId={venueId || null} deviceConfig={deviceConfig} showPoweredBy={true} />
         </div>
-      </TvOrientationFrame>
-      <TvDimOverlay config={deviceConfig} venueName={venueName} />
-      <TvTakeoverOverlay venueId={venueId || null} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId || null} venueName={venueName} deviceConfig={deviceConfig} />
+      </TvDisplayShell>
     </>
   );
 }
