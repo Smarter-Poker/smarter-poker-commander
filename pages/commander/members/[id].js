@@ -614,7 +614,9 @@ export default function MemberProfile() {
     }
   }, [member, showIdImages]);
 
-  // Open unified StaffPinModal for protected mutations (reuses 5-minute role-matched PIN cache when valid)
+  // Open unified StaffPinModal for protected mutations (reuses 5-minute role-matched PIN cache
+  // only when the terminal's own signed-in session already holds the required role, preventing
+  // walk-away privilege escalation after a one-time manager override on a cashier terminal).
   const openPinPrompt = (title, subtitle, action, { requiredRoles = CASHIER_VIEW_ROLES } = {}) => {
     const roles = requiredRoles || CASHIER_VIEW_ROLES;
     const managerOnly = roles === MANAGER_ROLES
@@ -622,8 +624,9 @@ export default function MemberProfile() {
     const roleErrorMessage = managerOnly
       ? 'Manager PIN Required For This Action'
       : 'Insufficient Role Permissions';
+    const allowCache = hasRole(staffSession, roles);
 
-    const cachedStaff = getCachedVerifiedStaffPin(venueId, roles);
+    const cachedStaff = allowCache ? getCachedVerifiedStaffPin(venueId, roles) : null;
     if (cachedStaff && !submittingAction) {
       setSubmittingAction(true);
       Promise.resolve()
@@ -637,7 +640,7 @@ export default function MemberProfile() {
       return;
     }
 
-    setPinModal({ title, subtitle, action, requiredRoles: roles, roleErrorMessage });
+    setPinModal({ title, subtitle, action, requiredRoles: roles, roleErrorMessage, allowCache });
   };
 
   const handlePrintTimeSlip = async (receipt) => {
@@ -2199,9 +2202,10 @@ export default function MemberProfile() {
           venueId={venueId}
           title={pinModal?.title || 'Verify Staff PIN'}
           subtitle={pinModal?.subtitle || ''}
+          purpose="override"
           requiredRoles={pinModal?.requiredRoles || CASHIER_VIEW_ROLES}
           roleErrorMessage={pinModal?.roleErrorMessage || 'Insufficient Role Permissions'}
-          cachePin={true}
+          cachePin={Boolean(pinModal?.allowCache)}
           onVerified={async (verifiedStaff) => {
             if (!pinModal?.action) return;
             setSubmittingAction(true);

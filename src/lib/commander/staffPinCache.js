@@ -33,6 +33,31 @@ function getSessionStorage() {
   return null;
 }
 
+function getLocalStorage() {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function activeTerminalFingerprint() {
+  const ls = getLocalStorage();
+  if (!ls) return null;
+  try {
+    const raw = ls.getItem('commander_staff');
+    if (!raw) return '';
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return '';
+    return `${String(parsed.id ?? '')}|${String(parsed.venue_id ?? '')}|${String(parsed.role ?? '').toLowerCase()}`;
+  } catch {
+    return '';
+  }
+}
+
 function storageKeyFor(venueKey) {
   return `${STORAGE_PREFIX}${venueKey}`;
 }
@@ -52,52 +77,67 @@ export function cacheVerifiedStaffPin(venueId, staff) {
   const venueKey = normalizeVenueKey(venueId);
   if (!venueKey || !isValidCachedStaff(staff, venueKey)) return false;
 
+  const terminalFingerprint = activeTerminalFingerprint();
   const entry = {
     staff: { ...staff },
     expiresAt: Date.now() + PIN_CACHE_TTL_MS,
+    ...(terminalFingerprint !== null ? { terminalFingerprint } : {}),
   };
 
-  memoryCache.set(venueKey, entry);
-
+  let persistedToStorage = false;
   const storage = getSessionStorage();
   if (storage) {
     try {
       storage.setItem(storageKeyFor(venueKey), JSON.stringify(entry));
+      persistedToStorage = true;
     } catch {
-      // sessionStorage may be unavailable or full; in-memory cache still holds the entry.
+      // sessionStorage may be unavailable or full; in-memory cache holds fallback entry.
     }
   }
 
+  memoryCache.set(venueKey, { ...entry, persistedToStorage });
   return true;
 }
 
 /**
  * Read a cached verified staff session for `venueId` if unexpired, signed, matching
- * `venueId`, and satisfying `requiredRoles` (when provided).
+ * `venueId`, matching the active terminal session, and satisfying `requiredRoles`
+ * (when provided). When `sessionStorage` is available and held the entry, an external
+ * sweep (such as logout or staff switch) immediately invalidates the in-memory copy.
  * Returns a shallow copy of the verified staff object, or null.
  */
 export function getCachedVerifiedStaffPin(venueId, requiredRoles) {
   const venueKey = normalizeVenueKey(venueId);
   if (!venueKey) return null;
 
-  let entry = memoryCache.get(venueKey) || null;
-  if (!entry) {
-    const storage = getSessionStorage();
-    if (storage) {
-      try {
-        const raw = storage.getItem(storageKeyFor(venueKey));
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed && typeof parsed === 'object') {
-            entry = parsed;
-            memoryCache.set(venueKey, entry);
-          }
+  const storage = getSessionStorage();
+  let entry = null;
+
+  if (storage) {
+    try {
+      const raw = storage.getItem(storageKeyFor(venueKey));
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          entry = { ...parsed, persistedToStorage: true };
+          memoryCache.set(venueKey, entry);
         }
-      } catch {
-        clearCachedVerifiedStaffPin(venueKey);
-        return null;
+      } else {
+        const mem = memoryCache.get(venueKey) || null;
+        if (mem && !mem.persistedToStorage) {
+          entry = mem;
+        } else {
+          // External sessionStorage sweep (logout / staff switch) invalidates memoryCache.
+          memoryCache.delete(venueKey);
+          return null;
+        }
       }
+    } catch {
+      clearCachedVerifiedStaffPin(venueKey);
+      return null;
     }
+  } else {
+    entry = memoryCache.get(venueKey) || null;
   }
 
   if (!entry || typeof entry.expiresAt !== 'number' || !Number.isFinite(entry.expiresAt)) {
@@ -112,6 +152,16 @@ export function getCachedVerifiedStaffPin(venueId, requiredRoles) {
   }
 
   if (!isValidCachedStaff(entry.staff, venueKey)) {
+    clearCachedVerifiedStaffPin(venueKey);
+    return null;
+  }
+
+  const currentFingerprint = activeTerminalFingerprint();
+  if (
+    currentFingerprint !== null
+    && typeof entry.terminalFingerprint === 'string'
+    && entry.terminalFingerprint !== currentFingerprint
+  ) {
     clearCachedVerifiedStaffPin(venueKey);
     return null;
   }

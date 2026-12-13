@@ -183,6 +183,24 @@ describe('1. PUT /api/members/[id] manual_deduct, replay detection, UUID guard &
     });
     expect(resFloor.statusCode).toBe(403);
     expect(resFloor.body.code).toBe('FORBIDDEN');
+
+    // Negative time_balance_delta without card_action cannot bypass manager RBAC
+    const resCashierBypass = await put(CASHIER, { time_balance_delta: -30 });
+    expect(resCashierBypass.statusCode).toBe(403);
+    expect(resCashierBypass.body.code).toBe('FORBIDDEN');
+    expect(resCashierBypass.body.error).toBe('Manager Role Required To Deduct Card Time');
+
+    const resFloorBypass = await put(FLOOR, { time_balance_delta: -60 });
+    expect(resFloorBypass.statusCode).toBe(403);
+    expect(resFloorBypass.body.code).toBe('FORBIDDEN');
+
+    // Unknown card_action values are rejected with HTTP 400 (even for managers)
+    const resCashierUnknown = await put(CASHIER, { time_balance_delta: -30, card_action: 'adjustment' });
+    expect(resCashierUnknown.statusCode).toBe(400);
+
+    const resManagerUnknown = await put(MANAGER, { time_balance_delta: -30, card_action: 'adjustment' });
+    expect(resManagerUnknown.statusCode).toBe(400);
+
     expect(rpcArgs).toHaveLength(0);
   });
 
@@ -475,12 +493,14 @@ describe('3. pages/commander/members/[id].js source contracts', () => {
     expect(src).toContain('/api/commander/members/loyalty-sync');
   });
 
-  it('enforces MANAGER_ROLES on Deduct Time, Reverse Adjustment, and Ban/Reinstate while keeping CASHIER_VIEW_ROLES on Add Time, Suspend, and Notes via unified StaffPinModal + 5-min cache', () => {
+  it('enforces MANAGER_ROLES on Deduct Time, Reverse Adjustment, and Ban/Reinstate while keeping CASHIER_VIEW_ROLES on Add Time, Suspend, and Notes via unified StaffPinModal + scoped override cache', () => {
     expect(src).toContain('{ requiredRoles = CASHIER_VIEW_ROLES } = {}');
     expect(src).toContain('<StaffPinModal');
+    expect(src).toContain('purpose="override"');
+    expect(src).toContain('const allowCache = hasRole(staffSession, roles)');
     expect(src).toContain('getCachedVerifiedStaffPin(venueId, roles)');
     expect(src).toContain('requiredRoles={pinModal?.requiredRoles || CASHIER_VIEW_ROLES}');
-    expect(src).toContain('cachePin={true}');
+    expect(src).toContain('cachePin={Boolean(pinModal?.allowCache)}');
     expect(src).toContain('Manager PIN Required For This Action');
     expect(src).toContain('{ requiredRoles: isDeduct ? MANAGER_ROLES : CASHIER_VIEW_ROLES }');
     expect(src).toContain('{ requiredRoles: MANAGER_ROLES }');

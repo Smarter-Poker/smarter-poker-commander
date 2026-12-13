@@ -388,6 +388,7 @@ test.describe('Member Card Time Adjustments And Staff PIN Lockouts', () => {
     await expect.poll(() => verifyPinPayloads.length).toBe(1);
     expect(String(verifyPinPayloads[0].venue_id)).toBe(String(VENUE_ID));
     expect(verifyPinPayloads[0].pin_code).toBe('4821');
+    expect(verifyPinPayloads[0].purpose).toBe('override');
 
     await expect.poll(() => memberPutPayloads.length).toBe(1);
     expect(memberPutPayloads[0]).toMatchObject({

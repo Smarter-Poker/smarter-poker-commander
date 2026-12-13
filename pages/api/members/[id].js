@@ -460,9 +460,14 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
 
   if (body.time_balance_delta !== undefined || body.reverse_receipt_id !== undefined) {
     const reverse = body.reverse_receipt_id !== undefined;
+    const hasCardAction = body.card_action !== undefined && body.card_action !== null;
+    if (hasCardAction && body.card_action !== 'manual' && body.card_action !== 'manual_deduct') {
+      return res.status(400).json({ success: false, error: 'Invalid Time Balance Adjustment' });
+    }
     const manualAdd = body.card_action === 'manual';
     const manualDeduct = body.card_action === 'manual_deduct';
     const manual = manualAdd || manualDeduct;
+    const delta = Number(body.time_balance_delta);
     const uuid = UUID_RE;
     if (reverse && !isManagerActor) {
       return res.status(403).json({
@@ -471,14 +476,13 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
         error: 'Manager Role Required To Reverse Card Time',
       });
     }
-    if (manualDeduct && !isManagerActor) {
+    if ((manualDeduct || (!reverse && Number.isFinite(delta) && delta < 0)) && !isManagerActor) {
       return res.status(403).json({
         success: false,
         code: 'FORBIDDEN',
         error: 'Manager Role Required To Deduct Card Time',
       });
     }
-    const delta = Number(body.time_balance_delta);
     const hasNonStringReason = body.card_reason !== undefined && body.card_reason !== null && typeof body.card_reason !== 'string';
     const reason = typeof body.card_reason === 'string' ? body.card_reason.trim() : '';
     const op = body.card_operation_id;

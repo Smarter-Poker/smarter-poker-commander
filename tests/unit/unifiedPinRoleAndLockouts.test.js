@@ -37,6 +37,11 @@ const {
   getCachedVerifiedStaffPin,
   clearCachedVerifiedStaffPin,
 } = await import('../../src/lib/commander/staffPinCache.js');
+const {
+  SENSITIVE_SESSION_PREFIXES,
+  clearCommanderSessionStorage,
+  purgeSensitiveOperatorStorageSync,
+} = await import('../../src/lib/commanderLogout.js');
 const { MANAGER_ROLES, CASHIER_VIEW_ROLES } = await import('../../src/lib/commander/roleGuard.js');
 const { COMP_ROLES } = await import('../../src/components/commander/comps/tabs/compsShared.js');
 const { SATIN_DIALOG_IDS } = await import('../../src/components/commander/shared/staffRouteRegistry.js');
@@ -125,6 +130,71 @@ describe('staffPinCache: role-aware 5-minute verified Staff PIN cache', () => {
 
     clearCachedVerifiedStaffPin();
     expect(getCachedVerifiedStaffPin(202)).toBeNull();
+  });
+
+  it('invalidates memoryCache on external sessionStorage sweep, staff switch, and commanderLogout', () => {
+    const makeStorage = () => {
+      const map = new Map();
+      return {
+        get length() { return map.size; },
+        key: (i) => Array.from(map.keys())[i] ?? null,
+        getItem: (k) => (map.has(k) ? map.get(k) : null),
+        setItem: (k, v) => { map.set(String(k), String(v)); },
+        removeItem: (k) => { map.delete(String(k)); },
+        clear: () => { map.clear(); },
+      };
+    };
+    const origWindow = globalThis.window;
+    const origLocal = globalThis.localStorage;
+    const origSession = globalThis.sessionStorage;
+    const ls = makeStorage();
+    const ss = makeStorage();
+    globalThis.window = { localStorage: ls, sessionStorage: ss };
+    globalThis.localStorage = ls;
+    globalThis.sessionStorage = ss;
+
+    try {
+      ls.setItem('commander_staff', JSON.stringify({ id: 'mgr-1', venue_id: 1996, role: 'manager' }));
+      const signedMgr = { id: 'mgr-1', venue_id: 1996, role: 'manager', sig: 'hmac-mgr-1' };
+      expect(cacheVerifiedStaffPin(1996, signedMgr)).toBe(true);
+      expect(getCachedVerifiedStaffPin(1996, MANAGER_ROLES)?.id).toBe('mgr-1');
+
+      // External sessionStorage sweep (e.g., CommanderLayout.handleLogout) invalidates memoryCache immediately
+      ss.removeItem('cmd_verified_pin_1996');
+      expect(getCachedVerifiedStaffPin(1996, MANAGER_ROLES)).toBeNull();
+
+      // Re-cache, then switch commander_staff in localStorage -> cache immediately invalidates
+      expect(cacheVerifiedStaffPin(1996, signedMgr)).toBe(true);
+      expect(getCachedVerifiedStaffPin(1996, MANAGER_ROLES)?.id).toBe('mgr-1');
+      ls.setItem('commander_staff', JSON.stringify({ id: 'cash-2', venue_id: 1996, role: 'cashier' }));
+      expect(getCachedVerifiedStaffPin(1996, MANAGER_ROLES)).toBeNull();
+
+      // purgeSensitiveOperatorStorageSync & clearCommanderSessionStorage clear both prefix keys & memoryCache
+      ls.setItem('commander_staff', JSON.stringify({ id: 'mgr-1', venue_id: 1996, role: 'manager' }));
+      expect(cacheVerifiedStaffPin(1996, signedMgr)).toBe(true);
+      ss.setItem('commander.card_adj.[1996,"m1","manual",60,""]', 'uuid-1');
+      purgeSensitiveOperatorStorageSync();
+      expect(ss.getItem('cmd_verified_pin_1996')).toBeNull();
+      expect(ss.getItem('commander.card_adj.[1996,"m1","manual",60,""]')).toBeNull();
+      expect(getCachedVerifiedStaffPin(1996, MANAGER_ROLES)).toBeNull();
+
+      expect(cacheVerifiedStaffPin(1996, signedMgr)).toBe(true);
+      ss.setItem('commander.card_adj.[1996,"m1","manual",30,""]', 'uuid-2');
+      clearCommanderSessionStorage();
+      expect(ss.getItem('cmd_verified_pin_1996')).toBeNull();
+      expect(ss.getItem('commander.card_adj.[1996,"m1","manual",30,""]')).toBeNull();
+      expect(getCachedVerifiedStaffPin(1996, MANAGER_ROLES)).toBeNull();
+
+      expect(SENSITIVE_SESSION_PREFIXES).toContain('cmd_verified_pin_');
+      expect(SENSITIVE_SESSION_PREFIXES).toContain('commander.card_adj.');
+      const layoutSrc = readRepo('vendor/commander-shared/src/components/commander/shared/CommanderLayout.jsx');
+      expect(layoutSrc).toContain("'cmd_verified_pin_'");
+      expect(layoutSrc).toContain("'commander.card_adj.'");
+    } finally {
+      globalThis.window = origWindow;
+      globalThis.localStorage = origLocal;
+      globalThis.sessionStorage = origSession;
+    }
   });
 
   it('persists to and hydrates from sessionStorage per venueId', () => {
