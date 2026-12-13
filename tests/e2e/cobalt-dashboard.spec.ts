@@ -2435,21 +2435,52 @@ test('cashier totals and game and leaderboard actions fit the phone and desktop'
 test.describe('Earned Rewards For Home Game Operators', () => {
   test.use({ staffTier: 'home_game' });
 
-  test('Settings saves venue reward rules and reads the updated values on reload', async ({ page, dashboard }) => {
+  test('Settings sets up venue rewards from 5 pre-made templates, customizes fields, and reads updated values on reload', async ({ page, dashboard }) => {
     expect(dashboard).toBeDefined(); // Installs the isolated Home Game fixture.
-    let rules = { enabled: true, points_per_hour: 10, gold_points: 100, platinum_points: 250, vip_points: 500, max_session_hours: 24, revision: null as string | null };
+    let configured = false;
+    let rules = {
+      enabled: false,
+      template_key: 'classic_club',
+      program_name: 'Earned Venue Rewards',
+      points_per_hour: 10,
+      gold_points: 100,
+      platinum_points: 250,
+      vip_points: 500,
+      max_session_hours: 24,
+      standard_label: 'Standard',
+      gold_label: 'Gold',
+      platinum_label: 'Platinum',
+      vip_label: 'VIP',
+      standard_perk: '',
+      gold_perk: '',
+      platinum_perk: '',
+      vip_perk: '',
+      revision: null as string | null,
+    };
     let saves = 0;
     await page.route(/\/api\/(?:commander\/)?memberships\/rewards\?/, async route => {
       const request = route.request();
       expect(new URL(request.url()).searchParams.get('venue_id')).toBe('990001');
       if (request.method() === 'PUT') {
-        expect(request.postDataJSON()).toEqual({
-          enabled: true, points_per_hour: 20, gold_points: 100, platinum_points: 250, vip_points: 500, max_session_hours: 12, expected_revision: null,
+        const body = request.postDataJSON();
+        expect(body).toMatchObject({
+          enabled: true,
+          template_key: 'grinders_club',
+          program_name: 'House Grinders Custom',
+          points_per_hour: 20,
+          gold_label: 'All-Star',
+          gold_points: 250,
+          platinum_points: 750,
+          vip_points: 1500,
+          max_session_hours: 12,
+          expected_revision: null,
         });
         saves += 1;
-        rules = { ...rules, points_per_hour: 20, max_session_hours: 12, revision: '10000000-0000-4000-8000-000000000002' };
+        configured = true;
+        const { expected_revision: _rev, ...savedRules } = body;
+        rules = { ...rules, ...savedRules, revision: '10000000-0000-4000-8000-000000000002' };
       }
-      await route.fulfill({ json: { success: true, data: { rules, can_edit: true } } });
+      await route.fulfill({ json: { success: true, data: { configured, rules, can_edit: true } } });
     });
     await page.route('**/api/commander/staff/verify-pin', async route => {
       expect(route.request().postDataJSON()).toMatchObject({ venue_id: 990001, pin_code: '5148' });
@@ -2460,50 +2491,83 @@ test.describe('Earned Rewards For Home Game Operators', () => {
     await page.getByPlaceholder('• • • •').fill('5148');
     await page.getByRole('button', { name: 'Unlock' }).click();
     const rewards = page.getByRole('region', { name: 'Earned Venue Rewards' });
-    const ladder = rewards.getByRole('list', { name: 'Rewards Tier Ladder' }).getByRole('listitem');
-    await expect(ladder).toHaveText(['StandardStarting Tier', 'Gold100 Points', 'Platinum250 Points', 'VIP500 Points']);
-    await expect(rewards.getByRole('spinbutton', { name: 'Points Per Hour' })).toHaveValue('10');
+    await expect(rewards.getByRole('button', { name: 'Set Up Earned Rewards Program' })).toBeVisible();
+    await rewards.getByRole('button', { name: 'Set Up Earned Rewards Program' }).click();
+    await expect(rewards.locator('[data-reward-template]')).toHaveCount(5);
+    await rewards.locator('[data-reward-template="grinders_club"]').click();
+    await rewards.getByLabel('Program Name', { exact: true }).fill('House Grinders Custom');
+    await rewards.getByLabel('Gold Tier Name', { exact: true }).fill('All-Star');
     await rewards.getByRole('spinbutton', { name: 'Points Per Hour' }).fill('20');
-    await expect(rewards.getByRole('spinbutton', { name: 'Longest Sitting Counted (Hours)' })).toHaveValue('24');
     await rewards.getByRole('spinbutton', { name: 'Longest Sitting Counted (Hours)' }).fill('12');
     await rewards.getByRole('button', { name: 'Save Rewards Rules' }).click();
     await expect(rewards.getByRole('status')).toHaveText('Rewards Rules Saved');
     await page.reload();
+    await expect(rewards.getByRole('heading', { name: 'House Grinders Custom' })).toBeVisible();
     await expect(rewards.getByRole('spinbutton', { name: 'Points Per Hour' })).toHaveValue('20');
     await expect(rewards.getByRole('spinbutton', { name: 'Longest Sitting Counted (Hours)' })).toHaveValue('12');
     expect(saves).toBe(1);
   });
 });
 
-test('Membership Plans shows four standard access periods and excludes sale of earned tiers', async ({ page, dashboard }) => {
+test('Membership Plans hides Earned Venue Rewards until configured and excludes sale of earned tiers', async ({ page, dashboard }) => {
   expect(dashboard).toBeDefined();
   const plans = [
     ...['Daily', 'Weekly', 'Monthly', 'Yearly'].map((name, index) => ({
       id: `fixture-plan-${index}`, tier: name.toLowerCase(), name: `${name} Membership`, is_active: true,
-      [`price_${name.toLowerCase()}`]: 10 + index,
+      [`price_${name.toLowerCase()}`]: name === 'Monthly' ? 30 : 10 + index,
     })),
     { id: 'fixture-legacy-vip', tier: 'vip', name: 'VIP Membership', is_active: true, price_monthly: 50 },
   ];
+  let configured = false;
   await page.route(/\/api\/(?:commander\/)?membership-plans\?/, route =>
     route.fulfill({ json: { success: true, data: { plans } } }));
   await page.route(/\/api\/(?:commander\/)?memberships\/rewards\?/, route => route.fulfill({ json: {
-    success: true, data: { can_edit: true, rules: { enabled: true, points_per_hour: 10, gold_points: 100, platinum_points: 250, vip_points: 500, revision: null } },
+    success: true,
+    data: {
+      configured,
+      can_edit: true,
+      rules: {
+        enabled: configured,
+        template_key: 'classic_club',
+        program_name: 'Earned Venue Rewards',
+        points_per_hour: 10,
+        gold_points: 100,
+        platinum_points: 250,
+        vip_points: 500,
+        max_session_hours: 24,
+        standard_label: 'Standard',
+        gold_label: 'Gold',
+        platinum_label: 'Platinum',
+        vip_label: 'VIP',
+        standard_perk: '',
+        gold_perk: '',
+        platinum_perk: '',
+        vip_perk: '',
+        revision: configured ? '10000000-0000-4000-8000-000000000002' : null,
+      },
+    },
   } }));
   await page.route('**/api/commander/staff/verify-pin', route =>
     route.fulfill({ json: { success: true, data: { valid: true, staff: { id: 'local-fixture-owner', role: 'owner', venue_id: 990001 } } } }));
   await page.goto('/commander/membership-plans');
   const gate = page.getByRole('heading', { name: 'Access Restricted' });
-  await expect(gate.or(page.getByRole('region', { name: 'Earned Venue Rewards' }))).toBeVisible();
+  const paid = page.getByRole('region', { name: 'Membership Plans', exact: true });
+  await expect(gate.or(paid)).toBeVisible();
   if (await gate.isVisible()) {
     await page.getByPlaceholder('• • • •').fill('5148');
     await page.getByRole('button', { name: 'Unlock' }).click();
   }
-  const paid = page.getByRole('region', { name: 'Membership Plans', exact: true });
   for (const period of ['Daily', 'Weekly', 'Monthly', 'Yearly']) {
     await expect(paid.getByRole('heading', { name: `${period} Membership`, exact: true })).toBeVisible();
     await expect(paid.getByText(period, { exact: true })).toBeVisible();
   }
   await expect(paid.getByRole('heading', { name: 'VIP Membership' })).toHaveCount(0);
+  // Hidden until the owner sets up an Earned Venue Rewards program
+  await expect(page.getByRole('region', { name: 'Earned Venue Rewards' })).toHaveCount(0);
+
+  // Once configured & enabled, Earned Venue Rewards appears with the venue's tier ladder
+  configured = true;
+  await page.reload();
   await expect(page.getByRole('region', { name: 'Earned Venue Rewards' }).getByRole('list', { name: 'Rewards Tier Ladder' }).getByRole('listitem'))
     .toHaveText(['StandardStarting Tier', 'Gold100 Points', 'Platinum250 Points', 'VIP500 Points']);
 });

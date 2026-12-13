@@ -8,11 +8,12 @@
  *  - ?existing=1                   -> pre-select existing Smarter.Poker account
  */
 import { useState, useEffect, useMemo, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import Image from 'next/image';
 import Head from 'next/head';
 import Link from 'next/link';
-import { Check, Eye, EyeOff, Loader2, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { Award, Check, Eye, EyeOff, Loader2, Moon, ShieldCheck, Sun } from 'lucide-react';
 import {
   normalizeThemeChoice,
   readStoredThemeMode,
@@ -33,6 +34,16 @@ import {
 } from '../../src/lib/commander/tierConfig';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
+import {
+  buildRewardRulesFromTemplate,
+  buildRewardRulesPayload,
+  parseRewardRules,
+} from '../../src/lib/commander/venueRewards';
+
+const RewardProgramCustomizer = dynamic(
+  () => import('../../src/components/commander/members/RewardProgramCustomizer'),
+  { ssr: false }
+);
 
 const TIERS = {
   home_game: {
@@ -162,6 +173,10 @@ export default function RegisterPage() {
     writeCachedVenueTheme({ default_theme: normalized });
     syncCurrentDocumentTheme({ pathname: '/commander/register' });
   };
+
+  // Step 2: Optional Earned Venue Rewards Program (hidden until opted in)
+  const [wantRewards, setWantRewards] = useState(false);
+  const [rewardsDraft, setRewardsDraft] = useState(() => buildRewardRulesFromTemplate('classic_club'));
 
   // Step 3: Plan & Terms
   const [selectedTier, setSelectedTier] = useState(lockedTier || 'home_game');
@@ -396,6 +411,13 @@ export default function RegisterPage() {
           return false;
         }
       }
+      if (wantRewards) {
+        const candidate = buildRewardRulesPayload({ ...rewardsDraft, enabled: true });
+        if (!parseRewardRules(candidate)) {
+          setError('Enter A Valid Program Name, Tier Names, Hourly Rate, And Increasing Tier Point Thresholds For Your Earned Rewards Program');
+          return false;
+        }
+      }
     }
 
     if (stepNum === 3 && !agreedToTerms) {
@@ -580,6 +602,9 @@ export default function RegisterPage() {
           selectedTier,
           existingAccount,
           skipPayment: true,
+          rewardsSetup: wantRewards
+            ? { wantRewards: true, rules: buildRewardRulesPayload({ ...rewardsDraft, enabled: true }) }
+            : { wantRewards: false },
         }),
         signal: abortController.signal,
       });
@@ -1209,6 +1234,78 @@ export default function RegisterPage() {
                 </div>
               </div>
 
+              {/* Optional Earned Venue Rewards Program Setup */}
+              <div className="pt-4 border-t border-[#445E77]/70 space-y-3">
+                <div>
+                  <label className="block text-sm font-semibold text-[#F2F7FF] mb-1">
+                    Would You Like An Earned Venue Rewards Program?
+                  </label>
+                  <p className="text-xs text-[#9FB3C8]">
+                    Optional. Players Earn Points And Tiers From Tracked Play. Earned Venue Rewards Stay Hidden On Your Membership Plans Page Until You Set Them Up.
+                  </p>
+                </div>
+                <div
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                  role="radiogroup"
+                  aria-label="Earned Venue Rewards Program"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={!wantRewards}
+                    data-register-rewards-choice="no"
+                    onClick={() => setWantRewards(false)}
+                    className={`p-3.5 rounded-xl border-2 text-left transition-all ${
+                      !wantRewards
+                        ? 'border-[#1054AE] ring-2 ring-[#1054AE]/30'
+                        : 'border-[#445E77] hover:border-[#5A7590]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-[#F2F7FF]">No, Keep Hidden For Now</span>
+                      {!wantRewards && <Check className="w-4 h-4 text-[#1054AE] shrink-0" aria-hidden="true" />}
+                    </div>
+                    <p className="text-xs text-[#9FB3C8] mt-1">
+                      Leave Earned Rewards Off And Hidden. You Can Set Up A Program Anytime Later In Settings.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={wantRewards}
+                    data-register-rewards-choice="yes"
+                    onClick={() => setWantRewards(true)}
+                    className={`p-3.5 rounded-xl border-2 text-left transition-all ${
+                      wantRewards
+                        ? 'border-[#1054AE] ring-2 ring-[#1054AE]/30'
+                        : 'border-[#445E77] hover:border-[#5A7590]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#F2F7FF]">
+                        <Award className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        Yes, Set Up Earned Rewards
+                      </span>
+                      {wantRewards && <Check className="w-4 h-4 text-[#1054AE] shrink-0" aria-hidden="true" />}
+                    </div>
+                    <p className="text-xs text-[#9FB3C8] mt-1">
+                      Pick From 5 Pre-Made Templates And Customize Every Tier Name, Rate, Threshold, And Perk.
+                    </p>
+                  </button>
+                </div>
+
+                {wantRewards && (
+                  <div className="p-4 rounded-xl border border-[#445E77] bg-[#040D18]/70 space-y-3">
+                    <RewardProgramCustomizer
+                      rules={rewardsDraft}
+                      onChange={setRewardsDraft}
+                      showEnableToggle={false}
+                    />
+                  </div>
+                )}
+              </div>
+
               {/* Inline Terms + Plan Summary when ?tier= locks the plan (Step 3 skipped) */}
               {lockedTier && (
                 <div className="border-t border-[#445E77] pt-5 mt-5 space-y-4">
@@ -1384,6 +1481,14 @@ export default function RegisterPage() {
                     <span className="text-[#F2F7FF]">
                       {TIERS[selectedTier]?.name || selectedTier}{' '}
                       {COMMANDER_FREE_MODE ? `(${COMMANDER_FREE_TAGLINE})` : '(First Month $1)'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-[#9FB3C8]">Earned Rewards</span>
+                    <span className="text-[#F2F7FF] text-right">
+                      {wantRewards
+                        ? `${rewardsDraft.program_name || 'Earned Venue Rewards'} (Enabled)`
+                        : 'Hidden Until Set Up In Settings'}
                     </span>
                   </div>
                 </div>

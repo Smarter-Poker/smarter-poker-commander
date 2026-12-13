@@ -417,10 +417,10 @@ describe('4. Self-exclusion and ban gate hardening', () => {
   });
 
   it('filters banned and self-excluded members out of drawing add_qualifying so total_tickets is not inflated', async () => {
-    const now = Date.now();
-    const start = new Date(now - 3 * 3600000).toISOString();
-    const end = new Date(now - 60000).toISOString();
-    const todayKey = businessDateKey(new Date(), 'America/Chicago', 0);
+    const todayKey = '2026-06-15';
+    const start = '2026-06-15T15:00:00.000Z';
+    const end = '2026-06-15T17:59:00.000Z';
+    const now = Date.parse('2026-06-15T18:00:00.000Z');
 
     seed({
       commander_promotions: [{
