@@ -161,14 +161,59 @@ describe('legitimate registration still works', () => {
     expect(state.db.tables.commander_staff[0]).toMatchObject({ venue_id: 9, role: 'owner', user_id: 'new-user-1' });
   });
 
-  it('the signed-in owner may re-run registration for their own room; owner and Stripe links are kept', async () => {
-    state.db = createMemoryDb(seedClaimedRoom());
+  it('the signed-in owner may re-run registration for their own room; owner, Stripe links, and existing desk_customization are kept', async () => {
+    state.db = createMemoryDb({
+      ...seedClaimedRoom(),
+      commander_venue_settings: [{
+        venue_id: 7,
+        desk_customization: {
+          player_boxes: [{ id: 'box-1', balance: 5000 }],
+          tc_config: {
+            device_credential_version: 4,
+            kiosk_exit_pin: '9911',
+            theme_config: { default_theme: 'dark', kiosk_theme: 'dark', display_theme: 'dark', auto_schedule: { enabled: true, light_start: '08:00', dark_start: '19:00' } },
+          },
+        },
+        updated_at: '2026-12-10T00:00:00Z',
+      }],
+    });
     state.db.tables.poker_venues[0].commander_enabled = false;
     state.db.users['victim-token'] = { id: VICTIM, email: 'owner@luckyriver.test' };
-    const res = await run(request({ club: { ...ROOM, city: 'Austin', state: 'TX' }, owner: { email: 'owner@luckyriver.test' }, existingAccount: true, token: 'victim-token' }));
+    const res = await run(request({ club: { ...ROOM, city: 'Austin', state: 'TX', defaultTheme: 'light' }, owner: { email: 'owner@luckyriver.test' }, existingAccount: true, token: 'victim-token' }));
     expect(res.statusCode).toBe(200);
     expect(state.db.tables.poker_venues[0]).toMatchObject({ claimed_by: VICTIM, claimed_at: '2026-01-01T00:00:00Z', commander_enabled: true });
     expect(state.db.tables.commander_subscriptions[0]).toMatchObject({ owner_id: VICTIM, stripe_customer_id: 'cus_victim', stripe_subscription_id: 'sub_victim' });
     expect(state.db.tables.commander_staff).toHaveLength(1);
+    // Re-registration on an already-owned room must NOT overwrite existing theme/desk_customization.
+    expect(state.db.rpcCalls.filter((c) => c.fn === 'fn_commander_desk_patch')).toHaveLength(0);
+    expect(state.db.writes.filter((w) => w.table === 'commander_venue_settings')).toHaveLength(0);
+    expect(state.db.tables.commander_venue_settings[0].desk_customization.tc_config).toMatchObject({
+      device_credential_version: 4,
+      kiosk_exit_pin: '9911',
+      theme_config: { default_theme: 'dark', kiosk_theme: 'dark', display_theme: 'dark' },
+    });
+    expect(state.db.tables.commander_venue_settings[0].desk_customization.player_boxes).toEqual([{ id: 'box-1', balance: 5000 }]);
+  });
+
+  it('a new room choosing defaultTheme: light writes ONLY tc_config.theme_config via atomic fn_commander_desk_patch', async () => {
+    state.db = createMemoryDb({ ...seedClaimedRoom(), commander_venue_settings: [] });
+    const res = await run(request({
+      club: { name: 'Sunny Day Poker', address: '42 Daylight Blvd', city: 'Phoenix', state: 'AZ', defaultTheme: 'light' },
+      owner: { email: 'sunny@owner.test', password: 'Xy12345678!' },
+    }));
+    expect(res.statusCode).toBe(200);
+    const venue = state.db.tables.poker_venues.find((r) => r.name === 'Sunny Day Poker');
+    expect(venue).toBeTruthy();
+    const patchCalls = state.db.rpcCalls.filter((c) => c.fn === 'fn_commander_desk_patch');
+    expect(patchCalls).toHaveLength(1);
+    expect(patchCalls[0].args).toMatchObject({
+      p_venue_id: venue.id,
+      p_path: ['tc_config', 'theme_config'],
+      p_value: { default_theme: 'light', kiosk_theme: 'follow', display_theme: 'dark' },
+    });
+    expect(state.db.writes.filter((w) => w.table === 'commander_venue_settings' && w.op !== 'rpc:fn_commander_desk_patch')).toHaveLength(0);
+    expect(state.db.writes.filter((w) => w.table === 'commander_venue_settings' && w.op === 'rpc:fn_commander_desk_patch')).toHaveLength(1);
+    const settingsRow = state.db.tables.commander_venue_settings.find((r) => r.venue_id === venue.id);
+    expect(settingsRow?.desk_customization?.tc_config?.theme_config?.default_theme).toBe('light');
   });
 });

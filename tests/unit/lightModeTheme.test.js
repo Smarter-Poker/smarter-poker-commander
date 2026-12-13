@@ -17,7 +17,7 @@ import {
   buildThemeBootScript,
 } from '../../vendor/commander-shared/src/lib/commander/themeMode.js';
 import { validateThemeConfig } from '../../pages/api/settings.js';
-import { buildInitialVenueThemeConfig } from '../../pages/api/create-subscription.js';
+import { buildInitialVenueThemeConfig, registrationFieldError } from '../../pages/api/create-subscription.js';
 import { onboardingFieldError } from '../../pages/api/onboarding/request.js';
 
 const ROOT = join(__dirname, '..', '..');
@@ -85,9 +85,15 @@ describe('API validation & persistence contracts for Light Mode', () => {
     expect(validateThemeConfig({ display_theme: 'blue' })).toBeTruthy();
     expect(validateThemeConfig({ auto_schedule: { enabled: 'yes' } })).toBeTruthy();
     expect(validateThemeConfig({ auto_schedule: { light_start: '25:99' } })).toBeTruthy();
+    // Non-string types must reject cleanly instead of coercing
+    expect(validateThemeConfig({ default_theme: ['light'] })).toBeTruthy();
+    expect(validateThemeConfig({ kiosk_theme: 123 })).toBeTruthy();
+    expect(validateThemeConfig({ display_theme: {} })).toBeTruthy();
+    expect(validateThemeConfig({ auto_schedule: { light_start: 700 } })).toBeTruthy();
+    expect(validateThemeConfig({ auto_schedule: { dark_start: ['18:00'] } })).toBeTruthy();
   });
 
-  it('builds valid initial venue theme_config on registration', () => {
+  it('builds valid initial venue theme_config on registration and enforces atomic CMD-RPC persistence', () => {
     expect(buildInitialVenueThemeConfig('light')).toEqual({
       default_theme: 'light',
       kiosk_theme: 'follow',
@@ -95,6 +101,17 @@ describe('API validation & persistence contracts for Light Mode', () => {
       auto_schedule: { enabled: false, light_start: '07:00', dark_start: '18:00' },
     });
     expect(buildInitialVenueThemeConfig(undefined).default_theme).toBe('dark');
+    expect(registrationFieldError({ clubInfo: { defaultTheme: 'light' } })).toBeNull();
+    expect(registrationFieldError({ clubInfo: { defaultTheme: ['light'] } })).toBeTruthy();
+    expect(registrationFieldError({ clubInfo: { defaultTheme: 'x'.repeat(24) } })).toBeTruthy();
+
+    // Regression guard: Step 5.6 must write via atomic setDeskKey (fn_commander_desk_patch),
+    // never raw commander_venue_settings upsert, and skip already-owned venues.
+    const createSub = read('pages/api/create-subscription.js');
+    expect(createSub).toContain("from '../../src/lib/commander/deskCustomizationWrite'");
+    expect(createSub).toContain("path: ['tc_config', 'theme_config']");
+    expect(createSub).toContain('isExistingOwnedVenue');
+    expect(createSub).not.toContain(".from('commander_venue_settings')");
   });
 
   it('accepts preferredTheme in onboarding lead validation', () => {

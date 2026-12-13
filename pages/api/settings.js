@@ -170,13 +170,13 @@ export function validateThemeConfig(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return 'Theme Config Must Be An Object';
   }
-  if (raw.default_theme !== undefined && !['dark', 'light'].includes(String(raw.default_theme).toLowerCase())) {
+  if (raw.default_theme !== undefined && (typeof raw.default_theme !== 'string' || !['dark', 'light'].includes(raw.default_theme.toLowerCase()))) {
     return 'Default Theme Must Be Dark Or Light';
   }
-  if (raw.kiosk_theme !== undefined && !['follow', 'dark', 'light'].includes(String(raw.kiosk_theme).toLowerCase())) {
+  if (raw.kiosk_theme !== undefined && (typeof raw.kiosk_theme !== 'string' || !['follow', 'dark', 'light'].includes(raw.kiosk_theme.toLowerCase()))) {
     return 'Kiosk Theme Must Be Follow, Dark, Or Light';
   }
-  if (raw.display_theme !== undefined && !['follow', 'dark', 'light'].includes(String(raw.display_theme).toLowerCase())) {
+  if (raw.display_theme !== undefined && (typeof raw.display_theme !== 'string' || !['follow', 'dark', 'light'].includes(raw.display_theme.toLowerCase()))) {
     return 'Display Theme Must Be Follow, Dark, Or Light';
   }
   if (raw.auto_schedule !== undefined) {
@@ -187,10 +187,10 @@ export function validateThemeConfig(raw) {
     if (sched.enabled !== undefined && typeof sched.enabled !== 'boolean') {
       return 'Auto Schedule Enabled Must Be True Or False';
     }
-    if (sched.light_start !== undefined && sched.light_start !== '' && !HH_MM_RE.test(String(sched.light_start))) {
+    if (sched.light_start !== undefined && sched.light_start !== '' && (typeof sched.light_start !== 'string' || !HH_MM_RE.test(sched.light_start))) {
       return 'Light Mode Start Time Must Be In HH:MM Format';
     }
-    if (sched.dark_start !== undefined && sched.dark_start !== '' && !HH_MM_RE.test(String(sched.dark_start))) {
+    if (sched.dark_start !== undefined && sched.dark_start !== '' && (typeof sched.dark_start !== 'string' || !HH_MM_RE.test(sched.dark_start))) {
       return 'Dark Mode Start Time Must Be In HH:MM Format';
     }
   }

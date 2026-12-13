@@ -12,6 +12,7 @@ import { COMMANDER_FREE_MODE } from '../../src/lib/commander/tierConfig';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { signupNetworkRefusal } from '../../src/lib/commander/signupNetwork';
 import { noteWrite } from '../../src/lib/commander/writeGuard';
+import { setDeskKey } from '../../src/lib/commander/deskCustomizationWrite';
 import { callBilling } from '../../src/lib/commander/billingRelay';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { verifyPhoneProof } from '../../src/lib/commander/phoneProof';
@@ -145,7 +146,7 @@ export async function resolveVenueClaim(sb, { name, address, callerId }) {
 // exhausted the function's memory. The Register page offers 1 to 200 tables.
 export const MAX_REGISTER_TABLES = 200;
 const REGISTER_TEXT_LIMITS = Object.freeze({
-  name: 120, address: 200, city: 80, state: 40, zip: 20, phone: 40, email: 254, website: 300,
+  name: 120, address: 200, city: 80, state: 40, zip: 20, phone: 40, email: 254, website: 300, defaultTheme: 16,
 });
 
 /** Error message for an out-of-bounds registration form, or null. Pure. */
@@ -725,43 +726,24 @@ export default async function handler(req, res) {
       }
 
       // ─── 5.6 Initial venue appearance / theme preference (best-effort) ──
-      const requestedDefaultTheme = clubInfo?.defaultTheme ? normalizeThemeChoice(clubInfo.defaultTheme) : null;
-      if (requestedDefaultTheme && venueId) {
+      // Only seed theme_config when creating or claiming a new room; never
+      // overwrite an already-owned room's saved theme/kiosk/display/schedule
+      // overrides on re-registration. Writes go through the row-locked atomic
+      // fn_commander_desk_patch RPC (setDeskKey) so sibling desk_customization
+      // keys (credentials, pins, vault/markers/fills) can never be clobbered.
+      const isExistingOwnedVenue = Boolean(existingVenue && claim?.owned);
+      const rawDefaultTheme = typeof clubInfo?.defaultTheme === 'string' ? clubInfo.defaultTheme.trim() : '';
+      if (!isExistingOwnedVenue && rawDefaultTheme && venueId) {
         try {
+          const requestedDefaultTheme = normalizeThemeChoice(rawDefaultTheme);
           const initialThemeConfig = buildInitialVenueThemeConfig(requestedDefaultTheme);
-          const { data: existingSettings, error: existingSettingsErr } = await getSupabase()
-            .from('commander_venue_settings')
-            .select('desk_customization')
-            .eq('venue_id', venueId)
-            .maybeSingle();
-          if (existingSettingsErr) {
-            console.warn('[create-subscription] existing venue settings lookup failed:', existingSettingsErr.message || existingSettingsErr);
-          }
-          const currentDesk =
-            existingSettings?.desk_customization && typeof existingSettings.desk_customization === 'object'
-              ? { ...existingSettings.desk_customization }
-              : {};
-          const currentTc =
-            currentDesk.tc_config && typeof currentDesk.tc_config === 'object'
-              ? { ...currentDesk.tc_config }
-              : {};
-          const themeWriteResult = await getSupabase()
-            .from('commander_venue_settings')
-            .upsert(
-              {
-                venue_id: venueId,
-                desk_customization: {
-                  ...currentDesk,
-                  tc_config: {
-                    ...currentTc,
-                    theme_config: initialThemeConfig,
-                  },
-                },
-                updated_at: new Date().toISOString(),
-              },
-              { onConflict: 'venue_id' }
-            );
-          noteWrite(themeWriteResult, 'create-subscription:commander_venue_settings.theme_config');
+          const themeWriteResult = await setDeskKey(getSupabase(), {
+            venueId,
+            path: ['tc_config', 'theme_config'],
+            value: initialThemeConfig,
+            updatedBy: userId,
+          });
+          noteWrite(themeWriteResult, 'create-subscription:commander_venue_settings.theme_config', { venueId });
         } catch (e) {
           console.warn('[create-subscription] theme_config init failed (non-critical):', e?.message || e);
         }
