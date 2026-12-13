@@ -802,13 +802,18 @@ test('a delayed phone refresh cannot overwrite the confirmed extension', async (
   const oldDeadline = '2026-12-10T21:04:00Z';
   const extendedDeadline = '2026-12-10T21:19:00Z';
   let extended = false;
-  let reads = 0;
+  let delayNextRead = false;
+  let delayedReadStarted = false;
   let releaseDelayed!: () => void;
   const delayed = new Promise<void>(resolve => { releaseDelayed = resolve; });
   await page.route('**/api/commander/waitlist/refresh-race', async route => {
     const data = { id: 'refresh-race', venue_id: venueId, status: 'called', player_name: 'Alex', game_type: 'NLH', stakes: '1/2',
       call_expires_at: extended ? extendedDeadline : oldDeadline, arrival_extension_used: extended, venue_time_zone: 'America/Chicago' };
-    if (++reads === 2) await delayed;
+    if (delayNextRead) {
+      delayNextRead = false;
+      delayedReadStarted = true;
+      await delayed;
+    }
     await route.fulfill({ json: { success: true, data } });
   });
   await page.route('**/api/commander/waitlist/checkin', route => {
@@ -817,12 +822,16 @@ test('a delayed phone refresh cannot overwrite the confirmed extension', async (
   });
   await page.goto('/commander/waitlist/status/refresh-race?k=fixture');
   await expect(page.locator('time[datetime="' + oldDeadline + '"]')).toBeVisible();
-  await page.clock.fastForward(15_000);
-  await expect.poll(() => reads).toBe(2);
-  await page.getByRole('button', { name: 'On My Way (+15m)' }).click();
-  await expect(page.getByRole('button', { name: 'Extension Used' })).toBeDisabled();
   const staleResponse = page.waitForResponse(response => response.url().endsWith('/waitlist/refresh-race'));
-  releaseDelayed();
+  delayNextRead = true;
+  try {
+    await page.clock.fastForward(15_000);
+    await expect.poll(() => delayedReadStarted).toBe(true);
+    await page.getByRole('button', { name: 'On My Way (+15m)' }).click();
+    await expect(page.getByRole('button', { name: 'Extension Used' })).toBeDisabled();
+  } finally {
+    releaseDelayed();
+  }
   await staleResponse;
   await page.clock.runFor(150);
   await expect(page.locator('time[datetime="' + extendedDeadline + '"]')).toBeVisible();
