@@ -1,3 +1,4 @@
+import { SatinButton, SatinPanel } from '../shared/Satin';
 import { useState } from 'react';
 import { normalizeStructure } from '../../../lib/commander/structureValidation';
 import { analyzeBlindStructure, estimateDuration, formatChips, getGameVariantLabel } from './tournamentTemplates';
@@ -14,13 +15,13 @@ export function templateFacts(template) {
     const facts = {
         'Buy-In + Fee': '$' + Number(template.buyin_amount || 0).toLocaleString() + ' + $' + Number(template.buyin_fee || 0).toLocaleString(),
         'Starting Stack': formatChips(template.starting_chips || 0) + ' · ' + stats.startingBB + ' BB',
-        'Level Length': lengths.length ? (min === max ? min : min + '–' + max) + ' min' : 'Unspecified',
+        'Level Length': lengths.length ? (min === max ? min : min + '–' + max) + ' Min' : 'Unspecified',
         'Game': variantLabel,
-        'First Break': firstBreak < 0 ? 'None Scheduled' : 'After L' + firstBreak + ' · ' + levels[firstBreak].duration + ' min',
+        'First Break': firstBreak < 0 ? 'None Scheduled' : 'After L' + firstBreak + ' · ' + levels[firstBreak].duration + ' Min',
         'Est. Duration': template.estimated_duration || estimateDuration(levels),
     };
     if (dinnerBreak) {
-        facts['Dinner Break'] = dinnerBreak.duration + ' min';
+        facts['Dinner Break'] = dinnerBreak.duration + ' Min';
     }
     if (template.is_multi_day) {
         const flightCount = Array.isArray(template.flights) && template.flights.length > 0 ? template.flights.length : 1;
@@ -47,8 +48,8 @@ export default function TemplateComparison({ templates, onLaunch }) {
     const allKeys = selected.every(Boolean)
         ? Array.from(new Set([...Object.keys(facts[0]), ...Object.keys(facts[1])]))
         : [];
-    return <details className="cmd-panel p-4">
-        <summary className="cursor-pointer font-semibold">Compare Two Templates</summary>
+    return <SatinPanel className="p-4 overflow-auto">
+        <h2 className="font-semibold">Compare Two Templates</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 my-3">
             {ids.map((id, i) => <label key={i} className="min-w-0 text-sm">Template {i + 1}
                 <select className="w-full mt-1 p-2 bg-[#132A42] rounded text-white" value={id}
@@ -56,7 +57,7 @@ export default function TemplateComparison({ templates, onLaunch }) {
                     <option value="">Choose Template</option>
                     {templates.filter(t => String(t.id) !== ids[1 - i]).map(t => (
                         <option key={t.id} value={t.id}>
-                            {t.tour_label ? `[${t.tour_label}] ` : ''}{t.name}
+                            {t.name}
                         </option>
                     ))}
                 </select>
@@ -69,8 +70,8 @@ export default function TemplateComparison({ templates, onLaunch }) {
                 {facts.map((values, i) => <td key={i}>{values[label] || '-'}</td>)}
             </tr>)}</tbody>
             <tfoot><tr><td></td>{selected.map(t => <td key={t.id}>
-                <button className="cmd-btn cmd-btn-primary p-2" onClick={() => onLaunch(t)} aria-label={'Set Up ' + t.name}>Set Up Event</button>
+                <SatinButton variant="primary" className="p-2" onClick={() => onLaunch(t)} aria-label={'Set Up ' + t.name}>Set Up Event</SatinButton>
             </td>)}</tr></tfoot>
         </table>}
-    </details>;
+    </SatinPanel>;
 }

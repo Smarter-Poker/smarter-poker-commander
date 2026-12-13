@@ -511,11 +511,13 @@ describe('Frontend Pages 1-7 Source Invariants', () => {
     expect(src).toMatch(/\{editing \?/);
   });
 
-  it('leagues.js fixes P0-12 (no stray setFreerollsLoading in fetchStandings, info toast style, feature_disabled)', () => {
-    const src = readFileSync(join(ROOT, 'pages/commander/leagues.js'), 'utf8');
-    expect(src).toMatch(/feature_disabled/);
-    expect(src).toMatch(/toast\.type === 'info'/);
-    const fetchStandingsBlock = src.slice(src.indexOf('const fetchStandings'), src.indexOf('const handleLeagueExpand'));
+  it('leagues.js and freerolls.js fix P0-12 (separated routes, no stray setFreerollsLoading in fetchStandings, info toast style, feature_disabled)', () => {
+    const leaguesSrc = readFileSync(join(ROOT, 'pages/commander/leagues.js'), 'utf8');
+    const freerollsSrc = readFileSync(join(ROOT, 'pages/commander/freerolls.js'), 'utf8');
+    expect(freerollsSrc).toMatch(/feature_disabled/);
+    expect(leaguesSrc).toMatch(/toast\.type === 'info'/);
+    expect(leaguesSrc).toMatch(/router\.replace\('\/commander\/freerolls'\)/);
+    const fetchStandingsBlock = leaguesSrc.slice(leaguesSrc.indexOf('const fetchStandings'), leaguesSrc.indexOf('const handleLeagueExpand'));
     expect(fetchStandingsBlock).not.toMatch(/setFreerollsLoading/);
   });
 });

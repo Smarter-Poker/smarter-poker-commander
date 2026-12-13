@@ -105,6 +105,8 @@ describe('tournament Director corrections and registration', () => {
     expect(replay.statusCode).toBe(409);
     expect(replay.body.error.message).toContain('Cage Payment');
     expect((await stored('commander_tournament_entries')).map(r=>r.id)).toEqual([ticket]);
-    expect((await stored('commander_cash_transactions')).map(r=>Number(r.amount))).toEqual([25]);
+    const recorded = await stored('commander_cash_transactions');
+    expect(recorded.map(r=>Number(r.amount))).toEqual([25]);
+    expect(recorded[0].notes).toContain(`(ID: ${ticket})`);
   });
 });

@@ -11,6 +11,10 @@ import { DEFAULT_PERMISSIONS } from '@smarter-poker/commander-shared/lib/command
 
 export const MANAGER_ROLES = ['owner', 'manager', 'admin'];
 export const SUPERVISOR_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor'];
+// Owners & Supervisors ONLY: who may view raw ID numbers, view/delete ID photographs,
+// approve ID exceptions, and filter missing-ID queues (explicitly excludes cashier,
+// brush, dealer, and security).
+export const ID_DOCUMENT_VIEW_ROLES = ['owner', 'manager', 'admin', 'gm', 'dualrate', 'floor'];
 // Who may take or pay out cage money, and who may read cage records.
 export const CASHIER_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'cashier'];
 export const CASHIER_VIEW_ROLES = ['owner', 'manager', 'admin', 'gm', 'dualrate', 'floor', 'cashier'];

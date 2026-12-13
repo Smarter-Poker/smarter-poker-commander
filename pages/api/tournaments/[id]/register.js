@@ -773,7 +773,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         payment_method: normalizeCashTxPaymentMethod(paymentMethod),
         // 2026-07-25 audit fix: _staff is out of scope here; use the staff param
         processed_by: staff.id || null,
-        notes: `Tournament: ${tournament.name || 'Tournament'} (Buy-In: $${tournament.buyin_amount || 0}, Fee: $${tournament.buyin_fee || 0})`
+        notes: `Tournament: ${tournament.name || 'Tournament'} (Buy-In: $${tournament.buyin_amount || 0}, Fee: $${tournament.buyin_fee || 0}) (ID: ${entry.id})`
       });
 
       if (cashTxError) {

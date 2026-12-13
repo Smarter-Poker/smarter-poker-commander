@@ -25,3 +25,9 @@ Run the applicable local prechecks on the final candidate before push, as requir
 ## Access prerequisites and continued ownership
 
 Check required provider access, reporter identity and secret-store metadata before dependent hosted work. Follow the owner policy for necessary credential repairs without another human approval. A missing input or tool-required handoff applies only to the steps that require it: continue local checks, integration, other running checks and independent publication yourself. Do not stop at a pending question or intermediate milestone; retain the exact owning operation and finish all executable work. Never print secrets or substitute a different reporter to satisfy a trusted check.
+
+## Production database dependencies
+
+Before merging a dependent consumer, check the shared database clock and current DDL guard (23:45 to 04:15 America/Chicago). Keep additive migrations backward compatible. Land schema first where possible, install the exact reviewed migration once outside the freeze, and verify history, definition, service grants and API visibility before releasing the consumer. Existing compatible releases can proceed during the freeze.
+
+The Vercel production build checks Commander RPC names, named inputs and execution privileges against the production catalog. A missing or ambiguous dependency, unavailable database or invalid response stops the build. Inspect the manifest and actual database state, resolve the cause, then redeploy the eligible Git revision through Vercel. Never bypass the check. Verify the serving version and affected routes separately.

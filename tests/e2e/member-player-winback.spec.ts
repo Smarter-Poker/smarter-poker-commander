@@ -184,12 +184,18 @@ test('Members directory Linked/Unlinked filter, badges, and Add Member profile p
   await expect.poll(() => new URLSearchParams(memberQueries.at(-1) || '').get('linked')).toBe('unlinked');
   await expect(page.getByText('Walkin Guest').first()).toBeVisible();
 
-  // Open Add Member -> Step 1 -> Step 2 profile picker -> Step 3 -> Step 4 -> Create Member
+  // Open Add Member -> Step 1 (Supervisor Exception) -> Step 2 profile picker -> Step 3 (Plan + Digital Waiver) -> Step 4 -> Create Member
   await page.getByRole('button', { name: /Add Member/i }).click();
   const dialog = page.getByRole('dialog', { name: 'New Club Member' });
   await expect(dialog).toBeVisible();
   await dialog.getByPlaceholder('John').fill('Renee');
   await dialog.getByPlaceholder('Smith').fill('River');
+  // Step 1 requires Front+Back ID scan or Supervisor Exception
+  await expect(dialog.getByRole('button', { name: /Next/i })).toBeDisabled();
+  await dialog.getByTestId('supervisor-id-exception-toggle').click();
+  await dialog.getByTestId('id-exception-reason-input').fill('Temporary Paper Renewal ID');
+  await dialog.getByTestId('id-exception-pin-input').fill('4321');
+  await expect(dialog.getByRole('button', { name: /Next/i })).toBeEnabled();
   await dialog.getByRole('button', { name: /Next/i }).click();
 
   await dialog.locator('input[type="email"]').fill('renee.river@example.com');
@@ -205,6 +211,17 @@ test('Members directory Linked/Unlinked filter, badges, and Add Member profile p
 
   await dialog.getByRole('button', { name: /Next/i }).click();
   await dialog.getByTestId('membership-plan-option-monthly').click();
+  await expect(dialog.getByRole('button', { name: /Next/i })).toBeDisabled();
+  await dialog.getByTestId('waiver-agree-checkbox').check();
+  const waiverCanvas = dialog.getByTestId('waiver-signature-canvas');
+  await waiverCanvas.scrollIntoViewIfNeeded();
+  const box = await waiverCanvas.boundingBox();
+  if (!box) throw new Error('Waiver signature canvas missing bounding box');
+  await page.mouse.move(box.x + 24, box.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 150, box.y + 64, { steps: 6 });
+  await page.mouse.up();
+  await expect(dialog.getByRole('button', { name: /Next/i })).toBeEnabled();
   await dialog.getByRole('button', { name: /Next/i }).click();
   await expect(dialog.getByText(/Renee Player/)).toBeVisible();
   await dialog.getByLabel('Employee PIN').fill('4321');
@@ -212,6 +229,7 @@ test('Members directory Linked/Unlinked filter, badges, and Add Member profile p
 
   await expect.poll(() => createBodies.length).toBe(1);
   expect(createBodies[0].user_id).toBe(USER_NEW);
+  expect(createBodies[0].waiver_accepted).toBe(true);
 });
 
 test('Player /commander/my-promos renders sign-in gate and full rewards cleanly at 390px with zero horizontal overflow', async ({ page, context, baseURL }) => {

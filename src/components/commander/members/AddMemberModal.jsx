@@ -21,12 +21,13 @@ import '../../../lib/idscan/registerPdf417Fallback';
 import '../../../lib/idscan/registerFaceReader';
 import { releaseFaceReader } from '../../../lib/idscan/registerFaceReader';
 
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
+import { useRouter } from 'next/router';
 import {
   X, Camera, User, CreditCard, MapPin, Phone, Mail, Calendar,
-  FileText, Shield, ChevronRight, ChevronLeft, Check, AlertCircle, Loader2,
+  FileText, Shield, ChevronRight, ChevronLeft, Check, AlertCircle, AlertTriangle, Loader2,
   ScanLine, Keyboard, ShieldCheck, Link2, Search, UserCheck, Usb, Unplug,
-  DollarSign, Lock, Printer, QrCode, RefreshCw,
+  DollarSign, Lock, Printer, QrCode, RefreshCw, Copy, Users, Clock, Trophy, PenTool, Ticket,
 } from 'lucide-react';
 import { useFormExitGuard, useFormViewport } from '@smarter-poker/commander-shared/hooks/useFormExitGuard';
 import IdCaptureModal from '@smarter-poker/commander-shared/components/commander/members/IdCaptureModal';
@@ -50,8 +51,20 @@ import {
 import {
   encodeEphemeralIdCanvas,
   encodeIdPortraitPhoto,
+  assessPortraitImageQuality,
+  encodeWaiverSignatureCanvas,
   isValidIdImagePayload,
 } from '@smarter-poker/commander-shared/lib/idscan/ephemeralIdImage.mjs';
+import { compareFrontAndBackId } from '@smarter-poker/commander-shared/lib/idscan/crossCheck.mjs';
+import { suggestEmailCorrection } from '@smarter-poker/commander-shared/lib/commander/emailTypoCheck.mjs';
+import {
+  DEFAULT_ID_SECURITY,
+  normalizeIdSecurityConfig,
+  computeAgeYears,
+  isIsoDateInPast,
+} from '../../../lib/commander/idSecurityConfig';
+import { playToneSequence } from '../../../lib/commander/soundEngine';
+import { qrImageUrl } from '../../../lib/commander/qrSymbol';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getStaffData } from '../../../lib/commander/clientAuth';
 import { hasRole, PRINT_QUEUE_ROLES } from '../../../lib/commander/roleGuard';
@@ -76,6 +89,36 @@ import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 const SCANNER_BAUD_PREF_KEY = 'commander_id_scanner_baud';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PIN_ENTRY_RE = /^\d{4,6}$/;
+const PORTRAIT_QUALITY_REGION = Object.freeze({ xRatio: 0.03, yRatio: 0.16, wRatio: 0.30, hRatio: 0.66 });
+const ID_UPLOAD_RETRY_DELAYS_MS = Object.freeze([1500, 4000]);
+const DEFAULT_WAIVER_SUMMARY = 'By Signing Below, The Member Confirms They Meet The Club Minimum Age Requirement, Agrees To Follow All Posted House Rules And Floor Rulings, And Consents To Private Club ID Verification For Membership Compliance.';
+
+function playFrontCaptureChime() {
+  try {
+    playToneSequence([
+      { freq: 587.33, duration: 0.09, delay: 0, gain: 0.14 },
+      { freq: 880, duration: 0.14, delay: 0.08, gain: 0.14 },
+    ]);
+  } catch { /* ignore audio errors */ }
+}
+
+function playBackCaptureChime() {
+  try {
+    playToneSequence([
+      { freq: 659.25, duration: 0.08, delay: 0, gain: 0.14 },
+      { freq: 880, duration: 0.08, delay: 0.1, gain: 0.14 },
+      { freq: 1046.5, duration: 0.16, delay: 0.2, gain: 0.14 },
+    ]);
+  } catch { /* ignore audio errors */ }
+}
+
+function sanitizeWarningText(raw) {
+  return String(raw || '').replace(/[\u2013\u2014]/g, '-').trim();
+}
+
+function waitMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function readSavedBaudRate() {
   try {
@@ -187,6 +230,7 @@ const ID_TYPES = [
   { value: 'drivers_license', label: "Driver's License" },
   { value: 'state_id', label: 'State ID' },
   { value: 'passport', label: 'Passport' },
+  { value: 'id_card', label: 'Passport Card / Travel ID' },
   { value: 'military_id', label: 'Military ID' },
   { value: 'tribal_id', label: 'Tribal ID' },
 ];
@@ -294,11 +338,14 @@ export default function AddMemberModal({
   onClose,
   onSubmit,
   onMemberSynced,
+  onOpenExistingMember = null,
+  onHandoffNavigate = null,
   venueId,
   venueName = 'Club Commander',
   initialIdData = null,
   initialOpenScanner = false,
 }) {
+  const router = useRouter();
   const { logoUrl: venueReceiptLogo } = useClubBranding();
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
@@ -346,6 +393,44 @@ export default function AddMemberModal({
   // In-memory only (never persisted to device storage). Cleared on Clear,
   // modal close, unmount, and immediately after a successful private club DB upload.
   const pendingIdImagesRef = useRef(null);
+  const pendingWaiverSigRef = useRef(null);
+  const frontOcrFieldsRef = useRef(null);
+  const backBarcodeFieldsRef = useRef(null);
+
+  // Venue ID security policy & house rules (loaded from pre-check / settings)
+  const [idSecurity, setIdSecurity] = useState(DEFAULT_ID_SECURITY);
+  const [houseRules, setHouseRules] = useState('');
+
+  // Step 1: Cross-check, Portrait Quality, Pre-Check, Expired Override & Supervisor Exception
+  const [crossCheckResult, setCrossCheckResult] = useState(null);
+  const [portraitQuality, setPortraitQuality] = useState(null);
+  const [idExceptionOpen, setIdExceptionOpen] = useState(false);
+  const [idExceptionReason, setIdExceptionReason] = useState('');
+  const [idExceptionPin, setIdExceptionPin] = useState('');
+  const [expiredIdOverridePin, setExpiredIdOverridePin] = useState('');
+  const [preCheckState, setPreCheckState] = useState({
+    loading: false,
+    excluded: false,
+    exclusionReason: '',
+    duplicateMember: null,
+    error: '',
+  });
+  const preCheckSeqRef = useRef(0);
+
+  // Step 2: Lobby Pre-Fill Code lookup
+  const [prefillCode, setPrefillCode] = useState('');
+  const [prefillLoading, setPrefillLoading] = useState(false);
+  const [prefillFeedback, setPrefillFeedback] = useState(null);
+
+  // Step 3: Digital Club Rules & Membership Waiver Signature Pad (RAM-only)
+  const [waiverAccepted, setWaiverAccepted] = useState(false);
+  const [waiverHasInk, setWaiverHasInk] = useState(false);
+  const [waiverCapturedInMemory, setWaiverCapturedInMemory] = useState(false);
+  const waiverCanvasRef = useRef(null);
+  const waiverDrawingRef = useRef(false);
+
+  // Step 4: Digital Pass Link copy feedback
+  const [copiedPassLink, setCopiedPassLink] = useState(false);
 
   const [form, setForm] = useState(EMPTY_FORM);
   const formRef = useRef(EMPTY_FORM);
@@ -389,6 +474,8 @@ export default function AddMemberModal({
   const saving = useRef(false);
   const requestId = useRef(null);
   const requestFingerprint = useRef(null);
+  const waiverCanvasDirtyRef = useRef(false);
+  const [preCheckRetryNonce, setPreCheckRetryNonce] = useState(0);
 
   const selectedPlan = plans.find((p) => String(p.planId) === String(selectedPlanId)) || null;
   const parsedCollected = Number(amountCollected);
@@ -404,8 +491,46 @@ export default function AddMemberModal({
 
   const emailReady = isValidEmail(form.email);
   const phoneReady = isCompletePhone(form.phone);
+  const emailSuggestion = useMemo(() => suggestEmailCorrection(form.email), [form.email]);
+
+  // Step 1 hard compliance gates: age gate, expired-ID override, RG block, Front+Back ID capture
+  const isPassport = form.id_type === 'passport';
+  const minAgeYears = Number(idSecurity.minimum_age) === 18 ? 18 : 21;
+  const minAgeYearsRef = useRef(minAgeYears);
+  minAgeYearsRef.current = minAgeYears;
+  const computedAgeYears = form.date_of_birth ? computeAgeYears(form.date_of_birth) : null;
+  const isUnderMinimumAge = computedAgeYears !== null && computedAgeYears < minAgeYears;
+  const isIdExpired = Boolean(form.id_expiry && isIsoDateInPast(form.id_expiry));
+  const expiredOverrideValid = !isIdExpired || PIN_ENTRY_RE.test(expiredIdOverridePin.trim());
+  const requireFrontAndBack = idSecurity.require_front_and_back !== false;
+  const idExceptionValid = Boolean(
+    idExceptionOpen &&
+    idExceptionReason.trim().length >= 3 &&
+    PIN_ENTRY_RE.test(idExceptionPin.trim())
+  );
+  const hasRequiredIdImages = isPassport
+    ? idImagesAttached.front
+    : (idImagesAttached.front && idImagesAttached.back);
+  const idCaptureSatisfied = !requireFrontAndBack
+    || (Boolean(form.id_number.trim()) && hasRequiredIdImages)
+    || idExceptionValid;
+  const step1Ready = Boolean(
+    form.first_name.trim() &&
+    form.last_name.trim() &&
+    idCaptureSatisfied &&
+    !preCheckState.excluded &&
+    !preCheckState.error &&
+    !isUnderMinimumAge &&
+    expiredOverrideValid
+  );
+
   const step2Ready = emailReady && phoneReady;
-  const step3Ready = Boolean(selectedPlan && selectedPlan.price > 0);
+  const requireWaiver = idSecurity.require_waiver_on_enroll !== false;
+  const step3Ready = Boolean(
+    selectedPlan &&
+    selectedPlan.price > 0 &&
+    (!requireWaiver || (waiverAccepted && (waiverHasInk || waiverCapturedInMemory)))
+  );
   const step4Ready = Boolean(
     step3Ready &&
     collectedValid &&
@@ -418,12 +543,43 @@ export default function AddMemberModal({
     || Object.keys(EMPTY_FORM).some((key) => form[key] !== EMPTY_FORM[key])
     || idImagesAttached.front
     || idImagesAttached.back
+    || waiverHasInk
+    || waiverCapturedInMemory
   );
   const canLeave = useFormExitGuard(isOpen && dirty, isOpen && submitting);
   const overlay = useFormViewport(isOpen);
 
+  const clearWaiverSignature = useCallback(() => {
+    pendingWaiverSigRef.current = null;
+    waiverDrawingRef.current = false;
+    waiverCanvasDirtyRef.current = false;
+    setWaiverHasInk(false);
+    setWaiverCapturedInMemory(false);
+    const canvas = waiverCanvasRef.current;
+    if (canvas) {
+      try {
+        const ctx = canvas.getContext('2d');
+        if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+      } catch { /* ignore detached canvas */ }
+    }
+  }, []);
+
+  // M6: Whenever Step 3 mounts its fresh blank canvas, reset local canvas-ink flag
+  // so "Signature Ready In Memory (Clear To Re-Sign)" displays accurately while
+  // allowing new strokes on the canvas to overwrite the previous buffered signature.
+  useEffect(() => {
+    if (step === 3) {
+      waiverCanvasDirtyRef.current = false;
+      setWaiverHasInk(false);
+    }
+  }, [step]);
+
   const clearPendingIdImages = useCallback(() => {
     pendingIdImagesRef.current = null;
+    frontOcrFieldsRef.current = null;
+    backBarcodeFieldsRef.current = null;
+    setCrossCheckResult(null);
+    setPortraitQuality(null);
     setIdImagesAttached({ front: false, back: false });
     setFlatbedSidesScanned({ front: false, back: false });
   }, []);
@@ -472,14 +628,131 @@ export default function AddMemberModal({
     commanderFetch('/api/commander/settings')
       .then((r) => (r.ok ? r.json().catch(() => null) : null))
       .then((json) => {
-        if (active && json?.data) {
-          const synced = hydrateMemberCardPrefsFromSettings(json.data);
+        if (!active || !json) return;
+        const d = apiData(json);
+        if (d && Object.keys(d).length > 0) {
+          const synced = hydrateMemberCardPrefsFromSettings(d);
           setVenueCardTheme(synced.theme);
+        }
+        if (d.desk_customization?.id_security) {
+          setIdSecurity(normalizeIdSecurityConfig(d.desk_customization.id_security));
+        }
+        if (typeof d.house_rules === 'string' && d.house_rules.trim()) {
+          setHouseRules(d.house_rules);
         }
       })
       .catch(() => {});
+
+    // Hydrate normalized id_security & house_rules via Step 1 pre-check
+    commanderFetch('/api/commander/members/pre-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ venue_id: venueId }),
+    })
+      .then((r) => (r.ok ? r.json().catch(() => null) : null))
+      .then((json) => {
+        if (!active || !json?.success) return;
+        const d = apiData(json);
+        if (d.id_security) {
+          setIdSecurity(normalizeIdSecurityConfig(d.id_security));
+        }
+        if (typeof d.house_rules === 'string') {
+          setHouseRules(d.house_rules);
+        }
+      })
+      .catch(() => {});
+
     return () => { active = false; };
   }, [isOpen, venueId, loadMembershipPlans]);
+
+  // Step 1 debounced (350ms) Instant Pre-Check: RG exclusion block + returning/expired member shortcut
+  const preCheckTriggerKey = useMemo(() => {
+    const idNum = form.id_number.trim();
+    const fn = form.first_name.trim();
+    const ln = form.last_name.trim();
+    const dob = form.date_of_birth.trim();
+    const ready = idNum.length >= 4 || Boolean(fn && ln && dob);
+    if (!ready) return '';
+    return JSON.stringify([idNum, form.id_state, fn, ln, dob]);
+  }, [form.id_number, form.id_state, form.first_name, form.last_name, form.date_of_birth]);
+
+  const debouncedPreCheckKey = useDebounce(preCheckTriggerKey, 350);
+
+  useEffect(() => {
+    if (!isOpen || !venueId || step !== 1) return undefined;
+    if (!debouncedPreCheckKey) {
+      preCheckSeqRef.current += 1;
+      setPreCheckState({
+        loading: false,
+        excluded: false,
+        exclusionReason: '',
+        duplicateMember: null,
+        error: '',
+      });
+      return undefined;
+    }
+
+    const reqSeq = ++preCheckSeqRef.current;
+    const controller = new AbortController();
+    let active = true;
+    setPreCheckState((prev) => ({ ...prev, loading: true, error: '' }));
+
+    const current = formRef.current || EMPTY_FORM;
+    commanderFetch('/api/commander/members/pre-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        venue_id: venueId,
+        id_number: current.id_number.trim() || undefined,
+        id_state: current.id_state || undefined,
+        first_name: current.first_name.trim() || undefined,
+        last_name: current.last_name.trim() || undefined,
+        date_of_birth: sanitizeDateField(current.date_of_birth) || undefined,
+      }),
+    })
+      .then(async (res) => {
+        const json = await res.json().catch(() => null);
+        if (!active || reqSeq !== preCheckSeqRef.current) return;
+        if (!res.ok || !json?.success) {
+          setPreCheckState({
+            loading: false,
+            excluded: false,
+            exclusionReason: '',
+            duplicateMember: null,
+            error: extractError(json, 'Could Not Run Member Pre-Check'),
+          });
+          return;
+        }
+        const d = apiData(json);
+        if (d.id_security) {
+          setIdSecurity(normalizeIdSecurityConfig(d.id_security));
+        }
+        if (typeof d.house_rules === 'string') {
+          setHouseRules(d.house_rules);
+        }
+        setPreCheckState({
+          loading: false,
+          excluded: Boolean(d.excluded),
+          exclusionReason: typeof d.exclusion_reason === 'string' ? d.exclusion_reason : '',
+          duplicateMember: isPlainObject(d.duplicate_member) ? d.duplicate_member : null,
+          error: '',
+        });
+      })
+      .catch((err) => {
+        if (!active || reqSeq !== preCheckSeqRef.current || err?.name === 'AbortError') return;
+        setPreCheckState((prev) => ({
+          ...prev,
+          loading: false,
+          error: 'Could Not Reach Member Pre-Check',
+        }));
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [isOpen, venueId, step, debouncedPreCheckKey, preCheckRetryNonce]);
 
   // Keep amountCollected synced to the selected plan price whenever plan changes
   // or when switching away from cash so non-cash never carries leftover cash tender.
@@ -567,6 +840,16 @@ export default function AddMemberModal({
     return () => {
       mountedRef.current = false;
       pendingIdImagesRef.current = null;
+      pendingWaiverSigRef.current = null;
+      frontOcrFieldsRef.current = null;
+      backBarcodeFieldsRef.current = null;
+      const waiverCanvas = waiverCanvasRef.current;
+      if (waiverCanvas) {
+        try {
+          waiverCanvas.width = 0;
+          waiverCanvas.height = 0;
+        } catch { /* ignore detached canvas */ }
+      }
       stopCamera();
     };
   }, [stopCamera]);
@@ -611,6 +894,7 @@ export default function AddMemberModal({
     canvas.height = Math.max(1, Math.round(vh * scale));
     canvas.getContext('2d').drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+    setPortraitQuality(null);
     updateForm('photo_url', dataUrl);
     stopCamera();
   }, [stopCamera]);
@@ -637,8 +921,26 @@ export default function AddMemberModal({
     const authoritativeBarcode = Boolean(options.isBarcode);
     const scannedSide = options.flatbedSide || null;
 
+    if (options.portraitQuality && typeof options.portraitQuality === 'object') {
+      setPortraitQuality(options.portraitQuality);
+    }
+
     if (scannedSide === 'front' || scannedSide === 'back') {
       setFlatbedSidesScanned((prev) => ({ ...prev, [scannedSide]: true }));
+    }
+
+    // Track Front OCR vs Back Barcode fields for tamper cross-check
+    if (options.frontFields && typeof options.frontFields === 'object' && Object.keys(options.frontFields).length > 0) {
+      frontOcrFieldsRef.current = options.frontFields;
+    } else if ((scannedSide === 'front' || meta?.source === 'face') && fields && Object.keys(fields).length > 0) {
+      frontOcrFieldsRef.current = fields;
+    }
+    if (authoritativeBarcode && fields && Object.keys(fields).length > 0) {
+      backBarcodeFieldsRef.current = fields;
+    }
+    const isPassportResult = fields?.id_type === 'passport' || meta?.source === 'mrz' || formRef.current?.id_type === 'passport';
+    if (!isPassportResult && frontOcrFieldsRef.current && backBarcodeFieldsRef.current) {
+      setCrossCheckResult(compareFrontAndBackId(frontOcrFieldsRef.current, backBarcodeFieldsRef.current));
     }
 
     const incomingEntries = fields && typeof fields === 'object'
@@ -693,7 +995,7 @@ export default function AddMemberModal({
     const expired = isExpired(fields.id_expiry);
     const flags = [];
     if (expired) flags.push(`This ID Expired On ${fields.id_expiry}`);
-    if (age != null && age < 21) flags.push(`Member Is ${age} Years Old`);
+    if (age != null && age < minAgeYearsRef.current) flags.push(`Member Is ${age} Years Old`);
     if (meta && meta.truncatedNames && meta.truncatedNames.length) {
       flags.push(`The Card Truncates The ${meta.truncatedNames.join(' And ')} Name`);
     }
@@ -757,8 +1059,10 @@ export default function AddMemberModal({
     requestId.current = null;
     requestFingerprint.current = null;
     resendingInviteRef.current = false;
+    preCheckSeqRef.current += 1;
     stopCamera();
     clearPendingIdImages();
+    clearWaiverSignature();
     if (wedgeTimerRef.current) {
       clearTimeout(wedgeTimerRef.current);
       wedgeTimerRef.current = null;
@@ -768,6 +1072,22 @@ export default function AddMemberModal({
     setIdNotice(null);
     setIdSource(null);
     setSerialError('');
+    setIdExceptionOpen(false);
+    setIdExceptionReason('');
+    setIdExceptionPin('');
+    setExpiredIdOverridePin('');
+    setPreCheckState({
+      loading: false,
+      excluded: false,
+      exclusionReason: '',
+      duplicateMember: null,
+      error: '',
+    });
+    setPrefillCode('');
+    setPrefillLoading(false);
+    setPrefillFeedback(null);
+    setWaiverAccepted(false);
+    setCopiedPassLink(false);
     if (wedgeRef.current) wedgeRef.current.value = '';
     setStep(1);
     setForm(EMPTY_FORM);
@@ -789,7 +1109,7 @@ export default function AddMemberModal({
     setRetryingIdUpload(false);
     setIdUploadRetrySuccess(false);
     setError('');
-  }, [stopCamera, clearPendingIdImages]);
+  }, [stopCamera, clearPendingIdImages, clearWaiverSignature]);
 
   useEffect(() => {
     const wasOpen = prevIsOpenRef.current;
@@ -797,6 +1117,10 @@ export default function AddMemberModal({
     if (!isOpen) {
       appliedInitialIdRef.current = null;
       clearPendingIdImages();
+      clearWaiverSignature();
+      setStaffPin('');
+      setIdExceptionPin('');
+      setExpiredIdOverridePin('');
       return;
     }
     if (!wasOpen) {
@@ -818,7 +1142,7 @@ export default function AddMemberModal({
         },
       );
     }
-  }, [isOpen, initialIdData, initialOpenScanner, applyIdFields, clearPendingIdImages, resetModalFields]);
+  }, [isOpen, initialIdData, initialOpenScanner, applyIdFields, clearPendingIdImages, clearWaiverSignature, resetModalFields]);
 
   useEffect(() => {
     const supported = isWebSerialSupported();
@@ -912,6 +1236,7 @@ export default function AddMemberModal({
             try {
               const encodedFront = encodeEphemeralIdCanvas(rendered.croppedCanvas);
               const portraitPhotoUrl = encodeIdPortraitPhoto(rendered.croppedCanvas);
+              const pq = assessPortraitImageQuality(rendered.croppedCanvas, PORTRAIT_QUALITY_REGION);
               if (encodedFront || portraitPhotoUrl) {
                 if (encodedFront) {
                   attachPendingIdImages({ front: encodedFront });
@@ -919,8 +1244,10 @@ export default function AddMemberModal({
                 if (portraitPhotoUrl) {
                   setForm((prev) => (prev.photo_url ? prev : { ...prev, photo_url: portraitPhotoUrl }));
                 }
+                if (pq) setPortraitQuality(pq);
                 setFlatbedSidesScanned((prev) => ({ ...prev, front: true }));
                 setIdSource('scanner');
+                playFrontCaptureChime();
                 setIdNotice({
                   tone: 'ok',
                   text: 'Front ID Photo Captured. Using Verified Back Barcode Details.',
@@ -938,10 +1265,29 @@ export default function AddMemberModal({
         });
         return;
       }
-      const isFace = decoded.via === 'face' || decoded.mode === 'face';
+
+      // Guard against accidentally scanning the exact same side twice without flipping the card
+      const detectedSide = decoded.detectedSide || ((decoded.via === 'face' || decoded.mode === 'face') ? 'front' : 'back');
+      if (flatbedSidesScannedRef.current.front && !flatbedSidesScannedRef.current.back && detectedSide === 'front') {
+        setIdNotice({
+          tone: 'warn',
+          text: 'That Looked Like The Front Again - Flip Card Over To Barcode Side',
+        });
+        return;
+      }
+      if (flatbedSidesScannedRef.current.back && !flatbedSidesScannedRef.current.front && detectedSide === 'back') {
+        setIdNotice({
+          tone: 'warn',
+          text: 'That Looked Like The Back Again - Flip Card Over To Front Photo Side',
+        });
+        return;
+      }
+
+      const isFace = detectedSide === 'front' || detectedSide === 'passport' || decoded.via === 'face' || decoded.mode === 'face';
       const sideKey = isFace ? 'front' : 'back';
       let flatbedImages = null;
       let portraitPhotoUrl = null;
+      let flatbedPortraitQuality = null;
       if (rgbaSnapshot && frame.width > 0 && frame.height > 0) {
         const rendered = renderM280FrameToCanvases(
           rgbaSnapshot,
@@ -960,14 +1306,18 @@ export default function AddMemberModal({
             }
             if (isFace) {
               portraitPhotoUrl = encodeIdPortraitPhoto(frontCanvas);
+              flatbedPortraitQuality = assessPortraitImageQuality(frontCanvas, PORTRAIT_QUALITY_REGION);
             }
           } finally {
             rendered.dispose();
           }
         }
       }
+      if (sideKey === 'front') playFrontCaptureChime();
+      else playBackCaptureChime();
       applyIdFields(decoded.fields, decoded.meta || {}, 'scanner', flatbedImages, {
         portraitPhotoUrl,
+        portraitQuality: flatbedPortraitQuality,
         flatbedSide: sideKey,
         isBarcode: !isFace,
       });
@@ -1067,10 +1417,119 @@ export default function AddMemberModal({
     }
   }, []);
 
+  const handleApplyPrefillCode = useCallback(async () => {
+    const clean = prefillCode.trim();
+    if (!clean || !venueId || prefillLoading) return;
+    setPrefillLoading(true);
+    setPrefillFeedback(null);
+    try {
+      const res = await commanderFetch('/api/commander/members/prefill', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, code: clean }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setPrefillFeedback({
+          tone: 'error',
+          text: extractError(json, 'Pre-Fill Code Is Invalid Or Expired'),
+        });
+        return;
+      }
+      const d = apiData(json);
+      setForm((prev) => ({
+        ...prev,
+        email: d.email ? String(d.email).trim() : prev.email,
+        phone: d.phone ? String(d.phone).trim() : prev.phone,
+        first_name: (!prev.first_name.trim() && d.first_name) ? String(d.first_name).trim() : prev.first_name,
+        last_name: (!prev.last_name.trim() && d.last_name) ? String(d.last_name).trim() : prev.last_name,
+      }));
+      setPrefillCode('');
+      setPrefillFeedback({ tone: 'ok', text: 'Pre-Fill Contact Details Applied' });
+    } catch {
+      setPrefillFeedback({ tone: 'error', text: 'Could Not Reach Pre-Fill Lookup' });
+    } finally {
+      setPrefillLoading(false);
+    }
+  }, [prefillCode, venueId, prefillLoading]);
+
+  const getCanvasPoint = (e, canvas) => {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
+    const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
+    return {
+      x: (e.clientX - rect.left) * scaleX,
+      y: (e.clientY - rect.top) * scaleY,
+    };
+  };
+
+  const handleWaiverPointerDown = (e) => {
+    const canvas = waiverCanvasRef.current;
+    if (!canvas) return;
+    e.preventDefault();
+    try { e.currentTarget.setPointerCapture?.(e.pointerId); } catch { /* ignore */ }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const pt = getCanvasPoint(e, canvas);
+    ctx.strokeStyle = '#040D18';
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(pt.x, pt.y);
+    ctx.lineTo(pt.x + 0.1, pt.y + 0.1);
+    ctx.stroke();
+    waiverDrawingRef.current = true;
+    waiverCanvasDirtyRef.current = true;
+    setWaiverHasInk(true);
+    setError('');
+  };
+
+  const handleWaiverPointerMove = (e) => {
+    if (!waiverDrawingRef.current) return;
+    const canvas = waiverCanvasRef.current;
+    if (!canvas) return;
+    e.preventDefault();
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const pt = getCanvasPoint(e, canvas);
+    ctx.lineTo(pt.x, pt.y);
+    ctx.stroke();
+  };
+
+  const handleWaiverPointerEnd = () => {
+    if (!waiverDrawingRef.current) return;
+    waiverDrawingRef.current = false;
+  };
+
   const validateStep = (s) => {
     if (s === 1) {
       if (!form.first_name.trim() || !form.last_name.trim()) {
         setError('First And Last Name Are Required');
+        return false;
+      }
+      if (preCheckState.excluded) {
+        setError('Player Is Banned Or Self-Excluded - Cannot Enroll');
+        return false;
+      }
+      if (preCheckState.error) {
+        setError('Member Pre-Check Could Not Be Completed. Retry Before Continuing.');
+        return false;
+      }
+      if (isUnderMinimumAge) {
+        setError(`Player Must Be At Least ${minAgeYears} Years Old To Enroll`);
+        return false;
+      }
+      if (isIdExpired && !expiredOverrideValid) {
+        setError('ID Is Expired - Owner Or Supervisor PIN Required To Override');
+        return false;
+      }
+      if (requireFrontAndBack && !idCaptureSatisfied) {
+        setError(
+          isPassport
+            ? 'Passport Number And Front MRZ Photo Scan Are Required (Or Enter Supervisor Exception)'
+            : 'ID Number And Both Front And Back ID Scans Are Required (Or Enter Supervisor Exception)',
+        );
         return false;
       }
     }
@@ -1094,6 +1553,27 @@ export default function AddMemberModal({
         setError('Select A Membership Plan To Continue');
         return false;
       }
+      if (requireWaiver) {
+        if (!waiverAccepted) {
+          setError('Member Must Agree To Club Rules & Membership Terms Before Continuing');
+          return false;
+        }
+        if (waiverCanvasDirtyRef.current || !pendingWaiverSigRef.current) {
+          const encoded = waiverCanvasRef.current
+            ? encodeWaiverSignatureCanvas(waiverCanvasRef.current)
+            : null;
+          if (!encoded) {
+            if (!pendingWaiverSigRef.current) {
+              setError('Member Signature Is Required Before Continuing');
+              return false;
+            }
+          } else {
+            pendingWaiverSigRef.current = encoded;
+            waiverCanvasDirtyRef.current = false;
+            setWaiverCapturedInMemory(true);
+          }
+        }
+      }
     }
     return true;
   };
@@ -1106,6 +1586,14 @@ export default function AddMemberModal({
   };
 
   const prevStep = () => {
+    if (step === 3 && waiverCanvasDirtyRef.current && waiverCanvasRef.current) {
+      const encoded = encodeWaiverSignatureCanvas(waiverCanvasRef.current);
+      if (encoded) {
+        pendingWaiverSigRef.current = encoded;
+        waiverCanvasDirtyRef.current = false;
+        setWaiverCapturedInMemory(true);
+      }
+    }
     setStep((prev) => Math.max(prev - 1, 1));
     setError('');
   };
@@ -1153,41 +1641,75 @@ export default function AddMemberModal({
     }
   }, [venueId, venueName]);
 
-  const uploadPendingIdImages = useCallback(async (memberId, images) => {
-    try {
-      const imgRes = await commanderFetch(
-        `/api/commander/members/${encodeURIComponent(memberId)}/id-images`,
-        {
-          method: 'POST',
-          body: JSON.stringify(images),
-        },
-      );
-      const imgJson = await imgRes.json().catch(() => null);
-      if (imgRes.ok && imgJson?.success) {
-        const imgData = apiData(imgJson);
-        const metaSource = isPlainObject(imgData.member) ? imgData.member : imgData;
-        const mergedMeta = {};
-        if (metaSource.id_front_storage_path !== undefined) {
-          mergedMeta.id_front_storage_path = metaSource.id_front_storage_path;
+  const uploadPendingIdImages = useCallback(async (memberId, images, { autoRetry = true } = {}) => {
+    const maxAttempts = autoRetry ? (1 + ID_UPLOAD_RETRY_DELAYS_MS.length) : 1;
+    let lastError = 'ID Image Upload Failed';
+
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      if (attempt > 0) {
+        const delayMs = ID_UPLOAD_RETRY_DELAYS_MS[attempt - 1] || 1500;
+        await waitMs(delayMs);
+        if (!mountedRef.current) {
+          return { ok: false, error: lastError };
         }
-        if (metaSource.id_back_storage_path !== undefined) {
-          mergedMeta.id_back_storage_path = metaSource.id_back_storage_path;
-        }
-        if (metaSource.id_images_captured_at !== undefined) {
-          mergedMeta.id_images_captured_at = metaSource.id_images_captured_at;
-        }
-        pendingIdImagesRef.current = null;
-        setIdImagesAttached({ front: false, back: false });
-        return { ok: true, mergedMeta };
       }
-      const uploadErr = extractError(imgJson, `ID Image Upload Failed (${imgRes.status})`);
-      console.warn('[AddMemberModal] Private ID image upload failed:', uploadErr);
-      return { ok: false, error: uploadErr };
-    } catch (imgErr) {
-      const uploadErr = imgErr?.message || 'Network Error';
-      console.warn('[AddMemberModal] Private ID image upload error:', uploadErr);
-      return { ok: false, error: uploadErr };
+      try {
+        const imgRes = await commanderFetch(
+          `/api/commander/members/${encodeURIComponent(memberId)}/id-images`,
+          {
+            method: 'POST',
+            body: JSON.stringify(images),
+          },
+        );
+        const imgJson = await imgRes.json().catch(() => null);
+        if (imgRes.ok && imgJson?.success) {
+          const imgData = apiData(imgJson);
+          const metaSource = isPlainObject(imgData.member) ? imgData.member : imgData;
+          const mergedMeta = {};
+          if (metaSource.id_front_storage_path !== undefined) {
+            mergedMeta.id_front_storage_path = metaSource.id_front_storage_path;
+          }
+          if (metaSource.id_back_storage_path !== undefined) {
+            mergedMeta.id_back_storage_path = metaSource.id_back_storage_path;
+          }
+          if (metaSource.waiver_signature_storage_path !== undefined) {
+            mergedMeta.waiver_signature_storage_path = metaSource.waiver_signature_storage_path;
+          }
+          if (metaSource.id_images_captured_at !== undefined) {
+            mergedMeta.id_images_captured_at = metaSource.id_images_captured_at;
+          }
+          if (metaSource.has_front !== undefined) {
+            mergedMeta.has_id_front = Boolean(metaSource.has_front);
+          }
+          if (metaSource.has_back !== undefined) {
+            mergedMeta.has_id_back = Boolean(metaSource.has_back);
+          }
+          if (metaSource.has_waiver !== undefined) {
+            mergedMeta.has_waiver_signature = Boolean(metaSource.has_waiver);
+          }
+          if (metaSource.has_front || metaSource.has_back) {
+            mergedMeta.has_id_on_file = true;
+          }
+          pendingIdImagesRef.current = null;
+          pendingWaiverSigRef.current = null;
+          waiverCanvasDirtyRef.current = false;
+          setIdImagesAttached({ front: false, back: false });
+          setWaiverCapturedInMemory(false);
+          setWaiverHasInk(false);
+          return { ok: true, mergedMeta };
+        }
+        lastError = extractError(imgJson, `ID Image Upload Failed (${imgRes.status})`);
+        console.warn('[AddMemberModal] Private ID image upload failed:', lastError);
+        // Never auto-retry client 4xx rejections; only retry transient 5xx / network errors.
+        if (imgRes.status >= 400 && imgRes.status < 500) {
+          return { ok: false, error: lastError };
+        }
+      } catch (imgErr) {
+        lastError = imgErr?.message || 'Network Error';
+        console.warn('[AddMemberModal] Private ID image upload error:', lastError);
+      }
     }
+    return { ok: false, error: lastError };
   }, []);
 
   const handleSubmit = async () => {
@@ -1255,6 +1777,16 @@ export default function AddMemberModal({
           staff_pin: cleanPin,
           operation_id: requestId.current,
           send_sms: sendSmsInvite,
+          ...(isIdExpired && expiredOverrideValid ? { expired_id_override_pin: expiredIdOverridePin.trim() } : {}),
+          ...(idExceptionValid ? {
+            id_exception_reason: idExceptionReason.trim(),
+            id_exception_pin: idExceptionPin.trim(),
+          } : {}),
+          ...(requireWaiver ? {
+            waiver_accepted: Boolean(waiverAccepted),
+            waiver_version: idSecurity.waiver_version || 'v1',
+            waiver_signer_name: `${form.first_name.trim()} ${form.last_name.trim()}`.trim(),
+          } : {}),
         }),
       });
 
@@ -1271,12 +1803,18 @@ export default function AddMemberModal({
 
       let createdMember = payload.member;
       const pendingImages = pendingIdImagesRef.current;
-      if (pendingImages && (pendingImages.front || pendingImages.back) && createdMember.id) {
-        const uploadRes = await uploadPendingIdImages(createdMember.id, pendingImages);
+      const pendingWaiver = pendingWaiverSigRef.current;
+      const docsPayload = {
+        ...(pendingImages?.front ? { front: pendingImages.front } : {}),
+        ...(pendingImages?.back ? { back: pendingImages.back } : {}),
+        ...(pendingWaiver ? { waiver: pendingWaiver } : {}),
+      };
+      if ((docsPayload.front || docsPayload.back || docsPayload.waiver) && createdMember.id) {
+        const uploadRes = await uploadPendingIdImages(createdMember.id, docsPayload, { autoRetry: true });
         if (uploadRes.ok) {
           createdMember = { ...createdMember, ...uploadRes.mergedMeta };
         } else {
-          // Retain pendingIdImagesRef so staff can retry upload from the completion screen.
+          // Retain pendingIdImagesRef / pendingWaiverSigRef in RAM so staff can retry upload from the completion screen.
           createdMember = {
             ...createdMember,
             id_images_upload_warning: `Member Created, But ID Images Could Not Be Saved (${uploadRes.error}).`,
@@ -1348,6 +1886,8 @@ export default function AddMemberModal({
       }
 
       setStaffPin('');
+      setExpiredIdOverridePin('');
+      setIdExceptionPin('');
       setEnrollmentComplete({
         member: createdMember,
         receiptTx,
@@ -1360,6 +1900,7 @@ export default function AddMemberModal({
         changeDue: payload.change_due,
         paymentMethod: payload.payment_method || paymentMethod,
         cashierName: payload.cashier_name || 'Staff',
+        digitalPassUrl: typeof payload.digital_pass_url === 'string' ? payload.digital_pass_url : '',
         accountLink: payload.account_link || null,
         printOutcome,
       });
@@ -1374,11 +1915,17 @@ export default function AddMemberModal({
   const handleRetryIdImagesUpload = async () => {
     if (!enrollmentComplete?.member?.id || retryingIdUpload) return;
     const pendingImages = pendingIdImagesRef.current;
-    if (!pendingImages || (!pendingImages.front && !pendingImages.back)) return;
+    const pendingWaiver = pendingWaiverSigRef.current;
+    const docsPayload = {
+      ...(pendingImages?.front ? { front: pendingImages.front } : {}),
+      ...(pendingImages?.back ? { back: pendingImages.back } : {}),
+      ...(pendingWaiver ? { waiver: pendingWaiver } : {}),
+    };
+    if (!docsPayload.front && !docsPayload.back && !docsPayload.waiver) return;
     setRetryingIdUpload(true);
     setIdUploadRetrySuccess(false);
     try {
-      const uploadRes = await uploadPendingIdImages(enrollmentComplete.member.id, pendingImages);
+      const uploadRes = await uploadPendingIdImages(enrollmentComplete.member.id, docsPayload, { autoRetry: true });
       if (uploadRes.ok) {
         const updatedMember = {
           ...enrollmentComplete.member,
@@ -1594,7 +2141,44 @@ export default function AddMemberModal({
           ? 'Scan Front Of ID'
           : 'Scan ID On Flatbed';
 
-  const nextDisabled = (step === 1 && (!form.first_name.trim() || !form.last_name.trim()))
+  const handleHandoffNavigation = useCallback((url) => {
+    const completedMember = enrollmentComplete?.member || null;
+    resetAndClose();
+    if (completedMember) onSubmit?.(completedMember);
+    if (typeof onHandoffNavigate === 'function') {
+      onHandoffNavigate(url);
+      return;
+    }
+    if (router && typeof router.push === 'function') {
+      router.push(url).catch(() => {});
+    }
+  }, [enrollmentComplete, resetAndClose, onSubmit, onHandoffNavigate, router]);
+
+  const handleCopyDigitalPassLink = useCallback(async () => {
+    const url = enrollmentComplete?.digitalPassUrl;
+    if (!url) return;
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        setCopiedPassLink(true);
+        setTimeout(() => {
+          if (mountedRef.current) setCopiedPassLink(false);
+        }, 2500);
+      }
+    } catch { /* ignore clipboard failures */ }
+  }, [enrollmentComplete?.digitalPassUrl]);
+
+  const digitalPassQrDataUrl = useMemo(() => {
+    const url = enrollmentComplete?.digitalPassUrl;
+    if (!url) return '';
+    try {
+      return qrImageUrl(url, { quietZone: 2 });
+    } catch {
+      return '';
+    }
+  }, [enrollmentComplete?.digitalPassUrl]);
+
+  const nextDisabled = (step === 1 && !step1Ready)
     || (step === 2 && !step2Ready)
     || (step === 3 && !step3Ready);
 
@@ -1765,7 +2349,7 @@ export default function AddMemberModal({
                     <AlertCircle className="w-4 h-4 flex-shrink-0" />
                     <span>{enrollmentComplete.member.id_images_upload_warning}</span>
                   </div>
-                  {(idImagesAttached.front || idImagesAttached.back) && (
+                  {(idImagesAttached.front || idImagesAttached.back || waiverCapturedInMemory) && (
                     <SatinButton
                       variant="secondary"
                       size="sm"
@@ -1795,6 +2379,32 @@ export default function AddMemberModal({
                 </div>
               )}
 
+              {enrollmentComplete.digitalPassUrl && digitalPassQrDataUrl && (
+                <SatinPanel depth="inset" className="p-3.5 space-y-2.5 text-center" data-testid="enrollment-digital-pass-qr">
+                  <p className="text-xs font-semibold text-[#F2F7FF]">
+                    Player: Scan To Save Digital Member Card On Phone
+                  </p>
+                  <div className="w-36 h-36 bg-white rounded-xl p-2 mx-auto border border-[#445E77] flex items-center justify-center">
+                    <img
+                      src={digitalPassQrDataUrl}
+                      alt="Digital Member Pass QR"
+                      className="w-full h-full block"
+                      style={{ imageRendering: 'pixelated' }}
+                    />
+                  </div>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleCopyDigitalPassLink}
+                    data-testid="copy-digital-pass-link-button"
+                    className="min-h-[38px] px-4 text-xs mx-auto"
+                  >
+                    {copiedPassLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedPassLink ? 'Digital Pass Link Copied' : 'Copy Digital Pass Link'}
+                  </SatinButton>
+                </SatinPanel>
+              )}
+
               <div className="grid grid-cols-2 gap-2.5">
                 <SatinButton
                   variant="secondary"
@@ -1815,6 +2425,53 @@ export default function AddMemberModal({
                   Reprint QR Sticker
                 </SatinButton>
               </div>
+
+              {enrollmentComplete.member?.id && (
+                <div className="space-y-2 pt-1" data-testid="enrollment-handoff-actions">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#9FB3C8]">
+                    Next Desk Actions
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      data-testid="handoff-waitlist-button"
+                      onClick={() => {
+                        const memberId = encodeURIComponent(enrollmentComplete.member.id);
+                        const fullName = encodeURIComponent(`${enrollmentComplete.member.first_name || ''} ${enrollmentComplete.member.last_name || ''}`.trim());
+                        handleHandoffNavigation(`/commander/waitlist/desk?addMember=${memberId}&name=${fullName}`);
+                      }}
+                      className="min-h-[44px] justify-center text-xs"
+                    >
+                      <Users className="w-3.5 h-3.5" /> Add To Cash Waitlist
+                    </SatinButton>
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      data-testid="handoff-buy-time-button"
+                      onClick={() => {
+                        const memberId = encodeURIComponent(enrollmentComplete.member.id);
+                        handleHandoffNavigation(`/commander/cashier?memberId=${memberId}&action=buy_time`);
+                      }}
+                      className="min-h-[44px] justify-center text-xs"
+                    >
+                      <Clock className="w-3.5 h-3.5" /> Buy Table Time
+                    </SatinButton>
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      data-testid="handoff-tournament-button"
+                      onClick={() => {
+                        const memberId = encodeURIComponent(enrollmentComplete.member.id);
+                        handleHandoffNavigation(`/commander/tournaments?memberId=${memberId}`);
+                      }}
+                      className="min-h-[44px] justify-center text-xs"
+                    >
+                      <Trophy className="w-3.5 h-3.5" /> Register For Tournament
+                    </SatinButton>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="sticky bottom-0 bg-[#0A1829] border-t border-[#445E77] p-4 flex justify-end">
@@ -2217,6 +2874,252 @@ export default function AddMemberModal({
                       </div>
                     )}
 
+                    {/* ID Capture Requirement Status Chips + Supervisor PIN Exception */}
+                    <div className="space-y-2 pt-1" data-testid="id-capture-status-chips">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {isPassport ? (
+                          <span
+                            data-testid="passport-mrz-status-chip"
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                              idImagesAttached.front
+                                ? 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF]'
+                                : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2]'
+                            }`}
+                          >
+                            {idImagesAttached.front ? <Check className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
+                            {idImagesAttached.front ? 'Passport MRZ: Captured' : 'Passport MRZ: Required'}
+                          </span>
+                        ) : (
+                          <>
+                            <span
+                              data-testid="front-id-status-chip"
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                                idImagesAttached.front
+                                  ? 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF]'
+                                  : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2]'
+                              }`}
+                            >
+                              {idImagesAttached.front ? <Check className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
+                              {idImagesAttached.front ? 'Front ID: Captured' : (requireFrontAndBack ? 'Front ID: Required' : 'Front ID: Optional')}
+                            </span>
+                            <span
+                              data-testid="back-id-status-chip"
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                                idImagesAttached.back
+                                  ? 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF]'
+                                  : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2]'
+                              }`}
+                            >
+                              {idImagesAttached.back ? <Check className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
+                              {idImagesAttached.back ? 'Back ID: Captured' : (requireFrontAndBack ? 'Back ID: Required' : 'Back ID: Optional')}
+                            </span>
+                          </>
+                        )}
+                      </div>
+
+                      {requireFrontAndBack && !hasRequiredIdImages && (
+                        <div>
+                          <SatinButton
+                            variant="ghost"
+                            size="sm"
+                            type="button"
+                            data-testid="supervisor-id-exception-toggle"
+                            onClick={() => setIdExceptionOpen((open) => !open)}
+                            className="px-2 py-1 text-[11px] text-[#BDD0E2]"
+                          >
+                            <Lock className="w-3 h-3" />
+                            Supervisor Exception (Damaged / Unreadable ID)
+                          </SatinButton>
+                          {idExceptionOpen && (
+                            <div
+                              data-testid="supervisor-id-exception-panel"
+                              className="mt-2 p-3 rounded-lg bg-[#0A1829] border border-[#445E77] space-y-2.5"
+                            >
+                              <p className="text-[11px] font-semibold text-[#F2F7FF]">
+                                Owner Or Supervisor PIN Required To Approve Missing ID Scan
+                              </p>
+                              <div>
+                                <label className="block text-[11px] text-[#BDD0E2] mb-1">Exception Reason *</label>
+                                <input
+                                  type="text"
+                                  maxLength={500}
+                                  value={idExceptionReason}
+                                  onChange={(e) => { setIdExceptionReason(e.target.value); setError(''); }}
+                                  data-testid="id-exception-reason-input"
+                                  placeholder="Damaged Barcode, Temporary Paper ID, Or Worn Card"
+                                  className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-xs focus:border-[#1054AE] focus:outline-none"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] text-[#BDD0E2] mb-1">Supervisor PIN *</label>
+                                <input
+                                  type="password"
+                                  inputMode="numeric"
+                                  autoComplete="off"
+                                  maxLength={6}
+                                  value={idExceptionPin}
+                                  onChange={(e) => { setIdExceptionPin(e.target.value.replace(/\D/g, '').slice(0, 6)); setError(''); }}
+                                  data-testid="id-exception-pin-input"
+                                  placeholder="Enter 4-6 Digit Owner Or Supervisor PIN"
+                                  className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-xs font-mono tracking-widest focus:border-[#1054AE] focus:outline-none"
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Front-vs-Back Tamper Cross-Check Mismatch Alert */}
+                    {crossCheckResult?.status === 'mismatch' && (
+                      <div
+                        role="alert"
+                        data-testid="id-mismatch-alert-banner"
+                        className="p-3 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/60 space-y-1.5"
+                      >
+                        <div className="flex items-center gap-2 text-xs font-bold text-[#EF4444]">
+                          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                          <span>ID Mismatch Detected - Inspect Card Physically</span>
+                        </div>
+                        <ul className="space-y-1 text-[11px] text-[#F2F7FF] pl-6 list-disc">
+                          {crossCheckResult.mismatches.map((mm) => (
+                            <li key={mm.field}>
+                              {mm.label}: Front &quot;{mm.front}&quot; Vs Back &quot;{mm.back}&quot;
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {/* Instant Pre-Check: Banned / Self-Excluded Block */}
+                    {preCheckState.excluded && (
+                      <div
+                        role="alert"
+                        data-testid="precheck-excluded-banner"
+                        className="p-3 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/60 flex items-start gap-2"
+                      >
+                        <AlertTriangle className="w-4 h-4 text-[#EF4444] flex-shrink-0 mt-0.5" />
+                        <div className="space-y-0.5">
+                          <p className="text-xs font-bold text-[#EF4444]">
+                            Player Is Banned Or Self-Excluded - Cannot Enroll
+                          </p>
+                          {preCheckState.exclusionReason && (
+                            <p className="text-[11px] text-[#F2F7FF]">{preCheckState.exclusionReason}</p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Instant Pre-Check: Verification Error Banner (Fail-Closed) */}
+                    {preCheckState.error && !preCheckState.excluded && (
+                      <div
+                        role="alert"
+                        data-testid="precheck-error-banner"
+                        className="p-3 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/60 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-start gap-2 min-w-0">
+                          <AlertTriangle className="w-4 h-4 text-[#EF4444] flex-shrink-0 mt-0.5" />
+                          <p className="text-xs text-[#FCA5A5]">{preCheckState.error}</p>
+                        </div>
+                        <SatinButton
+                          variant="secondary"
+                          size="sm"
+                          type="button"
+                          data-testid="retry-precheck-button"
+                          onClick={() => setPreCheckRetryNonce((n) => n + 1)}
+                          className="px-2.5 py-1 text-[11px] flex-shrink-0"
+                        >
+                          <RefreshCw className="w-3 h-3" /> Retry Pre-Check
+                        </SatinButton>
+                      </div>
+                    )}
+
+                    {/* Instant Pre-Check: Returning / Expired Existing Member Fast-Path */}
+                    {preCheckState.duplicateMember && !preCheckState.excluded && (
+                      <div
+                        data-testid="precheck-duplicate-member-card"
+                        className="p-3 rounded-lg bg-[#0C55C0]/15 border border-[#1054AE] space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[#F2F7FF]">
+                              Existing Club Member Found: {preCheckState.duplicateMember.first_name} {preCheckState.duplicateMember.last_name}
+                            </p>
+                            <p className="text-[11px] text-[#BDD0E2] mt-0.5">
+                              {preCheckState.duplicateMember.member_number ? `Member #${preCheckState.duplicateMember.member_number} - ` : ''}
+                              Status: {String(preCheckState.duplicateMember.membership_status || 'Unknown').toUpperCase()}
+                              {preCheckState.duplicateMember.membership_tier ? ` - Tier: ${String(preCheckState.duplicateMember.membership_tier).toUpperCase()}` : ''}
+                              {preCheckState.duplicateMember.membership_expires
+                                ? ` - Expires ${new Date(preCheckState.duplicateMember.membership_expires).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`
+                                : ''}
+                            </p>
+                          </div>
+                        </div>
+                        <SatinButton
+                          variant="primary"
+                          size="sm"
+                          type="button"
+                          data-testid="open-existing-member-button"
+                          onClick={() => {
+                            const existing = preCheckState.duplicateMember;
+                            if (typeof onOpenExistingMember === 'function') {
+                              onOpenExistingMember(existing);
+                              return;
+                            }
+                            if (existing?.id && router && typeof router.push === 'function') {
+                              resetAndClose();
+                              router.push(`/commander/members/${encodeURIComponent(existing.id)}`).catch(() => {});
+                            }
+                          }}
+                          className="w-full min-h-[40px] justify-center text-xs font-semibold"
+                        >
+                          <UserCheck className="w-3.5 h-3.5" /> Open Existing Member &amp; Renew Membership
+                        </SatinButton>
+                      </div>
+                    )}
+
+                    {/* Hard Under-Minimum-Age Block */}
+                    {isUnderMinimumAge && (
+                      <div
+                        role="alert"
+                        data-testid="under-minimum-age-banner"
+                        className="p-3 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/60 flex items-center gap-2"
+                      >
+                        <AlertTriangle className="w-4 h-4 text-[#EF4444] flex-shrink-0" />
+                        <p className="text-xs font-bold text-[#EF4444]">
+                          Player Must Be At Least {minAgeYears} Years Old To Enroll (Age {computedAgeYears})
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Expired ID Supervisor Override */}
+                    {isIdExpired && (
+                      <div
+                        role="alert"
+                        data-testid="expired-id-override-banner"
+                        className="p-3 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/50 space-y-2"
+                      >
+                        <div className="flex items-center gap-2 text-xs font-bold text-[#EF4444]">
+                          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                          <span>ID Is Expired - Owner Or Supervisor PIN Required To Override</span>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-[#BDD0E2] mb-1">Supervisor Override PIN *</label>
+                          <input
+                            type="password"
+                            inputMode="numeric"
+                            autoComplete="off"
+                            maxLength={6}
+                            value={expiredIdOverridePin}
+                            onChange={(e) => { setExpiredIdOverridePin(e.target.value.replace(/\D/g, '').slice(0, 6)); setError(''); }}
+                            data-testid="expired-id-override-pin-input"
+                            placeholder="Enter 4-6 Digit Owner Or Supervisor PIN"
+                            className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-xs font-mono tracking-widest focus:border-[#1054AE] focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    )}
+
                     <div className="border-t border-[#445E77] pt-3">
                       {showCamera ? (
                         <div className="space-y-3">
@@ -2231,16 +3134,35 @@ export default function AddMemberModal({
                           </div>
                         </div>
                       ) : form.photo_url ? (
-                        <div className="text-center space-y-2">
+                        <div className="text-center space-y-2" data-testid="step1-portrait-preview">
                           <img src={form.photo_url} alt="Member" className="w-28 h-28 object-cover rounded-full mx-auto border-2 border-[#1054AE]" />
+                          {portraitQuality && !portraitQuality.ok && (
+                            <div
+                              role="status"
+                              data-testid="portrait-quality-warning"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/50 text-[11px] font-semibold text-[#FCA5A5]"
+                            >
+                              <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+                              <span>{sanitizeWarningText(portraitQuality.message) || 'ID Photo Quality Warning - Consider Retaking Live Photo.'}</span>
+                            </div>
+                          )}
                           <p className="text-[11px] text-[#9FB3C8]">
                             Member Profile Photo (Players Can Also Update This Anytime In Smarter.Poker)
                           </p>
                           <div className="flex items-center justify-center gap-2">
-                            <SatinButton variant="secondary" size="sm" onClick={startCamera}>
-                              <Camera className="w-3.5 h-3.5" /> Retake Photo
+                            <SatinButton
+                              variant="secondary"
+                              size="sm"
+                              data-testid="retake-live-photo-button"
+                              onClick={startCamera}
+                            >
+                              <Camera className="w-3.5 h-3.5" /> Retake Live Photo
                             </SatinButton>
-                            <SatinButton variant="ghost" size="sm" onClick={() => updateForm('photo_url', '')}>
+                            <SatinButton
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => { setPortraitQuality(null); updateForm('photo_url', ''); }}
+                            >
                               Remove Photo
                             </SatinButton>
                           </div>
@@ -2351,6 +3273,51 @@ export default function AddMemberModal({
                 <>
                   <p className="text-sm text-[#BDD0E2] font-medium">Contact Information</p>
 
+                  {/* Lobby Counter Player Pre-Fill Code Lookup */}
+                  <SatinPanel depth="inset" className="p-3 space-y-2" data-testid="lobby-prefill-lookup-bar">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#F2F7FF]">
+                      <Ticket className="w-3.5 h-3.5 text-[#F2F7FF]" />
+                      <span>Player Pre-Fill Code</span>
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        maxLength={64}
+                        value={prefillCode}
+                        onChange={(e) => { setPrefillCode(e.target.value); setPrefillFeedback(null); }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleApplyPrefillCode();
+                          }
+                        }}
+                        data-testid="lobby-prefill-code-input"
+                        placeholder="Enter 6-Char Code Or Scan Player Pre-Fill QR"
+                        aria-label="Player Pre-Fill Code"
+                        className="flex-1 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-xs font-mono uppercase focus:border-[#1054AE] focus:outline-none"
+                      />
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
+                        type="button"
+                        disabled={prefillLoading || !prefillCode.trim()}
+                        onClick={handleApplyPrefillCode}
+                        data-testid="lobby-prefill-apply-button"
+                        className="min-h-[40px] px-3 text-xs shrink-0"
+                      >
+                        {prefillLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Apply Code'}
+                      </SatinButton>
+                    </div>
+                    {prefillFeedback && (
+                      <p
+                        role={prefillFeedback.tone === 'error' ? 'alert' : 'status'}
+                        className={`text-[11px] ${prefillFeedback.tone === 'error' ? 'text-[#FCA5A5]' : 'text-[#F2F7FF]'}`}
+                      >
+                        {prefillFeedback.text}
+                      </p>
+                    )}
+                  </SatinPanel>
+
                   <div>
                     <label className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
                       <Mail className="w-3 h-3" /> Email *
@@ -2364,6 +3331,20 @@ export default function AddMemberModal({
                       className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
                       placeholder="john@example.com"
                     />
+                    {emailSuggestion && (
+                      <div className="mt-1.5">
+                        <SatinButton
+                          variant="secondary"
+                          size="sm"
+                          type="button"
+                          data-testid="email-typo-suggestion-pill"
+                          onClick={() => updateForm('email', emailSuggestion.suggestedEmail)}
+                          className="px-3 py-1.5 text-xs"
+                        >
+                          Did You Mean {emailSuggestion.suggestedEmail}?
+                        </SatinButton>
+                      </div>
+                    )}
                     {form.email.trim().length > 0 && !emailReady ? (
                       <p className="text-[11px] text-[#FCA5A5] mt-1">Enter A Valid Email Address To Continue.</p>
                     ) : (
@@ -2642,6 +3623,78 @@ export default function AddMemberModal({
                       })}
                     </div>
                   )}
+
+                  {/* Digital Club Rules & Membership Waiver Signature Pad (RAM-Only) */}
+                  {requireWaiver && (
+                    <SatinPanel depth="inset" className="p-3.5 space-y-3 mt-4" data-testid="club-waiver-signature-section">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5">
+                          <PenTool className="w-3.5 h-3.5 text-[#F2F7FF]" />
+                          Club Rules &amp; Membership Waiver *
+                        </p>
+                        <span className="text-[10px] font-mono text-[#9FB3C8]">
+                          Version {idSecurity.waiver_version || 'v1'}
+                        </span>
+                      </div>
+
+                      <div className="max-h-28 overflow-y-auto rounded-lg bg-[#040D18] border border-[#445E77] p-2.5 text-xs text-[#BDD0E2] whitespace-pre-wrap leading-relaxed">
+                        {idSecurity.waiver_text.trim() || houseRules.trim() || DEFAULT_WAIVER_SUMMARY}
+                      </div>
+
+                      <label className="flex items-start gap-2.5 text-xs text-[#F2F7FF] cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={waiverAccepted}
+                          onChange={(e) => { setWaiverAccepted(e.target.checked); setError(''); }}
+                          data-testid="waiver-agree-checkbox"
+                          className="w-4 h-4 mt-0.5 rounded border-[#5A7590] bg-[#132A42] accent-[#1054AE]"
+                        />
+                        <span>Member Agrees To Club Rules &amp; Membership Terms</span>
+                      </label>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-[#BDD0E2]">
+                            {waiverCapturedInMemory && !waiverHasInk
+                              ? 'Signature Ready In Memory (Clear To Re-Sign)'
+                              : 'Member Signature (Stored Privately - Never Saved To Device)'}
+                          </span>
+                          <SatinButton
+                            variant="ghost"
+                            size="sm"
+                            type="button"
+                            data-testid="waiver-clear-signature-button"
+                            onClick={clearWaiverSignature}
+                            className="px-2 py-1 text-[11px]"
+                          >
+                            Clear Signature
+                          </SatinButton>
+                        </div>
+                        <div className="relative rounded-lg overflow-hidden border border-[#5A7590] bg-[#F2F7FF]">
+                          <canvas
+                            ref={waiverCanvasRef}
+                            width={480}
+                            height={120}
+                            data-testid="waiver-signature-canvas"
+                            onPointerDown={handleWaiverPointerDown}
+                            onPointerMove={handleWaiverPointerMove}
+                            onPointerUp={handleWaiverPointerEnd}
+                            onPointerLeave={handleWaiverPointerEnd}
+                            onPointerCancel={handleWaiverPointerEnd}
+                            style={{ touchAction: 'none' }}
+                            className="w-full h-28 block cursor-crosshair"
+                          />
+                          {!waiverHasInk && !waiverCapturedInMemory && (
+                            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                              <span className="text-xs font-medium text-[#445E77]">
+                                Sign Here With Finger Or Stylus
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </SatinPanel>
+                  )}
                 </>
               )}
 
@@ -2837,17 +3890,24 @@ export default function AddMemberModal({
 
       <IdCaptureModal
         isOpen={showIdCapture}
+        idType={form.id_type}
         onClose={() => setShowIdCapture(false)}
-        onComplete={({ fields, meta, source, idImages, portraitPhotoUrl }) => applyIdFields(
-          fields,
-          meta,
-          source,
-          idImages,
-          {
-            portraitPhotoUrl: portraitPhotoUrl || null,
-            isBarcode: source === 'camera' && meta?.source !== 'face' && Object.keys(fields || {}).length > 0,
-          },
-        )}
+        onComplete={({ fields, meta, source, idImages, portraitPhotoUrl, portraitQuality: capturedPortraitQuality, frontFields }) => {
+          if (idImages?.back) playBackCaptureChime();
+          else if (idImages?.front) playFrontCaptureChime();
+          applyIdFields(
+            fields,
+            meta,
+            source,
+            idImages,
+            {
+              portraitPhotoUrl: portraitPhotoUrl || null,
+              portraitQuality: capturedPortraitQuality || null,
+              frontFields: frontFields || null,
+              isBarcode: source === 'camera' && meta?.source !== 'face' && Object.keys(fields || {}).length > 0,
+            },
+          );
+        }}
         onUseHardwareScanner={() => setWedgeOpen(true)}
         onReleaseFaceReader={releaseFaceReader}
       />
