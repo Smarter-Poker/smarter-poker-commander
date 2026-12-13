@@ -381,12 +381,14 @@ export async function autoPrintMemberCard(member, options = {}) {
     return { printed: false, method: 'none', error: 'Could Not Build Member Card Printout.' };
   }
 
+  const isStickerFormat = format === 'sticker';
+
   if (mode === 'browser' || format === 'cr80') {
     const res = await autoPrintReceipt({
       html,
       thermalReceipts: null,
       title: 'Member Club Card',
-      preferLabelPrinter: true,
+      preferLabelPrinter: isStickerFormat,
     });
     return { ...res, format, theme };
   }
@@ -397,7 +399,7 @@ export async function autoPrintMemberCard(member, options = {}) {
     thermalReceipts: thermalPayload ? [thermalPayload] : null,
     title: 'Member Club Card',
     forceDirect: options.forceDirect === true,
-    preferLabelPrinter: true,
+    preferLabelPrinter: isStickerFormat,
   });
   return { ...res, format, theme };
 }

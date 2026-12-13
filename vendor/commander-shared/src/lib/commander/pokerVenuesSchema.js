@@ -46,6 +46,7 @@ export const POKER_VENUES_COLUMNS = Object.freeze([
   'is_active',
   'is_claimed',
   'is_featured',
+  'is_sandbox',
   'is_suppressed',
   'last_scraped',
   'last_scraped_at',

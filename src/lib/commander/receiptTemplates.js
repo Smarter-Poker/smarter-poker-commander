@@ -1594,7 +1594,9 @@ export async function autoPrintReceipt({
     ? thermalReceipts.filter(Boolean)
     : (thermalReceipts ? [thermalReceipts] : []);
 
-  if (thermalList.length > 0 && typeof navigator !== 'undefined') {
+  // Never let a Star TSP100III / ESC-POS receipt printer hijack a Brother QL /
+  // label-sticker print job (`preferLabelPrinter === true`).
+  if (!preferLabelPrinter && thermalList.length > 0 && typeof navigator !== 'undefined') {
     try {
       const { isSilentAutoPrintEnabled, printReceiptsDirect } = await import('./escposPrinter');
       if (forceDirect || isSilentAutoPrintEnabled()) {
@@ -1619,19 +1621,28 @@ export async function autoPrintReceipt({
 
   if (hydratedHtml && typeof window !== 'undefined') {
     try {
-      const {
-        isSilentAutoPrintEnabled,
-        isDesktopSilentPrintAvailable,
-        printHtmlSilentlyViaDesktop,
-      } = await import('./escposPrinter');
-      if ((forceDirect || isSilentAutoPrintEnabled()) && isDesktopSilentPrintAvailable()) {
-        const desktopRes = await printHtmlSilentlyViaDesktop(hydratedHtml, { preferLabelPrinter });
-        if (desktopRes?.printed) {
-          return {
-            printed: true,
-            method: 'desktop-silent',
-            deviceName: desktopRes.deviceName || '',
-          };
+      const escposMod = await import('./escposPrinter');
+      if (forceDirect || escposMod.isSilentAutoPrintEnabled()) {
+        // When direct thermal Step 1 was skipped (browser mode `thermalReceipts: null`
+        // or `preferLabelPrinter: true`), probe the localhost companion print bridge
+        // before testing `isDesktopSilentPrintAvailable()` so browser sessions reach
+        // Brother QL / Desktop silent OS printing without needing a prior thermal print.
+        if (!escposMod.isDesktopSilentPrintAvailable()) {
+          try {
+            if (typeof escposMod.probeLocalPrintBridge === 'function') {
+              await escposMod.probeLocalPrintBridge();
+            }
+          } catch { /* ignore localhost bridge probe errors or partial test mocks */ }
+        }
+        if (escposMod.isDesktopSilentPrintAvailable()) {
+          const desktopRes = await escposMod.printHtmlSilentlyViaDesktop(hydratedHtml, { preferLabelPrinter });
+          if (desktopRes?.printed) {
+            return {
+              printed: true,
+              method: 'desktop-silent',
+              deviceName: desktopRes.deviceName || '',
+            };
+          }
         }
       }
     } catch (err) {
@@ -1671,11 +1682,16 @@ export async function autoPrintSeatChangeCards(receipts, options = {}) {
  * auto-break result. Uses hidden-iframe auto-print when called synchronously,
  * or routes to direct Star TSP100III thermal printer when already connected.
  */
-export function printSeatChangeCards(receipts, options = {}) {
+export async function printSeatChangeCards(receipts, options = {}) {
   const list = Array.isArray(receipts) ? receipts : [];
   if (list.length === 0) return false;
-  autoPrintSeatChangeCards(list, options).catch(() => {});
-  return true;
+  try {
+    const res = await autoPrintSeatChangeCards(list, options);
+    return Boolean(res?.printed);
+  } catch (err) {
+    console.warn('[receiptTemplates] printSeatChangeCards failed:', err?.message || err);
+    return false;
+  }
 }
 
 /* ── 80mm Star TSP100III Seat Assignment & Table Move Slips ──── */

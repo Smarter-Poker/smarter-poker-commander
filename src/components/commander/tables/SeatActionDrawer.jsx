@@ -856,9 +856,10 @@ export default function SeatActionDrawer({
                 ) : (
                   <button
                     type="button"
+                    data-focus="seat-hold"
                     disabled={busy}
                     onClick={() => handleSessionAction('resume', {}, `Resumed Timer For ${session.player_name || `Seat ${seatNumber}`}`)}
-                    style={{ ...actionBtn('rgba(16, 84, 174,0.18)', '#1054AE', '#1054AE50', busy), gridColumn: '1 / -1' }}
+                    style={{ ...actionBtn('rgba(16, 84, 174,0.18)', '#F2F7FF', '#1054AE50', busy), gridColumn: '1 / -1' }}
                   >
                     <Play size={15} /> Resume Timer
                   </button>
@@ -984,6 +985,7 @@ export default function SeatActionDrawer({
                 </div>
                 <button
                   type="button"
+                  data-focus="seat-hold"
                   disabled={busy}
                   onClick={handleReleaseHold}
                   style={{

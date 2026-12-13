@@ -313,14 +313,15 @@ export async function listDesktopSystemPrinters() {
   }
 }
 
-const LABEL_STICKER_PRINTER_RE = /\b(brother\s*ql|ql-?820|ql-?810|ql-?800|ql-?700|dymo|rollo|zebra|niimbot)\b/i;
+const LABEL_STICKER_PRINTER_RE = /\b(brother(?:\s*ql)?|ql-?(?:820|810|800|700)[a-z0-9-]*|dymo|rollo|zebra|niimbot|label)\b/i;
 
 /**
  * Print an HTML receipt document silently via Club Commander Desktop (v1.1.4+)
  * with zero OS print dialogs and zero clicks. Auto-selects a saved OS printer
  * or any installed Star TSP100III OS printer if none was explicitly chosen.
- * When `options.preferLabelPrinter === true` (member card stickers), prefers
- * an installed Brother QL / label sticker printer first.
+ * When `options.preferLabelPrinter === true` (member card stickers), strictly
+ * selects an installed Brother QL / label sticker printer and refuses to fall
+ * back to a Star TSP100III receipt printer when none is installed.
  */
 export async function printHtmlSilentlyViaDesktop(html, options = {}) {
   const bridge = getDesktopLanBridge();
@@ -343,6 +344,13 @@ export async function printHtmlSilentlyViaDesktop(html, options = {}) {
           });
           if (labelOs?.name) {
             deviceName = labelOs.name;
+          } else {
+            return {
+              printed: false,
+              fallback: true,
+              reason: 'no_label_printer',
+              error: 'No Label Printer Found In OS Printers.',
+            };
           }
         }
         if (!deviceName) {
@@ -368,7 +376,21 @@ export async function printHtmlSilentlyViaDesktop(html, options = {}) {
             };
           }
         }
+      } else if (preferLabelPrinter) {
+        return {
+          printed: false,
+          fallback: true,
+          reason: 'no_label_printer',
+          error: 'Could Not Verify Installed Label Printers.',
+        };
       }
+    } else if (preferLabelPrinter && !deviceName) {
+      return {
+        printed: false,
+        fallback: true,
+        reason: 'no_label_printer',
+        error: 'No Label Printer Found In OS Printers.',
+      };
     }
     const res = await bridge.printSilent(html, deviceName || undefined);
     if (res?.ok && res?.printed) {
