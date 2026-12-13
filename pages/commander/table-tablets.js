@@ -14,7 +14,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Monitor, Users, Loader2, Trophy, Timer, Armchair, ScanLine, Maximize2, ChevronDown, ChevronUp, Link2, Activity, Send, MessageSquare } from 'lucide-react';
+import { Monitor, Users, Loader2, Trophy, Timer, Armchair, ScanLine, Maximize2, ChevronDown, ChevronUp, Link2, Activity, Send, MessageSquare, QrCode, Moon, Sun, Battery, BatteryCharging, BatteryLow, Wifi, WifiOff, Camera, CameraOff, Printer } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
@@ -39,6 +39,7 @@ import {
 } from '../../src/lib/commander/floorReconnectRecovery';
 import { supabase } from '../../src/lib/supabase';
 import { HARDWARE_SCAN_EVENT } from '../../src/lib/commander/hardwareWedge';
+import { formatTableMoveSlip, autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
 
 const TableTabletModals = dynamic(
     () => import('../../src/components/commander/tablets/TableTabletModals'),
@@ -62,6 +63,10 @@ const FloorReadinessDiagnosticModal = dynamic(
 );
 const TableDirectiveModal = dynamic(
     () => import('../../src/components/commander/tablets/TableDirectiveModal'),
+    { ssr: false }
+);
+const FleetPairingQrSheetModal = dynamic(
+    () => import('../../src/components/commander/tablets/FleetPairingQrSheetModal'),
     { ssr: false }
 );
 
@@ -130,6 +135,104 @@ export function isTournamentSeatPendingVerification(seatTaken) {
         || seatTaken.status === 'registered'
         || seatTaken.status === 'seated'
     );
+}
+
+export function mergeDeviceTokenTelemetry(displayMap, tokenPayload) {
+    const out = {};
+    if (displayMap && typeof displayMap === 'object') {
+        for (const [k, list] of Object.entries(displayMap)) {
+            out[String(k)] = Array.isArray(list) ? list.map((d) => ({ ...d })) : [];
+        }
+    }
+    const payload = tokenPayload && typeof tokenPayload === 'object' ? tokenPayload : {};
+    const devices = [
+        ...asArray(payload.devices),
+        ...asArray(payload.tables).flatMap((t) => (Array.isArray(t?.devices) ? t.devices : (t && t.table_number != null ? [t] : []))),
+    ];
+    for (const dev of devices) {
+        if (!dev || typeof dev !== 'object') continue;
+        const fromId = typeof dev.device_id === 'string' ? dev.device_id.match(/-table-(\d+)-v/)?.[1] : null;
+        const tableNum = dev.table_number ?? dev.number ?? (fromId ? Number(fromId) : null);
+        if (tableNum === null || tableNum === undefined || tableNum === '') continue;
+        const key = String(tableNum);
+        const bucket = (out[key] ||= []);
+        const pairingId = dev.pairing_id || null;
+        const devId = dev.device_id || null;
+        const idx = bucket.findIndex((existing) => (
+            (devId && existing.device_id === devId)
+            || (pairingId && (existing.pairing_id === pairingId || String(existing.device_id || '').includes(pairingId)))
+        ));
+        const telemetryPatch = {
+            ...(dev.telemetry !== undefined ? { telemetry: dev.telemetry } : {}),
+            ...(typeof dev.low_battery === 'boolean' ? { low_battery: dev.low_battery } : {}),
+            ...(typeof dev.sync_degraded === 'boolean' ? { sync_degraded: dev.sync_degraded } : {}),
+            ...(dev.battery_pct !== undefined ? { battery_pct: dev.battery_pct } : {}),
+            ...(dev.battery_charging !== undefined ? { battery_charging: dev.battery_charging } : {}),
+            ...(dev.sync_mode !== undefined ? { sync_mode: dev.sync_mode } : {}),
+            ...(dev.camera_permission !== undefined ? { camera_permission: dev.camera_permission } : {}),
+        };
+        if (idx >= 0) {
+            bucket[idx] = {
+                ...bucket[idx],
+                ...telemetryPatch,
+                is_online: typeof bucket[idx].is_online === 'boolean' ? bucket[idx].is_online : Boolean(dev.is_online),
+                last_heartbeat: bucket[idx].last_heartbeat || dev.last_heartbeat || dev.telemetry?.telemetry_at || null,
+            };
+        } else if (bucket.length > 0 && !devId && !pairingId) {
+            bucket[0] = { ...bucket[0], ...telemetryPatch };
+        } else {
+            bucket.push({
+                device_id: devId || (pairingId ? `paired-table-${key}-${pairingId}` : `paired-table-${key}`),
+                pairing_id: pairingId,
+                pairing_label: dev.pairing_label || (pairingId ? String(pairingId).slice(-8).toUpperCase() : undefined),
+                table_number: Number(tableNum),
+                is_online: Boolean(dev.is_online),
+                last_heartbeat: dev.last_heartbeat || dev.telemetry?.telemetry_at || null,
+                ...telemetryPatch,
+            });
+        }
+    }
+    return out;
+}
+
+export function summarizeTableTelemetry(devices) {
+    const list = Array.isArray(devices) ? devices : [];
+    if (list.length === 0) return null;
+    const primary = list.find((d) => d?.is_online) || list[0];
+    const tel = primary?.telemetry && typeof primary.telemetry === 'object' ? primary.telemetry : {};
+    const cfg = primary?.config && typeof primary.config === 'object' ? primary.config : {};
+    const rawPct = tel.battery_pct ?? primary?.battery_pct ?? cfg.battery_pct ?? primary?.battery_level ?? cfg.battery_level ?? null;
+    let pct = null;
+    if (rawPct !== null && rawPct !== undefined && rawPct !== '') {
+        const n = Number(rawPct);
+        if (Number.isFinite(n) && n >= 0) {
+            pct = n > 0 && n <= 1 && tel.battery_pct === undefined && primary?.battery_pct === undefined && cfg.battery_pct === undefined
+                ? Math.round(n * 100)
+                : Math.min(100, Math.round(n));
+        }
+    }
+    const chargingRaw = tel.battery_charging ?? primary?.battery_charging ?? cfg.battery_charging ?? primary?.is_charging ?? cfg.is_charging;
+    const charging = typeof chargingRaw === 'boolean' ? chargingRaw : null;
+    const lowBattery = Boolean(
+        primary?.low_battery === true
+        || tel.low_battery === true
+        || (pct !== null && pct < 15 && charging !== true)
+    );
+    const rawSync = String(tel.sync_mode ?? primary?.sync_mode ?? cfg.sync_mode ?? '').trim().toLowerCase();
+    const isOnline = Boolean(primary?.is_online);
+    const syncDegraded = Boolean(
+        primary?.sync_degraded === true
+        || tel.sync_degraded === true
+        || rawSync === 'polling'
+        || rawSync === 'degraded'
+    );
+    let syncMode = 'offline';
+    if (!isOnline || rawSync === 'offline') syncMode = 'offline';
+    else if (syncDegraded) syncMode = 'polling';
+    else syncMode = 'live';
+    const rawCam = String(tel.camera_permission ?? primary?.camera_permission ?? cfg.camera_permission ?? '').trim().toLowerCase();
+    const cameraPermission = ['granted', 'denied', 'prompt', 'unavailable'].includes(rawCam) ? rawCam : null;
+    return { pct, charging, lowBattery, syncMode, syncDegraded, cameraPermission, isOnline };
 }
 
 export function reconcileFleetWrite(pending, { freshDisplays = null, freshDirectives = null, readinessDetails = null } = {}) {
@@ -325,6 +428,10 @@ export default function TableTabletsPage() {
     // Tablet assignment & fleet controls
     const [showAssignPanel, setShowAssignPanel] = useState(false);
     const [showReadinessModal, setShowReadinessModal] = useState(false);
+    const [showPairingQrSheet, setShowPairingQrSheet] = useState(false);
+    const [powerModeBusy, setPowerModeBusy] = useState('');
+    const [runnerRequestsByTable, setRunnerRequestsByTable] = useState({});
+    const [runnerActionId, setRunnerActionId] = useState(null);
     const [displayStatus, setDisplayStatus] = useState(null);
     const [registryError, setRegistryError] = useState(false);
     const [canUnpair, setCanUnpair] = useState(false);
@@ -351,7 +458,8 @@ export default function TableTabletsPage() {
   // ── Toast auto-dismiss ──
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
+    const ms = toast.moveSlip ? 10000 : 4000;
+    const t = setTimeout(() => setToast(null), ms);
     return () => clearTimeout(t);
   }, [toast]);
     const [seatScanner, setSeatScanner] = useState(null); // { tableNumber, seatNumber }
@@ -702,6 +810,9 @@ export default function TableTabletsPage() {
                                         verified,
                                         verified_at: p.verified_at || null,
                                         pending_verification: pendingVerification,
+                                        incoming_move: Boolean(p.incoming_move || p.metadata?.incoming_move),
+                                        absent_marked: Boolean(p.absent_marked || p.is_absent || p.blinded_off || p.metadata?.absent_marked),
+                                        bounties_collected: Number(p.bounties_collected ?? p.knockouts ?? 0) || 0,
                                     };
                                 })
                             };
@@ -774,26 +885,145 @@ export default function TableTabletsPage() {
         }
     }, [venueId, markLoaded, keepLastGood]);
 
-    // Fetch tablet online status from commander_table_displays
+    // Fetch tablet online status from commander_table_displays + telemetry from GET /api/commander/dealer/device-token
     const fetchDisplayStatus = useCallback(async (signal) => {
         if (!venueId) return;
         try {
-            const json = await commanderFetchJSON(`/api/commander/displays/status?venue_id=${venueId}&kind=paired_tablets`, { signal });
+            const [statusRes, tokenRes] = await Promise.allSettled([
+                commanderFetchJSON(`/api/commander/displays/status?venue_id=${venueId}&kind=paired_tablets`, { signal }),
+                commanderFetchJSON(`/api/commander/dealer/device-token?venue_id=${encodeURIComponent(venueId)}`, { signal }),
+            ]);
             if (signal?.aborted) return;
-            if (!json.success) throw new Error('Device Status Unavailable');
+            const statusJson = statusRes.status === 'fulfilled' ? statusRes.value : null;
+            const tokenJson = tokenRes.status === 'fulfilled' ? tokenRes.value : null;
+            if (!statusJson?.success && !tokenJson?.success) throw new Error('Device Status Unavailable');
             const map = {};
-            for (const device of asArray(json.data)) {
-                const number = device.device_id?.match(/-table-(\d+)-v/)?.[1];
-                if (number) (map[number] ||= []).push(device);
+            if (statusJson?.success) {
+                for (const device of asArray(statusJson.data)) {
+                    const number = device.device_id?.match(/-table-(\d+)-v/)?.[1];
+                    if (number) (map[number] ||= []).push(device);
+                }
             }
+            const merged = tokenJson?.success ? mergeDeviceTokenTelemetry(map, apiData(tokenJson)) : map;
             setRegistryError(false);
-            setDisplayStatus(map);
-            return map;
+            setDisplayStatus(merged);
+            return merged;
         } catch {
             if (!signal?.aborted) setRegistryError(true);
             return null;
         }
     }, [venueId]);
+
+    // Fetch open rebuy_runner / addon_runner tickets from tablet-data for active table/modal
+    const fetchTableRunnerRequests = useCallback(async (tableNumber, signal) => {
+        if (!venueId || !tableNumber) return;
+        try {
+            const json = await commanderFetchJSON(
+                `/api/commander/dealer/tablet-data?table_number=${encodeURIComponent(tableNumber)}&venue_id=${encodeURIComponent(venueId)}`,
+                signal ? { signal } : {}
+            );
+            if (signal?.aborted || !json?.success) return;
+            const list = asArray(apiData(json).runner_requests);
+            setRunnerRequestsByTable((prev) => ({ ...prev, [tableNumber]: list }));
+        } catch (err) {
+            if (!signal?.aborted) console.warn('[table-tablets] runner requests fetch warning:', err?.message || err);
+        }
+    }, [venueId]);
+
+    const activeModalTableNum = showPlayerMenu?.tableNumber || fullscreenTable?.table_number || fullscreenTable?.number || null;
+    useEffect(() => {
+        if (!venueId || !activeModalTableNum) return undefined;
+        const controller = new AbortController();
+        fetchTableRunnerRequests(activeModalTableNum, controller.signal);
+        return () => controller.abort();
+    }, [venueId, activeModalTableNum, fetchTableRunnerRequests]);
+
+    const handleCompleteRunnerRequest = useCallback(async (requestId, tableNumber) => {
+        if (!requestId || runnerActionId) return;
+        setRunnerActionId(requestId);
+        try {
+            const res = await commanderFetch(`/api/commander/services/${encodeURIComponent(requestId)}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ status: 'completed' }),
+            });
+            const json = await parseApiResponse(res);
+            if (res.ok && json.success) {
+                setRunnerRequestsByTable((prev) => ({
+                    ...prev,
+                    [tableNumber]: asArray(prev[tableNumber]).filter((r) => String(r.id) !== String(requestId)),
+                }));
+                setToast({ type: 'success', text: 'Runner Ticket Marked Complete' });
+                broadcastChange('tables');
+            } else {
+                setToast({ type: 'error', text: apiError(json, 'Could Not Update Runner Ticket') });
+            }
+        } catch {
+            setToast({ type: 'error', text: 'Network Error - Try Again' });
+        } finally {
+            setRunnerActionId(null);
+        }
+    }, [runnerActionId]);
+
+    const handleFleetPowerMode = async (mode) => {
+        if (!venueId || powerModeBusy) return;
+        setPowerModeBusy(mode);
+        const opName = `fleet-power-${mode}`;
+        const opKey = floorOperationKey(venueId, opName, [venueId, mode]);
+        try {
+            const res = await commanderFetch('/api/commander/dealer/device-token', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Idempotency-Key': opKey,
+                },
+                body: JSON.stringify({
+                    action: 'fleet_power_mode',
+                    venue_id: venueId,
+                    mode,
+                }),
+            });
+            const json = await parseApiResponse(res);
+            if (res.ok && json.success) {
+                finishFloorOperation(venueId, opName);
+                const d = apiData(json);
+                const count = Number(d.count);
+                const countSuffix = Number.isFinite(count) && count > 0 ? ` (${count} Tablet${count === 1 ? '' : 's'})` : '';
+                setToast({
+                    type: 'success',
+                    text: mode === 'dim'
+                        ? `Idle Tablets Dimmed${countSuffix}`
+                        : `All Tablets Woken Up${countSuffix}`,
+                });
+                broadcastChange('tables');
+                fetchDisplayStatus();
+            } else {
+                setToast({
+                    type: 'error',
+                    text: apiError(json, mode === 'dim' ? 'Could Not Dim Idle Tablets' : 'Could Not Wake Tablets'),
+                });
+            }
+        } catch {
+            setToast({ type: 'error', text: 'Network Error - Try Again' });
+        } finally {
+            setPowerModeBusy('');
+        }
+    };
+
+    const handlePrintMoveSlip = useCallback(async (slipPayload) => {
+        if (!slipPayload) return;
+        try {
+            const slip = formatTableMoveSlip(slipPayload);
+            const res = await autoPrintReceipt(slip);
+            if (res?.printed) {
+                setToast({ type: 'success', text: `Move Slip Printed For ${slipPayload.playerName}` });
+            } else {
+                setToast({ type: 'error', text: 'Could Not Print Move Slip - Check Printer Connection' });
+            }
+        } catch {
+            setToast({ type: 'error', text: 'Could Not Print Move Slip - Check Printer Connection' });
+        }
+    }, []);
 
     const fetchDirectives = useCallback(async (signal) => {
         if (!venueId) return null;
@@ -1178,6 +1408,7 @@ export default function TableTabletsPage() {
     // Memoized modal callbacks so 1-second timer ticks never reset modal effects
     const closeReadinessModal = useCallback(() => setShowReadinessModal(false), []);
     const closeDirectiveModal = useCallback(() => setDirectiveModalTarget(null), []);
+    const closePairingQrSheet = useCallback(() => setShowPairingQrSheet(false), []);
     const refreshDisplayStatus = useCallback(() => fetchDisplayStatus(), [fetchDisplayStatus]);
     const openDirectiveForTable = useCallback((tNum) => setDirectiveModalTarget(tNum), []);
 
@@ -1820,6 +2051,67 @@ const headers = { 'Content-Type': 'application/json' };
         await verifyTournamentPlayer(tournId, entryId, menuSeat.tableNumber, menuSeat.number, pName);
     };
 
+    const handleMarkAbsentFromPlayerMenu = async (menuSeat) => {
+        if (!menuSeat) return;
+        const menuTable = tables.find(t => (t.table_number || t.number) === menuSeat.tableNumber);
+        const tournId = menuSeat.taken?.tournament_id || menuTable?.tournament_id;
+        const entryId = menuSeat.taken?.entry_id;
+        const pName = menuSeat.taken?.player_name || 'Player';
+        const tableNum = menuSeat.tableNumber;
+        if (!tournId || !entryId || !tableNum) {
+            setToast({ type: 'error', text: 'Missing Entry Data - Try Refreshing' });
+            return false;
+        }
+        setPlayerActionLoading(true);
+        const opName = `mark-absent-${entryId}`;
+        const opKey = floorOperationKey(venueId, opName, [tournId, tableNum, entryId]);
+        try {
+            const res = await commanderFetch(
+                `/api/commander/tournaments/${encodeURIComponent(tournId)}/tables/${encodeURIComponent(tableNum)}/verify-batch`,
+                {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-Idempotency-Key': opKey,
+                    },
+                    body: JSON.stringify({
+                        verify_entry_ids: [],
+                        absent_entry_ids: [entryId],
+                    }),
+                }
+            );
+            const json = await parseApiResponse(res);
+            if (json.success) {
+                finishFloorOperation(venueId, opName);
+                setTables((prev) => prev.map((t) => {
+                    const num = t.table_number || t.number;
+                    if (Number(num) !== Number(tableNum)) return t;
+                    return {
+                        ...t,
+                        seats: asArray(t.seats).map((s) => (
+                            (s.entry_id && String(s.entry_id) === String(entryId)) || Number(s.seat_number) === Number(menuSeat.number)
+                                ? { ...s, absent_marked: true }
+                                : s
+                        )),
+                    };
+                }));
+                setShowPlayerMenu(null);
+                setToast({ type: 'success', text: `${pName} Marked Absent / Blinded-Off` });
+                broadcastChange('tables');
+                broadcastChange('tournaments');
+                fetchAll();
+                return true;
+            }
+            setToast({ type: 'error', text: apiError(json, 'Could Not Mark Player Absent') });
+            return false;
+        } catch {
+            setToast({ type: 'error', text: 'Network Error' });
+            return false;
+        } finally {
+            setPlayerActionLoading(false);
+        }
+    };
+
     const moveTournamentPlayer = async (tournamentId, entryId, toTable, toSeat, playerName, fromTable, fromSeat) => {
         const parsedFromTable = Number(fromTable);
         const parsedFromSeat = Number(fromSeat);
@@ -1840,8 +2132,31 @@ const headers = { 'Content-Type': 'application/json' };
                 }) });
             const json = await parseApiResponse(res);
             if (json.success) {
-                const move = json.data?.move;
-                setToast({ type: 'success', text: `${playerName} Moved T${move?.from_table}S${move?.from_seat} → T${move?.to_table}S${move?.to_seat}` });
+                const d = apiData(json);
+                const move = d.move || json.data?.move || {};
+                const moveOrder = d.move_order || json.data?.move_order || null;
+                const resolvedFromTable = moveOrder?.from_table ?? move.from_table ?? parsedFromTable;
+                const resolvedFromSeat = moveOrder?.from_seat ?? move.from_seat ?? parsedFromSeat;
+                const resolvedToTable = moveOrder?.to_table ?? move.to_table ?? toTable;
+                const resolvedToSeat = moveOrder?.to_seat ?? move.to_seat ?? toSeat;
+                const srcTable = tables.find(t => t.tournament_id === tournamentId || Number(t.table_number || t.number) === Number(resolvedFromTable));
+                const tournamentName = moveOrder?.tournament_name || srcTable?._tournamentData?.name || srcTable?.tournament?.name || 'Tournament';
+                const resolvedPlayer = moveOrder?.player_name || move.player_name || playerName || 'Player';
+                const moveSlip = moveOrder ? {
+                    venueName: venueName || 'Poker Room',
+                    tournamentName,
+                    playerName: resolvedPlayer,
+                    fromTable: resolvedFromTable,
+                    fromSeat: resolvedFromSeat,
+                    toTable: resolvedToTable,
+                    toSeat: resolvedToSeat,
+                    movedAt: moveOrder.moved_at || moveOrder.created_at || new Date().toISOString(),
+                } : null;
+                setToast({
+                    type: 'success',
+                    text: `${resolvedPlayer} Moved T${resolvedFromTable}S${resolvedFromSeat} → T${resolvedToTable}S${resolvedToSeat}`,
+                    ...(moveSlip ? { moveSlip } : {}),
+                });
                 broadcastChange('tables');
                 broadcastChange('tournaments');
                 fetchAll();
@@ -2174,6 +2489,8 @@ const headers = { 'Content-Type': 'application/json' };
                         const pos = seatPositions[idx];
                         const isOccupied = !!seat.taken;
                         const isPendingVerify = isOccupied && isTourn && isTournamentSeatPendingVerification(seat.taken);
+                        const isIncomingMove = isOccupied && isTourn && Boolean(seat.taken?.incoming_move);
+                        const isBlindedOff = isOccupied && isTourn && Boolean(seat.taken?.absent_marked);
                         const firstName = seat.taken?.player_name?.split(' ')[0] || '';
                         const fullName = seat.taken?.player_name || '';
                         const memberActive = seat.taken?.membership_status === 'active';
@@ -2304,32 +2621,72 @@ const headers = { 'Content-Type': 'application/json' };
                                             {Number(seat.taken.current_chips).toLocaleString()} Chips
                                         </div>
                                     )}
-                                    {/* Tournament Pending Verification Badge + One-Tap Verify */}
-                                    {isPendingVerify && (
+                                    {/* Tournament Incoming Move / Blinded Off / Pending Verification Badges + One-Tap Verify */}
+                                    {(isIncomingMove || isBlindedOff || isPendingVerify) && (
                                         <div className="ca-seat__meta" style={{
                                             display: 'inline-flex',
                                             alignItems: 'center',
                                             gap: sp(4, 2),
                                             marginTop: sp(2, 1),
                                             flexWrap: 'wrap' }}>
-                                            <span
-                                                data-testid={`pending-verify-badge-t${tNum}-s${seat.number}`}
-                                                style={{
-                                                    display: 'inline-flex',
-                                                    alignItems: 'center',
-                                                    padding: `${sp(1, 1)} ${sp(6, 3)}`,
-                                                    borderRadius: sp(999, 999),
-                                                    fontSize: sp(isFullscreen ? 10 : 9, 7),
-                                                    fontWeight: 800,
-                                                    background: 'rgba(239, 68, 68, 0.18)',
-                                                    border: '1px solid rgba(239, 68, 68, 0.75)',
-                                                    color: '#FCA5A5',
-                                                    lineHeight: 1.2,
-                                                    whiteSpace: 'nowrap' }}
-                                            >
-                                                Pending Verify
-                                            </span>
-                                            {seat.taken?.entry_id && (seat.taken?.tournament_id || table.tournament_id) && (
+                                            {isIncomingMove && (
+                                                <span
+                                                    data-testid={`incoming-move-badge-t${tNum}-s${seat.number}`}
+                                                    style={{
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        padding: `${sp(1, 1)} ${sp(6, 3)}`,
+                                                        borderRadius: sp(999, 999),
+                                                        fontSize: sp(isFullscreen ? 10 : 9, 7),
+                                                        fontWeight: 800,
+                                                        background: 'rgba(16, 84, 174, 0.3)',
+                                                        border: '1px solid #1054AE',
+                                                        color: '#F2F7FF',
+                                                        lineHeight: 1.2,
+                                                        whiteSpace: 'nowrap' }}
+                                                >
+                                                    Incoming Move
+                                                </span>
+                                            )}
+                                            {isBlindedOff && (
+                                                <span
+                                                    data-testid={`blinded-off-badge-t${tNum}-s${seat.number}`}
+                                                    style={{
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        padding: `${sp(1, 1)} ${sp(6, 3)}`,
+                                                        borderRadius: sp(999, 999),
+                                                        fontSize: sp(isFullscreen ? 10 : 9, 7),
+                                                        fontWeight: 800,
+                                                        background: 'rgba(239, 68, 68, 0.24)',
+                                                        border: '1px solid rgba(239, 68, 68, 0.85)',
+                                                        color: '#FCA5A5',
+                                                        lineHeight: 1.2,
+                                                        whiteSpace: 'nowrap' }}
+                                                >
+                                                    Blinded Off
+                                                </span>
+                                            )}
+                                            {isPendingVerify && (
+                                                <span
+                                                    data-testid={`pending-verify-badge-t${tNum}-s${seat.number}`}
+                                                    style={{
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        padding: `${sp(1, 1)} ${sp(6, 3)}`,
+                                                        borderRadius: sp(999, 999),
+                                                        fontSize: sp(isFullscreen ? 10 : 9, 7),
+                                                        fontWeight: 800,
+                                                        background: 'rgba(239, 68, 68, 0.18)',
+                                                        border: '1px solid rgba(239, 68, 68, 0.75)',
+                                                        color: '#FCA5A5',
+                                                        lineHeight: 1.2,
+                                                        whiteSpace: 'nowrap' }}
+                                                >
+                                                    Pending Verify
+                                                </span>
+                                            )}
+                                            {isPendingVerify && seat.taken?.entry_id && (seat.taken?.tournament_id || table.tournament_id) && (
                                                 <SatinChip
                                                     selected={false}
                                                     disabled={playerActionLoading}
@@ -2387,6 +2744,71 @@ const headers = { 'Content-Type': 'application/json' };
         );
     };
 
+    const renderCardTelemetryStrip = (tableNum) => {
+        const tel = summarizeTableTelemetry(displayStatus?.[tableNum]);
+        if (!tel) return null;
+        const camLabel = tel.cameraPermission === 'granted'
+            ? 'Camera Ready'
+            : tel.cameraPermission === 'denied'
+                ? 'Camera Denied'
+                : tel.cameraPermission === 'prompt'
+                    ? 'Camera Prompt'
+                    : tel.cameraPermission === 'unavailable'
+                        ? 'No Camera'
+                        : null;
+        const camDanger = tel.cameraPermission === 'denied';
+        return (
+            <div
+                data-testid={`table-card-telemetry-${tableNum}`}
+                style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    flexWrap: 'wrap',
+                    padding: '6px 12px',
+                    background: '#061321',
+                    borderTop: '1px solid #2A4560',
+                }}
+            >
+                {tel.lowBattery ? (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 7px', borderRadius: 999, fontSize: 10, fontWeight: 800, background: 'rgba(239,68,68,0.2)', border: '1px solid rgba(248,113,113,0.65)', color: '#FCA5A5' }}>
+                        <BatteryLow size={11} aria-hidden="true" /> {tel.pct !== null ? `${tel.pct}% Low` : 'Low Battery'}
+                    </span>
+                ) : tel.charging === true ? (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 7px', borderRadius: 999, fontSize: 10, fontWeight: 700, background: 'rgba(16,84,174,0.18)', border: '1px solid rgba(16,84,174,0.5)', color: '#F2F7FF' }}>
+                        <BatteryCharging size={11} aria-hidden="true" /> {tel.pct !== null ? `${tel.pct}% Charging` : 'Charging'}
+                    </span>
+                ) : tel.pct !== null ? (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 7px', borderRadius: 999, fontSize: 10, fontWeight: 700, background: 'rgba(16,84,174,0.12)', border: '1px solid rgba(16,84,174,0.35)', color: '#BDD0E2' }}>
+                        <Battery size={11} aria-hidden="true" /> {tel.pct}%
+                    </span>
+                ) : null}
+
+                <span style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 7px', borderRadius: 999, fontSize: 10, fontWeight: 700,
+                    background: tel.syncMode === 'live' ? 'rgba(16,84,174,0.18)' : 'rgba(239,68,68,0.16)',
+                    border: `1px solid ${tel.syncMode === 'live' ? 'rgba(16,84,174,0.5)' : 'rgba(248,113,113,0.55)'}`,
+                    color: tel.syncMode === 'live' ? '#F2F7FF' : '#FCA5A5',
+                }}>
+                    {tel.syncMode === 'offline' ? <WifiOff size={10} aria-hidden="true" /> : <Wifi size={10} aria-hidden="true" />}
+                    {tel.syncMode === 'live' ? 'Live' : tel.syncMode === 'polling' ? 'Polling' : 'Offline'}
+                </span>
+
+                {camLabel && (
+                    <span style={{
+                        display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 7px', borderRadius: 999, fontSize: 10, fontWeight: 700,
+                        background: camDanger ? 'rgba(239,68,68,0.18)' : 'rgba(16,84,174,0.12)',
+                        border: `1px solid ${camDanger ? 'rgba(248,113,113,0.6)' : 'rgba(16,84,174,0.35)'}`,
+                        color: camDanger ? '#FCA5A5' : '#BDD0E2',
+                    }}>
+                        {camDanger || tel.cameraPermission === 'unavailable' ? <CameraOff size={10} aria-hidden="true" /> : <Camera size={10} aria-hidden="true" />}
+                        {camLabel}
+                    </span>
+                )}
+            </div>
+        );
+    };
+
     return (
         <CommanderLayout title="Table Tablets | Commander" backHref="/commander/dashboard?card=floor">
             <SEOHead title="Commander - Table Tablets" description="Dealer tablet view for all tables." noindex={true} />
@@ -2401,23 +2823,60 @@ const headers = { 'Content-Type': 'application/json' };
                         style={{ marginBottom: 16 }}
                     >
                         {canManageFleet && (
-                            <SatinButton
-                                variant="primary"
-                                size="md"
-                                onClick={() => setDirectiveModalTarget('all')}
-                                style={{ minHeight: 44 }}
-                            >
-                                <Send size={15} aria-hidden="true" /> Send Directive
-                                {totalPendingDirectiveAcks > 0 && (
-                                    <span style={{
-                                        marginLeft: 4, padding: '1px 7px', borderRadius: 999,
-                                        background: '#061321', border: '1px solid #1054AE',
-                                        color: '#F2F7FF', fontSize: 11, fontWeight: 800,
-                                    }}>
-                                        {totalPendingDirectiveAcks}
-                                    </span>
-                                )}
-                            </SatinButton>
+                            <>
+                                <SatinButton
+                                    variant="primary"
+                                    size="md"
+                                    onClick={() => setDirectiveModalTarget('all')}
+                                    style={{ minHeight: 44 }}
+                                >
+                                    <Send size={15} aria-hidden="true" /> Send Directive
+                                    {totalPendingDirectiveAcks > 0 && (
+                                        <span style={{
+                                            marginLeft: 4, padding: '1px 7px', borderRadius: 999,
+                                            background: '#061321', border: '1px solid #1054AE',
+                                            color: '#F2F7FF', fontSize: 11, fontWeight: 800,
+                                        }}>
+                                            {totalPendingDirectiveAcks}
+                                        </span>
+                                    )}
+                                </SatinButton>
+                                <SatinButton
+                                    variant="secondary"
+                                    size="md"
+                                    onClick={() => setShowPairingQrSheet(true)}
+                                    data-testid="open-pairing-qr-sheet-btn"
+                                    style={{ minHeight: 44 }}
+                                >
+                                    <QrCode size={15} aria-hidden="true" /> Pairing QR Sheet
+                                </SatinButton>
+                                <SatinButton
+                                    variant="secondary"
+                                    size="md"
+                                    disabled={Boolean(powerModeBusy)}
+                                    onClick={() => handleFleetPowerMode('dim')}
+                                    data-testid="fleet-dim-idle-btn"
+                                    style={{ minHeight: 44 }}
+                                >
+                                    {powerModeBusy === 'dim'
+                                        ? <Loader2 size={15} aria-hidden="true" style={{ animation: 'spin 1s linear infinite' }} />
+                                        : <Moon size={15} aria-hidden="true" />}
+                                    Dim Idle
+                                </SatinButton>
+                                <SatinButton
+                                    variant="secondary"
+                                    size="md"
+                                    disabled={Boolean(powerModeBusy)}
+                                    onClick={() => handleFleetPowerMode('wake')}
+                                    data-testid="fleet-wake-all-btn"
+                                    style={{ minHeight: 44 }}
+                                >
+                                    {powerModeBusy === 'wake'
+                                        ? <Loader2 size={15} aria-hidden="true" style={{ animation: 'spin 1s linear infinite' }} />
+                                        : <Sun size={15} aria-hidden="true" />}
+                                    Wake All
+                                </SatinButton>
+                            </>
                         )}
                         <SatinButton
                             variant="secondary"
@@ -2438,12 +2897,28 @@ const headers = { 'Content-Type': 'application/json' };
                                 borderRadius: 10,
                                 fontSize: 13,
                                 fontWeight: 700,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 10,
+                                flexWrap: 'wrap',
                                 background: toast.type === 'success' ? 'rgba(16, 84, 174, 0.16)' : 'rgba(239, 68, 68, 0.18)',
                                 border: `1px solid ${toast.type === 'success' ? 'rgba(16, 84, 174, 0.5)' : 'rgba(248, 113, 113, 0.55)'}`,
                                 color: toast.type === 'success' ? '#F2F7FF' : '#FCA5A5',
                             }}
                         >
-                            {toast.text}
+                            <span>{toast.text}</span>
+                            {toast.moveSlip && (
+                                <SatinButton
+                                    variant="secondary"
+                                    size="sm"
+                                    data-testid="print-move-slip-btn"
+                                    onClick={() => handlePrintMoveSlip(toast.moveSlip)}
+                                    style={{ minHeight: 36 }}
+                                >
+                                    <Printer size={14} aria-hidden="true" /> Print Move Slip
+                                </SatinButton>
+                            )}
                         </div>
                     )}
 
@@ -2574,6 +3049,7 @@ const headers = { 'Content-Type': 'application/json' };
                                                     <div style={{ padding: '4px 8px 6px' }}>
                                                         {renderTableVisual(table)}
                                                     </div>
+                                                    {renderCardTelemetryStrip(tNum)}
                                                 </div>
                                             );
                                         })}
@@ -2642,6 +3118,7 @@ const headers = { 'Content-Type': 'application/json' };
 
                                                     {/* Full poker table visualization */}
                                                     {renderTableVisual(table, false)}
+                                                    {renderCardTelemetryStrip(tNum)}
                                                 </div>
                                             );
                                         })}
@@ -2684,6 +3161,27 @@ const headers = { 'Content-Type': 'application/json' };
                                                             <span>- {table.table_name}</span>
                                                         )}
                                                     </div>
+                                                    {(() => {
+                                                        const tel = summarizeTableTelemetry(displayStatus?.[tNum]);
+                                                        if (!tel) return null;
+                                                        return (
+                                                            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                                                                {tel.lowBattery ? (
+                                                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '1px 6px', borderRadius: 999, fontSize: 10, fontWeight: 800, background: 'rgba(239,68,68,0.2)', border: '1px solid rgba(248,113,113,0.65)', color: '#FCA5A5' }}>
+                                                                        <BatteryLow size={10} aria-hidden="true" /> {tel.pct !== null ? `${tel.pct}% Low` : 'Low'}
+                                                                    </span>
+                                                                ) : tel.pct !== null ? (
+                                                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '1px 6px', borderRadius: 999, fontSize: 10, fontWeight: 700, background: 'rgba(16,84,174,0.14)', border: '1px solid rgba(16,84,174,0.4)', color: '#BDD0E2' }}>
+                                                                        {tel.charging ? <BatteryCharging size={10} aria-hidden="true" /> : <Battery size={10} aria-hidden="true" />}
+                                                                        {tel.charging ? `${tel.pct}% Charging` : `${tel.pct}%`}
+                                                                    </span>
+                                                                ) : null}
+                                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '1px 6px', borderRadius: 999, fontSize: 10, fontWeight: 700, background: tel.syncMode === 'live' ? 'rgba(16,84,174,0.16)' : 'rgba(239,68,68,0.16)', border: `1px solid ${tel.syncMode === 'live' ? 'rgba(16,84,174,0.45)' : 'rgba(248,113,113,0.55)'}`, color: tel.syncMode === 'live' ? '#F2F7FF' : '#FCA5A5' }}>
+                                                                    {tel.syncMode === 'live' ? 'Live' : tel.syncMode === 'polling' ? 'Polling' : 'Offline'}
+                                                                </span>
+                                                            </div>
+                                                        );
+                                                    })()}
                                                     <span style={{ color: '#F2F7FF', fontSize: 12, fontWeight: 650 }}>Open Tablet Controls ›</span>
                                                 </SatinButton>
                                             );
@@ -2749,6 +3247,7 @@ const headers = { 'Content-Type': 'application/json' };
                     shotClockRef={shotClockRef}
                     shotClockVoiceFired={shotClockVoiceFired}
                     toast={toast}
+                    onPrintMoveSlip={handlePrintMoveSlip}
                     movingPlayer={movingPlayer}
                     setMovingPlayer={setMovingPlayer}
                     renderTableVisual={renderTableVisual}
@@ -2761,6 +3260,17 @@ const headers = { 'Content-Type': 'application/json' };
                     onClose={closeReadinessModal}
                     venueId={venueId}
                     onPingTable={canManageFleet ? pingTableTablet : null}
+                />
+            )}
+
+            {showPairingQrSheet && (
+                <FleetPairingQrSheetModal
+                    open={showPairingQrSheet}
+                    tables={tables}
+                    venueId={venueId}
+                    venueName={venueName}
+                    onClose={closePairingQrSheet}
+                    setToast={setToast}
                 />
             )}
 
@@ -2794,6 +3304,10 @@ const headers = { 'Content-Type': 'application/json' };
                     restoreTournamentEntry={restoreTournamentEntry}
                     updateTournamentChipCount={updateTournamentChipCount}
                     onVerifyTournamentPlayer={handleVerifyFromPlayerMenu}
+                    onMarkAbsentTournamentPlayer={handleMarkAbsentFromPlayerMenu}
+                    runnerRequests={runnerRequestsByTable[activeModalTableNum] || []}
+                    onCompleteRunnerRequest={handleCompleteRunnerRequest}
+                    runnerActionId={runnerActionId}
                     removePlayer={removePlayer}
                     callSessionAction={callSessionAction}
                     fetchAll={fetchAll}

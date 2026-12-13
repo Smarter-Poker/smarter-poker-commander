@@ -26,6 +26,7 @@ import {
     buildBuyinReceiptsHtml,
     buildThermalReceiptsForJob,
     autoPrintReceipt,
+    formatSeatAssignmentSlip,
 } from '../../../../src/lib/commander/receiptTemplates';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
@@ -81,6 +82,9 @@ export default function TDRegisterPlayer() {
     const [registering, setRegistering] = useState(false);
     const registrationLock = useRef(false);
     const [printingTicket, setPrintingTicket] = useState(false);
+    const [printingSeatTicket, setPrintingSeatTicket] = useState(false);
+    const [venueAutoPrintSeatTicket, setVenueAutoPrintSeatTicket] = useState(false);
+    const [venueProfileName, setVenueProfileName] = useState('');
     const [paymentMethod, setPaymentMethod] = useState(DEFAULT_PAYMENT_METHOD);
     const [autoPrintTicket, setAutoPrintTicket] = useState(true);
     const [message, setMessage] = useState(null);
@@ -189,6 +193,24 @@ export default function TDRegisterPlayer() {
 
     useEffect(() => { const _c = new AbortController(); fetchTournament(_c.signal); return () => _c.abort(); }, [fetchTournament]);
 
+    // Read venue desk_customization.tablet_ops.auto_print_seat_ticket (non-blocking)
+    useEffect(() => {
+        const vid = venueId || tournament?.venue_id;
+        if (!vid) return undefined;
+        const controller = new AbortController();
+        commanderFetch('/api/commander/settings', { signal: controller.signal })
+            .then((r) => (r.ok ? readJson(r) : null))
+            .then((j) => {
+                if (controller.signal.aborted || !j?.success) return;
+                const payload = apiData(j);
+                setVenueAutoPrintSeatTicket(payload?.desk_customization?.tablet_ops?.auto_print_seat_ticket === true);
+                const vName = payload?.venue_profile?.name || payload?.venue_name || '';
+                if (vName) setVenueProfileName(vName);
+            })
+            .catch(() => {});
+        return () => controller.abort();
+    }, [venueId, tournament?.venue_id]);
+
     // Player search - mirrors the cashier registration flow
     const executeSearch = useCallback(async (query) => {
         const vid = venueId || tournament?.venue_id;
@@ -237,7 +259,7 @@ export default function TDRegisterPlayer() {
         // Never send commander_members.id or synthetic 'wl-...' waitlist IDs as player_id.
         const linkedUserId = m.user_id ?? null;
         const memberId = m._from_waitlist || (m._is_staff && m.id === m._staff_id && !m.member_number) ? null : m.id || null;
-        setSelectedPlayer({ id: linkedUserId, member_id: memberId, member_number: m.member_number || null, player_name: name, phone: m.phone || '' });
+        setSelectedPlayer({ id: linkedUserId, member_id: memberId, member_number: m.member_number || null, qr_code: m.qr_code || null, player_name: name, phone: m.phone || '' });
         setSearchQuery('');
         setSearchResults([]);
         setHighlightedIndex(-1);
@@ -585,6 +607,45 @@ export default function TDRegisterPlayer() {
         return res;
     };
 
+    const printSeatTicketHere = async (result, { silent = false } = {}) => {
+        if (!result || !result.tableNumber || !result.seatNumber) return { printed: false, method: 'none' };
+        setPrintingSeatTicket(true);
+        try {
+            let staff = {};
+            try { staff = getStaffData() || {}; } catch { /* ignore */ }
+            let venue = {};
+            try { venue = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; } catch { /* ignore */ }
+            const slip = formatSeatAssignmentSlip({
+                venueName: venueProfileName || staff.venue_name || venue.name || 'Poker Room',
+                tournamentName: tournament?.name || 'Tournament',
+                playerName: result.playerName || 'Player',
+                tableNumber: result.tableNumber,
+                seatNumber: result.seatNumber,
+                startingChips: result.startingChips ?? tournament?.starting_chips ?? null,
+                buyinAmount: result.buyinAmount ?? ((Number(tournament?.buyin_amount) || 0) + (Number(tournament?.buyin_fee) || 0)),
+                qrCode: result.qrCode || result.memberNumber || result.entryId || '',
+                registeredAt: result.registeredAt || new Date().toISOString(),
+            });
+            const printRes = await autoPrintReceipt(slip);
+            if (printRes?.printed) {
+                setLastResult(prev => (prev ? { ...prev, seatTicketPrinted: true } : prev));
+                if (!silent) {
+                    setMessage({ type: 'success', text: `Seat Ticket Printed For Table ${result.tableNumber}, Seat ${result.seatNumber}.` });
+                }
+            } else if (!silent) {
+                setMessage({ type: 'error', text: 'Could Not Print Seat Ticket. Check Printer Connection.' });
+            }
+            return printRes;
+        } catch {
+            if (!silent) {
+                setMessage({ type: 'error', text: 'Could Not Print Seat Ticket. Check Printer Connection.' });
+            }
+            return { printed: false, method: 'none' };
+        } finally {
+            setPrintingSeatTicket(false);
+        }
+    };
+
     const registerPlayer = async () => {
         if (!club.current()) return setMessage({ type: 'error', text: CLUB_CHANGED });
         if (!selectedPlayer) { setMessage({ type: 'error', text: 'Select A Player First' }); return; }
@@ -633,13 +694,25 @@ export default function TDRegisterPlayer() {
             const buyin = tournament?.buyin_amount || 0;
 
             const isPendingVerify = Boolean(tableNumber && seatNumber && entry.status !== 'active' && !entry.metadata?.verified_at);
-
-            setLastResult({
-                playerName, playerId, isAlternate, tableNumber, seatNumber, entryId: entry.id,
+            const nextResult = {
+                playerName,
+                playerId,
+                memberNumber: selectedPlayer.member_number || null,
+                qrCode: selectedPlayer.qr_code || selectedPlayer.member_number || entry.id || '',
+                startingChips: entry.current_chips ?? tournament?.starting_chips ?? null,
+                buyinAmount: (Number(tournament?.buyin_amount) || 0) + (Number(tournament?.buyin_fee) || 0),
+                registeredAt: entry.registered_at || new Date().toISOString(),
+                isAlternate,
+                tableNumber,
+                seatNumber,
+                entryId: entry.id,
                 reentry: !!reentryOf,
                 pendingVerification: isPendingVerify,
-                printed: false
-            });
+                printed: false,
+                seatTicketPrinted: false,
+            };
+
+            setLastResult(nextResult);
             setMessage({
                 type: 'success',
                 text: isAlternate
@@ -655,6 +728,18 @@ export default function TDRegisterPlayer() {
                     { fallbackToQueue: true }
                 );
                 setLastResult(prev => (prev ? { ...prev, printed: !!printRes?.printed, printMethod: printRes?.method || 'none' } : prev));
+            }
+
+            const shouldAutoPrintSeatSlip = Boolean(
+                tableNumber && seatNumber && (
+                    venueAutoPrintSeatTicket
+                    || resData?.auto_print_seat_ticket === true
+                    || resData?.tablet_ops?.auto_print_seat_ticket === true
+                    || resData?.desk_customization?.tablet_ops?.auto_print_seat_ticket === true
+                )
+            );
+            if (shouldAutoPrintSeatSlip) {
+                printSeatTicketHere(nextResult, { silent: true }).catch(() => {});
             }
 
             await fetchTournament();
@@ -990,11 +1075,23 @@ export default function TDRegisterPlayer() {
                             </span>
                         </div>
 
-                        <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                        <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                            {lastResult.tableNumber && lastResult.seatNumber && (
+                                <SatinButton variant="primary"
+                                    onClick={() => printSeatTicketHere(lastResult)}
+                                    disabled={printingSeatTicket}
+                                    data-testid="td-print-seat-ticket-btn"
+                                    style={{ flex: 1, minWidth: 150, minHeight: 44, borderRadius: 10, border: '1px solid #1054AE', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                                    {printingSeatTicket
+                                        ? <Loader2 size={15} style={{ animation: 'spin 1s linear infinite' }} />
+                                        : <Printer size={15} color="#fff" />}
+                                    {printingSeatTicket ? 'Printing Ticket...' : 'Print Seat Ticket'}
+                                </SatinButton>
+                            )}
                             <SatinButton variant="primary"
                                 onClick={handleQueueTicketAgain}
                                 disabled={printingTicket}
-                                style={{ flex: 1, minHeight: 44, borderRadius: 10, border: '1px solid #1054AE', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                                style={{ flex: 1, minWidth: 150, minHeight: 44, borderRadius: 10, border: '1px solid #1054AE', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                                 {printingTicket
                                     ? <Loader2 size={15} style={{ animation: 'spin 1s linear infinite' }} />
                                     : <Printer size={15} color="#fff" />}
@@ -1002,7 +1099,7 @@ export default function TDRegisterPlayer() {
                             </SatinButton>
                             <SatinButton variant="secondary"
                                 onClick={() => printBuyinReceiptsHere(lastResult)}
-                                style={{ flex: 1, minHeight: 44, borderRadius: 10, border: '1px solid #3A5873', color: '#F2F7FF', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                                style={{ flex: 1, minWidth: 150, minHeight: 44, borderRadius: 10, border: '1px solid #3A5873', color: '#F2F7FF', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                                 <Printer size={15} color="#F2F7FF" />
                                 Print Receipts Here
                             </SatinButton>
@@ -1036,7 +1133,7 @@ export default function TDRegisterPlayer() {
                                 Barcode Or Keyboard Ready
                             </span>
                             <SatinButton
-                                tone={cameraScanOpen ? 'danger' : 'secondary'}
+                                variant={cameraScanOpen ? 'danger' : 'secondary'}
                                 size="sm"
                                 onClick={startCameraQrScan}
                                 className="inline-flex items-center gap-1.5 text-xs"
