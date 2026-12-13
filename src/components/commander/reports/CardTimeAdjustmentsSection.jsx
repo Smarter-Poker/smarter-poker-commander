@@ -4,10 +4,10 @@
  * Deep-link target: /commander/reports/daily-summary?section=card-time
  *
  * Fetches GET /api/commander/reports/card-time-adjustments and renders:
- *  - Kind filter pills (All, Manual, Reversals, Cashier / System), staff filter, and CSV export
- *  - 4 summary KPI tiles (Manual Added, Manual Deducted, Reversed, Net Manual Change)
- *  - Per-staff breakdown chips & mini-table
- *  - Scrollable receipt ledger with clickable member links, Before -> After, delta badges, and Reversed tags
+ *  - Date range switcher (Selected Day, Last 7 Days, Last 30 Days) + Kind filter pills + staff filter + full CSV export
+ *  - 4 reconciled summary KPI tiles (Manual or Cashier / System totals matching active filter)
+ *  - Persistent per-staff breakdown chips (exact actor_id selection) & reconciled mini-table
+ *  - Scrollable receipt ledger with Kind badge, clickable member links, Before -> After, delta badges, and Reversed tags
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
@@ -20,6 +20,7 @@ import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../lib/commander/apiShape';
+import { isDateKey } from '../../../lib/commander/businessDate';
 import { buildCsvString, downloadCsv, escapeCsvCell } from '../../../lib/commander/reportExport';
 import useVenueTimeZone from '../../../hooks/useVenueTimeZone';
 
@@ -28,6 +29,12 @@ const KIND_FILTERS = [
   { value: 'manual', label: 'Manual' },
   { value: 'reversal', label: 'Reversals' },
   { value: 'adjustment', label: 'Cashier / System' },
+];
+
+const RANGE_OPTIONS = [
+  { value: 'day', label: 'Selected Day' },
+  { value: '7d', label: 'Last 7 Days' },
+  { value: '30d', label: 'Last 30 Days' },
 ];
 
 export function formatSignedMinutes(value) {
@@ -67,6 +74,15 @@ export function formatReceiptTimestamp(stamp, timeZone) {
   }
 }
 
+function staffEntryKey(entry) {
+  if (entry?.actor_id) return `id:${entry.actor_id}`;
+  return `name:${String(entry?.actor_name || 'System')}`;
+}
+
+function firstQueryValue(val) {
+  return Array.isArray(val) ? val[0] : val;
+}
+
 export const CARD_TIME_CSV_HEADERS = [
   'Timestamp',
   'Member',
@@ -74,6 +90,7 @@ export const CARD_TIME_CSV_HEADERS = [
   'Before Minutes',
   'After Minutes',
   'Delta Minutes',
+  'Formatted Change',
   'Kind',
   'Reason',
   'Staff',
@@ -81,13 +98,14 @@ export const CARD_TIME_CSV_HEADERS = [
 ];
 
 /**
- * Build RFC 4180 CSV string with formula-injection neutralization (=, +, -, @, tab, CR)
- * for card time adjustment receipts.
+ * Build RFC 4180 CSV string with formula-injection neutralization (=, +, -, @, tab, CR,
+ * including whitespace-prefixed formulas) for card time adjustment receipts.
+ * Exports numeric signed Delta Minutes (e.g. 60, -30) alongside Formatted Change (+60m, -30m).
  */
 export function buildCardTimeAdjustmentsCsv(receipts, timeZone = '') {
   const list = Array.isArray(receipts) ? receipts : [];
   const rows = list.map((r) => {
-    const delta = asNumber(r.delta_minutes, asNumber(r.after_minutes) - asNumber(r.before_minutes));
+    const delta = Math.round(asNumber(r.delta_minutes, asNumber(r.after_minutes) - asNumber(r.before_minutes)));
     const statusLabel = r.is_reversed
       ? 'Reversed'
       : (r.kind === 'reversal' ? 'Reversal Entry' : 'Active');
@@ -97,6 +115,7 @@ export function buildCardTimeAdjustmentsCsv(receipts, timeZone = '') {
       r.member_number || '',
       String(asNumber(r.before_minutes, 0)),
       String(asNumber(r.after_minutes, 0)),
+      String(delta),
       formatSignedMinutes(delta),
       formatKindLabel(r.kind),
       r.reason || '',
@@ -113,17 +132,27 @@ export default function CardTimeAdjustmentsSection({
   venueId,
   date = 'today',
   refreshKey = 0,
+  shiftLabel = '',
 }) {
   const router = useRouter();
   const venueTimeZone = useVenueTimeZone();
   const sectionRef = useRef(null);
   const scrolledRef = useRef(false);
+  const hasLoadedRef = useRef(false);
+  const appliedQueryRangeRef = useRef('');
+  const prevDatePropRef = useRef(date);
 
+  const [rangeMode, setRangeMode] = useState('day');
+  const [customWindow, setCustomWindow] = useState(null);
   const [kind, setKind] = useState('all');
   const [actorInput, setActorInput] = useState('');
   const [debouncedActor, setDebouncedActor] = useState('');
+  const [selectedStaff, setSelectedStaff] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [exportError, setExportError] = useState('');
   const [reportData, setReportData] = useState(null);
   const [reloadTick, setReloadTick] = useState(0);
 
@@ -134,53 +163,149 @@ export default function CardTimeAdjustmentsSection({
     return () => clearTimeout(timer);
   }, [actorInput]);
 
+  // Honor ?section=card-time&range=... passed from Reports Hub navigation.
   useEffect(() => {
     if (!router.isReady) return;
-    const rawSection = Array.isArray(router.query?.section) ? router.query.section[0] : router.query?.section;
+    const rawSection = String(firstQueryValue(router.query?.section) || '').trim().toLowerCase();
+    if (rawSection !== 'card-time') return;
+    const rawRange = String(firstQueryValue(router.query?.range) || '').trim().toLowerCase();
+    const rawStart = String(firstQueryValue(router.query?.start) || firstQueryValue(router.query?.start_date) || '').trim();
+    const rawEnd = String(firstQueryValue(router.query?.end) || firstQueryValue(router.query?.end_date) || '').trim();
+    const sig = `${rawRange}|${rawStart}|${rawEnd}`;
+    if (!rawRange || appliedQueryRangeRef.current === sig) return;
+    appliedQueryRangeRef.current = sig;
+
+    if (rawRange === '7d' || rawRange === 'week') {
+      setCustomWindow(null);
+      setRangeMode('7d');
+    } else if (rawRange === '30d' || rawRange === 'month' || rawRange === '90d' || rawRange === 'quarter') {
+      setCustomWindow(null);
+      setRangeMode('30d');
+    } else if (rawRange === 'custom' && isDateKey(rawStart) && isDateKey(rawEnd) && rawStart <= rawEnd) {
+      setCustomWindow({ start: rawStart, end: rawEnd });
+      setRangeMode('custom');
+    } else if (rawRange === 'today') {
+      setCustomWindow(null);
+      setRangeMode('day');
+    }
+  }, [router.isReady, router.query?.section, router.query?.range, router.query?.start, router.query?.start_date, router.query?.end, router.query?.end_date]);
+
+  // If the manager steps the Daily Summary date picker, return to Selected Day view.
+  useEffect(() => {
+    if (prevDatePropRef.current === date) return;
+    prevDatePropRef.current = date;
+    setRangeMode('day');
+    setCustomWindow(null);
+  }, [date]);
+
+  // Deep-link scroll: wait until initial load finishes and sibling panels settle before scrolling.
+  useEffect(() => {
+    if (!router.isReady) return;
+    const rawSection = firstQueryValue(router.query?.section);
     if (String(rawSection || '').trim().toLowerCase() !== 'card-time') {
       scrolledRef.current = false;
       return;
     }
-    if (scrolledRef.current) return;
-    if (sectionRef.current && typeof sectionRef.current.scrollIntoView === 'function') {
-      scrolledRef.current = true;
-      sectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (loading || scrolledRef.current) return;
+
+    let rafId = null;
+    let settleTimer = null;
+    const scrollToSection = () => {
+      if (scrolledRef.current) return;
+      if (sectionRef.current && typeof sectionRef.current.scrollIntoView === 'function') {
+        scrolledRef.current = true;
+        sectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    };
+
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      rafId = window.requestAnimationFrame(() => {
+        settleTimer = setTimeout(scrollToSection, 180);
+      });
+    } else {
+      settleTimer = setTimeout(scrollToSection, 180);
     }
+
+    return () => {
+      if (rafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+      }
+      if (settleTimer !== null) {
+        clearTimeout(settleTimer);
+      }
+    };
   }, [router.isReady, router.query?.section, loading]);
+
+  const buildQueryParams = useCallback(({ forExport = false } = {}) => {
+    const params = new URLSearchParams({
+      venue_id: String(venueId),
+      kind,
+    });
+    if (rangeMode === '7d' || rangeMode === '30d') {
+      params.set('range', rangeMode);
+    } else if (rangeMode === 'custom' && customWindow?.start && customWindow?.end) {
+      params.set('range', 'custom');
+      params.set('start_date', customWindow.start);
+      params.set('end_date', customWindow.end);
+    } else {
+      params.set('date', date || 'today');
+    }
+
+    if (selectedStaff) {
+      if (selectedStaff.actor_id) {
+        params.set('actor_id', String(selectedStaff.actor_id));
+      } else {
+        params.set('actor_id', '__null__');
+        params.set('actor_name', selectedStaff.actor_name);
+      }
+    } else if (debouncedActor) {
+      params.set('actor', debouncedActor);
+    }
+
+    if (forExport) {
+      params.set('export', '1');
+    }
+    return params;
+  }, [venueId, date, rangeMode, customWindow, kind, selectedStaff, debouncedActor]);
 
   const fetchAdjustments = useCallback(async (signal) => {
     if (!venueId) {
       setLoading(false);
+      setRefreshing(false);
       return;
     }
-    setLoading(true);
+    const isInitialLoad = !hasLoadedRef.current;
+    if (isInitialLoad) {
+      setLoading(true);
+    } else {
+      setRefreshing(true);
+    }
+
     try {
-      const params = new URLSearchParams({
-        venue_id: String(venueId),
-        date: date || 'today',
-        kind,
-      });
-      if (debouncedActor) {
-        params.set('actor', debouncedActor);
-      }
+      const params = buildQueryParams();
       const res = await commanderFetch(`/api/commander/reports/card-time-adjustments?${params.toString()}`, { signal });
       const json = await readJson(res);
       if (signal?.aborted) return;
       if (apiFailed(res, json)) {
         setLoadError(apiError(res, json, 'Manual Time Adjustments'));
-        setReportData(null);
+        if (isInitialLoad) setReportData(null);
         return;
       }
+      hasLoadedRef.current = true;
       setReportData(asObject(apiData(json)));
       setLoadError('');
+      setExportError('');
     } catch (err) {
       if (err?.name === 'AbortError') return;
       setLoadError('Could Not Load Manual Time Adjustments');
-      setReportData(null);
+      if (isInitialLoad) setReportData(null);
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [venueId, date, kind, debouncedActor]);
+  }, [venueId, buildQueryParams]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -190,9 +315,16 @@ export default function CardTimeAdjustmentsSection({
 
   const summary = asObject(reportData?.summary);
   const byStaff = asArray(reportData?.by_staff);
+  const availableStaff = asArray(
+    Array.isArray(reportData?.available_staff) ? reportData.available_staff : reportData?.by_staff,
+  );
   const receipts = asArray(reportData?.receipts);
   const effectiveTimeZone = reportData?.date_range?.timezone || venueTimeZone || '';
-  const dateLabel = reportData?.date_range?.start_date || (date && date !== 'today' ? date : 'today');
+  const startDateLabel = reportData?.date_range?.start_date || (date && date !== 'today' ? date : 'today');
+  const endDateLabel = reportData?.date_range?.end_date || startDateLabel;
+  const fileDateLabel = startDateLabel !== endDateLabel
+    ? `${startDateLabel}-to-${endDateLabel}`
+    : startDateLabel;
 
   const manualAddCount = asNumber(summary.manual_add_count, 0);
   const manualAddMinutes = asNumber(summary.manual_add_minutes, 0);
@@ -200,41 +332,84 @@ export default function CardTimeAdjustmentsSection({
   const manualDeductMinutes = asNumber(summary.manual_deduct_minutes, 0);
   const reversalCount = asNumber(summary.reversal_count, 0);
   const reversalMinutes = asNumber(summary.reversal_minutes, 0);
+  const reversalNetMinutes = asNumber(summary.reversal_net_minutes, 0);
   const netManualMinutes = asNumber(summary.net_manual_minutes, 0);
+  const systemAdjustmentCount = asNumber(summary.system_adjustment_count, 0);
+  const systemAddedMinutes = asNumber(summary.system_added_minutes, 0);
+  const systemDeductedMinutes = asNumber(summary.system_deducted_minutes, 0);
+  const systemNetMinutes = asNumber(summary.system_net_minutes, 0);
+  const totalNetMinutes = asNumber(summary.total_net_minutes, netManualMinutes + systemNetMinutes);
   const totalCount = asNumber(summary.total_count, receipts.length);
+  const totalMatching = asNumber(reportData?.total_matching, receipts.length);
+  const isLimitTruncated = Boolean(reportData?.truncated) && receipts.length < totalMatching;
+  const isScanCapped = Boolean(reportData?.scan_capped);
+  const scanLimit = asNumber(reportData?.scan_limit, 10000);
 
-  const handleExportCsv = () => {
-    if (loading || receipts.length === 0) return;
-    const rows = receipts.map((r) => {
-      const delta = asNumber(r.delta_minutes, asNumber(r.after_minutes) - asNumber(r.before_minutes));
-      const statusLabel = r.is_reversed
-        ? 'Reversed'
-        : (r.kind === 'reversal' ? 'Reversal Entry' : 'Active');
-      return [
-        formatReceiptTimestamp(r.created_at, effectiveTimeZone),
-        r.member_name || 'Unknown Member',
-        r.member_number || '',
-        String(asNumber(r.before_minutes, 0)),
-        String(asNumber(r.after_minutes, 0)),
-        formatSignedMinutes(delta),
-        formatKindLabel(r.kind),
-        r.reason || '',
-        r.actor_name || 'System',
-        statusLabel,
-      ];
-    });
+  const staffNameCounts = availableStaff.reduce((acc, item) => {
+    const name = String(item?.actor_name || 'System');
+    acc[name] = (acc[name] || 0) + 1;
+    return acc;
+  }, {});
+
+  const handleExportCsv = async () => {
+    if (loading || exporting || receipts.length === 0) return;
+    let exportReceipts = receipts;
+    let exportTimeZone = effectiveTimeZone;
+
+    if (reportData?.truncated) {
+      setExporting(true);
+      setExportError('');
+      try {
+        const params = buildQueryParams({ forExport: true });
+        const res = await commanderFetch(`/api/commander/reports/card-time-adjustments?${params.toString()}`);
+        const json = await readJson(res);
+        if (apiFailed(res, json)) {
+          setExportError(apiError(res, json, 'Export Manual Time Adjustments'));
+          return;
+        }
+        const fullData = asObject(apiData(json));
+        exportReceipts = asArray(fullData.receipts);
+        exportTimeZone = fullData.date_range?.timezone || effectiveTimeZone;
+      } catch {
+        setExportError('Could Not Export Full Manual Time Adjustments');
+        return;
+      } finally {
+        setExporting(false);
+      }
+    }
+
+    const csv = buildCardTimeAdjustmentsCsv(exportReceipts, exportTimeZone);
     downloadCsv({
-      filename: `manual-time-adjustments-${dateLabel}-${kind}.csv`,
-      headers: CARD_TIME_CSV_HEADERS,
-      rows,
+      filename: `manual-time-adjustments-${fileDateLabel}-${kind}.csv`,
+      csv,
     });
   };
 
-  const handleStaffChipClick = (staffName) => {
-    const next = actorInput.trim().toLowerCase() === staffName.toLowerCase() ? '' : staffName;
-    setActorInput(next);
-    setDebouncedActor(next);
+  const handleStaffChipClick = (staffEntry) => {
+    const nextKey = staffEntryKey(staffEntry);
+    if (selectedStaff && selectedStaff.key === nextKey) {
+      setSelectedStaff(null);
+      return;
+    }
+    setSelectedStaff({
+      key: nextKey,
+      actor_id: staffEntry.actor_id || null,
+      actor_name: staffEntry.actor_name || 'System',
+    });
+    if (actorInput) {
+      setActorInput('');
+      setDebouncedActor('');
+    }
   };
+
+  const handleClearStaffFilter = () => {
+    setSelectedStaff(null);
+    setActorInput('');
+    setDebouncedActor('');
+  };
+
+  const isSystemKindView = kind === 'adjustment';
+  const showInitialSpinner = loading && !hasLoadedRef.current;
 
   return (
     <SatinPanel
@@ -247,7 +422,7 @@ export default function CardTimeAdjustmentsSection({
     >
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <Clock className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />
           <h2
             id="card-time-adjustments-heading"
@@ -255,7 +430,12 @@ export default function CardTimeAdjustmentsSection({
           >
             Manual Time Adjustments
           </h2>
-          {!loading && !loadError && (
+          {shiftLabel && rangeMode === 'day' && (
+            <span className="text-xs text-[#93A9C0]">
+              (Full Business Day)
+            </span>
+          )}
+          {!showInitialSpinner && (!loadError || reportData) && (
             <span className="text-xs px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-[#F2F7FF] font-semibold">
               {totalCount}
             </span>
@@ -266,79 +446,139 @@ export default function CardTimeAdjustmentsSection({
             variant="secondary"
             size="sm"
             onClick={handleExportCsv}
-            disabled={loading || Boolean(loadError) || receipts.length === 0}
+            disabled={showInitialSpinner || exporting || Boolean(loadError && !reportData) || receipts.length === 0}
             className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
           >
-            <Download className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
-            Export CSV
+            {exporting ? (
+              <Loader2 className="w-4 h-4 text-[#F2F7FF] animate-spin" aria-hidden="true" />
+            ) : (
+              <Download className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
+            )}
+            {exporting ? 'Exporting...' : 'Export CSV'}
           </SatinButton>
           <SatinButton
             variant="secondary"
             size="sm"
             onClick={() => setReloadTick((n) => n + 1)}
-            disabled={loading}
+            disabled={showInitialSpinner || refreshing}
             className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
             aria-label="Refresh Manual Time Adjustments"
           >
-            <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <RefreshCw
+              className={`w-4 h-4 text-[#BDD0E2] ${showInitialSpinner || refreshing ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
           </SatinButton>
         </div>
       </div>
 
-      {/* Filter Controls: Kind Pills + Staff Search */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Adjustment Kind Filter">
-          {KIND_FILTERS.map((opt) => (
+      {/* Filter Controls: Date Range + Kind Pills + Staff Search */}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Date Range Filter">
+          {RANGE_OPTIONS.map((opt) => (
             <SatinChip
               key={opt.value}
-              selected={kind === opt.value}
-              onClick={() => setKind(opt.value)}
+              selected={rangeMode === opt.value}
+              onClick={() => {
+                setCustomWindow(null);
+                setRangeMode(opt.value);
+              }}
               className="min-h-[44px] px-3 py-2 text-xs font-semibold whitespace-nowrap"
             >
               {opt.label}
             </SatinChip>
           ))}
+          {rangeMode === 'custom' && customWindow && (
+            <SatinChip
+              selected={true}
+              onClick={() => {
+                setCustomWindow(null);
+                setRangeMode('day');
+              }}
+              className="min-h-[44px] px-3 py-2 text-xs font-semibold whitespace-nowrap"
+            >
+              Custom Range ({customWindow.start} To {customWindow.end})
+            </SatinChip>
+          )}
         </div>
 
-        <div className="flex items-center gap-2 w-full md:w-72">
-          <div className="relative flex-1">
-            <Search
-              className="w-4 h-4 text-[#93A9C0] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            />
-            <SatinInput
-              type="text"
-              value={actorInput}
-              onChange={(e) => setActorInput(e.target.value)}
-              placeholder="Filter By Staff Name..."
-              aria-label="Filter By Staff Name"
-              className="w-full min-h-[44px] pl-9 pr-3 py-2 text-xs text-[#F2F7FF]"
-            />
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Adjustment Kind Filter">
+            {KIND_FILTERS.map((opt) => (
+              <SatinChip
+                key={opt.value}
+                selected={kind === opt.value}
+                onClick={() => setKind(opt.value)}
+                className="min-h-[44px] px-3 py-2 text-xs font-semibold whitespace-nowrap"
+              >
+                {opt.label}
+              </SatinChip>
+            ))}
           </div>
-          {actorInput && (
-            <SatinButton
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setActorInput('');
-                setDebouncedActor('');
-              }}
-              className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
-              aria-label="Clear Staff Filter"
-            >
-              <X className="w-4 h-4 text-[#BDD0E2]" aria-hidden="true" />
-            </SatinButton>
-          )}
+
+          <div className="flex items-center gap-2 w-full md:w-72">
+            <div className="relative flex-1">
+              <Search
+                className="w-4 h-4 text-[#93A9C0] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <SatinInput
+                type="text"
+                value={actorInput}
+                onChange={(e) => {
+                  if (selectedStaff) setSelectedStaff(null);
+                  setActorInput(e.target.value);
+                }}
+                placeholder="Filter By Staff Name..."
+                aria-label="Filter By Staff Name"
+                className="w-full min-h-[44px] pl-9 pr-3 py-2 text-xs text-[#F2F7FF]"
+              />
+            </div>
+            {(actorInput || selectedStaff) && (
+              <SatinButton
+                variant="ghost"
+                size="sm"
+                onClick={handleClearStaffFilter}
+                className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
+                aria-label="Clear Staff Filter"
+              >
+                <X className="w-4 h-4 text-[#BDD0E2]" aria-hidden="true" />
+              </SatinButton>
+            )}
+          </div>
         </div>
       </div>
 
+      {/* Non-destructive error banner when background refresh or CSV export fails */}
+      {((loadError && reportData) || exportError) && (
+        <div
+          role="alert"
+          className="bg-[#040D18] border border-[#EF4444]/40 rounded-xl px-3.5 py-2.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2"
+        >
+          <div className="flex items-center gap-2 text-xs text-[#F2F7FF]">
+            <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" aria-hidden="true" />
+            <span>{exportError || loadError}</span>
+          </div>
+          {loadError && reportData && (
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              onClick={() => setReloadTick((n) => n + 1)}
+              className="min-h-[44px] px-3 py-1.5 text-xs font-semibold shrink-0"
+            >
+              Retry
+            </SatinButton>
+          )}
+        </div>
+      )}
+
       {/* Body States */}
-      {loading ? (
+      {showInitialSpinner ? (
         <div className="flex items-center justify-center gap-2 py-10 text-xs text-[#BDD0E2]">
           <Loader2 className="w-5 h-5 text-[#F2F7FF] animate-spin" aria-hidden="true" />
           <span>Loading Manual Time Adjustments...</span>
         </div>
-      ) : loadError ? (
+      ) : loadError && !reportData ? (
         <div
           role="alert"
           className="bg-[#040D18] border border-[#EF4444]/40 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
@@ -358,77 +598,136 @@ export default function CardTimeAdjustmentsSection({
         </div>
       ) : (
         <>
-          {/* 4 Summary Metric Tiles */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <CommanderMetricCard
-              label="Manual Added"
-              value={manualAddMinutes > 0 ? `+${manualAddMinutes}m` : '0m'}
-              color="#F2F7FF"
-              className="p-3.5 text-xl"
-              footer={
-                <p className="text-xs text-[#93A9C0] mt-0.5">
-                  {manualAddCount} {manualAddCount === 1 ? 'Addition' : 'Additions'}
-                </p>
-              }
-            />
-            <CommanderMetricCard
-              label="Manual Deducted"
-              value={manualDeductMinutes > 0 ? `-${manualDeductMinutes}m` : '0m'}
-              color={manualDeductMinutes > 0 ? '#EF4444' : '#F2F7FF'}
-              className="p-3.5 text-xl"
-              footer={
-                <p className="text-xs text-[#93A9C0] mt-0.5">
-                  {manualDeductCount} {manualDeductCount === 1 ? 'Deduction' : 'Deductions'}
-                </p>
-              }
-            />
-            <CommanderMetricCard
-              label="Reversed"
-              value={`${reversalMinutes}m`}
-              color="#F2F7FF"
-              className="p-3.5 text-xl"
-              footer={
-                <p className="text-xs text-[#93A9C0] mt-0.5">
-                  {reversalCount} {reversalCount === 1 ? 'Reversal' : 'Reversals'}
-                </p>
-              }
-            />
-            <CommanderMetricCard
-              label="Net Manual Change"
-              value={formatSignedMinutes(netManualMinutes)}
-              color={netManualMinutes < 0 ? '#EF4444' : '#F2F7FF'}
-              className="p-3.5 text-xl"
-              footer={
-                <p className="text-xs text-[#93A9C0] mt-0.5">
-                  {totalCount} {totalCount === 1 ? 'Total Entry' : 'Total Entries'}
-                </p>
-              }
-            />
-          </div>
+          {/* 4 Reconciled Summary Metric Tiles */}
+          {isSystemKindView ? (
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <CommanderMetricCard
+                label="Cashier / System Added"
+                value={systemAddedMinutes > 0 ? `+${systemAddedMinutes}m` : '0m'}
+                color="#F2F7FF"
+                className="p-3.5 text-xl"
+                footer={
+                  <p className="text-xs text-[#93A9C0] mt-0.5">
+                    Cashier &amp; System Credits
+                  </p>
+                }
+              />
+              <CommanderMetricCard
+                label="Cashier / System Deducted"
+                value={systemDeductedMinutes > 0 ? `-${systemDeductedMinutes}m` : '0m'}
+                color={systemDeductedMinutes > 0 ? '#EF4444' : '#F2F7FF'}
+                className="p-3.5 text-xl"
+                footer={
+                  <p className="text-xs text-[#93A9C0] mt-0.5">
+                    Cashier &amp; System Debits
+                  </p>
+                }
+              />
+              <CommanderMetricCard
+                label="Cashier / System Entries"
+                value={String(systemAdjustmentCount)}
+                color="#F2F7FF"
+                className="p-3.5 text-xl"
+                footer={
+                  <p className="text-xs text-[#93A9C0] mt-0.5">
+                    {systemAdjustmentCount === 1 ? 'System Entry' : 'System Entries'}
+                  </p>
+                }
+              />
+              <CommanderMetricCard
+                label="Net Cashier / System Change"
+                value={formatSignedMinutes(systemNetMinutes)}
+                color={systemNetMinutes < 0 ? '#EF4444' : '#F2F7FF'}
+                className="p-3.5 text-xl"
+                footer={
+                  <p className="text-xs text-[#93A9C0] mt-0.5">
+                    {totalCount} {totalCount === 1 ? 'Total Entry' : 'Total Entries'}
+                  </p>
+                }
+              />
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <CommanderMetricCard
+                label="Manual Added"
+                value={manualAddMinutes > 0 ? `+${manualAddMinutes}m` : '0m'}
+                color="#F2F7FF"
+                className="p-3.5 text-xl"
+                footer={
+                  <p className="text-xs text-[#93A9C0] mt-0.5">
+                    {manualAddCount} {manualAddCount === 1 ? 'Addition' : 'Additions'}
+                    {kind === 'all' && systemAddedMinutes > 0 ? ` · +${systemAddedMinutes}m System` : ''}
+                  </p>
+                }
+              />
+              <CommanderMetricCard
+                label="Manual Deducted"
+                value={manualDeductMinutes > 0 ? `-${manualDeductMinutes}m` : '0m'}
+                color={manualDeductMinutes > 0 ? '#EF4444' : '#F2F7FF'}
+                className="p-3.5 text-xl"
+                footer={
+                  <p className="text-xs text-[#93A9C0] mt-0.5">
+                    {manualDeductCount} {manualDeductCount === 1 ? 'Deduction' : 'Deductions'}
+                    {kind === 'all' && systemDeductedMinutes > 0 ? ` · -${systemDeductedMinutes}m System` : ''}
+                  </p>
+                }
+              />
+              <CommanderMetricCard
+                label="Reversed"
+                value={`${reversalMinutes}m`}
+                color="#F2F7FF"
+                className="p-3.5 text-xl"
+                footer={
+                  <p className="text-xs text-[#93A9C0] mt-0.5">
+                    {reversalCount} {reversalCount === 1 ? 'Reversal' : 'Reversals'}
+                    {reversalCount > 0 ? ` (${formatSignedMinutes(reversalNetMinutes)})` : ''}
+                  </p>
+                }
+              />
+              <CommanderMetricCard
+                label="Net Manual Change"
+                value={formatSignedMinutes(netManualMinutes)}
+                color={netManualMinutes < 0 ? '#EF4444' : '#F2F7FF'}
+                className="p-3.5 text-xl"
+                footer={
+                  <p className="text-xs text-[#93A9C0] mt-0.5">
+                    {kind === 'all' && systemAdjustmentCount > 0
+                      ? `Total Net ${formatSignedMinutes(totalNetMinutes)} · ${totalCount} ${totalCount === 1 ? 'Entry' : 'Entries'}`
+                      : `${totalCount} ${totalCount === 1 ? 'Total Entry' : 'Total Entries'}`}
+                  </p>
+                }
+              />
+            </div>
+          )}
 
-          {/* Staff Breakdown */}
-          {byStaff.length > 0 && (
+          {/* Staff Breakdown (persistent chips from available_staff + reconciled mini-table from by_staff) */}
+          {(availableStaff.length > 0 || byStaff.length > 0) && (
             <div className="bg-[#040D18] rounded-xl border border-[#445E77]/60 p-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
                   Staff Breakdown
                 </h3>
                 <span className="text-xs text-[#93A9C0]">
-                  {byStaff.length} {byStaff.length === 1 ? 'Staff Member' : 'Staff Members'}
+                  {selectedStaff || debouncedActor
+                    ? `Showing ${byStaff.length} Of ${availableStaff.length} ${availableStaff.length === 1 ? 'Staff Member' : 'Staff Members'}`
+                    : `${availableStaff.length} ${availableStaff.length === 1 ? 'Staff Member' : 'Staff Members'}`}
                 </span>
               </div>
               <div className="flex flex-wrap gap-2">
-                {byStaff.map((s) => {
-                  const isActive = actorInput.trim().toLowerCase() === String(s.actor_name || '').toLowerCase();
+                {availableStaff.map((s) => {
+                  const key = staffEntryKey(s);
+                  const isActive = Boolean(selectedStaff && selectedStaff.key === key);
+                  const hasDupName = (staffNameCounts[s.actor_name] || 0) > 1 && s.actor_id;
+                  const shortId = hasDupName ? ` (${String(s.actor_id).slice(0, 6)})` : '';
                   return (
                     <SatinChip
-                      key={s.actor_name}
+                      key={key}
                       selected={isActive}
-                      onClick={() => handleStaffChipClick(s.actor_name)}
+                      onClick={() => handleStaffChipClick(s)}
                       className="min-h-[44px] px-3 py-1.5 text-xs font-semibold flex items-center gap-2"
                     >
-                      <span className="text-[#F2F7FF]">{s.actor_name}</span>
+                      <span className="text-[#F2F7FF]">{s.actor_name}{shortId}</span>
                       <span className="text-[#BDD0E2]">({s.count})</span>
                       <span className={s.net_minutes < 0 ? 'text-[#EF4444] font-bold' : 'text-[#F2F7FF] font-bold'}>
                         {formatSignedMinutes(s.net_minutes)}
@@ -437,42 +736,51 @@ export default function CardTimeAdjustmentsSection({
                   );
                 })}
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-[#445E77]/60 text-[#93A9C0] uppercase">
-                      <th className="py-1.5 pr-3 font-semibold">Staff</th>
-                      <th className="py-1.5 px-2 font-semibold text-right">Actions</th>
-                      <th className="py-1.5 px-2 font-semibold text-right">Added</th>
-                      <th className="py-1.5 px-2 font-semibold text-right">Deducted</th>
-                      <th className="py-1.5 px-2 font-semibold text-right">Reversed</th>
-                      <th className="py-1.5 pl-2 font-semibold text-right">Net Minutes</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {byStaff.map((s) => (
-                      <tr key={s.actor_name} className="border-b border-[#445E77]/30 last:border-0">
-                        <td className="py-1.5 pr-3 font-semibold text-[#F2F7FF]">{s.actor_name}</td>
-                        <td className="py-1.5 px-2 text-right text-[#BDD0E2]">{s.count}</td>
-                        <td className="py-1.5 px-2 text-right text-[#F2F7FF]">
-                          {s.added_minutes > 0 ? `+${s.added_minutes}m` : '0m'}
-                        </td>
-                        <td className="py-1.5 px-2 text-right text-[#EF4444]">
-                          {s.deducted_minutes > 0 ? `-${s.deducted_minutes}m` : '0m'}
-                        </td>
-                        <td className="py-1.5 px-2 text-right text-[#BDD0E2]">{s.reversed_minutes}m</td>
-                        <td
-                          className={`py-1.5 pl-2 text-right font-bold ${
-                            s.net_minutes < 0 ? 'text-[#EF4444]' : 'text-[#F2F7FF]'
-                          }`}
-                        >
-                          {formatSignedMinutes(s.net_minutes)}
-                        </td>
+              {byStaff.length > 0 && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-[#445E77]/60 text-[#93A9C0] uppercase">
+                        <th className="py-1.5 pr-3 font-semibold">Staff</th>
+                        <th className="py-1.5 px-2 font-semibold text-right">Actions</th>
+                        <th className="py-1.5 px-2 font-semibold text-right">Added</th>
+                        <th className="py-1.5 px-2 font-semibold text-right">Deducted</th>
+                        <th className="py-1.5 px-2 font-semibold text-right">Reversed</th>
+                        <th className="py-1.5 pl-2 font-semibold text-right">Net Minutes</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {byStaff.map((s) => {
+                        const key = staffEntryKey(s);
+                        const hasDupName = (staffNameCounts[s.actor_name] || 0) > 1 && s.actor_id;
+                        const shortId = hasDupName ? ` (${String(s.actor_id).slice(0, 6)})` : '';
+                        return (
+                          <tr key={key} className="border-b border-[#445E77]/30 last:border-0">
+                            <td className="py-1.5 pr-3 font-semibold text-[#F2F7FF]">
+                              {s.actor_name}{shortId}
+                            </td>
+                            <td className="py-1.5 px-2 text-right text-[#BDD0E2]">{s.count}</td>
+                            <td className="py-1.5 px-2 text-right text-[#F2F7FF]">
+                              {s.added_minutes > 0 ? `+${s.added_minutes}m` : '0m'}
+                            </td>
+                            <td className="py-1.5 px-2 text-right text-[#EF4444]">
+                              {s.deducted_minutes > 0 ? `-${s.deducted_minutes}m` : '0m'}
+                            </td>
+                            <td className="py-1.5 px-2 text-right text-[#BDD0E2]">{s.reversed_minutes}m</td>
+                            <td
+                              className={`py-1.5 pl-2 text-right font-bold ${
+                                s.net_minutes < 0 ? 'text-[#EF4444]' : 'text-[#F2F7FF]'
+                              }`}
+                            >
+                              {formatSignedMinutes(s.net_minutes)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
 
@@ -481,7 +789,9 @@ export default function CardTimeAdjustmentsSection({
             <div className="bg-[#040D18] rounded-xl border border-[#445E77]/60 py-8 px-4 text-center">
               <p className="text-sm font-semibold text-[#F2F7FF]">No Card Time Adjustments Found</p>
               <p className="text-xs text-[#93A9C0] mt-1">
-                No Matching Card Time Receipts Were Recorded For This Business Day And Filter.
+                {rangeMode === 'day'
+                  ? 'No Matching Card Time Receipts Were Recorded For This Business Day And Filter.'
+                  : 'No Matching Card Time Receipts Were Recorded For This Date Window And Filter.'}
               </p>
             </div>
           ) : (
@@ -495,6 +805,7 @@ export default function CardTimeAdjustmentsSection({
                       <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Card #</th>
                       <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Before -&gt; After</th>
                       <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Change</th>
+                      <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Kind</th>
                       <th className="py-2.5 px-3 font-semibold">Reason</th>
                       <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Staff</th>
                     </tr>
@@ -504,6 +815,12 @@ export default function CardTimeAdjustmentsSection({
                       const delta = asNumber(r.delta_minutes, asNumber(r.after_minutes) - asNumber(r.before_minutes));
                       const isPositive = delta > 0;
                       const isNegative = delta < 0;
+                      const kindLabel = formatKindLabel(r.kind);
+                      const kindBadgeClass = r.kind === 'manual'
+                        ? 'bg-[#1054AE]/20 border-[#1054AE]/50 text-[#F2F7FF]'
+                        : r.kind === 'reversal'
+                          ? 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
+                          : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]';
                       return (
                         <tr
                           key={r.id}
@@ -532,11 +849,6 @@ export default function CardTimeAdjustmentsSection({
                                   Reversed
                                 </span>
                               )}
-                              {r.kind === 'reversal' && (
-                                <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#132A42] border border-[#5A7590] text-[#BDD0E2] font-semibold">
-                                  Reversal
-                                </span>
-                              )}
                             </div>
                           </td>
                           <td className="py-2.5 px-3 text-[#BDD0E2] font-mono whitespace-nowrap">
@@ -558,6 +870,11 @@ export default function CardTimeAdjustmentsSection({
                               {formatSignedMinutes(delta)}
                             </span>
                           </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded border font-semibold ${kindBadgeClass}`}>
+                              {kindLabel}
+                            </span>
+                          </td>
                           <td className="py-2.5 px-3 text-[#F2F7FF] max-w-xs truncate" title={r.reason || ''}>
                             {r.reason || '--'}
                           </td>
@@ -570,10 +887,19 @@ export default function CardTimeAdjustmentsSection({
                   </tbody>
                 </table>
               </div>
-              {reportData?.truncated && (
-                <p className="px-3 py-2 text-xs text-[#93A9C0] border-t border-[#445E77]/60 bg-[#0A1829]">
-                  Showing Latest {receipts.length} Of {reportData.total_matching} Matching Adjustments.
-                </p>
+              {(isLimitTruncated || isScanCapped) && (
+                <div className="px-3 py-2 text-xs text-[#93A9C0] border-t border-[#445E77]/60 bg-[#0A1829] space-y-1">
+                  {isLimitTruncated && (
+                    <p>
+                      Showing Latest {receipts.length.toLocaleString()} Of {totalMatching.toLocaleString()} Matching Adjustments. Export CSV Downloads All Matching Rows.
+                    </p>
+                  )}
+                  {isScanCapped && (
+                    <p>
+                      Scan Cap Reached At The Latest {scanLimit.toLocaleString()} Records In This Date Window. Narrow The Date Range Or Kind Filter To Inspect Older Entries.
+                    </p>
+                  )}
+                </div>
               )}
             </div>
           )}

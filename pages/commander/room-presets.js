@@ -800,7 +800,7 @@ export default function DailyPresetsPage() {
     return p ? p.name : 'Unknown';
   }
 
-  const canManage = staff?.role === 'owner' || staff?.role === 'manager';
+  const canManage = ['owner', 'manager', 'admin'].includes(String(staff?.role || '').toLowerCase());
   const canOpenRoom = ['owner', 'manager', 'dualrate', 'floor', 'admin'].includes(String(staff?.role || '').toLowerCase());
   const canHardStop = tierKnown && hasFeature(currentTier, 'hard_stop');
   const availableTablesCount = venueTables.filter((t) => t.status === 'available').length;

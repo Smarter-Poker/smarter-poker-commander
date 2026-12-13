@@ -17,6 +17,18 @@
 import { isDeepStrictEqual } from 'node:util';
 import { installDeskPatch, installTournamentPayouts, installPhase4AtomicRpcs } from './cmdRpcHarness';
 
+/**
+ * Returns a strict PromiseLike (implements ONLY .then, with NO .catch or
+ * .finally), matching real @supabase/postgrest-js query builders.
+ */
+export function promiseLike(value) {
+  return {
+    then(ok, bad) {
+      return Promise.resolve(value).then(ok, bad);
+    },
+  };
+}
+
 export function createMemoryDb(seed = {}) {
   const db = {
     tables: {},
@@ -79,6 +91,12 @@ function evalPostgrestAtom(row, atom) {
   const v = rest.join('.');
   if (op === 'eq') return String(row[c]) === v;
   if (op === 'neq') return row[c] != null && String(row[c]) !== v;
+  if (op === 'like' || op === 'ilike') {
+    if (row[c] == null) return false;
+    const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.');
+    const re = new RegExp(`^${escaped}$`, op === 'ilike' ? 'i' : '');
+    return re.test(String(row[c]));
+  }
   if (op === 'gt') return row[c] != null && row[c] > v;
   if (op === 'gte') return row[c] != null && row[c] >= v;
   if (op === 'lt') return row[c] != null && row[c] < v;
@@ -185,6 +203,18 @@ function evalPgImatch(cell, pattern) {
       if (list.length > 1) return { data: null, error: { code: 'PGRST116', message: 'multiple rows' } };
       return { data: list[0] || null, error: null };
     };
+    const oneStrict = () => {
+      const res = run();
+      if (res.error) return res;
+      const list = res.data || [];
+      if (list.length !== 1) {
+        return {
+          data: null,
+          error: { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' },
+        };
+      }
+      return { data: list[0], error: null };
+    };
     const b = {
       select(_columns, options) { ctx.returning = true; ctx.count = options?.count; return b; },
       insert(p) { ctx.op = 'insert'; ctx.payload = p; ctx.unique = (db.uniqueKeys || {})[name] || null; return b; },
@@ -209,6 +239,7 @@ function evalPgImatch(cell, pattern) {
       // with ONLY .then() (no .catch() or .finally()). Returning a native
       // Promise here hid the verify-pin.js `.maybeSingle().catch()` 500 crash.
       maybeSingle() { return { then(ok, bad) { return Promise.resolve(one()).then(ok, bad); } }; },
+      single() { return { then(ok, bad) { return Promise.resolve(oneStrict()).then(ok, bad); } }; },
       then(ok, bad) { return Promise.resolve(run()).then(ok, bad); },
     };
     return b;

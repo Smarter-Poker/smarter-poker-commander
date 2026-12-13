@@ -22,8 +22,9 @@ const B64URL_RE = /^[A-Za-z0-9_-]+$/;
 
 function signingKey() {
   try {
-    return deriveSessionSubkey(MEMBER_PASS_SUBKEY_LABEL);
-  } catch {
+    return deriveSessionSubkey(MEMBER_PASS_SUBKEY_LABEL) || null;
+  } catch (err) {
+    console.warn('[memberPassToken] signing key unavailable:', err?.message || err);
     return null;
   }
 }
@@ -75,7 +76,7 @@ export function verifyMemberPassToken(rawToken) {
 
   const key = signingKey();
   if (!key) {
-    return { valid: false, error: 'Pass Verification Unavailable' };
+    return { valid: false, reason: 'signing_unavailable', error: 'Pass Verification Unavailable' };
   }
 
   const expectedSig = crypto

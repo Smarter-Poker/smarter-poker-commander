@@ -45,7 +45,11 @@ import { displayTxNotes } from '../../../src/components/commander/cashier/cashie
 import { compLogSign } from '../../../src/lib/commander/compRules';
 import { formatHoursMinutes, printCardTimeSlip } from '../../../src/lib/commander/cardTimeSlip';
 import StaffPinModal from '../../../src/components/commander/shared/StaffPinModal';
-import { getCachedVerifiedStaffPin } from '../../../src/lib/commander/staffPinCache';
+import {
+  cacheVerifiedStaffPin,
+  clearCachedVerifiedStaffPin,
+  getCachedVerifiedStaffPin,
+} from '../../../src/lib/commander/staffPinCache';
 
 function formatSafeDate(raw) {
   if (!raw) return '--';
@@ -269,7 +273,6 @@ function MemberProfileView({ id, staffSession }) {
   const [timeAdjustMode, setTimeAdjustMode] = useState('add');
   const [showTimeHistory, setShowTimeHistory] = useState(false);
   const [lastReceipt, setLastReceipt] = useState(null);
-  const [loyaltySyncSeq, setLoyaltySyncSeq] = useState(0);
   const cardAttempt = useRef(null);
   function cardOperationSlot(action, value, reason) {
     return `commander.card_adj.${JSON.stringify([venueId, id, action, value, reason])}`;
@@ -304,7 +307,6 @@ function MemberProfileView({ id, staffSession }) {
   const [showAddTime, setShowAddTime] = useState(false);
   const [showCardModal, setShowCardModal] = useState(false);
   const [printingCard, setPrintingCard] = useState(false);
-  const [rotatingCard, setRotatingCard] = useState(false);
   const [verifyScanOpen, setVerifyScanOpen] = useState(false);
   const [verifyScanInput, setVerifyScanInput] = useState('');
   const [verifyScanStatus, setVerifyScanStatus] = useState(null); // null | 'ok' | 'mismatch'
@@ -850,6 +852,7 @@ function MemberProfileView({ id, staffSession }) {
   // only when the terminal's own signed-in session already holds the required role, preventing
   // walk-away privilege escalation after a one-time manager override on a cashier terminal).
   const openPinPrompt = (title, subtitle, action, { requiredRoles = CASHIER_VIEW_ROLES } = {}) => {
+    if (submittingAction) return;
     const roles = requiredRoles || CASHIER_VIEW_ROLES;
     const managerOnly = roles === MANAGER_ROLES
       || (Array.isArray(roles) && roles.length > 0 && roles.every((r) => MANAGER_ROLES.includes(r)));
@@ -859,12 +862,17 @@ function MemberProfileView({ id, staffSession }) {
     const allowCache = hasRole(staffSession, roles);
 
     const cachedStaff = allowCache ? getCachedVerifiedStaffPin(venueId, roles) : null;
-    if (cachedStaff && !submittingAction) {
+    if (cachedStaff) {
       setSubmittingAction(true);
       Promise.resolve()
         .then(() => action(cachedStaff))
         .catch((err) => {
-          setToast({ type: 'error', text: err?.message || 'Action Failed. Please Try Again.' });
+          const status = Number(err?.status || 0);
+          const msg = String(err?.message || '');
+          if (status === 401 || status === 403 || /override|expired|unauthorized|forbidden/i.test(msg)) {
+            clearCachedVerifiedStaffPin(venueId);
+          }
+          setToast({ type: 'error', text: msg || 'Action Failed. Please Try Again.' });
         })
         .finally(() => {
           setSubmittingAction(false);
@@ -891,19 +899,17 @@ function MemberProfileView({ id, staffSession }) {
 
   const triggerWalletPassSyncIfRelevant = (targetMember) => {
     if (!id || !targetMember) return;
-    const hasLinkedOrPass = Boolean(
-      targetMember.user_id
-      || targetMember.wallet_pass_serial
-      || targetMember.apple_pass_serial
-      || targetMember.google_pass_id
-    );
-    if (!hasLinkedOrPass) return;
+    if (!Boolean(targetMember.user_id)) return;
     commanderFetch('/api/commander/members/loyalty-sync', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ member_id: id, action: 'sync' }),
     })
-      .then(() => setLoyaltySyncSeq((n) => n + 1))
+      .then((res) => {
+        if (!res?.ok) {
+          console.warn('[MemberProfile] background loyalty sync warning:', res?.status);
+        }
+      })
       .catch(() => {});
   };
 
@@ -943,7 +949,9 @@ function MemberProfileView({ id, staffSession }) {
         });
         const json = await readJson(res);
         if (!res.ok || !json?.success) {
-          throw new Error(extractErrText(json, isDeduct ? 'Failed To Deduct Time' : 'Failed To Add Time'));
+          const err = new Error(extractErrText(json, isDeduct ? 'Failed To Deduct Time' : 'Failed To Add Time'));
+          err.status = res.status;
+          throw err;
         }
         const payload = apiData(json);
         const updatedMember = payload.member || null;
@@ -1015,7 +1023,11 @@ function MemberProfileView({ id, staffSession }) {
           }),
         });
         const json = await readJson(res);
-        if (!res.ok || !json?.success) throw new Error(extractErrText(json, 'Reversal Failed'));
+        if (!res.ok || !json?.success) {
+          const err = new Error(extractErrText(json, 'Reversal Failed'));
+          err.status = res.status;
+          throw err;
+        }
 
         const payload = apiData(json);
         const updatedMember = payload.member || null;
@@ -1093,7 +1105,9 @@ function MemberProfileView({ id, staffSession }) {
             });
             const json = await readJson(res);
             if (!res.ok || !json?.success) {
-              throw new Error(extractErrText(json, 'Failed To Update Status'));
+              const err = new Error(extractErrText(json, 'Failed To Update Status'));
+              err.status = res.status;
+              throw err;
             }
             setToast({ type: 'success', text: `Member Status Updated To ${label}` });
             await fetchMember();
@@ -1124,7 +1138,9 @@ function MemberProfileView({ id, staffSession }) {
           });
           const json = await readJson(res);
           if (!res.ok || !json?.success) {
-            throw new Error(extractErrText(json, 'Failed To Save Notes'));
+            const err = new Error(extractErrText(json, 'Failed To Save Notes'));
+            err.status = res.status;
+            throw err;
           }
           setMember(previous => previous && String(previous.id) === String(id) ? { ...previous, notes: notesDraft } : previous);
           setNotesEdit(edit => edit === notesDraft ? null : edit);
@@ -1291,43 +1307,6 @@ function MemberProfileView({ id, staffSession }) {
     }
   };
 
-  const handleRotateLostCard = async () => {
-    if (!member?.id || rotatingCard) return;
-    const confirmed = await requestConfirm({
-      title: 'Replace Lost Card (Rotate QR)?',
-      message: 'This immediately deactivates the player’s old physical card & digital pass (scanning the old card will show CARD_REPLACED) and prints a brand new card sticker.',
-      confirmLabel: 'Rotate QR & Print New Card',
-      tone: 'danger',
-    });
-    if (!confirmed) return;
-    setRotatingCard(true);
-    try {
-      const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(member.id)}/card-actions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'rotate_qr', reason: 'Lost card replaced at desk' }),
-      });
-      const json = await readJson(res);
-      if (!res.ok || !json?.success) {
-        setToast({ type: 'error', text: json?.error || 'Could Not Rotate Member Card QR' });
-        return;
-      }
-      const updatedMember = json?.data?.member || {
-        ...member,
-        qr_code: json?.data?.new_qr_code || member.qr_code,
-        card_version: json?.data?.card_version || ((Number(member.card_version) || 1) + 1),
-      };
-      setMember(updatedMember);
-      broadcastChange('members');
-      setToast({ type: 'success', text: `Old Card Invalidated - Issued Card V${updatedMember.card_version}. Printing New Sticker...` });
-      await handlePrintCard(updatedMember);
-    } catch {
-      setToast({ type: 'error', text: 'Could Not Rotate Member Card QR' });
-    } finally {
-      setRotatingCard(false);
-    }
-  };
-
   const buildPrintStationQueueFn = () => (
     canQueuePrintStation && venueId
       ? async (receipt) => {
@@ -1349,7 +1328,7 @@ function MemberProfileView({ id, staffSession }) {
   );
 
   const handleReplaceLostCard = async () => {
-    if (!member || printingCard) return;
+    if (!member || printingCard || submittingAction) return;
     const confirmed = await requestConfirm({
       title: 'Replace Lost Member Card?',
       message: `Revoke ${member.qr_code || 'Current Card'} Immediately And Issue A Brand-New QR Card For ${memberName}? Any Future Scan Of The Old Card Will Flash A Revoked Alert.`,
@@ -1373,7 +1352,9 @@ function MemberProfileView({ id, staffSession }) {
           });
           const json = await readJson(res);
           if (!res.ok || !json?.success) {
-            throw new Error(apiError(res, json, 'Could Not Replace Lost Card'));
+            const err = new Error(apiError(res, json, 'Could Not Replace Lost Card'));
+            err.status = res.status;
+            throw err;
           }
           const rotated = apiData(json);
           const updatedMember = {
@@ -1399,6 +1380,24 @@ function MemberProfileView({ id, staffSession }) {
             includePhoto: includeCr80Photo,
             queueFn: buildPrintStationQueueFn(),
           });
+          if (printRes?.printed) {
+            commanderFetch(`/api/commander/members/${encodeURIComponent(updatedMember.id)}/card-actions`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'record_print',
+                copies: prefs.copies || 1,
+                theme: printRes.theme || prefs.theme,
+                format: prefs.format,
+                method: printRes.method || '',
+              }),
+            })
+              .then((r) => (r.ok ? r.json().catch(() => null) : null))
+              .then((rec) => {
+                if (rec?.data?.member) setMember((prev) => (prev ? { ...prev, ...rec.data.member } : prev));
+              })
+              .catch(() => {});
+          }
           setToast({
             type: 'success',
             text: printRes?.printed
@@ -1408,7 +1407,8 @@ function MemberProfileView({ id, staffSession }) {
         } finally {
           setPrintingCard(false);
         }
-      }
+      },
+      { requiredRoles: CASHIER_VIEW_ROLES },
     );
   };
 
@@ -1806,7 +1806,7 @@ function MemberProfileView({ id, staffSession }) {
                 </SatinButton>
                 <SatinButton variant="secondary"
                   type="button"
-                  disabled={printingCard}
+                  disabled={printingCard || submittingAction}
                   onClick={handleReplaceLostCard}
                   className="py-3 px-4 rounded-xl hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-1.5"
                 >
@@ -1820,8 +1820,9 @@ function MemberProfileView({ id, staffSession }) {
                 {m.membership_status !== 'active' && (
                   <SatinButton variant="primary"
                     type="button"
+                    disabled={submittingAction}
                     onClick={() => requestStatusChange('active')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold hover:bg-[#1054AE]/30"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold hover:bg-[#1054AE]/30 disabled:opacity-50"
                   >
                     <Check className="w-3.5 h-3.5" /> Reinstate Active
                   </SatinButton>
@@ -1829,8 +1830,9 @@ function MemberProfileView({ id, staffSession }) {
                 {m.membership_status !== 'suspended' && (
                   <SatinButton variant="primary"
                     type="button"
+                    disabled={submittingAction}
                     onClick={() => requestStatusChange('suspended')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold hover:bg-[#1054AE]/25"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold hover:bg-[#1054AE]/25 disabled:opacity-50"
                   >
                     <AlertTriangle className="w-3.5 h-3.5" /> Suspend
                   </SatinButton>
@@ -1838,8 +1840,9 @@ function MemberProfileView({ id, staffSession }) {
                 {m.membership_status !== 'banned' && (
                   <SatinButton variant="danger"
                     type="button"
+                    disabled={submittingAction}
                     onClick={() => requestStatusChange('banned')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#EF4444]/40 text-[#EF4444] text-xs font-semibold hover:bg-[#EF4444]/25"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#EF4444]/40 text-[#EF4444] text-xs font-semibold hover:bg-[#EF4444]/25 disabled:opacity-50"
                   >
                     <Ban className="w-3.5 h-3.5" /> Ban Member
                   </SatinButton>
@@ -2416,10 +2419,11 @@ function MemberProfileView({ id, staffSession }) {
                     <MemberPlayRewards key={m.id} venueId={venueId} memberId={m.id} />
 
                     <LoyaltyWalletPassCard
-                      key={`${m.id}-${loyaltySyncSeq}`}
+                      key={m.id}
                       memberId={m.id}
                       venueId={venueId}
                       memberName={memberName || 'Member'}
+                      timeBalanceMinutes={m.time_balance_minutes}
                       onSynced={({ message }) => {
                         setToast({ type: 'success', text: message });
                         broadcastChange('members');
@@ -2639,7 +2643,7 @@ function MemberProfileView({ id, staffSession }) {
                       <SatinButton variant="primary"
                         type="button"
                         onClick={requestSaveNotes}
-                        disabled={savingNotes || notesDraft === (m.notes || '')}
+                        disabled={savingNotes || submittingAction || notesDraft === (m.notes || '')}
                         className="inline-flex items-center gap-1.5 px-4 py-2 hover:bg-[#0A4AA8] text-white rounded-lg text-sm font-semibold disabled:opacity-40"
                       >
                         {savingNotes ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Save Notes
@@ -2822,16 +2826,16 @@ function MemberProfileView({ id, staffSession }) {
                     {printerConnected ? 'Change Printer' : 'Pair Printer'}
                   </SatinButton>
                 </div>
-                {hasRole(staffSession, MANAGER_ROLES) && (
+                {hasRole(staffSession, CASHIER_VIEW_ROLES) && (
                   <SatinButton
                     variant="danger"
                     size="sm"
-                    disabled={rotatingCard}
-                    onClick={handleRotateLostCard}
+                    disabled={printingCard || submittingAction}
+                    onClick={handleReplaceLostCard}
                     className="w-full inline-flex items-center justify-center gap-1.5 text-xs"
                   >
-                    <RefreshCw className={`w-3.5 h-3.5 ${rotatingCard ? 'animate-spin' : ''}`} />
-                    {rotatingCard ? 'Rotating QR...' : 'Replace Lost Card (Rotate QR)'}
+                    <RefreshCw className={`w-3.5 h-3.5 ${printingCard ? 'animate-spin' : ''}`} />
+                    {printingCard ? 'Printing...' : 'Replace Lost Card (Rotate QR)'}
                   </SatinButton>
                 )}
               </div>
@@ -2849,12 +2853,30 @@ function MemberProfileView({ id, staffSession }) {
           purpose="override"
           requiredRoles={pinModal?.requiredRoles || CASHIER_VIEW_ROLES}
           roleErrorMessage={pinModal?.roleErrorMessage || 'Insufficient Role Permissions'}
-          cachePin={Boolean(pinModal?.allowCache)}
+          cachePin={false}
           onVerified={async (verifiedStaff) => {
             if (!pinModal?.action) return;
+            const canCacheVerified = Boolean(
+              pinModal.allowCache
+              && (
+                String(verifiedStaff?.id || '') === String(staffSession?.id || '')
+                || hasRole(staffSession, MANAGER_ROLES)
+                || !hasRole(verifiedStaff, MANAGER_ROLES)
+              )
+            );
             setSubmittingAction(true);
             try {
               await pinModal.action(verifiedStaff);
+              if (canCacheVerified) {
+                cacheVerifiedStaffPin(venueId, verifiedStaff);
+              }
+            } catch (err) {
+              const status = Number(err?.status || 0);
+              const msg = String(err?.message || '');
+              if (status === 401 || status === 403 || /override|expired|unauthorized|forbidden/i.test(msg)) {
+                clearCachedVerifiedStaffPin(venueId);
+              }
+              throw err;
             } finally {
               setSubmittingAction(false);
             }

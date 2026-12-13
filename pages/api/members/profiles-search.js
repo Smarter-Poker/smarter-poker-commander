@@ -183,30 +183,8 @@ export default async function handler(req, res) {
           }
         }
       }
-
-      // If any matched profiles lack profiles.birthday, check whether a linked
-      // commander_members record in another room holds date_of_birth so staff
-      // see accurate Month & Year (never day of month).
-      const missingDobIds = sorted
-        .filter((p) => !p.birthday && !memberDobByUserId.has(String(p.id)))
-        .map((p) => p.id);
-      if (missingDobIds.length > 0) {
-        const { data: crossDobs, error: crossErr } = await sb
-          .from('commander_members')
-          .select('user_id, date_of_birth')
-          .in('user_id', missingDobIds)
-          .not('date_of_birth', 'is', null)
-          .limit(missingDobIds.length * 2);
-        if (crossErr) {
-          console.warn('[members/profiles-search] fallback dob lookup warning:', crossErr.message || crossErr);
-        } else {
-          for (const row of crossDobs || []) {
-            if (row?.user_id && row?.date_of_birth && !memberDobByUserId.has(String(row.user_id))) {
-              memberDobByUserId.set(String(row.user_id), row.date_of_birth);
-            }
-          }
-        }
-      }
+      // Strict tenant isolation: never read commander_members.date_of_birth from
+      // other venues for players who are not members of this requesting venue.
     }
 
     const profiles = sorted.map((p) => {

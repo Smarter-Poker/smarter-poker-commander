@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { promiseLike } from './helpers/memoryDb';
 
 const { createClient, guardStaff } = vi.hoisted(() => ({ createClient: vi.fn(), guardStaff: vi.fn() }));
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient }));
@@ -12,8 +13,8 @@ describe('tournament history uses the identifiers recorded at registration', () 
     const member = { id: 'card-2', first_name: 'Alex', last_name: 'Smith', user_id: userId, venue_id: 7 };
     const query = { select: vi.fn(), eq: vi.fn(), neq: vi.fn(), or: vi.fn(), ilike: vi.fn(), order: vi.fn(), limit: vi.fn() };
     for (const method of Object.values(query)) method.mockReturnValue(query);
-    query.limit.mockResolvedValue({ data: [], error: null });
-    const memberQuery = { select: vi.fn(), eq: vi.fn(), maybeSingle: async () => ({ data: member }) };
+    query.limit.mockImplementation(() => promiseLike({ data: [], error: null }));
+    const memberQuery = { select: vi.fn(), eq: vi.fn(), maybeSingle: () => promiseLike({ data: member }) };
     memberQuery.select.mockReturnValue(memberQuery);
     memberQuery.eq.mockReturnValue(memberQuery);
     createClient.mockReturnValue({ from: name => name === 'commander_members' ? memberQuery : query });

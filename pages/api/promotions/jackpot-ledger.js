@@ -33,6 +33,7 @@ import {
   resolveMemberUserId,
   resolvePromoTaxContext,
 } from '../../../src/lib/commander/promotionCompliance';
+import { maybeTriggerAutomatedTvTakeover } from '../../../src/lib/commander/tvAutoTakeover';
 
 const VALID_POOLS = ['primary_bbj', 'backup_bbj', 'high_hand_pool', 'splash_pot_pool'];
 const VALID_ENTRY_TYPES = ['drop', 'seed', 'payout', 'transfer'];
@@ -663,6 +664,23 @@ export default async function handler(req, res) {
         }
       } catch (logErr) {
         console.warn('Jackpot ledger activity log warning:', logErr?.message || logErr);
+      }
+
+      if (entry_type === 'payout' && pool === 'primary_bbj') {
+        await maybeTriggerAutomatedTvTakeover(supabase, {
+          venueId: venue_id,
+          flagKey: 'auto_bbj_takeover',
+          kind: 'bbj',
+          headline: 'Bad Beat Jackpot Hit!',
+          amount: `$${parsedAmount.toLocaleString('en-US')}`,
+          subtext: winner_name
+            ? `${String(winner_name).trim().slice(0, 60)} · All Qualifying Tables Hold Action For Verification`
+            : 'All Qualifying Tables Hold Action For Floor Verification',
+          durationSeconds: 30,
+          targetZoneOverride: '',
+          actor,
+          updatedBy: staff.id || null,
+        });
       }
 
       const responsePayload = {
