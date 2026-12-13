@@ -7,6 +7,7 @@
  *
  * Auth: MANAGER / OWNER (`guardStaff` + `MANAGER_ROLES` + verified `commander_staff` membership on target venue)
  */
+import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
@@ -237,7 +238,7 @@ export default async function handler(req, res) {
 
       const { data: targetRows, error: loadTargetErr } = await supabase
         .from('commander_table_displays')
-        .select('id, device_id, device_name, device_type, config')
+        .select('id, device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, clock_tournament_id, config')
         .eq('venue_id', targetVenueId)
         .limit(200);
 
@@ -249,6 +250,38 @@ export default async function handler(req, res) {
       const targetTvs = (Array.isArray(targetRows) ? targetRows : [])
         .filter((d) => ['tv', 'monitor', 'projector', 'kiosk'].includes(String(d.device_type || '').toLowerCase()))
         .sort((a, b) => String(a.device_name || a.device_id).localeCompare(String(b.device_name || b.device_id)));
+
+      if (targetTvs.length > 0 && tpl.slots.length > 0) {
+        const affected = targetTvs.slice(0, tpl.slots.length);
+        const preApplySnap = {
+          id: crypto.randomUUID(),
+          label: `Apply Wall Blueprint: ${tpl.name}`.slice(0, 80),
+          saved_at: new Date().toISOString(),
+          actor: String(staff.display_name || staff.name || staff.email || 'Manager').slice(0, 80),
+          devices: affected.map((d) => {
+            const cfg = d?.config && typeof d.config === 'object' && !Array.isArray(d.config) ? d.config : {};
+            return {
+              device_id: String(d.device_id),
+              device_name: typeof d.device_name === 'string' ? d.device_name.slice(0, 80) : String(d.device_id),
+              display_mode: typeof d.display_mode === 'string' ? d.display_mode : 'rotation',
+              rotation_screens: Array.isArray(d.rotation_screens) ? d.rotation_screens.slice(0, 12) : [],
+              rotation_interval: Number(d.rotation_interval) || 30,
+              clock_tournament_id: d.clock_tournament_id || null,
+              zone: typeof cfg.zone === 'string' ? cfg.zone : '',
+              dim_mode: typeof cfg.dim_mode === 'string' ? cfg.dim_mode : 'branded',
+            };
+          }),
+        };
+        const { error: snapErr } = await setDeskKey(supabase, {
+          venueId: targetVenueId,
+          path: ['tc_config', 'tv_last_fleet_snapshot'],
+          value: preApplySnap,
+          updatedBy: staff.id || null,
+        });
+        if (snapErr) {
+          console.warn('[displays/templates] pre-apply snapshot warning:', snapErr.message || snapErr);
+        }
+      }
 
       const applied = [];
       for (let i = 0; i < targetTvs.length && i < tpl.slots.length; i += 1) {

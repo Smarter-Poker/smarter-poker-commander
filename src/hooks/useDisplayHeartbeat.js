@@ -42,6 +42,7 @@ import {
   extractVerifiedHealthVersion,
 } from '../lib/commander/versionSkew';
 import { clearTvBoardSnapshots, clearTvMediaCache } from '../lib/commander/tvOfflineCache';
+import { playZonePaCallout } from '../lib/commander/tvAudio';
 import { useTvRealtime } from '../lib/commander/tvRealtime';
 import {
   getCachedDeviceConfig,
@@ -733,11 +734,20 @@ export default function useDisplayHeartbeat({
         window.dispatchEvent(new CustomEvent('commander-tv-audio-test', { detail: batch?.payload || {} }));
       } catch { /* ignore */ }
     }
+    if (events.includes('pa_callout') && typeof window !== 'undefined') {
+      try {
+        playZonePaCallout(batch?.payload, deviceConfigRef.current, {
+          now: getSyncedServerNowMs(),
+          timeZone: deviceConfigRef.current?.time_zone,
+        });
+        window.dispatchEvent(new CustomEvent('commander-tv-pa-callout', { detail: batch?.payload || {} }));
+      } catch { /* ignore */ }
+    }
     if (events.length === 0 || events.includes('config') || events.includes('force_reload') || events.includes('hard_repair')) {
       syncNowRef.current?.();
     }
   }, {
-    events: ['config', 'force_reload', 'identify', 'calibrate', 'test_audio', 'hard_repair'],
+    events: ['config', 'force_reload', 'identify', 'calibrate', 'test_audio', 'hard_repair', 'pa_callout'],
     enabled: Boolean(!disabled && !isPreview && deviceId && effectiveVenueId),
   });
 

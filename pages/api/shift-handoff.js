@@ -16,6 +16,11 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange } from '../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { isInternalPairingRow } from '../../src/lib/commander/tvPairing';
+import { isTvDevice } from '../../src/lib/commander/tvSchedule';
+import { classifyTvHealth } from '../../src/lib/commander/displayPrefs';
+
+const TV_HEARTBEAT_STALE_MS = 2 * 60 * 1000;
 
 let _supabase = null;
 function getSupabase() {
@@ -38,6 +43,7 @@ export function normalizeHandoff(row) {
       active_promotions: [],
       open_incidents_snapshot: [],
       pending_floor_calls_snapshot: [],
+      tv_fleet_snapshot: null,
     };
   }
   if (raw && typeof raw === 'object') {
@@ -48,6 +54,7 @@ export function normalizeHandoff(row) {
       active_promotions: Array.isArray(raw.active_promotions) ? raw.active_promotions : [],
       open_incidents_snapshot: Array.isArray(raw.open_incidents) ? raw.open_incidents : [],
       pending_floor_calls_snapshot: Array.isArray(raw.pending_floor_calls) ? raw.pending_floor_calls : [],
+      tv_fleet_snapshot: raw.tv_fleet && typeof raw.tv_fleet === 'object' ? raw.tv_fleet : null,
     };
   }
   return {
@@ -57,6 +64,7 @@ export function normalizeHandoff(row) {
     active_promotions: [],
     open_incidents_snapshot: [],
     pending_floor_calls_snapshot: [],
+    tv_fleet_snapshot: null,
   };
 }
 
@@ -99,6 +107,59 @@ async function fetchLiveFloorSnapshot(supabase, venueId, { timeZone, rolloverHou
     };
   });
 
+  // Proactive TV Fleet Health Summary (non-fatal if display rows are unavailable)
+  let tvFleet = null;
+  try {
+    const { data: displayRows, error: dispErr } = await supabase
+      .from('commander_table_displays')
+      .select('device_id, device_name, device_type, is_online, last_heartbeat, config')
+      .eq('venue_id', venueId)
+      .limit(200);
+    if (dispErr) {
+      console.warn('[shift-handoff] tv fleet read warning:', dispErr.message || dispErr);
+    } else if (Array.isArray(displayRows)) {
+      const nowMs = Date.now();
+      const tvs = displayRows.filter((d) => !isInternalPairingRow(d) && isTvDevice(d));
+      let online = 0;
+      let offline = 0;
+      let degraded = 0;
+      let hdmiOff = 0;
+      const offlineNames = [];
+      const degradedNames = [];
+      for (const dev of tvs) {
+        const hbMs = dev.last_heartbeat ? Date.parse(dev.last_heartbeat) : NaN;
+        const freshOnline = dev.is_online === true && Number.isFinite(hbMs) && (nowMs - hbMs) <= TV_HEARTBEAT_STALE_MS;
+        const enriched = { ...dev, is_online: freshOnline };
+        const health = classifyTvHealth(enriched);
+        const label = dev.device_name || dev.device_id;
+        if (freshOnline) {
+          online += 1;
+          if (health.status === 'degraded') {
+            degraded += 1;
+            degradedNames.push(label);
+          }
+          if (dev.config?.telemetry?.hdmi_connected === false) {
+            hdmiOff += 1;
+          }
+        } else {
+          offline += 1;
+          offlineNames.push(label);
+        }
+      }
+      tvFleet = {
+        total: tvs.length,
+        online,
+        offline,
+        degraded,
+        hdmi_off: hdmiOff,
+        offline_names: offlineNames.slice(0, 12),
+        degraded_names: degradedNames.slice(0, 12),
+      };
+    }
+  } catch (dispCatchErr) {
+    console.warn('[shift-handoff] tv fleet summary warning:', dispCatchErr?.message || dispCatchErr);
+  }
+
   return {
     tables_count: tables.length,
     total_players: totalPlayers,
@@ -106,6 +167,7 @@ async function fetchLiveFloorSnapshot(supabase, venueId, { timeZone, rolloverHou
     incidents_count: incidents.length,
     table_snapshot: tableSnapshot,
     cage_summary: cageSummary,
+    tv_fleet: tvFleet,
     active_promotions: activePromos.map((p) => ({
       id: p.id,
       name: p.name,
@@ -245,6 +307,7 @@ async function createHandoff(req, res, staff) {
       active_promotions: live.active_promotions,
       open_incidents: live.open_incidents,
       pending_floor_calls: live.pending_floor_calls,
+      ...(live.tv_fleet ? { tv_fleet: live.tv_fleet } : {}),
     };
 
     let incomingStaffRow = null;
