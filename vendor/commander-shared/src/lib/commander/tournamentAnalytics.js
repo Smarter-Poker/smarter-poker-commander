@@ -1033,3 +1033,706 @@ export function getMilestoneAnnouncement({
 
   return null;
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// UNIFIED TABLE-TABLET SHOT CLOCK NORMALIZER
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Canonical shot clock reader supporting both legacy flat keys
+ * (`shot_clock_enabled`, `shot_clock_seconds`, `shot_clock_time_banks`) used by
+ * table tablets and nested `settings.shot_clock = { enabled, seconds, time_bank_chips }`.
+ * Shot clocks run on table tablets (not as live timers on wall TVs).
+ */
+export function normalizeShotClockConfig(settingsOrTournament = {}) {
+  const s = (settingsOrTournament && typeof settingsOrTournament === 'object' && settingsOrTournament.settings && typeof settingsOrTournament.settings === 'object')
+    ? settingsOrTournament.settings
+    : (settingsOrTournament && typeof settingsOrTournament === 'object' ? settingsOrTournament : {});
+
+  const nested = s.shot_clock && typeof s.shot_clock === 'object' ? s.shot_clock : null;
+  const enabled = Boolean(
+    nested?.enabled !== undefined
+      ? nested.enabled
+      : (s.shot_clock_enabled !== undefined ? s.shot_clock_enabled : false)
+  );
+  const seconds = Math.max(
+    10,
+    Math.min(120, Number(nested?.seconds ?? s.shot_clock_seconds ?? 30) || 30)
+  );
+  const timeBankChips = Math.max(
+    0,
+    Math.min(20, Number(nested?.time_bank_chips ?? nested?.time_banks ?? s.shot_clock_time_banks ?? (enabled ? 6 : 0)) || 0)
+  );
+  const timeBankSeconds = Math.max(
+    10,
+    Math.min(120, Number(nested?.time_bank_seconds ?? s.shot_clock_time_bank_seconds ?? 30) || 30)
+  );
+
+  return {
+    enabled,
+    seconds,
+    time_bank_chips: timeBankChips,
+    time_bank_seconds: timeBankSeconds,
+    device_target: 'table_tablet',
+  };
+}
+
+/**
+ * Build a settings patch that writes BOTH nested and flat shot clock keys so
+ * table tablets, settings forms, APIs, and structure sheets stay 100% synchronized.
+ */
+export function buildShotClockSettingsPatch(cfg = {}) {
+  const norm = normalizeShotClockConfig({ shot_clock: cfg });
+  return {
+    shot_clock: {
+      enabled: norm.enabled,
+      seconds: norm.seconds,
+      time_bank_chips: norm.time_bank_chips,
+      time_bank_seconds: norm.time_bank_seconds,
+      device_target: 'table_tablet',
+    },
+    shot_clock_enabled: norm.enabled,
+    shot_clock_seconds: norm.seconds,
+    shot_clock_time_banks: norm.time_bank_chips,
+    shot_clock_time_bank_seconds: norm.time_bank_seconds,
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// TD STRUCTURE PREFLIGHT VALIDATOR (CATCH CASINO ERRORS BEFORE SHUFFLE UP)
+// ═══════════════════════════════════════════════════════════════════════════
+
+export function validateStructurePreflight({
+  blindStructure = [],
+  startingChips = 20000,
+  lateRegLevels = 8,
+  gameVariant = 'nlh',
+  tournamentType = 'freezeout',
+  bountyAmount = 0,
+  expectedEntries = 50,
+  mysteryBountyEnvelopes = null,
+} = {}) {
+  const items = Array.isArray(blindStructure) ? blindStructure : [];
+  const errors = [];
+  const warnings = [];
+  const gv = String(gameVariant || 'nlh').toLowerCase();
+  const tt = String(tournamentType || 'freezeout').toLowerCase();
+
+  const playRows = items.filter((r) => r && !r.is_break);
+  if (playRows.length === 0) {
+    errors.push({ code: 'NO_LEVELS', message: 'Blind Structure Has Zero Play Levels.' });
+    return { ok: false, errors, warnings, score: 0 };
+  }
+
+  let retiredDenoms = [];
+  let prevBb = 0;
+  let playIndex = 0;
+  let lateRegBb = 0;
+
+  for (const row of items) {
+    if (!row) continue;
+    if (row.is_break) {
+      const cu = Number(row.color_up || 0);
+      if (cu > 0 && !retiredDenoms.includes(cu)) {
+        retiredDenoms.push(cu);
+      }
+      continue;
+    }
+    playIndex += 1;
+    const sb = Number(row.small_blind || 0);
+    const bb = Number(row.big_blind || 0);
+    const ante = Number(row.ante || 0);
+    const dur = Number(row.duration ?? row.duration_minutes ?? 0);
+
+    if (sb <= 0 || bb <= 0) {
+      errors.push({ code: 'INVALID_BLINDS', level: playIndex, message: `Level ${playIndex} Has Non-Positive Blinds.` });
+    }
+    if (dur <= 0) {
+      errors.push({ code: 'INVALID_DURATION', level: playIndex, message: `Level ${playIndex} Must Have Duration Above Zero.` });
+    }
+    if (prevBb > 0 && bb < prevBb) {
+      errors.push({ code: 'DECREASING_BLINDS', level: playIndex, message: `Level ${playIndex} Big Blind (${bb}) Drops Below Previous Level (${prevBb}).` });
+    }
+    if (prevBb > 0 && bb > prevBb * 2) {
+      warnings.push({ code: 'STEEP_JUMP', level: playIndex, message: `Level ${playIndex} Jumps ${(bb / prevBb).toFixed(2)}× (${prevBb} → ${bb}).` });
+    }
+    if (ante > bb && bb > 0) {
+      warnings.push({ code: 'ANTE_GT_BB', level: playIndex, message: `Level ${playIndex} Ante (${ante}) Exceeds Big Blind (${bb}).` });
+    }
+    if ((gv === 'lhe' || gv === 'horse') && Number(row.small_bet) > 0 && Number(row.big_bet) > 0) {
+      if (Number(row.big_bet) !== Number(row.small_bet) * 2) {
+        warnings.push({ code: 'LIMIT_RATIO', level: playIndex, message: `Level ${playIndex} Big Bet (${row.big_bet}) Is Not 2× Small Bet (${row.small_bet}).` });
+      }
+    }
+
+    // Check if any retired denomination is still needed by SB, BB, or Ante
+    const NEXT_DENOM_MAP = { 25: 100, 100: 500, 500: 1000, 1000: 5000, 5000: 25000, 25000: 100000 };
+    for (const denom of retiredDenoms) {
+      const nextStep = NEXT_DENOM_MAP[denom] || denom * 5;
+      const needsRetired = (sb > 0 && sb % nextStep !== 0)
+        || (bb > 0 && bb % nextStep !== 0)
+        || (ante > 0 && ante % nextStep !== 0);
+      if (needsRetired) {
+        errors.push({
+          code: 'COLOR_UP_CONFLICT',
+          level: playIndex,
+          denomination: denom,
+          message: `Level ${playIndex} (${sb}/${bb}) Still Requires ${denom} Chips After They Were Colored Up.`,
+        });
+      }
+    }
+
+    if (lateRegLevels > 0 && playIndex === lateRegLevels) {
+      lateRegBb = bb;
+    }
+    prevBb = bb;
+  }
+
+  if (lateRegBb > 0 && startingChips > 0) {
+    const lrDepth = startingChips / lateRegBb;
+    if (lrDepth < 10 && tt !== 'turbo' && tt !== 'hyper' && tt !== 'satellite') {
+      warnings.push({
+        code: 'SHALLOW_LATE_REG',
+        message: `Late Registration Closes At ${lrDepth.toFixed(1)} BB (Below 10 BB Standard For Non-Turbo Events).`,
+      });
+    }
+  }
+
+  if (tt === 'mystery_bounty' && Array.isArray(mysteryBountyEnvelopes) && mysteryBountyEnvelopes.length > 0 && Number(bountyAmount) > 0 && Number(expectedEntries) > 0) {
+    const envTotal = mysteryBountyEnvelopes.reduce((s, t) => s + (Number(t.amount) || 0) * (Number(t.count) || 0), 0);
+    const expectedPool = Math.round(Number(bountyAmount) * Number(expectedEntries));
+    if (Math.abs(envTotal - expectedPool) > Math.max(100, expectedPool * 0.15)) {
+      warnings.push({
+        code: 'MYSTERY_POOL_MISMATCH',
+        message: `Mystery Bounty Envelopes Total ${envTotal.toLocaleString()} Vs Projected Bounty Pool ${expectedPool.toLocaleString()}.`,
+      });
+    }
+  }
+
+  const penalty = errors.length * 30 + warnings.length * 10;
+  return {
+    ok: errors.length === 0,
+    errors,
+    warnings,
+    score: Math.max(0, 100 - penalty),
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LIVE ICM (MALMUTH-HARVILLE) & CHIP-CHOP DEAL CALCULATOR
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Exact Malmuth-Harville ICM equity calculation for up to 10 remaining players
+ * (deterministic fast Harville approximation if > 10 players), plus Chip Chop,
+ * Even Split, and optional Save-For-1st % (e.g. 10% left to play for).
+ * Guarantees penny-exact integer dollar sum reconciliation.
+ */
+export function calculateIcmDeal(players = [], remainingPayouts = [], { mode = 'icm', saveForFirstPct = 0 } = {}) {
+  const validPlayers = (Array.isArray(players) ? players : [])
+    .map((p, idx) => ({
+      id: p.id ?? p.entry_id ?? String(idx + 1),
+      name: p.name || p.player_name || `Player ${idx + 1}`,
+      chips: Math.max(0, Number(p.chips ?? p.current_chips ?? 0)),
+    }))
+    .filter((p) => p.chips > 0);
+
+  const n = validPlayers.length;
+  const rawPayouts = (Array.isArray(remainingPayouts) ? remainingPayouts : [])
+    .map((v) => Math.max(0, Number(typeof v === 'object' ? v.amount : v) || 0))
+    .sort((a, b) => b - a);
+
+  const totalPool = Math.round(rawPayouts.reduce((s, v) => s + v, 0));
+  if (n === 0 || totalPool <= 0) {
+    return { mode, totalPool, savedForFirst: 0, distributablePool: 0, players: [] };
+  }
+
+  const pctSave = Math.max(0, Math.min(50, Number(saveForFirstPct) || 0));
+  const savedForFirst = Math.round((totalPool * pctSave) / 100);
+  const distributablePool = Math.max(0, totalPool - savedForFirst);
+
+  // Scale payout ladder proportionally into distributablePool
+  const scale = totalPool > 0 ? distributablePool / totalPool : 0;
+  const scaledPayouts = rawPayouts.slice(0, n).map((v) => v * scale);
+  while (scaledPayouts.length < n) scaledPayouts.push(0);
+
+  const totalChips = validPlayers.reduce((s, p) => s + p.chips, 0);
+  const stacks = validPlayers.map((p) => p.chips);
+
+  // Compute ICM equity vector
+  const icmRaw = new Array(n).fill(0);
+  if (n <= 10) {
+    // Exact Malmuth-Harville recursion with memoization on bitmask of remaining players
+    const activePlaces = scaledPayouts.filter((v) => v > 0).length;
+    const memo = new Map();
+
+    function solve(mask, placeIdx, remChips) {
+      if (placeIdx >= activePlaces || remChips <= 0) return new Array(n).fill(0);
+      const key = `${mask}:${placeIdx}`;
+      if (memo.has(key)) return memo.get(key);
+
+      const res = new Array(n).fill(0);
+      const prize = scaledPayouts[placeIdx];
+      for (let i = 0; i < n; i += 1) {
+        if ((mask & (1 << i)) === 0) continue;
+        const prob = stacks[i] / remChips;
+        res[i] += prob * prize;
+        if (placeIdx + 1 < activePlaces) {
+          const sub = solve(mask ^ (1 << i), placeIdx + 1, remChips - stacks[i]);
+          for (let j = 0; j < n; j += 1) {
+            if (j !== i && (mask & (1 << j)) !== 0) {
+              res[j] += prob * sub[j];
+            }
+          }
+        }
+      }
+      memo.set(key, res);
+      return res;
+    }
+
+    const fullMask = (1 << n) - 1;
+    const exact = solve(fullMask, 0, totalChips);
+    for (let i = 0; i < n; i += 1) icmRaw[i] = exact[i];
+  } else {
+    // Deterministic Harville-weighted fallback for > 10 players
+    const minPrize = scaledPayouts[n - 1] || 0;
+    const variablePool = Math.max(0, distributablePool - minPrize * n);
+    for (let i = 0; i < n; i += 1) {
+      icmRaw[i] = minPrize + variablePool * (stacks[i] / totalChips);
+    }
+  }
+
+  // Chip Chop: every player gets guaranteed lowest remaining cash + chip-proportional share of remainder
+  const minGuaranteed = scaledPayouts[n - 1] || 0;
+  const chopRemainder = Math.max(0, distributablePool - minGuaranteed * n);
+  const chipChopRaw = stacks.map((c) => minGuaranteed + chopRemainder * (c / totalChips));
+  const evenRaw = stacks.map(() => distributablePool / n);
+
+  const selectedRaw = mode === 'chip_chop'
+    ? chipChopRaw
+    : (mode === 'even' ? evenRaw : icmRaw);
+
+  // Largest-remainder rounding so sum(dealAmount) === distributablePool exactly
+  const floors = selectedRaw.map((v) => Math.floor(v));
+  let remainderDollars = distributablePool - floors.reduce((s, v) => s + v, 0);
+  const order = selectedRaw
+    .map((v, i) => ({ i, frac: v - floors[i], chips: stacks[i] }))
+    .sort((a, b) => (b.frac - a.frac) || (b.chips - a.chips));
+
+  for (let k = 0; k < order.length && remainderDollars > 0; k += 1) {
+    floors[order[k].i] += 1;
+    remainderDollars -= 1;
+  }
+
+  const results = validPlayers.map((p, i) => ({
+    id: p.id,
+    name: p.name,
+    chips: p.chips,
+    chipPct: Number(((p.chips / totalChips) * 100).toFixed(2)),
+    icmEquity: Math.round(icmRaw[i]),
+    chipChopAmount: Math.round(chipChopRaw[i]),
+    evenAmount: Math.round(evenRaw[i]),
+    dealAmount: floors[i],
+  }));
+
+  return {
+    mode,
+    totalPool,
+    savedForFirst,
+    distributablePool,
+    players: results,
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// PROGRESSIVE KNOCKOUT (PKO) 50/50 AUTO-SPLIT CALCULATOR
+// ═══════════════════════════════════════════════════════════════════════════
+
+export function calculatePkoKnockoutSplit(eliminatedLiveBounty = 0, killerCurrentBounty = 0) {
+  const elim = Math.max(0, Math.round(Number(eliminatedLiveBounty) || 0));
+  const killer = Math.max(0, Math.round(Number(killerCurrentBounty) || 0));
+  const addedToKillerHead = Math.floor(elim / 2);
+  const instantCashAward = elim - addedToKillerHead; // odd dollar goes to instant cashout
+  return {
+    eliminatedBounty: elim,
+    instantCashAward,
+    addedToKillerHead,
+    killerNewBounty: killer + addedToKillerHead,
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CHIPS-IN-PLAY VS. CHIPS-ISSUED RECONCILIATION AUDIT (ANTI-TYPO GUARD)
+// ═══════════════════════════════════════════════════════════════════════════
+
+export function auditChipsInPlay({
+  startingChips = 20000,
+  totalEntries = 0,
+  rebuyChipsTotal = 0,
+  addonChipsTotal = 0,
+  earlyBirdChipsTotal = 0,
+  dealerBonusChipsTotal = 0,
+  countedStacks = [],
+} = {}) {
+  const baseIssued = Math.max(0, Number(startingChips) || 0) * Math.max(0, Number(totalEntries) || 0);
+  const expectedTotalChips = Math.round(
+    baseIssued
+    + Math.max(0, Number(rebuyChipsTotal) || 0)
+    + Math.max(0, Number(addonChipsTotal) || 0)
+    + Math.max(0, Number(earlyBirdChipsTotal) || 0)
+    + Math.max(0, Number(dealerBonusChipsTotal) || 0)
+  );
+
+  const normalizedStacks = (Array.isArray(countedStacks) ? countedStacks : [])
+    .map((s, idx) => ({
+      id: s.id ?? s.entry_id ?? String(idx + 1),
+      name: s.name || s.player_name || `Player ${idx + 1}`,
+      chips: Math.max(0, Number(s.chips ?? s.current_chips ?? 0)),
+    }))
+    .filter((s) => s.chips > 0);
+
+  const countedTotalChips = Math.round(normalizedStacks.reduce((sum, s) => sum + s.chips, 0));
+  const delta = countedTotalChips - expectedTotalChips;
+  const variancePct = expectedTotalChips > 0
+    ? Number(((Math.abs(delta) / expectedTotalChips) * 100).toFixed(2))
+    : 0;
+
+  const avgStack = normalizedStacks.length > 0 ? countedTotalChips / normalizedStacks.length : 0;
+  const outliers = normalizedStacks.filter((s) => (
+    normalizedStacks.length >= 4 && (
+      (expectedTotalChips > 0 && s.chips > expectedTotalChips * 0.45)
+      || (avgStack > 0 && s.chips > avgStack * 8)
+    )
+  ));
+
+  let status = 'balanced';
+  if (Math.abs(delta) > 0) {
+    status = variancePct <= 1.0 ? 'minor_variance' : 'discrepancy';
+  }
+
+  return {
+    expectedTotalChips,
+    countedTotalChips,
+    delta,
+    variancePct,
+    status,
+    countedPlayers: normalizedStacks.length,
+    outliers,
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// DETERMINISTIC TABLE-BREAKING ORDER QUEUE
+// ═══════════════════════════════════════════════════════════════════════════
+
+export function computeTableBreakingOrder(tables = [], { protectedTableNumbers = [] } = {}) {
+  const protectedSet = new Set((protectedTableNumbers || []).map((n) => Number(n)));
+  const active = (Array.isArray(tables) ? tables : [])
+    .map((t) => ({
+      table_number: Number(t.table_number ?? t.number ?? 0),
+      player_count: Number(t.player_count ?? t.occupied ?? (Array.isArray(t.players) ? t.players.length : 0)),
+      is_feature: Boolean(t.is_feature || t.is_stream || protectedSet.has(Number(t.table_number ?? t.number ?? 0))),
+    }))
+    .filter((t) => t.table_number > 0 && t.player_count > 0);
+
+  return active.sort((a, b) => {
+    // Protected / feature tables break last
+    if (a.is_feature !== b.is_feature) return a.is_feature ? 1 : -1;
+    // Fewest players break first
+    if (a.player_count !== b.player_count) return a.player_count - b.player_count;
+    // Highest table number breaks first (keeps low-numbered main-pit tables open)
+    return b.table_number - a.table_number;
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LIVE LATE-REG VELOCITY & GUARANTEE OVERLAY EARLY-WARNING TELEMETRY
+// ═══════════════════════════════════════════════════════════════════════════
+
+export function calculateRegistrationVelocityAndOverlay({
+  guarantee = 0,
+  buyinAmount = 0,
+  bountyAmount = 0,
+  staffPoolPct = 0,
+  promoDropPct = 0,
+  currentEntries = 0,
+  currentLevel = 1,
+  lateRegLevels = 8,
+} = {}) {
+  const gtd = Math.max(0, Number(guarantee) || 0);
+  const buyin = Math.max(0, Number(buyinAmount) || 0);
+  const bounty = Math.max(0, Number(bountyAmount) || 0);
+  const entries = Math.max(0, Number(currentEntries) || 0);
+  const lr = Math.max(1, Number(lateRegLevels) || 8);
+  const lvl = Math.max(1, Number(currentLevel) || 1);
+
+  const grossPrize = Math.max(0, buyin - bounty);
+  const netPrizePerEntry = grossPrize * (1 - ((Number(staffPoolPct) || 0) + (Number(promoDropPct) || 0)) / 100);
+  const totalContribPerEntry = netPrizePerEntry + bounty;
+  const breakEvenEntries = gtd > 0 && totalContribPerEntry > 0
+    ? Math.ceil(gtd / totalContribPerEntry)
+    : 0;
+
+  const progressRatio = Math.min(1, lvl / lr);
+  // Real tournaments typically accumulate ~65% of entries in first half of late reg, ~35% in second half
+  const curveWeight = Math.max(0.2, Math.pow(progressRatio, 0.75));
+  const projectedFinalEntries = lvl >= lr ? entries : Math.max(entries, Math.round(entries / curveWeight));
+  const currentPool = Math.round(entries * totalContribPerEntry);
+  const projectedPool = Math.round(projectedFinalEntries * totalContribPerEntry);
+  const projectedOverlay = gtd > 0 ? Math.max(0, gtd - projectedPool) : 0;
+  const currentOverlay = gtd > 0 ? Math.max(0, gtd - currentPool) : 0;
+
+  let riskLevel = 'none';
+  if (gtd > 0) {
+    if (currentPool >= gtd) riskLevel = 'covered';
+    else if (projectedOverlay > 0) riskLevel = 'overlay_risk';
+    else riskLevel = 'watch';
+  }
+
+  return {
+    guarantee: gtd,
+    breakEvenEntries,
+    currentEntries: entries,
+    projectedFinalEntries,
+    currentPool,
+    projectedPool,
+    currentOverlay,
+    projectedOverlay,
+    entriesNeededForGuarantee: Math.max(0, breakEvenEntries - entries),
+    riskLevel,
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// MULTI-EVENT CAGE CHIPSET OVERLAP & VAULT SHORTAGE DETECTOR
+// ═══════════════════════════════════════════════════════════════════════════
+
+export function detectCageChipsetOverlaps(scheduledEvents = [], vaultInventory = {}) {
+  const events = (Array.isArray(scheduledEvents) ? scheduledEvents : [])
+    .filter((e) => e && e.scheduled_start);
+
+  const windowMs = 6 * 60 * 60 * 1000; // 6-hour overlap window
+  const overlapGroups = [];
+
+  const sorted = [...events].sort((a, b) => Date.parse(a.scheduled_start) - Date.parse(b.scheduled_start));
+  for (const ev of sorted) {
+    const startMs = Date.parse(ev.scheduled_start);
+    if (!Number.isFinite(startMs)) continue;
+    const lastGroup = overlapGroups[overlapGroups.length - 1];
+    if (lastGroup && startMs - lastGroup.windowStartMs <= windowMs) {
+      lastGroup.events.push(ev);
+    } else {
+      overlapGroups.push({ windowStartMs: startMs, windowStartIso: ev.scheduled_start, events: [ev] });
+    }
+  }
+
+  const vault = vaultInventory && typeof vaultInventory === 'object' ? vaultInventory : {};
+  const hasVault = Object.keys(vault).length > 0;
+
+  const windows = overlapGroups.map((group) => {
+    const neededByDenom = new Map();
+    for (const ev of group.events) {
+      const breakdown = calculateChipsetBreakdown({
+        startingChips: ev.starting_chips || 20000,
+        expectedEntries: ev.expected_entries || ev.max_entries || 50,
+        blindStructure: ev.blind_structure || [],
+      });
+      for (const row of breakdown.cageInventory) {
+        neededByDenom.set(row.denomination, (neededByDenom.get(row.denomination) || 0) + row.chipsNeeded);
+      }
+    }
+
+    const denominations = [...neededByDenom.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([denomination, chipsNeeded]) => {
+        const available = hasVault ? Number(vault[denomination] ?? vault[String(denomination)] ?? 0) : null;
+        const shortage = available != null ? Math.max(0, chipsNeeded - available) : 0;
+        return {
+          denomination,
+          chipsNeeded,
+          racksNeeded: Math.ceil(chipsNeeded / 100),
+          vaultAvailable: available,
+          shortage,
+        };
+      });
+
+    const shortages = denominations.filter((d) => d.shortage > 0);
+    return {
+      windowStartIso: group.windowStartIso,
+      eventCount: group.events.length,
+      eventNames: group.events.map((e) => e.name || 'Tournament'),
+      totalRacksNeeded: denominations.reduce((s, d) => s + d.racksNeeded, 0),
+      denominations,
+      hasShortage: shortages.length > 0,
+      shortages,
+    };
+  });
+
+  return {
+    windows,
+    hasAnyShortage: windows.some((w) => w.hasShortage),
+    peakRacksNeeded: windows.reduce((max, w) => Math.max(max, w.totalRacksNeeded), 0),
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ALTERNATE-LIST LIVE WAIT ETA ESTIMATOR
+// ═══════════════════════════════════════════════════════════════════════════
+
+export function estimateAlternateWaitMinutes({
+  alternatesCount = 0,
+  eliminatedCount = 0,
+  elapsedMinutes = 0,
+  activePlayers = 0,
+} = {}) {
+  const alts = Math.max(0, Number(alternatesCount) || 0);
+  if (alts === 0) return { alternatesCount: 0, bustoutsPerHour: 0, estimatedMinutesPerSeat: 0, estimatedQueueClearMinutes: 0 };
+  const busted = Math.max(0, Number(eliminatedCount) || 0);
+  const elapsed = Math.max(0, Number(elapsedMinutes) || 0);
+
+  let bustoutsPerHour;
+  if (busted >= 3 && elapsed >= 15) {
+    bustoutsPerHour = (busted / elapsed) * 60;
+  } else {
+    // Baseline early-level bustout rate (~12% of active field per hour, floor 4/hr)
+    bustoutsPerHour = Math.max(4, (Math.max(10, Number(activePlayers) || 40) * 0.12));
+  }
+  const minsPerSeat = Math.max(1, Math.round(60 / Math.max(1, bustoutsPerHour)));
+  return {
+    alternatesCount: alts,
+    bustoutsPerHour: Number(bustoutsPerHour.toFixed(1)),
+    estimatedMinutesPerSeat: minsPerSeat,
+    estimatedQueueClearMinutes: minsPerSeat * alts,
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// VISUAL PLAYABILITY CURVE & SIDE-BY-SIDE TEMPLATE DIFF
+// ═══════════════════════════════════════════════════════════════════════════
+
+export function computePlayabilityCurve(blindStructure = [], startingChips = 20000, { lateRegLevels = 0, expectedEntries = 50 } = {}) {
+  const items = Array.isArray(blindStructure) ? blindStructure : [];
+  const stack = Math.max(100, Number(startingChips) || 20000);
+  const points = [];
+  let elapsedMinutes = 0;
+  let playLevel = 0;
+
+  for (let i = 0; i < items.length; i += 1) {
+    const row = items[i];
+    const dur = Math.max(0, Number(row?.duration ?? row?.duration_minutes ?? 0));
+    if (row?.is_break) {
+      elapsedMinutes += dur;
+      continue;
+    }
+    playLevel += 1;
+    const bb = Math.max(1, Number(row?.big_blind || 1));
+    // Smooth survival-adjusted avg stack growth (~1.0x at L1 rising toward 4.5x deep)
+    const progress = Math.min(1, playLevel / Math.max(12, Math.min(24, items.length)));
+    const avgMultiplier = 1 + progress * Math.min(5, Math.log2(Math.max(4, expectedEntries)) * 0.65);
+    const nextRow = items[i + 1];
+    const isDinnerAfter = Boolean(nextRow?.is_break && (nextRow.is_dinner_break || /dinner/i.test(String(nextRow.label || ''))));
+
+    points.push({
+      level: playLevel,
+      elapsedMinutes,
+      bigBlind: bb,
+      startingStackBB: Number((stack / bb).toFixed(1)),
+      avgStackBB: Number(((stack * avgMultiplier) / bb).toFixed(1)),
+      isLateRegClose: lateRegLevels > 0 && playLevel === lateRegLevels,
+      isDinnerAfter,
+    });
+    elapsedMinutes += dur;
+  }
+
+  return points;
+}
+
+export function diffTemplates(tplA = {}, tplB = {}) {
+  const simA = simulateTournamentRun({
+    startingChips: tplA.starting_chips || 20000,
+    blindStructure: tplA.blind_structure || [],
+    lateRegLevels: tplA.late_registration_levels || 0,
+  });
+  const simB = simulateTournamentRun({
+    startingChips: tplB.starting_chips || 20000,
+    blindStructure: tplB.blind_structure || [],
+    lateRegLevels: tplB.late_registration_levels || 0,
+  });
+
+  const rows = [
+    { metric: 'Total Buy-In', a: `${formatTournamentCurrency((Number(tplA.buyin_amount) || 0) + (Number(tplA.buyin_fee) || 0), tplA.currency)}`, b: `${formatTournamentCurrency((Number(tplB.buyin_amount) || 0) + (Number(tplB.buyin_fee) || 0), tplB.currency)}` },
+    { metric: 'Starting Stack', a: `${(Number(tplA.starting_chips) || 0).toLocaleString()} (${simA.startingBB} BB)`, b: `${(Number(tplB.starting_chips) || 0).toLocaleString()} (${simB.startingBB} BB)` },
+    { metric: 'Max Late Reg Stack', a: simA.maxLateRegBB > 0 ? `${simA.maxLateRegBB} BB (L${tplA.late_registration_levels || 0})` : 'N/A', b: simB.maxLateRegBB > 0 ? `${simB.maxLateRegBB} BB (L${tplB.late_registration_levels || 0})` : 'N/A' },
+    { metric: 'Est. Runtime (50 Ent.)', a: simA.projectedFinishLabel, b: simB.projectedFinishLabel },
+    { metric: 'Table Max', a: `${tplA.table_max || 9}-Max`, b: `${tplB.table_max || 9}-Max` },
+    { metric: 'Payout Curve', a: tplA.payout_preset || getDefaultPayoutPreset(tplA), b: tplB.payout_preset || getDefaultPayoutPreset(tplB) },
+    { metric: 'Format / Game', a: `${tplA.tournament_type || 'freezeout'} / ${tplA.game_variant || tplA.variant || 'nlh'}`, b: `${tplB.tournament_type || 'freezeout'} / ${tplB.game_variant || tplB.variant || 'nlh'}` },
+    { metric: 'Multi-Day', a: tplA.is_multi_day ? `${tplA.total_days || 2} Days` : 'Single Day', b: tplB.is_multi_day ? `${tplB.total_days || 2} Days` : 'Single Day' },
+  ];
+
+  return {
+    leftName: tplA.name || 'Template A',
+    rightName: tplB.name || 'Template B',
+    rows,
+    simA,
+    simB,
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// TDA 2024 FLOOR RULING QUICK-REFERENCE & CURATED ROOM STARTER PACKS
+// ═══════════════════════════════════════════════════════════════════════════
+
+export const TDA_2024_QUICK_RULES = [
+  { rule: 'Rule 1', title: 'Floor Decisions & Best Interest', summary: 'Floor prioritizes fairness and the best interest of the game; unusual circumstances may override technical readings.' },
+  { rule: 'Rule 16', title: 'Chip Race & Color-Up', summary: 'Odd chips are raced off starting Seat 1 clockwise; a player cannot be eliminated by a chip race (always receives at least one smallest active chip).' },
+  { rule: 'Rule 19', title: 'Redraws & Table Balancing', summary: 'Tables break in predetermined order; players move from the breaking table to fill worst-position seats. Full redraws trigger at scheduled thresholds (27/18/9 or 24/16/8).' },
+  { rule: 'Rule 26', title: 'Big Blind Ante (BB First)', summary: 'In Big Blind Ante format, when a player is short-stacked, the Big Blind is posted first before the Ante (TDA 2024 BB-First standard).' },
+  { rule: 'Rule 30', title: 'Random Seat Assignments', summary: 'Tournament and satellite seats are randomly assigned; a player starting in the wrong seat with the wrong stack must be corrected immediately.' },
+  { rule: 'Rule 36', title: 'Dead Button Rule', summary: 'Tournaments use a dead button so every player posts the blinds fairly; the button never skips a player.' },
+  { rule: 'Rule 43', title: 'One-Chip Rule', summary: 'Tossing a single oversized chip without a verbal declaration is a call unless it is less than a call, or the player announced a raise before releasing the chip.' },
+  { rule: 'Rule 45', title: 'String Bets & Forward Motion', summary: 'Chips must be put in with one single motion or a clear verbal declaration before moving chips; multiple unannounced motions are ruled a string bet.' },
+  { rule: 'Rule 50', title: 'Showdown & Tabling Cards', summary: 'All cards must be tabled face up to win a pot. In all-in runouts, all remaining hands must be turned face up immediately.' },
+  { rule: 'Rule 54', title: 'Verbal Declarations Binding', summary: 'In-turn verbal declarations (fold, check, call, bet, raise, all-in) are binding. Out-of-turn action may bind if action does not change.' },
+  { rule: 'Rule 65', title: 'Penalties & Etiquette', summary: 'Escalating penalties: verbal warning, 1-hand, 1-orbit, 2-orbits, disqualification. Penalized players still post blinds/antes while away from the table.' },
+  { rule: 'Rule 71', title: 'Unprotected Hands', summary: 'Players must protect their own cards at all times. If a dealer kills an unprotected hand, the player has no redress.' },
+];
+
+export const STARTER_ROOM_PACKS = [
+  {
+    id: 'daily_grinder',
+    name: 'Daily Grinder Room Pack',
+    description: '5 Ready-To-Run Daily Club Staples: Daily Deepstack, Nightly Turbo, Bounty Hunter, Rebuy Madness, And Weekly Survivor.',
+    templateIds: [
+      'daily-deepstack',
+      'nightly-turbo',
+      'bounty-hunter',
+      'rebuy-madness',
+      'wpt-survivor-1-in-10',
+    ],
+  },
+  {
+    id: 'weekend_deepstack_bounty',
+    name: 'Weekend Deepstack & Bounty Pack',
+    description: '5 High-Turnout Weekend Events: RunGood Deepstack, MSPT Regional, Mystery Millions, PKO, And PLO Championship.',
+    templateIds: [
+      'rungood-deepstack-ring',
+      'mspt-regional-400',
+      'wsop-mystery-millions',
+      'progressive-knockout',
+      'wsop-plo-championship',
+    ],
+  },
+  {
+    id: 'multi_flight_festival',
+    name: 'Multi-Flight Championship Series Pack',
+    description: '5 Festival Anchor Events: WPT Prime Multi-Flight, MSPT Main Event, WSOP Monster Stack, Mega Satellite, And High Roller.',
+    templateIds: [
+      'wpt-prime-championship',
+      'mspt-main-event',
+      'wsop-monster-stack',
+      'mspt-mega-satellite',
+      'wsop-high-roller-shot-clock',
+    ],
+  },
+];

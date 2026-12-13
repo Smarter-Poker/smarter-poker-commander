@@ -137,6 +137,7 @@ export default async function handler(req, res) {
 
     let nextConfig = null;
     let drawRecord = null;
+    let latestMysteryReveal = null;
     const actorName = staff?.display_name || staff?.name || 'Tournament Director';
 
     if (action === 'configure') {
@@ -182,6 +183,15 @@ export default async function handler(req, res) {
       }
       nextConfig = result.config;
       drawRecord = result.draw;
+      const drawSummary = result.summary || summarizeMysteryBountyPool(nextConfig);
+      latestMysteryReveal = {
+        amount: drawRecord.amount_usd,
+        label: drawRecord.label,
+        player_name: drawRecord.winner_name,
+        remaining_envelopes: drawSummary.remaining_envelopes,
+        top_remaining: drawSummary.top_remaining_usd,
+        revealed_at: drawRecord.drawn_at || new Date().toISOString(),
+      };
     } else {
       timer.flush();
       return res.status(400).json({
@@ -195,7 +205,11 @@ export default async function handler(req, res) {
       let query = supabase
         .from('commander_tournaments')
         .update({
-          settings: { ...existingSettings, mystery_bounty: nextConfig },
+          settings: {
+            ...existingSettings,
+            mystery_bounty: nextConfig,
+            ...(latestMysteryReveal ? { latest_mystery_reveal: latestMysteryReveal } : {}),
+          },
           updated_at: updatedAt,
         })
         .eq('id', tournament.id)

@@ -26,6 +26,7 @@ import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { calculateChipInventory } from '../../../../src/lib/commander/tournamentMath';
+import { calculateChipsetBreakdown } from '../../../../src/lib/commander/tournamentAnalytics';
 import {
   buildActionReceiptsHtml,
   buildThermalReceiptsForJob,
@@ -300,6 +301,32 @@ export default function TDColorUp() {
       denominations: denoms.length >= 2 ? denoms : null,
       bufferPercent: 15,
     });
+  }, [floor, players.length, denoms]);
+
+  const cageBarrelPrep = useMemo(() => {
+    const startingChips = Number(floor?.tournament?.starting_chips) || 20000;
+    const expectedEntries = Math.max(
+      players.length,
+      Number(floor?.stats?.total_entries) || Number(floor?.tournament?.max_entries) || 50
+    );
+    const blindStructure = asArray(floor?.tournament?.blind_structure);
+    const breakdown = calculateChipsetBreakdown({
+      startingChips,
+      expectedEntries,
+      blindStructure,
+      availableDenominations: denoms.length >= 2 ? denoms : [25, 100, 500, 1000, 5000, 25000, 100000],
+    });
+    const currentIdx = Math.max(0, Number(floor?.clock?.current_level) || 0);
+    const upcomingBreak = blindStructure.slice(currentIdx).find((r) => r?.is_break && Number(r.color_up) > 0) || null;
+    const scheduledColorUps = breakdown.colorUps || [];
+    const nextColorUpPrep = upcomingBreak
+      ? scheduledColorUps.find((c) => Number(c.retiredDenomination) === Number(upcomingBreak.color_up)) || scheduledColorUps[0] || null
+      : (scheduledColorUps[0] || null);
+    return {
+      breakdown,
+      nextColorUpPrep,
+      allColorUps: scheduledColorUps,
+    };
   }, [floor, players.length, denoms]);
 
   const rows = useMemo(() => {
@@ -839,6 +866,51 @@ ${raceOrder.map(r => `<tr>
 
         {/* ===== RACE SETUP ===== */}
         <div className="px-4 pt-3 space-y-3">
+          {/* ===== PRE-BREAK CAGE BARREL PREP CARD ===== */}
+          <div className="bg-[#0A1829] rounded-xl border border-[#1E3A5F] p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <Coins className="w-4 h-4 text-[#F2F7FF]" />
+                <p className="text-xs font-bold text-white uppercase tracking-wider">
+                  Pre-Break Cage Barrel Prep
+                </p>
+              </div>
+              <span className="px-2 py-0.5 rounded bg-[#0D192E] text-[11px] font-semibold text-[#F2F7FF]">
+                {cageBarrelPrep.breakdown.totalRacks} Total Cage Racks
+              </span>
+            </div>
+            {cageBarrelPrep.allColorUps.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {cageBarrelPrep.allColorUps.map((cu, idx) => {
+                  const racks = Math.max(1, Math.ceil((Number(cu.replacementChips) || 0) / 100));
+                  const isNext = cageBarrelPrep.nextColorUpPrep?.retiredDenomination === cu.retiredDenomination;
+                  return (
+                    <div
+                      key={`${cu.retiredDenomination}-${idx}`}
+                      className={`p-3 rounded-lg border ${isNext ? 'bg-[#1054AE]/15 border-[#1054AE]/50' : 'bg-[#0D192E] border-[#1E3A5F]'}`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-white">{cu.label}</span>
+                        {isNext && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#1054AE] text-[10px] font-bold text-white">
+                            Next Pull
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-[#A9BDD1] mt-1">
+                        Pull <strong className="text-white">{Number(cu.replacementChips || 0).toLocaleString()} × {Number(cu.replacementDenomination || 0).toLocaleString()}</strong> Chips ({racks} {racks === 1 ? 'Rack' : 'Racks'}) From Cage
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-xs text-[#9FB3C8]">
+                No Scheduled Color-Up Breaks Found In Blind Structure. Pull Replacement {nextDenom > 0 ? nextDenom.toLocaleString() : 'Higher'}-Denomination Barrels Based On Active Player Counts Below.
+              </p>
+            )}
+          </div>
+
           {/* ===== VAULT CHIP INVENTORY SUMMARY STRIP ===== */}
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-2.5 min-w-0">

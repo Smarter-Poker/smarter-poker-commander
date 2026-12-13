@@ -9,7 +9,7 @@
  */
 import crypto from 'crypto';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { guardManager } from '../../../../src/lib/commander/auth';
+import { guardManager, guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -201,11 +201,99 @@ export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
   try {
-    if (req.method !== 'POST') {
-      res.setHeader('Allow', ['POST']);
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      res.setHeader('Allow', ['GET', 'POST']);
       return res.status(405).json({
         success: false,
         error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' },
+      });
+    }
+
+    if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
+      const staff = await guardStaff(req, res);
+      if (!staff) return;
+
+      const { id: tournamentId } = req.query;
+      if (!tournamentId || typeof tournamentId !== 'string') {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Target Tournament ID Is Required' },
+        });
+      }
+
+      const supabase = getSupabase();
+      const { data: targetTournament, error: targetErr } = await supabase
+        .from('commander_tournaments')
+        .select('id, venue_id, name, status, is_multi_day, flight_label, current_day, total_days, parent_tournament_id, schedule_group_id, settings')
+        .eq('id', tournamentId)
+        .maybeSingle();
+
+      if (targetErr) {
+        console.error('[merge-flights] GET target tournament read failed', {
+          tournamentId, code: targetErr.code, message: targetErr.message,
+        });
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DB_ERROR', message: 'Failed To Load Target Tournament' },
+        });
+      }
+      if (!targetTournament) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'Target Tournament Not Found' },
+        });
+      }
+      if (denyCrossVenue(res, staff, targetTournament, 'Target Tournament')) return;
+
+      const { data: venueTourneys, error: listErr } = await supabase
+        .from('commander_tournaments')
+        .select('id, venue_id, name, status, flight_label, is_multi_day, current_day, total_days, parent_tournament_id, schedule_group_id, current_entries, players_remaining, scheduled_start')
+        .eq('venue_id', targetTournament.venue_id)
+        .limit(200);
+
+      if (listErr) {
+        console.error('[merge-flights] GET candidate flights read failed', {
+          tournamentId, code: listErr.code, message: listErr.message,
+        });
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DB_ERROR', message: 'Failed To Load Candidate Flights' },
+        });
+      }
+
+      const targetGroupId = targetTournament.schedule_group_id ? String(targetTournament.schedule_group_id) : null;
+      const candidates = (Array.isArray(venueTourneys) ? venueTourneys : [])
+        .filter((t) => t && String(t.id) !== String(tournamentId))
+        .map((t) => {
+          const parentMatch = String(t.parent_tournament_id || '') === String(tournamentId);
+          const groupMatch = Boolean(targetGroupId && t.schedule_group_id && String(t.schedule_group_id) === targetGroupId);
+          const unlinkedMultiDay = Boolean(t.is_multi_day && !t.parent_tournament_id);
+          if (!parentMatch && !groupMatch && !unlinkedMultiDay) return null;
+          return {
+            ...t,
+            match_reason: parentMatch ? 'parent_tournament_id' : (groupMatch ? 'schedule_group_id' : 'unlinked_multi_day'),
+          };
+        })
+        .filter(Boolean)
+        .sort((a, b) => {
+          const rank = (m) => (m === 'parent_tournament_id' ? 0 : (m === 'schedule_group_id' ? 1 : 2));
+          const rDiff = rank(a.match_reason) - rank(b.match_reason);
+          if (rDiff !== 0) return rDiff;
+          return String(a.scheduled_start || '').localeCompare(String(b.scheduled_start || ''));
+        });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          target_tournament: {
+            id: targetTournament.id,
+            name: targetTournament.name,
+            schedule_group_id: targetGroupId,
+          },
+          flights: candidates,
+          candidate_flights: candidates,
+        },
       });
     }
 

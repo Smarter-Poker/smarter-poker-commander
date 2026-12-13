@@ -231,6 +231,7 @@ export default function FlightMergeModal({
 }) {
   const [activeTab, setActiveTab] = useState('merge'); // 'merge' | 'online' | 'satellites'
   const [venueTournaments, setVenueTournaments] = useState([]);
+  const [autoDiscoveredFlights, setAutoDiscoveredFlights] = useState([]);
   const [loadingTournaments, setLoadingTournaments] = useState(false);
 
   // ── Tab 1: Day 2 Flight Merge & Redraw ──
@@ -275,6 +276,7 @@ export default function FlightMergeModal({
       try {
         const requests = [
           commanderFetch(`/api/commander/tournaments/${tournamentId}/satellite-tickets`, opts),
+          commanderFetch(`/api/commander/tournaments/${tournamentId}/merge-flights`, opts).catch(() => null),
         ];
         if (venueId) {
           requests.push(
@@ -285,11 +287,24 @@ export default function FlightMergeModal({
           );
         }
 
-        const [ticketsRes, tournamentsRes] = await Promise.all(requests);
+        const [ticketsRes, discoveredRes, tournamentsRes] = await Promise.all(requests);
         const ticketsJson = await readJson(ticketsRes);
         if (ticketsRes.ok && ticketsJson?.success) {
           setTickets(asArray(apiData(ticketsJson).tickets));
         }
+
+        let apiSiblings = [];
+        if (discoveredRes && discoveredRes.ok) {
+          const discJson = await readJson(discoveredRes);
+          if (discJson?.success) {
+            const dData = apiData(discJson);
+            apiSiblings = asArray(
+              dData.sibling_flights || dData.auto_discovered_flights || dData.source_flights || dData.flights
+            ).filter((f) => f && String(f.id) !== String(tournamentId));
+          }
+        }
+
+        const targetGroupId = tournament?.settings?.schedule_group_id || tournament?.schedule_group_id || null;
 
         if (tournamentsRes) {
           const tJson = await readJson(tournamentsRes);
@@ -301,13 +316,40 @@ export default function FlightMergeModal({
               (t) => String(t.id) !== String(tournamentId)
             );
             const multiDay = others.filter((t) => t.is_multi_day);
-            const list = multiDay.filter(t => !t.parent_tournament_id || String(t.parent_tournament_id) === String(tournamentId)).sort((a, b) => {
-              const aLinked = String(a.parent_tournament_id || '') === String(tournamentId) ? 0 : 1;
-              const bLinked = String(b.parent_tournament_id || '') === String(tournamentId) ? 0 : 1;
-              return aLinked - bLinked;
+            const byId = new Map();
+            for (const f of apiSiblings) byId.set(String(f.id), { ...f, _autoDiscovered: true });
+            for (const t of multiDay) {
+              const isParentLinked = String(t.parent_tournament_id || '') === String(tournamentId);
+              const tGroupId = t.settings?.schedule_group_id || t.schedule_group_id || null;
+              const isSameGroup = Boolean(targetGroupId && tGroupId && String(tGroupId) === String(targetGroupId));
+              if (isParentLinked || isSameGroup || !t.parent_tournament_id) {
+                const existing = byId.get(String(t.id));
+                byId.set(String(t.id), {
+                  ...t,
+                  ...(existing || {}),
+                  _autoDiscovered: Boolean(existing?._autoDiscovered || isParentLinked || isSameGroup),
+                  _scheduleGroupId: tGroupId || existing?.schedule_group_id || null,
+                });
+              }
+            }
+            const mergedList = [...byId.values()].sort((a, b) => {
+              const aAuto = a._autoDiscovered ? 0 : 1;
+              const bAuto = b._autoDiscovered ? 0 : 1;
+              if (aAuto !== bAuto) return aAuto - bAuto;
+              return String(a.flight_label || a.name || '').localeCompare(String(b.flight_label || b.name || ''));
             });
-            setVenueTournaments(list);
+            setVenueTournaments(mergedList);
+            const siblings = mergedList.filter((f) => f._autoDiscovered);
+            setAutoDiscoveredFlights(siblings);
+            if (siblings.length > 0) {
+              setSelectedFlightIds((prev) => (prev.length > 0 ? prev : siblings.map((s) => s.id)));
+            }
           }
+        } else if (apiSiblings.length > 0) {
+          const tagged = apiSiblings.map((f) => ({ ...f, _autoDiscovered: true }));
+          setVenueTournaments(tagged);
+          setAutoDiscoveredFlights(tagged);
+          setSelectedFlightIds((prev) => (prev.length > 0 ? prev : tagged.map((s) => s.id)));
         }
       } catch (err) {
         if (err?.name !== 'AbortError') {
@@ -318,7 +360,7 @@ export default function FlightMergeModal({
         setLoadingTickets(false);
       }
     },
-    [tournamentId, venueId]
+    [tournamentId, venueId, tournament?.schedule_group_id, tournament?.settings?.schedule_group_id]
   );
 
   useEffect(() => {
@@ -731,10 +773,31 @@ export default function FlightMergeModal({
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
           {activeTab === 'merge' ? (
             <>
+              {/* Auto-Discovered Sibling Flights Banner */}
+              {autoDiscoveredFlights.length > 0 && (
+                <div className="p-3 rounded-xl bg-[#1054AE]/15 border border-[#1054AE]/50 flex items-center justify-between gap-2 flex-wrap">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-white uppercase tracking-wider">
+                      {autoDiscoveredFlights.length} Sibling {autoDiscoveredFlights.length === 1 ? 'Flight' : 'Flights'} Auto-Discovered (Ready For Best-Stack-Forward Merge)
+                    </p>
+                    <p className="text-[11px] text-[#A9BDD1] mt-0.5 truncate">
+                      {autoDiscoveredFlights.map((f) => f.flight_label || f.name).join(' · ')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedFlightIds(autoDiscoveredFlights.map((f) => f.id))}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#1054AE] text-white text-xs font-semibold flex-shrink-0"
+                  >
+                    Select All Siblings
+                  </button>
+                </div>
+              )}
+
               {/* Source Flights Picker */}
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="text-xs font-bold uppercase tracking-wider text-[#BDD0E2]">
+                  <label className="text-xs font-bold uppercase tracking-wider text-[#A9BDD1]">
                     Select Source Day 1 Flights
                   </label>
                   <span className="text-xs text-[#F2F7FF] font-semibold">
@@ -746,13 +809,14 @@ export default function FlightMergeModal({
                     <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" /> Loading Venue Flights...
                   </div>
                 ) : venueTournaments.length === 0 ? (
-                  <div className="p-4 rounded-xl bg-[#040D18] border border-[#2A4560] text-xs text-[#9FB3C8] text-center">
+                  <div className="p-4 rounded-xl bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#9FB3C8] text-center">
                     No Other Venue Tournaments Available To Merge.
                   </div>
                 ) : (
-                  <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+                  <div className="max-h-52 overflow-y-auto space-y-1.5 pr-1">
                     {venueTournaments.map((flight) => {
                       const checked = selectedFlightIds.includes(flight.id);
+                      const groupId = flight._scheduleGroupId || flight.settings?.schedule_group_id || flight.schedule_group_id;
                       return (
                         <button
                           key={flight.id}
@@ -761,7 +825,7 @@ export default function FlightMergeModal({
                           className={`w-full px-3 py-2.5 rounded-xl border text-left flex items-center gap-3 transition-colors ${
                             checked
                               ? 'bg-[#0C55C0]/20 border-[#1054AE] text-[#F2F7FF]'
-                              : 'bg-[#040D18] border-[#2A4560] text-[#BDD0E2] active:bg-[#132A42]'
+                              : 'bg-[#0D192E] border-[#1E3A5F] text-[#A9BDD1] active:bg-[#0D192E]'
                           }`}
                         >
                           <span
@@ -774,11 +838,27 @@ export default function FlightMergeModal({
                             {checked && <Check className="w-3.5 h-3.5" />}
                           </span>
                           <div className="flex-1 min-w-0">
-                            <p className="text-sm font-semibold text-[#F2F7FF] truncate">
-                              {flight.name}
-                              {flight.flight_label ? ` (${flight.flight_label})` : ''}
-                            </p>
-                            <p className="text-xs text-[#9FB3C8]">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className="text-sm font-semibold text-[#F2F7FF] truncate">
+                                {flight.name}
+                              </p>
+                              {flight.flight_label && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#1054AE]/25 text-[10px] font-bold text-[#F2F7FF]">
+                                  {flight.flight_label}
+                                </span>
+                              )}
+                              {flight._autoDiscovered && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#0D192E] border border-[#1054AE]/40 text-[10px] font-semibold text-[#F2F7FF]">
+                                  Sibling Flight
+                                </span>
+                              )}
+                              {groupId && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#0A1829] border border-[#1E3A5F] text-[10px] font-mono text-[#9FB3C8]">
+                                  Group {String(groupId).slice(0, 8)}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-[#9FB3C8] mt-0.5">
                               {Number(flight.current_entries ?? 0).toLocaleString()} {Number(flight.current_entries ?? 0) === 1 ? 'Entry' : 'Entries'} · {formatMoney(flight.buyin_amount)}{String(flight.parent_tournament_id || '') === String(tournamentId) ? ' · Linked Flight' : ''}
                             </p>
                           </div>

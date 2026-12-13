@@ -120,6 +120,7 @@ function hydrateTemplate(row) {
         is_locked: Boolean(settings.is_locked),
         archived: Boolean(settings.archived),
         template_version: Number(settings.template_version) || 1,
+        version_history: Array.isArray(settings.version_history) ? settings.version_history : [],
     };
 }
 
@@ -179,8 +180,72 @@ async function updateTemplate(req, res, id, staff) {
         ];
         const hasSettingsOnlyPatch = settingsKeys.some((k) => req.body && req.body[k] !== undefined);
 
-        if (Object.keys(updates).length === 0 && !hasSettingsOnlyPatch) {
+        const hasRollback = req.body && req.body.rollback_version !== undefined && req.body.rollback_version !== null && req.body.rollback_version !== '';
+
+        if (Object.keys(updates).length === 0 && !hasSettingsOnlyPatch && !hasRollback) {
             return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'No Editable Fields Were Provided' } });
+        }
+
+        const prevSettingsObj = (template.settings && typeof template.settings === 'object' && !Array.isArray(template.settings))
+            ? template.settings
+            : {};
+        const existingHistory = Array.isArray(prevSettingsObj.version_history) ? prevSettingsObj.version_history : [];
+        const prevVersion = Number(prevSettingsObj.template_version) || 1;
+        const { version_history: _prevHist, clock_state: _prevClock, ...prevSettingsClean } = prevSettingsObj;
+        const currentSnapshot = {
+            version: prevVersion,
+            saved_at: new Date().toISOString(),
+            changed_by: staff?.display_name || staff?.name || staff?.id || 'Staff',
+            name: template.name,
+            buyin_amount: template.buyin_amount,
+            buyin_fee: template.buyin_fee,
+            starting_chips: template.starting_chips,
+            blind_structure: template.blind_structure,
+            settings: prevSettingsClean,
+        };
+        const nextVersionHistory = [...existingHistory, currentSnapshot].slice(-10);
+
+        if (hasRollback) {
+            const targetVersion = Number(req.body.rollback_version);
+            const snap = existingHistory.find((entry) => Number(entry?.version) === targetVersion);
+            if (!snap) {
+                return res.status(404).json({
+                    success: false,
+                    error: { code: 'VERSION_NOT_FOUND', message: `Template Version ${req.body.rollback_version} Not Found In History` }
+                });
+            }
+            const restoredSettings = (snap.settings && typeof snap.settings === 'object' && !Array.isArray(snap.settings))
+                ? { ...snap.settings }
+                : {};
+            delete restoredSettings.clock_state;
+            delete restoredSettings.version_history;
+            delete restoredSettings.template_version;
+
+            const rollbackUpdate = {
+                ...(snap.name !== undefined ? { name: snap.name } : {}),
+                ...(snap.buyin_amount !== undefined ? { buyin_amount: snap.buyin_amount } : {}),
+                ...(snap.buyin_fee !== undefined ? { buyin_fee: snap.buyin_fee } : {}),
+                ...(snap.starting_chips !== undefined ? { starting_chips: snap.starting_chips } : {}),
+                ...(snap.blind_structure !== undefined ? { blind_structure: snap.blind_structure } : {}),
+                settings: {
+                    ...restoredSettings,
+                    template_version: prevVersion + 1,
+                    version_history: nextVersionHistory,
+                    rolled_back_from_version: targetVersion,
+                },
+                updated_at: new Date().toISOString(),
+            };
+
+            const { data: rolledBack, error: rbErr } = await getSupabase()
+                .from('commander_tournament_templates')
+                .update(rollbackUpdate)
+                .eq('id', id)
+                .eq('venue_id', template.venue_id)
+                .select()
+                .maybeSingle();
+
+            if (rbErr) throw rbErr;
+            return res.status(200).json({ success: true, data: { template: hydrateTemplate(rolledBack) } });
         }
 
         if (updates.buyin_amount !== undefined && updates.buyin_amount !== null) {
@@ -261,12 +326,12 @@ async function updateTemplate(req, res, id, staff) {
         }
         if (body.archived !== undefined) settingsPatch.archived = Boolean(body.archived);
 
-        const prevVersion = Number(template.settings?.template_version) || 1;
         settingsPatch.template_version = prevVersion + 1;
+        settingsPatch.version_history = nextVersionHistory;
 
         if (Object.keys(settingsPatch).length > 0) {
             updates.settings = {
-                ...((template.settings && typeof template.settings === 'object') ? template.settings : {}),
+                ...prevSettingsObj,
                 ...((updates.settings && typeof updates.settings === 'object') ? updates.settings : {}),
                 ...settingsPatch,
             };

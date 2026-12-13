@@ -2567,6 +2567,69 @@ const RAW_TOURNAMENT_TEMPLATES = [
     },
 ];
 
+const COLOR_UP_NEXT_STEP = { 25: 100, 100: 500, 500: 1000, 1000: 5000, 5000: 25000, 25000: 100000 };
+
+function formatColorUpTag(denom) {
+    return denom >= 1000 ? `${denom / 1000}Ks` : `${denom}s`;
+}
+
+/**
+ * Ensure every scheduled color-up break only retires a chip denomination once
+ * all subsequent blind/ante values are cleanly divisible by the next active
+ * denomination (deferring any premature color-up to the first valid break).
+ */
+function reconcileColorUpBreaks(rows) {
+    const out = rows.map((r) => ({ ...r }));
+    const deferred = [];
+    const placed = new Set();
+
+    const isDenomSafeAfter = (breakIdx, denom) => {
+        const nextStep = COLOR_UP_NEXT_STEP[denom] || denom * 5;
+        let hasSubsequentPlay = false;
+        for (let j = breakIdx + 1; j < out.length; j += 1) {
+            const r = out[j];
+            if (!r || r.is_break) continue;
+            hasSubsequentPlay = true;
+            const sb = Number(r.small_blind || 0);
+            const bb = Number(r.big_blind || 0);
+            const ante = Number(r.ante || 0);
+            if ((sb > 0 && sb % nextStep !== 0) || (bb > 0 && bb % nextStep !== 0) || (ante > 0 && ante % nextStep !== 0)) {
+                return false;
+            }
+        }
+        return hasSubsequentPlay;
+    };
+
+    for (let i = 0; i < out.length; i += 1) {
+        const row = out[i];
+        if (!row?.is_break) continue;
+
+        const ownDenom = Number(row.color_up || 0);
+        if (ownDenom > 0 && !isDenomSafeAfter(i, ownDenom)) {
+            if (!deferred.includes(ownDenom)) deferred.push(ownDenom);
+            delete row.color_up;
+            if (row.label) {
+                row.label = row.label.replace(/\s*\+\s*Color Up\s+[0-9.]+K?s/i, '').trim() || 'Break';
+            }
+        } else if (ownDenom > 0) {
+            placed.add(ownDenom);
+        }
+
+        if (!row.color_up && deferred.length > 0) {
+            const readyIdx = deferred.findIndex((d) => !placed.has(d) && isDenomSafeAfter(i, d));
+            if (readyIdx >= 0) {
+                const denom = deferred.splice(readyIdx, 1)[0];
+                placed.add(denom);
+                row.color_up = denom;
+                const tag = `Color Up ${formatColorUpTag(denom)}`;
+                row.label = row.label && !/color up/i.test(row.label) ? `${row.label} + ${tag}` : (row.label || `Break + ${tag}`);
+            }
+        }
+    }
+
+    return out;
+}
+
 function enrichTemplate(tpl) {
     const gv = String(tpl.game_variant || tpl.variant || 'nlh').toLowerCase();
     const tableMax = tpl.table_max || getDefaultTableMax(gv, tpl.tournament_type);
@@ -2575,10 +2638,12 @@ function enrichTemplate(tpl) {
         : getDefaultRedrawLevels(tableMax);
     const payoutPreset = getDefaultPayoutPreset(tpl);
     const isMajorTour = ['wsop', 'wpt', 'mspt', 'rungood'].includes(String(tpl.tour || '').toLowerCase());
-    const blindStructure = (Array.isArray(tpl.blind_structure) ? tpl.blind_structure : []).map((row) => {
-        if (row.is_break) return { ...row };
-        return attachLimitStudFields(row, gv);
-    });
+    const blindStructure = reconcileColorUpBreaks(
+        (Array.isArray(tpl.blind_structure) ? tpl.blind_structure : []).map((row) => {
+            if (row.is_break) return { ...row };
+            return attachLimitStudFields(row, gv);
+        })
+    );
 
     return {
         ...tpl,

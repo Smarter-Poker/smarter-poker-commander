@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { calculateICM, calculateChipChop, formatPrize } from '../../../../src/lib/commander/icm-utils';
+import { calculateIcmDeal } from '../../../../src/lib/commander/tournamentAnalytics';
 import { roundPayoutsToDenomination } from '../../../../src/lib/commander/payoutRounding';
 import CagePayoutsCard from '../../../../src/components/commander/tournaments/CagePayoutsCard';
 import { isEntryPaid, entryPayoutStatus } from '../../../../src/lib/commander/payoutPayments';
@@ -527,6 +528,10 @@ export default function TDPayouts() {
                                 {diff > 0 ? `+${formatMoney(diff)} Over` : `${formatMoney(Math.abs(diff))} Short`}
                             </span>
                         )}
+                        <SatinButton variant="secondary" onClick={() => setShowDealCalc(true)}
+                            className="min-h-[44px] px-3 py-2 rounded-xl text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 active:scale-95">
+                            <Handshake className="w-4 h-4" /> ICM Deal
+                        </SatinButton>
                         <SatinButton variant="primary" onClick={handleSave} disabled={saving}
                             className="min-h-[44px] px-4 py-2 rounded-xl text-white text-sm font-medium flex items-center gap-2 active:scale-95 disabled:opacity-50">
                             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
@@ -705,7 +710,7 @@ export default function TDPayouts() {
                                                 </p>
                                                 {slotW2g.reportable && (
                                                     <span className="px-2 py-0.5 rounded bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs font-bold text-[#EF4444]">
-                                                        W-2G Required
+                                                        W-2G
                                                     </span>
                                                 )}
                                             </div>
@@ -939,7 +944,7 @@ export default function TDPayouts() {
                     <button onClick={() => setToast(null)} aria-label="Dismiss Notification" style={{
                         background: 'none', border: 'none', color: '#fff',
                         cursor: 'pointer', fontSize: 18, lineHeight: 1, padding: '0 4px',
-                    }}>x</button>
+                    }}>×</button>
                 </div>
             )}
         </CommanderLayout>
@@ -947,16 +952,19 @@ export default function TDPayouts() {
 }
 
 const DEAL_MODES = [
-    { key: 'even', label: 'Even Chop' },
-    { key: 'chip', label: 'Chip Chop' },
     { key: 'icm', label: 'ICM' },
+    { key: 'chip_chop', label: 'Chip Chop' },
+    { key: 'even', label: 'Even Split' },
 ];
+
+const SAVE_FOR_FIRST_PRESETS = [0, 5, 10];
 
 function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData, overrides, setToast, onClose, onApplied }) {
     const [players, setPlayers] = useState(null);
     const [mode, setMode] = useState('icm');
     const [moneyInput, setMoneyInput] = useState('');
-    const [reserveInput, setReserveInput] = useState('');
+    const [saveForFirstPct, setSaveForFirstPct] = useState(0);
+    const [customAmounts, setCustomAmounts] = useState({});
     const [applying, setApplying] = useState(false);
 
     useEffect(() => {
@@ -1008,66 +1016,74 @@ function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData
     const updatePlayerChips = (idx, raw) => {
         const clean = Math.max(0, parseInt(String(raw || '').replace(/[^0-9]/g, ''), 10) || 0);
         setPlayers(prev => (prev || []).map((p, i) => (i === idx ? { ...p, chips: clean } : p)));
+        setCustomAmounts({});
+    };
+
+    const handleModeChange = (nextMode) => {
+        setMode(nextMode);
+        setCustomAmounts({});
+    };
+
+    const handleSavePctChange = (nextPct) => {
+        setSaveForFirstPct(nextPct);
+        setCustomAmounts({});
     };
 
     const n = players?.length || 0;
     const money = Math.max(0, Math.round(Number(moneyInput) || 0));
-    const reserve = Math.min(money, Math.max(0, Math.round(Number(reserveInput) || 0)));
-    const chopAmount = money - reserve;
     const totalChips = (players || []).reduce((s, p) => s + (Number(p.chips) || 0), 0);
 
-    let amounts = [];
-    if (n > 0 && chopAmount >= 0) {
-        const chips = players.map(p => p.chips);
-        let raw;
-        if (mode === 'even') {
-            raw = players.map(() => chopAmount / n);
-        } else if (mode === 'chip') {
-            raw = totalChips > 0
-                ? calculateChipChop(chips, chopAmount).map(r => r.chop || 0)
-                : players.map(() => chopAmount / n);
+    const dealCalc = useMemo(() => {
+        if (!players || players.length === 0 || money <= 0) {
+            return { totalPool: money, savedForFirst: 0, distributablePool: money, players: [] };
+        }
+        const baseSlots = asArray(calcData?.calculated_payouts).filter(p => p.position <= players.length);
+        let prizes = baseSlots.map(p => (overrides?.[p.position] !== undefined ? Number(overrides[p.position]) || 0 : (Number(p.amount) || 0)));
+        const baseSum = prizes.reduce((s, a) => s + a, 0);
+        if (baseSum > 0) {
+            prizes = prizes.map(a => (a / baseSum) * money);
         } else {
-            const baseSlots = asArray(calcData?.calculated_payouts).filter(p => p.position <= n);
-            let prizes = baseSlots.map(p => (overrides?.[p.position] !== undefined ? overrides[p.position] : (p.amount || 0)));
-            const baseSum = prizes.reduce((s, a) => s + a, 0);
-            prizes = baseSum > 0 ? prizes.map(a => (a / baseSum) * chopAmount) : [chopAmount];
-            raw = totalChips > 0
-                ? calculateICM(chips, prizes).map(r => r.equity || 0)
-                : players.map(() => chopAmount / n);
+            prizes = [money];
         }
-        amounts = raw.map(v => Math.round(v));
-        const drift = chopAmount - amounts.reduce((s, a) => s + a, 0);
-        if (drift !== 0) {
-            let maxIdx = 0;
-            for (let i = 1; i < players.length; i++) {
-                if (players[i].chips > players[maxIdx].chips) maxIdx = i;
-            }
-            amounts[maxIdx] += drift;
-        }
-    }
+        const positivePlayers = players.map((p, i) => ({
+            id: p.entry_id || String(i + 1),
+            name: p.name,
+            chips: p.chips > 0 ? p.chips : 1,
+        }));
+        return calculateIcmDeal(positivePlayers, prizes, { mode, saveForFirstPct });
+    }, [players, money, mode, saveForFirstPct, calcData, overrides]);
 
-    // B-26 (2026-12-07): the cage pays in the room's notes, and Apply rounds
-    // the deal to them (remainder to 1st). The pop-up and the printed
-    // agreement used to show the unrounded split, so players signed numbers
-    // the cage then did not pay. The same rounding now runs here, before
-    // Apply, and the denomination is sent with the deal so both agree.
+    const reserve = dealCalc.savedForFirst || 0;
+    const chopAmount = dealCalc.distributablePool ?? Math.max(0, money - reserve);
+
     const dealDenomination = Math.max(1, Math.floor(Number(calcData?.denomination) || 1));
-    let paidAmounts = amounts.map((a, i) => (a || 0) + (i === 0 ? reserve : 0));
-    if (dealDenomination > 1 && paidAmounts.length > 0) {
-        const dealTotal = paidAmounts.reduce((s, a) => s + a, 0);
-        if (dealTotal > 0) paidAmounts = roundPayoutsToDenomination(paidAmounts, dealTotal, dealDenomination).amounts;
-    }
-    // Chop share shown per line: what the cage pays, less the 1st-place reserve
-    // shown separately on the leader's line.
-    amounts = paidAmounts.map((a, i) => a - (i === 0 ? reserve : 0));
+    const calculatedAmounts = useMemo(() => {
+        if (n === 0 || money <= 0) return [];
+        const base = (dealCalc.players || []).map((p) => Number(p.dealAmount) || 0);
+        if (dealDenomination > 1 && base.length > 0) {
+            const withReserve = base.map((a, i) => a + (i === 0 ? reserve : 0));
+            const rounded = roundPayoutsToDenomination(withReserve, money, dealDenomination).amounts;
+            return rounded.map((a, i) => a - (i === 0 ? reserve : 0));
+        }
+        return base;
+    }, [n, money, dealCalc.players, dealDenomination, reserve]);
 
-    const canApply = n > 0 && money > 0 && !applying && players.every(p => p.entry_id);
+    const amounts = (players || []).map((_, i) => (
+        customAmounts[i] !== undefined ? customAmounts[i] : (calculatedAmounts[i] || 0)
+    ));
+    const hasCustomEdits = Object.keys(customAmounts).length > 0;
+    const allocatedChopSum = amounts.reduce((s, a) => s + (Number(a) || 0), 0);
+    const poolVariance = allocatedChopSum - chopAmount;
+    const poolSumValid = money > 0 && poolVariance === 0;
+    const paidAmounts = amounts.map((a, i) => (Number(a) || 0) + (i === 0 ? reserve : 0));
+
+    const canApply = n > 0 && money > 0 && poolSumValid && !applying && players.every(p => p.entry_id);
 
     const printDealAgreement = () => {
         if (n === 0 || money <= 0) return;
         const pw = window.open('', '_blank', 'width=820,height=920');
         if (!pw) {
-            setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print The Deal Agreement.' });
+            setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print The Deal Sign-Off Sheet.' });
             return;
         }
         const modeLabel = DEAL_MODES.find(m => m.key === mode)?.label || 'Deal';
@@ -1086,7 +1102,7 @@ function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData
             </tr>`;
         }).join('');
 
-        pw.document.write(`<!DOCTYPE html><html><head><title>Tournament Deal Agreement</title>
+        pw.document.write(`<!DOCTYPE html><html><head><title>Tournament Deal Sign-Off Sheet</title>
 <style>
 @page { margin: 14mm; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -1106,12 +1122,12 @@ td.date { width: 14%; }
 .td-sign { display: flex; gap: 24px; margin-top: 24px; }
 .td-sign div { flex: 1; border-top: 1px solid #111; padding-top: 4px; font-size: 12px; }
 </style></head><body>
-<h1>Tournament Payout Deal Agreement</h1>
-<div class="meta"><strong>${escapeHtml(tournamentName)}</strong> &middot; Method: ${escapeHtml(modeLabel)} &middot; ${escapeHtml(new Date().toLocaleString())}</div>
+<h1>Tournament Payout Deal Sign-Off Sheet</h1>
+<div class="meta"><strong>${escapeHtml(tournamentName)}</strong> &middot; Method: ${escapeHtml(modeLabel)}${hasCustomEdits ? ' (Custom Adjusted)' : ''} &middot; ${escapeHtml(new Date().toLocaleString())}</div>
 <div class="summary">
   <div><span>Players In Deal</span><strong>${n}</strong></div>
   <div><span>Total Pool Chopped</span><strong>$${chopAmount.toLocaleString()}</strong></div>
-  ${reserve > 0 ? `<div><span>Reserved For 1st Place</span><strong>$${reserve.toLocaleString()}</strong></div>` : ''}
+  ${reserve > 0 ? `<div><span>Saved For 1st (${saveForFirstPct}%)</span><strong>$${reserve.toLocaleString()}</strong></div>` : ''}
   <div><span>Grand Total</span><strong>$${money.toLocaleString()}</strong></div>
 </div>
 <table>
@@ -1127,7 +1143,7 @@ td.date { width: 14%; }
   </thead>
   <tbody>${rowsHtml}</tbody>
 </table>
-<p class="terms">By Signing Above, Each Player Agrees To The Prize Pool Distribution Shown Above As Full And Final Settlement Of The Chopped Prize Pool${reserve > 0 ? `, With $${reserve.toLocaleString()} Reserved To Be Played Out For 1st Place` : ''}. ${dealDenomination > 1 ? `Amounts Are Already Rounded To $${dealDenomination.toLocaleString()} Notes And Are Exactly What The Cage Pays.` : 'Amounts Are Exactly What The Cage Pays.'} All Payouts Are Subject To Applicable IRS W-2G Tax Reporting Requirements.</p>
+<p class="terms">By Signing Above, Each Player Agrees To The Prize Pool Distribution Shown Above As Full And Final Settlement Of The Chopped Prize Pool${reserve > 0 ? `, With $${reserve.toLocaleString()} (${saveForFirstPct}%) Saved To Be Played Out For 1st Place` : ''}. ${dealDenomination > 1 ? `Amounts Are Rounded To $${dealDenomination.toLocaleString()} Notes And Match Cage Payouts.` : 'Amounts Match Exact Cage Payouts.'} All Payouts Over $5,000 Net Profit Are Subject To IRS W-2G Tax Reporting.</p>
 <div class="td-sign">
   <div>Tournament Director Signature</div>
   <div>Floor / Cage Witness Signature</div>
@@ -1135,7 +1151,7 @@ td.date { width: 14%; }
 </div>
 </body></html>`);
         pw.document.close();
-        setTimeout(() => { pw.print(); pw.close(); }, 350);
+        setTimeout(() => { try { pw.print(); pw.close(); } catch { /* ignore */ } }, 350);
     };
 
     const applyDeal = async () => {
@@ -1145,15 +1161,35 @@ td.date { width: 14%; }
             const payouts = players.map((p, i) => ({
                 entry_id: p.entry_id,
                 player_id: p.player_id,
+                player_name: p.name,
+                chips: p.chips,
                 position: i + 1,
-                amount: paidAmounts[i] || 0
+                amount: paidAmounts[i] || 0,
+                deal_amount: amounts[i] || 0,
             }));
-            const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/payout`, {
-                method: 'PUT',
+            let res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/payout`, {
+                method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ payouts, deal_only: true, denomination: dealDenomination })
+                body: JSON.stringify({
+                    action: 'apply_deal',
+                    mode,
+                    save_for_first_pct: saveForFirstPct,
+                    saved_for_first: reserve,
+                    denomination: dealDenomination,
+                    payouts,
+                    deal_payouts: payouts,
+                }),
             });
-            const json = await readJson(res);
+            let json = await readJson(res);
+            // Graceful fallback to legacy PUT if server only accepts PUT deal_only
+            if (!res.ok && res.status === 400) {
+                res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/payout`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ payouts, deal_only: true, denomination: dealDenomination }),
+                });
+                json = await readJson(res);
+            }
             if (res.ok && json?.success) {
                 const payload = apiData(json);
                 const adj = asArray(payload.rounding_adjustments);
@@ -1167,7 +1203,7 @@ td.date { width: 14%; }
                         text: `Deal Applied, Rounded To ${formatMoney(denom)} Notes: ${detail}. Tell The Table Before Paying.`
                     });
                 } else {
-                    setToast({ type: 'success', text: `Deal Applied. ${payload.updated ?? payouts.length} Payouts Saved. Play Continues.` });
+                    setToast({ type: 'success', text: `Deal Applied. ${payload.updated ?? payouts.length} Payouts Saved.` });
                 }
                 await onApplied();
                 onClose();
@@ -1199,12 +1235,12 @@ td.date { width: 14%; }
                             <Handshake className="w-5 h-5 text-[#F2F7FF]" />
                         </div>
                         <div>
-                            <h3 id="td-deal-calculator-title" className="text-lg font-bold text-white">Deal Calculator</h3>
-                            <p className="text-xs text-[#BDD0E2]">{n} Player{n === 1 ? '' : 's'} Remaining</p>
+                            <h3 id="td-deal-calculator-title" className="text-lg font-bold text-white">Live ICM / Chip-Chop Deal Calculator</h3>
+                            <p className="text-xs text-[#9FB3C8]">{n} Player{n === 1 ? '' : 's'} Remaining</p>
                         </div>
                     </div>
                     <SatinButton variant="secondary" onClick={onClose} disabled={applying} aria-label="Close Deal Calculator"
-                        className="w-11 h-11 rounded-full flex items-center justify-center active:bg-[#1B3753]">
+                        className="w-11 h-11 rounded-full flex items-center justify-center active:bg-[#0D192E]">
                         <X className="w-5 h-5 text-[#F2F7FF]" />
                     </SatinButton>
                 </div>
@@ -1213,80 +1249,137 @@ td.date { width: 14%; }
                     {players === null ? (
                         <div className="py-10 flex justify-center"><Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin" /></div>
                     ) : n === 0 ? (
-                        <p className="text-sm text-[#BDD0E2] text-center py-8">No Remaining Players Found</p>
+                        <p className="text-sm text-[#A9BDD1] text-center py-8">No Remaining Players Found</p>
                     ) : (
                         <>
                             {/* Mode Tabs */}
                             <div className="flex gap-2">
                                 {DEAL_MODES.map(m => (
-                                    <SatinButton variant={mode === m.key ? 'primary' : 'secondary'} key={m.key} onClick={() => setMode(m.key)}
+                                    <SatinButton variant={mode === m.key ? 'primary' : 'secondary'} key={m.key} onClick={() => handleModeChange(m.key)}
                                         className={`flex-1 min-h-[44px] py-2.5 rounded-xl text-sm font-medium ${mode === m.key
                                             ? 'text-white'
-                                            : 'text-[#BDD0E2] active:bg-[#1B3753]'}`}>
+                                            : 'text-[#A9BDD1] active:bg-[#0D192E]'}`}>
                                         {m.label}
                                     </SatinButton>
                                 ))}
                             </div>
 
-                            {/* Inputs */}
-                            <div className="grid grid-cols-2 gap-3">
+                            {/* Pool Input & Save For 1st % Selector */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
-                                    <label className="text-xs text-[#BDD0E2] mb-1 block">Money To Chop</label>
-                                    <input type="number" value={moneyInput} onChange={e => setMoneyInput(e.target.value)}
+                                    <label className="text-xs text-[#9FB3C8] mb-1 block">Remaining Prize Pool ($)</label>
+                                    <input type="number" value={moneyInput} onChange={e => { setMoneyInput(e.target.value); setCustomAmounts({}); }}
                                         placeholder="Amount"
-                                        className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-lg text-center focus:outline-none focus:border-[#1054AE]" />
+                                        className="w-full bg-[#0D192E] border border-[#1E3A5F] rounded-xl px-4 py-2.5 text-white text-base font-bold text-center focus:outline-none focus:border-[#1054AE]" />
                                 </div>
                                 <div>
-                                    <label className="text-xs text-[#BDD0E2] mb-1 block">Reserve For 1st (Optional)</label>
-                                    <input type="number" value={reserveInput} onChange={e => setReserveInput(e.target.value)}
-                                        placeholder="0"
-                                        className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-lg text-center focus:outline-none focus:border-[#1054AE]" />
+                                    <label className="text-xs text-[#9FB3C8] mb-1 block">Save For 1st % ({formatMoney(reserve)})</label>
+                                    <div className="grid grid-cols-3 gap-1.5">
+                                        {SAVE_FOR_FIRST_PRESETS.map((pct) => (
+                                            <SatinButton
+                                                key={pct}
+                                                type="button"
+                                                variant={saveForFirstPct === pct ? 'primary' : 'secondary'}
+                                                onClick={() => handleSavePctChange(pct)}
+                                                className="h-11 rounded-xl text-xs font-bold text-white"
+                                            >
+                                                {pct}%
+                                            </SatinButton>
+                                        ))}
+                                    </div>
                                 </div>
                             </div>
 
-                            {/* Results with editable stacks */}
-                            <div className="bg-[#040D18] rounded-xl border border-[#445E77] divide-y divide-[#445E77]">
-                                {players.map((p, i) => (
-                                    <div key={p.entry_id || `${p.name}-${i}`} className="px-4 py-3 flex items-center gap-3">
-                                        <span className="w-7 h-7 rounded-full bg-[#132A42] text-[#BDD0E2] flex items-center justify-center text-xs font-bold flex-shrink-0">{i + 1}</span>
-                                        <div className="flex-1 min-w-0">
-                                            <p className="text-sm text-[#F2F7FF] truncate">{p.name}</p>
-                                            <div className="flex items-center gap-1.5 mt-1">
+                            {/* Live Pool-Sum Validation Pill */}
+                            <div className={`px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-2 ${
+                                poolSumValid
+                                    ? 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'
+                                    : 'bg-[#EF4444]/15 border-[#EF4444]/50 text-[#EF4444]'
+                            }`}>
+                                <span className="text-xs font-bold">
+                                    {poolSumValid
+                                        ? `Pool Balanced: ${formatMoney(allocatedChopSum)} / ${formatMoney(chopAmount)}`
+                                        : poolVariance > 0
+                                            ? `Over Pool By ${formatMoney(poolVariance)} (Sum Must Equal ${formatMoney(chopAmount)})`
+                                            : `Short Of Pool By ${formatMoney(Math.abs(poolVariance))} (Sum Must Equal ${formatMoney(chopAmount)})`}
+                                </span>
+                                {hasCustomEdits && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setCustomAmounts({})}
+                                        className="text-xs font-semibold underline text-[#F2F7FF] flex-shrink-0"
+                                    >
+                                        Reset To Auto
+                                    </button>
+                                )}
+                            </div>
+
+                            {/* Results with editable stacks & custom deal amounts + W-2G badge */}
+                            <div className="bg-[#0A1829] rounded-xl border border-[#1E3A5F] divide-y divide-[#0D192E]">
+                                {players.map((p, i) => {
+                                    const agreedAmt = amounts[i] || 0;
+                                    const invested = entryTotalInvested(tournamentInfo, p);
+                                    const rowW2g = assessW2G({ grossPayout: agreedAmt + (i === 0 ? reserve : 0), totalInvested: invested });
+                                    return (
+                                        <div key={p.entry_id || `${p.name}-${i}`} className="px-3.5 py-3 flex items-center gap-3">
+                                            <span className="w-7 h-7 rounded-full bg-[#0D192E] text-[#F2F7FF] flex items-center justify-center text-xs font-bold flex-shrink-0">{i + 1}</span>
+                                            <div className="flex-1 min-w-0">
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                    <p className="text-sm font-semibold text-[#F2F7FF] truncate">{p.name}</p>
+                                                    {rowW2g.reportable && (
+                                                        <span className="px-1.5 py-0.5 rounded bg-[#EF4444]/15 border border-[#EF4444]/40 text-[10px] font-bold text-[#EF4444]">
+                                                            W-2G
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <div className="flex items-center gap-1.5 mt-1">
+                                                    <input
+                                                        type="number"
+                                                        aria-label={`Chip Count For ${p.name}`}
+                                                        value={p.chips}
+                                                        onChange={e => updatePlayerChips(i, e.target.value)}
+                                                        className="w-24 px-2 py-1 rounded bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF] text-right font-mono"
+                                                    />
+                                                    <span className="text-xs text-[#9FB3C8]">
+                                                        ({totalChips > 0 ? `${((p.chips / totalChips) * 100).toFixed(1)}%` : '0%'})
+                                                    </span>
+                                                </div>
+                                            </div>
+                                            <div className="flex-shrink-0 w-24">
                                                 <input
                                                     type="number"
-                                                    aria-label={`Chip Count For ${p.name}`}
-                                                    value={p.chips}
-                                                    onChange={e => updatePlayerChips(i, e.target.value)}
-                                                    className="w-24 px-2 py-1 rounded bg-[#132A42] border border-[#5A7590] text-xs text-[#F2F7FF] text-right font-mono"
+                                                    aria-label={`Deal Payout For ${p.name}`}
+                                                    value={agreedAmt}
+                                                    onChange={e => {
+                                                        const val = Math.max(0, parseInt(e.target.value, 10) || 0);
+                                                        setCustomAmounts(prev => ({ ...prev, [i]: val }));
+                                                    }}
+                                                    className="w-full px-2 py-1.5 rounded-lg bg-[#0D192E] border border-[#1054AE]/50 text-sm font-bold text-[#F2F7FF] text-right font-mono"
                                                 />
-                                                <span className="text-xs text-[#BDD0E2]">
-                                                    Chips ({totalChips > 0 ? `${((p.chips / totalChips) * 100).toFixed(1)}%` : '0%'})
-                                                </span>
                                             </div>
                                         </div>
-                                        <span className="text-base font-bold text-[#F2F7FF] flex-shrink-0">${(amounts[i] || 0).toLocaleString()}</span>
-                                    </div>
-                                ))}
+                                    );
+                                })}
                             </div>
 
                             {reserve > 0 && (
                                 <p className="text-xs text-[#F2F7FF]">
-                                    Plus ${reserve.toLocaleString()} Reserved For 1st Place. It Goes To Whoever Finishes 1st (Added To The Chip Leader Line When Applied).
+                                    Plus {formatMoney(reserve)} ({saveForFirstPct}%) Saved To Play For 1st Place.
                                 </p>
                             )}
 
                             <div className="flex items-center justify-between px-1">
-                                <span className="text-sm text-[#BDD0E2]">Total{reserve > 0 ? ' (Chop + Reserve)' : ''}</span>
-                                <span className="text-base font-bold text-white">${money.toLocaleString()}</span>
+                                <span className="text-sm text-[#A9BDD1]">Total{reserve > 0 ? ' (Chop + Saved For 1st)' : ''}</span>
+                                <span className="text-base font-bold text-white">{formatMoney(allocatedChopSum + reserve)}</span>
                             </div>
                             <p className="text-xs text-[#9FB3C8] px-1">
                                 {dealDenomination > 1
-                                    ? `Rounded To $${dealDenomination.toLocaleString()} Notes. These Are The Exact Amounts The Cage Pays.`
-                                    : 'These Are The Exact Amounts The Cage Pays.'}
+                                    ? `Rounded To $${dealDenomination.toLocaleString()} Notes. Amounts Match Cage Payouts.`
+                                    : 'Amounts Match Exact Dollar Cage Payouts.'}
                             </p>
 
                             {!players.every(p => p.entry_id) && (
-                                <p className="text-xs text-[#BDD0E2]">Entry Records Were Not Found For Every Player, So This Deal Can Be Calculated But Not Applied.</p>
+                                <p className="text-xs text-[#A9BDD1]">Entry Records Were Not Found For Every Player, So This Deal Can Be Calculated But Not Applied.</p>
                             )}
                         </>
                     )}
@@ -1294,19 +1387,20 @@ td.date { width: 14%; }
 
                 {/* Footer */}
                 <div className="px-5 pb-5 pt-3 border-t border-[#445E77] space-y-2">
-                    <SatinButton variant="primary"
+                    <SatinButton variant="secondary"
                         onClick={printDealAgreement}
                         disabled={n === 0 || money <= 0}
-                        className="w-full min-h-[44px] py-2.5 rounded-xl text-white text-sm font-semibold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-40"
+                        aria-label="Print Deal Agreement"
+                        className="w-full min-h-[44px] py-2.5 rounded-xl text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-40"
                     >
-                        <Printer className="w-4 h-4" /> Print Deal Agreement
+                        <Printer className="w-4 h-4" /> Print Deal Sign-Off Sheet
                     </SatinButton>
                     <div className="flex gap-3">
                         <SatinButton variant="secondary" onClick={onClose} disabled={applying}
-                            className="flex-1 min-h-[44px] py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Close</SatinButton>
+                            className="flex-1 min-h-[44px] py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#0D192E]">Close</SatinButton>
                         <SatinButton variant="primary" onClick={applyDeal} disabled={!canApply}
                             className="flex-1 min-h-[44px] py-3 rounded-xl text-white font-bold active:scale-[0.98] transition-transform disabled:opacity-50 flex items-center justify-center gap-2">
-                            {applying ? <><Loader2 className="w-4 h-4 animate-spin" /> Applying...</> : 'Apply As Deal'}
+                            {applying ? <><Loader2 className="w-4 h-4 animate-spin" /> Applying…</> : 'Apply Deal'}
                         </SatinButton>
                     </div>
                 </div>

@@ -7,7 +7,7 @@
  * supports configurable push intervals, Send On Break, and Dead Spread.
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -24,6 +24,40 @@ import { getVenueId } from '../../../../src/lib/commander/clientAuth';
 import { useCommanderSync, broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
+import { formatTournamentCurrency } from '../../../../src/lib/commander/tournamentAnalytics';
+
+function computeNextBreakSync(clockData) {
+  if (!clockData) return null;
+  const structure = asArray(clockData.blindStructure);
+  const currentIdx = Math.max(0, Number(clockData.tournament?.current_level) || 0);
+  const remSecs = Math.max(0, Number(clockData.clock?.timeRemaining) || 0);
+  let secs = remSecs;
+  for (let i = currentIdx; i < structure.length; i += 1) {
+    const row = structure[i];
+    if (!row) continue;
+    if (row.isBreak || row.is_break) {
+      const isColorUp = Boolean(row.colorUp || row.color_up || /color[\s-]*up/i.test(String(row.label || '')));
+      return {
+        label: row.label || (isColorUp ? 'Color-Up Break' : 'Scheduled Break'),
+        isColorUp,
+        colorUpDenom: row.colorUp || row.color_up || null,
+        minutesUntil: i === currentIdx ? 0 : Math.max(1, Math.ceil(secs / 60)),
+      };
+    }
+    if (i > currentIdx) {
+      const mins = Number(row.duration ?? row.duration_minutes ?? 0);
+      if (Number.isFinite(mins) && mins > 0) secs += mins * 60;
+    }
+  }
+  return clockData.next_color_up
+    ? {
+        label: clockData.next_color_up.label || 'Color-Up Break',
+        isColorUp: true,
+        colorUpDenom: clockData.next_color_up.color_up || null,
+        minutesUntil: Number(clockData.next_color_up.minutes_until) || 0,
+      }
+    : null;
+}
 
 /** One shape for this screen's answer, whatever the server sent (2026-11-28). */
 function normalise(d) {
@@ -64,6 +98,8 @@ export default function TDDealers() {
 
   const [venueId, setVenueId] = useState(null);
   const [data, setData] = useState(null);
+  const [clockInfo, setClockInfo] = useState(null);
+  const [tournamentDetail, setTournamentDetail] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(null);
@@ -88,11 +124,16 @@ export default function TDDealers() {
     if (!tournamentId) return;
     const safeOpts = signal instanceof AbortSignal ? { signal } : {};
     try {
-      const res = await commanderFetch(
-        `/api/commander/tournaments/${tournamentId}/dealers`,
-        safeOpts
-      );
-      const json = await readJson(res);
+      const [res, clockRes, tRes] = await Promise.all([
+        commanderFetch(`/api/commander/tournaments/${tournamentId}/dealers`, safeOpts),
+        commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, safeOpts).catch(() => null),
+        commanderFetch(`/api/commander/tournaments/${tournamentId}`, safeOpts).catch(() => null),
+      ]);
+      const [json, clockJson, tJson] = await Promise.all([
+        readJson(res),
+        clockRes && clockRes.ok ? readJson(clockRes) : Promise.resolve(null),
+        tRes && tRes.ok ? readJson(tRes) : Promise.resolve(null),
+      ]);
       const payload = apiData(json);
       const next = apiFailed(res, json) || Object.keys(payload).length === 0 ? null : normalise(payload);
       if (next) {
@@ -101,6 +142,11 @@ export default function TDDealers() {
         setError(null);
       } else {
         setError(apiFailed(res, json) ? apiError(res, json, 'Dealer Rotation') : 'Tournament Not Found');
+      }
+      if (clockJson?.success) setClockInfo(apiData(clockJson));
+      if (tJson?.success) {
+        const td = apiData(tJson);
+        setTournamentDetail(td.tournament || td || null);
       }
     } catch (err) {
       if (err?.name !== 'AbortError') setError('Could Not Load Dealer Rotation');
@@ -172,6 +218,36 @@ export default function TDDealers() {
     }
   };
 
+  const nextBreakSync = useMemo(() => computeNextBreakSync(clockInfo), [clockInfo]);
+
+  const tokePoolSummary = useMemo(() => {
+    const t = tournamentDetail || data?.tournament || {};
+    const settings = asObject(t.settings);
+    const currency = settings.currency || 'USD';
+    const entriesCount = Math.max(0, Number(t.current_entries ?? clockInfo?.tournament?.current_entries ?? 0) || 0);
+    const buyin = Math.max(0, Number(t.buyin_amount) || 0);
+    const bounty = Math.max(0, Number(t.bounty_amount) || 0);
+    const staffPct = Math.max(0, Number(settings.fee_breakdown?.staff_pool_pct) || 0);
+    const staffPoolAmount = Math.round(entriesCount * Math.max(0, buyin - bounty) * (staffPct / 100));
+    const dealerBonus = asObject(settings.dealer_bonus);
+    const bonusCost = dealerBonus.enabled ? Math.max(0, Number(dealerBonus.cost) || 0) : 0;
+    const recordedBonusCount = Number(data?.dealer_bonus_count ?? t.dealer_bonus_count ?? 0);
+    const dealerBonusAmount = recordedBonusCount > 0
+      ? Math.round(recordedBonusCount * bonusCost)
+      : (bonusCost > 0 ? Math.round(entriesCount * bonusCost) : 0);
+    const totalTokePool = staffPoolAmount + dealerBonusAmount;
+    return {
+      currency,
+      entriesCount,
+      staffPct,
+      staffPoolAmount,
+      dealerBonusEnabled: Boolean(dealerBonus.enabled),
+      bonusCost,
+      dealerBonusAmount,
+      totalTokePool,
+    };
+  }, [tournamentDetail, data, clockInfo]);
+
   const navigateTo = (path) => {
     const base = `/commander/td/${tournamentId}`;
     router.push(path ? `${base}${path}` : base);
@@ -230,6 +306,56 @@ export default function TDDealers() {
             <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
           </button>
         </PageBar>
+
+        {/* ===== BREAK-SYNCED DEALER PUSH BANNER & TOKE POOL READOUT ===== */}
+        {(nextBreakSync || tokePoolSummary.totalTokePool > 0 || tokePoolSummary.dealerBonusEnabled) && (
+          <div className="px-4 pt-3 space-y-2.5">
+            {nextBreakSync && (
+              <div className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap ${
+                nextBreakSync.minutesUntil <= 10 || nextBreakSync.isColorUp
+                  ? 'bg-[#EF4444]/10 border-[#EF4444]/40'
+                  : 'bg-[#0D192E] border-[#1E3A5F]'
+              }`}>
+                <div className="flex items-center gap-2 min-w-0">
+                  <Coffee className={`w-4 h-4 flex-shrink-0 ${nextBreakSync.minutesUntil <= 10 ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`} />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-white uppercase tracking-wider">
+                      Break-Synced Dealer Push · {nextBreakSync.label}
+                    </p>
+                    <p className="text-xs text-[#A9BDD1]">
+                      {nextBreakSync.isColorUp
+                        ? `Hold Dealer Pushes During Chip Race (${nextBreakSync.colorUpDenom ? `Coloring Up ${nextBreakSync.colorUpDenom}s` : 'Color-Up Break'}).`
+                        : 'Sync Next Rotation Push With Scheduled Break Window.'}
+                    </p>
+                  </div>
+                </div>
+                <span className={`px-2.5 py-1 rounded text-xs font-bold font-mono flex-shrink-0 ${
+                  nextBreakSync.minutesUntil <= 10 ? 'bg-[#EF4444]/20 text-[#EF4444]' : 'bg-[#0D192E] text-[#F2F7FF]'
+                }`}>
+                  {nextBreakSync.minutesUntil === 0 ? 'Break Now' : `In ${nextBreakSync.minutesUntil} Min`}
+                </span>
+              </div>
+            )}
+
+            <div className="bg-[#0A1829] rounded-xl border border-[#1E3A5F] px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2">
+                <DollarSign className="w-4 h-4 text-[#F2F7FF]" />
+                <div>
+                  <p className="text-xs font-bold text-white uppercase tracking-wider">Tournament Dealer Bonus &amp; Toke Pool</p>
+                  <p className="text-xs text-[#9FB3C8]">
+                    Staff Pool ({tokePoolSummary.staffPct}%): {formatTournamentCurrency(tokePoolSummary.staffPoolAmount, tokePoolSummary.currency)}
+                    {tokePoolSummary.dealerBonusEnabled
+                      ? ` · Dealer Bonus (${formatTournamentCurrency(tokePoolSummary.bonusCost, tokePoolSummary.currency)}): ${formatTournamentCurrency(tokePoolSummary.dealerBonusAmount, tokePoolSummary.currency)}`
+                      : ''}
+                  </p>
+                </div>
+              </div>
+              <span className="px-2.5 py-1 rounded bg-[#1054AE]/20 border border-[#1054AE]/40 text-sm font-bold text-[#F2F7FF] font-mono">
+                {formatTournamentCurrency(tokePoolSummary.totalTokePool, tokePoolSummary.currency)}
+              </span>
+            </div>
+          </div>
+        )}
 
         {/* ===== BREAK BANNER ===== */}
         {data.alerts?.on_break && (

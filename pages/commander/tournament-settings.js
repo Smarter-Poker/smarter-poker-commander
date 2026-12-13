@@ -3,18 +3,26 @@
  * Full CRUD wired to /api/commander/tournaments/templates + custom Date/Time & Multi-Flight launch
  * UI: Dark industrial sci-fi gaming theme, no emojis, Inter font
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { clockPresetOptions } from '../../src/lib/commander/clockPresetOptions';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
     Trophy, ChevronRight, Settings, Clock, Loader2, Timer, Plus, Bookmark, X, Play, Layers,
+    Package, ArrowLeftRight, RotateCcw, Printer,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { broadcastChange } from '../../src/lib/commander/useCommanderSync';
-import { openPrintableStructureSheet } from '../../src/lib/commander/printStructureSheet';
+import { openPrintableStructureSheet, openPrintableSeriesSchedule } from '../../src/lib/commander/printStructureSheet';
+import {
+    normalizeShotClockConfig,
+    buildShotClockSettingsPatch,
+    detectCageChipsetOverlaps,
+    diffTemplates,
+    STARTER_ROOM_PACKS,
+} from '../../src/lib/commander/tournamentAnalytics';
 import TemplateComparison from '../../src/components/commander/tournaments/TemplateComparison';
 import TournamentSetupReview from '../../src/components/commander/tournaments/TournamentSetupReview';
 import { isBountyFormat } from '../../src/lib/commander/tournamentFormat';
@@ -196,6 +204,89 @@ export default function TournamentSettingsPage() {
     }, []);
 
     const [toast, setToast] = useState(null);
+    const [importingPackId, setImportingPackId] = useState(null);
+    const [rollingBackId, setRollingBackId] = useState(null);
+    const [diffOpen, setDiffOpen] = useState(false);
+    const [diffLeftKey, setDiffLeftKey] = useState('');
+    const [diffRightKey, setDiffRightKey] = useState('');
+
+    const allComparableTemplates = useMemo(() => {
+        const saved = venueTemplates.map((t) => ({ ...t, _compareKey: `saved:${t.id}`, _compareLabel: `[Saved] ${t.name}` }));
+        const built = library.map((t) => ({ ...t, _compareKey: `lib:${t.id}`, _compareLabel: `[Library] ${t.name}` }));
+        return [...saved, ...built];
+    }, [venueTemplates]);
+
+    const diffResult = useMemo(() => {
+        if (!diffOpen || allComparableTemplates.length < 2) return null;
+        const left = allComparableTemplates.find((t) => t._compareKey === diffLeftKey) || allComparableTemplates[0];
+        const right = allComparableTemplates.find((t) => t._compareKey === diffRightKey) || allComparableTemplates[1];
+        return left && right ? diffTemplates(left, right) : null;
+    }, [diffOpen, allComparableTemplates, diffLeftKey, diffRightKey]);
+
+    const cageOverlapReport = useMemo(
+        () => detectCageChipsetOverlaps(parentEvents),
+        [parentEvents]
+    );
+
+    const handleImportStarterPack = async (pack) => {
+        if (!venue?.id || importingPackId) return;
+        setImportingPackId(pack.id);
+        try {
+            const res = await commanderFetch('/api/commander/tournaments/templates', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'import_pack', venue_id: venue.id, pack_id: pack.id }),
+            });
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setToast({ type: 'error', text: extractError(json, `Could Not Import ${pack.name}.`) });
+            } else {
+                const importedCount = Number(apiData(json).imported || 0);
+                setToast({ type: 'success', text: `Imported ${importedCount} Templates From ${pack.name}.` });
+                fetchVenueTemplates(venue.id);
+            }
+        } catch {
+            setToast({ type: 'error', text: `Could Not Import ${pack.name}.` });
+        } finally {
+            setImportingPackId(null);
+        }
+    };
+
+    const handleRollbackVersion = async (tpl, targetVersion) => {
+        if (!venue?.id || !tpl?.id || rollingBackId) return;
+        const ok = await requestConfirm({
+            title: 'Rollback Template Version',
+            message: `Rollback "${tpl.name}" To Version ${targetVersion}? Current Settings Will Be Archived In History.`,
+            confirmText: 'Rollback',
+        });
+        if (!ok) return;
+        setRollingBackId(`${tpl.id}:${targetVersion}`);
+        try {
+            const res = await commanderFetch(`/api/commander/tournaments/templates/${encodeURIComponent(tpl.id)}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ venue_id: venue.id, rollback_version: targetVersion }),
+            });
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setToast({ type: 'error', text: extractError(json, 'Could Not Rollback Template Version.') });
+            } else {
+                setToast({ type: 'success', text: `Rolled Back "${tpl.name}" To Version ${targetVersion}.` });
+                fetchVenueTemplates(venue.id);
+            }
+        } catch {
+            setToast({ type: 'error', text: 'Could Not Rollback Template Version.' });
+        } finally {
+            setRollingBackId(null);
+        }
+    };
+
+    const handlePrintSeriesBrochure = () => {
+        const events = parentEvents.length > 0 ? parentEvents : library.slice(0, 8);
+        openPrintableSeriesSchedule(`${venue?.name || 'Club Commander'} Tournament Series`, events, {
+            venueName: venue?.name || 'Club Commander',
+        });
+    };
     useEffect(() => {
         if (!toast) return;
         const t = setTimeout(() => setToast(null), 4000);
@@ -420,17 +511,35 @@ export default function TournamentSettingsPage() {
                 bag_and_tag_level: launchForm.is_multi_day && launchForm.bag_and_tag_level ? Number(launchForm.bag_and_tag_level) : null,
                 status: 'scheduled',
                 broadcast_to_smarter: launchForm.broadcast_to_smarter,
-                settings: {
-                    ...((launchTemplate.settings && typeof launchTemplate.settings === 'object') ? launchTemplate.settings : {}),
-                    template_id: launchTemplate.id || null,
-                    game_variant: launchForm.variant || launchTemplate.game_variant || launchTemplate.variant || 'nlh',
-                    reentry_policy: launchTemplate.reentry_policy || launchTemplate.settings?.reentry_policy || null,
-                    structure_notes: launchTemplate.structure_notes || null,
-                    clock_preset_id: launchForm.clock_preset_id || null,
-                    ...((shotClockEnabled || launchTemplate.shot_clock?.enabled)
-                        ? { shot_clock_enabled: true, shot_clock_seconds: shotClockEnabled ? shotClockSeconds : (launchTemplate.shot_clock?.seconds || 30) }
-                        : {})
-                }
+                settings: (() => {
+                    const tplSettings = (launchTemplate.settings && typeof launchTemplate.settings === 'object') ? launchTemplate.settings : {};
+                    const baseSc = normalizeShotClockConfig(launchTemplate);
+                    const resolvedSc = {
+                        enabled: Boolean(shotClockEnabled || baseSc.enabled),
+                        seconds: shotClockEnabled ? shotClockSeconds : (baseSc.seconds || 30),
+                        time_bank_chips: baseSc.time_bank_chips || 6,
+                    };
+                    return {
+                        ...tplSettings,
+                        template_id: launchTemplate.id || null,
+                        tour: launchTemplate.tour || tplSettings.tour || null,
+                        game_variant: launchForm.variant || launchTemplate.game_variant || launchTemplate.variant || 'nlh',
+                        reentry_policy: launchTemplate.reentry_policy || tplSettings.reentry_policy || null,
+                        structure_notes: launchTemplate.structure_notes || null,
+                        clock_preset_id: launchForm.clock_preset_id || null,
+                        table_max: launchTemplate.table_max ?? tplSettings.table_max ?? 9,
+                        redraw_levels: Array.isArray(launchTemplate.redraw_levels)
+                            ? launchTemplate.redraw_levels
+                            : (Array.isArray(tplSettings.redraw_levels) ? tplSettings.redraw_levels : null),
+                        payout_preset: launchTemplate.payout_preset ?? tplSettings.payout_preset ?? null,
+                        currency: launchTemplate.currency ?? tplSettings.currency ?? 'USD',
+                        tda_rules: launchTemplate.tda_rules ?? tplSettings.tda_rules ?? null,
+                        fee_breakdown: launchTemplate.fee_breakdown ?? tplSettings.fee_breakdown ?? null,
+                        dealer_bonus: launchTemplate.dealer_bonus ?? tplSettings.dealer_bonus ?? null,
+                        early_bird_bonus: launchTemplate.early_bird_bonus ?? tplSettings.early_bird_bonus ?? null,
+                        ...buildShotClockSettingsPatch(resolvedSc),
+                    };
+                })()
             };
 
             let created = createdEvent;
@@ -804,6 +913,171 @@ export default function TournamentSettingsPage() {
                             onEdit={openEditTemplate} onDelete={handleDeleteTemplate} onPrint={handlePrintTemplate}
                             onFavorite={handleToggleFavorite} onLock={handleToggleLock} />
                     )}
+
+                    {/* Director Operations Tools (Wave 2: Starter Packs, Diff, Brochure, Cage Overlap & Rollback) */}
+                    <details className="cmd-panel p-4 space-y-4">
+                        <summary className="cursor-pointer font-semibold flex items-center justify-between gap-2">
+                            <span>Director Operations Tools</span>
+                            <span className="text-xs text-[#9FB3C8]">Starter Packs · Cage Chipset Check · Rollback · Brochure</span>
+                        </summary>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <SatinButton
+                                variant="secondary"
+                                type="button"
+                                onClick={() => {
+                                    if (!diffLeftKey && allComparableTemplates[0]) setDiffLeftKey(allComparableTemplates[0]._compareKey);
+                                    if (!diffRightKey && allComparableTemplates[1]) setDiffRightKey(allComparableTemplates[1]._compareKey);
+                                    setDiffOpen(true);
+                                }}
+                                className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                            >
+                                <ArrowLeftRight className="w-3.5 h-3.5" /> Compare Templates
+                            </SatinButton>
+                            <SatinButton
+                                variant="secondary"
+                                type="button"
+                                onClick={handlePrintSeriesBrochure}
+                                className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                            >
+                                <Printer className="w-3.5 h-3.5" /> Print Series Brochure
+                            </SatinButton>
+                        </div>
+
+                        <div className="space-y-2">
+                            <div className="flex items-center gap-2 text-xs font-semibold text-[#F2F7FF]">
+                                <Package className="w-4 h-4" />
+                                <span>1-Click Starter Room Packs</span>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                {STARTER_ROOM_PACKS.map((pack) => (
+                                    <div key={pack.id} className="p-3 rounded-lg bg-[#0D192E] border border-[#1E3A5F] flex flex-col justify-between gap-2">
+                                        <div>
+                                            <p className="text-sm font-semibold text-white">{pack.name}</p>
+                                            <p className="text-xs text-[#9FB3C8] mt-1">{pack.description}</p>
+                                        </div>
+                                        <SatinButton
+                                            variant="secondary"
+                                            type="button"
+                                            disabled={importingPackId === pack.id}
+                                            onClick={() => handleImportStarterPack(pack)}
+                                            className="w-full py-1.5 rounded-lg text-xs font-semibold"
+                                        >
+                                            {importingPackId === pack.id ? 'Importing Pack…' : 'Import 5-Template Pack'}
+                                        </SatinButton>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="p-3 rounded-lg bg-[#0D192E] border border-[#1E3A5F] space-y-2">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <span className="text-xs font-semibold text-[#F2F7FF]">Cage Chipset Overlap Check</span>
+                                <span className="text-xs text-[#9FB3C8]">
+                                    Peak: {cageOverlapReport.peakRacksNeeded} {cageOverlapReport.peakRacksNeeded === 1 ? 'Rack' : 'Racks'} ({parentEvents.length} Upcoming Scheduled)
+                                </span>
+                            </div>
+                            {cageOverlapReport.windows.filter((w) => w.eventCount > 1).length > 0 && (
+                                <p className="text-xs text-[#EF4444]">
+                                    Overlapping Events Detected: {cageOverlapReport.windows.filter((w) => w.eventCount > 1).map((w) => `${w.eventNames.join(' + ')} (${w.totalRacksNeeded} Racks)`).join(' · ')}
+                                </p>
+                            )}
+                        </div>
+
+                        {venueTemplates.some((t) => Array.isArray(t.settings?.version_history) && t.settings.version_history.length > 0) && (
+                            <div className="space-y-2">
+                                <p className="text-xs font-semibold text-[#F2F7FF]">Version History &amp; Rollback</p>
+                                <div className="space-y-2">
+                                    {venueTemplates
+                                        .filter((t) => Array.isArray(t.settings?.version_history) && t.settings.version_history.length > 0)
+                                        .map((tpl) => (
+                                            <div key={tpl.id} className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F] flex flex-wrap items-center justify-between gap-2">
+                                                <span className="text-xs font-semibold text-white">
+                                                    {tpl.name} (V{tpl.template_version || 1})
+                                                </span>
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {tpl.settings.version_history.slice(-3).reverse().map((snap) => (
+                                                        <SatinButton
+                                                            key={snap.version}
+                                                            variant="secondary"
+                                                            type="button"
+                                                            disabled={rollingBackId === `${tpl.id}:${snap.version}`}
+                                                            onClick={() => handleRollbackVersion(tpl, snap.version)}
+                                                            className="px-2 py-1 rounded text-[11px] font-semibold flex items-center gap-1"
+                                                        >
+                                                            <RotateCcw className="w-3 h-3" /> Rollback V{snap.version}
+                                                        </SatinButton>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        ))}
+                                </div>
+                            </div>
+                        )}
+                    </details>
+
+                    <SatinDialog
+                        id="tournament-template-diff"
+                        open={diffOpen}
+                        onClose={() => setDiffOpen(false)}
+                        labelledBy="template-diff-title"
+                        className="cmd-panel w-full max-w-3xl max-h-[90vh] overflow-y-auto p-5 space-y-4 border-[#1E3A5F]"
+                    >
+                        <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                                <ArrowLeftRight className="w-5 h-5 text-[#F2F7FF]" />
+                                <h2 id="template-diff-title" className="text-base font-bold text-white">Side-By-Side Template Diff</h2>
+                            </div>
+                            <SatinButton
+                                variant="secondary"
+                                type="button"
+                                onClick={() => setDiffOpen(false)}
+                                aria-label="Close Template Diff"
+                                className="p-2 rounded-lg text-[#A9BDD1]"
+                            >
+                                <X className="w-4 h-4" />
+                            </SatinButton>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <label className="block text-xs text-[#9FB3C8] font-semibold uppercase mb-1" htmlFor="diff-left">Template A</label>
+                                <select id="diff-left" value={diffLeftKey} onChange={(e) => setDiffLeftKey(e.target.value)} className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm">
+                                    {allComparableTemplates.map((t) => (
+                                        <option key={t._compareKey} value={t._compareKey}>{t._compareLabel}</option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div>
+                                <label className="block text-xs text-[#9FB3C8] font-semibold uppercase mb-1" htmlFor="diff-right">Template B</label>
+                                <select id="diff-right" value={diffRightKey} onChange={(e) => setDiffRightKey(e.target.value)} className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm">
+                                    {allComparableTemplates.map((t) => (
+                                        <option key={t._compareKey} value={t._compareKey}>{t._compareLabel}</option>
+                                    ))}
+                                </select>
+                            </div>
+                        </div>
+                        {diffResult && (
+                            <div className="overflow-x-auto rounded-lg border border-[#1E3A5F]">
+                                <table className="w-full text-sm text-left">
+                                    <thead>
+                                        <tr className="bg-[#0D192E] border-b border-[#1E3A5F]">
+                                            <th className="px-3 py-2.5 text-xs font-semibold uppercase text-[#9FB3C8]">Metric</th>
+                                            <th className="px-3 py-2.5 text-xs font-semibold text-white">{diffResult.leftName}</th>
+                                            <th className="px-3 py-2.5 text-xs font-semibold text-white">{diffResult.rightName}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {diffResult.rows.map((row) => (
+                                            <tr key={row.metric} className="border-b border-[#0D192E] last:border-0 bg-[#0A1829]">
+                                                <td className="px-3 py-2.5 text-xs font-semibold text-[#9FB3C8]">{row.metric}</td>
+                                                <td className="px-3 py-2.5 text-xs text-[#F2F7FF] font-medium">{row.a}</td>
+                                                <td className="px-3 py-2.5 text-xs text-[#F2F7FF] font-medium">{row.b}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </SatinDialog>
 
                     {/* Quick Actions */}
                     <details className="cmd-panel p-4 space-y-3" data-tour="tt-quick">

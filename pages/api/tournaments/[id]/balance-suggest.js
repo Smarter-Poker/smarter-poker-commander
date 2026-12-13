@@ -18,6 +18,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
+import { computeTableBreakingOrder } from '../../../../src/lib/commander/tournamentAnalytics';
 
 let _supabase = null;
 function getSupabase() {
@@ -101,15 +102,30 @@ export default async function handler(req, res) {
       }
 
       if (!entries || entries.length === 0) {
-        return res.status(200).json({ success: true, data: { type: 'none', moves: [], message: 'No Active Players' } });
+        return res.status(200).json({ success: true, data: { type: 'none', moves: [], breaking_order: [], message: 'No Active Players' } });
       }
 
       // Get unique table numbers from entries
       // 2026-07-25 audit fix: .limit() is a query-builder method, not an Array
       // method - calling it on this array threw a TypeError.
       const tableNumbers = [...new Set(entries.map(e => e.table_number).filter(Boolean))];
+      const tableCounts = {};
+      tableNumbers.forEach(tn => { tableCounts[tn] = 0; });
+      entries.forEach(e => {
+        if (e.table_number) tableCounts[e.table_number] = (tableCounts[e.table_number] || 0) + 1;
+      });
+      const protectedTableNumbers = Array.isArray(tournament.settings?.protected_tables)
+        ? tournament.settings.protected_tables
+        : (Array.isArray(tournament.settings?.protectedTableNumbers)
+          ? tournament.settings.protectedTableNumbers
+          : []);
+      const breakingOrder = computeTableBreakingOrder(
+        tableNumbers.map((tn) => ({ table_number: Number(tn), player_count: tableCounts[tn] || 0 })),
+        { protectedTableNumbers }
+      );
+
       if (tableNumbers.length < 2) {
-        return res.status(200).json({ success: true, data: { type: 'none', moves: [], message: 'Only One Table Active' } });
+        return res.status(200).json({ success: true, data: { type: 'none', moves: [], breaking_order: breakingOrder, message: 'Only One Table Active' } });
       }
 
       // Get table configs
@@ -153,13 +169,6 @@ export default async function handler(req, res) {
       const redrawAlert = redrawLevels.includes(entries.length)
         ? { players_remaining: entries.length, message: `Redraw Trigger Reached (${entries.length} Players Remaining)` }
         : null;
-
-      // Count players per table
-      const tableCounts = {};
-      tableNumbers.forEach(tn => { tableCounts[tn] = 0; });
-      entries.forEach(e => {
-        if (e.table_number) tableCounts[e.table_number] = (tableCounts[e.table_number] || 0) + 1;
-      });
 
       const totalPlayers = entries.length;
       const minTablesNeeded = Math.ceil(totalPlayers / minTableCapacity);
@@ -253,6 +262,7 @@ export default async function handler(req, res) {
             moves,
             unplaced,
             table_counts: tableCounts,
+            breaking_order: breakingOrder,
             // Reports what the plan ACHIEVES, not what it set out to do.
             message: breakIsComplete
               ? `Break Table ${tableToBreak}, Move ${moves.length.toLocaleString()} Player${moves.length === 1 ? '' : 's'}`
@@ -303,6 +313,7 @@ export default async function handler(req, res) {
             type: 'balance',
             moves,
             table_counts: tableCounts,
+            breaking_order: breakingOrder,
             table_max: effectiveCap || minTableCapacity,
             redraw_alert: redrawAlert,
             message: moves.length > 0
@@ -318,6 +329,7 @@ export default async function handler(req, res) {
           type: 'none',
           moves: [],
           table_counts: tableCounts,
+          breaking_order: breakingOrder,
           table_max: effectiveCap || minTableCapacity,
           redraw_alert: redrawAlert,
           message: 'Tables Are Balanced'

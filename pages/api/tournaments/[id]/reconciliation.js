@@ -245,6 +245,21 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   const totalAddons = live.filter(e => e.addon_taken).length;
   const totalReentries = live.filter(e => e.is_reentry === true || e?.metadata?.is_reentry === true).length;
 
+  // Dealer bonus toke pool — tracked separately from the prize pool
+  const defaultDealerBonusCost = Math.max(
+    0,
+    Number(
+      tournament.settings?.dealer_bonus?.cost
+      ?? tournament.settings?.dealer_bonus?.price
+      ?? tournament.settings?.dealer_bonus?.amount
+    ) || 0
+  );
+  const dealerBonusEntries = live.filter(e => e?.metadata?.dealer_bonus_paid === true);
+  const dealerBonusCount = dealerBonusEntries.length;
+  const dealerBonusTokePool = money(
+    dealerBonusEntries.reduce((s, e) => s + Math.max(0, Number(e?.metadata?.dealer_bonus_cost ?? defaultDealerBonusCost) || 0), 0)
+  );
+
   // ── Expected in ──────────────────────────────────────────────────────────
   const buyinAmount = Math.max(0, Number(tournament.buyin_amount) || 0);
   const buyinFee = Math.max(0, Number(tournament.buyin_fee) || 0);
@@ -489,6 +504,30 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
       { count: w2gCandidates.length });
   }
 
+  // Flagged W-2G payouts using IRS net profit > $5,000 rule (payout_amount - buyin_cost > 5000)
+  const w2gFlaggedPayouts = live
+    .filter(e => Number(e.payout_amount) > 0)
+    .map(e => {
+      const gross = money(e.payout_amount);
+      const storedInvested = Number(e.total_invested);
+      const buyinCost = Number.isFinite(storedInvested) && storedInvested > 0
+        ? money(storedInvested)
+        : money(buyinAmount + buyinFee + (Number(e.rebuy_count) || 0) * rebuyAmount + (e.addon_taken ? addonAmount : 0));
+      const netProfit = money(gross - buyinCost);
+      return {
+        entry_id: e.id,
+        player_id: e.player_id || null,
+        player_name: nameOf(e),
+        finish_position: Number(e.finish_position) || null,
+        payout_amount: gross,
+        buyin_cost: buyinCost,
+        net_profit: netProfit,
+        w2g_required: netProfit > 5000
+      };
+    })
+    .filter(r => r.w2g_required)
+    .sort((a, b) => b.net_profit - a.net_profit);
+
   const standings = includeStandings ? closeoutStandings(live) : null;
   if (standings) {
     const unrankedPayouts = standings.filter(entry => entry.payout_amount > 0 && entry.finish_position == null);
@@ -525,7 +564,8 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
         rebuys: totalRebuys,
         addons: totalAddons,
         reentries: totalReentries,
-        paid_places: paidPlaces
+        paid_places: paidPlaces,
+        dealer_bonus_count: dealerBonusCount
       },
       expected_in: {
         buyins: { count: totalEntries, unit: money(buyinAmount + buyinFee), amount: expectedBuyins },
@@ -549,7 +589,8 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
         payout_denomination: payoutTable.denomination,
         is_satellite: payoutTable.is_satellite,
         seat_value: payoutTable.seat_value,
-        seats_awarded: payoutTable.seats_awarded
+        seats_awarded: payoutTable.seats_awarded,
+        dealer_bonus_toke_pool: dealerBonusTokePool
       },
       actual_in: actualIn,
       expected_out: {
@@ -581,6 +622,9 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
       discrepancies,
       unpaid_itm: unpaidItm,
       w2g_candidates: w2gCandidates,
+      w2g_flagged_payouts: w2gFlaggedPayouts,
+      dealer_bonus_count: dealerBonusCount,
+      dealer_bonus_toke_pool: dealerBonusTokePool,
       transactions: transactions.map(t => ({
         id: t.id,
         type: t.type,

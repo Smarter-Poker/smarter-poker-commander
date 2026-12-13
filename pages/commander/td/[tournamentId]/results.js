@@ -141,6 +141,7 @@ export default function TDResults() {
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState('');
     const [busy, setBusy] = useState(false);
+    const [downloadingCloseout, setDownloadingCloseout] = useState(false);
     const [publishing, setPublishing] = useState(false);
     const [confirmFinalize, setConfirmFinalize] = useState(false);
     const [exportOpen, setExportOpen] = useState(false);
@@ -560,6 +561,74 @@ export default function TDResults() {
         }
     };
 
+    const downloadDirectorsCloseoutPacket = async () => {
+        if (!tournamentId || downloadingCloseout) return;
+        setDownloadingCloseout(true);
+        try {
+            const triggerDownload = (content, mime, filename) => {
+                const blob = new Blob([content], { type: mime });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = filename;
+                a.style.display = 'none';
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1200);
+            };
+
+            const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/closeout-pack`);
+            const json = await readJson(res);
+            if (!res.ok || !json?.success) {
+                setToast({
+                    type: 'error',
+                    text: extractError(json, `Failed To Build Director's Closeout Packet (${res.status}).`),
+                });
+                return;
+            }
+            const packet = apiData(json);
+            const safeId = String(tournamentId).replace(/[^a-zA-Z0-9_-]/g, '');
+            triggerDownload(
+                JSON.stringify(packet, null, 2),
+                'application/json;charset=utf-8;',
+                `directors_closeout_packet_${safeId}.json`
+            );
+
+            const embeddedCsv = packet?.hendon_mob_csv || packet?.hendonMobCsv || packet?.csv || null;
+            if (typeof embeddedCsv === 'string' && embeddedCsv.trim().length > 0) {
+                setTimeout(() => {
+                    triggerDownload(
+                        `\uFEFF${embeddedCsv}`,
+                        'text/csv;charset=utf-8;',
+                        `hendon_mob_${safeId}.csv`
+                    );
+                }, 250);
+            } else {
+                const hmRes = await commanderFetch(
+                    `/api/commander/exports/hendon-mob?tournament_id=${encodeURIComponent(tournamentId)}`
+                ).catch(() => null);
+                if (hmRes && hmRes.ok) {
+                    const hmCsv = await hmRes.text();
+                    setTimeout(() => {
+                        triggerDownload(
+                            `\uFEFF${hmCsv}`,
+                            'text/csv;charset=utf-8;',
+                            `hendon_mob_${safeId}.csv`
+                        );
+                    }, 250);
+                }
+            }
+            updateCloseoutCheck('hendonMob', true);
+            setToast({ type: 'success', text: "Director's Closeout Packet (JSON + Hendon Mob CSV) Downloaded." });
+        } catch (err) {
+            console.warn('Closeout packet error:', err);
+            setToast({ type: 'error', text: "Could Not Download Director's Closeout Packet." });
+        } finally {
+            setDownloadingCloseout(false);
+        }
+    };
+
     const exportHendonMobCSV = async () => {
         if (!tournamentId) return;
         setExportOpen(false);
@@ -777,8 +846,19 @@ export default function TDResults() {
                         )}
                     </div>
 
-                    {/* Quick Hendon Mob + CSV Export & Publish Bar (P1-23) */}
+                    {/* Quick Director Closeout Packet + Hendon Mob + CSV Export & Publish Bar (P1-23) */}
                     <div className="grid grid-cols-2 gap-2 no-print">
+                        <SatinButton variant="primary"
+                            type="button"
+                            onClick={downloadDirectorsCloseoutPacket}
+                            disabled={downloadingCloseout || busy}
+                            className="col-span-2 min-h-[46px] px-4 rounded-xl border border-[#1054AE] text-white text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.99] disabled:opacity-50"
+                        >
+                            {downloadingCloseout
+                                ? <Loader2 className="w-4 h-4 animate-spin" />
+                                : <FileJson className="w-4 h-4 text-[#F2F7FF]" />}
+                            {downloadingCloseout ? "Building Director's Closeout Packet…" : "1-Click Director's Closeout Packet (JSON + Hendon Mob CSV)"}
+                        </SatinButton>
                         <SatinButton variant="secondary"
                             type="button"
                             onClick={exportHendonMobCSV}

@@ -9,7 +9,7 @@ import { DirectorNav, PhotoKey, money } from '../../../../src/components/command
  * - Full tournament configuration (freeroll-safe $0 buy-in/fee, scheduled start, multi-day, clock preset, shot clock, rebuys/add-on)
  * - Save As Venue Template / Load / Delete Venue Templates
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { clockPresetOptions } from '../../../../src/lib/commander/clockPresetOptions';
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
@@ -30,6 +30,24 @@ import { apiData, asArray, asObject, readJson } from '../../../../src/lib/comman
 import useVenueTimeZone from '../../../../src/hooks/useVenueTimeZone';
 import { tournamentStartLabel } from '../../../../src/lib/commander/tournamentSchedule';
 import { SatinPanel, SatinButton } from '../../../../src/components/commander/shared/Satin';
+import {
+  normalizeShotClockConfig,
+  buildShotClockSettingsPatch,
+  validateStructurePreflight,
+  SUPPORTED_CURRENCIES,
+  PAYOUT_CURVE_PRESETS,
+  getDefaultRedrawLevels,
+  getDefaultPayoutPreset,
+} from '../../../../src/lib/commander/tournamentAnalytics';
+
+function parseRedrawLevelsInput(raw, fallbackTableMax = 9) {
+  const parsed = String(raw || '')
+    .split(/[,\s/]+/)
+    .map((v) => parseInt(v.trim(), 10))
+    .filter((n) => Number.isFinite(n) && n >= 2 && n <= 200);
+  if (parsed.length === 0) return getDefaultRedrawLevels(fallbackTableMax);
+  return [...new Set(parsed)].sort((a, b) => b - a);
+}
 
 const TournamentScheduleDialog = dynamic(() => import('../../../../src/components/commander/tournaments/TournamentScheduleDialog'), { ssr: false });
 const TournamentProMathDrawer = dynamic(
@@ -367,6 +385,21 @@ export default function TournamentSettings() {
   const [clockPresetId, setClockPresetId] = useState('');
   const [clockPresets, setClockPresets] = useState(() => clockPresetOptions());
   const [shotClockEnabled, setShotClockEnabled] = useState(false);
+  const [shotClockSeconds, setShotClockSeconds] = useState(30);
+  const [shotClockTimeBanks, setShotClockTimeBanks] = useState(6);
+  const [tableMax, setTableMax] = useState(9);
+  const [currency, setCurrency] = useState('USD');
+  const [payoutPreset, setPayoutPreset] = useState('flat_club_daily');
+  const [redrawLevelsInput, setRedrawLevelsInput] = useState('27, 18, 9');
+  const [staffPoolPct, setStaffPoolPct] = useState('0');
+  const [promoDropPct, setPromoDropPct] = useState('0');
+  const [dealerBonusEnabled, setDealerBonusEnabled] = useState(false);
+  const [dealerBonusCost, setDealerBonusCost] = useState('10');
+  const [dealerBonusChips, setDealerBonusChips] = useState('5000');
+  const [earlyBirdEnabled, setEarlyBirdEnabled] = useState(false);
+  const [earlyBirdChips, setEarlyBirdChips] = useState('2000');
+  const [earlyBirdCutoffLevel, setEarlyBirdCutoffLevel] = useState('1');
+  const [bbaPrecedence, setBbaPrecedence] = useState('bb_first');
   const [settingsBlob, setSettingsBlob] = useState({});
   const [payoutDenomination, setPayoutDenomination] = useState(5);
   const [bountyAmount, setBountyAmount] = useState('');
@@ -481,7 +514,27 @@ export default function TournamentSettings() {
       setSettingsBlob(blob);
       setClockColor(blob.clock_color || t.clock_color || 'navy');
       setClockPresetId(blob.clock_preset_id || t.clock_preset_id || '');
-      setShotClockEnabled(Boolean(blob.shot_clock_enabled));
+      const normSc = normalizeShotClockConfig(blob);
+      setShotClockEnabled(normSc.enabled);
+      setShotClockSeconds(normSc.seconds);
+      setShotClockTimeBanks(normSc.time_bank_chips);
+      const hydratedTableMax = Number(blob.table_max) || 9;
+      setTableMax(hydratedTableMax);
+      setCurrency(blob.currency || 'USD');
+      setPayoutPreset(blob.payout_preset || getDefaultPayoutPreset(t));
+      const hydratedRedraws = Array.isArray(blob.redraw_levels) && blob.redraw_levels.length > 0
+        ? blob.redraw_levels
+        : getDefaultRedrawLevels(hydratedTableMax);
+      setRedrawLevelsInput(hydratedRedraws.join(', '));
+      setStaffPoolPct(blob.fee_breakdown?.staff_pool_pct != null ? String(blob.fee_breakdown.staff_pool_pct) : '0');
+      setPromoDropPct(blob.fee_breakdown?.promo_drop_pct != null ? String(blob.fee_breakdown.promo_drop_pct) : '0');
+      setDealerBonusEnabled(Boolean(blob.dealer_bonus?.enabled));
+      setDealerBonusCost(blob.dealer_bonus?.cost != null ? String(blob.dealer_bonus.cost) : '10');
+      setDealerBonusChips(blob.dealer_bonus?.chips != null ? String(blob.dealer_bonus.chips) : '5000');
+      setEarlyBirdEnabled(Boolean(blob.early_bird_bonus?.enabled));
+      setEarlyBirdChips(blob.early_bird_bonus?.chips != null ? String(blob.early_bird_bonus.chips) : '2000');
+      setEarlyBirdCutoffLevel(blob.early_bird_bonus?.cutoff_level != null ? String(blob.early_bird_bonus.cutoff_level) : '1');
+      setBbaPrecedence(blob.tda_rules?.bba_precedence === 'ante_first' ? 'ante_first' : 'bb_first');
       setPayoutDenomination(
         blob.payout_denomination === undefined || blob.payout_denomination === null
           ? 5
@@ -649,7 +702,37 @@ export default function TournamentSettings() {
   const buildSettings = () => {
     const next = { ...(settingsBlob || {}), clock_color: clockColor };
     next.clock_preset_id = clockPresetId || null;
-    next.shot_clock_enabled = Boolean(shotClockEnabled);
+    Object.assign(next, buildShotClockSettingsPatch({
+      enabled: shotClockEnabled,
+      seconds: shotClockSeconds,
+      time_bank_chips: shotClockTimeBanks,
+    }));
+
+    const safeTableMax = Math.max(6, Math.min(10, parseInt(tableMax, 10) || 9));
+    next.table_max = safeTableMax;
+    next.currency = currency || 'USD';
+    next.payout_preset = payoutPreset || 'flat_club_daily';
+    next.redraw_levels = parseRedrawLevelsInput(redrawLevelsInput, safeTableMax);
+    next.fee_breakdown = {
+      ...(next.fee_breakdown || {}),
+      staff_pool_pct: Math.max(0, Math.min(25, parseFloat(staffPoolPct) || 0)),
+      promo_drop_pct: Math.max(0, Math.min(25, parseFloat(promoDropPct) || 0)),
+    };
+    next.dealer_bonus = {
+      enabled: Boolean(dealerBonusEnabled),
+      cost: Math.max(0, parseInt(dealerBonusCost, 10) || 0),
+      chips: Math.max(0, parseInt(dealerBonusChips, 10) || 0),
+    };
+    next.early_bird_bonus = {
+      enabled: Boolean(earlyBirdEnabled),
+      chips: Math.max(0, parseInt(earlyBirdChips, 10) || 0),
+      cutoff_level: Math.max(1, parseInt(earlyBirdCutoffLevel, 10) || 1),
+    };
+    next.tda_rules = {
+      tda_version: '2024',
+      ...(next.tda_rules || {}),
+      bba_precedence: bbaPrecedence === 'ante_first' ? 'ante_first' : 'bb_first',
+    };
 
     const denom = Number(payoutDenomination) || 1;
     next.payout_denomination = denom > 1 ? denom : 1;
@@ -822,7 +905,34 @@ export default function TournamentSettings() {
 
     if (tplSettings.clock_color) setClockColor(tplSettings.clock_color);
     if (tplSettings.clock_preset_id !== undefined) setClockPresetId(tplSettings.clock_preset_id || '');
-    if (tplSettings.shot_clock_enabled !== undefined) setShotClockEnabled(Boolean(tplSettings.shot_clock_enabled));
+    const tplSc = normalizeShotClockConfig(tpl.shot_clock ? { shot_clock: tpl.shot_clock } : tplSettings);
+    setShotClockEnabled(tplSc.enabled);
+    setShotClockSeconds(tplSc.seconds);
+    setShotClockTimeBanks(tplSc.time_bank_chips);
+
+    const nextTableMax = Number(tpl.table_max ?? tplSettings.table_max ?? 9) || 9;
+    setTableMax(nextTableMax);
+    setCurrency(tpl.currency || tplSettings.currency || 'USD');
+    setPayoutPreset(tpl.payout_preset || tplSettings.payout_preset || getDefaultPayoutPreset(tpl));
+    const nextRedraws = Array.isArray(tpl.redraw_levels) && tpl.redraw_levels.length > 0
+      ? tpl.redraw_levels
+      : (Array.isArray(tplSettings.redraw_levels) && tplSettings.redraw_levels.length > 0
+        ? tplSettings.redraw_levels
+        : getDefaultRedrawLevels(nextTableMax));
+    setRedrawLevelsInput(nextRedraws.join(', '));
+    const fb = tpl.fee_breakdown || tplSettings.fee_breakdown || null;
+    setStaffPoolPct(fb?.staff_pool_pct != null ? String(fb.staff_pool_pct) : '0');
+    setPromoDropPct(fb?.promo_drop_pct != null ? String(fb.promo_drop_pct) : '0');
+    const db = tpl.dealer_bonus || tplSettings.dealer_bonus || null;
+    setDealerBonusEnabled(Boolean(db?.enabled));
+    setDealerBonusCost(db?.cost != null ? String(db.cost) : '10');
+    setDealerBonusChips(db?.chips != null ? String(db.chips) : '5000');
+    const eb = tpl.early_bird_bonus || tplSettings.early_bird_bonus || null;
+    setEarlyBirdEnabled(Boolean(eb?.enabled));
+    setEarlyBirdChips(eb?.chips != null ? String(eb.chips) : '2000');
+    setEarlyBirdCutoffLevel(eb?.cutoff_level != null ? String(eb.cutoff_level) : '1');
+    const tr = tpl.tda_rules || tplSettings.tda_rules || null;
+    setBbaPrecedence(tr?.bba_precedence === 'ante_first' ? 'ante_first' : 'bb_first');
     if (tplSettings.payout_denomination != null) {
       setPayoutDenomination(Number(tplSettings.payout_denomination) || 1);
     }
@@ -855,6 +965,17 @@ export default function TournamentSettings() {
   const warningsAcknowledged = structureWarningList.length === 0 || ackedWarnings === warningSignature;
   const payoutBlocked = !payoutSumOk;
   const saveBlocked = structureErrorList.length > 0 || !warningsAcknowledged || payoutBlocked;
+
+  const preflightReport = useMemo(() => validateStructurePreflight({
+    blindStructure: levels,
+    startingChips: Number(startingChips) || 0,
+    lateRegLevels: Number(lateRegLevels) || 0,
+    gameVariant: settingsBlob?.game_variant || tournament?.variant || 'nlh',
+    tournamentType,
+    bountyAmount: bountyAmount === '' ? 0 : parseInt(bountyAmount, 10) || 0,
+    expectedEntries: Number(estimatedEntries) || 50,
+    mysteryBountyEnvelopes: settingsBlob?.mystery_bounty?.tiers || settingsBlob?.mystery_bounty_envelopes || null,
+  }), [levels, startingChips, lateRegLevels, settingsBlob, tournament?.variant, tournamentType, bountyAmount, estimatedEntries]);
 
   // ===== SAVE =====
   const saveSettings = async () => {
@@ -1151,6 +1272,62 @@ export default function TournamentSettings() {
                 </div>
               </div>
 
+              {/* TD Structure Preflight Validator Banner */}
+              <div className={`rounded-xl p-3.5 border ${
+                !preflightReport.ok
+                  ? 'bg-[#EF4444]/10 border-[#EF4444]/40'
+                  : preflightReport.warnings.length > 0
+                    ? 'bg-[#1054AE]/15 border-[#1054AE]/40'
+                    : 'bg-[#0A1829] border-[#1E3A5F]'
+              }`}>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    {!preflightReport.ok ? (
+                      <AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" />
+                    ) : preflightReport.warnings.length > 0 ? (
+                      <AlertTriangle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                    ) : (
+                      <ShieldCheck className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                    )}
+                    <span className="text-xs font-bold uppercase tracking-wider text-white">
+                      TD Structure Preflight Validator
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className={`px-2 py-0.5 rounded text-xs font-mono font-bold ${
+                      !preflightReport.ok
+                        ? 'bg-[#EF4444]/20 text-[#EF4444]'
+                        : 'bg-[#1054AE]/25 text-[#F2F7FF]'
+                    }`}>
+                      Score {preflightReport.score}/100
+                    </span>
+                    <span className="text-xs text-[#9FB3C8]">
+                      {preflightReport.errors.length} {preflightReport.errors.length === 1 ? 'Error' : 'Errors'} · {preflightReport.warnings.length} {preflightReport.warnings.length === 1 ? 'Warning' : 'Warnings'}
+                    </span>
+                  </div>
+                </div>
+                {(preflightReport.errors.length > 0 || preflightReport.warnings.length > 0) ? (
+                  <ul className="mt-2 space-y-1">
+                    {preflightReport.errors.map((err, idx) => (
+                      <li key={`pf-e-${idx}`} className="text-xs text-[#EF4444] flex items-start gap-1.5">
+                        <span className="font-mono font-semibold flex-shrink-0">[Error]</span>
+                        <span>{err.message}</span>
+                      </li>
+                    ))}
+                    {preflightReport.warnings.map((warn, idx) => (
+                      <li key={`pf-w-${idx}`} className="text-xs text-[#A9BDD1] flex items-start gap-1.5">
+                        <span className="font-mono font-semibold text-[#F2F7FF] flex-shrink-0">[Warn]</span>
+                        <span>{warn.message}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-[#9FB3C8] mt-1">
+                    All TDA 2024 Preflight Checks Clear: Color-Up Consistency, Blind Progression, And Late-Reg Stack Depth Verified.
+                  </p>
+                )}
+              </div>
+
               {/* Validation panel */}
               {structureErrorList.length > 0 && (
                 <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-3">
@@ -1441,17 +1618,241 @@ export default function TournamentSettings() {
                       ))}
                     </select>
                   </div>
-                  <div className="bg-[#0A1829] rounded-xl px-4 py-2.5 border border-[#445E77] flex items-center justify-between">
-                    <div>
-                      <span className="text-sm font-medium text-white block">Shot Clock Enabled</span>
-                      <span className="text-xs text-[#9FB3C8]">30-Second Action Timer On Floor</span>
+                  <div className="bg-[#0A1829] rounded-xl px-4 py-3 border border-[#445E77] space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-sm font-medium text-white block">Table-Tablet Shot Clock</span>
+                        <span className="text-xs text-[#9FB3C8]">Per-Hand Decision Timer On Table Tablets (Not Wall TVs)</span>
+                      </div>
+                      <SatinButton variant={shotClockEnabled ? 'primary' : 'secondary'} type="button" onClick={() => setShotClockEnabled(!shotClockEnabled)}
+                        aria-label="Toggle Table-Tablet Shot Clock"
+                        className="w-12 h-6 rounded-full transition-colors flex-shrink-0">
+                        <div className={`w-5 h-5 rounded-full bg-white transition-transform ${shotClockEnabled ? 'translate-x-6' : 'translate-x-0.5'}`} />
+                      </SatinButton>
                     </div>
-                    <SatinButton variant={shotClockEnabled ? 'primary' : 'secondary'} type="button" onClick={() => setShotClockEnabled(!shotClockEnabled)}
-                      aria-label="Toggle Shot Clock"
-                      className={`w-12 h-6 rounded-full transition-colors ${shotClockEnabled ? '' : ''}`}>
-                      <div className={`w-5 h-5 rounded-full bg-white transition-transform ${shotClockEnabled ? 'translate-x-6' : 'translate-x-0.5'}`} />
+                    {shotClockEnabled && (
+                      <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#1E3A5F]">
+                        <div>
+                          <label className="text-[11px] text-[#9FB3C8] block mb-1">Action Seconds</label>
+                          <select
+                            value={shotClockSeconds}
+                            onChange={(e) => setShotClockSeconds(parseInt(e.target.value, 10) || 30)}
+                            className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-white"
+                          >
+                            {[15, 20, 30, 45, 60].map((s) => (
+                              <option key={s} value={s}>{s} Seconds</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="text-[11px] text-[#9FB3C8] block mb-1">Time Bank Chips</label>
+                          <input
+                            type="number"
+                            min="0"
+                            max="20"
+                            value={shotClockTimeBanks}
+                            onChange={(e) => setShotClockTimeBanks(Math.max(0, Math.min(20, parseInt(e.target.value, 10) || 0)))}
+                            className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-white text-center"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Table Max, Currency, Payout Curve, Redraws & TDA 2024 Rules */}
+              <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-3">
+                <span className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider block">Format, Table Cap, Redraws &amp; TDA 2024 Rules</span>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label className="text-xs text-[#9FB3C8] block mb-1">Table Max</label>
+                    <div className="grid grid-cols-5 gap-1">
+                      {[6, 7, 8, 9, 10].map((n) => (
+                        <SatinButton
+                          key={n}
+                          variant={Number(tableMax) === n ? 'primary' : 'secondary'}
+                          type="button"
+                          onClick={() => setTableMax(n)}
+                          className="h-9 rounded-lg text-xs font-semibold text-white"
+                        >
+                          {n}
+                        </SatinButton>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-xs text-[#9FB3C8] block mb-1">Currency</label>
+                    <select
+                      value={currency}
+                      onChange={(e) => setCurrency(e.target.value)}
+                      className="w-full h-9 px-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-[#F2F7FF]"
+                    >
+                      {SUPPORTED_CURRENCIES.map((c) => (
+                        <option key={c.code} value={c.code}>{c.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-xs text-[#9FB3C8] block mb-1">Payout Curve Preset</label>
+                    <select
+                      value={payoutPreset}
+                      onChange={(e) => setPayoutPreset(e.target.value)}
+                      className="w-full h-9 px-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-[#F2F7FF]"
+                    >
+                      {PAYOUT_CURVE_PRESETS.map((p) => (
+                        <option key={p.id} value={p.id}>{p.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs text-[#9FB3C8] block mb-1">Scheduled Redraw Levels (Comma-Separated)</label>
+                    <input
+                      type="text"
+                      value={redrawLevelsInput}
+                      onChange={(e) => setRedrawLevelsInput(e.target.value)}
+                      placeholder="27, 18, 9"
+                      className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-[#F2F7FF]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-[#9FB3C8] block mb-1">TDA 2024 BBA Precedence</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <SatinButton
+                        variant={bbaPrecedence === 'bb_first' ? 'primary' : 'secondary'}
+                        type="button"
+                        onClick={() => setBbaPrecedence('bb_first')}
+                        className="h-9 rounded-lg text-xs font-semibold text-white"
+                      >
+                        BB First (TDA 2024)
+                      </SatinButton>
+                      <SatinButton
+                        variant={bbaPrecedence === 'ante_first' ? 'primary' : 'secondary'}
+                        type="button"
+                        onClick={() => setBbaPrecedence('ante_first')}
+                        className="h-9 rounded-lg text-xs font-semibold text-white"
+                      >
+                        Ante First
+                      </SatinButton>
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="text-xs text-[#9FB3C8] block mb-1">Staff Pool Deduction (%)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="25"
+                      step="0.5"
+                      value={staffPoolPct}
+                      onChange={(e) => setStaffPoolPct(e.target.value)}
+                      className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-[#F2F7FF]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-[#9FB3C8] block mb-1">Promo Drop Deduction (%)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="25"
+                      step="0.5"
+                      value={promoDropPct}
+                      onChange={(e) => setPromoDropPct(e.target.value)}
+                      className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-[#F2F7FF]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Dealer Bonus & Early-Bird Bonus */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-sm font-medium text-white block">Dealer Bonus Add-On</span>
+                      <span className="text-xs text-[#9FB3C8]">Optional Staff Appreciation Chips At Reg</span>
+                    </div>
+                    <SatinButton
+                      variant={dealerBonusEnabled ? 'primary' : 'secondary'}
+                      type="button"
+                      onClick={() => setDealerBonusEnabled((v) => !v)}
+                      aria-label="Toggle Dealer Bonus Add-On"
+                      className="w-12 h-6 rounded-full transition-colors flex-shrink-0"
+                    >
+                      <div className={`w-5 h-5 rounded-full bg-white transition-transform ${dealerBonusEnabled ? 'translate-x-6' : 'translate-x-0.5'}`} />
                     </SatinButton>
                   </div>
+                  {dealerBonusEnabled && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-xs text-[#9FB3C8] block mb-1">Bonus Cost ($)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={dealerBonusCost}
+                          onChange={(e) => setDealerBonusCost(e.target.value)}
+                          className="w-full px-2.5 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-white text-center"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs text-[#9FB3C8] block mb-1">Bonus Chips</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="500"
+                          value={dealerBonusChips}
+                          onChange={(e) => setDealerBonusChips(e.target.value)}
+                          className="w-full px-2.5 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-white text-center"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-sm font-medium text-white block">Early-Bird Bonus</span>
+                      <span className="text-xs text-[#9FB3C8]">Extra Chips For On-Time Seating</span>
+                    </div>
+                    <SatinButton
+                      variant={earlyBirdEnabled ? 'primary' : 'secondary'}
+                      type="button"
+                      onClick={() => setEarlyBirdEnabled((v) => !v)}
+                      aria-label="Toggle Early-Bird Bonus"
+                      className="w-12 h-6 rounded-full transition-colors flex-shrink-0"
+                    >
+                      <div className={`w-5 h-5 rounded-full bg-white transition-transform ${earlyBirdEnabled ? 'translate-x-6' : 'translate-x-0.5'}`} />
+                    </SatinButton>
+                  </div>
+                  {earlyBirdEnabled && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-xs text-[#9FB3C8] block mb-1">Bonus Chips</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="500"
+                          value={earlyBirdChips}
+                          onChange={(e) => setEarlyBirdChips(e.target.value)}
+                          className="w-full px-2.5 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-white text-center"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs text-[#9FB3C8] block mb-1">Cutoff Level</label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={earlyBirdCutoffLevel}
+                          onChange={(e) => setEarlyBirdCutoffLevel(e.target.value)}
+                          className="w-full px-2.5 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-white text-center"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 

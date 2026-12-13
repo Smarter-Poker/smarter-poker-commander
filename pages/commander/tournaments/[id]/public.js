@@ -29,7 +29,7 @@ import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiSha
 import ChipPlaybackChart from '../../../../src/components/commander/tournaments/ChipPlaybackChart';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { getGameVariantLabel } from '../../../../src/components/commander/tournaments/tournamentTemplates';
-import { simulateTournamentRun, formatTournamentCurrency } from '../../../../src/lib/commander/tournamentAnalytics';
+import { simulateTournamentRun, formatTournamentCurrency, normalizeShotClockConfig } from '../../../../src/lib/commander/tournamentAnalytics';
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -190,6 +190,7 @@ export default function TournamentPublic() {
   const [showChipCounts, setShowChipCounts] = useState(false);
   const [showResults, setShowResults] = useState(true);
   const [playerQuery, setPlayerQuery] = useState('');
+  const [seatCardQuery, setSeatCardQuery] = useState('');
   const [copied, setCopied] = useState(false);
   const [posting, setPosting] = useState(false);
   const [posted, setPosted] = useState(false);
@@ -425,7 +426,7 @@ export default function TournamentPublic() {
   const publicCurrency = tSettings.currency || 'USD';
   const publicTableMax = tSettings.table_max || 9;
   const publicFlightLabel = t.flight_label || tSettings.flight_label || null;
-  const publicShotClock = tSettings.shot_clock?.enabled ? tSettings.shot_clock : null;
+  const publicShotClock = normalizeShotClockConfig(t);
   const publicSim = simulateTournamentRun({
     startingChips: Number(t.starting_chips) || 20000,
     expectedEntries: allEntries || 50,
@@ -455,6 +456,20 @@ export default function TournamentPublic() {
         return nm.includes(trimmedQuery) || tbl.includes(trimmedQuery) || String(e.table_number || '') === trimmedQuery;
       })
     : livePlayersSorted;
+
+  const trimmedSeatCardQuery = seatCardQuery.trim().toLowerCase();
+  const seatCardMatches = trimmedSeatCardQuery
+    ? livePlayersSorted
+        .filter((e) => {
+          const nm = getName(e).toLowerCase();
+          const tbl = e.table_number != null ? `table ${e.table_number}` : '';
+          return nm.includes(trimmedSeatCardQuery) || tbl.includes(trimmedSeatCardQuery) || String(e.table_number || '') === trimmedSeatCardQuery;
+        })
+        .slice(0, 5)
+    : [];
+  const resumeLevelLabel = clock?.current_level
+    ? `Level ${clock.current_level}`
+    : (Number(t.current_level) > 0 ? `Level ${Number(t.current_level) + 1}` : 'Level 1');
 
   const pageTitle = t.name ? `${t.name} - ${isCompleted ? 'Results' : isLive ? 'Live' : 'Tournament'}` : 'Tournament';
   const pageDesc = `${t.name || 'Tournament'} - $${t.buyin_amount ?? 0} Buy-In | ${allEntries} Entries | $${prizePool.toLocaleString()} Prize Pool`;
@@ -524,7 +539,7 @@ export default function TournamentPublic() {
             )}
             <span>{publicTableMax}-Max</span>
             {publicSim.maxLateRegBB > 0 && <span>· Max Late Reg {publicSim.maxLateRegBB} BB</span>}
-            {publicShotClock && <span>· {publicShotClock.seconds || 30}s Shot Clock</span>}
+            {publicShotClock.enabled && <span>· Table-Tablet Shot Clock: {publicShotClock.seconds}s</span>}
           </div>
         </div>
 
@@ -628,6 +643,103 @@ export default function TournamentPublic() {
                   </p>
                 </div>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* Live Digital Day 2 / Redraw Seat Card Lookup */}
+        {!isCompleted && livePlayersSorted.length > 0 && (
+          <div className="px-4 mt-3">
+            <div className="bg-[#0A1829] border border-[#1054AE]/60 rounded-2xl p-4 space-y-3" data-testid="digital-seat-card-lookup">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h2 className="text-sm font-bold text-[#FFFFFF]">Digital Day 2 &amp; Redraw Seat Card</h2>
+                  <p className="text-xs text-[#9FB3C8]">Search Your Name To View Your Table, Seat, Stack &amp; Resume Level</p>
+                </div>
+                {publicFlightLabel && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#0C55C0]/30 border border-[#1054AE] text-[#F2F7FF] text-xs font-bold">
+                    {publicFlightLabel}
+                  </span>
+                )}
+              </div>
+              <div className="relative">
+                <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                <input
+                  type="text"
+                  value={seatCardQuery}
+                  onChange={(e) => setSeatCardQuery(e.target.value)}
+                  placeholder="Enter Player Name For Digital Seat Card..."
+                  aria-label="Digital Day 2 Or Redraw Seat Card Search"
+                  className="w-full pl-9 pr-3 py-2.5 bg-[#0D192E] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                />
+              </div>
+              {trimmedSeatCardQuery && seatCardMatches.length === 0 && (
+                <p className="text-xs text-[#9FB3C8] text-center py-2">No Active Or Bagged Entry Matched &ldquo;{seatCardQuery.trim()}&rdquo;</p>
+              )}
+              {seatCardMatches.length > 0 && (
+                <div className="space-y-2.5">
+                  {seatCardMatches.map((entry, idx) => {
+                    const chipsVal = Number(entry.current_chips) || 0;
+                    const bbVal = currentBigBlind > 0 && chipsVal > 0 ? Math.round(chipsVal / currentBigBlind) : null;
+                    const isBagged = entry.status === 'bagged';
+                    const entryFlight = entry.flight_label || entry.metadata?.flight_label || publicFlightLabel || (t.is_multi_day ? `Day ${t.current_day || 2}` : 'Main Event');
+                    return (
+                      <div
+                        key={entry.id || idx}
+                        data-testid="digital-seat-card"
+                        className="rounded-xl bg-[#0D192E] border-2 border-[#1054AE] p-4 space-y-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-[#9FB3C8]">
+                              {isBagged ? 'Bagged Day 2 Seat Card' : 'Live Tournament Seat Card'}
+                            </p>
+                            <p className="text-lg font-extrabold text-[#FFFFFF] truncate">{getName(entry)}</p>
+                          </div>
+                          <span className="px-2.5 py-1 rounded-full bg-[#1054AE]/25 border border-[#1054AE] text-[#F2F7FF] text-xs font-bold flex-shrink-0">
+                            {isBagged ? 'Bagged' : 'Active'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          <div className="bg-[#0A1829] border border-[#1E3A5F] rounded-lg p-2.5 text-center">
+                            <p className="text-[10px] uppercase tracking-wider text-[#9FB3C8] font-bold">Table</p>
+                            <p className="text-xl font-black text-[#FFFFFF] tabular-nums">
+                              {entry.table_number != null ? entry.table_number : 'TBD'}
+                            </p>
+                          </div>
+                          <div className="bg-[#0A1829] border border-[#1E3A5F] rounded-lg p-2.5 text-center">
+                            <p className="text-[10px] uppercase tracking-wider text-[#9FB3C8] font-bold">Seat</p>
+                            <p className="text-xl font-black text-[#FFFFFF] tabular-nums">
+                              {entry.seat_number != null ? entry.seat_number : 'TBD'}
+                            </p>
+                          </div>
+                          <div className="bg-[#0A1829] border border-[#1E3A5F] rounded-lg p-2.5 text-center">
+                            <p className="text-[10px] uppercase tracking-wider text-[#9FB3C8] font-bold">
+                              {isBagged ? 'Bagged Chips' : 'Chip Stack'}
+                            </p>
+                            <p className="text-base font-extrabold text-[#F2F7FF] tabular-nums">
+                              {chipsVal > 0 ? chipsVal.toLocaleString() : '--'}
+                            </p>
+                            {bbVal != null && (
+                              <p className="text-[10px] font-bold text-[#A9BDD1]">{bbVal} BB</p>
+                            )}
+                          </div>
+                          <div className="bg-[#0A1829] border border-[#1E3A5F] rounded-lg p-2.5 text-center">
+                            <p className="text-[10px] uppercase tracking-wider text-[#9FB3C8] font-bold">Flight / Level</p>
+                            <p className="text-xs font-extrabold text-[#F2F7FF] truncate">{entryFlight}</p>
+                            <p className="text-[11px] font-bold text-[#A9BDD1]">{resumeLevelLabel}</p>
+                          </div>
+                        </div>
+                        {t.resume_time && (
+                          <p className="text-[11px] text-[#A9BDD1] text-center">
+                            Resume Time: {new Date(t.resume_time).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}

@@ -1,9 +1,6 @@
 /**
- * Official Printable Structure Sheet Generator
- * Opens a clean print-ready HTML document for any tournament template or event,
- * complete with buy-in breakdown, starting stack & chipset barrels, max-late-reg BB,
- * TDA 2024 rules, redraw schedule, full blind/color-up/dinner/bag-and-tag ladder,
- * and preset payout percentages.
+ * Official Printable Structure Sheet, Series Schedule Brochure & ICM Deal Sign-Off Generators
+ * (WSOP / WPT / MSPT / RunGood Print Style — CSP-Compliant, Zero Inline Event Handlers)
  */
 import {
   formatTournamentCurrency,
@@ -13,7 +10,9 @@ import {
   getDefaultPayoutPreset,
   getDefaultTableMax,
   getDefaultRedrawLevels,
+  normalizeShotClockConfig,
 } from './tournamentAnalytics';
+import { generateQrSvg } from './qrSvg';
 import { getGameVariantLabel } from '../../components/commander/tournaments/tournamentTemplates';
 
 function esc(v) {
@@ -24,7 +23,83 @@ function esc(v) {
     .replace(/"/g, '&quot;');
 }
 
-export function buildPrintableStructureSheetHtml(template = {}, { venueName = 'Club Commander', expectedEntries = 60 } = {}) {
+function safeOrigin(optionsOrigin) {
+  if (typeof optionsOrigin === 'string' && /^https?:\/\//i.test(optionsOrigin.trim())) {
+    return optionsOrigin.trim().replace(/\/+$/, '');
+  }
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return window.location.origin.replace(/\/+$/, '');
+  }
+  return 'https://commander.smarter.poker';
+}
+
+function renderQrBlock(url, caption, size = 84) {
+  if (!url) return '';
+  let svg = '';
+  try {
+    svg = generateQrSvg(url, { size, quietZone: 3, fg: '#0A1829', bg: '#FFFFFF', title: caption });
+  } catch {
+    return '';
+  }
+  return `<div class="qr-card">
+    <div class="qr-svg">${svg}</div>
+    <div class="qr-caption">${esc(caption)}</div>
+  </div>`;
+}
+
+function openPrintPopup(html, width = 900, height = 1050) {
+  if (typeof window === 'undefined') return false;
+  // Open a local blank document and detach the opener before writing to it.
+  // The noopener feature returns null even when the browser opened the window.
+  const win = window.open('about:blank', '_blank', `width=${width},height=${height}`);
+  if (!win) return false;
+  win.opener = null;
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+  setTimeout(() => {
+    try { win.print(); } catch { /* user may close window before print fires */ }
+  }, 250);
+  return true;
+}
+
+const SHARED_PRINT_CSS = `
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif; margin: 20px; color: #0A1829; font-size: 11px; background: #FFFFFF; }
+  .header { border-bottom: 2px solid #0A1829; padding-bottom: 10px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+  h1 { margin: 0; font-size: 18px; color: #0A1829; }
+  .sub { color: #445E77; margin-top: 3px; font-size: 11px; }
+  .qr-card { display: flex; align-items: center; gap: 8px; border: 1px solid #445E77; border-radius: 8px; padding: 5px 8px; background: #FFFFFF; flex-shrink: 0; }
+  .qr-svg { width: 76px; height: 76px; display: flex; align-items: center; justify-content: center; }
+  .qr-svg svg { width: 76px; height: 76px; display: block; }
+  .qr-caption { max-width: 112px; font-size: 9px; font-weight: 700; line-height: 1.3; color: #0A1829; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+  .box { border: 1px solid #A9BDD1; border-radius: 6px; padding: 6px 8px; background: #F2F7FF; }
+  .box label { display: block; font-size: 9px; text-transform: uppercase; color: #445E77; letter-spacing: .04em; font-weight: 700; }
+  .box strong { font-size: 13px; color: #0A1829; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th, td { border-bottom: 1px solid #A9BDD1; padding: 5px 6px; text-align: left; }
+  th { background: #0A1829; color: #FFFFFF; font-size: 10px; text-transform: uppercase; }
+  th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.brk { background: #F2F7FF; }
+  tr.brk.dinner { background: #E3EFFC; }
+  tr.brk.day { background: #D2E4F8; }
+  .badge { display: inline-block; background: #1054AE; color: #FFFFFF; font-size: 9px; padding: 1px 5px; border-radius: 3px; margin-left: 4px; font-weight: 700; }
+  .badge-alert { display: inline-block; background: #EF4444; color: #FFFFFF; font-size: 9px; padding: 1px 5px; border-radius: 3px; font-weight: 700; }
+  .rules { margin-top: 12px; padding: 8px 10px; border: 1px solid #A9BDD1; border-radius: 6px; background: #F2F7FF; line-height: 1.55; }
+  .notice-w2g { margin-top: 12px; padding: 10px 12px; border: 2px solid #EF4444; border-radius: 6px; background: #FFF5F5; color: #0A1829; line-height: 1.5; }
+  .sig-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; margin-top: 22px; }
+  .sig-block { padding-top: 26px; border-bottom: 1.5px solid #0A1829; }
+  .sig-label { margin-top: 4px; font-size: 10px; font-weight: 700; color: #445E77; text-transform: uppercase; }
+  .sig-inline { min-width: 140px; border-bottom: 1px solid #0A1829; display: inline-block; height: 14px; }
+  .print-hint { font-size: 10px; color: #445E77; margin-top: 4px; }
+  @media print { .no-print { display: none !important; } body { margin: 10px; } }
+`;
+
+export function buildPrintableStructureSheetHtml(
+  template = {},
+  { venueName = 'Club Commander', expectedEntries = 60, origin = null, publicUrl = null } = {}
+) {
   const levels = Array.isArray(template.blind_structure) ? template.blind_structure : [];
   const currency = template.currency || template.settings?.currency || 'USD';
   const gv = template.game_variant || template.variant || template.settings?.game_variant || 'nlh';
@@ -37,9 +112,15 @@ export function buildPrintableStructureSheetHtml(template = {}, { venueName = 'C
   const buyin = Number(template.buyin_amount) || 0;
   const fee = Number(template.buyin_fee) || 0;
   const bounty = Number(template.bounty_amount) || 0;
-  const shotClock = template.shot_clock || template.settings?.shot_clock || null;
+  const shotClock = normalizeShotClockConfig(template);
   const dealerBonus = template.dealer_bonus || template.settings?.dealer_bonus || null;
   const payoutPresetId = template.payout_preset || template.settings?.payout_preset || getDefaultPayoutPreset(template);
+
+  const baseOrigin = safeOrigin(origin);
+  const qrUrl = publicUrl
+    || (template.id
+      ? `${baseOrigin}/commander/tournaments/${encodeURIComponent(String(template.id))}/public`
+      : `${baseOrigin}/commander/tournaments`);
 
   const sim = simulateTournamentRun({
     startingChips,
@@ -56,7 +137,6 @@ export function buildPrintableStructureSheetHtml(template = {}, { venueName = 'C
   });
 
   const payoutPreview = computePayoutPreset(payoutPresetId, expectedEntries, 0);
-  // Keep the exact payout curve and percentages. Only its public title changes.
   const payoutLabel = {
     wsop_15: 'Top 15%',
     wpt_prime_12_5: 'Top 12.5%',
@@ -93,7 +173,7 @@ export function buildPrintableStructureSheetHtml(template = {}, { venueName = 'C
   }).join('');
 
   const barrelText = chipset.perPlayer
-    .map((b) => `${b.count} x ${b.denomination >= 1000 ? `${b.denomination / 1000}K` : b.denomination}`)
+    .map((b) => `${b.count} × ${b.denomination >= 1000 ? `${b.denomination / 1000}K` : b.denomination}`)
     .join(', ');
 
   const payoutList = payoutPreview.payouts
@@ -106,36 +186,16 @@ export function buildPrintableStructureSheetHtml(template = {}, { venueName = 'C
 <head>
 <meta charset="utf-8" />
 <title>${esc(template.name || 'Tournament Structure Sheet')}</title>
-<style>
-  * { box-sizing: border-box; }
-  body { font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif; margin: 20px; color: #0b1626; font-size: 11px; }
-  .header { border-bottom: 2px solid #0b1626; padding-bottom: 10px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
-  h1 { margin: 0; font-size: 18px; }
-  .sub { color: #3d5168; margin-top: 3px; font-size: 11px; }
-  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
-  .box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 8px; }
-  .box label { display: block; font-size: 9px; text-transform: uppercase; color: #475569; letter-spacing: .04em; }
-  .box strong { font-size: 13px; }
-  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-  th, td { border-bottom: 1px solid #e2e8f0; padding: 4px 6px; text-align: left; }
-  th { background: #0f172a; color: #fff; font-size: 10px; text-transform: uppercase; }
-  th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
-  tr.brk { background: #f1f5f9; }
-  tr.brk.dinner { background: #dbeafe; }
-  tr.brk.day { background: #bfdbfe; }
-  .badge { display: inline-block; background: #0f172a; color: #fff; font-size: 9px; padding: 1px 4px; border-radius: 3px; margin-left: 4px; }
-  .rules { margin-top: 12px; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; line-height: 1.5; }
-  .print-btn { padding: 6px 14px; background: #1054AE; color: #fff; border: 0; border-radius: 6px; font-weight: 600; cursor: pointer; }
-  @media print { .no-print { display: none !important; } body { margin: 10px; } }
-</style>
+<style>${SHARED_PRINT_CSS}</style>
 </head>
 <body>
   <div class="header">
     <div>
       <h1>${esc(template.name || 'Tournament Structure')}</h1>
       <div class="sub">${esc(venueName)} &middot; ${esc(getGameVariantLabel(gv))} &middot; ${tableMax}-Max${template.flight_label ? ` &middot; ${esc(template.flight_label)}` : ''}</div>
+      <div class="no-print print-hint">Press Cmd/Ctrl + P To Print Or Save PDF</div>
     </div>
-    <div class="no-print" style="font-size:11px;color:#3d5168;">Press Cmd/Ctrl + P To Print Or Save PDF</div>
+    ${renderQrBlock(qrUrl, 'Scan For Live Clock, Payouts & Seat Card')}
   </div>
   <div class="grid">
     <div class="box"><label>Buy-In + Fee</label><strong>${buyin === 0 && fee === 0 ? 'Freeroll' : `${esc(formatTournamentCurrency(buyin, currency))}+${esc(formatTournamentCurrency(fee, currency))}`}${bounty > 0 ? ` (${esc(formatTournamentCurrency(bounty, currency))} Bounty)` : ''}</strong></div>
@@ -158,7 +218,7 @@ export function buildPrintableStructureSheetHtml(template = {}, { venueName = 'C
   </table>
   <div class="rules">
     <div><strong>Starting Chip Barrels:</strong> ${esc(barrelText || 'Standard Room Set')} (${chipset.totalRacks} Racks For ~${chipset.totalBuyins} Total Buy-Ins)</div>
-    <div><strong>Rules &amp; Redraws:</strong> TDA 2024 Rules &middot; ${tableMax}-Max &middot; Redraws At ${esc(redraws.join(' / '))} Players${shotClock?.enabled ? ` &middot; ${shotClock.seconds || 30}s Action Shot Clock (${shotClock.time_bank_chips || 0} Time Banks)` : ''}${dealerBonus?.enabled ? ` &middot; Optional Dealer Bonus ${esc(formatTournamentCurrency(dealerBonus.cost, currency))} For +${Number(dealerBonus.chips).toLocaleString()} Chips` : ''}</div>
+    <div><strong>Rules &amp; Redraws:</strong> TDA 2024 Rules &middot; ${tableMax}-Max &middot; Redraws At ${esc(redraws.join(' / '))} Players${shotClock.enabled ? ` &middot; Table-Tablet Shot Clock: ${shotClock.seconds}s (${shotClock.time_bank_chips} Time Banks)` : ''}${dealerBonus?.enabled ? ` &middot; Optional Dealer Bonus ${esc(formatTournamentCurrency(dealerBonus.cost, currency))} For +${Number(dealerBonus.chips).toLocaleString()} Chips` : ''}</div>
     <div><strong>Payout Schedule (${esc(payoutLabel)}):</strong> ${payoutList}</div>
     ${template.structure_notes ? `<div><strong>Notes:</strong> ${esc(template.structure_notes)}</div>` : ''}
   </div>
@@ -167,18 +227,199 @@ export function buildPrintableStructureSheetHtml(template = {}, { venueName = 'C
 }
 
 export function openPrintableStructureSheet(template, options = {}) {
-  if (typeof window === 'undefined') return false;
   const html = buildPrintableStructureSheetHtml(template, options);
-  // Open a local blank document and detach the opener before writing to it.
-  // The noopener feature returns null even when the browser opened the window.
-  const win = window.open('about:blank', '_blank', 'width=900,height=1050');
-  if (!win) return false;
-  win.opener = null;
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
-  setTimeout(() => {
-    try { win.print(); } catch { /* user may close window before print fires */ }
-  }, 250);
-  return true;
+  return openPrintPopup(html, 900, 1050);
+}
+
+/**
+ * Printable Multi-Event Series Schedule Brochure
+ */
+export function buildPrintableSeriesScheduleHtml(
+  seriesName = 'Championship Series Schedule',
+  events = [],
+  { venueName = 'Club Commander', venueAddress = '', scheduleUrl = null, origin = null, currency = 'USD', notes = '' } = {}
+) {
+  const list = Array.isArray(events) ? events : [];
+  const baseOrigin = safeOrigin(origin);
+  const qrUrl = scheduleUrl || `${baseOrigin}/commander/tournaments`;
+  const totalGuarantee = list.reduce((sum, ev) => sum + (Number(ev?.guaranteed_pool ?? ev?.guarantee) || 0), 0);
+
+  const rowsHtml = list.length === 0
+    ? '<tr><td colspan="7" style="text-align:center;padding:16px;color:#445E77;">No Events Scheduled Yet</td></tr>'
+    : list.map((ev, idx) => {
+        const dt = ev?.scheduled_start ? new Date(ev.scheduled_start) : null;
+        const validDt = dt && Number.isFinite(dt.getTime());
+        const dateStr = ev?.date_label || (validDt ? dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : 'TBD');
+        const timeStr = ev?.time_label || (validDt ? dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : 'TBD');
+        const evCurrency = ev?.currency || ev?.settings?.currency || currency;
+        const buyin = Number(ev?.buyin_amount) || 0;
+        const fee = Number(ev?.buyin_fee) || 0;
+        const gtd = Number(ev?.guaranteed_pool ?? ev?.guarantee) || 0;
+        const stack = Number(ev?.starting_chips) || 0;
+        const gv = ev?.game_variant || ev?.variant || ev?.settings?.game_variant || 'nlh';
+        const fmt = [getGameVariantLabel(gv), ev?.tournament_type ? String(ev.tournament_type).replace(/_/g, ' ') : '', ev?.flight_label || ev?.settings?.flight_label || '']
+          .filter(Boolean)
+          .join(' · ');
+        const shotClock = normalizeShotClockConfig(ev || {});
+
+        return `<tr>
+          <td><strong>#${esc(ev?.event_number || (idx + 1))}</strong></td>
+          <td><div><strong>${esc(dateStr)}</strong></div><div style="color:#445E77;font-size:10px;">${esc(timeStr)}</div></td>
+          <td>
+            <div><strong>${esc(ev?.name || `Event ${idx + 1}`)}</strong></div>
+            <div style="color:#445E77;font-size:10px;">${esc(fmt)}${shotClock.enabled ? ` &middot; Table-Tablet Shot Clock: ${shotClock.seconds}s` : ''}</div>
+          </td>
+          <td class="num"><strong>${buyin === 0 && fee === 0 ? 'Freeroll' : `${esc(formatTournamentCurrency(buyin, evCurrency))}${fee > 0 ? `+${esc(formatTournamentCurrency(fee, evCurrency))}` : ''}`}</strong></td>
+          <td class="num">${gtd > 0 ? `<strong>${esc(formatTournamentCurrency(gtd, evCurrency))}</strong>` : '-'}</td>
+          <td class="num">${stack > 0 ? stack.toLocaleString() : '-'}</td>
+          <td class="num">${Number(ev?.late_registration_levels) > 0 ? `L${Number(ev.late_registration_levels)}` : '-'}</td>
+        </tr>`;
+      }).join('');
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${esc(seriesName)}</title>
+<style>${SHARED_PRINT_CSS}</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>${esc(seriesName)}</h1>
+      <div class="sub">${esc(venueName)}${venueAddress ? ` &middot; ${esc(venueAddress)}` : ''} &middot; ${list.length} Scheduled Event${list.length === 1 ? '' : 's'}${totalGuarantee > 0 ? ` &middot; ${esc(formatTournamentCurrency(totalGuarantee, currency))} Total Guarantees` : ''}</div>
+      <div class="no-print print-hint">Press Cmd/Ctrl + P To Print Or Save Series Brochure PDF</div>
+    </div>
+    ${renderQrBlock(qrUrl, 'Scan For Live Clocks, Structures & Seat Cards')}
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Evt</th>
+        <th>Date / Time</th>
+        <th>Event &amp; Format</th>
+        <th class="num">Buy-In</th>
+        <th class="num">Guarantee</th>
+        <th class="num">Starting Stack</th>
+        <th class="num">Late Reg</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+  <div class="rules">
+    <div><strong>Official Series Notice:</strong> TDA 2024 Rules Govern All Events. Structures, Guarantees, And Starting Times Subject To Tournament Director Approval.</div>
+    ${notes ? `<div><strong>Series Notes:</strong> ${esc(notes)}</div>` : ''}
+  </div>
+</body>
+</html>`;
+}
+
+export function openPrintableSeriesSchedule(seriesName, events = [], options = {}) {
+  const html = buildPrintableSeriesScheduleHtml(seriesName, events, options);
+  return openPrintPopup(html, 960, 1050);
+}
+
+/**
+ * Printable ICM / Chip-Chop Deal Sign-Off Sheet
+ */
+export function buildPrintableDealSheetHtml(
+  tournament = {},
+  dealResult = {},
+  { venueName = 'Club Commander', directorName = '', origin = null } = {}
+) {
+  const currency = tournament?.currency || tournament?.settings?.currency || 'USD';
+  const buyinCost = (Number(tournament?.buyin_amount) || 0) + (Number(tournament?.buyin_fee) || 0);
+  const players = Array.isArray(dealResult?.players) ? dealResult.players : [];
+  const totalPool = Number(dealResult?.totalPool ?? dealResult?.total_pool ?? 0);
+  const savedForFirst = Number(dealResult?.savedForFirst ?? dealResult?.saved_for_first ?? 0);
+  const distributablePool = Number(dealResult?.distributablePool ?? dealResult?.distributable_pool ?? Math.max(0, totalPool - savedForFirst));
+  const modeRaw = String(dealResult?.mode || 'icm').toLowerCase();
+  const modeLabel = modeRaw === 'chip_chop' ? 'Chip Chop' : modeRaw === 'even' ? 'Even Split' : 'ICM (Malmuth-Harville)';
+  const stamp = new Date();
+  const totalChips = players.reduce((s, p) => s + (Number(p?.chips) || 0), 0);
+
+  let anyW2G = false;
+  const rowsHtml = players.map((p, idx) => {
+    const chips = Number(p?.chips) || 0;
+    const chipPct = p?.chipPct != null
+      ? Number(p.chipPct).toFixed(2)
+      : (totalChips > 0 ? ((chips / totalChips) * 100).toFixed(2) : '0.00');
+    const agreed = Math.round(Number(p?.dealAmount ?? p?.agreedPayout ?? p?.amount ?? 0));
+    const netProfit = agreed - buyinCost;
+    const requiresW2G = netProfit > 5000;
+    if (requiresW2G) anyW2G = true;
+    return `<tr>
+      <td><strong>#${idx + 1}</strong></td>
+      <td><strong>${esc(p?.name || p?.player_name || `Player ${idx + 1}`)}</strong></td>
+      <td class="num">${chips.toLocaleString()}</td>
+      <td class="num">${esc(chipPct)}%</td>
+      <td class="num"><strong>${esc(formatTournamentCurrency(agreed, currency))}</strong></td>
+      <td>${requiresW2G ? '<span class="badge-alert">W-2G Required</span>' : 'Standard'}</td>
+      <td><span class="sig-inline"></span></td>
+    </tr>`;
+  }).join('');
+
+  const baseOrigin = safeOrigin(origin);
+  const qrUrl = tournament?.id
+    ? `${baseOrigin}/commander/tournaments/${encodeURIComponent(String(tournament.id))}/public`
+    : `${baseOrigin}/commander/tournaments`;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Deal Sign-Off Sheet - ${esc(tournament?.name || 'Tournament')}</title>
+<style>${SHARED_PRINT_CSS}</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>Official Tournament Deal Sign-Off Sheet</h1>
+      <div class="sub">${esc(venueName)} &middot; ${esc(tournament?.name || 'Tournament')} &middot; ${esc(modeLabel)} &middot; ${esc(stamp.toLocaleDateString('en-US'))} ${esc(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</div>
+      <div class="no-print print-hint">Press Cmd/Ctrl + P To Print Official Deal Agreement</div>
+    </div>
+    ${renderQrBlock(qrUrl, 'Scan For Official Tournament Record', 72)}
+  </div>
+  <div class="grid">
+    <div class="box"><label>Deal Method</label><strong>${esc(modeLabel)}</strong></div>
+    <div class="box"><label>Remaining Prize Pool</label><strong>${esc(formatTournamentCurrency(totalPool, currency))}</strong></div>
+    <div class="box"><label>Saved For 1st Place</label><strong>${esc(formatTournamentCurrency(savedForFirst, currency))}</strong></div>
+    <div class="box"><label>Distributed Now</label><strong>${esc(formatTournamentCurrency(distributablePool, currency))}</strong></div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Player Name</th>
+        <th class="num">Chip Stack</th>
+        <th class="num">Chip %</th>
+        <th class="num">Agreed Payout</th>
+        <th>Tax Notice</th>
+        <th>Player Signature</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml || '<tr><td colspan="7" style="text-align:center;padding:16px;color:#445E77;">No Players In Deal</td></tr>'}</tbody>
+  </table>
+  ${savedForFirst > 0 ? `<div class="rules"><strong>Play-For-First Provision:</strong> All signatories agree that <strong>${esc(formatTournamentCurrency(savedForFirst, currency))}</strong> plus the championship trophy/title remains in play for the eventual 1st place finisher.</div>` : ''}
+  ${anyW2G ? `<div class="notice-w2g"><strong>IRS Form W-2G Tax Reporting Notice (Net Winnings &gt; $5,000):</strong> One or more agreed payouts exceed $5,000 net of the ${esc(formatTournamentCurrency(buyinCost, currency))} tournament buy-in. Valid government photo ID and SSN/ITIN are required at the cage prior to disbursement. Failure to provide TIN requires mandatory 24% federal backup withholding.</div>` : ''}
+  <div class="rules">
+    <div><strong>Binding Agreement:</strong> By signing above, all remaining players voluntarily and irrevocably agree to redistribute the remaining prize pool as itemized above in accordance with house policy and TDA 2024 rules.</div>
+  </div>
+  <div class="sig-grid">
+    <div>
+      <div class="sig-block"></div>
+      <div class="sig-label">Tournament Director Signature${directorName ? ` (${esc(directorName)})` : ''}</div>
+    </div>
+    <div>
+      <div class="sig-block"></div>
+      <div class="sig-label">Cage / Floor Witness Signature &amp; Badge #</div>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+export function openPrintableDealSheet(tournament, dealResult, options = {}) {
+  const html = buildPrintableDealSheetHtml(tournament, dealResult, options);
+  return openPrintPopup(html, 920, 1050);
 }

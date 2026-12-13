@@ -41,7 +41,12 @@ import { isWithinTvQuietHours, isTvSecondaryAudioMuted, resolveTvVoicePolicy } f
 import { useVenueBilingualMode } from '../../../../src/lib/commander/tvBilingual';
 import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
 import { getGameVariantLabel } from '../../../../src/components/commander/tournaments/tournamentTemplates';
-import { getActiveMixedGame, formatTournamentCurrency, getMilestoneAnnouncement } from '../../../../src/lib/commander/tournamentAnalytics';
+import {
+  getActiveMixedGame,
+  formatTournamentCurrency,
+  getMilestoneAnnouncement,
+  normalizeShotClockConfig,
+} from '../../../../src/lib/commander/tournamentAnalytics';
 import {
   DEFAULT_ANNOUNCER_VOICE,
   ANNOUNCER_VOICE_EVENT,
@@ -734,6 +739,7 @@ export default function ClockDisplay() {
               final_table: mergedTourney.status === 'final_table',
             },
             currentMessage: cData.currentMessage || null,
+            clock_meta: cData.clock_meta || cData.meta || (cData.mystery_bounty_reveal ? { mystery_bounty_reveal: cData.mystery_bounty_reveal } : null),
             preset: cData.preset,
             tables: [],
           };
@@ -1600,11 +1606,12 @@ export default function ClockDisplay() {
     : null;
 
   const tSettings = asObject(t.settings);
+  const clockMeta = asObject(data.clock_meta || clock.meta || clockState);
   const gameVariant = tSettings.game_variant || t.variant || 'nlh';
   const clockCurrency = tSettings.currency || 'USD';
   const flightLabel = t.flight_label || tSettings.flight_label || null;
   const tableMax = tSettings.table_max || 9;
-  const shotClockCfg = tSettings.shot_clock?.enabled ? tSettings.shot_clock : null;
+  const shotClockCfg = normalizeShotClockConfig(t);
   const mixedGameInfo = getActiveMixedGame(gameVariant, Math.max(0, (currentLevel || 1) - 1));
   const mysteryEnvelopes = asArray(tSettings.mystery_bounty?.tiers?.length ? tSettings.mystery_bounty.tiers : tSettings.mystery_bounty_envelopes);
   const mysteryTopRemaining = mysteryEnvelopes.reduce((max, tier) => {
@@ -1613,6 +1620,29 @@ export default function ClockDisplay() {
     const rem = Math.max(0, total - drawn);
     return rem > 0 ? Math.max(max, Number(tier?.amount) || 0) : max;
   }, 0);
+  const rawMysteryReveal = clockMeta?.mystery_bounty_reveal
+    || clock?.mystery_bounty_reveal
+    || data?.mystery_bounty_reveal
+    || tSettings.mystery_bounty?.latest_reveal
+    || null;
+  const mysteryRevealActive = Boolean(
+    rawMysteryReveal
+    && typeof rawMysteryReveal === 'object'
+    && (Number(rawMysteryReveal.amount ?? rawMysteryReveal.pulled_amount ?? 0) > 0 || rawMysteryReveal.winner_name || rawMysteryReveal.player_name)
+    && (!rawMysteryReveal.expires_at || !effectiveNowMs || new Date(rawMysteryReveal.expires_at).getTime() > effectiveNowMs)
+  );
+  const mysteryRevealAmount = mysteryRevealActive
+    ? Number(rawMysteryReveal.amount ?? rawMysteryReveal.pulled_amount ?? 0)
+    : 0;
+  const mysteryRevealTier = mysteryRevealActive
+    ? (rawMysteryReveal.tier_label || rawMysteryReveal.tier || 'Mystery Envelope')
+    : '';
+  const mysteryRevealWinner = mysteryRevealActive
+    ? (rawMysteryReveal.winner_name || rawMysteryReveal.player_name || 'Player')
+    : '';
+  const mysteryRevealTopRemaining = mysteryRevealActive
+    ? Number(rawMysteryReveal.top_bounty_remaining ?? rawMysteryReveal.top_remaining ?? mysteryTopRemaining)
+    : mysteryTopRemaining;
   const currentIsDinnerBreak = Boolean(currentRow?.is_dinner_break) || /dinner/i.test(String(currentRow?.label || ''));
   const currentIsDayBreak = Boolean(currentRow?.is_day_break) || /bag\s*&\s*tag|end\s+of\s+day/i.test(String(currentRow?.label || ''));
 
@@ -1626,7 +1656,7 @@ export default function ClockDisplay() {
     (gameVariant && gameVariant !== 'nlh')
     || flightLabel
     || tableMax !== 9
-    || shotClockCfg
+    || shotClockCfg.enabled
     || mixedGameInfo
     || mysteryTopRemaining > 0
   );
@@ -1946,11 +1976,11 @@ export default function ClockDisplay() {
           />
         </div>
 
-        {/* ===== EVENT META STRIP (VARIANT / FLIGHT / MIXED ROTATION / SHOT CLOCK / MYSTERY BOUNTY) ===== */}
+        {/* ===== EVENT META STRIP (VARIANT / FLIGHT / MIXED ROTATION / STATIC TABLE-TABLET SHOT CLOCK / MYSTERY BOUNTY) ===== */}
         {showMetaStrip && (
           <div style={{
             display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 14,
-            padding: '6px 18px', background: 'rgba(10, 24, 41, 0.88)', borderBottom: '1px solid rgba(16, 84, 174, 0.45)',
+            padding: '6px 18px', background: 'rgba(10, 24, 41, 0.92)', borderBottom: '1px solid rgba(16, 84, 174, 0.45)',
             fontSize: 14, fontWeight: 700, color: '#F2F7FF', letterSpacing: '0.04em'
           }}>
             <span>{getGameVariantLabel(gameVariant)}</span>
@@ -1959,11 +1989,57 @@ export default function ClockDisplay() {
             {mixedGameInfo && (
               <span>· Now Playing: {mixedGameInfo.current.label} (Next: {mixedGameInfo.next.code})</span>
             )}
-            {shotClockCfg && (
-              <span>· {shotClockCfg.seconds || 30}s Shot Clock{shotClockCfg.time_bank_chips > 0 ? ` (${shotClockCfg.time_bank_chips} Time Banks)` : ''}</span>
+            {shotClockCfg.enabled && (
+              <span>· Table-Tablet Shot Clock: {shotClockCfg.seconds}s{shotClockCfg.time_bank_chips > 0 ? ` (${shotClockCfg.time_bank_chips} Time Banks)` : ''}</span>
             )}
             {mysteryTopRemaining > 0 && (
               <span>· Top Mystery Bounty Remaining: {formatTournamentCurrency(mysteryTopRemaining, clockCurrency)}</span>
+            )}
+          </div>
+        )}
+
+        {/* ===== MYSTERY BOUNTY ENVELOPE PULL REVEAL SPLASH ===== */}
+        {mysteryRevealActive && (
+          <div
+            role="status"
+            data-testid="mystery-bounty-reveal-splash"
+            style={{
+              flexShrink: 0,
+              background: 'linear-gradient(90deg, #0A1829 0%, #0C55C0 50%, #0A1829 100%)',
+              borderBottom: '2px solid #F2F7FF',
+              padding: '10px 24px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 18,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+              <span style={{
+                padding: '4px 10px',
+                borderRadius: 6,
+                background: '#0A1829',
+                border: '1px solid #F2F7FF',
+                color: '#F2F7FF',
+                fontSize: 12,
+                fontWeight: 800,
+                textTransform: 'uppercase',
+                letterSpacing: '0.08em',
+              }}>
+                Mystery Bounty Pull · {mysteryRevealTier}
+              </span>
+              <span style={{ fontSize: 28, fontWeight: 900, color: '#FFFFFF', fontVariantNumeric: 'tabular-nums' }}>
+                {formatTournamentCurrency(mysteryRevealAmount, clockCurrency)}
+              </span>
+              <span style={{ fontSize: 20, fontWeight: 700, color: '#F2F7FF' }}>
+                Won By {mysteryRevealWinner}
+              </span>
+            </div>
+            {mysteryRevealTopRemaining > 0 && (
+              <div style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF' }}>
+                Top Bounty Remaining: <strong style={{ color: '#FFFFFF' }}>{formatTournamentCurrency(mysteryRevealTopRemaining, clockCurrency)}</strong>
+              </div>
             )}
           </div>
         )}
