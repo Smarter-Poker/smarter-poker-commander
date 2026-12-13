@@ -6,7 +6,8 @@
  * Owns top-level state, auth/role, hardware wedge scan listener, header, tab bar,
  * PrintQueueAlertDrawer, PendingSyncBanner, and AutomationPauseBanner.
  */
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -104,7 +105,7 @@ export default function CompSystem() {
   useEffect(() => { busEmit.sessionStart('commander-comps'); }, []);
 
   const [tab, setTab] = useState('dashboard');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [syncVenueId] = useState(() => getVenueId());
 
@@ -177,7 +178,7 @@ export default function CompSystem() {
   const canManageExpiry = canDo(staffRole, 'comp.expiry');
   const [toast, setToast] = useState(null);
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (typeof window === 'undefined') return;
     const rawSession = getStaffSession();
     if (!rawSession) { router.replace('/commander/login'); return; }
@@ -322,8 +323,8 @@ export default function CompSystem() {
 
   const fetchData = useCallback(async () => {
     const venueId = getVenueId();
-    if (!venueId) return;
-    if (tab === 'rates') { await loadCompRates(); return; }
+    if (!venueId) { setLoading(false); return; }
+    if (tab === 'rates') { setLoading(false); await loadCompRates(); return; }
     if (tab === 'dashboard') loadExpiryReport();
     const seq = ++fetchSeqRef.current;
     setLoading(true);

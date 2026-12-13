@@ -634,23 +634,23 @@ export default function TimeClock() {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="cmd-panel p-3 text-center">
               <Users className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
-              <div className="text-xl font-bold text-white">{summary.on_shift}</div>
+              <div className="text-xl font-bold text-white">{loading && entries.length === 0 ? '--' : summary.on_shift}</div>
               <div className="text-xs text-[#BDD0E2]">On Shift</div>
             </div>
             <div className="cmd-panel p-3 text-center">
               <Coffee className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
-              <div className="text-xl font-bold text-white">{summary.on_break || 0}</div>
+              <div className="text-xl font-bold text-white">{loading && entries.length === 0 ? '--' : (summary.on_break || 0)}</div>
               <div className="text-xs text-[#BDD0E2]">On Break</div>
             </div>
             <div className="cmd-panel p-3 text-center">
               <Timer className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
-              <div className="text-xl font-bold text-white">{summary.total_hours}h</div>
+              <div className="text-xl font-bold text-white">{loading && entries.length === 0 ? '--' : `${summary.total_hours}h`}</div>
               <div className="text-xs text-[#BDD0E2]">Total Hours</div>
             </div>
             <div className="cmd-panel p-3 text-center">
               <UserCheck className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
               <div className="text-xl font-bold text-white">
-                {summary.overtime_hours > 0 ? (
+                {loading && entries.length === 0 ? '--' : summary.overtime_hours > 0 ? (
                   <span className="text-[#EF4444]">{summary.overtime_hours}h</span>
                 ) : (
                   summary.total_entries

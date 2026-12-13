@@ -55,6 +55,7 @@ const SCREEN_TO_PATH = {
   combined: '/commander/displays/combined',
   stream_overlay: '/commander/displays/stream-overlay',
   l_bar: '/commander/displays/l-bar',
+  'floor-wallboard': '/commander/displays/floor-wallboard',
 };
 
 let cachedAppVersion = '';

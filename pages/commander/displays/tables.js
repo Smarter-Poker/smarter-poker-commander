@@ -268,7 +268,7 @@ export default function TablesDisplay() {
     } catch { /* ignore */ }
     try {
       const staff = getStaffData();
-      setHasStaffSession(Boolean(staff));
+      setHasStaffSession(Boolean(staff && (staff.id || staff.venue_id || staff.role)));
       const resolvedVid = router.query.venue_id || router.query.venue || staff?.venue_id || getVenueId() || null;
       if (resolvedVid) {
         setVenueId(resolvedVid);
