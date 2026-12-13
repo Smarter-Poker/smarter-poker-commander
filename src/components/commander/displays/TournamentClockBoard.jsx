@@ -41,6 +41,7 @@ export default function TournamentClockBoard({ countdown, level, status, totalEn
   prizePool, payouts = [], nextBreak, colorUp, leaders = [], qr, onTimerClick,
   showPrizePool = true, showPayouts = true, denominations, payoutPage = 0, tr = (s) => s }) {
   const top10 = leaders.slice(0, 10);
+  const prizeAmount = money(prizePool);
   const timerText = String(countdown);
   // Allocate room for the wide tabular digits and colons in longer times.
   const timerWidth = [...timerText].reduce((width, char) => width + (char === ':' ? 0.35 : 0.62), 0);
@@ -70,7 +71,10 @@ export default function TournamentClockBoard({ countdown, level, status, totalEn
         </div>
       </section>
       <aside className={styles.right} aria-label="Tournament Payouts And Break">
-        {showPrizePool && <div className={styles.compact}><span>{tr('Prize Pool')}</span><strong>{money(prizePool)}</strong></div>}
+        {showPrizePool && <div className={`${styles.compact} ${styles.prizePool}`}>
+          <span>{tr('Prize Pool')}</span>
+          <strong style={prizeAmount.length > 12 ? { fontSize: `min(2.45cqw, ${36 / prizeAmount.length}cqw)` } : undefined}>{prizeAmount}</strong>
+        </div>}
         {showPayouts && <section className={styles.payouts} aria-label="Remaining Payouts"><h2>{tr('Payouts')}</h2>
           <ContinuousClockTicker axis="y" count={payouts.length} manual={payoutPage} viewportClass={styles.payoutViewport} label="Payout List">
             {payouts.length ? payouts.map((p, index) => <div className={styles.payoutRow} key={p.place || index}>

@@ -930,7 +930,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
           {router.query.device_id && !isPreview && <span>· Reconnecting Automatically</span>}
           {venueId && <button onClick={e => { e.stopPropagation(); fetchData(); }}><RefreshCw size={15} /> Retry</button>}
         </div>}
-        <section className={styles.grid} aria-label="Game Queues" ref={boardRef} style={{ '--columns': Math.max(1, visibleGames.length) }}>
+        <section className={styles.grid} aria-label="Game Queues" ref={boardRef} style={{ '--columns': capacity.columns }}>
           {gameEntries.length === 0 && <div className={styles.empty}><Users size={36} />
             <p>{fetchError && !boardLoaded ? 'Waiting For Live Connection' : tr('No Games Currently Running')}</p>
           </div>}
@@ -941,7 +941,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
             const firstRow = Math.min(offset, Math.max(0, (Math.ceil(entries.length / capacity.rows) - 1) * capacity.rows));
             const visible = entries.slice(firstRow, firstRow + capacity.rows);
             return <article key={label} aria-label={label} className={styles.card}>
-              <div className={styles.cardHeader}><h2 style={{ fontSize: `max(22px, min(calc(clamp(22px, var(--tv-stage-w, 100vw) * .031, 56px) * var(--type-scale)), calc((100cqw - 16px) / ${Math.max(1, label.length * .62)})))` }}>{label}</h2><span>{tr(`${waiting.length} Waiting`)}</span></div>
+              <div className={styles.cardHeader}><h2 style={{ fontSize: `max(22px, min(var(--game-heading-size), calc((100cqw - 16px) / ${Math.max(1, label.length * .62)})))` }}>{label}</h2><span>{tr(`${waiting.length} Waiting`)}</span></div>
               <div className={styles.tableLine}>
                 <span>{tableNums.length ? tr(tableNums.length === 1 ? 'Table' : 'Tables') + ' ' + tableNums.join(' · ') : tr('Interest List')}</span>
                 {estWaitMin > 0 && <span>Est. {estWaitMin} Min</span>}
@@ -974,6 +974,9 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
               </ol>
             </article>;
           })}
+          {visibleGames.length > 0 && Array.from({ length: capacity.columns - visibleGames.length }, (_, index) => (
+            <div key={index} className={`${styles.card} ${styles.vacantColumn}`} aria-hidden="true" />
+          ))}
         </section>
         <footer aria-label="Player Display Footer" className={styles.footer}>
           <FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} showPoweredBy={true}

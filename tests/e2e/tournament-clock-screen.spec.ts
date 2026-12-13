@@ -357,6 +357,23 @@ for (const size of [{width:1920,height:1080},{width:1280,height:720}]) {
     const payouts=page.getByRole('region',{name:'Remaining Payouts'});
     await expect(payouts.locator('[data-scrolling="true"]')).toHaveCount(1);
     const leaders=page.getByRole('region',{name:'Top 10 Chip Leaders'});
+    await expect(leaders.getByRole('heading')).toHaveCSS('clip-path', 'none');
+    await expect(leaders.getByRole('heading')).toHaveCSS('border-right-style', 'solid');
+    const prize = page.getByText('Prize Pool', { exact: true });
+    await expect(prize).toBeVisible();
+    const centering = await prize.evaluate(label => {
+      const frame = label.parentElement!.getBoundingClientRect();
+      const value = label.nextElementSibling!;
+      const text = document.createRange();
+      text.selectNodeContents(value);
+      const amount = text.getBoundingClientRect();
+      return {
+        offset: Math.abs((frame.left + frame.right - amount.left - amount.right) / 2),
+        fits: amount.left >= frame.left && amount.right <= frame.right,
+      };
+    });
+    expect(centering.offset).toBeLessThan(2);
+    expect(centering.fits).toBe(true);
     await expect(leaders.getByText('Stack 10',{exact:true}).first()).toBeAttached();
     await expect(leaders.getByText('Stack 11',{exact:true})).toHaveCount(0);
     const footer=await page.locator('[data-tv-bottom-bar]').boundingBox();
