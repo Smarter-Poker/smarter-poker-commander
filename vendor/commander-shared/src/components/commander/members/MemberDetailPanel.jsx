@@ -573,7 +573,7 @@ function drawIdImageWatermark(ctx, width, height, verifierName, now = new Date()
             minute: '2-digit',
         })
         : '';
-    const text = stamp ? `Viewed by ${name} \u2022 ${stamp}` : `Viewed by ${name}`;
+    const text = stamp ? `Viewed By ${name} \u2022 ${stamp}` : `Viewed By ${name}`;
     const fontSize = Math.max(12, Math.min(28, Math.round(Math.min(width, height) * 0.042)));
 
     ctx.save();
