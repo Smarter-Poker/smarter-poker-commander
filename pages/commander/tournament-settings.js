@@ -253,7 +253,7 @@ export default function TournamentSettingsPage() {
 
     const handleRollbackVersion = async (tpl, targetVersion) => {
         if (!venue?.id || !tpl?.id || rollingBackId) return;
-        const ok = await confirmAction({
+        const ok = await requestConfirm({
             title: 'Rollback Template Version',
             message: `Rollback "${tpl.name}" To Version ${targetVersion}? Current Settings Will Be Archived In History.`,
             confirmText: 'Rollback',

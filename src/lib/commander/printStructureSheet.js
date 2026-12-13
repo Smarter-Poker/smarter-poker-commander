@@ -13,7 +13,7 @@ import {
   normalizeShotClockConfig,
 } from './tournamentAnalytics';
 import { generateQrSvg } from './qrSvg';
-import { getGameVariantLabel, getTourLabel } from '../../components/commander/tournaments/tournamentTemplates';
+import { getGameVariantLabel } from '../../components/commander/tournaments/tournamentTemplates';
 
 function esc(v) {
   return String(v ?? '')
@@ -137,6 +137,11 @@ export function buildPrintableStructureSheetHtml(
   });
 
   const payoutPreview = computePayoutPreset(payoutPresetId, expectedEntries, 0);
+  const payoutLabel = {
+    wsop_15: 'Top 15%',
+    wpt_prime_12_5: 'Top 12.5%',
+    mspt_11: 'Top 11%',
+  }[payoutPreview.preset] || payoutPreview.label;
   const hasLimits = levels.some((r) => !r?.is_break && Number(r?.big_bet) > 0);
 
   let playNum = 0;
@@ -187,7 +192,7 @@ export function buildPrintableStructureSheetHtml(
   <div class="header">
     <div>
       <h1>${esc(template.name || 'Tournament Structure')}</h1>
-      <div class="sub">${esc(venueName)} &middot; ${esc(getTourLabel(template.tour))} &middot; ${esc(getGameVariantLabel(gv))} &middot; ${tableMax}-Max${template.flight_label ? ` &middot; ${esc(template.flight_label)}` : ''}</div>
+      <div class="sub">${esc(venueName)} &middot; ${esc(getGameVariantLabel(gv))} &middot; ${tableMax}-Max${template.flight_label ? ` &middot; ${esc(template.flight_label)}` : ''}</div>
       <div class="no-print print-hint">Press Cmd/Ctrl + P To Print Or Save PDF</div>
     </div>
     ${renderQrBlock(qrUrl, 'Scan For Live Clock, Payouts & Seat Card')}
@@ -214,7 +219,7 @@ export function buildPrintableStructureSheetHtml(
   <div class="rules">
     <div><strong>Starting Chip Barrels:</strong> ${esc(barrelText || 'Standard Room Set')} (${chipset.totalRacks} Racks For ~${chipset.totalBuyins} Total Buy-Ins)</div>
     <div><strong>Rules &amp; Redraws:</strong> TDA 2024 Rules &middot; ${tableMax}-Max &middot; Redraws At ${esc(redraws.join(' / '))} Players${shotClock.enabled ? ` &middot; Table-Tablet Shot Clock: ${shotClock.seconds}s (${shotClock.time_bank_chips} Time Banks)` : ''}${dealerBonus?.enabled ? ` &middot; Optional Dealer Bonus ${esc(formatTournamentCurrency(dealerBonus.cost, currency))} For +${Number(dealerBonus.chips).toLocaleString()} Chips` : ''}</div>
-    <div><strong>Payout Schedule (${esc(payoutPreview.label)}):</strong> ${payoutList}</div>
+    <div><strong>Payout Schedule (${esc(payoutLabel)}):</strong> ${payoutList}</div>
     ${template.structure_notes ? `<div><strong>Notes:</strong> ${esc(template.structure_notes)}</div>` : ''}
   </div>
 </body>
