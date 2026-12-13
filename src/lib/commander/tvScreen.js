@@ -71,8 +71,10 @@ export function isObsOverlayUrl(search = '', pathname = '') {
 
 /**
  * Gently orbits the root TV stage +-3px across 8 points every 4 minutes to
- * prevent OLED/LED burn-in. Honors prefers-reduced-motion and skips OBS
- * overlay URLs (?overlay=1, ?bg=transparent, /stream-overlay).
+ * prevent OLED/LED burn-in. Honors prefers-reduced-motion, skips OBS overlay
+ * URLs (?overlay=1, ?bg=transparent, /stream-overlay), and yields inline
+ * transform when TvViewportFitController's CSS keyframe orbit
+ * (html[data-tv-burn-in-orbit="1"]) already owns burn-in motion on the stage.
  */
 export function useBurnInOrbiter({
   enabled = true,
@@ -83,6 +85,7 @@ export function useBurnInOrbiter({
   const [step, setStep] = useState(0);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [isObsOverlay, setIsObsOverlay] = useState(false);
+  const [cssOrbitManaged, setCssOrbitManaged] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -107,7 +110,28 @@ export function useBurnInOrbiter({
       mq.addListener(onMotionChange);
     }
 
+    const syncCssOrbit = () => {
+      try {
+        setCssOrbitManaged(
+          typeof document !== 'undefined' && document.documentElement?.dataset?.tvBurnInOrbit === '1'
+        );
+      } catch {
+        setCssOrbitManaged(false);
+      }
+    };
+    syncCssOrbit();
+
+    let cssObserver = null;
+    if (typeof document !== 'undefined' && document.documentElement && typeof MutationObserver !== 'undefined') {
+      cssObserver = new MutationObserver(syncCssOrbit);
+      cssObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-tv-burn-in-orbit'],
+      });
+    }
+
     return () => {
+      if (cssObserver) cssObserver.disconnect();
       if (mq && typeof mq.removeEventListener === 'function') {
         mq.removeEventListener('change', onMotionChange);
       } else if (mq && typeof mq.removeListener === 'function') {
@@ -117,9 +141,10 @@ export function useBurnInOrbiter({
   }, [search, pathname]);
 
   const active = Boolean(enabled && !reducedMotion && !isObsOverlay);
+  const jsOrbitActive = Boolean(active && !cssOrbitManaged);
 
   useEffect(() => {
-    if (!active) {
+    if (!jsOrbitActive) {
       setStep(0);
       return undefined;
     }
@@ -128,10 +153,10 @@ export function useBurnInOrbiter({
       setStep((prev) => (prev + 1) % TV_ORBITER_POINTS.length);
     }, safeMs);
     return () => clearInterval(timer);
-  }, [active, intervalMs]);
+  }, [jsOrbitActive, intervalMs]);
 
-  const offset = computeOrbiterOffset(step, { enabled: active });
-  const style = active && (offset.x !== 0 || offset.y !== 0)
+  const offset = computeOrbiterOffset(step, { enabled: jsOrbitActive });
+  const style = jsOrbitActive && (offset.x !== 0 || offset.y !== 0)
     ? {
         transform: `translate3d(${offset.x}px, ${offset.y}px, 0)`,
         transition: 'transform 1.2s ease',
@@ -143,6 +168,7 @@ export function useBurnInOrbiter({
     y: offset.y,
     step,
     active,
+    cssOrbitManaged,
     style,
   };
 }

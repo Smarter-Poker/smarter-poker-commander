@@ -11,7 +11,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import { Trophy, Search, Users, Loader2, CheckCircle2, AlertTriangle, DollarSign, UserPlus, RotateCcw, X, Printer, ListChecks, Clock, QrCode, Camera } from 'lucide-react';
-import { HARDWARE_SCAN_EVENT } from '../../../../src/lib/commander/hardwareWedge';
+import { HARDWARE_SCAN_EVENT, classifyHardwareScan } from '../../../../src/lib/commander/hardwareWedge';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { busEmit } from '../../../../src/engine/EventBus';
 import useDebounce from '../../../../src/hooks/useDebounce';
@@ -402,6 +402,29 @@ export default function TDRegisterPlayer() {
     }, [queryMemberId, venueId, tournament?.venue_id, selectPlayer]);
 
     // Global scan-anywhere hardware wedge listener on Tournament Registration
+    const lastAutoSearchQrRef = useRef('');
+    useEffect(() => {
+        const vid = venueId || tournament?.venue_id;
+        if (!vid || scanningCode) return undefined;
+        const trimmed = searchQuery.trim();
+        if (!trimmed) {
+            lastAutoSearchQrRef.current = '';
+            return undefined;
+        }
+        if (trimmed === lastAutoSearchQrRef.current) return undefined;
+        const parsed = classifyHardwareScan(trimmed);
+        if (parsed.kind !== 'member_card' || !parsed.code) return undefined;
+        const t = setTimeout(() => {
+            lastAutoSearchQrRef.current = trimmed;
+            scanMemberByQr(parsed.code).then((outcome) => {
+                if (!outcome.matched && !outcome.terminal) {
+                    setMessage({ type: 'error', text: 'Member Card Not Found At This Club.' });
+                }
+            });
+        }, 260);
+        return () => clearTimeout(t);
+    }, [searchQuery, venueId, tournament?.venue_id, scanningCode, scanMemberByQr]);
+
     useEffect(() => {
         const vid = venueId || tournament?.venue_id;
         if (!vid) return undefined;
@@ -449,7 +472,7 @@ export default function TDRegisterPlayer() {
             return;
         }
 
-        const trimmed = searchQuery.trim();
+        const trimmed = (e.currentTarget?.value ?? searchQuery).trim();
         const vid = venueId || tournament?.venue_id;
         if (trimmed.length < 2 || !vid || scanningCode) return;
 

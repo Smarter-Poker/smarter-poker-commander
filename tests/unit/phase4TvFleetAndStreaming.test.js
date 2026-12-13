@@ -553,6 +553,10 @@ describe('Item #16: Burn-In Pixel-Shift Orbiter, Emergency Override & Per-TV Chi
     const frameSrc = read('src/components/commander/displays/TvOrientationFrame.jsx');
     expect(frameSrc).toContain('useBurnInOrbiter');
     expect(frameSrc).toContain('data-tv-orbiter');
+
+    const tvScreenSrc = read('src/lib/commander/tvScreen.js');
+    expect(tvScreenSrc).toContain('data-tv-burn-in-orbit');
+    expect(tvScreenSrc).toContain('cssOrbitManaged');
   });
 
   it('detects emergency takeovers above dim/regular overlays and persists category via POST /api/displays/takeover', async () => {

@@ -1,0 +1,328 @@
+package poker.smarter.commandertv;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+
+/**
+ * First-party Smarter.Poker Club Commander Kiosk Activity for Amazon Fire TV
+ * Stick and Android TV wall displays.
+ *
+ * Guarantees:
+ *  - Zero browser chrome / zero address bar (true immersive sticky fullscreen)
+ *  - Hardware-level never-sleep (FLAG_KEEP_SCREEN_ON + PowerManager wake lock)
+ *  - Auto-unlocks audio/PA playback without requiring a remote press
+ *  - Injects window.__COMMANDER_NATIVE_TV_KIOSK__ = true so Commander skips
+ *    redundant browser-fullscreen prompts and enables low-RAM Fire TV mode
+ *  - Persists paired TV credentials across power cycles and auto-recovers
+ *    quietly on Wi-Fi drops without ever showing an Android error page
+ *  - Shields accidental Back button clicks (5 quick presses exits for service)
+ */
+public class KioskActivity extends Activity {
+
+    private static final String DEFAULT_START_URL = "https://commander.smarter.poker/tv";
+    private static final String NATIVE_KIOSK_JS =
+            "try{window.__COMMANDER_NATIVE_TV_KIOSK__=true;"
+                    + "document.documentElement.dataset.tvFullscreenState='fullscreen';"
+                    + "document.documentElement.dataset.tvLowPower='1';}catch(e){}";
+    private static final String OFFLINE_RECOVERY_HTML =
+            "<!DOCTYPE html><html><head><meta charset='utf-8'/>"
+                    + "<style>html,body{margin:0;height:100%;background:#040D18;color:#F2F7FF;"
+                    + "font-family:sans-serif;display:flex;align-items:center;justify-content:center;}"
+                    + ".box{background:#0A1829;border:2px solid #1054AE;border-radius:18px;padding:36px 48px;text-align:center;max-width:560px;}"
+                    + "h1{margin:0 0 12px;font-size:28px;}p{margin:0;color:#BDD0E2;font-size:18px;line-height:1.45;}</style></head>"
+                    + "<body><div class='box'><h1>Reconnecting To Club Commander</h1>"
+                    + "<p>Waiting for room Wi-Fi connectivity. Your wall display will resume automatically.</p>"
+                    + "</div></body></html>";
+
+    private WebView webView;
+    private PowerManager.WakeLock wakeLock;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private String lastTargetUrl = DEFAULT_START_URL;
+    private int backTapCount = 0;
+    private long lastBackTapMs = 0L;
+
+    private final Runnable retryLoadRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (webView != null && !isFinishing()) {
+                webView.loadUrl(lastTargetUrl);
+            }
+        }
+    };
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+        getWindow().addFlags(
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                        | WindowManager.LayoutParams.FLAG_FULLSCREEN
+                        | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                        | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+        );
+
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.parseColor("#040D18"));
+
+        webView = new WebView(this);
+        webView.setBackgroundColor(Color.parseColor("#040D18"));
+        webView.setVerticalScrollBarEnabled(false);
+        webView.setHorizontalScrollBarEnabled(false);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setKeepScreenOn(true);
+
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setUseWideViewPort(true);
+        settings.setLoadWithOverviewMode(true);
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setUserAgentString(settings.getUserAgentString() + " CommanderTvKiosk/1.0");
+
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.setAcceptCookie(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            cookies.setAcceptThirdPartyCookies(webView, false);
+        }
+
+        webView.setWebChromeClient(new WebChromeClient());
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request != null ? request.getUrl() : null;
+                return !isAllowedHost(uri);
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return !isAllowedHost(url != null ? Uri.parse(url) : null);
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                if (url != null && url.startsWith("https://")) {
+                    lastTargetUrl = url;
+                }
+                injectKioskFlag(view);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                mainHandler.removeCallbacks(retryLoadRunnable);
+                injectKioskFlag(view);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    CookieManager.getInstance().flush();
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request != null && request.isForMainFrame()) {
+                    showOfflineRecoveryAndRetry();
+                }
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override
+            public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+                showOfflineRecoveryAndRetry();
+            }
+        });
+
+        root.addView(webView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+        setContentView(root);
+        applyImmersiveMode();
+
+        String launchUrl = getIntent() != null ? getIntent().getStringExtra("commander_url") : null;
+        if (launchUrl != null && isAllowedHost(Uri.parse(launchUrl))) {
+            lastTargetUrl = launchUrl;
+        }
+        webView.loadUrl(lastTargetUrl);
+    }
+
+    private boolean isAllowedHost(Uri uri) {
+        if (uri == null) return false;
+        if (!"https".equalsIgnoreCase(uri.getScheme())) return false;
+        String host = uri.getHost();
+        if (host == null) return false;
+        String lower = host.toLowerCase();
+        return lower.equals("commander.smarter.poker")
+                || lower.equals("smarter.poker")
+                || lower.endsWith(".smarter.poker");
+    }
+
+    private void injectKioskFlag(WebView view) {
+        if (view == null) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+            view.evaluateJavascript(NATIVE_KIOSK_JS, null);
+        } else {
+            view.loadUrl("javascript:" + NATIVE_KIOSK_JS);
+        }
+    }
+
+    private void showOfflineRecoveryAndRetry() {
+        if (webView == null || isFinishing()) return;
+        webView.loadDataWithBaseURL(
+                "https://commander.smarter.poker/",
+                OFFLINE_RECOVERY_HTML,
+                "text/html",
+                "utf-8",
+                null
+        );
+        mainHandler.removeCallbacks(retryLoadRunnable);
+        mainHandler.postDelayed(retryLoadRunnable, 5000L);
+    }
+
+    private void applyImmersiveMode() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } else {
+            @SuppressWarnings("deprecation")
+            int flags = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
+            getWindow().getDecorView().setSystemUiVisibility(flags);
+        }
+    }
+
+    @SuppressLint("WakelockTimeout")
+    private void acquireWakeLock() {
+        try {
+            if (wakeLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CommanderTv:WallDisplayWakeLock");
+                    wakeLock.setReferenceCounted(false);
+                }
+            }
+            if (wakeLock != null && !wakeLock.isHeld()) {
+                wakeLock.acquire();
+            }
+        } catch (Throwable ignored) {
+            // FLAG_KEEP_SCREEN_ON still protects active screen wakefulness.
+        }
+    }
+
+    private void releaseWakeLock() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+            }
+        } catch (Throwable ignored) {
+            // ignore
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        applyImmersiveMode();
+        acquireWakeLock();
+        if (webView != null) {
+            webView.onResume();
+            webView.resumeTimers();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        releaseWakeLock();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null);
+        releaseWakeLock();
+        if (webView != null) {
+            webView.stopLoading();
+            webView.destroy();
+            webView = null;
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            applyImmersiveMode();
+        }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
+            int code = event.getKeyCode();
+            // Forward Fire TV Remote Menu button directly to Commander's Diagnostic HUD.
+            if (code == KeyEvent.KEYCODE_MENU && webView != null) {
+                webView.evaluateJavascript(
+                        "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Menu',bubbles:true}));",
+                        null
+                );
+                return true;
+            }
+            // Protect wall TVs against accidental single Back clicks; 5 rapid Back taps exits for admin.
+            if (code == KeyEvent.KEYCODE_BACK) {
+                long now = System.currentTimeMillis();
+                if (now - lastBackTapMs > 2500L) {
+                    backTapCount = 1;
+                } else {
+                    backTapCount += 1;
+                }
+                lastBackTapMs = now;
+                if (backTapCount >= 5) {
+                    finish();
+                    return true;
+                }
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+}

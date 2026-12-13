@@ -22,6 +22,7 @@ import { startNfcScan, isWebNfcSupported, parseCardPayload } from '../../../src/
 import {
   HARDWARE_SCAN_EVENT,
   attachWindowHardwareWedge,
+  classifyHardwareScan,
   isMemberCardScan,
 } from '../../../src/lib/commander/hardwareWedge';
 import useWakeLock from '../../../src/hooks/useWakeLock';
@@ -788,6 +789,27 @@ export default function DealerTablet() {
     startCamera();
     return () => stopCamera();
   }, [scannerOpen]);
+
+  // Auto-submit structured QR codes typed into manualCode without Enter suffix
+  const lastAutoManualRef = useRef('');
+  useEffect(() => {
+    if (!scannerOpen || scannedMember || scanLoading) return undefined;
+    const trimmed = manualCode.trim();
+    if (!trimmed) {
+      lastAutoManualRef.current = '';
+      return undefined;
+    }
+    if (trimmed === lastAutoManualRef.current) return undefined;
+    const parsed = classifyHardwareScan(trimmed);
+    if (parsed.kind !== 'member_card' || !parsed.code) return undefined;
+    const t = setTimeout(() => {
+      lastAutoManualRef.current = trimmed;
+      stopCamera();
+      stopNfc();
+      submitScannedPayloadRef.current(parsed.code);
+    }, 260);
+    return () => clearTimeout(t);
+  }, [scannerOpen, scannedMember, scanLoading, manualCode]);
 
   // Hardware USB/Bluetooth QR wedge support on Dealer Tablet (both via PowerHost event and standalone wedge)
   useEffect(() => {
@@ -2419,7 +2441,12 @@ export default function DealerTablet() {
                       <div className="flex gap-2">
                         <input type="text" value={manualCode} onChange={e => setManualCode(e.target.value)} placeholder={dealerScanMode ? "Employee QR Or RFID Card" : "CMD-1996-abc12345 Or RFID"}
                           className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
-                          onKeyDown={e => e.key === 'Enter' && submitScannedPayload(manualCode)} />
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              submitScannedPayload((e.currentTarget?.value ?? manualCode).trim());
+                            }
+                          }} />
                         <SatinButton variant="primary" onClick={() => submitScannedPayload(manualCode)} className="px-4 py-2.5 text-white rounded-lg text-sm font-medium active:bg-[#0A4AA8]">{dealerScanMode ? 'Scan In' : 'Look Up'}</SatinButton>
                       </div>
                     </div>
