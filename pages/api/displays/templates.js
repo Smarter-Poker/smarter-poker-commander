@@ -316,12 +316,16 @@ export default async function handler(req, res) {
       }
 
       const applied = [];
+      const hasPrimarySlot = tpl.slots
+        .slice(0, Math.min(targetTvs.length, tpl.slots.length))
+        .some((s) => s?.primary_audio === true);
       for (let i = 0; i < targetTvs.length && i < tpl.slots.length; i += 1) {
         const dev = targetTvs[i];
         const slot = tpl.slots[i];
         const baseCfg = dev.config && typeof dev.config === 'object' && !Array.isArray(dev.config)
           ? { ...dev.config }
           : {};
+        const isPrimarySlot = slot.primary_audio === true;
         const nextCfg = {
           ...baseCfg,
           orientation: slot.orientation,
@@ -330,8 +334,13 @@ export default async function handler(req, res) {
           stagger_index: slot.stagger_index,
           audio_chimes: slot.audio_chimes,
           voice_callouts: slot.voice_callouts,
-          primary_audio: slot.primary_audio,
+          primary_audio: isPrimarySlot,
         };
+        if (hasPrimarySlot && !isPrimarySlot) {
+          nextCfg.primary_audio_only = true;
+        } else {
+          delete nextCfg.primary_audio_only;
+        }
         if (slot.wall_zone) nextCfg.wall_zone = slot.wall_zone;
         else delete nextCfg.wall_zone;
         if (slot.wall_slice) nextCfg.wall_slice = slot.wall_slice;
@@ -342,7 +351,7 @@ export default async function handler(req, res) {
         if (slot.audio_profile) nextCfg.audio_profile = slot.audio_profile;
         if (slot.display_prefs) nextCfg.display_prefs = slot.display_prefs;
 
-        if (JSON.stringify(nextCfg).length > 4000) {
+        if (JSON.stringify(nextCfg).length > 8000) {
           return res.status(400).json({ success: false, error: 'Display Config Size Limit Exceeded' });
         }
 

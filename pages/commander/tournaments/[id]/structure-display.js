@@ -313,7 +313,7 @@ export default function StructureDisplay() {
         {/* Header */}
         <div className="cmd-device-band bg-[#0C55C0] px-3 sm:px-6 cmd-tv-desktop-px-8 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4 flex-shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            {isPreview && <DisplayPreviewBackButton fallbackHref={id ? `/commander/tournaments/${id}/clock` : '/commander/displays'} />}
+            {isPreview && <DisplayPreviewBackButton fallbackHref={id ? `/commander/td/${id}/clock` : '/commander/displays'} />}
             <div className="min-w-0">
               <div className="flex items-center gap-2.5 flex-wrap">
                 <h1 className="text-2xl font-bold text-white truncate">{tournament?.name || 'Tournament Structure'}</h1>

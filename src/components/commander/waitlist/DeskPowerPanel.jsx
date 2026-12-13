@@ -13,13 +13,19 @@ import {
 import { commanderFetchJSON } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, asNumber } from '../../../lib/commander/apiShape';
 import { isPaEnabled, togglePaEnabled, announceCustom } from '../../../lib/commander/paAnnouncer';
+import { SatinButton } from '../shared/Satin';
 import {
   ANNOUNCER_VOICES,
   ANNOUNCER_VOICE_EVENT,
+  AUDIO_LOCK_EVENT,
   DEFAULT_ANNOUNCER_VOICE,
   getSelectedAnnouncerVoice,
+  hasSavedLocalAnnouncerVoice,
   setSelectedAnnouncerVoice,
   normalizeAnnouncerVoice,
+  getAudioUnlockState,
+  armRoomAudio,
+  preloadAnnouncerVoice,
 } from '../../../lib/commander/announcementVoices';
 
 function normStakes(stakes) {
@@ -47,31 +53,60 @@ export default function DeskPowerPanel({
   const [collapsed, setCollapsed] = useState(false);
   const [paOn, setPaOn] = useState(false);
   const [announcerVoice, setAnnouncerVoice] = useState(DEFAULT_ANNOUNCER_VOICE);
+  const [audioLockState, setAudioLockState] = useState('unknown');
   const [aiGameStarts, setAiGameStarts] = useState([]);
   const [aiWaitTimes, setAiWaitTimes] = useState([]);
   const [loadingAi, setLoadingAi] = useState(false);
 
-  // Sync PA voice toggle & announcer voice state on mount and across components
+  // Sync PA voice toggle, announcer voice, and autoplay lock state on mount and across components
   useEffect(() => {
+    const initialVoice = getSelectedAnnouncerVoice();
     setPaOn(isPaEnabled());
-    setAnnouncerVoice(getSelectedAnnouncerVoice());
+    setAnnouncerVoice(initialVoice);
+    setAudioLockState(getAudioUnlockState());
+    if (isPaEnabled()) {
+      preloadAnnouncerVoice(initialVoice).catch(() => {});
+    }
     const onPaChange = (ev) => {
-      if (typeof ev?.detail?.enabled === 'boolean') {
-        setPaOn(ev.detail.enabled);
-      } else {
-        setPaOn(isPaEnabled());
-      }
+      const enabledNow = typeof ev?.detail?.enabled === 'boolean' ? ev.detail.enabled : isPaEnabled();
+      setPaOn(enabledNow);
+      if (enabledNow) preloadAnnouncerVoice(getSelectedAnnouncerVoice()).catch(() => {});
     };
     const onVoiceChange = (ev) => {
-      setAnnouncerVoice(normalizeAnnouncerVoice(ev?.detail?.voiceId || getSelectedAnnouncerVoice()));
+      const next = normalizeAnnouncerVoice(ev?.detail?.voiceId || getSelectedAnnouncerVoice());
+      setAnnouncerVoice(next);
+      if (isPaEnabled()) preloadAnnouncerVoice(next).catch(() => {});
+    };
+    const onLockChange = (ev) => {
+      setAudioLockState(ev?.detail?.state || getAudioUnlockState());
     };
     window.addEventListener('commander-pa-enabled-change', onPaChange);
     window.addEventListener(ANNOUNCER_VOICE_EVENT, onVoiceChange);
+    window.addEventListener(AUDIO_LOCK_EVENT, onLockChange);
     return () => {
       window.removeEventListener('commander-pa-enabled-change', onPaChange);
       window.removeEventListener(ANNOUNCER_VOICE_EVENT, onVoiceChange);
+      window.removeEventListener(AUDIO_LOCK_EVENT, onLockChange);
     };
   }, []);
+
+  // Inherit venue default announcer voice when operator has no local override
+  useEffect(() => {
+    if (!venueId) return undefined;
+    let cancelled = false;
+    commanderFetchJSON(`/api/commander/settings?venue_id=${encodeURIComponent(venueId)}`)
+      .then((json) => {
+        if (cancelled || hasSavedLocalAnnouncerVoice()) return;
+        const v = json?.data?.default_announcer_voice;
+        if (typeof v === 'string' && v.trim()) {
+          const norm = normalizeAnnouncerVoice(v);
+          setAnnouncerVoice(norm);
+          if (isPaEnabled()) preloadAnnouncerVoice(norm).catch(() => {});
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [venueId]);
 
   const loadAiTelemetry = useCallback(async (signal) => {
     if (!venueId) return;
@@ -354,6 +389,22 @@ export default function DeskPowerPanel({
             {paOn ? 'PA Voice On' : 'PA Voice Off'}
           </button>
 
+          {paOn && audioLockState === 'locked' && (
+            <SatinButton
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                armRoomAudio(announcerVoice);
+                setAudioLockState(getAudioUnlockState());
+                onToast?.({ type: 'success', text: 'Room Audio Armed.' });
+              }}
+              style={{ minHeight: '30px', padding: '4px 10px', fontSize: '11px', fontWeight: 700 }}
+            >
+              Tap To Arm Audio
+            </SatinButton>
+          )}
+
           {/* Announcer Voice Selector */}
           <select
             aria-label="Announcer Voice"
@@ -361,6 +412,7 @@ export default function DeskPowerPanel({
             onChange={(e) => {
               const nextVoice = setSelectedAnnouncerVoice(e.target.value);
               setAnnouncerVoice(nextVoice);
+              preloadAnnouncerVoice(nextVoice).catch(() => {});
             }}
             style={{
               padding: '5px 8px',

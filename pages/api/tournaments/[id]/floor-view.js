@@ -19,7 +19,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { collectedPrizePool, collectedBountyPool, bountyPortionPerEntry } from './payout';
 import { entryBountyValue, entryBountyWinnings } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
-import { advanceOverdueLevel, endOverdueBreak } from './clock';
+import { advanceOverdueLevel, endOverdueBreak, computeTotalPausedMs } from './clock';
 import { isLiveEntry } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
@@ -828,6 +828,18 @@ export default async function handler(req, res) {
             clock_state: {
               ...(clockState || {}),
               remaining_seconds,
+              pause_reason: tournament.status === 'paused' ? (clockState?.pause_reason || null) : null,
+              total_paused_ms: computeTotalPausedMs(clockState, tournament.status === 'paused', Date.now()),
+              ...(isDeviceCaller && Array.isArray(clockState?.pause_history)
+                ? {
+                    pause_history: clockState.pause_history.slice(-25).map((entry) => ({
+                      pausedAt: entry?.pausedAt || null,
+                      resumedAt: entry?.resumedAt || null,
+                      reason: entry?.reason || null,
+                      durationSeconds: Number.isFinite(Number(entry?.durationSeconds)) ? Number(entry.durationSeconds) : null,
+                    })),
+                  }
+                : {}),
               // Unstarted scheduled/registration tournaments must report 'not_started'
               // instead of 'paused' so Play dispatches 'start' rather than 'resume'.
               status: ['scheduled', 'registration', 'registering'].includes(tournament.status) && !clockState?.levelStartedAt
@@ -899,7 +911,7 @@ export default async function handler(req, res) {
             on_break: clockState?.on_break || false,
             // B-30: manual break countdown (null for a structure break row).
             break_ends_at: clockState?.on_break ? (clockState.break_ends_at || null) : null,
-            final_table: tournament.status === 'final_table',
+            final_table: tournament.status === 'final_table' || clockState?.final_table === true || clockState?.pre_break_status === 'final_table',
             seat_conflicts: isDeviceCaller
               ? seatConflicts.filter((c) => Number(c.table_number) === Number(caller.tableNumber))
               : seatConflicts

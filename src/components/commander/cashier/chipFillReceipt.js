@@ -18,7 +18,10 @@ export function buildFillReceiptConfig(ticket, venueName, typeLabel, statusLabel
     lines.push({ label: 'Runner', value: ticket.runner_name });
   }
   lines.push({ label: 'Status', value: statusLabel });
-  lines.push({ label: 'Requested By', value: ticket.requested_by || 'Staff' });
+  if (ticket.receipt_previous_dealer?.dealer_name) {
+    lines.push({ label: 'Previous Dealer', value: ticket.receipt_previous_dealer.dealer_name });
+  }
+  if (ticket.id) lines.push({ label: 'Transaction #', value: ticket.id });
   if (ticket.co_sign_verified) {
     lines.push({ label: 'Dual Co-Sign', value: ticket.co_sign_actor || 'Manager Verified' });
   } else if (Number(ticket.amount) >= DUAL_SIGNOFF_THRESHOLD) {
@@ -38,6 +41,10 @@ export function buildFillReceiptConfig(ticket, venueName, typeLabel, statusLabel
     lines,
     total: formatCurrency(ticket.amount || 0),
     footer: [
+      ...(ticket.requested_by ? [`Requested By: ${ticket.requested_by}`] : []),
+      ...(ticket.authorized_by || ticket.co_sign_actor || ticket.signed_by
+        ? [`Authorized By: ${ticket.authorized_by || ticket.co_sign_actor || ticket.signed_by}`]
+        : []),
       'Cage Sig: ________________________',
       'Floor / Dealer Sig: ______________',
       'Retain For Cage Reconciliation',

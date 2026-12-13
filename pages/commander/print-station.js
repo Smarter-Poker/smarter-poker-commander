@@ -30,7 +30,7 @@ import {
 } from 'lucide-react';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { readActiveReceiptVenueBrand } from '../../src/lib/commander/receiptVenueBrand';
-import { getPrintJobRole, isExpiredPrintClaim, PREPARED_PRINT_COPY } from '../../src/lib/commander/printDeliveryReview';
+import { getPrintJobRole, isManualCashSeatJob, isExpiredPrintClaim, PREPARED_PRINT_COPY } from '../../src/lib/commander/printDeliveryReview';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -257,11 +257,13 @@ export function buildW2GReceiptHtml(data = {}) {
   const taxYear = data.tax_year || (eventDate ? String(eventDate).slice(0, 4) : '');
   const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
 
-  const body = `<div class="slip">
+  const body = ['CLUB / CASINO COPY', 'PLAYER COPY'].map(copyLabel => `<div class="slip">
     ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url)}
     <div class="venue">${escapeHtml(payerName)}</div>
-    <div class="title">IRS Form W-2G Tax Receipt${taxYear ? ` (${escapeHtml(taxYear)})` : ''}</div>
+    <div class="title">W-2G Payment Summary${taxYear ? ` (${escapeHtml(taxYear)})` : ''}</div>
     <div class="row"><span>Winner:</span><span class="b">${escapeHtml(winnerName)}</span></div>
+    ${data.event_name ? `<div class="row"><span>Event:</span><span class="b">${escapeHtml(data.event_name)}</span></div>` : ''}
+    ${data.id ? `<div class="row"><span>Tax Event Reference:</span><span class="b">${escapeHtml(data.id)}</span></div>` : ''}
     <div class="row"><span>Box 2 Date Won:</span><span class="b">${escapeHtml(eventDate || '--')}</span></div>
     <div class="row"><span>Box 3 Wager Type:</span><span class="b">${escapeHtml(wagerType)}</span></div>
     <div class="divider"></div>
@@ -276,8 +278,10 @@ export function buildW2GReceiptHtml(data = {}) {
     <div class="sig-lbl">Cage / Manager Signature</div>
     <div class="sig-line"></div>
     <div class="foot">Printed ${escapeHtml(stamp.toLocaleDateString('en-US'))} ${escapeHtml(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</div>
-    <div class="foot">Retain For Tax Reporting · IRS Form W-2G</div>
-  </div>`;
+    ${data.employee_name ? `<div class="foot">Employee: ${escapeHtml(data.employee_name)}</div>` : ''}
+    <div class="foot">Payment Summary Only - Use Tax Compliance For Official Filing</div>
+    <div class="foot b">${copyLabel}</div>
+  </div>`).join('');
 
   return wrapThermalDoc('IRS Form W-2G Receipt', body);
 }
@@ -806,6 +810,7 @@ export default function PrintStation() {
 
   const printJob = useCallback(async (jobArg, { silent = false, isReprint = false } = {}) => {
     const loaded = await withReceipts(jobArg);
+    if (silent && isManualCashSeatJob(loaded)) return 'manual';
     const loadedReceipts = loaded?.payload?.receipts;
     const isStationVenue = String(loaded?.venue_id) === String(venueId);
     let stationLogo = isStationVenue && receiptBrand?.venueId === venueId ? receiptBrand?.logoUrl : '';
@@ -984,6 +989,7 @@ export default function PrintStation() {
         if (attemptedRef.current.has(job.id)) continue;
         attemptedRef.current.add(job.id);
         const ok = await printJob(job, { silent: true });
+        if (ok === 'manual') continue;
         if (!ok) break;
         await new Promise(resolve => setTimeout(resolve, 900));
       }
@@ -1530,7 +1536,15 @@ export default function PrintStation() {
 
   const handlePrintW2G = async (ev) => {
     const data = {
-      ...ev,
+      id: ev.id,
+      event_name: ev.event_name,
+      event_date: ev.event_date || ev.box2_date_won,
+      wager: ev.wager ?? ev.buy_in,
+      gross_proceeds: ev.gross_proceeds ?? ev.gross_amount,
+      net_amount: ev.net_amount ?? ev.box1_reportable_winnings,
+      withholding_amount: ev.withholding_amount ?? ev.box4_federal_withheld,
+      event_type: ev.event_type || ev.box3_wager_type,
+      tax_year: ev.tax_year,
       payer_name: venueName || 'Poker Room',
       venue_logo_url: receiptBrand?.venueId === venueId ? receiptBrand.logoUrl : '',
       winner_name: ev.player_name || 'Player',
@@ -1543,7 +1557,7 @@ export default function PrintStation() {
     const res = await autoPrintReceipt({
       html,
       thermalReceipts,
-      title: 'IRS Form W-2G Receipt',
+      title: 'W-2G Payment Summary',
       role: 'cage',
       receiptKind: 'w2g',
       openDrawer: false,
