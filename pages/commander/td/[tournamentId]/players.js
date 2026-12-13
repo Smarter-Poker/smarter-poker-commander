@@ -1,3 +1,4 @@
+import useClubBranding from '../../../../src/lib/commander/useClubBranding';
 import { CLUB_CHANGED, useConfirmationClub } from '../../../../src/lib/commander/clubConfirmation';
 /**
  * Tournament Director - Players Management
@@ -115,6 +116,7 @@ function appendRosterPage(data, offset, total, entries, seen) {
 }
 
 export default function TDPlayers() {
+  const { clubName: receiptClubName, logoUrl: receiptClubLogo } = useClubBranding();
   const club = useConfirmationClub();
 
   useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-players'); }, []);
@@ -350,6 +352,8 @@ export default function TDPlayers() {
   // Rebuy / add-on receipt auto-print (Star TSP100III direct -> hidden iframe fallback).
   const printBluetoothReceipt = async (player, actionType, cost, chips) => {
     const receipt = {
+      venue_name: receiptClubName,
+      venue_logo_url: receiptClubLogo,
       tournamentName: floor?.tournament?.name || 'Tournament',
       actionType,
       playerName: player?.player_name || 'Player',
@@ -592,9 +596,9 @@ export default function TDPlayers() {
         const resolvedVenueName = staffMeta.venue_name || venueMeta.name || floor?.tournament?.venue_name || floor?.venue?.name || club?.name || 'Poker Room';
         const reentryReceipt = {
           copyLabel: 'PLAYER COPY',
-          venue_name: resolvedVenueName,
-          venueName: resolvedVenueName,
-          venue_logo_url: venueMeta.logo_url || staffMeta.venue_logo_url || '',
+          venue_name: receiptClubName || resolvedVenueName,
+          venueName: receiptClubName || resolvedVenueName,
+          venue_logo_url: receiptClubLogo || venueMeta.logo_url || staffMeta.venue_logo_url || '',
           venue_city: staffMeta.venue_city || venueMeta.city || '',
           venue_state: staffMeta.venue_state || venueMeta.state || '',
           tournament_name: floor?.tournament?.name || 'Tournament',
@@ -686,7 +690,8 @@ export default function TDPlayers() {
         return;
       }
       const receipts = [{
-        venue_name: resolvedVenueName,
+        venue_name: receiptClubName || resolvedVenueName,
+        venue_logo_url: receiptClubLogo,
         tournament_name: floor?.tournament?.name || 'Tournament',
         buyin_amount: floor?.tournament?.buyin_amount ?? null,
         player_name: player.player_name || 'Player',

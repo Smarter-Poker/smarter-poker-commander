@@ -84,6 +84,7 @@ export default function CashierSeatAndTournamentModal({
   const [payMethod, setPayMethod] = useState('cash');
   const [autoPrintSeatTicket, setAutoPrintSeatTicket] = useState(false);
   const [venueDisplayName, setVenueDisplayName] = useState('');
+  const [venueReceiptLogo, setVenueReceiptLogo] = useState('');
   const [lastSeatTicket, setLastSeatTicket] = useState(null);
   const [printingSeatTicket, setPrintingSeatTicket] = useState(false);
 
@@ -169,6 +170,7 @@ export default function CashierSeatAndTournamentModal({
         }
         const vName = payload?.venue_profile?.name || payload?.venue_name || '';
         if (vName) setVenueDisplayName(vName);
+        setVenueReceiptLogo(payload?.club_logo_url || '');
       })
       .catch(() => {});
     return () => controller.abort();
@@ -364,7 +366,7 @@ export default function CashierSeatAndTournamentModal({
         copyLabel,
         venue_name: resolvedVenueName,
         venueName: resolvedVenueName,
-        venueLogoUrl: venueMeta.logo_url || staffMeta.venue_logo_url || '',
+        venueLogoUrl: venueReceiptLogo || venueMeta.logo_url || staffMeta.venue_logo_url || '',
         venueCity: staffMeta.venue_city || venueMeta.city || '',
         venueState: staffMeta.venue_state || venueMeta.state || '',
         tournament_name: tournament.name || 'Tournament',
@@ -554,6 +556,7 @@ export default function CashierSeatAndTournamentModal({
       if (hasAssignedSeat) {
         const ticketPayload = {
           venueName: venueDisplayName || d?.venue_name || selectedPlayer?.venue_name || 'Poker Room',
+          venueLogoUrl: venueReceiptLogo,
           tournamentName: tName,
           playerName: d?.entry?.player_name || playerDisplayName,
           tableNumber: assignedTable,

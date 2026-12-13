@@ -623,10 +623,17 @@ describe('Wave L.6 — TMW / Meal-Lock Timers & Web NFC / ESC-POS Hardware Wirin
     }
 
     const tabletSrc = read('pages/commander/tablet/[tableNumber].js');
-    const tabletOverlaysSrc = read('src/components/commander/tablets/TabletWave3Overlays.jsx');
-    expect(tabletSrc).toContain('printTabletSeatSlip');
-    expect(tabletOverlaysSrc).toContain('escposPrinter');
+    expect(tabletSrc).toContain('printTabletSeatSlip(receiptConfig)');
     expect(tabletSrc).toContain('Print Seat Slip');
+    const templates = read('src/lib/commander/receiptTemplates.js');
+    const printSlip = templates.slice(
+      templates.indexOf('export async function printTabletSeatSlip('),
+      templates.indexOf('export function buildCompVoucherHtml('),
+    );
+    expect(printSlip).toContain("import('./escposPrinter')");
+    expect(printSlip).toContain('await printer.tryReconnectThermalPrinter()');
+    expect(printSlip).toContain('thermalReceipts: [receipt]');
+    expect(printSlip).toContain('forceDirect: true');
   });
 
   it('wires Web NFC and ESC/POS Thermal Print in kiosk.js and cashier.js', () => {

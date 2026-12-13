@@ -1748,21 +1748,48 @@ export default function TabletDisplay() {
             const activeRulesList = TABLE_HOUSE_RULE_CHIPS
                 .filter((r) => houseRules[r.key])
                 .map((r) => r.label);
-            const { printTabletSeatSlip } = await import('../../../src/components/commander/tablets/TabletWave3Overlays');
-            const text = await printTabletSeatSlip({
-                seatObj,
-                tableNum,
-                gameType,
-                stakes,
-                occupiedCount,
-                maxSeats,
-                dealerName: dealer?.name || '',
-                seatArr,
-                seatTimers,
-                activeRulesList,
-                venueName,
-            });
-            setToastMsg({ type: 'success', text });
+            const targetPlayer = seatObj?.player || null;
+            const lines = [
+                { label: 'Table', value: `Table ${tableNum}` },
+                { label: 'Game', value: `${gameType}${stakes ? ` ${stakes}` : ''}` },
+            ];
+            if (seatObj) {
+                lines.push({ label: 'Seat', value: `Seat ${seatObj.number}` });
+                lines.push({ label: 'Player', value: targetPlayer?.player_name || 'Open Seat' });
+                const timerEntry = seatTimers[String(seatObj.number)];
+                if (timerEntry) {
+                    lines.push({ label: 'Timer', value: timerEntry.label });
+                }
+            } else {
+                lines.push({ label: 'Occupied', value: `${occupiedCount} / ${maxSeats}` });
+                lines.push({ label: 'Dealer', value: dealer?.name || 'Unassigned' });
+                seatArr.filter((s) => s.player).forEach((s) => {
+                    lines.push({ label: `Seat ${s.number}`, value: s.player.player_name });
+                });
+            }
+            if (activeRulesList.length > 0) {
+                lines.push({ label: 'House Rules', value: activeRulesList.join(', ') });
+            }
+            lines.push({ label: 'Printed', value: new Date().toLocaleString() });
+
+            const receiptConfig = {
+                venueName: venueName || 'Club Commander',
+                venueLogoUrl: data?.venue_logo_url,
+                title: seatObj ? 'TABLE SEAT SLIP' : 'TABLE ROSTER SLIP',
+                lines,
+                footer: ['Club Commander Table Display'],
+            };
+
+            const { printTabletSeatSlip } = await import('../../../src/lib/commander/receiptTemplates');
+            const result = await printTabletSeatSlip(receiptConfig);
+            if (result.method === 'direct') {
+                setToastMsg({ type: 'success', text: seatObj ? `Seat ${seatObj.number} Slip Printed` : `Table ${tableNum} Seat Slip Printed` });
+            } else {
+                setToastMsg({
+                    type: result.printed ? 'success' : 'error',
+                    text: result.printed ? 'Seat Slip Sent To Browser Print Service' : 'Failed To Print Seat Slip',
+                });
+            }
         } catch {
             setToastMsg({ type: 'error', text: 'Failed To Print Seat Slip' });
         } finally {
@@ -1885,6 +1912,7 @@ export default function TabletDisplay() {
                         onDismissDealerHandoff={() => setDealerHandoffBanner(null)}
                         outgoingMoveOrders={outgoingMoveOrders}
                         venueName={venueName}
+                        venueLogoUrl={data?.venue_logo_url}
                         tableNum={tableNum}
                         onNotify={setToastMsg}
                     />

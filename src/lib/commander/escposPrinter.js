@@ -1032,6 +1032,7 @@ function sanitizeCanvasText(text) {
 function normalizeReceipt(receipt) {
   const r = receipt && typeof receipt === 'object' ? receipt : {};
   return {
+    venueLogoUrl: String(r.venueLogoUrl ?? r.venue_logo_url ?? '').trim(),
     venueName: String(r.venueName ?? r.venue_name ?? '').trim(),
     subtitle: String(r.subtitle ?? '').trim(),
     title: String(r.title ?? '').trim(),
@@ -1305,7 +1306,7 @@ export function setPrinterProtocolOverride(mode) {
  * @param {object} receipt
  * @returns {Uint8Array}
  */
-export function buildEscPosReceipt(receipt = {}) {
+export function buildEscPosReceipt(receipt = {}, logoRows = []) {
   const r = normalizeReceipt(receipt);
   const bytes = [];
   const divider = '-'.repeat(LINE_WIDTH);
@@ -1313,6 +1314,11 @@ export function buildEscPosReceipt(receipt = {}) {
 
   // ESC @ — Initialize printer
   bytes.push(ESC, 0x40);
+  if (logoRows.length) {
+    const width = logoRows[0].length;
+    bytes.push(GS, 0x76, 0x30, 0, width & 0xff, width >> 8, logoRows.length & 0xff, logoRows.length >> 8);
+    for (const row of logoRows) bytes.push(...row);
+  }
 
   if (r.isReprint) {
     bytes.push(ESC, 0x61, 0x01);
@@ -2080,10 +2086,11 @@ function rasterizeReceiptPureJs(r) {
  * @param {object} receipt
  * @returns {Uint8Array}
  */
-export function buildStarGraphicReceipt(receipt = {}) {
+export function buildStarGraphicReceipt(receipt = {}, logoRows = []) {
   const r = normalizeReceipt(receipt);
   const rendered = rasterizeReceiptWithCanvas(r) || rasterizeReceiptPureJs(r);
-  const { rows, rowBytes } = rendered;
+  const { rowBytes } = rendered;
+  const rows = [...logoRows, ...rendered.rows];
 
   const header = [
     ESC, 0x2a, 0x72, 0x52,                   // ESC * r R (Initialize raster mode)
@@ -2882,6 +2889,57 @@ async function writeBytesToConnectedPrinter(bytes, options = {}) {
  * @param {Uint8Array|object} receipt
  * @param {object} [options]
  */
+// Decode once before encoding so both thermal protocols print the same masthead.
+async function loadReceiptLogo(url, rowBytes) {
+  if (!url || typeof Image === 'undefined' || typeof document === 'undefined') return [];
+  if (!/^(https?:\/\/|\/(?!\/)|data:image\/)/i.test(url)) return [];
+
+  const image = new Image();
+  image.crossOrigin = 'anonymous';
+  let timeout;
+  try {
+    await Promise.race([
+      new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = reject;
+        image.src = url;
+      }),
+      new Promise((_, reject) => {
+        timeout = setTimeout(reject, 2000);
+      }),
+    ]);
+    const width = rowBytes * 8;
+    const scale = Math.min(width * 0.55 / image.naturalWidth, 120 / image.naturalHeight);
+    const logoWidth = Math.max(1, Math.round(image.naturalWidth * scale));
+    const height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height + 12;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return [];
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, width, canvas.height);
+    ctx.drawImage(image, Math.floor((width - logoWidth) / 2), 0, logoWidth, height);
+    const { data } = ctx.getImageData(0, 0, width, canvas.height);
+    return Array.from({ length: canvas.height }, (_, y) => {
+      const row = new Uint8Array(rowBytes);
+      for (let x = 0; x < width; x++) {
+        const offset = (y * width + x) * 4;
+        if (data[offset] * 0.299 + data[offset + 1] * 0.587 + data[offset + 2] * 0.114 < 190) {
+          row[x >> 3] |= 0x80 >> (x & 7);
+        }
+      }
+      return row;
+    });
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timeout);
+    image.onload = null;
+    image.onerror = null;
+  }
+}
+
 export async function printEscPosReceipt(receipt, options = {}) {
   const dedupeKey = options?.dedupeKey || (receipt && typeof receipt === 'object' ? receipt.dedupeKey : '');
   const isReprint = Boolean(options?.isReprint || (receipt && typeof receipt === 'object' && receipt.isReprint));
@@ -2910,22 +2968,20 @@ export async function printEscPosReceipt(receipt, options = {}) {
         transport: _connectedLan ? 'lan' : (_connectedUsb ? 'usb' : 'serial'),
       });
   let bytes;
+  const original = receipt instanceof Uint8Array
+    ? _escposPayloads.get(receipt)
+    : receipt;
+  const payload = normalizeReceipt(original);
+  const { paperWidth, rowBytes } = resolveRasterMetrics(payload);
+  const logoRows = await loadReceiptLogo(payload.venueLogoUrl, rowBytes);
 
   if (info.protocol === 'star-graphic') {
-    if (receipt instanceof Uint8Array) {
-      const original = _escposPayloads.get(receipt) || extractFallbackReceiptFromEscPos(receipt);
-      bytes = buildStarGraphicReceipt(isReprint ? { ...original, isReprint: true } : original);
-    } else {
-      const obj = receipt && typeof receipt === 'object' ? receipt : {};
-      bytes = buildStarGraphicReceipt(isReprint ? { ...obj, isReprint: true } : obj);
-    }
+    const obj = original || (receipt instanceof Uint8Array ? extractFallbackReceiptFromEscPos(receipt) : {});
+    bytes = buildStarGraphicReceipt({ ...obj, paperWidth, isReprint }, logoRows);
+  } else if (receipt instanceof Uint8Array && !logoRows.length) {
+    bytes = receipt;
   } else {
-    if (receipt instanceof Uint8Array) {
-      bytes = receipt;
-    } else {
-      const obj = receipt && typeof receipt === 'object' ? receipt : {};
-      bytes = buildEscPosReceipt(isReprint ? { ...obj, isReprint: true } : obj);
-    }
+    bytes = buildEscPosReceipt(isReprint ? { ...payload, isReprint: true } : payload, logoRows);
   }
 
   // Serialize writes so multi-copy tournament receipts never interleave transfers
