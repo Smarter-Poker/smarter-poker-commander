@@ -23,7 +23,7 @@ import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
-import { requestFullscreenForTv } from '../../../src/lib/commander/tvViewportFit';
+import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
 
@@ -194,7 +194,7 @@ export default function DealerRotationDisplay() {
   }, []);
 
   const goFullscreen = () => {
-    requestFullscreenForTv(document.documentElement);
+    requestElementFullscreen(document.documentElement);
   };
 
   const { dealing, onBreak, standby, onDutyCount } = useMemo(
@@ -333,7 +333,7 @@ export default function DealerRotationDisplay() {
                 <h2 className="text-lg font-bold text-[#DCE8F5] uppercase tracking-[0.2em] mb-4 flex items-center gap-2">
                   <Clock className="w-5 h-5 text-[#F2F7FF]" /> At Tables ({dealing.length})
                 </h2>
-                <div className="cmd-tv-dealer-grid grid grid-cols-1 lg:grid-cols-2 cmd-tv-desktop-cols-2 gap-4">
+                <div className="cmd-tv-dealer-grid grid grid-cols-1 md:grid-cols-2 cmd-tv-desktop-cols-2 gap-4">
                   {dealing.map(d => {
                     const elapsedMin = d.started_at && nowMs > 0
                       ? Math.max(0, Math.floor((nowMs - new Date(d.started_at).getTime()) / 60000))

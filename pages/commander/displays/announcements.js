@@ -21,13 +21,13 @@ import { getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
+import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import useClientNow, { formatClientTime, formatClientDate } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { toDateTimeLocalValue } from '../../../src/lib/commander/businessDate';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
-import { requestFullscreenForTv } from '../../../src/lib/commander/tvViewportFit';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { playUrgentFloorCall } from '../../../src/lib/commander/soundEngine';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
@@ -448,7 +448,7 @@ export default function AnnouncementsDisplay() {
 
   const goFullscreen = () => {
     if (isPreview || isManageQuery || showPanel || showForm) return;
-    requestFullscreenForTv(document.documentElement);
+    requestElementFullscreen(document.documentElement);
   };
 
   const activePage = Math.min(currentPage, totalPages - 1);

@@ -274,7 +274,7 @@ describe('Fix 2: isTvQuiet emergency protection & orientation resolution', () =>
     const src = read('pages/commander/tournaments/[id]/clock-display.js');
     expect(src).toMatch(/const \{[^}]*\bdeviceConfig\b[^}]*\} = useDisplayHeartbeat\(/);
     expect(src).toContain('router.query.venue_id || router.query.venue');
-    expect(src).toContain('<FloorStatusStrip venueId={resolvedVenueId} deviceConfig={deviceConfig} />');
+    expect(src).toContain('<FloorStatusStrip venueId={resolvedVenueId} deviceConfig={deviceConfig}');
     expect(src).not.toContain('!isPublicMode && !rehearsalScene && <FloorStatusStrip');
   });
 });

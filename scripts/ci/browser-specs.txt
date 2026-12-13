@@ -43,4 +43,5 @@ tests/e2e/r6-ops-dialogs-and-workflows.spec.ts
 tests/e2e/id-scanner-webserial.spec.ts
 tests/e2e/autoprint-star-tsp100iii.spec.ts
 tests/e2e/commander-visual-contract.spec.ts
+tests/e2e/tv-firestick-fullscreen-fit.spec.ts
 tests/e2e/tv-always-desktop-and-shell.spec.ts

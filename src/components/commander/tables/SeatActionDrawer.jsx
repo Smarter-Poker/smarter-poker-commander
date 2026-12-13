@@ -7,16 +7,18 @@
  * Occupied Seat: Move Seat, Add Time (+30/+60/+120m), Pause/Resume, Meal Break,
  *                Missed Blinds, Request Table Change, Confirmed Unseat
  */
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import {
   X, UserPlus, ArrowRightLeft, Clock, Pause, Play, Utensils,
-  AlertTriangle, Lock, Unlock, UserMinus, ExternalLink, Loader2, Check, Zap
+  AlertTriangle, Lock, Unlock, UserMinus, ExternalLink, Loader2, Check, Zap, QrCode, Camera, RefreshCw
 } from 'lucide-react';
 import { commanderFetch, commanderFetchJSON } from '../../../lib/commander/commanderFetch';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 import { playSuccess } from '../../../lib/commander/soundEngine';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../lib/commander/hardwareWedge';
+import { parseCardPayload } from '../../../lib/commander/nfcReader';
 
 export function extractApiError(json, fallback = 'Action Failed. Please Try Again.') {
   if (!json) return fallback;
@@ -88,6 +90,13 @@ export default function SeatActionDrawer({
   const [confirmUnseatInline, setConfirmUnseatInline] = useState(false);
   const [holdName, setHoldName] = useState('');
   const [holdMinutes, setHoldMinutes] = useState(10);
+  const [qrInput, setQrInput] = useState('');
+  const [qrScanning, setQrScanning] = useState(false);
+  const [qrCameraFacing, setQrCameraFacing] = useState('environment');
+  const qrVideoRef = useRef(null);
+  const qrStreamRef = useRef(null);
+  const qrTimerRef = useRef(null);
+  const qrDecoderRef = useRef(null);
   const [matchingTableChanges, setMatchingTableChanges] = useState([]);
   const [completingTcId, setCompletingTcId] = useState(null);
 
@@ -262,6 +271,134 @@ export default function SeatActionDrawer({
     delete currentHeld[String(seatNumber)];
     await updateHeldSeats(currentHeld, `Released Hold On Seat ${seatNumber}`);
   };
+
+  const stopQrCamera = useCallback(() => {
+    if (qrTimerRef.current) {
+      clearTimeout(qrTimerRef.current);
+      qrTimerRef.current = null;
+    }
+    if (qrStreamRef.current) {
+      qrStreamRef.current.getTracks().forEach((t) => t.stop());
+      qrStreamRef.current = null;
+    }
+    setQrScanning(false);
+  }, []);
+
+  const handleSeatByQr = useCallback(async (rawCode) => {
+    const code = parseCardPayload(rawCode) || String(rawCode || '').trim();
+    if (!code || tableNum == null) return;
+    stopQrCamera();
+    setBusy(true);
+    try {
+      const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          qr_code: code,
+          table_number: table?.table_number ?? tableNum,
+          seat_number: seatNumber,
+          ...(venueId ? { venue_id: venueId } : {}),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.success === false) {
+        emitError(extractApiError(json, 'Could Not Seat Player From QR Code'));
+        return;
+      }
+      const d = apiData(json);
+      setQrInput('');
+      playSuccess();
+      emitSuccess(`Seated ${d.player_name || 'Player'} At Table ${tableNum} Seat ${d.seat_number || seatNumber}`, ['tables', 'waitlist', 'games', 'members']);
+      onClose();
+    } catch {
+      emitError('Network Error Seating Player');
+    } finally {
+      setBusy(false);
+    }
+  }, [tableNum, table?.table_number, seatNumber, venueId, stopQrCamera, onClose]);
+
+  const scheduleQrDetect = useCallback(() => {
+    if (!qrStreamRef.current) return;
+    qrTimerRef.current = setTimeout(async () => {
+      if (!qrStreamRef.current) return;
+      const el = qrVideoRef.current;
+      if (!el || el.readyState < 2 || typeof qrDecoderRef.current !== 'function') {
+        scheduleQrDetect();
+        return;
+      }
+      try {
+        const decoded = await qrDecoderRef.current(el);
+        if (decoded?.ok && decoded.value) {
+          await handleSeatByQr(decoded.value);
+          return;
+        }
+      } catch { /* keep scanning */ }
+      if (qrStreamRef.current) scheduleQrDetect();
+    }, 150);
+  }, [handleSeatByQr]);
+
+  const startQrCamera = useCallback(async (preferredFacing) => {
+    const facing = preferredFacing || qrCameraFacing;
+    stopQrCamera();
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      emitError('Camera Unavailable On This Device. Scan With Reader Or Enter Card Code.');
+      return;
+    }
+    try {
+      let stream = null;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: facing }, width: { ideal: 640 }, height: { ideal: 480 } },
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 640 }, height: { ideal: 480 } },
+        });
+      }
+      const [{ ensureQrFallbackInstalled }, { decodeQrFromSource }] = await Promise.all([
+        import('../../../lib/commander/registerQrFallback'),
+        import('../../../lib/commander/qrDecode'),
+      ]);
+      ensureQrFallbackInstalled();
+      qrDecoderRef.current = decodeQrFromSource;
+      qrStreamRef.current = stream;
+      setQrScanning(true);
+    } catch {
+      stopQrCamera();
+      emitError('Camera Access Denied. Scan With Reader Or Enter Card Code.');
+    }
+  }, [qrCameraFacing, stopQrCamera]);
+
+  useEffect(() => {
+    if (!qrScanning || !qrStreamRef.current || !qrVideoRef.current) return undefined;
+    let cancelled = false;
+    const el = qrVideoRef.current;
+    el.srcObject = qrStreamRef.current;
+    el.play().catch(() => {}).finally(() => {
+      if (!cancelled && qrStreamRef.current) scheduleQrDetect();
+    });
+    return () => { cancelled = true; };
+  }, [qrScanning, scheduleQrDetect]);
+
+  useEffect(() => {
+    if (!open) stopQrCamera();
+    return () => stopQrCamera();
+  }, [open, stopQrCamera]);
+
+  // Hardware Bluetooth/USB QR wedge support when SeatActionDrawer is open on an empty seat
+  useEffect(() => {
+    if (!open || session) return undefined;
+    const onHardwareScan = (event) => {
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      handleSeatByQr(code);
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [open, session, handleSeatByQr]);
 
   const handleSeatFromWaitlist = async (entry, { moveExisting = false } = {}) => {
     if (!entry?.id || tableNum == null) return;
@@ -1008,6 +1145,79 @@ export default function SeatActionDrawer({
                 )}
               </div>
             )}
+
+            {/* Scan Member QR To Sit Player */}
+            <div style={{
+              background: '#040D18',
+              border: '1px solid #1054AE70',
+              borderRadius: 12,
+              padding: 12,
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                <span style={{ fontSize: 13, fontWeight: 800, color: '#F2F7FF', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <QrCode size={14} color="#F2F7FF" /> Sit Player By Member QR
+                </span>
+                {qrScanning ? (
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = qrCameraFacing === 'environment' ? 'user' : 'environment';
+                        setQrCameraFacing(next);
+                        startQrCamera(next);
+                      }}
+                      style={{ background: '#132A42', border: '1px solid #445E77', borderRadius: 8, padding: '4px 8px', color: '#F2F7FF', fontSize: 11, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                    >
+                      <RefreshCw size={12} /> Flip
+                    </button>
+                    <button
+                      type="button"
+                      onClick={stopQrCamera}
+                      style={{ background: '#132A42', border: '1px solid #445E77', borderRadius: 8, padding: '4px 8px', color: '#BDD0E2', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      Stop
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => startQrCamera()}
+                    style={{ background: '#0C55C0', border: '1px solid #1054AE', borderRadius: 8, padding: '5px 10px', color: '#FFFFFF', fontSize: 11, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                  >
+                    <Camera size={12} /> Camera Scan
+                  </button>
+                )}
+              </div>
+              {qrScanning && (
+                <div style={{ position: 'relative', borderRadius: 10, overflow: 'hidden', background: '#000', marginBottom: 8, border: '1px solid #445E77' }}>
+                  <video ref={qrVideoRef} autoPlay playsInline muted style={{ width: '100%', aspectRatio: '4 / 3', objectFit: 'cover', display: 'block' }} />
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input
+                  type="text"
+                  value={qrInput}
+                  onChange={(e) => setQrInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSeatByQr(qrInput);
+                    }
+                  }}
+                  placeholder="Scan QR Card Or Enter Member #..."
+                  style={{ flex: 1, minHeight: 38, padding: '0 10px', borderRadius: 8, background: '#132A42', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12 }}
+                />
+                <button
+                  type="button"
+                  disabled={busy || !qrInput.trim()}
+                  onClick={() => handleSeatByQr(qrInput)}
+                  style={{ minHeight: 38, padding: '0 14px', borderRadius: 8, background: '#0C55C0', border: '1px solid #1054AE', color: '#FFFFFF', fontSize: 12, fontWeight: 700, cursor: busy ? 'not-allowed' : 'pointer', opacity: (busy || !qrInput.trim()) ? 0.55 : 1 }}
+                >
+                  Sit
+                </button>
+              </div>
+            </div>
 
             {/* Full / Additional Seat From Waitlist */}
             {(heldInfo || remainingWaitlist.length > 0 || otherWaitlist.length > 0) && (

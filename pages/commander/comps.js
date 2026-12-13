@@ -58,6 +58,7 @@ import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/ap
 import { autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import { playSuccess } from '../../src/lib/commander/soundEngine';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
 import { cashTimeMinutes, compLogSign, unitLabelForRateType } from '../../src/lib/commander/compRules';
 import {
   describeRate,
@@ -382,6 +383,43 @@ export default function CompSystem() {
     loadLinkedMember();
     return () => { cancelled = true; };
   }, [router.isReady, router.query.member, router.query.member_id, router.query.tab]);
+
+  // ─── Hardware Bluetooth / USB QR wedge listener on Issue & Redeem tabs ───
+  useEffect(() => {
+    if (tab !== 'issue' && tab !== 'redeem') return undefined;
+    const onHardwareScan = async (event) => {
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      const vid = getVenueId();
+      if (!code || !vid) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const scanned = apiData(json).member;
+        if (res.ok && json?.success && scanned?.id) {
+          setSelectedMember(scanned);
+          setSearchQuery('');
+          setSearchResults([]);
+          playSuccess();
+          const name = `${scanned.first_name || ''} ${scanned.last_name || ''}`.trim() || 'Member';
+          setToast({ type: 'success', text: `Loaded ${name} For Comps` });
+        } else {
+          const err = (typeof json?.error === 'string' && json.error) || json?.error?.message || 'Member Card Not Found';
+          setToast({ type: 'error', text: err });
+        }
+      } catch {
+        setToast({ type: 'error', text: 'Could Not Verify Member Card' });
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [tab]);
 
   // ─── Load venue settings, membership plans, and comp rates ───
   const loadCompRates = useCallback(async () => {

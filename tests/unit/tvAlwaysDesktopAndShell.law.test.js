@@ -192,11 +192,13 @@ describe('TvDisplayShell Parity, Zero Direct-TV Chrome & Runtime Guards', () => 
     const app = read('pages/_app.js');
     expect(app).toContain('disablePolling: isDisplayRoute');
     expect(app).toContain('isOutputOnlyScreen');
+    expect(app).toContain('TvViewportFitController');
+    expect(app).toContain('data-tv-stage-viewport');
+    expect(app).toContain('data-tv-stage-canvas');
     const shell = read('src/components/commander/displays/TvDisplayShell.jsx');
     expect(shell).toContain('content="width=1920, viewport-fit=cover"');
-    expect(shell).toContain('TvViewportFitController');
-    expect(shell).toContain('data-tv-stage-viewport="active"');
-    expect(shell).toContain('data-tv-stage-canvas="native"');
+    expect(shell).toContain('TvErrorBoundary');
+    expect(shell).toContain('data-tv-identify-overlay');
     const gh = read('src/components/commander/shared/GlobalHeader.jsx');
     expect(gh).toMatch(/export default dynamic\(/);
 

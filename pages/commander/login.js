@@ -38,7 +38,13 @@ import {
 } from '../../src/lib/commander/staffSession';
 import { reportLoginFailure } from '../../src/lib/authFlowMonitor';
 import { dashboardBridgeQuery, restoreDashboardCategory } from '../../src/lib/commander/dashboardReturn';
-import { extractSafeRedirectParam, safeAllowedOriginUrl, safeRedirectPath } from '../../src/lib/commander/safeRedirectPath';
+import {
+  extractSafeRedirectParam,
+  resolvePlayerLoginTarget,
+  safeAllowedOriginUrl,
+  safeRedirectPath,
+} from '../../src/lib/commander/safeRedirectPath';
+export { resolvePlayerLoginTarget };
 import { staleStaffSessionRejected } from '../../src/lib/commander/staleStaffSession';
 import CommanderEntryShell from '../../src/components/commander/auth/CommanderEntryShell';
 import entryStyles from '../../src/components/commander/auth/CommanderEntryShell.module.css';
@@ -211,6 +217,7 @@ export default function CommanderLogin() {
       allowedPrefixes: ['/commander'],
       disallowPrefixes: ['/commander/login'],
     });
+    const playerReturnTarget = resolvePlayerLoginTarget(router.query);
     if (explicitReturn) {
       try { sessionStorage.setItem('commander_return_url', explicitReturn); } catch { /* Storage may be unavailable. */ }
     }
@@ -277,12 +284,16 @@ export default function CommanderLogin() {
           if (session?.user && !recentAttempt) {
             try { sessionStorage.setItem('commander_expired_recovery_ts', String(Date.now())); } catch { /* ignore */ }
             stopTimers();
+            if (playerReturnTarget) {
+              window.location.href = playerReturnTarget;
+              return;
+            }
             recoveryTried = true;
             const ok = await completeLogin(session.user, session.access_token).catch(() => false);
             if (ok) return; // redirecting to dashboard with a fresh session
           }
           // No platform session on THIS origin: the hub may still hold one.
-          if (!session?.user && autoBridgeThroughHub()) { stopTimers(); return; }
+          if (!session?.user && !playerReturnTarget && autoBridgeThroughHub()) { stopTimers(); return; }
           stopTimers();
           // completeLogin sets its own, more specific error when it fails -
           // only show the generic expiry message when we could not even try
@@ -317,6 +328,10 @@ export default function CommanderLogin() {
         const { data: { session } } = await supabase.auth.getSession();
         if (session?.user) {
           stopTimers();
+          if (playerReturnTarget) {
+            window.location.href = playerReturnTarget;
+            return;
+          }
           // A healthy staff session is only reusable when it belongs to THIS
           // Supabase user - a different account signed in on the same device
           // must get its own session, not the previous owner's venue.
@@ -337,6 +352,10 @@ export default function CommanderLogin() {
         const { data: { session: refreshed } } = await supabase.auth.refreshSession();
         if (refreshed?.user) {
           stopTimers();
+          if (playerReturnTarget) {
+            window.location.href = playerReturnTarget;
+            return;
+          }
           if (isStaffSessionHealthy() && readStaffSession()?.user_id === refreshed.user.id && !readDeviceClubPreference(refreshed.user.id)) {
             window.location.href = safeRedirectPath(consumeReturnUrl(), '/commander/dashboard', {
               allowedPrefixes: ['/commander'],
@@ -355,8 +374,9 @@ export default function CommanderLogin() {
         localStorage.removeItem('commander_subscription');
 
         // Nothing on this origin: pick the platform session up from the hub
-        // before ever asking for a password.
-        if (autoBridgeThroughHub()) { stopTimers(); return; }
+        // before ever asking for a password (skip for player-only routes so
+        // players never bounce through staff /auth/sso -> check-subscription).
+        if (!playerReturnTarget && autoBridgeThroughHub()) { stopTimers(); return; }
 
         // A staff session is still stored (a PIN terminal session, or one the
         // server refused): ask the server. An expired or forged one used to
@@ -391,6 +411,12 @@ export default function CommanderLogin() {
 
       if (authError) throw authError;
 
+      const playerReturnTarget = resolvePlayerLoginTarget(router.query);
+      if (playerReturnTarget) {
+        window.location.href = playerReturnTarget;
+        return;
+      }
+
       const ok = await completeLogin(data.user, data.session.access_token, rememberMe);
       if (ok) return; // navigating
     } catch (err) {
@@ -424,7 +450,12 @@ export default function CommanderLogin() {
     try {
       const supabase = await loadSupabase();
       const { data: { session } } = await supabase.auth.getSession();
+      const playerReturnTarget = resolvePlayerLoginTarget(router.query);
       if (session?.user && session?.access_token) {
+        if (playerReturnTarget) {
+          window.location.href = playerReturnTarget;
+          return;
+        }
         const ok = await completeLogin(session.user, session.access_token);
         if (ok) return;
         setSsoLoading(false);
@@ -456,7 +487,12 @@ export default function CommanderLogin() {
         setLoading(true);
         const supabase = await loadSupabase();
         const { data: { session } } = await supabase.auth.getSession();
+        const playerReturnTarget = resolvePlayerLoginTarget(router.query);
         if (session?.user) {
+          if (playerReturnTarget) {
+            window.location.href = playerReturnTarget;
+            return;
+          }
           const ok = await completeLogin(session.user, session.access_token);
           if (ok) return;
         } else {
@@ -477,10 +513,14 @@ export default function CommanderLogin() {
       setLoading(true);
       setError(null);
       const supabase = await loadSupabase();
+      const playerReturnTarget = resolvePlayerLoginTarget(router.query);
+      const oauthRedirect = playerReturnTarget
+        ? `${window.location.origin}/commander/login?oauth=1&mode=player&redirect=${encodeURIComponent(playerReturnTarget)}`
+        : `${window.location.origin}/commander/login?oauth=1`;
       const { error } = await supabase.auth.signInWithOAuth({
         provider,
         options: {
-          redirectTo: `${window.location.origin}/commander/login?oauth=1`,
+          redirectTo: oauthRedirect,
         },
       });
       if (error) throw error;

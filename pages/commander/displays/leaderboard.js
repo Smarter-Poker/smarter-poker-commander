@@ -24,9 +24,9 @@ import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { prizePlaceTitle, prizeTextOf } from '../../../src/lib/commander/leaderboardPrizes';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
-import { requestFullscreenForTv } from '../../../src/lib/commander/tvViewportFit';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { SatinChip, SatinButton } from '../../../src/components/commander/shared/Satin';
+import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 
 // Medal inks are the light end of the room palette so they hold 4.5:1 on the TV rows.
 const MEDAL = ['#F2F7FF', '#DCE8F5', '#BDD0E2'];
@@ -530,7 +530,7 @@ export default function LeaderboardDisplay() {
   });
 
   const goFS = () => {
-    requestFullscreenForTv(document.documentElement);
+    requestElementFullscreen(document.documentElement);
   };
 
   const board = boards[activeIdx] || boards[0];

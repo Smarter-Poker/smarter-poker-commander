@@ -52,7 +52,11 @@ import {
   OFFLINE_QUEUE_EVENT,
 } from '../../../lib/commander/offlineQueue';
 import { UNDO_EVENT } from '../../../lib/commander/undoBus';
-import { createHardwareWedgeDetector, HARDWARE_SCAN_EVENT } from '../../../lib/commander/hardwareWedge';
+import {
+  attachWindowHardwareWedge,
+  HARDWARE_SCAN_EVENT,
+  isMemberCardScan,
+} from '../../../lib/commander/hardwareWedge';
 import { startFirstPartyVitalsObserver } from '../../../lib/commander/perfTelemetry';
 import {
   isAudioMuted,
@@ -538,10 +542,58 @@ export default function CommanderPowerHost() {
     return () => clearTimeout(t);
   }, [undoToast]);
 
-  // Global Scan-Anywhere Hardware Wedge Listener (Barcode / MagStripe / AAMVA ID / Satellite Voucher)
+  // Global Scan-Anywhere Hardware Wedge Listener (Bluetooth HID / Socket Mobile S740 / USB / MagStripe / AAMVA)
+  const routerRef = useRef(router);
+  routerRef.current = router;
   useEffect(() => {
     if (!venueId) return undefined;
-    const detector = createHardwareWedgeDetector({
+    let active = true;
+    const resolveAndSnapToMember = async (parsed) => {
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false }),
+        });
+        const json = await res.json().catch(() => null);
+        if (!active) return;
+        const scannedMember = apiData(json).member;
+        if (res.ok && json?.success && scannedMember?.id) {
+          const fullName = `${scannedMember.first_name || ''} ${scannedMember.last_name || ''}`.trim() || 'Member';
+          setPaletteOpen(false);
+          setShortcutsOpen(false);
+          setRulebookOpen(false);
+          playSuccess();
+          setBannerToast({ type: 'success', text: `Opening ${fullName}` });
+          routerRef.current.push(`/commander/members/${encodeURIComponent(scannedMember.id)}`);
+          return;
+        }
+        const errMsg =
+          (typeof json?.error === 'string' && json.error.trim()) ||
+          (json?.error && typeof json.error.message === 'string' && json.error.message.trim()) ||
+          (typeof json?.message === 'string' && json.message.trim()) ||
+          '';
+        if (res.status === 403) {
+          setBannerToast({ type: 'error', text: errMsg || 'Card Belongs To A Different Club Or Member Is Restricted' });
+          return;
+        }
+        if (parsed.kind === 'member_card') {
+          setBannerToast({ type: 'error', text: errMsg || 'Member Card Not Found At This Club' });
+          return;
+        }
+      } catch {
+        if (!active) return;
+      }
+      if (parsed.lookupQuery) {
+        setQuery(parsed.lookupQuery);
+        setPaletteOpen(true);
+      }
+    };
+
+    const detach = attachWindowHardwareWedge({
+      shouldIgnoreTarget: isTypingTarget,
       onScan: (parsed) => {
         setWedgeScan(parsed);
         let handledByActivePage = false;
@@ -552,20 +604,20 @@ export default function CommanderPowerHost() {
         } catch {
           // ignore
         }
-        if (!handledByActivePage && parsed.lookupQuery) {
+        if (handledByActivePage) return;
+        if (isMemberCardScan(parsed)) {
+          resolveAndSnapToMember(parsed);
+          return;
+        }
+        if (parsed.lookupQuery) {
           setQuery(parsed.lookupQuery);
           setPaletteOpen(true);
         }
       },
     });
-    const onKeyDown = (e) => {
-      if (isTypingTarget(e.target)) return;
-      detector.handleKeyDown(e);
-    };
-    window.addEventListener('keydown', onKeyDown);
     return () => {
-      detector.reset();
-      window.removeEventListener('keydown', onKeyDown);
+      active = false;
+      detach();
     };
   }, [venueId]);
 

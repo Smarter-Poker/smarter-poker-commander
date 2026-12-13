@@ -35,7 +35,7 @@ import { displayPlayerName, displayRefreshMs } from '../../../src/lib/commander/
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import TvSlideRotation, { useVenueDisplaySlides } from '../../../src/components/commander/displays/TvSlideRotation';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
-import { requestFullscreenForTv } from '../../../src/lib/commander/tvViewportFit';
+import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
 
@@ -360,7 +360,7 @@ export default function CombinedDisplay() {
   }, []);
 
   const goFullscreen = () => {
-    requestFullscreenForTv(document.documentElement);
+    requestElementFullscreen(document.documentElement);
   };
 
   const gridClass = panels.length <= 1
@@ -368,7 +368,7 @@ export default function CombinedDisplay() {
     : panels.length === 2
       ? 'grid-cols-1 grid-rows-2 md:grid-cols-2 md:grid-rows-1 cmd-tv-desktop-cols-2 cmd-tv-desktop-rows-1'
       : panels.length === 3
-        ? 'grid-cols-1 grid-rows-3 lg:grid-cols-3 lg:grid-rows-1 cmd-tv-desktop-cols-3 cmd-tv-desktop-rows-1'
+        ? 'grid-cols-1 grid-rows-3 md:grid-cols-3 md:grid-rows-1 cmd-tv-desktop-cols-3 cmd-tv-desktop-rows-1'
         : 'grid-cols-1 auto-rows-[minmax(16rem,1fr)] md:grid-cols-2 cmd-tv-desktop-cols-2';
 
   const content = (

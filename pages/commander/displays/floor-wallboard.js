@@ -29,7 +29,7 @@ import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow'
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
-import { requestFullscreenForTv } from '../../../src/lib/commander/tvViewportFit';
+import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import { URGENT_ALERT_RING_CSS, useUrgentAlertCue } from '../../../src/lib/commander/floorUrgentAlertCue';
 
 const DOWN_DURATION_MIN = 30;
@@ -449,7 +449,7 @@ export default function FloorWallboardDisplay() {
         const p = document.exitFullscreen?.();
         if (p && typeof p.catch === 'function') p.catch(() => {});
       } else {
-        requestFullscreenForTv(document.documentElement);
+        requestElementFullscreen(document.documentElement);
       }
     } catch { /* ignore */ }
   };

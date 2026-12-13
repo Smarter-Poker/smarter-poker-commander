@@ -28,6 +28,31 @@ function validUuid(val) {
   return UUID_RE.test(s) ? s : null;
 }
 
+function buildPhoneVariants(targetDigits, excludeRaw) {
+  const set = new Set();
+  if (targetDigits.length === 10) {
+    const a = targetDigits.slice(0, 3);
+    const b = targetDigits.slice(3, 6);
+    const c = targetDigits.slice(6);
+    set.add(targetDigits);
+    set.add(`+1${targetDigits}`);
+    set.add(`1${targetDigits}`);
+    set.add(`(${a}) ${b}-${c}`);
+    set.add(`(${a})${b}-${c}`);
+    set.add(`${a}-${b}-${c}`);
+    set.add(`${a}.${b}.${c}`);
+    set.add(`${a} ${b} ${c}`);
+    set.add(`+1 (${a}) ${b}-${c}`);
+    set.add(`+1-${a}-${b}-${c}`);
+    set.add(`1-${a}-${b}-${c}`);
+  } else if (targetDigits.length > 10) {
+    set.add(targetDigits);
+    set.add(`+${targetDigits}`);
+  }
+  if (excludeRaw) set.delete(excludeRaw);
+  return Array.from(set);
+}
+
 /**
  * Resolve linked Smarter.Poker profile UUID (`user_id`) from a venue's `commander_members`.
  * Returns `{ playerId: string | null, member: object | null }`.
@@ -66,7 +91,7 @@ export async function resolveMemberUserId(supabase, {
     return { playerId: null, member: null };
   }
 
-  // 2. Exact phone match within venue (only when unambiguous)
+  // 2. Exact phone match within venue, falling back to normalized-digit variants (only when unambiguous)
   const trimmedPhone = typeof playerPhone === 'string' ? playerPhone.trim() : '';
   const targetDigits = normalizePhoneDigits(trimmedPhone);
   if (trimmedPhone && targetDigits.length >= 10) {
@@ -80,6 +105,43 @@ export async function resolveMemberUserId(supabase, {
       console.warn('[resolveMemberUserId] phone lookup warning:', phoneErr.message || phoneErr);
     } else if (Array.isArray(byPhone) && byPhone.length === 1) {
       return { playerId: validUuid(byPhone[0].user_id), member: byPhone[0] };
+    } else if (!Array.isArray(byPhone) || byPhone.length === 0) {
+      const variants = buildPhoneVariants(targetDigits, trimmedPhone);
+      let normalizedMatches = [];
+      let variantLookupFailed = false;
+      if (variants.length > 0) {
+        const { data: byVariant, error: variantErr } = await supabase
+          .from('commander_members')
+          .select(MEMBER_SELECT)
+          .eq('venue_id', venueId)
+          .in('phone', variants)
+          .limit(5);
+        if (variantErr) {
+          variantLookupFailed = true;
+          console.warn('[resolveMemberUserId] formatted phone lookup warning:', variantErr.message || variantErr);
+        } else if (Array.isArray(byVariant)) {
+          normalizedMatches = byVariant.filter((row) => normalizePhoneDigits(row?.phone) === targetDigits);
+        }
+      }
+
+      if (!variantLookupFailed && normalizedMatches.length === 0) {
+        const suffix = targetDigits.slice(-4);
+        const { data: bySuffix, error: suffixErr } = await supabase
+          .from('commander_members')
+          .select(MEMBER_SELECT)
+          .eq('venue_id', venueId)
+          .ilike('phone', `%${escapeIlike(suffix)}`)
+          .limit(25);
+        if (suffixErr) {
+          console.warn('[resolveMemberUserId] phone suffix lookup warning:', suffixErr.message || suffixErr);
+        } else if (Array.isArray(bySuffix)) {
+          normalizedMatches = bySuffix.filter((row) => normalizePhoneDigits(row?.phone) === targetDigits);
+        }
+      }
+
+      if (normalizedMatches.length === 1) {
+        return { playerId: validUuid(normalizedMatches[0].user_id), member: normalizedMatches[0] };
+      }
     }
   }
 

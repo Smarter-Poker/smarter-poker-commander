@@ -187,7 +187,12 @@
 
 /* Room TV floor strip (2026-12-11): dealer rotations and table breaks are read
    from across the room. 28 px text at 1920 px wide, never below 18 px, and
-   the icons follow the type size. */
+   the icons follow the type size. Locked bottom bar carries Powered By on the
+   same row all the way to the right with nothing underneath. */
+.cmd-tv-bottom-bar {
+  padding: 8px 18px;
+  min-height: 44px;
+}
 .cmd-tv-floor-strip {
   font-size: max(18px, min(28px, calc(var(--tv-stage-w, 100vw) * 0.014584)));
   line-height: 1.2;
@@ -195,9 +200,16 @@
   column-gap: 1.25em;
   row-gap: .2em;
 }
+.cmd-tv-floor-strip--inline {
+  padding: 0;
+}
 .cmd-tv-floor-strip svg {
   width: 1.2em;
   height: 1.2em;
+}
+.cmd-tv-powered-by {
+  font-size: 18px;
+  line-height: 1.2;
 }
 
 /* Room TV freshness note (2026-12-11): shown over the last good board while

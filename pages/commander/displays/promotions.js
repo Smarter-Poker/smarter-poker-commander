@@ -29,7 +29,7 @@ import TvSlideRotation, { useVenueDisplaySlides } from '../../../src/components/
 import WaitlistQr from '../../../src/components/commander/displays/WaitlistQr';
 import usePublicWaitlistAccess from '../../../src/hooks/usePublicWaitlistAccess';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
-import { requestFullscreenForTv } from '../../../src/lib/commander/tvViewportFit';
+import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
@@ -305,7 +305,7 @@ export default function PromotionsDisplay() {
   }, [slides.length, currentIndex, currentSlideDurationMs]);
 
   const goFullscreen = () => {
-    requestFullscreenForTv(document.documentElement);
+    requestElementFullscreen(document.documentElement);
   };
 
   const currentSlide = slides[currentIndex];

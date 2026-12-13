@@ -22,6 +22,21 @@ function getSupabase() {
     return _supabase;
 }
 
+async function readVenueSecurityGate(venueId) {
+  if (venueId === undefined || venueId === null) return null;
+  try {
+    const { data, error } = await getSupabase()
+      .from('commander_venue_settings')
+      .select('security_gate_enabled')
+      .eq('venue_id', venueId)
+      .maybeSingle();
+    if (error || !data || typeof data.security_gate_enabled !== 'boolean') return null;
+    return data.security_gate_enabled;
+  } catch {
+    return null;
+  }
+}
+
 async function resolveVenueSubscriptionForStaff(venueId) {
   const { data: latestSub, error: subErr } = await getSupabase()
     .from('commander_subscriptions')
@@ -167,7 +182,11 @@ export default async function handler(req, res) {
                           permissions: prefStaff.permissions || {},
                           venue_name: sessionVenueName(resolvedSub),
                       });
-                      return res.status(200).json({ subscription: staffSubscriptionView(resolvedSub), staff_session });
+                      const security_gate_enabled = await readVenueSecurityGate(prefStaff.venue_id);
+                      const staffSub = staffSubscriptionView(resolvedSub);
+                      return typeof security_gate_enabled === 'boolean'
+                        ? res.status(200).json({ subscription: staffSub, staff_session, security_gate_enabled })
+                        : res.status(200).json({ subscription: staffSub, staff_session });
                   }
               }
 
@@ -195,8 +214,10 @@ export default async function handler(req, res) {
                   role: 'owner',
                   venue_name: sessionVenueName(subscription),
               });
-
-              return res.status(200).json({ subscription, staff_session });
+              const security_gate_enabled = await readVenueSecurityGate(subscription.venue_id);
+              return typeof security_gate_enabled === 'boolean'
+                ? res.status(200).json({ subscription, staff_session, security_gate_enabled })
+                : res.status(200).json({ subscription, staff_session });
           }
 
           // Path 2: Non-owner commander_staff member (managers, floor, brush, dualrate, dealers)
@@ -239,7 +260,11 @@ export default async function handler(req, res) {
                           permissions: staffRow.permissions || {},
                           venue_name: sessionVenueName(resolvedSub),
                       });
-                      return res.status(200).json({ subscription: staffSubscriptionView(resolvedSub), staff_session });
+                      const security_gate_enabled = await readVenueSecurityGate(staffRow.venue_id);
+                      const staffSub = staffSubscriptionView(resolvedSub);
+                      return typeof security_gate_enabled === 'boolean'
+                        ? res.status(200).json({ subscription: staffSub, staff_session, security_gate_enabled })
+                        : res.status(200).json({ subscription: staffSub, staff_session });
                   }
               }
           }

@@ -18,11 +18,11 @@ import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import useClientNow, { formatClientTime, formatClientDate } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
-import { requestFullscreenForTv } from '../../../src/lib/commander/tvViewportFit';
 import { busEmit } from '../../../src/engine/EventBus';
 import { asArray } from '../../../src/lib/commander/apiShape';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { supabase } from '../../../src/lib/supabase';
+import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 export const CASHIER_DISPLAY_CHANNEL = 'commander_cashier_customer_display';
@@ -266,7 +266,7 @@ export default function CashierCustomerDisplay() {
       if (document.fullscreenElement) {
         document.exitFullscreen?.().catch?.(() => {});
       } else {
-        requestFullscreenForTv(document.documentElement);
+        requestElementFullscreen(document.documentElement);
       }
     } catch {
       /* ignore */

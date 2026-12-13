@@ -23,7 +23,7 @@ import InlineStyle from '../../../../src/components/commander/shared/InlineStyle
 import useClientNow, { formatClientTime } from '../../../../src/hooks/useClientNow';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
 import { useTvScreen } from '../../../../src/lib/commander/tvScreen';
-import { requestFullscreenForTv } from '../../../../src/lib/commander/tvViewportFit';
+import { requestElementFullscreen } from '../../../../src/lib/commander/tvViewportFit';
 import { getVenueId } from '../../../../src/lib/commander/clientAuth';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
@@ -208,7 +208,7 @@ export default function SeatingDisplay() {
     (currentPage + 1) * PLAYERS_PER_ALPHA_PAGE
   );
 
-  const goFullscreen = () => requestFullscreenForTv(document.documentElement);
+  const goFullscreen = () => requestElementFullscreen(document.documentElement);
 
   return (
     <>

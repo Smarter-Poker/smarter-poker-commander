@@ -27,7 +27,7 @@ import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
-import { requestFullscreenForTv } from '../../../src/lib/commander/tvViewportFit';
+import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 
 const sp = seatScale(1100);
 const TABLES_PER_PAGE = 20;
@@ -863,7 +863,7 @@ export default function TablesDisplay() {
   }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const goFullscreen = () => {
-    requestFullscreenForTv(document.documentElement);
+    requestElementFullscreen(document.documentElement);
   };
 
   // Waitlist count per game+stakes key

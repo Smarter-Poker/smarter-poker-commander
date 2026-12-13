@@ -13771,6 +13771,10 @@
   "TIME BILLING SESSION SUMMARY": "RESUMEN DE SESIÓN DE TIEMPO EN MESA",
   "Scanning Flatbed": "Escaneando Cama Plana",
   "Scan Flatbed": "Escanear Cama Plana",
+  "Reading ID": "Leyendo ID",
+  "Place Front Or Back Of ID Face-Down On The Glass, Then Click Scan Or Press The Scanner Button": "Coloca El Frente O Reverso Del ID Boca Abajo En El Vidrio, Luego Haz Clic En Escanear O Presiona El Botón Del Escáner",
+  "No ID Detected On Flatbed Glass - Place Front Or Back Of ID Face-Down On The Glass And Click Scan": "No Se Detectó Ningún ID En El Vidrio Plano - Coloca El Frente O Reverso Del ID Boca Abajo En El Vidrio Y Haz Clic En Escanear",
+  "No ID Detected On Flatbed Glass - Place Front Or Back Of ID Face-Down And Try Again": "No Se Detectó Ningún ID En El Vidrio Plano - Coloca El Frente O Reverso Del ID Boca Abajo E Inténtalo De Nuevo",
   "API Key Name": "Nombre De Clave API",
   "Assign Runner": "Asignar Corredor",
   "Balance Table": "Equilibrar Mesa",
@@ -13902,5 +13906,14 @@
   "Cage Tied Out": "Caja Conciliada",
   "Cage Variance Detected": "Diferencia De Caja Detectada",
   "Promo Payouts": "Pagos De Promociones",
-  "Cage Tie-Out Variance": "Diferencia De Conciliación De Caja"
+  "Cage Tie-Out Variance": "Diferencia De Conciliación De Caja",
+  "No Delivery Channel Succeeded ({{1}}). Verify Contact Details Or Linked Account": "Ningún Canal De Entrega Tuvo Éxito ({{1}}). Verifique Los Datos De Contacto O La Cuenta Vinculada",
+  "No Delivery Channel Succeeded. Verify Contact Details Or Linked Account": "Ningún Canal De Entrega Tuvo Éxito. Verifique Los Datos De Contacto O La Cuenta Vinculada",
+  "${{1}} Comp Was Credited, But All Message Channels Failed ({{2}}). Notify The Player Directly": "Se Acreditó ${{1}} En Comps, Pero Fallaron Todos Los Canales De Mensaje ({{2}}). Notifique Al Jugador Directamente",
+  "${{1}} Comp Was Credited, But All Message Channels Failed. Notify The Player Directly": "Se Acreditó ${{1}} En Comps, Pero Fallaron Todos Los Canales De Mensaje. Notifique Al Jugador Directamente",
+  "{{1}} ({{2}} Delivered, {{3}} Failed{{4}}": "{{1}} ({{2}} Entregados, {{3}} Fallidos{{4}}",
+  "Loaded {{1}} For Comps": "Se Cargó {{1}} Para Comps",
+  "Member Card Not Found": "Tarjeta De Miembro No Encontrada",
+  "Could Not Verify Member Card": "No Se Pudo Verificar La Tarjeta Del Miembro",
+  "Loaded {{1}} For Time Session": "Se Cargó {{1}} Para Sesión De Tiempo"
 }

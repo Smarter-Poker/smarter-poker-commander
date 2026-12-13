@@ -358,21 +358,27 @@ export default function TDRegisterPlayer() {
             ]);
             ensureQrFallbackInstalled();
             const tick = async () => {
-                if (!qrStreamRef.current || !qrVideoRef.current) return;
-                try {
-                    const decoded = await decodeQrFromSource(qrVideoRef.current);
-                    if (decoded?.ok && decoded.value) {
-                        stopCameraQrScan();
-                        const outcome = await scanMemberByQr(decoded.value);
-                        if (!outcome.matched && !outcome.terminal) {
-                            setMessage({ type: 'error', text: 'Member Card Not Found At This Club.' });
+                if (!qrStreamRef.current) return;
+                if (qrVideoRef.current && qrVideoRef.current.srcObject !== qrStreamRef.current) {
+                    qrVideoRef.current.srcObject = qrStreamRef.current;
+                    qrVideoRef.current.play().catch(() => {});
+                }
+                if (qrVideoRef.current && qrVideoRef.current.readyState >= 2) {
+                    try {
+                        const decoded = await decodeQrFromSource(qrVideoRef.current);
+                        if (decoded?.ok && decoded.value) {
+                            stopCameraQrScan();
+                            const outcome = await scanMemberByQr(decoded.value);
+                            if (!outcome.matched && !outcome.terminal) {
+                                setMessage({ type: 'error', text: 'Member Card Not Found At This Club.' });
+                            }
+                            return;
                         }
-                        return;
-                    }
-                } catch { /* keep scanning */ }
+                    } catch { /* keep scanning */ }
+                }
                 if (qrStreamRef.current) qrScanTimerRef.current = setTimeout(tick, 180);
             };
-            qrScanTimerRef.current = setTimeout(tick, 300);
+            qrScanTimerRef.current = setTimeout(tick, 180);
         } catch {
             stopCameraQrScan();
             setMessage({ type: 'error', text: 'Camera Access Denied. Use USB Scanner Or Search Below.' });

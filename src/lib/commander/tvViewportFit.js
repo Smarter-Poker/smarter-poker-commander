@@ -1,10 +1,17 @@
 /**
- * Always-Desktop TV Viewport Fitter, Smart TV Detection & Fullscreen Utilities
+ * Always-Desktop Real-Time TV Display Viewport Fitter & Fullscreen Utilities
  *
- * Guarantees every Club Commander wall TV display ALWAYS renders in full
- * desktop 1920x1080 layout (or 1080x1920 explicit portrait) regardless of
- * Smart TV devicePixelRatio scaling (Roku TV, Hisense, Amazon Fire TV Stick /
- * Silk 960x540 / 960x484, 4K DPR=3 640x360, 720p HDMI 1280x720, 1080p, 4K).
+ * Keeps every Club Commander wall TV display rendered in full 1920x1080 desktop
+ * layout (or 1080x1920 explicit portrait) fitted 100% edge-to-edge inside the
+ * live visible browser viewport with zero clipping and zero scrolling:
+ *  - Roku TV / Hisense / Fire TV Stick (Amazon Silk 960x540 fullscreen or
+ *    ~960x484 with Silk toolbar visible; 4K DPR=3 640x360)
+ *  - 720p TVs & laptops (1280x720, 1366x768)
+ *  - 1080p TVs (1920x1080 -> 1:1 native, zero transform)
+ *  - 4K TVs at dpr=1 (3840x2160 -> crisp 2x scale)
+ *  - Portrait wall TVs (1080x1920 native, 540x960 Fire TV portrait scaled 0.5x)
+ *  - Live dynamic resizing when browser chrome hides/shows, fullscreen toggles,
+ *    or the window/TV orientation changes.
  */
 
 export const TV_LANDSCAPE_REF = Object.freeze({ width: 1920, height: 1080 });
@@ -112,16 +119,6 @@ export function isTvBrowserUserAgent(ua = '') {
  * Compute real-time stage dimensions and scale factor so the display canvas
  * fills 100% of (viewportWidth x viewportHeight) edge-to-edge in always-desktop
  * mode with zero clipping, zero black bars, and zero scrolling.
- *
- * - Landscape screens (viewportWidth >= viewportHeight) and Smart TV browsers
- *   ALWAYS target a minimum 1920x1080 logical desktop canvas so Roku TV
- *   (960x540), Fire TV Silk (960x484), 4K DPR=3 (640x360), and 720p HDMI
- *   (1280x720) never collapse into mobile/tablet views.
- * - Explicit vertical wall TVs (orientation === 'portrait') target 1080x1920.
- * - Standard 1920x1080 landscape and 1080x1920 portrait stay mode === 'native'
- *   (scale 1, zero CSS transform) while still flagging desktop layout active.
- * - Narrow portrait mobile/tablet previews without explicit TV portrait mode
- *   stay native responsive so staff phones/iPads keep touch usability.
  */
 export function computeTvViewportFit({
   viewportWidth,
@@ -149,6 +146,7 @@ export function computeTvViewportFit({
 
   const explicitPortrait = normalizedOrientation === 'portrait';
   if (!explicitPortrait && !forceDesktop && vh > vw) {
+    // Portrait phone/tablet preview (e.g. 390x844 or 768x1024): keep native responsive layout.
     return {
       mode: 'native',
       scale: 1,
@@ -172,6 +170,8 @@ export function computeTvViewportFit({
     };
   }
 
+  // Exact 1:1 native viewport (e.g. 1920x1080 landscape or 1080x1920 portrait):
+  // avoid unnecessary CSS transform so browser compositing stays 100% native.
   if (Math.abs(rawScale - 1) < 0.005) {
     return {
       mode: 'native',
@@ -260,8 +260,9 @@ export function supportsFullscreenApi(el) {
 /**
  * Request true browser fullscreen with navigation chrome hidden (`navigationUI: 'hide'`)
  * and vendor fallbacks for Amazon Silk / Roku / older Chromium / WebKit TV browsers.
+ * Always resolves to a boolean (never throws an unhandled rejection).
  */
-export async function requestFullscreenForTv(el) {
+export async function requestElementFullscreen(el) {
   if (!el) return false;
   try {
     if (typeof el.requestFullscreen === 'function') {
@@ -269,6 +270,7 @@ export async function requestFullscreenForTv(el) {
         await el.requestFullscreen({ navigationUI: 'hide' });
         return true;
       } catch (err) {
+        // Older engines reject options bags with TypeError; retry bare call once.
         if (err && err.name === 'TypeError') {
           await el.requestFullscreen();
           return true;
@@ -294,13 +296,16 @@ export async function requestFullscreenForTv(el) {
   return false;
 }
 
+export const requestFullscreenForTv = requestElementFullscreen;
+
 /** True when a remote or keyboard key should enter fullscreen on a TV display. */
 export function isFullscreenTriggerKey(key) {
   return FULLSCREEN_TRIGGER_KEYS.has(String(key || ''));
 }
 
 /**
- * Skip global click-to-fullscreen when the user clicked an interactive control,
+ * Skip global click-to-fullscreen when the user intentionally clicked an
+ * interactive control (e.g. page navigation, search box, print, TD clock control),
  * unless the element explicitly carries `data-tv-fullscreen-trigger`.
  */
 export function shouldSkipGestureFullscreenTarget(target) {
@@ -323,6 +328,7 @@ export default {
   resolveWaitlistColumnCount,
   isFullscreenActive,
   supportsFullscreenApi,
+  requestElementFullscreen,
   requestFullscreenForTv,
   isFullscreenTriggerKey,
   shouldSkipGestureFullscreenTarget,

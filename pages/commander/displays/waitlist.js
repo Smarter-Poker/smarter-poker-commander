@@ -33,7 +33,7 @@ import FloorStatusStrip from '../../../src/components/commander/displays/FloorSt
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import {
-  requestFullscreenForTv,
+  requestElementFullscreen,
   resolveWaitlistColumnCount,
 } from '../../../src/lib/commander/tvViewportFit';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
@@ -439,7 +439,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   }, [totalPages, currentPage]);
 
   const goFullscreen = () => {
-    requestFullscreenForTv(document.documentElement);
+    requestElementFullscreen(document.documentElement);
   };
 
   const handleBack = (e) => {
@@ -603,13 +603,13 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
             </article>;
           })}
         </section>
-        <div><FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} />
         <footer aria-label="Player Display Footer" className={styles.footer}>
           {slides.length > 0 && <p aria-label="Room Announcement">{slides[slideIndex]}</p>}
           {joinQrTarget ? <a href={joinQrTarget} className={styles.join} onClick={event => event.stopPropagation()}>
             <span>{publicMode === 'join' ? 'Scan To Join' : 'Scan To View'}</span><WaitlistQr target={joinQrTarget} />
           </a> : <span className={styles.join}>Join At The Desk</span>}
-        </footer></div>
+        </footer>
+        <FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} showPoweredBy={true} />
       </main>
       </TvDisplayShell>
     </>

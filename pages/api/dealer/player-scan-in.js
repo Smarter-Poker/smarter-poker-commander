@@ -13,6 +13,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { resolveFloorCaller, DEVICE_CREDENTIAL_HEADER } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { occupyGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
@@ -33,7 +34,7 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: STAFF - requires valid staff session scoped to venue
+// Auth: STAFF session or paired table tablet device credential (strictly locked to its own table & venue)
 export default async function handler(req, res) {
   try {
       res.setHeader('Cache-Control', 'private, no-store');
@@ -45,11 +46,38 @@ export default async function handler(req, res) {
           return res.status(405).json({ success: false, error: 'Method Not Allowed' });
       }
 
-      const staff = await guardStaff(req, res);
-      if (!staff) return;
+      let caller;
+      if (req.headers[DEVICE_CREDENTIAL_HEADER] && !req.headers['x-staff-session']) {
+          caller = await resolveFloorCaller(req, getSupabase());
+          if (caller.kind !== 'device') {
+              const refusal = caller.error
+                  || { status: 401, code: 'AUTH_REQUIRED', message: 'Staff Or Paired Tablet Authentication Required' };
+              return res.status(refusal.status || 401).json({ success: false, error: refusal });
+          }
+      } else {
+          const staff = await guardStaff(req, res);
+          if (!staff) return;
+          caller = { kind: 'staff', staff, venue_id: staff.venue_id };
+      }
 
+      const scopeActor = caller.kind === 'staff' ? caller.staff : { venue_id: caller.venue_id };
       const body = req.body && typeof req.body === 'object' ? req.body : {};
-      const { qr_code, table_number, seat_number, venue_id } = body;
+      const { qr_code, seat_number, venue_id } = body;
+      let { table_number } = body;
+
+      if (caller.kind === 'device' && caller.device?.kind === 'tablet') {
+          if (
+              table_number !== undefined && table_number !== null && table_number !== ''
+              && Number(table_number) !== Number(caller.device.table_number)
+          ) {
+              return res.status(403).json({
+                  success: false,
+                  code: 'WRONG_TABLE',
+                  error: 'This Tablet Is Paired With A Different Table',
+              });
+          }
+          table_number = caller.device.table_number;
+      }
 
       if (!qr_code || typeof qr_code !== 'string' || !table_number) {
           return res.status(400).json({ success: false, error: 'QR Code And Table Number Are Required' });
@@ -58,8 +86,8 @@ export default async function handler(req, res) {
       // Fail-closed venue isolation before any DB read/write
       const resolvedVenueId = venue_id !== undefined && venue_id !== null && venue_id !== ''
           ? venue_id
-          : staff.venue_id;
-      if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Player Scan-In')) return;
+          : caller.venue_id;
+      if (denyCrossVenue(res, scopeActor, { venue_id: resolvedVenueId }, 'Player Scan-In')) return;
 
       const tableNum = parseInt(table_number, 10);
       if (!Number.isInteger(tableNum) || tableNum < 1) {
@@ -81,7 +109,7 @@ export default async function handler(req, res) {
               });
           }
           const member = lookup.member;
-          if (denyCrossVenue(res, staff, member, 'Member')) return;
+          if (denyCrossVenue(res, scopeActor, member, 'Member')) return;
 
           // ── 1b. Fail-closed compliance gate (UNCONDITIONAL on ALL venue types & table modes) ──
           const elig = await checkMemberScanEligibility(getSupabase(), {
@@ -97,7 +125,7 @@ export default async function handler(req, res) {
               });
           }
 
-          // ── 2. Verify table belongs to staff venue & load venue settings ──
+          // ── 2. Verify table belongs to caller venue & load venue settings ──
           const { data: tableRow, error: tableErr } = await getSupabase()
               .from('commander_tables')
               .select('id, venue_id, max_seats, mode, table_purpose')
@@ -108,7 +136,7 @@ export default async function handler(req, res) {
           if (!tableRow) {
               return res.status(404).json({ success: false, error: 'Table Not Found At This Venue' });
           }
-          if (denyCrossVenue(res, staff, tableRow, 'Table')) return;
+          if (denyCrossVenue(res, scopeActor, tableRow, 'Table')) return;
 
           let venueType = 'texas'; // default
           const { data: settings, error: settingsErr } = await getSupabase()

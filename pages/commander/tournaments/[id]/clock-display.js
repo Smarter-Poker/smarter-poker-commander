@@ -41,7 +41,7 @@ import DisplayAccessibilityBar from '../../../../src/components/commander/displa
 import DisplayPreviewBackButton from '../../../../src/components/commander/displays/DisplayPreviewBackButton';
 import TvDisplayShell from '../../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../../src/lib/commander/tvScreen';
-import { requestFullscreenForTv } from '../../../../src/lib/commander/tvViewportFit';
+import { isFullscreenActive, requestElementFullscreen } from '../../../../src/lib/commander/tvViewportFit';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 const parseBlinds = (raw) => {
@@ -938,6 +938,9 @@ export default function ClockDisplay() {
 
   const toggleControls = (e) => {
     e.stopPropagation();
+    if (!previewParam && !isPublicMode && !isFullscreenActive(document, window)) {
+      requestElementFullscreen(document.documentElement);
+    }
     setShowControls(prev => !prev);
     if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current);
     controlsTimeoutRef.current = setTimeout(() => setShowControls(false), 12000);
@@ -955,7 +958,7 @@ export default function ClockDisplay() {
   };
 
   const goFullscreen = () => {
-    if (!previewParam) requestFullscreenForTv(document.documentElement);
+    if (!previewParam) requestElementFullscreen(document.documentElement);
   };
 
   const publicPageUrl = publicOrigin && id
@@ -1459,7 +1462,7 @@ export default function ClockDisplay() {
 
               {/* CENTER - Clock + Blinds + Next Round + Top 3 Leaders */}
               <div style={S.centerPanel}>
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', width: '100%' }}>
+                <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', width: '100%' }}>
                   {isH4H && <div style={S.h4hBanner}>HAND FOR HAND</div>}
                   {isBreak && !isH4H && <div style={S.breakBanner}>{manualBreakSeconds != null ? 'BREAK - PLAY RESUMES IN' : 'BREAK'}</div>}
 
@@ -1547,9 +1550,9 @@ export default function ClockDisplay() {
                     <div style={S.top3Header}>CURRENT CHIP LEADERS</div>
                     {top3Leaders.map((player, i) => (
                       <div key={i} style={{ ...S.top3Row, borderBottom: i === top3Leaders.length - 1 ? 'none' : S.top3Row.borderBottom }}>
-                        <span style={{ fontSize: 32, fontWeight: 800, opacity: 0.55, minWidth: 30 }}>{i + 1}</span>
-                        <span style={{ flex: 1, fontSize: 32, fontWeight: 700 }}>{player.name || 'Player'}</span>
-                        <span style={{ fontSize: 32, fontWeight: 800, color: theme.text }}>{formatChipCount(player.chips)}</span>
+                        <span style={{ fontSize: 26, fontWeight: 800, opacity: 0.55, minWidth: 28 }}>{i + 1}</span>
+                        <span style={{ flex: 1, fontSize: 26, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{player.name || 'Player'}</span>
+                        <span style={{ fontSize: 26, fontWeight: 800, color: theme.text }}>{formatChipCount(player.chips)}</span>
                       </div>
                     ))}
                   </div>
@@ -1951,8 +1954,9 @@ export default function ClockDisplay() {
           </div>
         )}
 
-        {!rehearsalScene && resolvedVenueId && <FloorStatusStrip venueId={resolvedVenueId} deviceConfig={deviceConfig} />}
-        <div className="shrink-0 px-3 py-1 text-right text-xs text-[#9FB3C8]">Powered By Smarter.Poker</div>
+        {!rehearsalScene && resolvedVenueId
+          ? <FloorStatusStrip venueId={resolvedVenueId} deviceConfig={deviceConfig} showPoweredBy={true} />
+          : <FloorStatusStrip venueId={null} deviceConfig={deviceConfig} showPoweredBy={true} />}
       </div>
       </TvDisplayShell>
     </>
@@ -2065,26 +2069,26 @@ const S = {
   sportsTickerBar: {
     flexShrink: 0, background: 'rgba(0,0,0,0.4)',
     borderTop: '2px solid rgba(255,255,255,0.15)',
-    overflow: 'hidden', whiteSpace: 'nowrap', height: 70,
+    overflow: 'hidden', whiteSpace: 'nowrap', height: 58,
     display: 'flex', alignItems: 'center',
   },
   sportsTickerTrack: {
-    display: 'inline-flex', gap: 32, whiteSpace: 'nowrap', fontSize: 32,
+    display: 'inline-flex', gap: 32, whiteSpace: 'nowrap', fontSize: 30,
   },
   sportsTickerItem: {
     display: 'inline-flex', gap: 6, alignItems: 'center',
   },
   rightSectionHeader: {
     fontSize: 20, fontWeight: 700, letterSpacing: 2, textTransform: 'uppercase',
-    textAlign: 'center', padding: '8px 8px', color: '#FFFFFF',
+    textAlign: 'center', padding: '6px 8px', color: '#FFFFFF',
     borderBottom: '1px solid rgba(255,255,255,0.1)',
     background: 'rgba(0,0,0,0.2)', flexShrink: 0,
   },
   top3Header: {
-    fontSize: 20, fontWeight: 700, letterSpacing: 2, textTransform: 'uppercase',
-    textAlign: 'center', padding: '8px 8px', color: '#FFFFFF',
+    fontSize: 19, fontWeight: 700, letterSpacing: 2, textTransform: 'uppercase',
+    textAlign: 'center', padding: '5px 8px', color: '#FFFFFF',
     borderBottom: '1px solid rgba(255,255,255,0.1)',
-    marginBottom: 6,
+    marginBottom: 4,
   },
   payoutRow: {
     display: 'flex', justifyContent: 'space-between', alignItems: 'center',

@@ -1,22 +1,25 @@
 /**
  * TvViewportFitController
  *
- * Dynamically loaded (ssr: false) by pages/_app.js ONLY on full-screen TV
- * display routes so staff screens pay zero First-Load JS cost.
+ * Mounted dynamically (ssr: false) by pages/_app.js on full-screen TV display
+ * routes so zero JS weight is added to staff screens' First-Load bundle.
  *
  * Responsibilities:
  *  1. Real-time always-desktop 1920x1080 (or 1080x1920 explicit portrait) stage
  *     fitting via ResizeObserver + visualViewport + resize + fullscreenchange +
  *     orientationchange + [data-tv-orientation] MutationObserver (zero polling).
  *  2. True fullscreen activation (requestFullscreen({ navigationUI: 'hide' })
- *     plus vendor fallbacks) on Smart TV remote OK/Select/Enter/PlayPause or tap.
- *  3. Auto-focused, auto-hiding high-contrast fullscreen prompt pill on Smart
- *     TV browsers or compact TV viewports (clears on fullscreen or after 12s).
- *  4. Idle cursor auto-hide (`data-tv-cursor-idle="1"` after 3s idle) on live
+ *     plus vendor fallbacks) on Smart TV / Fire TV remote OK/Select/Enter/PlayPause
+ *     keypress or background tap.
+ *  3. Auto-focused high-contrast fullscreen prompt button that disappears
+ *     immediately once fullscreen engages (or auto-hides after 12s).
+ *  4. Dual-layer TV keep-awake engine (Screen Wake Lock API with bounded
+ *     auto-reacquisition + silent looping 16x16 H.264/WebM media wake-lock) so
+ *     Fire TV Sticks never dim or drop into screensaver/sleep while live.
+ *  5. Idle cursor auto-hide (`data-tv-cursor-idle="1"` after 3s idle) on live
  *     non-preview wall TVs, restoring briefly on pointer movement.
- *  5. Event-driven W3C Screen Wake Lock (zero polling) on live wall TVs.
  */
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { Maximize2 } from 'lucide-react';
 import {
   computeTvViewportFit,
@@ -24,10 +27,14 @@ import {
   isFullscreenTriggerKey,
   isPreviewQuery,
   isTvBrowserUserAgent,
-  requestFullscreenForTv,
+  requestElementFullscreen,
   shouldSkipGestureFullscreenTarget,
   supportsFullscreenApi,
 } from '../../../lib/commander/tvViewportFit';
+import {
+  createTvKeepAwake,
+  resolveKeepAwakeMediaUrls,
+} from '../../../lib/commander/tvKeepAwake';
 
 const PROMPT_AUTO_HIDE_MS = 12000;
 const BLOCKED_NOTICE_HIDE_MS = 8000;
@@ -71,9 +78,12 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
   const [showPrompt, setShowPrompt] = useState(false);
   const [blockedHint, setBlockedHint] = useState(false);
   const promptBtnRef = useRef(null);
+  const keepAwakeVideoRef = useRef(null);
+  const keepAwakeRef = useRef(null);
   const hideTimerRef = useRef(null);
   const blockedCheckRef = useRef(null);
   const printingRef = useRef(false);
+  const keepAwakeUrls = useMemo(() => resolveKeepAwakeMediaUrls(), []);
 
   const clearPromptTimers = useCallback(() => {
     if (hideTimerRef.current) {
@@ -171,7 +181,7 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
       setBlockedHint(false);
       return true;
     }
-    const ok = await requestFullscreenForTv(document.documentElement);
+    const ok = await requestElementFullscreen(document.documentElement);
     const nowFull = ok || isFullscreenActive(document, window);
     if (nowFull) {
       setIsFullscreen(true);
@@ -195,7 +205,7 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
     return false;
   }, [applyViewportFit, clearPromptTimers, schedulePromptAutoHide]);
 
-  // 1. Real-time viewport fit lifecycle (zero polling; pure observers & events).
+  // 1. Real-time viewport fit lifecycle (zero polling; pure ResizeObserver & events).
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return undefined;
     const html = document.documentElement;
@@ -277,7 +287,7 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
     };
   }, [applyViewportFit]);
 
-  // 2. Fullscreen sync + Smart TV remote / gesture triggers.
+  // 2. Fullscreen sync and Fire TV / Smart TV remote / gesture triggers.
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return undefined;
     const html = document.documentElement;
@@ -311,6 +321,10 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
     const { width, height } = readLiveViewportSize(document.querySelector('[data-tv-stage-viewport]'));
     const isCompactTvViewport = width > height && width > 0 && width <= 1280 && height < 680;
 
+    // Browsers reject gestureless fullscreen calls on cold load (and automated
+    // headless browsers can trap window bounds if invoked unsolicited on mount).
+    // Surface the auto-focused Fire TV / Silk fullscreen prompt immediately and
+    // enter true fullscreen on the first OK / Select / Enter / click gesture.
     if (!initiallyFull && canRequest && (isTvUa || isCompactTvViewport)) {
       setShowPrompt(true);
       schedulePromptAutoHide(PROMPT_AUTO_HIDE_MS);
@@ -341,7 +355,25 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
     };
   }, [isPreview, applyViewportFit, enterFullscreen, clearPromptTimers, schedulePromptAutoHide]);
 
-  // 3. Idle cursor auto-hide on live non-preview wall TVs (single bounded timer).
+  // 3. Dual-layer never-sleep wake lock (Screen Wake Lock + silent looping video)
+  //    on live wall TVs so Fire TV Sticks stay awake indefinitely.
+  useEffect(() => {
+    if (isPreview || typeof window === 'undefined' || typeof document === 'undefined') return undefined;
+    const engine = createTvKeepAwake({
+      doc: document,
+      win: window,
+      nav: window.navigator,
+      videoEl: keepAwakeVideoRef.current,
+    });
+    keepAwakeRef.current = engine;
+    engine.start();
+    return () => {
+      engine.destroy();
+      if (keepAwakeRef.current === engine) keepAwakeRef.current = null;
+    };
+  }, [isPreview]);
+
+  // 4. Idle cursor auto-hide on live non-preview wall TVs (single bounded timer).
   useEffect(() => {
     if (isPreview || typeof window === 'undefined' || typeof document === 'undefined') return undefined;
     const html = document.documentElement;
@@ -368,63 +400,13 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
     };
   }, [isPreview]);
 
-  // 4. Event-driven W3C Screen Wake Lock on live wall TVs (zero polling).
-  useEffect(() => {
-    if (isPreview || typeof window === 'undefined' || typeof document === 'undefined') return undefined;
-    let sentinel = null;
-    let destroyed = false;
-    let inFlight = false;
-
-    const acquire = () => {
-      if (destroyed || inFlight || sentinel || document.visibilityState === 'hidden') return;
-      const req = window.navigator?.wakeLock?.request;
-      if (typeof req !== 'function') return;
-      inFlight = true;
-      Promise.resolve(req.call(window.navigator.wakeLock, 'screen'))
-        .then((lock) => {
-          inFlight = false;
-          if (!lock) return;
-          if (destroyed || document.visibilityState === 'hidden') {
-            lock.release?.().catch?.(() => {});
-            return;
-          }
-          sentinel = lock;
-          lock.addEventListener?.('release', () => {
-            if (sentinel === lock) sentinel = null;
-          });
-        })
-        .catch(() => {
-          inFlight = false;
-        });
-    };
-
-    const onRecover = () => {
-      if (document.visibilityState === 'visible') acquire();
-    };
-
-    acquire();
-    document.addEventListener('visibilitychange', onRecover);
-    document.addEventListener('fullscreenchange', onRecover);
-    window.addEventListener('focus', onRecover);
-
-    return () => {
-      destroyed = true;
-      document.removeEventListener('visibilitychange', onRecover);
-      document.removeEventListener('fullscreenchange', onRecover);
-      window.removeEventListener('focus', onRecover);
-      if (sentinel) {
-        sentinel.release?.().catch?.(() => {});
-        sentinel = null;
-      }
-    };
-  }, [isPreview]);
-
+  // Auto-focus the fullscreen trigger pill on Fire TV so a single remote OK press activates fullscreen.
   useEffect(() => {
     if (showPrompt && !isFullscreen && promptBtnRef.current) {
       try {
         promptBtnRef.current.focus({ preventScroll: true });
       } catch {
-        // ignore focus errors on restricted browsers
+        // ignore focus errors on restricted devices
       }
     }
   }, [showPrompt, isFullscreen]);
@@ -433,6 +415,34 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
 
   return (
     <>
+      <video
+        ref={keepAwakeVideoRef}
+        className="no-print"
+        data-tv-keep-awake-video="1"
+        muted
+        loop
+        playsInline
+        autoPlay
+        preload="auto"
+        disableRemotePlayback
+        aria-hidden="true"
+        tabIndex={-1}
+        style={{
+          position: 'fixed',
+          left: 0,
+          bottom: 0,
+          width: 1,
+          height: 1,
+          opacity: 0.001,
+          pointerEvents: 'none',
+          zIndex: -1,
+          overflow: 'hidden',
+        }}
+      >
+        <source src={keepAwakeUrls.mp4} type="video/mp4" />
+        <source src={keepAwakeUrls.webm} type="video/webm" />
+      </video>
+
       {!isFullscreen && showPrompt && (
         <div
           className="no-print"
@@ -456,6 +466,7 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
             data-tv-fullscreen-trigger="1"
             onClick={(e) => {
               e.stopPropagation();
+              keepAwakeRef.current?.nudge();
               enterFullscreen({ userInitiated: true });
             }}
             style={{
@@ -478,7 +489,7 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
             <Maximize2 size={20} aria-hidden="true" />
             <span>
               {blockedHint
-                ? 'Browser Blocked Fullscreen: Use TV Browser Fullscreen'
+                ? 'Browser Blocked Fullscreen: Use Silk Fullscreen Or Fully Kiosk'
                 : 'Press OK For Fullscreen'}
             </span>
           </button>

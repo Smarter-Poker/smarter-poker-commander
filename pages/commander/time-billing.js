@@ -46,6 +46,7 @@ import { autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
 import useClientNow from '../../src/hooks/useClientNow';
 import useDebounce from '../../src/hooks/useDebounce';
 import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
 
 const ACTIVE_STATUSES = ['active', 'paused', 'meal_break'];
 
@@ -210,6 +211,45 @@ export default function TimeBilling() {
     const t = setTimeout(() => setToast(null), 4500);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // Hardware Bluetooth / USB QR wedge listener: fills member into Start Session form
+  useEffect(() => {
+    if (!syncVenueId) return undefined;
+    const onHardwareScan = async (event) => {
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: syncVenueId, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const scanned = apiData(json).member;
+        if (res.ok && json?.success && scanned?.id) {
+          const fullName = `${scanned.first_name || ''} ${scanned.last_name || ''}`.trim() || 'Member';
+          setStartForm((prev) => ({
+            ...prev,
+            player_name: fullName,
+            member_id: scanned.id,
+            member_time_balance: Number(scanned.time_balance_minutes) || 0,
+          }));
+          setShowMemberDropdown(false);
+          setMemberResults([]);
+          setToast({ type: 'success', text: `Loaded ${fullName} For Time Session` });
+        } else {
+          setToast({ type: 'error', text: extractError(json, 'Member Card Not Found') });
+        }
+      } catch {
+        setToast({ type: 'error', text: 'Could Not Verify Member Card' });
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [syncVenueId]);
 
   const isPinCached = () => verifiedStaff && Date.now() < pinCacheExpiry;
   const lockPin = () => { setVerifiedStaff(null); setPinCacheExpiry(0); };

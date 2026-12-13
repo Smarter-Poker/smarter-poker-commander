@@ -33,7 +33,7 @@ import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, t } from '../../src/lib/commander/i18n';
 import { useTvScreen } from '../../src/lib/commander/tvScreen';
-import { requestFullscreenForTv } from '../../src/lib/commander/tvViewportFit';
+import { requestElementFullscreen } from '../../src/lib/commander/tvViewportFit';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const GAMES_PER_PAGE = 6;
@@ -210,7 +210,7 @@ export default function LobbyDisplay() {
   });
 
   const goFullscreen = () => {
-    requestFullscreenForTv(document.documentElement);
+    requestElementFullscreen(document.documentElement);
   };
 
   const activeTables = useMemo(() => tables.filter(t =>
