@@ -800,6 +800,10 @@ export default function PrintStation() {
     }
 
     let status = job.status;
+    if (status === 'printing' && job.error) {
+      setToast({ type: 'error', text: job.error });
+      return false;
+    }
     if (status === 'queued') {
       const claim = await act(job.id, 'claim');
       if (!claim.ok) {
@@ -842,6 +846,7 @@ export default function PrintStation() {
       playerName: firstReceipt.player_name || firstReceipt.playerName || firstReceipt.member_name || '',
       isReprint,
       openDrawer: firstKind === 'w2g' ? false : undefined,
+      disableDualCopy: job?.job_type === 'buyin',
       dedupeKey: !isReprint && job?.id ? `job:${job.id}` : '',
       ...(isMemberCardJob
         ? {
@@ -857,6 +862,12 @@ export default function PrintStation() {
       if (printRes.printer) setPrinterInfo({ ...printRes.printer, connected: true });
     }
     if (!printed) {
+      if (printRes?.method === 'review') {
+        const result = await act(job.id, 'review');
+        setToast({ type: 'error', text: result.ok ? printRes.error : `${printRes.error} ${result.message || ''}`.trim() });
+        await fetchJobs();
+        return false;
+      }
       setPopupBlocked(true);
       await act(job.id, 'requeue', { error: 'Popup Blocked On The Print Station' });
       setToast({ type: 'error', text: 'Popup Blocked. The Job Was Put Back In The Queue.' });
@@ -1518,7 +1529,7 @@ export default function PrintStation() {
         <div className="flex flex-wrap gap-2 mt-3">
           <SatinButton variant="primary"
             onClick={() => runAction(job, 'print')}
-            disabled={busyId === `${job.id}-print`}
+            disabled={busyId === `${job.id}-print` || (job.status === 'printing' && Boolean(job.error))}
             className="flex-1 min-w-[110px] min-h-[44px] rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
           >
             {busyId === `${job.id}-print`
@@ -1981,6 +1992,7 @@ export default function PrintStation() {
             {/* Casino Tournament Templates, Live Star Health, POS Calibration & Setup Guide */}
             <PrintStationPosControls
               venueName={venueName}
+              venueLogoUrl={receiptBrand?.venueId === venueId ? receiptBrand.logoUrl : undefined}
               printerInfo={printerInfo}
               desktopLanSupported={desktopLanSupported}
               onToast={setToast}

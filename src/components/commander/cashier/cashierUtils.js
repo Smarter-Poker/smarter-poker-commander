@@ -21,6 +21,7 @@ import { normalizeSdColor } from '../../../lib/commander/sdPaletteRuntime';
  */
 import { cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
 import { autoPrintReceipt, printHtml, receiptLogoHtml } from '../../../lib/commander/receiptTemplates';
+import { resolveConfiguredReceiptCopies } from '../../../lib/commander/receiptCopyPolicy';
 
 /**
  * Safely extract a displayable string from any API error payload.
@@ -294,6 +295,17 @@ function readCashierPosSettingsSafe() {
   }
 }
 
+export function resolveCashierReceiptCopies(options = {}) {
+  if (Array.isArray(options.copies) && options.copies.length > 0) return options.copies;
+  if (options.copyLabel) return [options.copyLabel];
+  const customerCopy = ['CUSTOMER COPY'];
+  if (options.disableDualCopy) return customerCopy;
+  const legacyCopies = readCashierPosSettingsSafe().dualCopyCashier && !options.isReprint
+    ? [...customerCopy, 'HOUSE COPY']
+    : customerCopy;
+  return resolveConfiguredReceiptCopies('cashier', legacyCopies);
+}
+
 /**
  * Build 80mm or 58mm thermal receipt HTML for ANY transaction type.
  * Every dynamic value is HTML-escaped to prevent injection.
@@ -369,8 +381,8 @@ export function buildThermalReceiptHtml(tx, options = {}) {
   <div class="center sm">${paymentLabel}</div>
   <div class="divider"></div>
   <div class="sm center" style="opacity:0.65">${timestamp}</div>
-  ${copyLabel ? `<div class="sm center bold copy-label">${escapeHtml(copyLabel)}</div>` : ''}
   <div class="sm center" style="opacity:0.45;margin-top:1mm">Smarter.Poker</div>
+  ${copyLabel ? `<div class="sm center bold copy-label">${escapeHtml(copyLabel)}</div>` : ''}
 </div>`;
 
   return `<!DOCTYPE html><html><head><title>${escapeHtml(meta.title)}</title>
@@ -400,7 +412,8 @@ ${copyList.map(renderCopy).join('\n')}
 export function printThermalReceipt(tx, options = {}) {
   if (typeof window === 'undefined') return false;
   const meta = getTxDisplayMeta(tx);
-  const html = buildThermalReceiptHtml(tx, options);
+  const copies = resolveCashierReceiptCopies(options);
+  const html = buildThermalReceiptHtml(tx, { ...options, copies });
   return printHtml(html, { title: meta.title });
 }
 
@@ -460,14 +473,10 @@ export function buildCashierThermalPayload(tx, options = {}) {
  */
 export async function autoPrintThermalReceipt(tx, options = {}) {
   const meta = getTxDisplayMeta(tx);
-  const pos = readCashierPosSettingsSafe();
   const isReprint = Boolean(options.isReprint);
-  const disableDualCopy = Boolean(options.disableDualCopy);
-  const htmlOptions = (pos.dualCopyCashier && !isReprint && !disableDualCopy && !options.copies && !options.copyLabel)
-    ? { ...options, copies: ['CUSTOMER COPY', 'HOUSE COPY'] }
-    : options;
-  const html = buildThermalReceiptHtml(tx, htmlOptions);
-  const thermalReceipts = [buildCashierThermalPayload(tx, options)];
+  const copies = resolveCashierReceiptCopies(options);
+  const html = buildThermalReceiptHtml(tx, { ...options, copies });
+  const thermalReceipts = copies.map((copyLabel) => buildCashierThermalPayload(tx, { ...options, copyLabel }));
   const amountNum = parseFloat(tx?.amount) || 0;
   const res = await autoPrintReceipt({
     html,
@@ -478,7 +487,7 @@ export async function autoPrintThermalReceipt(tx, options = {}) {
     dedupeKey: options.dedupeKey !== undefined ? options.dedupeKey : (tx?.id ? `cashier:${tx.id}` : ''),
     isReprint,
     openDrawer: options.openDrawer,
-    disableDualCopy,
+    disableDualCopy: true,
     playerName: tx?.player_name || 'Walk-Up',
     amount: formatCurrency(amountNum),
   });

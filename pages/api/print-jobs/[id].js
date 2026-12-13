@@ -1,7 +1,7 @@
 /**
  * Print Job Actions API
  * POST /api/commander/print-jobs/[id]
- *   body { action: 'claim' | 'printed' | 'void' | 'requeue' | 'reprint' }
+ *   body { action: 'claim' | 'printed' | 'void' | 'review' | 'requeue' | 'reprint' }
  *
  * claim   -> queued  -> printing   (station took it, stops a second station
  *                                   grabbing the same job)
@@ -81,7 +81,7 @@ export default async function handler(req, res) {
     }
 
     const action = req.body?.action;
-    const VALID = ['claim', 'printed', 'void', 'requeue', 'reprint'];
+    const VALID = ['claim', 'printed', 'void', 'review', 'requeue', 'reprint'];
     if (!VALID.includes(action)) {
       return res.status(400).json({
         success: false,
@@ -182,6 +182,9 @@ export default async function handler(req, res) {
     } else if (action === 'void') {
       updates = { status: 'voided' };
       expectedStatuses = ['queued', 'printing'];
+    } else if (action === 'review') {
+      updates = { error: 'Printer Delivery Needs Review. Check For Copies Before Reprinting.' };
+      expectedStatuses = ['printing'];
     } else if (action === 'requeue') {
       updates = { status: 'queued', claimed_at: null, error: req.body?.error ? String(req.body.error).slice(0, 300) : null };
       expectedStatuses = ['queued', 'printing', 'printed', 'voided'];

@@ -907,7 +907,7 @@ describe('Phase 5: 3 Standard Casino Tournament Templates & Full Casino POS Prin
     }
   });
 
-  it('persists template & POS settings, suppresses 5s duplicates (bypassing on Reprint), routes desk printers, kicks drawer on Cashier only, auto-heals mid-shift DHCP IP, and logs audit history', async () => {
+  it('persists template & POS settings, suppresses 5s duplicates (bypassing on Reprint), routes desk printers, kicks drawer on Cashier only, holds ambiguous writes for review, and logs audit history', async () => {
     setTournamentReceiptTemplate('championship-mspt');
     expect(getTournamentReceiptTemplate()).toBe('championship-mspt');
 
@@ -959,7 +959,7 @@ describe('Phase 5: 3 Standard Casino Tournament Templates & Full Casino POS Prin
       }),
       printRaw: vi.fn(async (host, port, bytes, opts) => {
         rawCalls.push({ host, port, len: bytes.length, openDrawer: Boolean(opts?.openDrawer) });
-        if (host === '192.168.0.80' && failFirstPrimaryHost) {
+        if (host === '192.168.0.80' && failFirstPrimaryHost && rawCalls.length === 5) {
           failFirstPrimaryHost = false;
           return { ok: false, printed: false, error: 'ETIMEDOUT' };
         }
@@ -1010,25 +1010,28 @@ describe('Phase 5: 3 Standard Casino Tournament Templates & Full Casino POS Prin
       expect(reprintRes.printed).toBe(true);
       expect(rawCalls).toHaveLength(3);
 
-      // 4. Mid-shift DHCP IP auto-heal: tournament print targets primary 192.168.0.80 -> fails once -> fastStarOnly discovers 192.168.0.95 -> succeeds without drawer kick!
+      // A write timeout is ambiguous. Do not resend at a discovered address or fall back to the browser.
       const tournRes = await autoPrintReceipt({
-        thermalReceipts: [buildBuyinThermalPayload(buildSampleTournamentReceipt(), 'CUSTOMER COPY')],
+        thermalReceipts: ['CUSTOMER COPY', 'DEALER COPY', 'CASINO COPY'].map((label) =>
+          buildBuyinThermalPayload(buildSampleTournamentReceipt(), label)
+        ),
         title: 'Tournament Buy-In',
         role: 'tournament',
         receiptKind: 'buyin',
       });
-      expect(tournRes.printed).toBe(true);
-      expect(tournRes.dhcpAutoHealed).toBe(true);
-      expect(getSavedLanPrinter()?.host).toBe('192.168.0.95');
-      expect(rawCalls.at(-1)).toMatchObject({ host: '192.168.0.95', openDrawer: false });
-
-      // 5. Audit history recorded prints cleanly and manual drawer kick works
+      expect(tournRes).toMatchObject({ printed: false, method: 'review', sent: 1 });
+      expect(rawCalls).toHaveLength(5);
+      expect(rawCalls.at(-1)).toMatchObject({ host: '192.168.0.80', openDrawer: false });
+      expect(getFailedPrintQueue()).toMatchObject([
+        { receiptPayload: { copyLabel: 'CASINO COPY' }, deliveryUnknown: false },
+        { receiptPayload: { copyLabel: 'DEALER COPY' }, deliveryUnknown: true },
+      ]);
       expect(getPrintHistory().length).toBeGreaterThanOrEqual(3);
       const kick = await kickLanCashDrawer('192.168.0.81', 9100);
       expect(kick.kicked).toBe(true);
       expect(drawerCalls[0]).toEqual({ host: '192.168.0.81', port: 9100 });
+      getFailedPrintQueue().forEach((entry) => dismissFailedPrint(entry.id));
       expect(getFailedPrintQueue()).toEqual([]);
-      dismissFailedPrint('none');
     } finally {
       delete window.clubCommanderLanPrinter;
     }
@@ -1166,7 +1169,7 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
     expect(isValidPrivateLanIpv4('printer.local')).toBe(false);
   });
 
-  it('clears dedupe key when a print attempt fails so immediate retry is never locked out for 5 seconds', async () => {
+  it('requires explicit reprint after an ambiguous printer write', async () => {
     let shouldFail = true;
     const rawCalls = [];
     window.clubCommanderLanPrinter = {
@@ -1192,12 +1195,13 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
       });
       expect(attempt1.printed).toBe(false);
 
-      // Printer cover is closed -> immediate retry with the SAME dedupeKey MUST NOT be suppressed!
+      // After checking the printer, explicitly reprint using the saved operation key.
       shouldFail = false;
       const attempt2 = await autoPrintReceipt({
         thermalReceipts: [{ venueName: 'Club', title: 'BUY-IN', lines: ['Player: Alice'] }],
         title: 'Buy-In',
         dedupeKey: 'retry-after-fail-1',
+        isReprint: true,
       });
       expect(attempt2.printed).toBe(true);
       expect(attempt2.deduplicated).toBeFalsy();
@@ -1258,7 +1262,7 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
 
   it('expands dualCopyTournament for normal buy-ins (thermal + HTML) while disableDualCopy keeps sample prints single-copy', async () => {
     setPosPrintSettings({ dualCopyTournament: true });
-    const sample = buildSampleTournamentReceipt({ templateId: 'classic-casino' });
+    const sample = { ...buildSampleTournamentReceipt({ templateId: 'classic-casino' }), copy_label: undefined };
 
     const dualHtml = buildBuyinReceiptsHtml([sample]);
     expect((dualHtml.match(/class="receipt\b/g) || []).length).toBe(2);
