@@ -25,6 +25,7 @@ import { expireRemoteHolds, loadRemoteHoldMinutes } from '../../../src/lib/comma
 import { WAITLIST_FULL_MESSAGE } from '../../../src/lib/commander/venueSettings';
 import { readWaitlistPages } from '../../../src/lib/commander/readWaitlistPages';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { resolveAnonKey, SUPABASE_URL_FALLBACK } from '../../../src/lib/supabaseKeys';
 
 let _supabase = null;
 function getSupabase() {
@@ -36,10 +37,10 @@ function getSupabase() {
     return _supabase;
 }
 
-// Anon client for JWT verification
+// Anon client for JWT verification (uses resolveAnonKey so disabled legacy JWTs fail-safe to publishable key)
 const supabaseAnon = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+    process.env.NEXT_PUBLIC_SUPABASE_URL || SUPABASE_URL_FALLBACK,
+    resolveAnonKey(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY).key
 );
 
 const MAX_MULTI_GAME_BATCH = 5;

@@ -1,3 +1,4 @@
+import { readActiveReceiptVenueBrand } from '../../../../src/lib/commander/receiptVenueBrand';
 /**
  * Tournament Director - Final Results / End Of Event
  * /commander/td/[tournamentId]/results
@@ -523,6 +524,9 @@ export default function TDResults() {
 
         setBusy(true);
         try {
+            const brand = await readActiveReceiptVenueBrand(tournament?.venue_id ?? staff.venue_id);
+            receipt.venue_name = brand.venueName || receipt.venue_name;
+            receipt.venue_logo_url = brand.venueLogoUrl;
             const title = `Final Results, ${tournament?.name || 'Tournament'}`;
             const html = buildResultsHtml([receipt], { title });
             const thermalReceipts = buildThermalReceiptsForJob({ job_type: 'payout', payload: { receipts: [receipt] } });

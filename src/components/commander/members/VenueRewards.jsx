@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { readJson } from '../../../lib/commander/apiShape';
 import {
   buildRewardRulesFromTemplate,
   parseRewardRules,
@@ -15,7 +16,7 @@ const buttonStyle = 'sd-button';
 
 async function loadRewards(path, options) {
   const res = await commanderFetch(path, options);
-  const json = await res.json();
+  const json = await readJson(res);
   if (!res.ok || !json?.success || !json.data) {
     throw new Error(typeof json?.error === 'string' ? json.error : 'Could Not Verify Venue Rewards');
   }

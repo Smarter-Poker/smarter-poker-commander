@@ -11,6 +11,7 @@ import { useConfirmationClub, CLUB_CHANGED } from '../../../lib/commander/clubCo
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { ticketNumber, assignmentLabel } from '../../../lib/commander/tournamentTicket';
 import { seatMap, reviewedBreak } from '../../../lib/commander/directorDesk';
+import { readActiveReceiptVenueBrand } from '../../../lib/commander/receiptVenueBrand';
 import { resolveConfiguredReceiptCopies } from '../../../lib/commander/receiptCopyPolicy';
 import styles from '../../../../styles/Director.module.css';
 
@@ -136,6 +137,7 @@ export default function FloorDesk({ tournament, task, onClose, onChange, Sheet =
 
   async function print() {
     const { autoPrintReceipt, buildThermalReceiptsForJob, buildBuyinReceiptsHtml } = await import('../../../lib/commander/receiptTemplates');
+    const brand = await readActiveReceiptVenueBrand(tournament.venue_id);
     const latest = await getData(base + '/entries/' + person.entry_id + '/receipt');
     if (!club.current() || !latest.isReprint || latest.receipt_num !== receipt.receipt_num ||
         latest.timestamp !== receipt.timestamp || latest.player_name !== receipt.player_name ||
@@ -150,8 +152,8 @@ export default function FloorDesk({ tournament, task, onClose, onChange, Sheet =
       ...(cfg.cage !== false ? ['CASINO COPY'] : []),
     ]);
     if (!copies.length) throw new Error('No Receipt Copies Enabled');
-    const receipts = copies.map(copyLabel => ({ ...latest, copyLabel, venue_name: tournament.venue_name || club.name,
-      venue_logo_url: tournament.venue_logo_url }));
+    const receipts = copies.map(copyLabel => ({ ...latest, copyLabel, venue_name: brand.venueName || tournament.venue_name || club.name,
+      venue_logo_url: brand.venueLogoUrl || tournament.venue_logo_url }));
     const title = 'Reprint ' + latest.receipt_num;
     const status = await autoPrintReceipt({
       title, html: buildBuyinReceiptsHtml(receipts, { title, isReprint: true }),

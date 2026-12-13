@@ -1155,6 +1155,7 @@ test('Director reprints one verified original ticket on the browser printer with
     if(req.method()==='OPTIONS') return route.fulfill({status:204,headers});
     if(u.pathname.startsWith('/api/')){
       let data:unknown={};
+      if(u.pathname.endsWith('/settings')) data={venue_id:990001,venue_profile:{id:990001,name:'Lakeside Poker Room'}};
       if(u.pathname.endsWith('/floor-view')) data={tournament,stats:{},tables:[],entries:[entry],
         entries_page:{offset:0,returned:1,total:1,has_more:false,next_offset:null}};
       if(u.pathname.endsWith('/register') && req.method()==='POST') sales++;
@@ -1175,6 +1176,7 @@ test('Director reprints one verified original ticket on the browser printer with
   await expect(dialog.getByText('Reprint Sent For Ticket 55555555')).toBeVisible();
   const frames=await page.evaluate(()=>((window as unknown as Record<string,unknown>).__commanderPrintFrames as string[]));
   expect(frames).toHaveLength(1);
+  expect(frames[0].toUpperCase()).toContain('LAKESIDE POKER ROOM');
   expect(frames[0]).toContain('CHRIS RECEIPT');
   expect(frames[0]).toContain('REPRINT');
   expect(frames[0]).toContain('55555555');

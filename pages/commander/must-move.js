@@ -1,3 +1,4 @@
+import { readActiveReceiptVenueBrand } from '../../src/lib/commander/receiptVenueBrand';
 import { floorOperationKey, finishFloorOperation } from '../../src/lib/commander/floorOperationKey';
 /**
  * Must-Move Games Manager - Chain-Based Horizontal Layout
@@ -1867,10 +1868,12 @@ export default function MustMoveManager() {
                                     toSeat: reqItem.to_seat || 0,
                                     memberId: memberKey,
                                   });
+                                  const brand = await readActiveReceiptVenueBrand(venueId);
                                   const receipt = {
                                     receipt_kind: 'seat_transfer',
                                     action_type: 'seat_transfer',
-                                    venue_name: data?.venue_name || 'Club Commander',
+                                    venue_name: brand.venueName || data?.venue_name || 'Club Commander',
+                                    venue_logo_url: brand.venueLogoUrl,
                                     player_name: reqItem.player_name,
                                     from_table: reqItem.from_table || null,
                                     to_table: reqItem.to_table || null,
