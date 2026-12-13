@@ -932,11 +932,14 @@ async function handleFleetPowerMode(req, res) {
 
   let count = tableNumbers ? tableNumbers.length : 0;
   if (!tableNumbers) {
-    const { data: venueTables } = await sb
+    const { data: venueTables, error: venueTablesErr } = await sb
       .from('commander_tables')
       .select('table_number')
       .eq('venue_id', staff.venue_id)
       .limit(200);
+    if (venueTablesErr) {
+      console.warn('[dealer/device-token] fleet_power_mode table count warning:', venueTablesErr.message || venueTablesErr);
+    }
     count = Array.isArray(venueTables) ? venueTables.length : 0;
   }
 

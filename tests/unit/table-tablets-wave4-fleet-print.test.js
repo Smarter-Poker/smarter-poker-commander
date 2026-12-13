@@ -472,7 +472,7 @@ describe('4. Cage & TD Auto-Print Seat Tickets & TD Tables / Players Enhancement
     const src = read('pages/commander/td/[tournamentId]/register.js');
     expect(src).toContain('formatSeatAssignmentSlip');
     expect(src).toContain('Print Seat Ticket');
-    expect(src).toContain('desk_customization?.tablet_ops?.auto_print_seat_ticket === true');
+    expect(src).toContain('extractTabletOps(payload)?.auto_print_seat_ticket === true');
     expect(src).toContain('e.currentTarget?.value');
     expect(src).not.toMatch(/<SatinButton[^>]*\btone=/);
   });

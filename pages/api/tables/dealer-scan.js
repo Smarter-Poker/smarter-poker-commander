@@ -237,12 +237,15 @@ export default async function handler(req, res) {
           const nowIso = new Date(nowMs).toISOString();
           let resolvedDealerId = null;
           try {
-              const { data: dealerRows } = await sb
+              const { data: dealerRows, error: dealerRowsErr } = await sb
                   .from('commander_dealers')
                   .select('id, user_id, name')
                   .eq('venue_id', venue_id)
                   .eq('is_active', true)
                   .limit(200);
+              if (dealerRowsErr) {
+                  console.warn('[tables/dealer-scan] commander_dealers query warning:', dealerRowsErr.message || dealerRowsErr);
+              }
               const list = Array.isArray(dealerRows) ? dealerRows : [];
               const targetName = String(staff.display_name || '').trim().toLowerCase();
               const matchedDealer = list.find((d) => String(d.id) === String(staff.id))
@@ -272,7 +275,7 @@ export default async function handler(req, res) {
 
               // 1. Clock out any active outgoing rotation(s) on this table, recording ended_at + down duration
               try {
-                  const { data: activeOnTable } = await sb
+                  const { data: activeOnTable, error: activeOnTableErr } = await sb
                       .from('commander_dealer_rotations')
                       .select('id, dealer_id, dealer_name, started_at')
                       .eq('venue_id', venue_id)
@@ -280,18 +283,24 @@ export default async function handler(req, res) {
                       .is('ended_at', null)
                       .order('started_at', { ascending: false })
                       .limit(10);
+                  if (activeOnTableErr) {
+                      console.warn('[tables/dealer-scan] active table rotations warning:', activeOnTableErr.message || activeOnTableErr);
+                  }
 
                   const outgoingRows = Array.isArray(activeOnTable) ? activeOnTable : [];
                   if (outgoingRows.length > 0) {
                       const primaryOutgoing = outgoingRows[0];
                       outgoingDealerName = primaryOutgoing.dealer_name || null;
                       if (!outgoingDealerName && primaryOutgoing.dealer_id) {
-                          const { data: outDealer } = await sb
+                          const { data: outDealer, error: outDealerErr } = await sb
                               .from('commander_dealers')
                               .select('name')
                               .eq('id', primaryOutgoing.dealer_id)
                               .eq('venue_id', venue_id)
                               .maybeSingle();
+                          if (outDealerErr) {
+                              console.warn('[tables/dealer-scan] outgoing dealer lookup warning:', outDealerErr.message || outDealerErr);
+                          }
                           if (outDealer?.name) outgoingDealerName = outDealer.name;
                       }
                       for (const rot of outgoingRows) {
@@ -312,23 +321,29 @@ export default async function handler(req, res) {
                   }
 
                   // 2. Clock out any open rotation for the incoming dealer on another table
-                  const { data: activeForIncoming } = await sb
+                  const { data: activeForIncoming, error: activeForIncomingErr } = await sb
                       .from('commander_dealer_rotations')
                       .select('id, started_at')
                       .eq('venue_id', venue_id)
                       .eq('dealer_id', effectiveDealerId)
                       .is('ended_at', null)
                       .limit(10);
+                  if (activeForIncomingErr) {
+                      console.warn('[tables/dealer-scan] incoming open rotations warning:', activeForIncomingErr.message || activeForIncomingErr);
+                  }
                   for (const prevRot of Array.isArray(activeForIncoming) ? activeForIncoming : []) {
                       const startMs = prevRot.started_at ? Date.parse(prevRot.started_at) : NaN;
                       const durationMin = Number.isFinite(startMs)
                           ? Math.max(0, Math.round((nowMs - startMs) / 60000))
                           : 0;
-                      await sb
+                      const { error: closeIncomingErr } = await sb
                           .from('commander_dealer_rotations')
                           .update({ ended_at: nowIso, duration_minutes: durationMin })
                           .eq('id', prevRot.id)
                           .eq('venue_id', venue_id);
+                      if (closeIncomingErr) {
+                          console.warn('[tables/dealer-scan] previous incoming rotation close warning:', closeIncomingErr.message || closeIncomingErr);
+                      }
                   }
 
                   // 3. Insert new active rotation for incoming dealer (resets push timer)
@@ -354,13 +369,16 @@ export default async function handler(req, res) {
                   }
 
                   // 4. Count dealer's downs today for down_number
-                  const { data: todaysDowns } = await sb
+                  const { data: todaysDowns, error: todaysDownsErr } = await sb
                       .from('commander_dealer_rotations')
                       .select('id')
                       .eq('venue_id', venue_id)
                       .eq('dealer_id', effectiveDealerId)
                       .eq('rotation_date', rotationDate)
                       .limit(200);
+                  if (todaysDownsErr) {
+                      console.warn('[tables/dealer-scan] todays downs count warning:', todaysDownsErr.message || todaysDownsErr);
+                  }
                   const countToday = Array.isArray(todaysDowns) ? todaysDowns.length : 0;
                   downNumber = Math.max(1, countToday);
               } catch (rotEx) {

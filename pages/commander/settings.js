@@ -48,7 +48,7 @@ const SettingsTabletOpsPanel = dynamic(
 );
 import { apiData, apiFailed, apiError, asArray, isPlainObject, readJson } from '../../src/lib/commander/apiShape';
 import s from '../../src/components/commander/settings/SettingsPage.module.css';
-import { FLOOR_ALERT_SWITCHES, floorAlertSwitches } from '../../src/lib/commander/floorAttention';
+import { FLOOR_ALERT_SWITCHES, floorAlertSwitches, extractTabletOps } from '../../src/lib/commander/floorAttention';
 import {
   FLOOR_PERMISSION_KEYS,
   FLOOR_PERMISSION_LABELS,
@@ -85,7 +85,7 @@ export const SETTINGS_TABS = [
 /** Links written before the tabs existed (#branding, #waitlist ...) still land. */
 export const SETTINGS_HASH_TO_TAB = {
   branding: 'room', 'room-profile': 'room', 'business-day': 'schedule', notifications: 'alerts',
-  waitlist: 'floor', display: 'floor', 'kiosk-floor': 'floor', 'tablet-ops': 'floor', 'time-billing': 'billing', 'time-packages': 'billing',
+  waitlist: 'floor', display: 'floor', 'kiosk-floor': 'floor', 'time-billing': 'billing', 'time-packages': 'billing',
 };
 
 export const GAME_TYPE_CHOICES = [
@@ -506,7 +506,7 @@ export default function CommanderSettingsPage() {
     };
 
     setSettings(nextSettings);
-    setTabletOps(isPlainObject(d.desk_customization?.tablet_ops) ? d.desk_customization.tablet_ops : {});
+    setTabletOps(extractTabletOps(d));
     setVenueProfile(nextProfile);
     if (typeof d.hard_stop_available === 'boolean') {
       setServerHardStopAvailable(d.hard_stop_available);

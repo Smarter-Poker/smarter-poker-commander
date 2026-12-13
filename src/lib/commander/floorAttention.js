@@ -60,6 +60,12 @@ export function floorAlertThresholds(source) {
   };
 }
 
+export function extractTabletOps(source) {
+  if (!source || typeof source !== 'object') return {};
+  const raw = source.tablet_ops ?? source.desk_customization?.tablet_ops;
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+}
+
 export function resolveUnverifiedAlertMinutes(source) {
   if (!source || typeof source !== 'object') return DEFAULT_UNVERIFIED_TOURNAMENT_MINUTES;
   const raw = source.tablet_ops?.unverified_alert_minutes

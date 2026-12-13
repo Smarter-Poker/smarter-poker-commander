@@ -60,15 +60,15 @@ const TabletSeatScanModal = dynamic(
     { ssr: false }
 );
 const TabletBatchVerifyModal = dynamic(
-    () => import('../../../src/components/commander/tablets/TabletBatchVerifyModal'),
+    () => import('../../../src/components/commander/tablets/TabletWave3Overlays').then((m) => m.TabletBatchVerifyModal),
     { ssr: false }
 );
 const TabletAuditDrawer = dynamic(
-    () => import('../../../src/components/commander/tablets/TabletAuditDrawer'),
+    () => import('../../../src/components/commander/tablets/TabletWave3Overlays').then((m) => m.TabletAuditDrawer),
     { ssr: false }
 );
 const TabletStatusStrip = dynamic(
-    () => import('../../../src/components/commander/tablets/TabletStatusStrip'),
+    () => import('../../../src/components/commander/tablets/TabletWave3Overlays').then((m) => m.TabletStatusStrip),
     { ssr: false }
 );
 const LoadError = dynamic(
@@ -79,10 +79,12 @@ const LoadError = dynamic(
 let tabletOfflineModPromise = null;
 function loadTabletOfflineQueue() {
     if (!tabletOfflineModPromise) {
-        tabletOfflineModPromise = import('../../../src/lib/commander/tabletOfflineQueue').catch((e) => {
-            tabletOfflineModPromise = null;
-            throw e;
-        });
+        tabletOfflineModPromise = import('../../../src/components/commander/tablets/TabletWave3Overlays')
+            .then((m) => m.tabletOfflineQueue)
+            .catch((e) => {
+                tabletOfflineModPromise = null;
+                throw e;
+            });
     }
     return tabletOfflineModPromise;
 }
@@ -90,10 +92,12 @@ function loadTabletOfflineQueue() {
 let tabletTelemetryModPromise = null;
 function loadTabletTelemetry() {
     if (!tabletTelemetryModPromise) {
-        tabletTelemetryModPromise = import('../../../src/lib/commander/tabletTelemetry').catch((e) => {
-            tabletTelemetryModPromise = null;
-            throw e;
-        });
+        tabletTelemetryModPromise = import('../../../src/components/commander/tablets/TabletWave3Overlays')
+            .then((m) => m.tabletTelemetry)
+            .catch((e) => {
+                tabletTelemetryModPromise = null;
+                throw e;
+            });
     }
     return tabletTelemetryModPromise;
 }

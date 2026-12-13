@@ -347,7 +347,17 @@ export function broadcastTableSync({
   venueId,
   tournamentId = null,
   tableNumber = null,
+  table_number = null,
+  toTable = null,
+  to_table = null,
   reason = 'update',
+  eventType = null,
+  event_type = null,
+  deviceId = null,
+  device_id = null,
+  mode = null,
+  tableNumbers = null,
+  table_numbers = null,
 } = {}) {
   try {
     if (venueId === undefined || venueId === null || venueId === '') return;
@@ -368,20 +378,36 @@ export function broadcastTableSync({
     if (timer && typeof timer.unref === 'function') timer.unref();
 
     const parsedVenueId = normalizeVenueId(venueId);
-    const parsedTableNumber = tableNumber != null && tableNumber !== '' ? Number(tableNumber) : null;
+    const rawTableNum = tableNumber != null && tableNumber !== '' ? tableNumber : table_number;
+    const parsedTableNumber = rawTableNum != null && rawTableNum !== '' ? Number(rawTableNum) : null;
+    const rawToTable = toTable != null && toTable !== '' ? toTable : to_table;
+    const parsedToTable = rawToTable != null && rawToTable !== '' ? Number(rawToTable) : null;
+    const safeEventType = eventType || event_type || null;
+    const safeDeviceId = deviceId || device_id || null;
+    const rawTableNums = Array.isArray(tableNumbers) ? tableNumbers : Array.isArray(table_numbers) ? table_numbers : null;
+    const safeTableNumbers = rawTableNums
+      ? rawTableNums.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0).slice(0, 64)
+      : null;
+
+    const payload = {
+      venue_id: parsedVenueId,
+      tournament_id: tournamentId || null,
+      table_number: Number.isFinite(parsedTableNumber) ? parsedTableNumber : null,
+      reason: String(reason || safeEventType || 'update'),
+      ts: Date.now(),
+    };
+    if (safeEventType) payload.event_type = String(safeEventType).slice(0, 48);
+    if (Number.isFinite(parsedToTable)) payload.to_table = parsedToTable;
+    if (safeDeviceId != null && String(safeDeviceId).trim()) payload.device_id = String(safeDeviceId).trim().slice(0, 64);
+    if (mode === 'dim' || mode === 'wake') payload.mode = mode;
+    if (safeTableNumbers && safeTableNumbers.length > 0) payload.table_numbers = safeTableNumbers;
 
     const body = JSON.stringify({
       messages: [
         {
           topic: `commander-table-sync-${venueId}`,
           event: 'table_sync',
-          payload: {
-            venue_id: parsedVenueId,
-            tournament_id: tournamentId || null,
-            table_number: Number.isFinite(parsedTableNumber) ? parsedTableNumber : null,
-            reason: String(reason || 'update'),
-            ts: Date.now(),
-          },
+          payload,
         },
       ],
     });

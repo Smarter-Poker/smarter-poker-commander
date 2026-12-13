@@ -65,11 +65,11 @@ import {
 } from '../../../src/lib/commander/tabletDeviceHooks';
 
 const TabletBatchVerifyModal = dynamic(
-  () => import('../../../src/components/commander/tablets/TabletBatchVerifyModal'),
+  () => import('../../../src/components/commander/tablets/TabletWave3Overlays').then((m) => m.TabletBatchVerifyModal),
   { ssr: false }
 );
 const DealerChipCountModal = dynamic(
-  () => import('../../../src/components/commander/tablets/DealerChipCountModal'),
+  () => import('../../../src/components/commander/tablets/TabletWave3Overlays').then((m) => m.DealerChipCountModal),
   { ssr: false }
 );
 

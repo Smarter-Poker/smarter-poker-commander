@@ -784,7 +784,7 @@ test.describe('Table Tablets Wave 4 Workflows & Two-Device Concurrency', () => {
       await tabletPage.goto(`${baseURL}/commander/tablet/5`);
       await expect(tabletPage.getByText(/Dana Cage/i).first()).toBeVisible({ timeout: 20_000 });
       await expect(tabletPage.getByText(/Incoming Move/i).first()).toBeVisible({ timeout: 10_000 });
-      const verifyBtn = tabletPage.getByRole('button', { name: /Verify Dana Cage At Seat 2|\bVerify\b/i }).first();
+      const verifyBtn = tabletPage.getByRole('button', { name: /^Verify Dana Cage At Seat 2$|^Verify$/i }).first();
       await expect(verifyBtn).toBeVisible({ timeout: 10_000 });
       await verifyBtn.click();
 
@@ -883,7 +883,7 @@ test.describe('Table Tablets Wave 4 Workflows & Two-Device Concurrency', () => {
 
     // Simulate network drop on Verify mutation
     state.failVerifyWithNetworkReset = true;
-    const verifyBtn = page.getByRole('button', { name: /Verify Dana Cage At Seat 3|\bVerify\b/i }).first();
+    const verifyBtn = page.getByRole('button', { name: /^Verify Dana Cage At Seat 3$|^Verify$/i }).first();
     await verifyBtn.click();
 
     await expect(page.locator('[data-testid="seat-syncing-badge"]').or(page.getByText(/Syncing\.\.\./i)).first()).toBeVisible({ timeout: 10_000 });

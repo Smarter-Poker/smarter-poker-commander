@@ -28,6 +28,7 @@ import {
     autoPrintReceipt,
     formatSeatAssignmentSlip,
 } from '../../../../src/lib/commander/receiptTemplates';
+import { extractTabletOps } from '../../../../src/lib/commander/floorAttention';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
@@ -193,7 +194,7 @@ export default function TDRegisterPlayer() {
 
     useEffect(() => { const _c = new AbortController(); fetchTournament(_c.signal); return () => _c.abort(); }, [fetchTournament]);
 
-    // Read venue desk_customization.tablet_ops.auto_print_seat_ticket (non-blocking)
+    // Read venue tablet ops auto-print preference (non-blocking)
     useEffect(() => {
         const vid = venueId || tournament?.venue_id;
         if (!vid) return undefined;
@@ -203,7 +204,7 @@ export default function TDRegisterPlayer() {
             .then((j) => {
                 if (controller.signal.aborted || !j?.success) return;
                 const payload = apiData(j);
-                setVenueAutoPrintSeatTicket(payload?.desk_customization?.tablet_ops?.auto_print_seat_ticket === true);
+                setVenueAutoPrintSeatTicket(extractTabletOps(payload)?.auto_print_seat_ticket === true);
                 const vName = payload?.venue_profile?.name || payload?.venue_name || '';
                 if (vName) setVenueProfileName(vName);
             })
@@ -734,8 +735,7 @@ export default function TDRegisterPlayer() {
                 tableNumber && seatNumber && (
                     venueAutoPrintSeatTicket
                     || resData?.auto_print_seat_ticket === true
-                    || resData?.tablet_ops?.auto_print_seat_ticket === true
-                    || resData?.desk_customization?.tablet_ops?.auto_print_seat_ticket === true
+                    || extractTabletOps(resData)?.auto_print_seat_ticket === true
                 )
             );
             if (shouldAutoPrintSeatSlip) {

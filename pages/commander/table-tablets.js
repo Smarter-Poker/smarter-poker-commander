@@ -151,8 +151,8 @@ export function mergeDeviceTokenTelemetry(displayMap, tokenPayload) {
     ];
     for (const dev of devices) {
         if (!dev || typeof dev !== 'object') continue;
-        const fromId = typeof dev.device_id === 'string' ? dev.device_id.match(/-table-(\d+)-v/)?.[1] : null;
-        const tableNum = dev.table_number ?? dev.number ?? (fromId ? Number(fromId) : null);
+        const fromId = typeof dev.device_id === 'string' ? dev.device_id.match(/-table-(\d+)(?:-|$)/)?.[1] : null;
+        const tableNum = dev.table_number ?? dev.config?.table_number ?? dev.number ?? (fromId ? Number(fromId) : null);
         if (tableNum === null || tableNum === undefined || tableNum === '') continue;
         const key = String(tableNum);
         const bucket = (out[key] ||= []);
@@ -900,8 +900,9 @@ export default function TableTabletsPage() {
             const map = {};
             if (statusJson?.success) {
                 for (const device of asArray(statusJson.data)) {
-                    const number = device.device_id?.match(/-table-(\d+)-v/)?.[1];
-                    if (number) (map[number] ||= []).push(device);
+                    const fromId = device.device_id?.match(/-table-(\d+)(?:-|$)/)?.[1];
+                    const number = device.table_number ?? device.config?.table_number ?? fromId;
+                    if (number != null && number !== '') (map[String(number)] ||= []).push(device);
                 }
             }
             const merged = tokenJson?.success ? mergeDeviceTokenTelemetry(map, apiData(tokenJson)) : map;
