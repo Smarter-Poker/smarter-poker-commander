@@ -16,12 +16,29 @@
 import { canRoleAccessRoute, isSensitiveRoute } from './roleAccess.js';
 
 export const SECURITY_GATE_STORAGE_KEY = 'commander_security_gate';
+export const SUBSCRIPTION_UPDATED_EVENT = 'commander:subscription-updated';
 
 const GUARD_EXEMPT_PATHS = new Set([
   '/commander/dashboard',
   '/commander/login',
   '/commander',
 ]);
+
+const PUBLIC_DOC_SETUP_EXACT_PATHS = new Set([
+  '/commander/downloads',
+  '/commander/install',
+  '/commander/docs',
+]);
+
+/**
+ * Setup & documentation pages wrapped in CommanderLayout that must remain
+ * reachable on fresh/logged-out devices (e.g., setting up a tablet or desktop
+ * station before signing in). When signed in, normal role rules still apply.
+ */
+export function isPublicDocOrSetupRoute(path) {
+  const cleanPath = String(path || '').split(/[?#]/)[0];
+  return PUBLIC_DOC_SETUP_EXACT_PATHS.has(cleanPath) || cleanPath.startsWith('/commander/docs/');
+}
 
 /**
  * Resolve the route gate state synchronously from known client state.
@@ -48,6 +65,9 @@ export function resolveRouteGate({
   }
 
   if (!staff || !staff.role) {
+    if (isPublicDocOrSetupRoute(cleanPath)) {
+      return { status: 'allowed', needsSettingsSync: false, reason: 'public_doc_setup' };
+    }
     return { status: 'blocked', needsSettingsSync: false, reason: 'no_staff' };
   }
 
