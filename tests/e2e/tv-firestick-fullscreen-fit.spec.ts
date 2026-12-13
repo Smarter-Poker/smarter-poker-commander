@@ -341,6 +341,16 @@ test('Dealer Rotation stays in a locked bottom frame and Waiting List joins sit 
       );
       if (name === 'clock-display') {
         await expect(page.locator('[data-clock-qr-panel] svg')).toHaveAttribute('data-qr-grid-ready', 'true');
+        // The SVG is ready before ResizeObserver copies the fitted panel width
+        // to the footer grid. Measure the same layout generation on both sides.
+        await page.evaluate(() => document.fonts.ready.then(() => true));
+        await expect.poll(() => bar.evaluate(el => {
+          const qr = document.querySelector('[data-clock-qr-panel]');
+          if (!qr) return false;
+          const fitted = parseFloat(getComputedStyle(qr).width);
+          const footer = parseFloat(getComputedStyle(el).getPropertyValue('--clock-qr-width'));
+          return fitted > 0 && Math.abs(fitted - footer) < 0.1;
+        })).toBe(true);
       }
 
       const geom = await page.evaluate(() => {

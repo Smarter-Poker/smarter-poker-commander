@@ -4,12 +4,13 @@
   padding:12px 2.5vw; border-radius:13px; border:1px solid #7eb2df;
   background:radial-gradient(ellipse 44% 7% at 44% 100%,#538ED3,#005bc1aa 36%,transparent 85%),
     linear-gradient(96deg,#00153000 0%,#00153000 65%,#00051099 72%,transparent 83%),
-    url('../public/images/calendar/calendar.webp') center right/auto 137% no-repeat,
     linear-gradient(174deg,#204f83,#03142a 45%,#094d9e 64%,#00172e 80%);
   box-shadow:inset 0 1px 2px #afdfff8a,0 5px 8px #000a;
 }
+:global(body):has(.calendar) :global(.cmd-sd-header .cmd-sd-header__scene){
+  inset:1px 1px 1px auto;min-width:0;width:27%;max-width:27%;height:calc(100% - 2px);object-fit:cover;object-position:right center;
+}
 :global(body):has(.calendar) :global(.cmd-sd-header)::after,
-:global(body):has(.calendar) :global(.cmd-sd-header__scene-picture),
 :global(body):has(.calendar) :global(.cmd-sd-header__seal){display:none!important}
 :global(body):has(.calendar) :global(.cmd-sd-header .cmd-sd-header__title){
   font:bold italic clamp(23px,3.94vw,57px)/1.08 Inter,Arial,sans-serif!important;
@@ -232,7 +233,7 @@
   .sectionHead{gap:10px}
 }
 @media(max-width:640px){
-  :global(body):has(.calendar) :global(.cmd-sd-header.cmd-sd-header){background-size:cover,cover,auto 102%,cover}
+  :global(body):has(.calendar) :global(.cmd-sd-header .cmd-sd-header__scene){width:46%;max-width:46%}
   :global(body):has(.calendar) :global(.cmd-sd-header .cmd-sd-header__title){max-width:57vw;text-shadow:0 1px 1px #001a31}
   .sectionHead>div{width:100%;gap:4px}
   .heading{display:none!important}
