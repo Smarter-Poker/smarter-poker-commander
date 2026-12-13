@@ -2160,7 +2160,10 @@ export default function DealerTablet() {
       setLastBusted({ entry_id: entryId, player_name: player.player_name, seat_number: player.seat_number });
       const lines = [];
       if (d.finishPosition) lines.push(`Finished In Position ${Number(d.finishPosition).toLocaleString()}.`);
-      if (d.payoutAmount > 0) lines.push(`Payout ${Number(d.payoutAmount).toLocaleString()}.`);
+      if (d.payoutAmount > 0 && !d.payoutWriteFailure) lines.push(`Payout ${Number(d.payoutAmount).toLocaleString()}.`);
+      if (d.payout_receipt || d.winner_payout_receipt) lines.push('Payout Due Slip Queued At The Print Station.');
+      if (d.payout_receipt_warning) lines.push(d.payout_receipt_warning);
+      if (d.payoutWriteFailure?.message) lines.push(d.payoutWriteFailure.message);
       if (d.promoted_alternate) {
         lines.push(`Alternate ${d.promoted_alternate.player_name} Was Seated At Table ${d.promoted_alternate.table_number}, Seat ${d.promoted_alternate.seat_number}.`);
       }

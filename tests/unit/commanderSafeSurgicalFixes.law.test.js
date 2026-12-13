@@ -155,10 +155,12 @@ describe('Tier B — Contrast, Satin props, stuck spinners, deep links, and prin
     const src = readSrc('src/components/commander/cashier/ChipFillRunnerDrawer.jsx');
     expect(src).toContain('html: buildCashierReceiptHtml(receiptConfig)');
     expect(src).toContain('thermalReceipts: [receiptConfig]');
-    expect(src).toContain("label: 'Ticket'");
-    expect(src).toContain('total: formatCurrency(ticket.amount || 0)');
-    expect(src).toContain('Cage Sig:');
-    expect(src).toContain('Floor / Dealer Sig:');
+    expect(src).toContain('...buildFillReceiptConfig(');
+    const payload = readSrc('src/components/commander/cashier/chipFillReceipt.js');
+    expect(payload).toContain("label: 'Ticket'");
+    expect(payload).toContain('total: formatCurrency(ticket.amount || 0)');
+    expect(payload).toContain('Cage Sig:');
+    expect(payload).toContain('Floor / Dealer Sig:');
     expect(src).not.toContain('openPrintReport(');
   });
 

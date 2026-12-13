@@ -123,6 +123,7 @@ export default function VerifyReceiptPage() {
       const receipt = {
         action_type: result.kind || 'receipt',
         venue_name: result.venue_name || 'Poker Room',
+        venue_logo_url: result.venue_logo_url,
         player_name: result.recipient_masked || 'Verified Recipient',
         amount: Number(result.amount || 0),
         receipt_label: result.receipt_label || KIND_LABELS[result.kind] || 'Verified Receipt',
@@ -139,6 +140,8 @@ export default function VerifyReceiptPage() {
         html: buildActionReceiptsHtml([receipt]),
         thermalReceipts: thermal,
         title: `Verified Receipt Reprint - ${receipt.receipt_label}`,
+        isReprint: true,
+        openDrawer: false,
       });
     } catch { /* ignore */ }
     finally {
