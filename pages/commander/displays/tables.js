@@ -10,13 +10,15 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
-import { Lock, Unlock, Users, Armchair, ScanLine, Camera, Loader2, Delete, AlertTriangle, Sparkles } from 'lucide-react';
+import { Lock, Unlock, Users, Armchair, ScanLine, Camera, Loader2, Delete, AlertTriangle, Sparkles, Monitor } from 'lucide-react';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import useCommanderSync, { broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../src/engine/EventBus';
 import SEOHead from '../../../src/components/seo/SEOHead';
+import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
@@ -24,9 +26,10 @@ import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
+import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
+import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
-import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 const TvTakeoverOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
@@ -121,6 +124,55 @@ function formatTime(seconds) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+const OVERLAY_THEMES = Object.freeze({
+  smarter_dark: Object.freeze({
+    id: 'smarter_dark',
+    panelBg: 'rgba(4, 13, 24, 0.90)',
+    secondaryBg: 'rgba(10, 24, 41, 0.90)',
+    borderColor: 'rgba(16, 84, 174, 0.65)',
+    seatBorderColor: 'rgba(68, 94, 119, 0.80)',
+    seatBadgeBg: '#0C55C0',
+    seatBadgeText: '#FFFFFF',
+    accentPillBg: 'rgba(16, 84, 174, 0.22)',
+    accentPillBorder: 'rgba(16, 84, 174, 0.65)',
+    textPrimary: '#F2F7FF',
+    textSecondary: '#BDD0E2',
+  }),
+  wsop_gold: Object.freeze({
+    id: 'wsop_gold',
+    panelBg: 'rgba(0, 0, 0, 0.92)',
+    secondaryBg: 'rgba(10, 24, 41, 0.94)',
+    borderColor: 'rgba(242, 247, 255, 0.72)',
+    seatBorderColor: 'rgba(220, 38, 38, 0.78)',
+    seatBadgeBg: '#DC2626',
+    seatBadgeText: '#FFFFFF',
+    accentPillBg: 'rgba(220, 38, 38, 0.24)',
+    accentPillBorder: 'rgba(239, 68, 68, 0.75)',
+    textPrimary: '#FFFFFF',
+    textSecondary: '#DCE8F5',
+  }),
+  high_roller: Object.freeze({
+    id: 'high_roller',
+    panelBg: 'rgba(0, 0, 0, 0.94)',
+    secondaryBg: 'rgba(4, 13, 24, 0.95)',
+    borderColor: '#1054AE',
+    seatBorderColor: '#1054AE',
+    seatBadgeBg: '#1054AE',
+    seatBadgeText: '#FFFFFF',
+    accentPillBg: 'rgba(12, 85, 192, 0.32)',
+    accentPillBorder: '#1054AE',
+    textPrimary: '#FFFFFF',
+    textSecondary: '#F2F7FF',
+  }),
+});
+
+export function resolveOverlayTheme(rawTheme) {
+  const key = String(rawTheme || '').trim().toLowerCase();
+  if (key === 'wsop_gold') return OVERLAY_THEMES.wsop_gold;
+  if (key === 'high_roller' || key === 'high_contrast_tv') return OVERLAY_THEMES.high_roller;
+  return OVERLAY_THEMES.smarter_dark;
+}
+
 function getTimerColor(seconds) {
   if (seconds <= 0) return '#EF4444';
   if (seconds <= 300) return '#EF4444';
@@ -132,6 +184,7 @@ export default function TablesDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-displays-tables'); }, []);
   const router = useRouter();
   const isPreview = router.query.preview === '1';
+  const isTvMode = router.query.tv === '1' || router.query.tv === 'true';
   const isOverlay = router.query.overlay === '1' || router.query.overlay === 'true';
   const overlayConfig = useMemo(() => ({
     tableNumber: router.query.table ? Number(router.query.table) : null,
@@ -188,8 +241,12 @@ export default function TablesDisplay() {
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [clubLogoUrl, setClubLogoUrl] = useState('');
+  const [hasStaffSession, setHasStaffSession] = useState(false);
+  const [publicOverlayStream, setPublicOverlayStream] = useState(null);
+  const isPublicOverlay = isOverlay && !hasStaffSession;
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'tables', disabled: isOverlay });
   const { staleLabel, markGood } = useTvScreen();
+  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
 
   // Single Toast Auto-Dismiss
   useEffect(() => {
@@ -202,10 +259,13 @@ export default function TablesDisplay() {
   useEffect(() => {
     try {
       const staff = getStaffData();
+      setHasStaffSession(Boolean(staff));
       const resolvedVid = router.query.venue_id || router.query.venue || staff?.venue_id || getVenueId() || null;
       if (resolvedVid) setVenueId(resolvedVid);
       if (staff?.venue_name) setVenueName(staff.venue_name);
-    } catch { /* ignore */ }
+    } catch {
+      setHasStaffSession(false);
+    }
     try {
       const saved = localStorage.getItem('display_locked_table');
       if (saved && !isOverlay) {
@@ -220,7 +280,7 @@ export default function TablesDisplay() {
 
   // Read persisted room-wide display settings (including show_vibe_badges, club_logo_url & per-table house rules) from Postgres
   const fetchDisplaySettings = useCallback(async (signal) => {
-    if (!venueId) return;
+    if (!venueId || isPublicOverlay) return;
     try {
       const opts = signal ? { signal } : {};
       const [sj, hrj] = await Promise.all([
@@ -248,7 +308,7 @@ export default function TablesDisplay() {
         }
       }
     } catch { /* non-fatal */ }
-  }, [venueId, router.query.vibes, venueName]);
+  }, [venueId, isPublicOverlay, router.query.vibes, venueName]);
 
   useEffect(() => {
     if (!venueId) return undefined;
@@ -283,6 +343,63 @@ export default function TablesDisplay() {
       return;
     }
     const opts = signal ? { signal } : {};
+    if (isPublicOverlay) {
+      if (!overlayConfig.tableNumber) {
+        setLoading(false);
+        return;
+      }
+      try {
+        const pubRes = await fetch(
+          `/api/commander/public/stream-table?venue_id=${encodeURIComponent(venueId)}&table=${encodeURIComponent(overlayConfig.tableNumber)}`,
+          { ...opts, cache: 'no-store' }
+        );
+        if (pubRes.ok) {
+          const pubJson = await pubRes.json().catch(() => null);
+          if (pubJson?.success) {
+            const d = apiData(pubJson);
+            if (d.venue?.name) setVenueName(d.venue.name);
+            if (d.venue?.logo_url) setClubLogoUrl(d.venue.logo_url);
+            if (d.stream) setPublicOverlayStream(d.stream);
+            if (d.table) {
+              const tNum = Number(d.table.table_number);
+              const tableSeats = asArray(d.table.seats);
+              const normalizedTable = {
+                table_number: tNum,
+                table_name: d.table.table_name || null,
+                max_seats: d.table.max_seats || 9,
+                status: d.table.status || 'in_use',
+                game_type: d.table.game_type || 'NLH',
+                stakes: d.table.stakes || '',
+                commander_games: [{
+                  game_type: d.table.game_type || 'NLH',
+                  stakes: d.table.stakes || '',
+                  status: 'running',
+                  current_players: tableSeats.length,
+                  dealer_name: d.table.dealer_name || '',
+                }],
+                seats: tableSeats.map(s => ({
+                  seat_number: s.seat_number,
+                  player_name: s.player_name || `Seat ${s.seat_number}`,
+                  status: s.status || 'occupied',
+                })),
+              };
+              setTables([normalizedTable]);
+              setDealerMap(d.table.dealer_name ? { [tNum]: d.table.dealer_name } : {});
+              setHouseRulesByTable(
+                Array.isArray(d.table.house_rules) ? { [String(tNum)]: d.table.house_rules } : {}
+              );
+              lastFetchAt.current = Date.now();
+              markGood();
+            }
+          }
+        }
+      } catch (err) {
+        if (err?.name !== 'AbortError') console.warn('[displays/tables public overlay]', err);
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
     try {
       const [json, wlJson] = await Promise.all([
         commanderFetchJSON(`/api/commander/tables?venue_id=${venueId}`, opts).catch(() => null),
@@ -426,10 +543,10 @@ export default function TablesDisplay() {
     } finally {
       setLoading(false);
     }
-  }, [venueId, showVibes, markGood]);
+  }, [venueId, isPublicOverlay, overlayConfig.tableNumber, showVibes, markGood]);
 
   const fetchDealers = useCallback(async (signal) => {
-    if (!venueId) return;
+    if (!venueId || isPublicOverlay) return;
     const opts = signal ? { signal } : {};
     try {
       const json = await commanderFetchJSON(`/api/commander/dealers/rotations?venue_id=${venueId}`, opts);
@@ -445,7 +562,7 @@ export default function TablesDisplay() {
         setDealerMap(map);
       }
     } catch { /* non-fatal */ }
-  }, [venueId]);
+  }, [venueId, isPublicOverlay]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -558,10 +675,10 @@ export default function TablesDisplay() {
   const openScanner = (type, seatNumber) => {
     setShowScanner({ type, seatNumber });
     setShowPlayerMenu(null);
-    const supportsBarcode = typeof window !== 'undefined' && 'BarcodeDetector' in window;
-    setScannerUnsupported(!supportsBarcode);
+    const hasCamera = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
+    setScannerUnsupported(!hasCamera);
     setTimeout(async () => {
-      if (!supportsBarcode) return;
+      if (!hasCamera) return;
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
@@ -571,19 +688,23 @@ export default function TablesDisplay() {
           scannerVideoRef.current.srcObject = stream;
           scannerVideoRef.current.play();
         }
-        const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+        const [{ ensureQrFallbackInstalled }, { decodeQrFromSource }] = await Promise.all([
+          import('../../../src/lib/commander/registerQrFallback'),
+          import('../../../src/lib/commander/qrDecode'),
+        ]);
+        ensureQrFallbackInstalled();
         const scanLoop = async () => {
           if (!scannerStreamRef.current || !scannerVideoRef.current) return;
           try {
-            const barcodes = await detector.detect(scannerVideoRef.current);
-            if (barcodes.length > 0) {
-              handleScan(barcodes[0].rawValue, type, seatNumber);
+            const decoded = await decodeQrFromSource(scannerVideoRef.current);
+            if (decoded?.ok && decoded.value) {
+              handleScan(decoded.value, type, seatNumber);
               return;
             }
           } catch { /* ignore frame errors */ }
-          if (scannerStreamRef.current) requestAnimationFrame(scanLoop);
+          if (scannerStreamRef.current) setTimeout(scanLoop, 180);
         };
-        setTimeout(scanLoop, 500);
+        setTimeout(scanLoop, 300);
       } catch {
         setScannerUnsupported(true);
         setToast({ type: 'error', text: 'Camera Unavailable - Use Manual QR Entry Below' });
@@ -821,6 +942,23 @@ export default function TablesDisplay() {
     const maxSeats = targetTable?.max_seats || 9;
     const dealerName = dealerMap[tNum] || activeGame?.dealer_name || '';
     const overlayRuleLabels = getTableHouseRuleLabels(houseRulesByTable, tNum);
+    const rawThemeParam = Array.isArray(router.query.theme) ? router.query.theme[0] : router.query.theme;
+    const overlayTheme = resolveOverlayTheme(rawThemeParam || publicOverlayStream?.overlay_config?.overlayTheme);
+    const effectiveRfidEnabled = overlayConfig.rfidEnabled || Boolean(publicOverlayStream?.overlay_config?.rfidEnabled);
+    const effectiveDelayMinutes = router.query.delay !== undefined
+      ? overlayConfig.delayMinutes
+      : Number(publicOverlayStream?.delay_minutes || 0);
+    const overlayGlobalCss = `
+      html, body, #__next {
+        background: transparent !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: hidden !important;
+        width: 100vw;
+        height: 100vh;
+      }
+      body.cmd-sd::before { display: none !important; }
+    `;
 
     return (
       <>
@@ -829,12 +967,14 @@ export default function TablesDisplay() {
           description="Club Commander Feature Table Broadcast Overlay."
           noindex={true}
         />
+        <InlineStyle css={overlayGlobalCss} />
         <div
+          data-overlay-theme={overlayTheme.id}
           style={{
             position: 'fixed',
             inset: 0,
             background: 'transparent',
-            color: '#F2F7FF',
+            color: overlayTheme.textPrimary,
             fontFamily: "Inter, 'Segoe UI', sans-serif",
             pointerEvents: 'none',
             display: 'flex',
@@ -850,13 +990,13 @@ export default function TablesDisplay() {
                 <div style={{
                   display: 'flex', alignItems: 'center', gap: 10,
                   padding: '8px 16px', borderRadius: 12,
-                  background: 'rgba(4, 13, 24, 0.88)', border: '1.5px solid rgba(16, 84, 174, 0.55)',
+                  background: overlayTheme.panelBg, border: `1.5px solid ${overlayTheme.borderColor}`,
                   backdropFilter: 'blur(8px)',
                 }}>
                   {clubLogoUrl && (
                     <img src={clubLogoUrl} alt={venueName || 'Club Logo'} style={{ height: 28, width: 'auto', objectFit: 'contain', borderRadius: 4 }} />
                   )}
-                  <span style={{ fontSize: 15, fontWeight: 900, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#F2F7FF' }}>
+                  <span style={{ fontSize: 15, fontWeight: 900, letterSpacing: '0.08em', textTransform: 'uppercase', color: overlayTheme.textPrimary }}>
                     {venueName || 'Club Commander'}
                   </span>
                 </div>
@@ -866,15 +1006,15 @@ export default function TablesDisplay() {
                 <div style={{
                   display: 'flex', alignItems: 'center', gap: 10,
                   padding: '8px 16px', borderRadius: 12,
-                  background: 'rgba(10, 24, 41, 0.88)', border: '1.5px solid rgba(16, 84, 174, 0.55)',
+                  background: overlayTheme.secondaryBg, border: `1.5px solid ${overlayTheme.borderColor}`,
                   backdropFilter: 'blur(8px)',
                 }}>
-                  <span style={{ fontSize: 14, fontWeight: 800, color: '#F2F7FF' }}>Table {tNum}</span>
+                  <span style={{ fontSize: 14, fontWeight: 800, color: overlayTheme.textPrimary }}>Table {tNum}</span>
                   <span style={{ fontSize: 14, fontWeight: 900, color: '#FFFFFF' }}>
                     {gType}{gStakes ? ` ${gStakes}` : ''}
                   </span>
                   {dealerName && (
-                    <span style={{ fontSize: 12, fontWeight: 600, color: '#BDD0E2' }}>Dealer: {dealerName}</span>
+                    <span style={{ fontSize: 12, fontWeight: 600, color: overlayTheme.textSecondary }}>Dealer: {dealerName}</span>
                   )}
                   {overlayRuleLabels.length > 0 && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -883,8 +1023,8 @@ export default function TablesDisplay() {
                           key={ruleLabel}
                           style={{
                             padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 800,
-                            background: 'rgba(16, 84, 174, 0.18)', border: '1px solid rgba(16, 84, 174, 0.55)',
-                            color: '#F2F7FF',
+                            background: overlayTheme.accentPillBg, border: `1px solid ${overlayTheme.accentPillBorder}`,
+                            color: overlayTheme.textPrimary,
                           }}
                         >
                           {ruleLabel}
@@ -900,25 +1040,25 @@ export default function TablesDisplay() {
               {overlayConfig.showPot && (
                 <div style={{
                   padding: '8px 16px', borderRadius: 12,
-                  background: 'rgba(4, 13, 24, 0.88)', border: '1.5px solid rgba(16, 84, 174, 0.5)',
-                  fontSize: 14, fontWeight: 800, color: '#F2F7FF',
+                  background: overlayTheme.panelBg, border: `1.5px solid ${overlayTheme.borderColor}`,
+                  fontSize: 14, fontWeight: 800, color: overlayTheme.textPrimary,
                 }}>
                   {seatedPlayers.length}/{maxSeats} Seated
                 </div>
               )}
-              {overlayConfig.rfidEnabled && (
+              {effectiveRfidEnabled && (
                 <div style={{
                   padding: '8px 14px', borderRadius: 12,
-                  background: 'rgba(16, 84, 174, 0.18)', border: '1.5px solid rgba(16, 84, 174, 0.6)',
-                  fontSize: 12, fontWeight: 800, color: '#F2F7FF', textTransform: 'uppercase', letterSpacing: '0.06em',
+                  background: overlayTheme.accentPillBg, border: `1.5px solid ${overlayTheme.accentPillBorder}`,
+                  fontSize: 12, fontWeight: 800, color: overlayTheme.textPrimary, textTransform: 'uppercase', letterSpacing: '0.06em',
                 }}>
-                  RFID Delay {overlayConfig.delayMinutes}m
+                  RFID Delay {effectiveDelayMinutes}m
                 </div>
               )}
             </div>
           </div>
 
-          {/* Bottom Broadcast Strip: Seated Players + Optional Ticker */}
+          {/* Bottom Broadcast Strip: Seated Players + Optional Staff Ticker */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {overlayConfig.showNames && seatedPlayers.length > 0 && (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center' }}>
@@ -928,24 +1068,24 @@ export default function TablesDisplay() {
                     style={{
                       display: 'flex', alignItems: 'center', gap: 10,
                       padding: '8px 14px', borderRadius: 10,
-                      background: 'rgba(4, 13, 24, 0.9)', border: '1.5px solid rgba(68, 94, 119, 0.75)',
+                      background: overlayTheme.panelBg, border: `1.5px solid ${overlayTheme.seatBorderColor}`,
                       backdropFilter: 'blur(8px)', minWidth: 140,
                     }}
                   >
                     <span style={{
                       width: 24, height: 24, borderRadius: '50%',
-                      background: '#0C55C0', color: '#FFFFFF',
+                      background: overlayTheme.seatBadgeBg, color: overlayTheme.seatBadgeText,
                       fontSize: 12, fontWeight: 800,
                       display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
                     }}>
                       {seat.seat_number}
                     </span>
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 14, fontWeight: 800, color: '#F2F7FF', whiteSpace: 'nowrap' }}>
+                      <div style={{ fontSize: 14, fontWeight: 800, color: overlayTheme.textPrimary, whiteSpace: 'nowrap' }}>
                         {seat.player_name || `Seat ${seat.seat_number}`}
                       </div>
                       {overlayConfig.showChips && seat.membership_tier && (
-                        <div style={{ fontSize: 11, fontWeight: 700, color: '#F2F7FF' }}>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: overlayTheme.textSecondary }}>
                           {seat.membership_tier}
                         </div>
                       )}
@@ -955,13 +1095,13 @@ export default function TablesDisplay() {
               </div>
             )}
 
-            {overlayConfig.showTicker && (
+            {overlayConfig.showTicker && hasStaffSession && (
               <div style={{ borderRadius: 10, overflow: 'hidden' }}>
                 <DealerTicker
                   accentColor="#F2F7FF"
-                  bgColor="rgba(4, 13, 24, 0.88)"
+                  bgColor={overlayTheme.panelBg}
                   fontSize={16}
-                  borderColor="rgba(16, 84, 174, 0.35)"
+                  borderColor={overlayTheme.borderColor}
                   speed={48}
                   showBorder={true}
                 />
@@ -1015,6 +1155,7 @@ export default function TablesDisplay() {
           description="Club Commander Poker Room Management Tool."
           noindex={true}
         />
+        <TvOrientationFrame orientation={orientation}>
         <div style={{
           position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column',
           background: 'radial-gradient(ellipse at 50% 45%, #081321 0%, #081321 25%, #081321 50%, #050808 75%, #020303 100%)',
@@ -1414,14 +1555,16 @@ export default function TablesDisplay() {
             </div>
           )}
         </div>
+        </TvOrientationFrame>
         <TvStaleNote label={staleLabel} />
         <TvDimOverlay config={deviceConfig} />
-        <TvTakeoverOverlay venueId={venueId} />
+        <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
+        <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />
       </>
     );
   }
 
-  /* ─── NORMAL ALL-TABLES VIEW ─────────────────────── */
+  /* Normal All-Tables View */
 
   return wrapIfPreview(
     <>
@@ -1430,6 +1573,7 @@ export default function TablesDisplay() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
+      <TvOrientationFrame orientation={orientation}>
       <div
         onClick={goFullscreen}
         className="h-screen bg-black text-white font-sans select-none overflow-hidden flex flex-col"
@@ -1462,6 +1606,22 @@ export default function TablesDisplay() {
             </div>
           </div>
           <div className="flex items-center gap-4">
+            {!isTvMode && (
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const href = venueId
+                    ? `/commander/displays/floor-wallboard?venue_id=${encodeURIComponent(venueId)}`
+                    : '/commander/displays/floor-wallboard';
+                  router.push(href).catch(() => {});
+                }}
+                style={{ minHeight: 44, padding: '0 16px', gap: 8, fontSize: 18, fontWeight: 700, color: '#F2F7FF' }}
+              >
+                <Monitor className="w-5 h-5" aria-hidden="true" /> Pit Boss Wallboard
+              </SatinButton>
+            )}
             <p className="text-lg text-[#DCE8F5]">Tap A Table To Lock Display</p>
             <p className="text-3xl font-mono font-bold tabular-nums">
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
@@ -1630,6 +1790,7 @@ export default function TablesDisplay() {
           <p className="text-[#9FB3C8] text-lg tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
+      </TvOrientationFrame>
       <TvStaleNote label={staleLabel} />
       <TvDimOverlay config={deviceConfig} />
       <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />

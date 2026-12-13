@@ -86,10 +86,10 @@ export function claimTvReload(storage, version) {
   }
 }
 
-/** A takeover on screen or a finite animation in progress means "not now". */
+/** A takeover, emergency alert, or finite animation in progress means "not now". */
 export function isTvQuiet(doc) {
   try {
-    if (doc.querySelector('.tv-takeover-card, [data-tv-busy]')) return false;
+    if (doc.querySelector('.tv-takeover-card, [data-tv-busy], [data-tv-emergency]')) return false;
     const animations = typeof doc.getAnimations === 'function' ? doc.getAnimations() : [];
     return !animations.some(animation => {
       if (animation.playState !== 'running') return false;
@@ -121,8 +121,11 @@ export function useTvAutoReload({ pollMs = TV_VERSION_POLL_MS, healthPath = COMM
     const tryReload = () => {
       retry = null;
       if (!pending) return;
+      // Never interrupt an active emergency alert, even past the max defer cap.
+      let emergencyActive = false;
+      try { emergencyActive = Boolean(document.querySelector('[data-tv-emergency]')); } catch { emergencyActive = false; }
       const waited = deferredSince ? Date.now() - deferredSince : 0;
-      if (!isTvQuiet(document) && waited < TV_MAX_RELOAD_DEFER_MS) {
+      if (emergencyActive || (!isTvQuiet(document) && waited < TV_MAX_RELOAD_DEFER_MS)) {
         if (!deferredSince) deferredSince = Date.now();
         retry = setTimeout(tryReload, TV_QUIET_RETRY_MS);
         return;

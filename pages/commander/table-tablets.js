@@ -14,7 +14,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Monitor, Users, Loader2, Trophy, Timer, Armchair, ScanLine, Maximize2, ChevronDown, ChevronUp, Link2, Activity } from 'lucide-react';
+import { Monitor, Users, Loader2, Trophy, Timer, Armchair, ScanLine, Maximize2, ChevronDown, ChevronUp, Link2, Activity, Send, MessageSquare } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinPanel } from '../../src/components/commander/shared/Satin';
@@ -31,9 +31,19 @@ import { playSuccess, playClockWarning } from '../../src/lib/commander/soundEngi
 import { floorAttentionRows, floorFeeds } from '../../src/lib/commander/floorAttention';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
+import { floorOperationKey, finishFloorOperation } from '../../src/lib/commander/floorOperationKey';
+import {
+    useFloorWriteRecovery,
+    FloorWriteRecoveryBanner,
+    isNetworkInterruptionError,
+} from '../../src/lib/commander/floorReconnectRecovery';
 
 const TableTabletModals = dynamic(
     () => import('../../src/components/commander/tablets/TableTabletModals'),
+    { ssr: false }
+);
+const FloorQuickJumpBar = dynamic(
+    () => import('../../src/components/commander/floor/FloorQuickJumpBar'),
     { ssr: false }
 );
 const TabletFleetPanels = dynamic(
@@ -46,6 +56,10 @@ const FullscreenTableChrome = dynamic(
 );
 const FloorReadinessDiagnosticModal = dynamic(
     () => import('../../src/components/commander/tablets/FloorReadinessDiagnosticModal'),
+    { ssr: false }
+);
+const TableDirectiveModal = dynamic(
+    () => import('../../src/components/commander/tablets/TableDirectiveModal'),
     { ssr: false }
 );
 
@@ -235,6 +249,11 @@ export default function TableTabletsPage() {
     const [copiedTable, setCopiedTable] = useState(null);
     const [pingTimestamps, setPingTimestamps] = useState({});
     const [pingingTable, setPingingTable] = useState(null);
+    // Floor-to-table silent directives (Wave 3)
+    const [activeDirectives, setActiveDirectives] = useState([]);
+    const [directiveModalTarget, setDirectiveModalTarget] = useState(null); // null | 'all' | tableNumber
+    const [sendingDirective, setSendingDirective] = useState(false);
+    const [dismissingDirectiveId, setDismissingDirectiveId] = useState(null);
     // Tablet lock mode
     const [lockedTable, setLockedTable] = useState(null); // table_number that is locked
     const [showPinModal, setShowPinModal] = useState(false);
@@ -668,10 +687,60 @@ export default function TableTabletsPage() {
             }
             setRegistryError(false);
             setDisplayStatus(map);
+            return map;
         } catch {
             if (!signal?.aborted) setRegistryError(true);
+            return null;
         }
     }, [venueId]);
+
+    const fetchDirectives = useCallback(async (signal) => {
+        if (!venueId) return null;
+        try {
+            const json = await commanderFetchJSON(`/api/commander/floor/directives?venue_id=${encodeURIComponent(venueId)}`, { signal });
+            if (signal?.aborted) return null;
+            if (!json?.success) return null;
+            const list = asArray(apiData(json).active);
+            setActiveDirectives(list);
+            return list;
+        } catch (err) {
+            if (!signal?.aborted) console.warn('[table-tablets] directives fetch warning:', err?.message || err);
+            return null;
+        }
+    }, [venueId]);
+
+    // Wave 3: Reconcile interrupted mid-action Wi-Fi writes automatically on reconnect
+    const writeRecovery = useFloorWriteRecovery({
+        onReconcile: async (pending) => {
+            const [, freshDisplays, freshDirectives] = await Promise.all([
+                fetchAll(),
+                fetchDisplayStatus(),
+                fetchDirectives(),
+            ]);
+            const meta = pending?.meta || {};
+            if (meta.kind === 'send_directive' && Array.isArray(freshDirectives)) {
+                const matched = freshDirectives.some((d) => (
+                    d && d.message === meta.payload?.message
+                    && JSON.stringify(d.target_tables) === JSON.stringify(meta.payload?.target_tables)
+                ));
+                if (matched) return { confirmed: true, message: 'Floor Directive Confirmed After Reconnect' };
+            }
+            if (meta.kind === 'dismiss_directive' && Array.isArray(freshDirectives)) {
+                const stillActive = freshDirectives.some((d) => d && String(d.id) === String(meta.directiveId));
+                if (!stillActive) return { confirmed: true, message: 'Directive Dismissal Confirmed After Reconnect' };
+            }
+            if (meta.kind === 'revoke_device' && freshDisplays) {
+                const devices = freshDisplays[meta.tableNumber] || [];
+                const stillPresent = devices.some((d) => d.device_id === meta.deviceId);
+                if (!stillPresent) return { confirmed: true, message: 'Tablet Revocation Confirmed After Reconnect' };
+            }
+            if (meta.kind === 'revoke_table' && freshDisplays) {
+                const devices = freshDisplays[meta.tableNumber] || [];
+                if (devices.length === 0) return { confirmed: true, message: 'Table Revocation Confirmed After Reconnect' };
+            }
+            return { confirmed: false };
+        },
+    });
 
     // Tablet Assignment opens on its own for a ?tableId= link and whenever a
     // paired tablet on an open table has stopped checking in (the same rule
@@ -707,34 +776,47 @@ export default function TableTabletsPage() {
         fetchAll(controller.signal);
         setDisplayStatus(null);
         fetchDisplayStatus(controller.signal);
+        fetchDirectives(controller.signal);
         const statusPoll = setInterval(() => {
             if (typeof document !== 'undefined' && document.hidden) return;
             fetchDisplayStatus(controller.signal);
+            fetchDirectives(controller.signal);
         }, 30000);
         return () => {
             controller.abort();
             clearInterval(statusPoll);
         };
-    }, [venueId, fetchAll, fetchDisplayStatus]);
+    }, [venueId, fetchAll, fetchDisplayStatus, fetchDirectives]);
 
-    // Fleet revocation, ping, and reassignment actions (Wave 2)
+    // Fleet revocation, ping, directive, and reassignment actions (Wave 2 & Wave 3)
     const unpairAllTablets = async () => {
+        const opKey = floorOperationKey(venueId, 'unpair-all-tablets', [venueId]);
         try {
             const res = await commanderFetch('/api/commander/dealer/device-token', { method: 'DELETE' });
             const json = await parseApiResponse(res);
             if (res.ok && json.success) {
+                finishFloorOperation(venueId, 'unpair-all-tablets');
+                writeRecovery.clear();
                 setToast({ type: 'success', text: 'All Tablets Unpaired' });
                 await fetchDisplayStatus();
             } else {
                 const msg = json?.error && typeof json.error === 'object' ? json.error.message : json?.error;
                 setToast({ type: 'error', text: msg || 'Could Not Unpair Tablets' });
             }
-        } catch {
+        } catch (err) {
+            if (isNetworkInterruptionError(err)) {
+                writeRecovery.recordInterrupted({
+                    actionLabel: 'Unpair All Devices',
+                    operationKey: opKey,
+                    meta: { kind: 'unpair_all' },
+                });
+            }
             setToast({ type: 'error', text: 'Network Error - Try Again' });
         }
     };
 
     const revokeDeviceTablet = async (deviceId, tableNumber, pairingLabel) => {
+        const opKey = floorOperationKey(venueId, `revoke-device-${tableNumber}`, [deviceId]);
         try {
             const res = await commanderFetch('/api/commander/dealer/device-token', {
                 method: 'DELETE',
@@ -743,6 +825,8 @@ export default function TableTabletsPage() {
             });
             const json = await parseApiResponse(res);
             if (res.ok && json.success) {
+                finishFloorOperation(venueId, `revoke-device-${tableNumber}`);
+                writeRecovery.clear();
                 setToast({
                     type: 'success',
                     text: pairingLabel
@@ -754,12 +838,20 @@ export default function TableTabletsPage() {
                 const msg = json?.error && typeof json.error === 'object' ? json.error.message : json?.error;
                 setToast({ type: 'error', text: msg || 'Could Not Revoke Tablet' });
             }
-        } catch {
+        } catch (err) {
+            if (isNetworkInterruptionError(err)) {
+                writeRecovery.recordInterrupted({
+                    actionLabel: `Revoke Table ${tableNumber} Tablet`,
+                    operationKey: opKey,
+                    meta: { kind: 'revoke_device', deviceId, tableNumber, pairingLabel },
+                });
+            }
             setToast({ type: 'error', text: 'Network Error - Try Again' });
         }
     };
 
     const revokeTableTablets = async (tableNumber) => {
+        const opKey = floorOperationKey(venueId, `revoke-table-${tableNumber}`, [tableNumber]);
         try {
             const res = await commanderFetch('/api/commander/dealer/device-token', {
                 method: 'DELETE',
@@ -768,19 +860,29 @@ export default function TableTabletsPage() {
             });
             const json = await parseApiResponse(res);
             if (res.ok && json.success) {
+                finishFloorOperation(venueId, `revoke-table-${tableNumber}`);
+                writeRecovery.clear();
                 setToast({ type: 'success', text: `Table ${tableNumber} Tablets Revoked` });
                 await fetchDisplayStatus();
             } else {
                 const msg = json?.error && typeof json.error === 'object' ? json.error.message : json?.error;
                 setToast({ type: 'error', text: msg || 'Could Not Revoke Table Tablets' });
             }
-        } catch {
+        } catch (err) {
+            if (isNetworkInterruptionError(err)) {
+                writeRecovery.recordInterrupted({
+                    actionLabel: `Revoke Table ${tableNumber} Tablets`,
+                    operationKey: opKey,
+                    meta: { kind: 'revoke_table', tableNumber },
+                });
+            }
             setToast({ type: 'error', text: 'Network Error - Try Again' });
         }
     };
 
     const pingTableTablet = async (tableNumber, deviceId = null) => {
         setPingingTable(tableNumber);
+        const opKey = floorOperationKey(venueId, `ping-table-${tableNumber}`, [tableNumber, deviceId]);
         try {
             const res = await commanderFetch('/api/commander/dealer/device-token', {
                 method: 'PATCH',
@@ -789,6 +891,8 @@ export default function TableTabletsPage() {
             });
             const json = await parseApiResponse(res);
             if (res.ok && json.success) {
+                finishFloorOperation(venueId, `ping-table-${tableNumber}`);
+                writeRecovery.clear();
                 const pingAt = apiData(json).ping_requested_at || new Date().toISOString();
                 setPingTimestamps((prev) => ({ ...prev, [tableNumber]: pingAt }));
                 setToast({ type: 'success', text: `Ping Sent To Table ${tableNumber}` });
@@ -796,13 +900,21 @@ export default function TableTabletsPage() {
                 const msg = json?.error && typeof json.error === 'object' ? json.error.message : json?.error;
                 setToast({ type: 'error', text: msg || 'Could Not Ping Tablet' });
             }
-        } catch {
+        } catch (err) {
+            if (isNetworkInterruptionError(err)) {
+                writeRecovery.recordInterrupted({
+                    actionLabel: `Ping Table ${tableNumber} Tablet`,
+                    operationKey: opKey,
+                    meta: { kind: 'ping_tablet', tableNumber, deviceId },
+                });
+            }
             setToast({ type: 'error', text: 'Network Error - Try Again' });
         }
         setPingingTable(null);
     };
 
     const reassignTableTablet = async ({ device_id, from_table, to_table }) => {
+        const opKey = floorOperationKey(venueId, `reassign-${from_table}-${to_table}`, [device_id, to_table]);
         try {
             const res = await commanderFetch('/api/commander/dealer/device-token', {
                 method: 'PATCH',
@@ -811,6 +923,8 @@ export default function TableTabletsPage() {
             });
             const json = await parseApiResponse(res);
             if (res.ok && json.success) {
+                finishFloorOperation(venueId, `reassign-${from_table}-${to_table}`);
+                writeRecovery.clear();
                 setToast({ type: 'success', text: `Tablet Reassigned From Table ${from_table} To Table ${to_table}` });
                 await fetchDisplayStatus();
                 return true;
@@ -818,9 +932,114 @@ export default function TableTabletsPage() {
             const msg = json?.error && typeof json.error === 'object' ? json.error.message : json?.error;
             setToast({ type: 'error', text: msg || 'Could Not Reassign Tablet' });
             return false;
-        } catch {
+        } catch (err) {
+            if (isNetworkInterruptionError(err)) {
+                writeRecovery.recordInterrupted({
+                    actionLabel: `Reassign Table ${from_table} To Table ${to_table}`,
+                    operationKey: opKey,
+                    meta: { kind: 'reassign_tablet', payload: { device_id, from_table, to_table } },
+                });
+            }
             setToast({ type: 'error', text: 'Network Error - Try Again' });
             return false;
+        }
+    };
+
+    const sendFloorDirective = async (payload) => {
+        if (!venueId || sendingDirective) return false;
+        setSendingDirective(true);
+        const opKey = floorOperationKey(venueId, 'send-directive', [payload?.target_tables, payload?.message]);
+        try {
+            const res = await commanderFetch('/api/commander/floor/directives', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': opKey },
+                body: JSON.stringify({ ...payload, venue_id: venueId }),
+            });
+            const json = await parseApiResponse(res);
+            if (res.ok && json.success) {
+                finishFloorOperation(venueId, 'send-directive');
+                writeRecovery.clear();
+                setActiveDirectives(asArray(apiData(json).active));
+                setToast({
+                    type: 'success',
+                    text: payload.target_tables === 'all'
+                        ? 'Directive Sent To All Active Tables'
+                        : `Directive Sent To Table ${asArray(payload.target_tables).join(', ')}`,
+                });
+                broadcastChange('tables');
+                return true;
+            }
+            const msg = json?.error && typeof json.error === 'object' ? json.error.message : json?.error;
+            setToast({ type: 'error', text: msg || 'Could Not Send Directive' });
+            return false;
+        } catch (err) {
+            if (isNetworkInterruptionError(err)) {
+                writeRecovery.recordInterrupted({
+                    actionLabel: 'Send Floor Directive',
+                    operationKey: opKey,
+                    meta: { kind: 'send_directive', payload },
+                });
+            }
+            setToast({ type: 'error', text: 'Network Error - Try Again' });
+            return false;
+        } finally {
+            setSendingDirective(false);
+        }
+    };
+
+    const dismissFloorDirective = async (directiveId) => {
+        if (!venueId || !directiveId || dismissingDirectiveId === directiveId) return;
+        setDismissingDirectiveId(directiveId);
+        const opKey = floorOperationKey(venueId, `dismiss-directive-${directiveId}`, [directiveId]);
+        try {
+            const res = await commanderFetch('/api/commander/floor/directives', {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': opKey },
+                body: JSON.stringify({ action: 'dismiss', directive_id: directiveId, venue_id: venueId }),
+            });
+            const json = await parseApiResponse(res);
+            if (res.ok && json.success) {
+                finishFloorOperation(venueId, `dismiss-directive-${directiveId}`);
+                writeRecovery.clear();
+                setActiveDirectives(asArray(apiData(json).active));
+                setToast({ type: 'success', text: 'Floor Directive Dismissed' });
+                broadcastChange('tables');
+            } else {
+                const msg = json?.error && typeof json.error === 'object' ? json.error.message : json?.error;
+                setToast({ type: 'error', text: msg || 'Could Not Dismiss Directive' });
+            }
+        } catch (err) {
+            if (isNetworkInterruptionError(err)) {
+                writeRecovery.recordInterrupted({
+                    actionLabel: 'Dismiss Floor Directive',
+                    operationKey: opKey,
+                    meta: { kind: 'dismiss_directive', directiveId },
+                });
+            }
+            setToast({ type: 'error', text: 'Network Error - Try Again' });
+        } finally {
+            setDismissingDirectiveId(null);
+        }
+    };
+
+    const retryInterruptedWrite = async (entry) => {
+        const meta = entry?.meta || {};
+        if (meta.kind === 'send_directive' && meta.payload) {
+            await sendFloorDirective(meta.payload);
+        } else if (meta.kind === 'dismiss_directive' && meta.directiveId) {
+            await dismissFloorDirective(meta.directiveId);
+        } else if (meta.kind === 'ping_tablet') {
+            await pingTableTablet(meta.tableNumber, meta.deviceId);
+        } else if (meta.kind === 'revoke_device') {
+            await revokeDeviceTablet(meta.deviceId, meta.tableNumber, meta.pairingLabel);
+        } else if (meta.kind === 'revoke_table') {
+            await revokeTableTablets(meta.tableNumber);
+        } else if (meta.kind === 'reassign_tablet' && meta.payload) {
+            await reassignTableTablet(meta.payload);
+        } else if (meta.kind === 'unpair_all') {
+            await unpairAllTablets();
+        } else {
+            await writeRecovery.reconcileNow();
         }
     };
 
@@ -841,7 +1060,7 @@ export default function TableTabletsPage() {
     // change still reaches this screen over the channel once the poll has
     // backed off. fastMs is the old 30s, so an unproven channel behaves
     // exactly as it did before.
-    useCommanderSync(venueId, () => { fetchAll(); fetchDisplayStatus(); }, {
+    useCommanderSync(venueId, () => { fetchAll(); fetchDisplayStatus(); fetchDirectives(); }, {
         entities: ['tables', 'games', 'dealers', 'tournaments'],
         poll: { fastMs: 30000, slowMs: 180000 }
     });
@@ -920,11 +1139,12 @@ export default function TableTabletsPage() {
             try {
                 fetchAll();
                 fetchDisplayStatus();
+                fetchDirectives();
             } catch (e) { console.warn('[table-tablets] reconnect refresh failed:', e?.message || e); }
         };
         window.addEventListener('online', onOnline);
         return () => window.removeEventListener('online', onOnline);
-    }, [venueId, fetchAll, fetchDisplayStatus]);
+    }, [venueId, fetchAll, fetchDisplayStatus, fetchDirectives]);
 
     // Compute adjusted time_remaining accounting for seconds elapsed since last API fetch
     const adjustTime = useCallback((apiTimeRemaining) => {
@@ -968,6 +1188,28 @@ export default function TableTabletsPage() {
         () => tables.filter(t => t.status !== 'in_use'),
         [tables]);
 
+    const pendingDirectivesByTable = useMemo(() => {
+        const counts = {};
+        for (const t of tables) {
+            const tNum = Number(t.table_number || t.number);
+            if (!Number.isInteger(tNum) || tNum < 1) continue;
+            const pending = activeDirectives.filter((dir) => {
+                if (!dir || dir.status === 'dismissed') return false;
+                const targeted = dir.target_tables === 'all'
+                    || (Array.isArray(dir.target_tables) && dir.target_tables.map(Number).includes(tNum));
+                if (!targeted) return false;
+                return !(dir.acks && dir.acks[String(tNum)]);
+            });
+            if (pending.length > 0) counts[tNum] = pending.length;
+        }
+        return counts;
+    }, [tables, activeDirectives]);
+
+    const totalPendingDirectiveAcks = useMemo(
+        () => Object.values(pendingDirectivesByTable).reduce((sum, n) => sum + n, 0),
+        [pendingDirectivesByTable]
+    );
+
     // Dealer scan functions
     const openDealerScan = (tableNumber) => {
         setScanningTable(tableNumber);
@@ -1006,25 +1248,28 @@ export default function TableTabletsPage() {
                     setTimeout(waitForVideo, 100);
                     return;
                 }
-                // Start barcode detection once video is ready
-                if ('BarcodeDetector' in window) {
-                    const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+                // Start cross-browser QR detection (native BarcodeDetector + lazy zxing-wasm fallback for iPad Safari)
+                Promise.all([
+                    import('../../src/lib/commander/registerQrFallback'),
+                    import('../../src/lib/commander/qrDecode'),
+                ]).then(([{ ensureQrFallbackInstalled }, { decodeQrFromSource }]) => {
+                    ensureQrFallbackInstalled();
                     const interval = setInterval(async () => {
                         if (!videoRef.current || videoRef.current.readyState < 2) return;
                         try {
-                            const barcodes = await detector.detect(videoRef.current);
-                            if (barcodes.length > 0) {
+                            const decoded = await decodeQrFromSource(videoRef.current);
+                            if (decoded?.ok && decoded.value) {
                                 if (dealerScanSubmitRef.current) return;
                                 dealerScanSubmitRef.current = true;
                                 stopDealerCamera();
-                                handleDealerScan(barcodes[0].rawValue);
+                                handleDealerScan(decoded.value);
                             }
                         } catch (e) { console.warn('[table-tablets.js]', e); }
-                    }, 300);
+                    }, 260);
                     scanIntervalRef.current = interval;
-                } else {
+                }).catch(() => {
                     setScanError('Camera QR Auto-Detect Is Unsupported On This Browser. Enter Employee Code Or QR Manually Below.');
-                }
+                });
             };
             waitForVideo();
         } catch {
@@ -1474,22 +1719,25 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                         setTimeout(waitForVideo, 100);
                         return;
                     }
-                    // Use setInterval instead of requestAnimationFrame for lower CPU on tablets
-                    if ('BarcodeDetector' in window) {
-                        const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+                    // Cross-browser QR decoding (native BarcodeDetector + lazy zxing-wasm fallback for iPad Safari)
+                    Promise.all([
+                        import('../../src/lib/commander/registerQrFallback'),
+                        import('../../src/lib/commander/qrDecode'),
+                    ]).then(([{ ensureQrFallbackInstalled }, { decodeQrFromSource }]) => {
+                        ensureQrFallbackInstalled();
                         seatScanIntervalRef.current = setInterval(async () => {
                             if (!seatScannerStreamRef.current || !seatScannerVideoRef.current) return;
                             if (seatScannerVideoRef.current.readyState < 2) return;
                             try {
-                                const barcodes = await detector.detect(seatScannerVideoRef.current);
-                                if (barcodes.length > 0) {
+                                const decoded = await decodeQrFromSource(seatScannerVideoRef.current);
+                                if (decoded?.ok && decoded.value) {
                                     if (seatSubmitRef.current) return;
                                     seatSubmitRef.current = true;
-                                    handleSeatScan(barcodes[0].rawValue, tableNumber, seatNumber);
+                                    handleSeatScan(decoded.value, tableNumber, seatNumber);
                                 }
                             } catch (e) { console.warn('[table-tablets.js]', e); }
-                        }, 300);
-                    }
+                        }, 260);
+                    }).catch(() => {});
                 };
                 waitForVideo();
             } catch {
@@ -1797,6 +2045,25 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                         status={loading ? 'Loading Tables' : loadError ? 'Tables Unavailable' : `${tables.length} Tables · ${activeTables.length} Active`}
                         style={{ marginBottom: 16 }}
                     >
+                        {canManageFleet && (
+                            <SatinButton
+                                variant="primary"
+                                size="md"
+                                onClick={() => setDirectiveModalTarget('all')}
+                                style={{ minHeight: 44 }}
+                            >
+                                <Send size={15} aria-hidden="true" /> Send Directive
+                                {totalPendingDirectiveAcks > 0 && (
+                                    <span style={{
+                                        marginLeft: 4, padding: '1px 7px', borderRadius: 999,
+                                        background: '#061321', border: '1px solid #1054AE',
+                                        color: '#F2F7FF', fontSize: 11, fontWeight: 800,
+                                    }}>
+                                        {totalPendingDirectiveAcks}
+                                    </span>
+                                )}
+                            </SatinButton>
+                        )}
                         <SatinButton
                             variant="secondary"
                             size="md"
@@ -1826,6 +2093,11 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                     )}
 
                     <FloorDataStatus lastGood={lastGood} onRetry={() => fetchAll()} />
+                    <FloorWriteRecoveryBanner
+                        state={writeRecovery.state}
+                        onRetry={retryInterruptedWrite}
+                        onDismiss={writeRecovery.dismiss}
+                    />
                     {loadError && (
                         <LoadError message={loadError} onRetry={() => fetchAll()} />
                     )}
@@ -1858,6 +2130,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                 canManageFleet={canManageFleet}
                                 pingTimestamps={pingTimestamps}
                                 pingingTable={pingingTable}
+                                activeDirectives={activeDirectives}
                                 onCopyUrl={copyTabletUrl}
                                 onRefreshStatus={() => fetchDisplayStatus()}
                                 onRevokeDevice={revokeDeviceTablet}
@@ -1865,6 +2138,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                 onUnpairAll={unpairAllTablets}
                                 onPingTablet={pingTableTablet}
                                 onReassignTablet={reassignTableTablet}
+                                onOpenDirective={canManageFleet ? (tNum) => setDirectiveModalTarget(tNum) : null}
                                 setToast={setToast}
                             />
                         )}
@@ -1928,6 +2202,16 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                                 <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#fff', animation: 'pulse 2s infinite' }} />
                                                                 <span style={{ fontSize: 11, fontWeight: 700, opacity: 0.9 }}>TOURNAMENT</span>
                                                             </div>
+                                                            {pendingDirectivesByTable[tNum] > 0 && (
+                                                                <span style={{
+                                                                    marginTop: 2, padding: '2px 7px', borderRadius: 999,
+                                                                    background: '#061321', border: '1px solid #1054AE',
+                                                                    color: '#F2F7FF', fontSize: 10, fontWeight: 800,
+                                                                    display: 'inline-flex', alignItems: 'center', gap: 4,
+                                                                }}>
+                                                                    <MessageSquare size={10} aria-hidden="true" /> {pendingDirectivesByTable[tNum]} Pending
+                                                                </span>
+                                                            )}
                                                         </div>
                                                     </div>
 
@@ -1972,7 +2256,16 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                                 Table {tNum}{table.table_name && table.table_name !== `Table ${tNum}` ? ` · ${table.table_name}` : ''} · {maxSeats}-Max
                                                             </div>
                                                         </div>
-                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                                            {pendingDirectivesByTable[tNum] > 0 && (
+                                                                <span style={{
+                                                                    padding: '3px 8px', borderRadius: 999, fontSize: 11, fontWeight: 800,
+                                                                    background: '#061321', border: '1px solid #1054AE', color: '#F2F7FF',
+                                                                    display: 'inline-flex', alignItems: 'center', gap: 4,
+                                                                }}>
+                                                                    <MessageSquare size={11} aria-hidden="true" /> {pendingDirectivesByTable[tNum]} Pending
+                                                                </span>
+                                                            )}
                                                             <SatinButton
                                                                 variant="secondary"
                                                                 size="sm"
@@ -2116,6 +2409,20 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                 />
             )}
 
+            {directiveModalTarget !== null && (
+                <TableDirectiveModal
+                    open={directiveModalTarget !== null}
+                    initialTargetTable={directiveModalTarget === 'all' ? null : directiveModalTarget}
+                    tables={tables}
+                    activeDirectives={activeDirectives}
+                    sending={sendingDirective}
+                    dismissingId={dismissingDirectiveId}
+                    onSendDirective={sendFloorDirective}
+                    onDismissDirective={dismissFloorDirective}
+                    onClose={() => setDirectiveModalTarget(null)}
+                />
+            )}
+
             {(showPlayerMenu || tournamentNotice || restoreConfirm || seatScanner || addTimeModal || crossTableMoveFor || highHandModal || scanningTable || showPinModal) && (
                 <TableTabletModals
                     haptic={haptic}
@@ -2186,6 +2493,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                 />
             )}
 
+      <FloorQuickJumpBar tables={tables} />
       <ConfirmDialog />
     </CommanderLayout>
     );

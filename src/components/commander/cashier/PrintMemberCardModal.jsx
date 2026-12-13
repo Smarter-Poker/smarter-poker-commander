@@ -1,18 +1,26 @@
 /**
- * Print New Member Card Modal
+ * Print / Reprint Member Card Modal
  * Lazy-loaded via next/dynamic on /commander/cashier.
  *
- * C-P0-1 FIX:
+ * Features:
  * - Hydrates member record via GET /api/commander/members/[id] when qr_code is absent
  * - Strictly encodes `member.qr_code || member.member_number` (NEVER `member.id` UUID)
- * - HTML-escapes all fields before writing to print window
+ * - Redesigned centered-QR preview & printout (large QR in the middle)
+ * - "Set Once" persistent format & printer setup (80mm Thermal / CR80 Card / Star TSP100III)
+ * - Zero tiny popups: dispatches through `autoPrintMemberCard` (direct Star TSP100III -> hidden iframe)
  */
-import { useState, useEffect } from 'react';
-import { Printer, Search, Loader2, Users, AlertTriangle } from 'lucide-react';
+import { useState, useEffect, useMemo } from 'react';
+import { Printer, Search, Loader2, Users, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import useDebounce from '../../../hooks/useDebounce';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
-import { getMemberCardQrPayload, buildMemberCardHtml } from './cashierUtils';
+import { qrImageUrl } from '../../../lib/commander/qrSymbol';
+import {
+  getMemberCardQrPayload,
+  autoPrintMemberCard,
+  getMemberCardPrintPrefs,
+  setMemberCardPrintPrefs,
+} from './cashierUtils';
 
 export default function PrintMemberCardModal({
   venueId,
@@ -26,7 +34,34 @@ export default function PrintMemberCardModal({
   const [searchLoading, setSearchLoading] = useState(false);
   const [selectedMember, setSelectedMember] = useState(initialPlayer);
   const [hydrating, setHydrating] = useState(false);
+  const [printing, setPrinting] = useState(false);
+  const [printPrefs, setPrintPrefs] = useState(() => getMemberCardPrintPrefs());
+  const [printerConnected, setPrinterConnected] = useState(false);
+  const [printerName, setPrinterName] = useState('');
   const debouncedQuery = useDebounce(searchQuery, 300);
+
+  // Check once-paired Star TSP100III / ESC-POS direct thermal printer on mount
+  useEffect(() => {
+    let active = true;
+    import('../../../lib/commander/escposPrinter')
+      .then((mod) => {
+        if (!active) return;
+        const info = mod.getConnectedPrinterInfo();
+        if (info?.connected) {
+          setPrinterConnected(true);
+          setPrinterName(info.name || 'Thermal Printer');
+        } else {
+          mod.tryReconnectThermalPrinter().then((res) => {
+            if (active && res?.connected) {
+              setPrinterConnected(true);
+              setPrinterName(res.printer?.name || 'Thermal Printer');
+            }
+          }).catch(() => {});
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   // Hydrate qr_code & member_number from authoritative member detail endpoint when missing
   useEffect(() => {
@@ -55,6 +90,7 @@ export default function PrintMemberCardModal({
                   member_number: full.member_number || prev.member_number || null,
                   membership_tier: full.membership_tier || prev.membership_tier || null,
                   phone: full.phone || prev.phone || null,
+                  created_at: full.created_at || prev.created_at || null,
                 }
               : prev
             );
@@ -94,43 +130,136 @@ export default function PrintMemberCardModal({
   }, [debouncedQuery, venueId]);
 
   const qrPayload = getMemberCardQrPayload(selectedMember);
+  const previewQrUrl = useMemo(() => {
+    if (!qrPayload) return '';
+    try { return qrImageUrl(qrPayload); } catch { return ''; }
+  }, [qrPayload]);
 
-  const handlePrint = async () => {
-    if (!selectedMember) return;
-    const html = buildMemberCardHtml(selectedMember, venueName || 'SMARTER.POKER');
-    if (!html) {
-      if (onNotify) {
-        onNotify({ type: 'error', text: 'Member QR Code Unavailable, Refresh Member Profile' });
-      }
-      return;
-    }
-    const w = window.open('', '_blank', 'width=500,height=400');
-    if (!w) {
-      if (onNotify) {
-        onNotify({ type: 'error', text: 'Pop-Up Blocked, Allow Pop-Ups To Print' });
-      }
-      return;
-    }
-    w.document.write(html);
-    w.document.close();
+  const updateFormat = (format) => {
+    const next = setMemberCardPrintPrefs({ format });
+    setPrintPrefs(next);
+  };
+
+  const handleConnectThermal = async () => {
     try {
-      await w.document.querySelector('.qr img').decode();
-      w.print();
+      const mod = await import('../../../lib/commander/escposPrinter');
+      const conn = await mod.connectThermalPrinter();
+      if (conn?.connected) {
+        setPrinterConnected(true);
+        setPrinterName(conn.printer?.name || 'Star TSP100III');
+        onNotify?.({ type: 'success', text: `${conn.printer?.name || 'Thermal Printer'} Saved For Auto-Print` });
+      } else if (conn?.error) {
+        onNotify?.({ type: 'warning', text: conn.error });
+      }
     } catch {
-      onNotify?.({ type: 'error', text: 'Could Not Prepare Member Card For Printing' });
+      onNotify?.({ type: 'error', text: 'Could Not Connect Thermal Printer' });
     }
   };
+
+  const handlePrint = async () => {
+    if (!selectedMember || printing) return;
+    if (!qrPayload) {
+      onNotify?.({ type: 'error', text: 'Member QR Code Unavailable, Refresh Member Profile' });
+      return;
+    }
+    setPrinting(true);
+    try {
+      const res = await autoPrintMemberCard(selectedMember, {
+        venueName: venueName || 'SMARTER.POKER',
+        format: printPrefs.format,
+        mode: printPrefs.mode,
+        queueFn: venueId ? async (receipt) => {
+          const qRes = await commanderFetch('/api/commander/print-jobs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              venue_id: venueId,
+              job_type: 'custom',
+              title: `Member Card - ${receipt.member_name}`,
+              source: 'cashier',
+              receipts: [receipt],
+            }),
+          });
+          const qJson = await readJson(qRes);
+          return Boolean(qRes.ok && qJson?.success);
+        } : undefined,
+      });
+      if (res?.printed) {
+        onNotify?.({
+          type: 'success',
+          text: res.method === 'direct'
+            ? `Member Card Auto-Printed On ${res.printer?.name || 'Thermal Printer'}`
+            : res.method === 'print_station'
+              ? 'Member Card Sent To Print Station'
+              : 'Member Card Sent To Printer',
+        });
+      } else {
+        onNotify?.({ type: 'error', text: res?.error || 'Could Not Prepare Member Card For Printing' });
+      }
+    } catch {
+      onNotify?.({ type: 'error', text: 'Could Not Prepare Member Card For Printing' });
+    } finally {
+      setPrinting(false);
+    }
+  };
+
+  const displayName = selectedMember
+    ? (selectedMember.player_name || selectedMember.name || `${selectedMember.first_name || ''} ${selectedMember.last_name || ''}`.trim() || 'Member')
+    : '';
 
   return (
     <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={onClose}>
       <div className="bg-[#0A1829] w-full h-full overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-bold text-[#F2F7FF] flex items-center gap-2">
-            <Printer className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" /> Print New Card
+            <Printer className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" /> Reprint / Print Member Card
           </h3>
           <button type="button" onClick={onClose} aria-label="Close Print Card Modal" className="text-[#BDD0E2] text-2xl leading-none">
             &times;
           </button>
+        </div>
+
+        {/* Set-Once Print Format & Star TSP100III Direct Auto-Print Bar */}
+        <div className="bg-[#040D18] border border-[#445E77] rounded-xl p-3 mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-[#9FB3C8] uppercase tracking-wider mr-1">Card Size (Saved):</span>
+            <button
+              type="button"
+              onClick={() => updateFormat('80mm')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                printPrefs.format === '80mm'
+                  ? 'bg-[#0C55C0] text-white'
+                  : 'bg-[#132A42] text-[#BDD0E2]'
+              }`}
+            >
+              80mm Thermal
+            </button>
+            <button
+              type="button"
+              onClick={() => updateFormat('cr80')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                printPrefs.format === 'cr80'
+                  ? 'bg-[#0C55C0] text-white'
+                  : 'bg-[#132A42] text-[#BDD0E2]'
+              }`}
+            >
+              CR80 Card
+            </button>
+          </div>
+          {printerConnected ? (
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F2F7FF]">
+              <CheckCircle2 className="w-3.5 h-3.5 text-[#1054AE]" aria-hidden="true" />
+              Auto-Print Ready ({printerName})
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={handleConnectThermal}
+              className="px-3 py-1 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold border border-[#445E77]"
+            >
+              Pair Star TSP100III Once
+            </button>
+          )}
         </div>
 
         {!selectedMember ? (
@@ -144,7 +273,7 @@ export default function PrintMemberCardModal({
                 type="text"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                placeholder="Search By Name Or Phone..."
+                placeholder="Search By Name, Phone, Or Card QR..."
                 aria-label="Search For Player"
                 autoFocus
                 className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl pl-10 pr-4 py-3 text-[#F2F7FF] text-base font-medium outline-none focus:border-[#1054AE] placeholder:text-[#7F97B0]"
@@ -191,64 +320,74 @@ export default function PrintMemberCardModal({
             {searchQuery.length < 2 && (
               <div className="text-center py-6">
                 <Printer className="w-8 h-8 text-[#7F97B0] mx-auto mb-2" aria-hidden="true" />
-                <p className="text-sm text-[#BDD0E2]">Type A Name Or Phone Number To Find Player</p>
+                <p className="text-sm text-[#BDD0E2]">Type A Name, Phone, Or Scan Card To Find Player</p>
               </div>
             )}
           </>
         ) : (
           <>
-            <div className="bg-[#0C55C0]/10 border border-[#1054AE]/30 rounded-xl p-4 mb-4">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-full bg-[#0C55C0]/20 flex items-center justify-center">
-                    <Users className="w-6 h-6 text-[#F2F7FF]" aria-hidden="true" />
-                  </div>
-                  <div>
-                    <p className="text-base font-bold text-[#F2F7FF]">
-                      {selectedMember.player_name || selectedMember.name || `${selectedMember.first_name || ''} ${selectedMember.last_name || ''}`.trim()}
-                    </p>
-                    <p className="text-xs text-[#BDD0E2]">
-                      {selectedMember.phone || 'No Phone'}
-                      {selectedMember.membership_tier && ` • ${selectedMember.membership_tier.charAt(0).toUpperCase() + selectedMember.membership_tier.slice(1)}`}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedMember(null)}
-                  className="text-xs text-[#BDD0E2] px-2 py-1 rounded-lg active:bg-[#132A42]"
-                >
-                  Change
-                </button>
+            <div className="bg-[#040D18] border border-[#445E77] rounded-2xl p-5 mb-4 flex flex-col items-center text-center max-w-xs mx-auto">
+              <div className="w-full flex items-center justify-between gap-2 pb-2 border-b border-[#445E77]/60">
+                <span className="text-xs font-extrabold uppercase text-[#F2F7FF] truncate">
+                  {venueName || 'Club Commander'}
+                </span>
+                <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded border border-[#1054AE] text-[#F2F7FF]">
+                  {selectedMember.membership_tier || 'Member'}
+                </span>
               </div>
 
+              <p className="mt-3 text-base font-extrabold uppercase text-[#F2F7FF]">{displayName}</p>
+
               {hydrating ? (
-                <div className="flex items-center gap-2 text-xs text-[#F2F7FF]">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> Loading Member QR Code...
+                <div className="my-6 flex items-center gap-2 text-xs text-[#F2F7FF]">
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Loading Member QR Code...
                 </div>
-              ) : qrPayload ? (
-                <div className="space-y-1 text-xs text-[#BDD0E2]">
-                  {selectedMember.member_number && (
-                    <p>Member #: <span className="text-[#F2F7FF] font-medium">{selectedMember.member_number}</span></p>
-                  )}
-                  <p>Card QR Code: <span className="text-[#F2F7FF] font-mono font-semibold">{qrPayload}</span></p>
-                </div>
+              ) : previewQrUrl ? (
+                <>
+                  <div className="my-3 w-[176px] h-[176px] bg-white rounded-lg p-2 flex items-center justify-center">
+                    <img
+                      src={previewQrUrl}
+                      alt="Member QR Code"
+                      className="w-full h-full block"
+                      style={{ imageRendering: 'pixelated' }}
+                    />
+                  </div>
+                  <p className="text-xs font-mono font-bold text-[#F2F7FF]">
+                    {selectedMember.member_number || qrPayload}
+                  </p>
+                  <p className="text-[10px] text-[#9FB3C8] mt-1">
+                    Valid At {venueName || 'This Club'} Only
+                  </p>
+                </>
               ) : (
-                <div className="flex items-center gap-2 text-xs text-[#EF4444] mt-1">
+                <div className="my-5 flex items-center gap-2 text-xs text-[#EF4444]">
                   <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>No Scannable QR Code Or Member Number On File</span>
                 </div>
               )}
+
+              <button
+                type="button"
+                onClick={() => setSelectedMember(null)}
+                className="mt-3 text-xs text-[#BDD0E2] px-3 py-1 rounded-lg active:bg-[#132A42]"
+              >
+                Change Player
+              </button>
             </div>
 
             <button
               type="button"
               onClick={handlePrint}
-              disabled={hydrating || !qrPayload}
+              disabled={hydrating || printing || !qrPayload}
               className="w-full py-4 rounded-xl text-base font-bold flex items-center justify-center gap-2 text-white active:opacity-80 disabled:opacity-50"
               style={{ background: 'var(--sd-cobalt, #1054AE)' }}
             >
-              <Printer className="w-5 h-5" aria-hidden="true" /> Print Member Card
+              {printing ? (
+                <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Printer className="w-5 h-5" aria-hidden="true" />
+              )}
+              {printing ? 'Printing Card...' : 'Print Member Card'}
             </button>
 
             <button
