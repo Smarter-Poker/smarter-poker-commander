@@ -566,6 +566,15 @@ test('clock conveyors retain motion across polls and fill short leader lists by 
   const payouts = page.getByLabel('Payout List', { exact:true });
   await expect(leaders).toHaveAttribute('data-scrolling','true');
   await expect(payouts).toHaveAttribute('data-scrolling','true');
+  // The scrolling attribute precedes compositor activation. Compare established
+  // timelines across the poll, rather than a pending animation's null start.
+  for (const viewport of [leaders, payouts]) {
+    await expect.poll(() => viewport.evaluate(el => {
+      const animation = el.firstElementChild!.getAnimations()[0];
+      return !!animation && !animation.pending && animation.startTime !== null;
+    })).toBe(true);
+  }
+  const initialAnimation = await leaders.evaluateHandle(el => el.firstElementChild!.getAnimations()[0]);
   const initial = await leaders.evaluate(el => {
     const track = el.firstElementChild as HTMLElement;
     return { start:track.getAnimations()[0].startTime, width:track.firstElementChild!.getBoundingClientRect().width, visible:el.getBoundingClientRect().width };
@@ -588,6 +597,7 @@ test('clock conveyors retain motion across polls and fill short leader lists by 
   await page.waitForResponse(response => response.url().includes(`/tournaments/${TOURNAMENT_ID}/floor-view`));
   await expect(leaders.locator('[aria-hidden]').first()).toBeAttached();
   await expect(leaders).toContainText('44,000');
+  expect(await leaders.evaluate((el, animation) => el.firstElementChild!.getAnimations()[0] === animation, initialAnimation)).toBe(true);
   expect(await leaders.evaluate(el => el.firstElementChild!.getAnimations()[0].startTime)).toBe(initial.start);
   await payouts.focus();
   const samples = await payouts.evaluate(async el => {
