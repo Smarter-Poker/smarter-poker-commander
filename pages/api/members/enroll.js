@@ -44,6 +44,7 @@ import {
   createMemberInviteToken,
   sendMemberClubEmail,
 } from '../../../src/lib/commander/memberInviteEmail';
+import { sendMemberInviteSms, reserveMemberInviteSms, failMemberInviteSmsPreparation } from '../../../src/lib/commander/memberInviteSms';
 
 export const config = {
   api: {
@@ -171,7 +172,9 @@ export default async function handler(req, res) {
       amount_collected,
       staff_pin,
       operation_id,
+      send_sms,
     } = body;
+    const shouldSendSms = send_sms !== false && send_sms !== 'false';
 
     const venueId = rawVenueId !== undefined && rawVenueId !== null && rawVenueId !== ''
       ? rawVenueId
@@ -610,53 +613,100 @@ export default async function handler(req, res) {
           ? `${HUB_BASE_URL}/hub/social-pages/${encodeURIComponent(clubConn.socialPageSlug)}`
           : `${HUB_BASE_URL}/hub/social-pages?tab=following`;
 
-        const emailRes = await sendMemberClubEmail({
-          email: trimmedEmail,
-          firstName: trimmedFirst,
-          venueName,
-          venueCity: venue?.city || '',
-          venueState: venue?.state || '',
-          mode: 'connected',
-          clubUrl,
-          profileEditUrl: `${HUB_BASE_URL}/hub/profile-edit`,
-        });
-
-        accountLink = {
-          status: 'linked_existing',
-          email_sent: Boolean(emailRes.sent),
-          reason: emailRes.reason || null,
-          club_connected: clubConn.venueFollower || clubConn.pageFollower || clubConn.socialPageFollower || clubConn.nearMeFavorite,
-        };
-      } else {
-        const invite = await createMemberInviteToken(sb, {
-          venueId: Number(venueId),
-          memberId: createdMember.id,
-          email: trimmedEmail,
-          invitedByStaffId: pinStaff.id || staff?.id || null,
-        });
-
-        if (invite.ok) {
-          const emailRes = await sendMemberClubEmail({
+        const [emailRes, smsRes] = await Promise.all([
+          sendMemberClubEmail({
             email: trimmedEmail,
             firstName: trimmedFirst,
             venueName,
             venueCity: venue?.city || '',
             venueState: venue?.state || '',
-            mode: 'invite',
-            inviteUrl: invite.inviteUrl,
+            mode: 'connected',
+            clubUrl,
             profileEditUrl: `${HUB_BASE_URL}/hub/profile-edit`,
-          });
+          }),
+          shouldSendSms && trimmedPhone
+            ? sendMemberInviteSms({
+                supabase: sb,
+                venueId: Number(venueId),
+                memberId: createdMember.id,
+                phone: trimmedPhone,
+                userId: connectUserId,
+                venueName,
+                mode: 'connected',
+                clubUrl,
+              })
+            : Promise.resolve({
+                sent: false,
+                reason: shouldSendSms ? 'missing_phone' : 'skipped_by_staff',
+              }),
+        ]);
+
+        accountLink = {
+          status: 'linked_existing',
+          email_sent: Boolean(emailRes.sent),
+          reason: emailRes.reason || null,
+          sms_sent: Boolean(smsRes.sent),
+          sms_reason: smsRes.reason || null,
+          sms_suppressed: Boolean(smsRes.suppressed),
+          club_connected: clubConn.venueFollower || clubConn.pageFollower || clubConn.socialPageFollower || clubConn.nearMeFavorite,
+        };
+      } else {
+        const smsReservation = await reserveMemberInviteSms({supabase:sb,venueId:Number(venueId),memberId:createdMember.id,phone:trimmedPhone,mode:'invite'});
+        const invite = smsReservation.ok ? await createMemberInviteToken(sb, {
+          venueId: Number(venueId),
+          memberId: createdMember.id,
+          email: trimmedEmail,
+          invitedByStaffId: pinStaff.id || staff?.id || null,
+        }) : {ok:false};
+
+        if (invite.ok) {
+          const [emailRes, smsRes] = await Promise.all([
+            sendMemberClubEmail({
+              email: trimmedEmail,
+              firstName: trimmedFirst,
+              venueName,
+              venueCity: venue?.city || '',
+              venueState: venue?.state || '',
+              mode: 'invite',
+              inviteUrl: invite.inviteUrl,
+              profileEditUrl: `${HUB_BASE_URL}/hub/profile-edit`,
+            }),
+            shouldSendSms && trimmedPhone
+              ? sendMemberInviteSms({
+                  supabase: sb,
+                  venueId: Number(venueId),
+                  memberId: createdMember.id,
+                  reservation: smsReservation,
+                  phone: trimmedPhone,
+                  userId: null,
+                  venueName,
+                  mode: 'invite',
+                  inviteUrl: invite.inviteUrl,
+                })
+              : Promise.resolve({
+                  sent: false,
+                  reason: shouldSendSms ? 'missing_phone' : 'skipped_by_staff',
+                }),
+          ]);
+          if (!shouldSendSms || !trimmedPhone) await failMemberInviteSmsPreparation(sb,smsReservation,smsRes.reason || 'SMS Was Not Requested');
           accountLink = {
-            status: emailRes.sent ? 'invite_sent' : 'invite_created',
+            status: (emailRes.sent || smsRes.sent) ? 'invite_sent' : 'invite_created',
             email_sent: Boolean(emailRes.sent),
             reason: emailRes.reason || null,
+            sms_sent: Boolean(smsRes.sent),
+            sms_reason: smsRes.reason || null,
+            sms_suppressed: Boolean(smsRes.suppressed),
             invite_expires_at: invite.expiresAt,
           };
         } else {
+          await failMemberInviteSmsPreparation(sb,smsReservation,'Could Not Create Member Invite');
           accountLink = {
             status: 'invite_failed',
             email_sent: false,
-            reason: 'invite_token_error',
+            reason: smsReservation.reason || 'invite_token_error',
+            sms_sent: false,
+            sms_reason: smsReservation.reason || 'invite_token_error',
+            sms_suppressed: false,
           };
         }
       }
@@ -665,6 +715,9 @@ export default async function handler(req, res) {
         status: 'linked_existing',
         email_sent: false,
         reason: null,
+        sms_sent: false,
+        sms_reason: null,
+        sms_suppressed: false,
         club_connected: true,
         replayed: true,
       };
@@ -684,6 +737,9 @@ export default async function handler(req, res) {
             status: 'invite_created',
             email_sent: false,
             reason: null,
+            sms_sent: false,
+            sms_reason: null,
+            sms_suppressed: false,
             invite_expires_at: latestInvite.expires_at || null,
             replayed: true,
           }
@@ -691,6 +747,9 @@ export default async function handler(req, res) {
             status: 'invite_pending',
             email_sent: false,
             reason: null,
+            sms_sent: false,
+            sms_reason: null,
+            sms_suppressed: false,
             replayed: true,
           };
     }

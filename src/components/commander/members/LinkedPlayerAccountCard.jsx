@@ -5,11 +5,23 @@
  * primitives (SatinPanel, SatinButton). No emojis, no em-dashes.
  */
 import { useState, useEffect, useRef } from 'react';
-import { Link2, Unlink, Search, Loader2, UserCheck, AlertTriangle, X, RefreshCw } from 'lucide-react';
+import { Link2, Unlink, Search, Loader2, UserCheck, AlertTriangle, X, RefreshCw, Send } from 'lucide-react';
 import { SatinPanel, SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
 import useDebounce from '../../../hooks/useDebounce';
+
+export function memberInviteSmsNote(data) {
+  if (data.sms_sent || !data.sms_reason) return null;
+  if (data.sms_suppressed) return 'SMS Skipped: Carrier Refused This Number';
+  if (data.sms_reason === 'sms_opted_out') return 'SMS Skipped: Number Opted Out';
+  if (data.sms_reason === 'sms_rate_limited') return 'SMS Skipped: Rate Limit Reached';
+  if (data.sms_reason === 'sms_outcome_unknown') return 'SMS Status Is Unresolved. Check Delivery Before Resending.';
+  if (String(data.sms_reason).includes('invalid_template_variables')) return 'SMS Was Not Sent: The Approved Template Does Not Support This Invitation Link.';
+  if (data.sms_reason === 'sms_unconfigured') return 'SMS Is Not Connected Yet. The Email And Copy Link Remain Available.';
+  if (data.sms_reason === 'skipped_by_staff' || data.sms_reason === 'missing_phone') return null;
+  return 'SMS Was Not Sent. The Email And Copy Link Remain Available.';
+}
 
 function profileTitle(profile) {
   if (!profile) return 'Smarter.Poker Player';
@@ -41,6 +53,7 @@ export default function LinkedPlayerAccountCard({
   canManage = false,
   requestConfirm,
   onUpdated,
+  onLinked,
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -50,8 +63,16 @@ export default function LinkedPlayerAccountCard({
   const [searchError, setSearchError] = useState('');
   const [actionError, setActionError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [sendSms, setSendSms] = useState(Boolean(member?.phone));
+  const [resendingInvite, setResendingInvite] = useState(false);
+  const [inviteFeedback, setInviteFeedback] = useState(null);
   const savingRef = useRef(false);
   const inputRef = useRef(null);
+
+  useEffect(() => {
+    setSendSms(Boolean(member?.phone));
+    setInviteFeedback(null);
+  }, [member?.id, member?.phone]);
 
   useEffect(() => {
     if (pickerOpen && inputRef.current) {
@@ -173,6 +194,70 @@ export default function LinkedPlayerAccountCard({
   };
 
   const isLinked = Boolean(member?.user_id);
+  const isRestrictedMember = ['banned', 'suspended'].includes(String(member?.membership_status || '').toLowerCase());
+  const hasPhone = Boolean(member?.phone && String(member.phone).trim());
+
+  const handleResendInvite = async () => {
+    if (!member?.id || resendingInvite || savingRef.current) return;
+    setResendingInvite(true);
+    setActionError('');
+    setInviteFeedback(null);
+    try {
+      const res = await commanderFetch(
+        `/api/commander/members/${encodeURIComponent(member.id)}/resend-invite`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ send_sms: hasPhone ? sendSms : false }),
+        },
+      );
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setActionError(extractError(json, 'Could Not Resend Smarter.Poker Invite'));
+        return;
+      }
+      const data = apiData(json);
+      if (data.mode === 'linked_existing') {
+        const msg = data.email_sent && data.sms_sent
+          ? 'Existing Account Linked & Notified (Email & SMS)'
+          : data.email_sent
+            ? 'Existing Account Linked & Confirmation Emailed'
+            : data.sms_sent
+              ? 'Existing Account Linked & Confirmation Texted'
+              : 'Existing Account Linked & Club Added';
+        setInviteFeedback({ tone: 'ok', text: msg, note:memberInviteSmsNote(data) });
+        if (typeof onUpdated === 'function') {
+          onUpdated({
+            member: data.member || null,
+            linkedProfile: data.linked_profile ?? null,
+            message: msg,
+          });
+        }
+        if (typeof onLinked === 'function' && data.member) {
+          onLinked(data.member);
+        }
+        return;
+      }
+
+      const mainMsg = data.email_sent && data.sms_sent
+        ? 'Smarter.Poker Invite Sent By Email & SMS'
+        : data.email_sent
+          ? 'Smarter.Poker Invite Emailed To Member'
+          : data.sms_sent
+            ? 'Smarter.Poker Invite Texted To Member'
+            : 'Invite Refreshed, Delivery Unavailable Right Now';
+      const smsNote = memberInviteSmsNote(data);
+      setInviteFeedback({
+        tone: (data.email_sent || data.sms_sent) ? 'ok' : 'warn',
+        text: mainMsg,
+        note: smsNote,
+      });
+    } catch {
+      setActionError('Network Error While Resending Smarter.Poker Invite');
+    } finally {
+      setResendingInvite(false);
+    }
+  };
 
   return (
     <SatinPanel depth="raised" className="rounded-xl p-4 space-y-3" data-testid="linked-player-account-card">
@@ -244,16 +329,58 @@ export default function LinkedPlayerAccountCard({
       )}
 
       {!isLinked && canManage && !pickerOpen && (
-        <div>
-          <SatinButton
-            variant="primary"
-            size="sm"
-            disabled={saving}
-            onClick={() => { setActionError(''); setPickerOpen(true); }}
-          >
-            <Link2 className="w-3.5 h-3.5 mr-1.5 inline" />
-            Link Player Account
-          </SatinButton>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <SatinButton
+              variant="primary"
+              size="sm"
+              disabled={saving || resendingInvite}
+              onClick={() => { setActionError(''); setInviteFeedback(null); setPickerOpen(true); }}
+            >
+              <Link2 className="w-3.5 h-3.5 mr-1.5 inline" />
+              Link Player Account
+            </SatinButton>
+            {!isRestrictedMember && (
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                disabled={saving || resendingInvite}
+                onClick={handleResendInvite}
+                data-testid="resend-member-invite-button"
+              >
+                {resendingInvite ? <Loader2 className="w-3.5 h-3.5 mr-1.5 inline animate-spin" /> : <Send className="w-3.5 h-3.5 mr-1.5 inline" />}
+                {resendingInvite ? 'Sending Invite...' : 'Resend Smarter.Poker Invite'}
+              </SatinButton>
+            )}
+          </div>
+          {!isRestrictedMember && hasPhone && (
+            <label className="inline-flex items-center gap-2 text-xs text-[#BDD0E2] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={sendSms}
+                onChange={(e) => setSendSms(e.target.checked)}
+                data-testid="resend-invite-sms-toggle"
+                className="w-4 h-4 rounded border-[#5A7590] bg-[#132A42] accent-[#1054AE]"
+              />
+              <span>Also Text Link To Phone</span>
+            </label>
+          )}
+        </div>
+      )}
+
+      {inviteFeedback && (
+        <div
+          role="status"
+          className={`rounded-lg px-3 py-2 text-xs border ${
+            inviteFeedback.tone === 'ok'
+              ? 'bg-[#0C55C0]/15 border-[#1054AE]/40 text-[#F2F7FF]'
+              : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+          }`}
+        >
+          <div>{inviteFeedback.text}</div>
+          {inviteFeedback.note && (
+            <div className="text-[11px] text-[#9FB3C8] mt-0.5">{inviteFeedback.note}</div>
+          )}
         </div>
       )}
 

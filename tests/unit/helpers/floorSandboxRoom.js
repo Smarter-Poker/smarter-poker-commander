@@ -12,7 +12,8 @@ import { randomUUID } from 'node:crypto';
 const ACTIVE_CALL = ['pending', 'acknowledged', 'en_route'];
 
 export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, isSandbox = true, tables = 2, dealers = 2,
-  members = 2, activity = {}, realTable = false, realDealer = false, realMember = false, failOn = null } = {}) {
+  members = 2, activity = {}, realTable = false, realDealer = false, realMember = false, failOn = null,
+  venueType = 'texas', scanInNoTime = true, tabletAccess = 'staff', leakTabletPii = false } = {}) {
   const s = {
     venue: { id: venueId, is_sandbox: isSandbox, commander_enabled: true, name: 'Commander Floor Sandbox (Never A Real Room)' },
     tables: Array.from({ length: tables }, (_, i) => ({ id: randomUUID(), venue_id: venueId, table_number: i + 1,
@@ -22,13 +23,15 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
       name: `Sandbox Dealer ${['One', 'Two', 'Three'][i] || i + 1}`, is_active: true, current_status: 'available',
       is_sandbox: !(realDealer && i === 0) })),
     members: Array.from({ length: members }, (_, i) => ({ id: randomUUID(), venue_id: venueId, first_name: 'Sandbox',
-      last_name: `Seat ${['One', 'Two'][i] || i + 1}`, test_batch: realMember && i === 0 ? null : 'floor-sandbox',
+      last_name: `Seat ${['One', 'Two'][i] || i + 1}`, member_number: `SBX-${venueId}-${i + 1}`,
+      qr_code: `SANDBOX-FLOOR-${venueId}-${i + 1}`, test_batch: realMember && i === 0 ? null : 'floor-sandbox',
       time_balance_minutes: 0, comp_balance: 0 })),
     games: [], seats: [], tableSeats: [], rotations: [], calls: [], waitlist: [],
     tableChanges: [], directives: [], auditEntries: [], lastPushSnapshot: null, deviceTokens: [], maintenanceIssues: new Map(),
     activity: { cash_transactions: 0, comp_transactions: 0, time_purchases: 0, card_time_receipts: 0, jackpot_ledger: 0,
       subscriptions: 0, tournaments: 0, timed_sessions: 0, ...activity },
     writes: [],
+    routeHits: new Map(),
   };
 
   const ok = (status, data) => ({ status, body: { success: true, data } });
@@ -413,6 +416,111 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
       entry.status = b.status === 'cancelled' ? 'removed' : b.status;
       return ok(200, entry);
     }],
+    ['GET', /^\/api\/commander\/dealer\/tablet-data$/, (_b, _m, q) => {
+      const t = tableByNum(q.get('table'));
+      if (!t) return fail(404, 'Table Not Found');
+      const occupiedSeats = s.tableSeats
+        .filter((x) => x.table_number === t.table_number && occupied(x))
+        .sort((a, b) => a.seat_number - b.seat_number);
+      const players = occupiedSeats.map((seat) => {
+        const base = {
+          session_id: `seat-${t.table_number}-${seat.seat_number}`,
+          player_name: tabletAccess === 'public'
+            ? String(seat.player_name || '').replace(/^(\S+)\s+(\S).*$/, '$1 $2.')
+            : seat.player_name,
+          table_number: t.table_number,
+          seat_number: seat.seat_number,
+          status: 'active',
+          time_remaining: 0,
+          is_tournament_player: false,
+          membership_tier: tabletAccess === 'public' ? null : 'standard',
+        };
+        if (tabletAccess === 'staff' && seat.member_id) base.member_id = seat.member_id;
+        if (leakTabletPii) {
+          if (tabletAccess === 'public') base.member_id = 'leaked-public-member-id';
+          else base.member_number = 'SBX-LEAKED-999';
+        }
+        return base;
+      });
+      const rot = openRotation((r) => r.table_id === t.id);
+      const dlr = rot ? s.dealers.find((d) => d.id === rot.dealer_id) : null;
+      return ok(200, {
+        table: { ...t, house_rules: {} },
+        players,
+        dealer: dlr ? { id: dlr.id, name: dlr.name, started_at: rot.started_at } : null,
+        access: tabletAccess,
+        venue_type: venueType,
+        venue_name: s.venue.name,
+        tablet_ops: {
+          default_tablet_language: 'en',
+          idle_tablet_dim_minutes: 15,
+          allow_freeroll_tablet_walkup_reg: false,
+          auto_print_seat_ticket: false,
+          unverified_alert_minutes: 10,
+        },
+        outgoing_move_orders: [],
+        runner_requests: [],
+        incoming_holds: [],
+        high_hand_ticker: null,
+        next_tournament: null,
+        promotions: [],
+        announcements: [],
+        high_hand: null,
+        waitlist_count: 0,
+        ping_requested_at: null,
+        active_directives: [],
+      });
+    }],
+    ['POST', /^\/api\/commander\/dealer\/player-scan-in$/, (b) => {
+      const code = String(b.qr_code || '').trim();
+      if (!code || !b.table_number) return fail(400, 'QR Code And Table Number Are Required');
+      const member = s.members.find(
+        (m) => String(m.qr_code || '').toLowerCase() === code.toLowerCase()
+          || String(m.member_number || '').toLowerCase() === code.toLowerCase()
+      );
+      if (!member) return fail(404, 'Member Not Found. QR Code Not Recognized.');
+      const t = tableByNum(b.table_number);
+      if (!t) return fail(404, 'Table Not Found At This Venue');
+      const g = s.games.find((x) => x.table_id === t.id && x.status !== 'closed');
+      if (!g) return fail(409, 'No Active Game On This Table');
+      const playerName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
+      if (venueType === 'texas' && scanInNoTime) {
+        return {
+          status: 400,
+          body: {
+            success: false,
+            error: 'No Time Remaining. Player Must Purchase Time First.',
+            error_code: 'NO_TIME',
+            member_name: playerName,
+            member_id: member.id,
+          },
+        };
+      }
+      const seatNum = b.seat_number != null ? Number(b.seat_number) : 1;
+      if (!Number.isInteger(seatNum) || seatNum < 1 || seatNum > (t.max_seats || 9)) {
+        return fail(400, 'Seat Number Out Of Range');
+      }
+      const already = seatsOf(g.id).find((x) => x.seat_number === seatNum && occupied(x));
+      if (already) return fail(409, `Seat ${seatNum} Is Occupied By ${already.player_name}`);
+      // Mirror production player-scan-in: inserting a cash session row permanently increments timed_sessions.
+      if (venueType !== 'texas') {
+        s.activity.timed_sessions += 1;
+      }
+      occupy(g, seatNum, playerName);
+      const phys = s.tableSeats.find((x) => x.table_number === t.table_number && x.seat_number === seatNum);
+      if (phys) phys.member_id = member.id;
+      return ok(200, {
+        mode: 'cash',
+        session_id: `seat-${t.table_number}-${seatNum}`,
+        player_name: playerName,
+        member_id: member.id,
+        table_number: t.table_number,
+        seat_number: seatNum,
+        time_allocated_minutes: 0,
+        time_minutes: 0,
+        venue_type: venueType,
+      });
+    }],
     ['POST', /^\/api\/commander\/dealer\/player-unseat$/, (b) => (release(Number(b.table_number), Number(b.seat_number))
       ? ok(200, { unused_minutes_returned: 0 }) : fail(404, 'No Active Session Found'))],
   ];
@@ -425,9 +533,14 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
     // The signed staff session decides the venue; any other venue is refused.
     if (venueParam != null && String(venueParam) !== String(sessionVenueId)) return fail(403, 'You Are Not Staff At This Venue');
     if (String(sessionVenueId) !== String(venueId)) return fail(403, 'You Are Not Staff At This Venue');
+    const hitKey = `${method} ${url.pathname}`;
+    const hitNum = (s.routeHits.get(hitKey) || 0) + 1;
+    s.routeHits.set(hitKey, hitNum);
+    if (failOn && failOn.method === method && failOn.path.test(url.pathname) && (failOn.onCall == null || failOn.onCall === hitNum)) {
+      return fail(500, 'Injected Failure');
+    }
     if (method !== 'GET') {
-      if (failOn && failOn.method === method && failOn.path.test(url.pathname)) return fail(500, 'Injected Failure');
-      s.writes.push(`${method} ${url.pathname}`);
+      s.writes.push(hitKey);
     }
     return route[2](body || {}, url.pathname.match(route[1]), url.searchParams);
   }

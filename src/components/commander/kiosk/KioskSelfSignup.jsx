@@ -45,13 +45,14 @@ export default function KioskSelfSignup({ venueId, staffHeader, venueName, onClo
     finally { busyRef.current = false; setBusy(false); }
   };
   const confirmation = done && <section className="kiosk-registration-result kiosk-readout" aria-label="Account Created">
-    <div><strong>{done.membership_payment_required ? 'Membership Payment Required' : 'Your Account Is Active'}</strong>
+    <div className="kiosk-created-membership"><strong>{done.membership_payment_required ? 'Membership Payment Required' : 'Your Account Is Active'}</strong>
       <p>{done.membership_payment_required ? 'Visit The Desk To Pay And Activate Your Membership.' : 'Your Player Account Is Ready To Use.'}</p>
       <p>Player Number: {done.member.member_number}</p></div>
     {cardImage && <img src={cardImage} alt="Your Player Card QR Code" />}
-    <p role="status">{printStatus}</p>
-    <SatinButton variant="secondary" type="button" onClick={onClose}>Done</SatinButton>
+    <p className="kiosk-card-print" role="status">{printStatus}</p>
+    <SatinButton variant="secondary" type="button" className="companion-face face-done" onClick={onClose}>Done</SatinButton>
   </section>;
+  if (done) return <div className="kiosk-created"><h2 className="reference-title created-companion">Account Created</h2>{confirmation}</div>;
   return <form onSubmit={submit} className="space-y-4">
     <h2 className="reference-title member-title font-bold text-center">New Member</h2>
     <fieldset disabled={!!done || busy} className="kiosk-signup-fields">
@@ -60,6 +61,5 @@ export default function KioskSelfSignup({ venueId, staffHeader, venueName, onClo
     </fieldset>
     {error && <p role="alert" className="kiosk-message">{error}</p>}
     <SatinButton variant="primary" type="submit" disabled={!!done || busy || !form.consent} className="w-full py-5 text-xl">{busy ? 'Creating Account...' : 'Create Account'}</SatinButton>
-    {confirmation}
   </form>;
 }

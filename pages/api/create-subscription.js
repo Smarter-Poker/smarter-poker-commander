@@ -18,6 +18,7 @@ import { setDeskKey } from '../../src/lib/commander/deskCustomizationWrite';
 import { callBilling } from '../../src/lib/commander/billingRelay';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { verifyPhoneProof } from '../../src/lib/commander/phoneProof';
+import { ensureVenueSocialPage } from '../../src/lib/commander/clubAccountLink';
 // Note: No auth guard - this route is called during REGISTRATION before any session exists.
 // It creates the user account itself, so no pre-existing auth is possible.
 // What it may NOT do is attach a room that already has an owner to the caller:
@@ -794,21 +795,43 @@ export default async function handler(req, res) {
       }
 
       // ─── 6. Social Hub page (best-effort) ────────────────────────────
+      let provisionedSocialPage = null;
       try {
-        await fetch(`${process.env.SOCIAL_HUB_API_URL}/api/create-club-page`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${process.env.SOCIAL_HUB_API_KEY}`
-          },
-          body: JSON.stringify({
-            venue_id: venueId, name: clubInfo.name,
-            description: `${clubInfo.name}${venueCity && venueState ? ` - Poker Room in ${venueCity}, ${venueState}` : ''}`,
-            address: venueAddress || null, city: venueCity || null, state: venueState || null,
-            website: clubInfo.website || null, owner_id: userId
-          })
+        const socialRes = await ensureVenueSocialPage(getSupabase(), {
+          venueId,
+          venueName: clubInfo.name,
+          ownerUserId: userId,
+          city: venueCity || null,
+          state: venueState || null,
+          country: 'US',
+          phone: clubInfo.phone || ownerInfo.phone || null,
+          website: clubInfo.website || null,
         });
-      } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+        if (socialRes?.ok) {
+          provisionedSocialPage = socialRes.socialPage || null;
+        } else if (socialRes?.error) {
+          console.warn('[create-subscription] Social page provisioning warning:', socialRes.error.message || socialRes.error);
+        }
+      } catch (e) {
+        console.warn('[create-subscription] Social page provisioning warning:', e?.message || e);
+      }
+      if (!provisionedSocialPage?.id && process.env.SOCIAL_HUB_API_URL) {
+        try {
+          await fetch(`${process.env.SOCIAL_HUB_API_URL}/api/create-club-page`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${process.env.SOCIAL_HUB_API_KEY}`
+            },
+            body: JSON.stringify({
+              venue_id: venueId, name: clubInfo.name,
+              description: `${clubInfo.name}${venueCity && venueState ? ` - Poker Room in ${venueCity}, ${venueState}` : ''}`,
+              address: venueAddress || null, city: venueCity || null, state: venueState || null,
+              website: clubInfo.website || null, owner_id: userId
+            })
+          });
+        } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+      }
 
       // ─── 7. Welcome email (best-effort) ──────────────────────────────
       try {

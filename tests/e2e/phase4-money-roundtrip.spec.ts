@@ -890,7 +890,7 @@ test.describe('Phase 4 Full Money Round-Trips', () => {
     await panel.getByLabel('Member QR Code Or Member Number').fill('MEM-4201');
     await panel.getByRole('button', { name: 'Check Reward Balance' }).click();
     await expect(page.getByTestId('kiosk-comp-balance')).toHaveText('$100.00');
-    await panel.getByRole('button', { name: /Food & Beverage/i }).click();
+    await panel.getByLabel('Select Available Reward').selectOption('food_beverage');
     await panel.getByRole('button', { name: '$25', exact: true }).click();
     await panel.getByRole('button', { name: /Redeem \$25\.00 Comp Voucher/i }).click();
     await expect(page.getByTestId('kiosk-comp-receipt')).toBeVisible({ timeout: 15000 });

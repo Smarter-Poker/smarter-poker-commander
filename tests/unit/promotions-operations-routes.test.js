@@ -77,10 +77,9 @@ const hand = (id, rank, createdMinutesAgo, extra = {}) => ({
 
 describe('high-hand period: Ready To Award on read, never paid on read', () => {
   beforeEach(() => {
-    // Keep the ended interval and its hands within one Chicago business day.
-    // A wall-clock midnight otherwise turns this fixture into a new period.
+    // This fixture is one ended interval within a single room business day.
     vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-12-12T18:30:00.000Z'));
+    vi.setSystemTime(new Date('2026-12-10T18:02:00Z'));
     seed({ commander_promotions: [hhPromo()], commander_high_hands: [hand('a', 8, 15), hand('b', 6, 14)] });
   });
   afterEach(() => vi.useRealTimers());
