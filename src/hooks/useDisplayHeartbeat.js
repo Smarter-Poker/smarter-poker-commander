@@ -330,7 +330,7 @@ export default function useDisplayHeartbeat({
       const resolvedVenue = effectiveVenueId || deviceConfigRef.current?.venue_id;
       let credHeaders = tvCredentialHeaders(deviceId, resolvedVenue);
       const attachedTv = getTvCredential(deviceId);
-      const credentialSource = attachedTv?.token === credHeaders[DEVICE_CREDENTIAL_HEADER]
+      const credentialSource = attachedTv?.token && attachedTv.token === credHeaders[DEVICE_CREDENTIAL_HEADER]
         ? (attachedTv.source === 'tv_short' ? 'tv_short' : 'tv_pair') : 'tv_short';
       const useDirectDeviceFetch = Boolean(credHeaders[DEVICE_CREDENTIAL_HEADER]) && !getStaffSession();
       const sendTvReq = (url, init) => (useDirectDeviceFetch ? fetch(url, init) : commanderFetch(url, init));

@@ -10,7 +10,8 @@ import * as credentialClient from '../../src/lib/commander/deviceCredentialClien
 import * as apiShape from '../../src/lib/commander/apiShape';
 const router = vi.hoisted(() => ({ isReady: true, query: { device_id: 'tv-lobby' }, asPath: '/commander/displays/waitlist', replace: vi.fn().mockResolvedValue(true) }));
 vi.mock('next/router', () => ({ useRouter: () => router }));
-vi.mock('../../src/lib/commander/clientAuth', () => ({ getStaffSession: () => null }));
+const staffSession = vi.hoisted(() => ({ value: null }));
+vi.mock('../../src/lib/commander/clientAuth', () => ({ getStaffSession: () => staffSession.value }));
 vi.mock('../../src/lib/commander/tvRealtime', () => ({ useTvRealtime: () => null }));
 vi.mock('../../src/lib/commander/commanderFetch', () => ({ commanderFetch: (...args) => fetch(...args) }));
 vi.mock('../../src/components/seo/SEOHead', () => ({ default: () => null }));
@@ -26,7 +27,7 @@ new Function('require', 'module', 'exports', compiledPage)(name => { if (!(name 
 const TvPairingPage = pageModule.exports.default;
 const renewal = token => ({ token, device_id: 'tv-lobby', venue_id: '12', expires_at: new Date(Date.now() + 180 * 86400000).toISOString() });
 const pair = token => setTvCredential(renewal(token));
-beforeEach(() => { localStorage.clear(); sessionStorage.clear(); router.replace.mockClear(); });
+beforeEach(() => { localStorage.clear(); sessionStorage.clear(); router.replace.mockClear(); staffSession.value = null; });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 it('atomically adopts the renewal and rejects delayed old responses and refusals', () => {
   pair('old');
@@ -45,6 +46,24 @@ it('migrates short-code room storage into canonical TV storage without accepting
   expect(acceptTvCredentialRenewal('tv-other', '12', 'legacy', renewal('wrong-device'))).toBe(false);
   expect(acceptTvCredentialRenewal('tv-lobby', '12', 'legacy', renewal('fresh'))).toBe(true);
   expect(getTvCredential('tv-lobby').token).toBe('fresh');
+});
+it.each(['staff', 'empty'])('the real heartbeat still reads device configuration with %s storage and no TV token', async session => {
+  staffSession.value = session === 'staff' ? { venue_id: '12', role: 'owner' } : null;
+  const calls = [];
+  const display = { device_id: 'tv-lobby', venue_id: '12', display_mode: 'waitlist', is_dimmed: true };
+  vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+    calls.push([url, init]);
+    if (String(url).includes('health')) return Response.json({ success: true });
+    if (String(url).endsWith('/heartbeat')) return Response.json({ success: true });
+    return Response.json({ success: true, data: { display } });
+  }));
+  const { result } = renderHook(() => useDisplayHeartbeat({ venueId: '12', currentScreen: 'waitlist' }));
+  await waitFor(() => expect(result.current.deviceConfig).toEqual(display));
+  expect(calls.some(([url]) => String(url).endsWith('/heartbeat'))).toBe(true);
+  expect(calls.some(([url]) => String(url).endsWith('/config'))).toBe(true);
+  expect(calls.filter(([url]) => !String(url).includes('health')).every(([, init]) => !init.headers['x-device-credential'])).toBe(true);
+  expect(getTvCredential('tv-lobby')).toBeNull();
+  expect(router.replace).not.toHaveBeenCalled();
 });
 it('the real heartbeat hook persists renewal before its config request', async () => {
   pair('old');
