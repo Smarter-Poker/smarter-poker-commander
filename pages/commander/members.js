@@ -751,7 +751,7 @@ export default function MembersPage() {
   const pickupVerifyModeRef = useRef(false);
   pickupVerifyModeRef.current = pickupVerifyMode;
 
-  const handleBatchPrintCards = async () => {
+  const handleQueueBatchCardPrintJob = async () => {
     if (!venueId || batchPrintingCards) return;
     const targets = (members || []).filter((m) => m?.id).slice(0, 50);
     if (targets.length === 0) {
@@ -1142,7 +1142,7 @@ export default function MembersPage() {
                   <SatinButton
                     variant="secondary"
                     data-testid="members-batch-print-cards-btn"
-                    onClick={handleBatchPrintCards}
+                    onClick={handleQueueBatchCardPrintJob}
                     disabled={batchPrintingCards}
                     className="gap-1.5 px-3 py-2 text-sm font-medium"
                   >
