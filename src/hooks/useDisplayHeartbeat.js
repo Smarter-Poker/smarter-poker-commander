@@ -47,6 +47,7 @@ const SCREEN_TO_PATH = {
   live_clock: '/commander/displays/live-clock',
   combined: '/commander/displays/combined',
   stream_overlay: '/commander/displays/stream-overlay',
+  'floor-wallboard': '/commander/displays/floor-wallboard',
 };
 
 let cachedAppVersion = '';

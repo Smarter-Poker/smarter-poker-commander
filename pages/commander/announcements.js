@@ -206,7 +206,7 @@ export default function CommanderAnnouncementsPage() {
         setLoadError('Could Not Load Announcements');
       }
     } finally {
-      setHistoryLoading(false);
+      if (!signal?.aborted) setHistoryLoading(false);
     }
   }, [venueId]);
 

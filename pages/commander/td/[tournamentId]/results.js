@@ -233,7 +233,7 @@ export default function TDResults() {
                 setLoadError('Could Not Load Final Results. Please Check Your Connection And Retry.');
             }
         } finally {
-            setLoading(false);
+            if (!signal?.aborted) setLoading(false);
         }
     }, [tournamentId]);
 

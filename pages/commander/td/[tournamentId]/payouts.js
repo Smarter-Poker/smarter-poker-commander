@@ -161,7 +161,7 @@ export default function TDPayouts() {
                 setLoadError('Could Not Load Payouts. Please Try Again.');
             }
         } finally {
-            setLoading(false);
+            if (!signal?.aborted) setLoading(false);
         }
     }, [tournamentId, denomination]);
 

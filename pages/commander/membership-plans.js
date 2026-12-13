@@ -262,7 +262,7 @@ export default function MembershipPlansPage() {
         setLoadError('Could Not Load Membership Plans');
       }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [venueId]);
 

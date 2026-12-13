@@ -685,7 +685,7 @@ export default function CommanderTablesPage() {
 
                         const confirmedSeats = seatArr.filter(seat => seat.taken).length;
                         const occupiedCount = Math.max(confirmedSeats, game.current_players || 0, table.seated_count || 0);
-                        const unknownSeats = occupiedCount > confirmedSeats || missingFeeds.includes('seat sessions');
+                        const unknownSeats = occupiedCount > confirmedSeats || missingFeeds.some((f) => String(f).toLowerCase() === 'seat sessions');
                         const { dealerPos, seatPositions } = computeSeatPositions(maxSeats);
                         const deltaSec = nowMs && fetchedAtRef.current ? Math.max(0, Math.floor((nowMs - fetchedAtRef.current) / 1000)) : 0;
 
@@ -799,7 +799,7 @@ export default function CommanderTablesPage() {
                                   }}>
                                     <div className="ca-seat__avatar" style={clubArenaDealerPuckStyle(sp(56, 22), { margin: '0 auto 4px' })}>D</div>
                                     <div className="ca-seat__name" style={{ fontSize: sp(11, 8), fontWeight: 700, color: '#F2F7FF', maxWidth: sp(100, 40), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                      {missingFeeds.includes('dealer assignments') ? 'Dealer Status Unavailable' : dealerMap[tNum] || game.dealer_name || 'No Dealer'}
+                                      {missingFeeds.some((f) => String(f).toLowerCase() === 'dealer assignments') ? 'Dealer Status Unavailable' : dealerMap[tNum] || game.dealer_name || 'No Dealer'}
                                     </div>
                                   </div>
 
