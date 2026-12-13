@@ -9,7 +9,38 @@
  *   - Refuses banned, suspended, and self-excluded members (403).
  *   - Refuses stale snapshots older than 15 minutes (503 OFFLINE_CACHE_EXPIRED).
  */
-import { parseScanPayload, assertCardMatchesVenue } from './memberQrLookup';
+const EMBEDDED_VENUE_RE = /^(?:CMD|STAFF)-(\d{1,10})-/i;
+
+function parseScanPayload(rawInput) {
+  if (!rawInput || typeof rawInput !== 'string') return '';
+  let val = rawInput.replace(/[\x00-\x1F\x7F]+/g, '').trim();
+  if (!val) return '';
+  const checkInMatch = val.match(/\/check-in\/([^/?#]+)/i);
+  if (checkInMatch && checkInMatch[1]) {
+    try { return decodeURIComponent(checkInMatch[1]).trim(); } catch { return checkInMatch[1].trim(); }
+  }
+  try {
+    if (/^https?:\/\//i.test(val)) {
+      const u = new URL(val);
+      const qCode = u.searchParams.get('code') || u.searchParams.get('qr_code') || u.searchParams.get('member_number');
+      if (qCode) return qCode.trim();
+    }
+  } catch { /* fall through */ }
+  return val;
+}
+
+function assertCardMatchesVenue(token, venueId) {
+  const match = EMBEDDED_VENUE_RE.exec(String(token || '').trim());
+  const cardVenue = match ? match[1] : null;
+  if (cardVenue && venueId !== null && venueId !== undefined && cardVenue !== String(venueId)) {
+    return {
+      status: 403,
+      code: 'CARD_OTHER_VENUE',
+      error: 'This Card Belongs To A Different Club',
+    };
+  }
+  return null;
+}
 
 export const OFFLINE_QR_CACHE_TTL_MS = 15 * 60 * 1000;
 const STORAGE_PREFIX = 'commander_offline_qr_cache_v1_';
