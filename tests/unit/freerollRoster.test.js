@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { qualificationReason, rosterStatus } from '../../src/lib/commander/freerollRoster';
-import { mockRes } from './helpers/memoryDb';
+import { mockRes, promiseLike } from './helpers/memoryDb';
 const fixture = vi.hoisted(() => ({ staff: null, player: null, pages: [], reads: [], rpc: vi.fn() }));
 vi.mock('../../src/lib/commander/auth', () => ({
   guardWriteStaff: async req => req.method === 'GET' || fixture.staff,
@@ -18,7 +18,7 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => ({
       eq(key, value) { read.filters[key] = value; return query; },
       order() { return query; },
       range(offset, end) { read.range = [offset, end]; return query; },
-      async maybeSingle() { return { data: { id: 'event', venue_id: 7 } }; },
+      maybeSingle() { return promiseLike({ data: { id: 'event', venue_id: 7 } }); },
       then(resolve, reject) { return Promise.resolve({ data: fixture.pages.shift() || [] }).then(resolve, reject); },
     };
     return query;
@@ -61,7 +61,7 @@ it('refuses other venues, unauthorized roles, and out-of-order transitions', asy
   expect((await call('PATCH', { qualification_id: rowId, action: 'register' })).statusCode).toBe(403);
   expect(fixture.rpc).not.toHaveBeenCalled();
   fixture.staff = { venue_id: 7, role: 'floor' };
-  fixture.rpc.mockResolvedValue({ data: 'registration_required' });
+  fixture.rpc.mockImplementation(() => promiseLike({ data: 'registration_required' }));
   expect((await call('PATCH', { qualification_id: rowId, action: 'check_in' })).statusCode).toBe(409);
   expect(fixture.rpc).toHaveBeenCalledWith('commander_freeroll_mark_attendance', {
     p_venue_id: 7, p_freeroll_id: 'event', p_qualification_id: rowId, p_action: 'check_in',
