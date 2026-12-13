@@ -1079,13 +1079,7 @@ test('Print Station holds an uncertain batch and queues only the selected missin
 
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
-    if (url.origin !== origin) {
-      const type = route.request().resourceType();
-      if (type === 'stylesheet' || type === 'font') {
-        return route.fulfill({ status: 200, contentType: 'text/css', body: '' });
-      }
-      return route.fulfill({ status: 204, body: '' });
-    }
+    if (url.origin !== origin) return route.fulfill({ status: 204, body: '' });
     if (!url.pathname.startsWith('/api/')) return route.continue();
     const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
     if (path === '/print-jobs') {
