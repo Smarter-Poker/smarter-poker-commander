@@ -202,13 +202,37 @@ export function useTvFreshness() {
     const at = Date.now();
     setLastGoodAt(at);
     setNowMs(at);
+    if (typeof window !== 'undefined') {
+      try {
+        window.__commanderTvFeedHealth = {
+          last_good_at: at,
+          last_error_code: '',
+          last_error_at: '',
+        };
+      } catch { /* ignore */ }
+    }
+  }, []);
+  const markError = useCallback((code = 'FETCH_ERROR') => {
+    const at = Date.now();
+    if (typeof window !== 'undefined') {
+      try {
+        const prev = window.__commanderTvFeedHealth && typeof window.__commanderTvFeedHealth === 'object'
+          ? window.__commanderTvFeedHealth
+          : {};
+        window.__commanderTvFeedHealth = {
+          ...prev,
+          last_error_code: String(code || 'FETCH_ERROR').trim().slice(0, 48),
+          last_error_at: new Date(at).toISOString(),
+        };
+      } catch { /* ignore */ }
+    }
   }, []);
   useEffect(() => {
     if (!loaded) return undefined;
     const timer = setInterval(() => setNowMs(Date.now()), TV_STALE_TICK_MS);
     return () => clearInterval(timer);
   }, [loaded]);
-  return { loaded, lastGoodAt, staleLabel: tvStaleLabel(lastGoodAt, nowMs), markGood };
+  return { loaded, lastGoodAt, staleLabel: tvStaleLabel(lastGoodAt, nowMs), markGood, markError };
 }
 
 function normalVersion(value) {

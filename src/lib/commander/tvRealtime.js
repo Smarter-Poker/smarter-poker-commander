@@ -29,6 +29,9 @@ export const TV_REALTIME_EVENTS = Object.freeze([
   'jackpot_hit',
   'commissioning_grid',
   'capture_proof',
+  'calibrate',
+  'test_audio',
+  'hard_repair',
 ]);
 
 export const TV_REALTIME_DEBOUNCE_MS = 500;
