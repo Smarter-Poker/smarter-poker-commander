@@ -2095,7 +2095,7 @@ export default function MembershipKiosk() {
           display: 'flex', alignItems: 'center', gap: 8, maxWidth: 360
         }}>
           <span>{toast.text}</span>
-          <button type="button" onClick={() => setToast(null)} style={{
+          <button type="button" aria-label="Dismiss Notification" onClick={() => setToast(null)} style={{
             background: 'none', border: 'none', color: '#fff',
             cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8
           }}>×</button>
