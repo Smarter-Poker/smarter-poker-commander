@@ -160,7 +160,7 @@ export default function TDColorUp() {
     } catch (err) {
       if (err?.name !== 'AbortError') setError('Could Not Load Tournament Data');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [tournamentId]);
 

@@ -150,19 +150,33 @@ describe('two cage saves at the same moment cannot erase one another', () => {
     expect(markers[0].status).toBe('paid');
   });
 
-  it('restricted: a jackpot pool entry saved over a stale copy is refused and the pool keeps the other entry', async () => {
+  it('atomic RPC: a jackpot pool entry interleaved with another ledger entry preserves both under advisory lock', async () => {
     seed({ jackpot_pools: { primary_bbj: 1000, entries: [] } });
-    otherSaveLands((tc) => { tc.jackpot_pools = { ...tc.jackpot_pools, primary_bbj: 400 }; });
+    harness.db.tables.commander_jackpot_ledger = [
+      { id: 'jl-init', venue_id: 12, pool_key: 'primary_bbj', entry_type: 'drop', amount_cents: 100000, balance_after_cents: 100000, created_by: 'Mgr', created_at: '2026-12-10T18:00:00.000Z' },
+    ];
+    // Another request commits a $600 payout to commander_jackpot_ledger right after we read settings
+    raceOnRead(harness.db, 'commander_venue_settings', () => {
+      harness.db.tables.commander_jackpot_ledger.push({
+        id: 'jl-interleaved', venue_id: 12, pool_key: 'primary_bbj', entry_type: 'payout',
+        amount_cents: 60000, balance_after_cents: 40000, created_by: 'Mgr B', created_at: '2026-12-10T18:00:05.000Z',
+      });
+    });
     const res = await call(jackpot, {
       method: 'POST', headers: await staffHeader(MANAGER_A),
       body: { venue_id: 12, pool: 'primary_bbj', entry_type: 'drop', amount: 50 },
     });
-    expect(res.statusCode).toBe(409);
-    expect(desk().tc_config.jackpot_pools.primary_bbj).toBe(400);
+    expect(res.statusCode).toBe(200);
+    // Atomic RPC computes from latest committed SQL balance ($400) + $50 = $450, never overwriting with stale $1050
+    expect(res.body.data.pools.primary_bbj).toBe(450);
+    expect(desk().tc_config.jackpot_pools.primary_bbj).toBe(450);
   });
 
   it('allowed: with no other save in between, each of the three is recorded', async () => {
     seed({ jackpot_pools: { primary_bbj: 1000, entries: [] }, player_markers: [] });
+    harness.db.tables.commander_jackpot_ledger = [
+      { id: 'jl-base', venue_id: 12, pool_key: 'primary_bbj', entry_type: 'drop', amount_cents: 100000, balance_after_cents: 100000, created_by: 'Mgr', created_at: '2026-12-10T18:00:00.000Z' },
+    ];
     const f = await call(fills, { method: 'POST', headers: await staffHeader(CASHIER), body: { venue_id: 12, ticket_type: 'table_fill', table_number: 7, amount: 300 } });
     expect(f.statusCode).toBe(200);
     const m = await call(vault, { method: 'POST', headers: await staffHeader(CASHIER), body: { venue_id: 12, action: 'issue_marker', player_name: 'Quinn Player', member_limit_usd: 1000, requested_amount_usd: 200 } });

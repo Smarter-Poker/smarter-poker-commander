@@ -524,3 +524,85 @@
     border: 1px solid ButtonText;
   }
 }
+
+/* Light Mode — keep the architectural hero dark while ensuring the frost
+   sign-in panel, buttons, inputs, dividers, and below-hero footer stay
+   crisp high-contrast deep navy on silver frost. */
+:global(html[data-sd-theme="light"]) .shell {
+  color-scheme: light;
+}
+
+:global(html[data-sd-theme="light"]) .shell .panel {
+  --entry-ink: #0b1c2e;
+  --entry-link: #1054ae;
+  --entry-dim: #334d68;
+  border-color: var(--sd-border, #b8cadb);
+  color: #0b1c2e;
+}
+
+:global(html[data-sd-theme="light"]) .shell :is(.panel, .belowHero) :is(.secondaryAction, .oauthAction) {
+  border-color: var(--sd-line, #9bb1c7);
+  color: #0b1c2e;
+}
+
+:global(html[data-sd-theme="light"]) .shell .panel input.input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']) {
+  border-color: var(--sd-line, #9bb1c7);
+  background: #ffffff;
+  color: #0b1c2e;
+}
+
+:global(html[data-sd-theme="light"]) .shell .panel input.input::placeholder {
+  color: #526c86;
+}
+
+:global(html[data-sd-theme="light"]) .shell .panel input.input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):focus {
+  border-color: #1054ae;
+  box-shadow: var(--sd-field-depth), 0 0 0 2px rgba(16, 84, 174, 0.3);
+}
+
+:global(html[data-sd-theme="light"]) .shell .panel .passwordToggle {
+  color: #334d68;
+}
+
+:global(html[data-sd-theme="light"]) .shell .panel .divider::before,
+:global(html[data-sd-theme="light"]) .shell .panel .divider::after {
+  background: #b8cadb;
+}
+
+:global(html[data-sd-theme="light"]) .shell .panel .error {
+  border-color: #d97a86;
+  background: #fff1f2;
+  color: #8c1d2b;
+}
+
+:global(html[data-sd-theme="light"]) .shell .panel .statusIcon {
+  border-color: var(--sd-line, #9bb1c7);
+  background: #e4eef8;
+  color: #0b1c2e;
+}
+
+:global(html[data-sd-theme="light"]) .shell .panel .errorIcon {
+  border-color: #d97a86;
+  background: #fff1f2;
+  color: #8c1d2b;
+}
+
+:global(html[data-sd-theme="light"]) .shell .panel .successIcon {
+  border-color: #1054ae;
+  background: #e4eef8;
+  color: #1054ae;
+}
+
+:global(html[data-sd-theme="light"]) .belowHero {
+  --entry-ink: #0b1c2e;
+  --entry-link: #1054ae;
+  --entry-dim: #334d68;
+  background: var(--sd-ink, #e6edf5);
+  color: #0b1c2e;
+}
+
+:global(html[data-sd-theme="light"]) .footer {
+  --entry-link: #1054ae;
+  background: var(--sd-ink, #e6edf5);
+  color: #334d68;
+}

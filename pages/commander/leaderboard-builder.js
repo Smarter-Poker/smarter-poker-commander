@@ -224,7 +224,7 @@ export default function LeaderboardBuilder() {
         setLoadError('Could Not Load Leaderboards');
       }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [venueId, flash]);
 

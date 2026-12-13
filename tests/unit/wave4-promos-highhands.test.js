@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { computeIntervalCountdown } from '../../src/lib/commander/highHandCountdown';
+import { promoPayoutAtomic } from './helpers/cmdRpcHarness';
 
 // ── Shared mock infrastructure for API handler tests ─────────────────────────
 const state = {
@@ -114,7 +115,12 @@ function makeChain(table) {
 
 const mockSupabase = {
   from: (table) => makeChain(table),
-  rpc: vi.fn().mockResolvedValue({ error: null }),
+  rpc: vi.fn(async (fn, args) => {
+    if (fn === 'fn_commander_promo_payout_atomic') {
+      return promoPayoutAtomic({ tables: state.tables, writes: [] }, args);
+    }
+    return { data: null, error: null };
+  }),
   channel: () => ({ send: vi.fn().mockResolvedValue({}), on: vi.fn().mockReturnThis(), subscribe: vi.fn() }),
   removeChannel: vi.fn(),
   auth: {

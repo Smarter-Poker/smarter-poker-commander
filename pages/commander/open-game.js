@@ -667,6 +667,14 @@ export default function OpenGame() {
     }
 
     if (resolvedStakes) {
+      if (linkMm === '1' || linkMm === 'true') {
+        const matchingMains = activeGames.filter((g) => (
+          normalizeCode(g.game_type) === code
+          && normalizeStakesKey(g.stakes) === normalizeStakesKey(resolvedStakes)
+        ));
+        const defaultParent = matchingMains.find((g) => !g.is_must_move) || matchingMains[0];
+        if (defaultParent?.id) setParentGameId(defaultParent.id);
+      }
       if (matchedTable) {
         setSelectedTable(matchedTable);
         const cap = Math.min(10, Math.max(1, matchedTable.max_seats || matchedTable.seats || resolvedGame.max_players || 9));

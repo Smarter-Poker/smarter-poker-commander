@@ -189,7 +189,7 @@ export default function TDRegisterPlayer() {
                 setLoadError('Could Not Load Tournament Registration');
             }
         }
-        finally { setLoading(false); }
+        finally { if (!signal?.aborted) setLoading(false); }
     }, [router.isReady, tournamentId, reentry]);
 
     useEffect(() => { const _c = new AbortController(); fetchTournament(_c.signal); return () => _c.abort(); }, [fetchTournament]);

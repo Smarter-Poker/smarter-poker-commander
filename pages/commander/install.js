@@ -257,12 +257,12 @@ export default function CommanderInstall() {
         <div className="px-4 max-w-2xl mx-auto">
           {/* Platform Tabs */}
           <div className="flex gap-2 mb-6">
-            <SatinButton variant="secondary"
+            <SatinButton variant={tab === 'ipad' ? 'primary' : 'secondary'}
               type="button"
               onClick={() => setTab('ipad')}
               className={`flex-1 py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all ${
                 tab === 'ipad'
-                  ? 'text-black shadow-lg'
+                  ? 'text-white shadow-lg'
                   : 'text-[#BDD0E2] border border-[#445E77]'
               }`}
             >

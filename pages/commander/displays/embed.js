@@ -107,7 +107,7 @@ export default function PublicEmbedDisplayPage() {
         setErrorMessage('Live Feed Temporarily Unavailable');
       }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [venueId]);
 

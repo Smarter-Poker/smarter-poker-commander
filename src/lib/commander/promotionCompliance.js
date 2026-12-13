@@ -710,7 +710,7 @@ export async function enforcePromoDualCustody(supabase, req, res, {
 // 4. Auto-Draft W-2G Tax Event
 // ============================================================================
 
-async function resolveMemberUserId(supabase, venueId, memberId, playerId) {
+export async function resolveMemberUserId(supabase, venueId, memberId, playerId) {
   if (!supabase) return playerId || null;
   const cleanMemberId = memberId ? String(memberId).trim() : null;
   const cleanPlayerId = playerId ? String(playerId).trim() : null;
@@ -738,6 +738,36 @@ async function resolveMemberUserId(supabase, venueId, memberId, playerId) {
   }
 
   return cleanPlayerId || null;
+}
+
+export async function resolvePromoTaxContext(supabase, {
+  venueId,
+  amount = 0,
+  paidAt = null,
+  timeZone = null,
+  rolloverHour = null,
+} = {}) {
+  const gross = roundMoney(Math.max(0, Number(amount) || 0));
+  let tz = timeZone;
+  let roll = rolloverHour;
+  if (!tz && supabase && venueId) {
+    const ctx = await fetchVenueBusinessContext(supabase, venueId);
+    tz = ctx.timeZone;
+    roll = ctx.rolloverHour;
+  }
+  const paidDate = paidAt ? new Date(paidAt) : new Date();
+  const eventDate = businessDateKey(
+    Number.isNaN(paidDate.getTime()) ? new Date() : paidDate,
+    tz || 'America/Chicago',
+    roll ?? 0
+  );
+  const minInfo = minimumReportingAmount(eventDate);
+  return {
+    gross,
+    eventDate,
+    threshold: minInfo.amount,
+    reportable: gross >= minInfo.amount,
+  };
 }
 
 /**
@@ -926,6 +956,75 @@ export async function voidPromoW2gTaxEvents(supabase, { venueId, sourceKey } = {
 // ============================================================================
 
 /**
+ * Builds the structured thermal payout slip payload passed either to
+ * `enqueuePrintJob` or directly to `fn_commander_promo_payout_atomic`.
+ */
+export function buildPromoPayoutSlipPayload({
+  kind = 'promotion',
+  winnerName = 'Winner',
+  amount = 0,
+  promotionName = 'Room Promotion',
+  tableNumber = null,
+  handDescription = '',
+  paidAt = null,
+  paidBy = 'Staff',
+  dualCustodyApprover = null,
+  w2gRequired = false,
+  referenceId = '',
+} = {}) {
+  const amt = roundMoney(Math.max(0, Number(amount) || 0));
+  if (!(amt > 0)) return null;
+
+  const kindLabel = kind === 'high_hand'
+    ? 'High Hand Payout'
+    : kind === 'bad_beat'
+      ? 'Bad Beat Jackpot Payout'
+      : kind === 'drawing'
+        ? 'Drawing Winner Payout'
+        : 'Promotion Payout';
+  const stamp = paidAt || new Date().toISOString();
+
+  const lines = [
+    { label: 'Payout', value: `$${amt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` },
+    { label: 'Type', value: kindLabel },
+    ...(tableNumber ? [{ label: 'Table', value: `Table ${tableNumber}` }] : []),
+    ...(handDescription ? [{ label: 'Detail', value: String(handDescription).slice(0, 80) }] : []),
+    { label: 'Paid By', value: String(paidBy || 'Staff') },
+    ...(dualCustodyApprover?.display_name ? [{ label: 'Verified By', value: String(dualCustodyApprover.display_name) }] : []),
+    { label: 'W-2G Form', value: w2gRequired ? 'Required - Collect TIN' : 'Not Required' },
+    ...(referenceId ? [{ label: 'Ref', value: String(referenceId).slice(0, 32) }] : []),
+  ];
+
+  const receipt = {
+    receipt_kind: 'payout_slip',
+    slip_type: 'payout_slip',
+    actionType: 'payout',
+    tournamentName: promotionName || kindLabel,
+    playerName: winnerName || 'Winner',
+    amount: amt,
+    timestamp: stamp,
+    table_number: tableNumber || null,
+    paid_by: paidBy || 'Staff',
+    dual_custody_approver: dualCustodyApprover?.display_name || null,
+    w2g_required: Boolean(w2gRequired),
+    reference_id: referenceId || null,
+    lines,
+  };
+
+  return {
+    title: `${kindLabel}: ${winnerName || 'Winner'} ($${amt.toLocaleString('en-US')})`,
+    source: 'promotions_payout',
+    receipts: [receipt],
+    meta: {
+      slip_type: 'payout_slip',
+      kind,
+      reference_id: referenceId || null,
+      w2g_required: Boolean(w2gRequired),
+    },
+  };
+}
+
+/**
  * Queues a thermal payout voucher in `commander_print_jobs` using live CHECK
  * values (`job_type: 'payout'`, `status: 'queued'`) with structured slip_type
  * payload. Non-blocking; never throws.
@@ -946,59 +1045,31 @@ export async function enqueuePromoPayoutSlip(supabase, {
   referenceId = '',
 } = {}) {
   try {
-    const amt = roundMoney(Math.max(0, Number(amount) || 0));
-    if (!supabase || !venueId || amt <= 0) return null;
-
-    const kindLabel = kind === 'high_hand'
-      ? 'High Hand Payout'
-      : kind === 'bad_beat'
-        ? 'Bad Beat Jackpot Payout'
-        : kind === 'drawing'
-          ? 'Drawing Winner Payout'
-          : 'Promotion Payout';
-    const stamp = paidAt || new Date().toISOString();
-
-    const lines = [
-      { label: 'Payout', value: `$${amt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` },
-      { label: 'Type', value: kindLabel },
-      ...(tableNumber ? [{ label: 'Table', value: `Table ${tableNumber}` }] : []),
-      ...(handDescription ? [{ label: 'Detail', value: String(handDescription).slice(0, 80) }] : []),
-      { label: 'Paid By', value: String(paidBy || 'Staff') },
-      ...(dualCustodyApprover?.display_name ? [{ label: 'Verified By', value: String(dualCustodyApprover.display_name) }] : []),
-      { label: 'W-2G Form', value: w2gRequired ? 'Required - Collect TIN' : 'Not Required' },
-      ...(referenceId ? [{ label: 'Ref', value: String(referenceId).slice(0, 32) }] : []),
-    ];
-
-    const receipt = {
-      receipt_kind: 'payout_slip',
-      slip_type: 'payout_slip',
-      actionType: 'payout',
-      tournamentName: promotionName || kindLabel,
-      playerName: winnerName || 'Winner',
-      amount: amt,
-      timestamp: stamp,
-      table_number: tableNumber || null,
-      paid_by: paidBy || 'Staff',
-      dual_custody_approver: dualCustodyApprover?.display_name || null,
-      w2g_required: Boolean(w2gRequired),
-      reference_id: referenceId || null,
-      lines,
-    };
+    if (!supabase || !venueId) return null;
+    const built = buildPromoPayoutSlipPayload({
+      kind,
+      winnerName,
+      amount,
+      promotionName,
+      tableNumber,
+      handDescription,
+      paidAt,
+      paidBy,
+      dualCustodyApprover,
+      w2gRequired,
+      referenceId,
+    });
+    if (!built) return null;
 
     return await enqueuePrintJob(supabase, {
       venueId,
       jobType: 'payout',
-      title: `${kindLabel}: ${winnerName || 'Winner'} ($${amt.toLocaleString('en-US')})`,
-      source: 'promotions_payout',
+      title: built.title,
+      source: built.source,
       tableNumber: tableNumber || null,
       createdBy: paidById || null,
-      receipts: [receipt],
-      meta: {
-        slip_type: 'payout_slip',
-        kind,
-        reference_id: referenceId || null,
-        w2g_required: Boolean(w2gRequired),
-      },
+      receipts: built.receipts,
+      meta: built.meta,
     });
   } catch (err) {
     console.warn('[promotionCompliance] enqueuePromoPayoutSlip warning:', err?.message || err);

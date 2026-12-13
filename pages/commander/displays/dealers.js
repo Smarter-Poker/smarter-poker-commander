@@ -175,7 +175,7 @@ export default function DealerRotationDisplay() {
         setFetchError('Connection Interrupted - Retrying');
       }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
     setNow(new Date());
   }, [venueId, setNow, markGood]);

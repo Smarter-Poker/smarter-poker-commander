@@ -10,7 +10,18 @@ import { useState, useEffect, useCallback } from 'react';
 import { Tag, X, Plus, Check, Loader2 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
+import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { CURATED_TABLE_RULE_TAGS, normalizeRuleTagList } from '../../../lib/commander/tableRuleTags';
+
+function extractDrawerError(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error;
+  if (json.error && typeof json.error === 'object' && typeof json.error.message === 'string' && json.error.message.trim()) {
+    return json.error.message;
+  }
+  if (typeof json.message === 'string' && json.message.trim()) return json.message;
+  return fallback;
+}
 
 export default function TableRuleTagsDrawer({ open, onClose, venueId, initialTableId = null, onSaved }) {
   const [tables, setTables] = useState([]);
@@ -39,7 +50,11 @@ export default function TableRuleTagsDrawer({ open, onClose, venueId, initialTab
             setSelectedLabels((picked.tags || []).map((t) => t.label));
           }
         }
+      } else {
+        setStatusMsg(extractDrawerError(json, 'Unable To Load Table Rule Tags'));
       }
+    } catch {
+      setStatusMsg('Connection Error - Unable To Load Table Rule Tags');
     } finally {
       setLoading(false);
     }
@@ -100,9 +115,12 @@ export default function TableRuleTagsDrawer({ open, onClose, venueId, initialTab
           )
         );
         if (typeof onSaved === 'function') onSaved(saved);
+        broadcastChange('tables');
       } else {
-        setStatusMsg(json?.error || 'Failed To Save Rule Tags');
+        setStatusMsg(extractDrawerError(json, 'Failed To Save Rule Tags'));
       }
+    } catch {
+      setStatusMsg('Connection Error - Failed To Save Rule Tags');
     } finally {
       setSaving(false);
     }
