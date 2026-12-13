@@ -190,7 +190,7 @@ export default function MemberProfile() {
   const [showAddTime, setShowAddTime] = useState(false);
   const [showCardModal, setShowCardModal] = useState(false);
   const [printingCard, setPrintingCard] = useState(false);
-  const [cardPrintPrefs, setCardPrintPrefs] = useState({ format: '80mm', mode: 'auto' });
+  const [cardPrintPrefs, setCardPrintPrefs] = useState({ format: '80mm', mode: 'auto', theme: 'light' });
   const [printerConnected, setPrinterConnected] = useState(false);
   const [printerName, setPrinterName] = useState('');
   const [notesDraft, setNotesDraft] = useState('');
@@ -741,12 +741,21 @@ export default function MemberProfile() {
     );
   };
 
-  // Load saved "Set Once" card print preferences & reconnect any paired Star TSP100III printer
+  // Load saved "Set Once" card print preferences, hydrate venue's saved sticker theme, & reconnect any paired printer
   useEffect(() => {
     let active = true;
     import('../../../src/lib/commander/memberCardPrint')
       .then((mod) => {
         if (active) setCardPrintPrefs(mod.getMemberCardPrintPrefs());
+        commanderFetch('/api/commander/settings')
+          .then((r) => (r.ok ? r.json().catch(() => null) : null))
+          .then((json) => {
+            const venueTheme = json?.data?.member_card_theme;
+            if (active && (venueTheme === 'dark' || venueTheme === 'light')) {
+              setCardPrintPrefs(mod.setMemberCardPrintPrefs({ theme: venueTheme }));
+            }
+          })
+          .catch(() => {});
       })
       .catch(() => {});
     import('../../../src/lib/commander/escposPrinter')
@@ -774,6 +783,13 @@ export default function MemberProfile() {
       const mod = await import('../../../src/lib/commander/memberCardPrint');
       const next = mod.setMemberCardPrintPrefs(patch);
       setCardPrintPrefs(next);
+      if (patch && (patch.theme === 'dark' || patch.theme === 'light')) {
+        commanderFetch('/api/commander/settings', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ member_card_theme: patch.theme }),
+        }).catch(() => {});
+      }
       setToast({ type: 'success', text: 'Card Printer Preference Saved' });
     } catch {
       setToast({ type: 'error', text: 'Could Not Save Printer Preference' });
@@ -848,6 +864,7 @@ export default function MemberProfile() {
         venueName: venueName || 'Club Commander',
         format: prefs.format,
         mode: prefs.mode,
+        theme: prefs.theme,
         queueFn: venueId ? async (receipt) => {
           const qRes = await commanderFetch('/api/commander/print-jobs', {
             method: 'POST',
@@ -1651,6 +1668,8 @@ export default function MemberProfile() {
                   member={{ ...m, membership_tier: m.membership_tier || formatTier(m.membership_tier) }}
                   venueName={venueName}
                   onPrint={handlePrintCard}
+                  printFormat={cardPrintPrefs.format}
+                  cardTheme={cardPrintPrefs.theme}
                 />
               </div>
               <div className="mt-4 pt-4 border-t border-[#445E77]/60 space-y-2.5">
@@ -1664,10 +1683,22 @@ export default function MemberProfile() {
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   <SatinChip
+                    selected={cardPrintPrefs.theme !== 'dark'}
+                    onClick={() => updateCardPrintPrefs({ theme: 'light' })}
+                  >
+                    White Sticker
+                  </SatinChip>
+                  <SatinChip
+                    selected={cardPrintPrefs.theme === 'dark'}
+                    onClick={() => updateCardPrintPrefs({ theme: 'dark' })}
+                  >
+                    Black Sticker
+                  </SatinChip>
+                  <SatinChip
                     selected={cardPrintPrefs.format === '80mm'}
                     onClick={() => updateCardPrintPrefs({ format: '80mm' })}
                   >
-                    80mm Thermal
+                    62x48mm Sticker
                   </SatinChip>
                   <SatinChip
                     selected={cardPrintPrefs.format === 'cr80'}
