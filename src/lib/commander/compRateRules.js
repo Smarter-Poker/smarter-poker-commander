@@ -344,9 +344,11 @@ export function formatHappyHourWindows(rawOrRate) {
 
 /**
  * The one multiplier a rate pays at: the largest of the day multiplier
- * (weekday or weekend), the VIP multiplier (for a VIP member), and the
- * Happy Hour multiplier (when inside a configured happy-hour window).
- * Returns { value, label } with label 'Weekday' | 'Weekend' | 'VIP' | 'Happy Hour'.
+ * (weekday or weekend), the VIP multiplier (for a VIP member), the Happy Hour
+ * multiplier (when inside a configured happy-hour window), and any structured
+ * member tier comp multiplier (Earned Venue Rewards or active paid plan).
+ * Non-stacking: returns the single highest { value, label } with label
+ * 'Weekday' | 'Weekend' | 'VIP' | 'Happy Hour' | 'Tier'.
  */
 export function rateMultiplier(rate, ctx) {
   const weekend = startedOnWeekend(ctx.startedAt, ctx.timeZone);
@@ -362,6 +364,10 @@ export function rateMultiplier(rate, ctx) {
   if (isInHappyHourWindow(rate, ctx)) {
     const hh = multiplierValue(rate.happy_hour_multiplier);
     if (hh > best.value) best = { value: hh, label: 'Happy Hour' };
+  }
+  const tierComp = Number(ctx.tierCompMultiplier);
+  if (Number.isFinite(tierComp) && tierComp > best.value) {
+    best = { value: round2(tierComp), label: 'Tier' };
   }
   return best;
 }

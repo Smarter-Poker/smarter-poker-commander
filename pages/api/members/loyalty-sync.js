@@ -87,7 +87,7 @@ export function computeUnifiedLoyaltyTier({
  * pass JSON payload with zero sensitive PII (never includes SSN, phone,
  * email, address, date of birth, or government ID numbers).
  */
-export function buildDigitalWalletPass({ member, venue, tierInfo } = {}) {
+export function buildDigitalWalletPass({ member, venue, tierInfo, earnedRewards = null } = {}) {
   const safeMember = member && typeof member === 'object' ? member : {};
   const safeVenue = venue && typeof venue === 'object' ? venue : {};
   const safeTier = tierInfo && typeof tierInfo === 'object' ? tierInfo : computeUnifiedLoyaltyTier();
@@ -113,6 +113,12 @@ export function buildDigitalWalletPass({ member, venue, tierInfo } = {}) {
     ? safeVenue.name.trim()
     : 'Smarter.Poker Commander';
   const venueLocation = [safeVenue.city, safeVenue.state].filter(Boolean).join(', ');
+  const hasVenueRewards = Boolean(
+    earnedRewards
+    && typeof earnedRewards === 'object'
+    && earnedRewards.configured === true
+    && earnedRewards.enabled === true
+  );
   const timeBalanceMinutes = Math.round(toSafeNumber(safeMember.time_balance_minutes, 10000000));
 
   return {
@@ -130,8 +136,44 @@ export function buildDigitalWalletPass({ member, venue, tierInfo } = {}) {
     barcodeFormat: 'PKBarcodeFormatQR',
     venueLocation,
     walletCompatibility: ['Apple Wallet', 'Google Wallet'],
+    ...(hasVenueRewards
+      ? {
+          venueRewardsProgram: String(earnedRewards.program_name || 'Earned Venue Rewards').slice(0, 80),
+          venueRewardsTier: String(earnedRewards.tier_label || earnedRewards.tier || 'Standard').slice(0, 40),
+          venueRewardsPoints: Math.max(0, Math.round(Number(earnedRewards.points) || 0)),
+        }
+      : {}),
     issuedAt: new Date().toISOString(),
   };
+}
+
+async function fetchMemberEarnedRewards(supabase, member) {
+  if (!supabase || typeof supabase.rpc !== 'function' || !member?.id || !member?.venue_id) return null;
+  try {
+    const { data, error } = await supabase.rpc('commander_member_play_rewards', {
+      p_venue: Number(member.venue_id),
+      p_member: member.id,
+    });
+    if (error || !data) return null;
+    const earned = Array.isArray(data) ? data[0] : data;
+    if (!earned || typeof earned !== 'object' || earned.configured !== true || earned.enabled !== true) {
+      return null;
+    }
+    return {
+      configured: true,
+      enabled: true,
+      program_name: earned.program_name || 'Earned Venue Rewards',
+      tier: earned.tier || 'Standard',
+      tier_label: earned.tier_label || earned.tier || 'Standard',
+      tier_color: earned.tier_color || '#1054AE',
+      tier_perk: earned.tier_perk || '',
+      points: Number(earned.points || 0),
+      next_tier_label: earned.next_tier_label || null,
+      points_to_next: Number(earned.points_to_next || 0),
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function resolveAuditActorIds(supabase, staff) {
@@ -321,7 +363,10 @@ export default async function handler(req, res) {
       }
       if (denyCrossVenue(res, staff, member, 'Member')) return;
 
-      const ctx = await loadMemberLoyaltyContext(supabase, member);
+      const [ctx, earnedRewards] = await Promise.all([
+        loadMemberLoyaltyContext(supabase, member),
+        fetchMemberEarnedRewards(supabase, member),
+      ]);
       if (ctx.error) {
         return res.status(500).json({ success: false, error: ctx.error });
       }
@@ -331,7 +376,7 @@ export default async function handler(req, res) {
         onlinePoints: ctx.savedOnlinePoints,
         tournamentsPlayed: ctx.tournamentsPlayed,
       });
-      const walletPass = buildDigitalWalletPass({ member, venue: ctx.venue, tierInfo });
+      const walletPass = buildDigitalWalletPass({ member, venue: ctx.venue, tierInfo, earnedRewards });
       const timeBalanceMinutes = Math.round(toSafeNumber(member.time_balance_minutes, 10000000));
 
       return res.status(200).json({
@@ -356,6 +401,7 @@ export default async function handler(req, res) {
           last_pass_issued_at: ctx.lastPassIssuedAt,
           venue: ctx.venue,
           tierInfo,
+          earnedRewards,
           walletPass,
           wallet_pass: walletPass,
         },
@@ -398,7 +444,10 @@ export default async function handler(req, res) {
     }
     if (denyCrossVenue(res, staff, member, 'Member')) return;
 
-    const ctx = await loadMemberLoyaltyContext(supabase, member);
+    const [ctx, earnedRewards] = await Promise.all([
+      loadMemberLoyaltyContext(supabase, member),
+      fetchMemberEarnedRewards(supabase, member),
+    ]);
     if (ctx.error) {
       return res.status(500).json({ success: false, error: ctx.error });
     }
@@ -417,7 +466,7 @@ export default async function handler(req, res) {
       onlinePoints: nextOnlinePoints,
       tournamentsPlayed: ctx.tournamentsPlayed,
     });
-    const walletPass = buildDigitalWalletPass({ member, venue: ctx.venue, tierInfo });
+    const walletPass = buildDigitalWalletPass({ member, venue: ctx.venue, tierInfo, earnedRewards });
 
     const { staffId, userId, actorName } = await resolveAuditActorIds(supabase, staff);
     const auditAction = action === 'issue_wallet_pass' ? 'wallet_pass_issued' : 'loyalty_sync';
@@ -480,6 +529,7 @@ export default async function handler(req, res) {
         last_pass_issued_at: action === 'issue_wallet_pass' ? nowIso : ctx.lastPassIssuedAt,
         venue: ctx.venue,
         tierInfo,
+        earnedRewards,
         walletPass,
         wallet_pass: walletPass,
       },

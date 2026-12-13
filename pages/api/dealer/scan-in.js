@@ -132,6 +132,8 @@ export default async function handler(req, res) {
               const parts = String(staffBadge.display_name || 'Dealer').trim().split(/\s+/);
               member = {
                   id: staffBadge.member_id || staffBadge.id,
+                  member_id: staffBadge.member_id || null,
+                  _is_staff_badge: true,
                   venue_id: staffBadge.venue_id,
                   first_name: parts[0] || 'Dealer',
                   last_name: parts.slice(1).join(' '),
@@ -257,6 +259,7 @@ export default async function handler(req, res) {
           noteWrite(await getSupabase()
               .from('commander_dealer_rotations')
               .update({ ended_at: new Date().toISOString() })
+              .eq('venue_id', venueId)
               .eq('dealer_id', dealerId)
               .is('ended_at', null), 'dealer/scan-in:commander_dealer_rotations.update');
 
@@ -306,14 +309,18 @@ export default async function handler(req, res) {
 
           if (rotationError) throw rotationError;
 
-          // Update member's last visit
-          noteWrite(await getSupabase()
-              .from('commander_members')
-              .update({
-                  last_visit: new Date().toISOString(),
-                  updated_at: new Date().toISOString()
-              })
-              .eq('id', member.id), 'dealer/scan-in:commander_members.update');
+          // Update member's last visit (only when matched against a real commander_members row)
+          const linkedMemberId = member?._is_staff_badge ? (member.member_id || null) : member?.id;
+          if (linkedMemberId) {
+              noteWrite(await getSupabase()
+                  .from('commander_members')
+                  .update({
+                      last_visit: new Date().toISOString(),
+                      updated_at: new Date().toISOString()
+                  })
+                  .eq('id', linkedMemberId)
+                  .eq('venue_id', venueId), 'dealer/scan-in:commander_members.update');
+          }
 
           broadcastTableSync({
               venueId,

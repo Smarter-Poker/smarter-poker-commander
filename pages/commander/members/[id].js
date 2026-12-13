@@ -275,6 +275,7 @@ function MemberProfileView({ id, staffSession }) {
   const [timeAdjustMode, setTimeAdjustMode] = useState('add');
   const [showTimeHistory, setShowTimeHistory] = useState(false);
   const [lastReceipt, setLastReceipt] = useState(null);
+  const [rewardsSyncSeq, setRewardsSyncSeq] = useState(0);
   const cardAttempt = useRef(null);
   function cardOperationSlot(action, value, reason) {
     return `commander.card_adj.${JSON.stringify([venueId, id, action, value, reason])}`;
@@ -1169,24 +1170,8 @@ function MemberProfileView({ id, staffSession }) {
         commanderFetch('/api/commander/settings')
           .then((r) => (r.ok ? r.json().catch(() => null) : null))
           .then((json) => {
-            const d = json?.data;
-            if (active && d) {
-              const patch = {};
-              if (d.member_card_theme === 'dark' || d.member_card_theme === 'light' || d.member_card_theme === 'by_tier') {
-                patch.theme = d.member_card_theme;
-              }
-              if (d.member_card_density === 'normal' || d.member_card_density === 'crisp' || d.member_card_density === 'bold') {
-                patch.density = d.member_card_density;
-              }
-              if (Number(d.member_card_default_copies) === 1 || Number(d.member_card_default_copies) === 2) {
-                patch.copies = Number(d.member_card_default_copies);
-              }
-              if (typeof d.member_card_auto_print_on_enroll === 'boolean') {
-                patch.autoPrintOnEnroll = d.member_card_auto_print_on_enroll;
-              }
-              if (Object.keys(patch).length > 0) {
-                setCardPrintPrefs(mod.setMemberCardPrintPrefs(patch));
-              }
+            if (active && json?.data) {
+              setCardPrintPrefs(mod.hydrateMemberCardPrefsFromSettings(json.data));
             }
           })
           .catch(() => {});
@@ -1217,11 +1202,19 @@ function MemberProfileView({ id, staffSession }) {
       const mod = await import('../../../src/lib/commander/memberCardPrint');
       const next = mod.setMemberCardPrintPrefs(patch);
       setCardPrintPrefs(next);
+      const isManager = hasRole(staffSession, MANAGER_ROLES);
+      const venuePatch = {};
       if (patch && (patch.theme === 'dark' || patch.theme === 'light' || patch.theme === 'by_tier')) {
+        venuePatch.member_card_theme = patch.theme;
+      }
+      if (patch && (patch.copies === 1 || patch.copies === 2)) {
+        venuePatch.member_card_default_copies = patch.copies;
+      }
+      if (isManager && Object.keys(venuePatch).length > 0) {
         commanderFetch('/api/commander/settings', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ member_card_theme: patch.theme }),
+          body: JSON.stringify(venuePatch),
         }).catch(() => {});
       }
       setToast({ type: 'success', text: 'Card Printer Preference Saved' });
@@ -1276,6 +1269,24 @@ function MemberProfileView({ id, staffSession }) {
       if (!res?.printed) {
         setToast({ type: 'error', text: res?.error || 'Could Not Print Temp QR Pass' });
       } else {
+        if (member?.id) {
+          commanderFetch(`/api/commander/members/${encodeURIComponent(member.id)}/card-actions`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'record_print',
+              copies: 1,
+              theme: res.theme || cardPrintPrefs.theme || 'light',
+              format: '80mm',
+              method: res.method || 'temp_thermal',
+            }),
+          })
+            .then((r) => (r.ok ? r.json().catch(() => null) : null))
+            .then((rec) => {
+              if (rec?.data?.member) setMember((prev) => (prev ? { ...prev, ...rec.data.member } : prev));
+            })
+            .catch(() => {});
+        }
         setToast({ type: 'success', text: 'Temp 80mm QR Pass Sent To Thermal Printer' });
       }
     } catch {
@@ -1383,6 +1394,8 @@ function MemberProfileView({ id, staffSession }) {
             queueFn: buildPrintStationQueueFn(),
           });
           if (printRes?.printed) {
+            setVerifyScanOpen(true);
+            setVerifyScanStatus(null);
             commanderFetch(`/api/commander/members/${encodeURIComponent(updatedMember.id)}/card-actions`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -1391,7 +1404,7 @@ function MemberProfileView({ id, staffSession }) {
                 copies: prefs.copies || 1,
                 theme: printRes.theme || prefs.theme,
                 format: prefs.format,
-                method: printRes.method || '',
+                method: printRes.method || 'replace_lost_card',
               }),
             })
               .then((r) => (r.ok ? r.json().catch(() => null) : null))
@@ -1475,10 +1488,11 @@ function MemberProfileView({ id, staffSession }) {
           })
           .catch(() => {});
 
+        const printedCopies = prefs.copies || 1;
         if (res.method === 'direct' || res.method === 'brother-ql-raster') {
           setPrinterConnected(true);
           if (res.printer?.name) setPrinterName(res.printer.name);
-          setToast({ type: 'success', text: `Member Card Auto-Printed (${prefs.copies || 1} Copy)` });
+          setToast({ type: 'success', text: `Member Card Auto-Printed (${printedCopies} ${printedCopies === 1 ? 'Copy' : 'Copies'})` });
         } else if (res.method === 'print_station') {
           setToast({ type: 'success', text: 'Member Card Sent To Print Station' });
         } else {
@@ -1589,6 +1603,15 @@ function MemberProfileView({ id, staffSession }) {
                 <span className="text-xs font-bold px-2.5 py-1 rounded" style={{ backgroundColor: `${tierColor}20`, color: tierColor }}>
                   {formatTier(m.membership_tier)}
                 </span>
+                {m.earned_tier_label && (
+                  <span
+                    data-testid="member-profile-earned-tier-pill"
+                    className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded bg-[#1054AE]/25 border border-[#1054AE]/60 text-[#F2F7FF]"
+                  >
+                    <Award className="w-3.5 h-3.5" aria-hidden="true" />
+                    {m.earned_tier_label}
+                  </span>
+                )}
                 {planStatus && (
                   <span className="text-xs font-bold px-2.5 py-1 rounded" style={{ backgroundColor: `${statusColor}20`, color: statusColor }}>
                     {formatStatus(planStatus)}
@@ -2434,7 +2457,15 @@ function MemberProfileView({ id, staffSession }) {
                       }}
                     />
 
-                    <MemberPlayRewards key={m.id} venueId={venueId} memberId={m.id} />
+                    <MemberPlayRewards
+                      key={m.id}
+                      venueId={venueId}
+                      memberId={m.id}
+                      onChanged={() => {
+                        fetchMember();
+                        setRewardsSyncSeq((n) => n + 1);
+                      }}
+                    />
 
                     <LoyaltyWalletPassCard
                       key={m.id}
@@ -2442,6 +2473,7 @@ function MemberProfileView({ id, staffSession }) {
                       venueId={venueId}
                       memberName={memberName || 'Member'}
                       timeBalanceMinutes={m.time_balance_minutes}
+                      rewardsSyncSeq={rewardsSyncSeq}
                       onSynced={({ message }) => {
                         setToast({ type: 'success', text: message });
                         broadcastChange('members');
@@ -2707,6 +2739,15 @@ function MemberProfileView({ id, staffSession }) {
                   <X className="w-5 h-5" />
                 </button>
               </div>
+              {m.earned_tier_label && (
+                <div className="mb-3 flex items-center justify-center">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full bg-[#1054AE]/25 border border-[#1054AE]/60 text-[#F2F7FF]">
+                    <Award className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Earned Venue Rewards</span>
+                    <span>· {m.earned_tier_label}</span>
+                  </span>
+                </div>
+              )}
               <div className="flex justify-center">
                 <MemberCard
                   member={{

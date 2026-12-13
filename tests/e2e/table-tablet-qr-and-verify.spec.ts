@@ -846,3 +846,60 @@ test('a scanned seat slip checks its current assignment without disclosing a pla
   expect(requests.filter((request) => !request.allowed).length).toBeGreaterThanOrEqual(1);
   expect(requests.filter((request) => request.allowed)).toHaveLength(2);
 });
+
+test('The dealer rail stays horizontal and player names stay below portraits in both orientations', async ({page, context, baseURL}) => {
+  const state = await setupTabletRoom(context, baseURL);
+  state.t4Players = Array.from({length: 9}, (_, i) => ({
+    ...makeCagePlayer(true), seat_number: i + 1, player_name: 'Seatmate ' + (i + 1),
+    id: 'entry-' + i, entry_id: 'entry-' + i,
+  }));
+  for (const route of ['table-tablets', 'tablet/4', 'dealer/4']) {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.goto('/commander/' + route);
+    if (route === 'table-tablets') await page.getByText(/Table 4/i).first().click();
+    const surface = page.locator(route === 'table-tablets' ? '.tt-viewport .tt-landscape' :
+      route === 'tablet/4' ? '.tt-landscape' : '.tt-dealer-board');
+    const seats = surface.locator('[data-seat]');
+    await expect(seats).toHaveCount(9, { timeout: 20000 });
+    await expect(surface.locator('.tt-art').first()).toBeVisible();
+    for (const [width,height] of [[1024,768],[768,1024],[1280,800],[800,480]]) {
+      await page.setViewportSize({width,height});
+      await expect(surface).toBeVisible();
+      const board = await surface.boundingBox();
+      expect(board!.width).toBeGreaterThan(board!.height * 1.4);
+      await expect.poll(() => seats.evaluateAll(els => els.every(el => {
+        const img = el.querySelector<HTMLImageElement>('.tt-art');
+        const label = el.querySelector('.ca-seat__name,.tt-dealer-name');
+        if (!img?.naturalWidth || !label || !label.textContent?.includes('Seatmate')) return false;
+        const a = img.getBoundingClientRect(), b = label.getBoundingClientRect();
+        return a.width >= 20 && a.top >= 0 && b.bottom <= window.innerHeight && a.bottom <= b.top + 1 &&
+          Math.abs(a.left + a.width / 2 - b.left - b.width / 2) < 3 &&
+          el.contains(document.elementFromPoint(a.left + a.width / 2, a.top + a.height / 2));
+      })), route + ' ' + width).toBe(true);
+    }
+  }
+});
+
+test('Each pending seat keeps its own avatar and Verify control on a short tablet', async ({ page, context, baseURL }) => {
+  const state = await setupTabletRoom(context, baseURL);
+  state.t4Players = Array.from({ length: 9 }, (_, i) => ({
+    ...makeCagePlayer(false), seat_number: i + 1, player_name: 'Seatmate ' + (i + 1),
+    id: 'pending-' + i, entry_id: 'pending-' + i,
+  }));
+  await page.setViewportSize({ width: 800, height: 480 });
+  for (const route of ['tablet/4', 'dealer/4']) {
+    await page.goto('/commander/' + route);
+    const seats = page.locator('.tt-landscape [data-seat],.tt-dealer-seat');
+    await expect(seats).toHaveCount(9, { timeout: 15000 });
+    await expect.poll(() => seats.evaluateAll(els => els.every(seat => {
+      const avatar = seat.querySelector('.tt-art');
+      const verify = seat.querySelector('button[aria-label^="Verify "]');
+      if (!avatar || !verify) return false;
+      const center = (el: Element) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return document.elementFromPoint(x + width / 2, y + height / 2);
+      };
+      return seat.contains(center(avatar)) && verify.contains(center(verify));
+    })), route).toBe(true);
+  }
+});

@@ -238,6 +238,8 @@ export default function MembershipKiosk() {
   const announcementHeaders = useMemo(() => (staffHeader ? { 'x-staff-session': staffHeader } : undefined), [staffHeader]);
   const [staffMissing, setStaffMissing] = useState(false);
   const [sessionChecked, setSessionChecked] = useState(false);
+  const [renewQuery, setRenewQuery] = useState(null); // { venueId, planId } when opened via Self-Renewal QR
+  const [publicRenewInfo, setPublicRenewInfo] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [origin, setOrigin] = useState('');
 
@@ -377,10 +379,36 @@ export default function MembershipKiosk() {
       const locked = window.localStorage.getItem('commander_kiosk_locked') === '1';
       setKioskLocked(locked);
       if (params.get('lock') === '0' && locked) tryUnlock('');
+      if (params.get('mode') === 'renew') {
+        const qVenue = params.get('venue') || '';
+        const qPlan = params.get('plan') || '';
+        setRenewQuery({ venueId: qVenue, planId: qPlan });
+      }
     } catch {
       setKioskLocked(false);
     }
   }, [tryUnlock]);
+
+  // Honor ?mode=renew on paired kiosks by opening member card lookup immediately,
+  // and on player phones (no staff session) by loading public room/plan guidance.
+  useEffect(() => {
+    if (!sessionChecked || !renewQuery) return;
+    if (!staffMissing) {
+      setMode((cur) => (cur === 'home' ? 'account_scan' : cur));
+      return;
+    }
+    const cleanVenue = /^[1-9]\d{0,15}$/.test(String(renewQuery.venueId || '')) ? renewQuery.venueId : '';
+    if (!cleanVenue) return;
+    let cancelled = false;
+    fetch(`/api/commander/public/venue-offerings?venue_id=${encodeURIComponent(cleanVenue)}`)
+      .then((r) => r.json().catch(() => ({})))
+      .then((json) => {
+        if (cancelled || !json?.success || !json.data) return;
+        setPublicRenewInfo(json.data);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [sessionChecked, staffMissing, renewQuery]);
 
   const stopCamera = useCallback(() => {
     cameraRequestRef.current += 1;
@@ -1314,6 +1342,54 @@ export default function MembershipKiosk() {
       <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" aria-label="Loading Kiosk" />
     </div>
   );
+
+  if (staffMissing && renewQuery) {
+    const cleanRenewVenue = /^[1-9]\d{0,15}$/.test(String(renewQuery.venueId || '')) ? renewQuery.venueId : '';
+    const matchedPlan = Array.isArray(publicRenewInfo?.membership_plans)
+      ? publicRenewInfo.membership_plans.find(
+          (p) => String(p.id) === String(renewQuery.planId) || String(p.tier) === String(renewQuery.planId)
+        ) || publicRenewInfo.membership_plans[0] || null
+      : null;
+    return (
+      <div data-player-kiosk="" data-kiosk-mode="renew_guide" lang={lang}>
+        <SEOHead title="Membership Renewal | Club Commander" description="Renew Your Poker Room Membership At The Lobby Kiosk Or Front Desk." noindex={true} />
+        <div className="kiosk-stage">
+          <section className="kiosk-flow kiosk-setup">
+            <QrCode className="w-10 h-10 text-[#F2F7FF]" aria-hidden="true" />
+            <h2 style={{ fontSize: 22, fontWeight: 800, color: '#F2F7FF', margin: 0 }}>
+              {publicRenewInfo?.venue?.name ? `${publicRenewInfo.venue.name} Membership Renewal` : 'Membership Self-Renewal'}
+            </h2>
+            {matchedPlan && (
+              <p style={{ fontSize: 15, fontWeight: 700, color: '#DCE8F5', margin: 0 }}>
+                Selected Plan: {matchedPlan.name}
+              </p>
+            )}
+            <p style={{ fontSize: 15, color: '#BDD0E2', maxWidth: 420, margin: 0 }}>
+              Scan Your Club Member Card At The Room Lobby Kiosk Or Front Desk To Renew Your Membership And Confirm Auto-Renew.
+            </p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center', marginTop: 8 }}>
+              {cleanRenewVenue && (
+                <SatinButton
+                  variant="primary"
+                  onClick={() => router.push(`/commander/rewards/${encodeURIComponent(cleanRenewVenue)}`)}
+                  style={{ padding: '10px 22px', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}
+                >
+                  Check My Rewards &amp; Status
+                </SatinButton>
+              )}
+              <SatinButton
+                variant="secondary"
+                onClick={() => router.push('/commander/login')}
+                style={{ padding: '10px 20px', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}
+              >
+                Staff Kiosk Sign-In
+              </SatinButton>
+            </div>
+          </section>
+        </div>
+      </div>
+    );
+  }
 
   if (staffMissing) return (
     <div data-player-kiosk="" data-kiosk-mode="setup" lang={lang}>

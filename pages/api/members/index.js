@@ -273,7 +273,22 @@ async function handleList(req, res, staff) {
   const offset = (pageNum - 1) * limit;
   query = query.range(offset, offset + limit - 1);
 
-  const { data: members, error, count } = await query;
+  let { data: members, error, count } = await query;
+
+  if (error && String(error.code || '') === '42703' && String(needs_card) === 'true') {
+    let fallbackQuery = getSupabase()
+      .from('commander_members')
+      .select('*', { count: 'exact' })
+      .eq('venue_id', venue_id)
+      .order(sortCol, { ascending, nullsFirst: false })
+      .order('id', { ascending: true })
+      .range(offset, offset + limit - 1);
+    fallbackQuery = filterBatchQuery(fallbackQuery, 'test_batch', req.query.test_data);
+    const retry = await fallbackQuery;
+    members = retry.data;
+    error = retry.error;
+    count = retry.count;
+  }
 
   if (error) {
     console.warn('Members list error:', error);

@@ -273,6 +273,16 @@ export default async function handler(req, res) {
         compBalance = Math.round(parsedComp * 100) / 100;
       }
 
+      let startingRewardPoints;
+      if (raw.starting_reward_points !== undefined && raw.starting_reward_points !== null && String(raw.starting_reward_points).trim() !== '') {
+        const parsedPts = importBalance(raw.starting_reward_points, false);
+        if (!Number.isFinite(parsedPts) || parsedPts < 0 || parsedPts > 1000000 || !Number.isInteger(parsedPts)) {
+          errors.push({ row: rowNum, name: displayName, reason: 'Invalid Starting Reward Points Value', raw });
+          continue;
+        }
+        startingRewardPoints = parsedPts;
+      }
+
       // Validate status
       let membershipStatus = 'active';
       if (raw.membership_status !== undefined && raw.membership_status !== null && String(raw.membership_status).trim() !== '') {
@@ -372,7 +382,7 @@ export default async function handler(req, res) {
           if (timeBalance !== undefined) patch.time_balance_minutes = timeBalance;
           if (compBalance !== undefined) patch.comp_balance = compBalance;
 
-          toUpdate.push({ id: existingMatch.id, rowNum, name: displayName, patch, raw });
+          toUpdate.push({ id: existingMatch.id, rowNum, name: displayName, patch, startingRewardPoints, raw });
           duplicates.push({ row: rowNum, name: displayName, matched_by: matchedBy, action: 'update' });
         } else {
           skipped++;
@@ -416,7 +426,7 @@ export default async function handler(req, res) {
       if (timeBalance !== undefined) insertPayload.time_balance_minutes = timeBalance;
       if (compBalance !== undefined) insertPayload.comp_balance = compBalance;
 
-      toInsert.push({ rowNum, name: displayName, payload: insertPayload, raw });
+      toInsert.push({ rowNum, name: displayName, payload: insertPayload, startingRewardPoints, raw });
     }
 
     if (isDryRun) {
@@ -436,6 +446,11 @@ export default async function handler(req, res) {
 
     let imported = 0;
     let updated = 0;
+    let rewardPointsImported = 0;
+    const pendingPointAdjustments = [];
+    const staffUuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const createdByStaffId = staffUuidRe.test(String(staff.id || '')) ? staff.id : null;
+    const createdByName = staff.display_name || staff.name || 'CSV Import';
 
     // Bulk insert new members (fallback to per-row insert only if bulk constraint fails)
     if (toInsert.length > 0) {
@@ -447,6 +462,27 @@ export default async function handler(req, res) {
       if (!bulkErr) {
         if (!Array.isArray(insertedRows) || insertedRows.length !== toInsert.length) throw new Error('Unconfirmed Bulk Insert');
         imported = insertedRows.length;
+        for (let idx = 0; idx < toInsert.length; idx++) {
+          const item = toInsert[idx];
+          const pts = item.startingRewardPoints;
+          if (pts > 0 && insertedRows[idx]?.id) {
+            pendingPointAdjustments.push({
+              rowNum: item.rowNum,
+              name: item.name,
+              raw: item.raw,
+              isUpdate: false,
+              payload: {
+                venue_id: venueId,
+                member_id: insertedRows[idx].id,
+                points_delta: pts,
+                source: 'csv_import',
+                reason: 'CSV Member Import Starting Points',
+                created_by_staff_id: createdByStaffId,
+                created_by_name: createdByName,
+              },
+            });
+          }
+        }
       } else if (/^(22|23)/.test(bulkErr.code)) {
         console.warn('[members/import] bulk insert failed, falling back to batched row-level:', bulkErr.message);
         await runInBatches(toInsert, 10, async (item) => {
@@ -470,6 +506,23 @@ export default async function handler(req, res) {
             throw new Error('Unconfirmed Member Insert');
           } else {
             imported++;
+            if (item.startingRewardPoints > 0) {
+              pendingPointAdjustments.push({
+                rowNum: item.rowNum,
+                name: item.name,
+                raw: item.raw,
+                isUpdate: false,
+                payload: {
+                  venue_id: venueId,
+                  member_id: created.id,
+                  points_delta: item.startingRewardPoints,
+                  source: 'csv_import',
+                  reason: 'CSV Member Import Starting Points',
+                  created_by_staff_id: createdByStaffId,
+                  created_by_name: createdByName,
+                },
+              });
+            }
           }
         });
       } else {
@@ -496,8 +549,68 @@ export default async function handler(req, res) {
         });
       } else {
         updated++;
+        if (item.startingRewardPoints > 0) {
+          pendingPointAdjustments.push({
+            rowNum: item.rowNum,
+            name: item.name,
+            raw: item.raw,
+            isUpdate: true,
+            payload: {
+              venue_id: venueId,
+              member_id: item.id,
+              points_delta: item.startingRewardPoints,
+              source: 'csv_import',
+              reason: 'CSV Member Import Starting Points',
+              created_by_staff_id: createdByStaffId,
+              created_by_name: createdByName,
+            },
+          });
+        }
       }
     });
+
+    // Write starting reward points into the auditable adjustments ledger.
+    // For updated duplicates, skip inserting a second csv_import row if one already exists.
+    if (pendingPointAdjustments.length > 0) {
+      await runInBatches(pendingPointAdjustments, 10, async (entry) => {
+        const adj = entry.payload || entry;
+        if (entry.isUpdate) {
+          const { data: existingAdj, error: existingErr } = await getSupabase()
+            .from('commander_reward_point_adjustments')
+            .select('id')
+            .eq('venue_id', venueId)
+            .eq('member_id', adj.member_id)
+            .eq('source', 'csv_import')
+            .limit(1)
+            .maybeSingle();
+          if (existingErr) {
+            console.warn('[members/import] existing csv_import check failed:', existingErr.message || existingErr);
+            errors.push({
+              row: entry.rowNum ?? null,
+              name: entry.name || 'Member',
+              reason: 'Could Not Verify Existing Imported Reward Points',
+              raw: entry.raw,
+            });
+            return;
+          }
+          if (existingAdj) return;
+        }
+        const { error: adjErr } = await getSupabase()
+          .from('commander_reward_point_adjustments')
+          .insert(adj);
+        if (adjErr) {
+          console.warn('[members/import] starting reward points insert warning:', adjErr.message || adjErr);
+          errors.push({
+            row: entry.rowNum ?? null,
+            name: entry.name || 'Member',
+            reason: 'Member Saved, But Starting Reward Points Could Not Be Credited',
+            raw: entry.raw,
+          });
+        } else {
+          rewardPointsImported++;
+        }
+      });
+    }
 
     return res.status(200).json({
       success: true,
@@ -507,6 +620,7 @@ export default async function handler(req, res) {
         updated,
         skipped,
         failed: errors.length,
+        ...(rewardPointsImported > 0 ? { reward_points_imported: rewardPointsImported } : {}),
         duplicates: duplicates.slice(0, 50),
         errors,
       },

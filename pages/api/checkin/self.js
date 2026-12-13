@@ -36,6 +36,7 @@ import {
   lookupVenueMemberByScan,
   checkMemberScanEligibility,
 } from '../../../src/lib/commander/memberQrLookup';
+import { syncMemberTierMilestone } from '../../../src/lib/commander/rewardTierEvents';
 
 let _supabase = null;
 function getSupabase() {
@@ -188,6 +189,26 @@ export default async function handler(req, res) {
           if (member) break;
         }
         if (!member && !lookupCode.includes('*') && lookupCode.length >= 6) {
+          try {
+            const vSet = new Set([lookupCode, lookupCode.toUpperCase(), lookupCode.toLowerCase()]);
+            const mPref = /^(CMD-\d+-|STAFF-)([A-Za-z0-9-]+)$/i.exec(lookupCode);
+            if (mPref) {
+              vSet.add(`${mPref[1].toUpperCase()}${mPref[2].toLowerCase()}`);
+              vSet.add(`${mPref[1].toUpperCase()}${mPref[2].toUpperCase()}`);
+            }
+            const prevQ = getSupabase().from('commander_members').select('id').eq('venue_id', floorVenueId);
+            if (typeof prevQ?.overlaps === 'function') {
+              const { data: prevRows, error: prevErr } = await prevQ.overlaps('previous_qr_codes', [...vSet]).limit(1);
+              if (prevErr && String(prevErr.code || '') !== '42703') console.warn('[api/checkin/self] previous_qr_codes check warning:', prevErr.message || prevErr);
+              if (prevRows?.length > 0) {
+                return res.status(403).json({
+                  success: false,
+                  code: 'CARD_REVOKED',
+                  error: 'This Card Was Replaced. Please Use Your Replacement Card Or See The Front Desk.',
+                });
+              }
+            }
+          } catch { /* non-fatal */ }
           const { data: revRows, error: revErr } = await getSupabase()
             .from('commander_members')
             .select('id, first_name, last_name')
@@ -276,6 +297,26 @@ export default async function handler(req, res) {
           member = byQrCi?.[0] || null;
         }
         if (!member) {
+          try {
+            const vSet = new Set([lookupCode, lookupCode.toUpperCase(), lookupCode.toLowerCase()]);
+            const mPref = /^(CMD-\d+-|STAFF-)([A-Za-z0-9-]+)$/i.exec(lookupCode);
+            if (mPref) {
+              vSet.add(`${mPref[1].toUpperCase()}${mPref[2].toLowerCase()}`);
+              vSet.add(`${mPref[1].toUpperCase()}${mPref[2].toUpperCase()}`);
+            }
+            const prevQ = getSupabase().from('commander_members').select('id').eq('venue_id', cardVenueId);
+            if (typeof prevQ?.overlaps === 'function') {
+              const { data: prevRows, error: prevErr } = await prevQ.overlaps('previous_qr_codes', [...vSet]).limit(1);
+              if (prevErr && String(prevErr.code || '') !== '42703') console.warn('[api/checkin/self] previous_qr_codes check warning:', prevErr.message || prevErr);
+              if (prevRows?.length > 0) {
+                return res.status(403).json({
+                  success: false,
+                  code: 'CARD_REVOKED',
+                  error: 'This Card Was Replaced. Please Use Your Replacement Card Or See The Front Desk.',
+                });
+              }
+            }
+          } catch { /* non-fatal */ }
           const { data: revRows, error: revErr } = await getSupabase()
             .from('commander_members')
             .select('id')
@@ -363,6 +404,7 @@ export default async function handler(req, res) {
     const { data: existingSessions, error: sessionError } = await getSupabase()
       .from('commander_table_sessions')
       .select('id, table_number, seat_number, status, started_at, time_allocated_minutes, time_added_minutes, paused_at, total_paused_minutes')
+      .eq('venue_id', member.venue_id)
       .eq('member_id', member.id)
       .in('status', ['active', 'paused', 'meal_break'])
       .limit(1);
@@ -492,14 +534,31 @@ export default async function handler(req, res) {
         } else {
           const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
           if (earned && typeof earned === 'object') {
+            const recentTierUp = !isRestricted
+              ? await syncMemberTierMilestone(getSupabase(), {
+                  venueId: member.venue_id,
+                  memberId: member.id,
+                  earned,
+                })
+              : null;
             data.play_rewards = {
               configured: earned.configured !== false,
               enabled: earned.enabled !== false,
               tier: earned.tier || 'Standard',
               tier_label: earned.tier_label || earned.tier || 'Standard',
+              tier_perk: earned.tier_perk || '',
+              tier_color: earned.tier_color || '#1054AE',
+              next_tier: earned.next_tier || null,
+              next_tier_label: earned.next_tier_label || null,
+              points_to_next: Number(earned.points_to_next || 0),
+              hours_to_next: Number(earned.hours_to_next || 0),
               program_name: earned.program_name || 'Earned Venue Rewards',
               points: Number(earned.points || 0),
               hours_played: Number(earned.hours ?? earned.hours_played ?? 0),
+              reset_cadence: earned.reset_cadence || 'lifetime',
+              promo_multiplier: Number(earned.promo_multiplier || 1),
+              promo_multiplier_label: earned.promo_multiplier_label || '',
+              ...(recentTierUp ? { recent_tier_up: recentTierUp } : {}),
             };
           }
         }
