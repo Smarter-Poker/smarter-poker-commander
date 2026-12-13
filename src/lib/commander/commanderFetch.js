@@ -17,8 +17,16 @@ import {
 export * from '@smarter-poker/commander-shared/lib/commander/commanderFetch';
 
 export async function commanderFetch(url, opts = {}) {
+  const isWin = typeof window !== 'undefined';
+  if (isWin && (!opts.method || opts.method === 'GET' || opts.method === 'get')) {
+    try {
+      if (!localStorage.commander_staff && localStorage.commander_device_credentials_v1) {
+        return (await import('./secondFactorRetry')).fetchWithPairedTvCredential(url, opts, sharedCommanderFetch);
+      }
+    } catch { /* ignore storage restrictions */ }
+  }
   const response = await sharedCommanderFetch(url, opts);
-  if (response.status !== 403 || typeof window === 'undefined') return response;
+  if (response.status !== 403 || !isWin) return response;
   // Loaded only on a 403: the retry is not part of any screen's first load.
   return (await import('./secondFactorRetry')).stepUpAfterRefusal(url, opts, response, sharedCommanderFetch);
 }

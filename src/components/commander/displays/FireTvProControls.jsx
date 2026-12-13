@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
-import { broadcastTvSignal } from '../../../lib/commander/tvRealtime';
+import { broadcastPairClaim, broadcastTvSignal } from '../../../lib/commander/tvRealtime';
 import { DISPLAY_MODE_OPTIONS } from '../../../lib/commander/displayHubOptions';
 import { TV_OVERSCAN_STEPS } from '../../../lib/commander/tvViewportFit';
 import { useQrImage } from '../../../lib/commander/useQrImage';
@@ -213,6 +213,7 @@ export function PairTvByCodeBar({
         setDeviceId('');
         setDeviceName('');
         broadcastChange('displays');
+        broadcastPairClaim(cleanCode);
         broadcastTvSignal(venueId, 'config', { pair_code: cleanCode });
         await onPaired?.();
       }

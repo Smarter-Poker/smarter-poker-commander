@@ -7,7 +7,8 @@
  * DELETE /api/commander/announcements?id=X                            - Delete announcement
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
-import { guardWriteStaff, verifyStaffSession } from '../../src/lib/commander/auth';
+import { guardWriteStaff } from '../../src/lib/commander/auth';
+import { resolveTvOrStaffRead } from '../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
@@ -64,11 +65,8 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'GET') {
-      const result = await verifyStaffSession(req);
-      if (result.error) {
-        return res.status(result.error.status || 401).json({ success: false, error: result.error });
-      }
-      const staff = result.staff;
+      const staff = await resolveTvOrStaffRead(req, res, getSupabase);
+      if (!staff) return;
       const requestedVenueId = req.query?.venue_id ?? staff.venue_id;
 
       if (requestedVenueId === undefined || requestedVenueId === null || requestedVenueId === '') {
@@ -80,8 +78,8 @@ export default async function handler(req, res) {
 
       try {
         const now = new Date();
-        const includeScheduled = req.query.include_scheduled === '1';
-        const includeExpired = req.query.include_expired === '1';
+        const includeScheduled = !staff.isDeviceCredential && req.query.include_scheduled === '1';
+        const includeExpired = !staff.isDeviceCredential && req.query.include_expired === '1';
         let listQuery = getSupabase()
           .from('commander_club_announcements')
           .select('*')

@@ -6,6 +6,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { captureException } from '../../../src/lib/commander/errorMonitoring';
 import { guardStaff, signWaitlistSelfToken } from '../../../src/lib/commander/auth';
+import { resolveTvOrStaffRead } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { denyUnlessAnyPermission, WAITLIST_FLOOR_KEYS } from '../../../src/lib/commander/roleGuard';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
@@ -52,8 +53,11 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    // Staff auth is required on every method (waitlist carries player names and phone numbers)
-    const _authResult = await guardStaff(req, res);
+    // Staff auth is required on writes; paired Wall TV kiosks may perform scoped,
+    // PII-redacted GET reads of the live active waitlist board.
+    const _authResult = req.method === 'GET'
+      ? await resolveTvOrStaffRead(req, res, getSupabase)
+      : await guardStaff(req, res);
     if (!_authResult) return;
 
     // ── GET: Return all active waitlist entries for the venue ──────────────
@@ -80,6 +84,12 @@ export default async function handler(req, res) {
         // passed or timed out in the last 24 hours, newest first, so the desk
         // can put a name back with its original place and wait time.
         const historyOnly = req.query.history === 'true' || req.query.history === '1';
+        if (_authResult.isDeviceCredential && (historyOnly || includeNoShow)) {
+          return res.status(403).json({
+            success: false,
+            error: { code: 'FORBIDDEN', message: 'Waitlist History Requires A Staff Session' },
+          });
+        }
         const statuses = historyOnly
           ? ['removed', 'passed']
           : (includeNoShow ? ['waiting', 'called', 'passed'] : ['waiting', 'called']);
@@ -118,7 +128,25 @@ export default async function handler(req, res) {
           : rows;
         const enrichedRows = !historyOnly && req.query.include_call_delivery === '1'
           ? await withCallDelivery(getSupabase(), venue_id, visibleRows) : visibleRows;
-        return res.status(200).json({ success: true, data: withHoldExpiry(enrichedRows, holdMinutes), hold_minutes: holdMinutes });
+        const withHold = withHoldExpiry(enrichedRows, holdMinutes);
+        const finalRows = _authResult.isDeviceCredential
+          ? withHold.map((row) => {
+              if (!row || typeof row !== 'object') return row;
+              const {
+                player_phone: _p1,
+                phone: _p2,
+                player_email: _e1,
+                email: _e2,
+                notes: _n,
+                member_id: _m,
+                player_id: _pid,
+                call_delivery_phone: _cdp,
+                ...safeRow
+              } = row;
+              return safeRow;
+            })
+          : withHold;
+        return res.status(200).json({ success: true, data: finalRows, hold_minutes: holdMinutes });
       } catch (error) {
         captureException(error, { action: 'waitlist_get', endpoint: '/api/commander/waitlist' });
         return res.status(500).json({

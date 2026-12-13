@@ -34,6 +34,7 @@ import {
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { broadcastTvPairClaimServer, broadcastTvSignalServer } from '../../../src/lib/commander/tvRealtimeServer';
 
 export const PAIR_CODE_TTL_MS = 15 * 60 * 1000;
 const PAIR_CODE_RE = /^[2-9A-HJ-NP-Z]{6}$/;
@@ -243,6 +244,8 @@ async function handleClaimPost(req, res, staff) {
       .maybeSingle();
 
     if (updErr) throw updErr;
+    broadcastTvPairClaimServer({ pairCode: code });
+    broadcastTvSignalServer({ venueId, event: 'config', payload: { pair_code: code, device_id: rawDeviceId } });
     return res.status(200).json({
       success: true,
       data: { display: updated, pair_code: code, device_id: rawDeviceId },
@@ -269,6 +272,8 @@ async function handleClaimPost(req, res, staff) {
     .maybeSingle();
 
   if (insErr) throw insErr;
+  broadcastTvPairClaimServer({ pairCode: code });
+  broadcastTvSignalServer({ venueId, event: 'config', payload: { pair_code: code, device_id: rawDeviceId } });
   return res.status(201).json({
     success: true,
     data: { display: created, pair_code: code, device_id: rawDeviceId },

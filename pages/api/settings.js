@@ -6,6 +6,8 @@
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../src/lib/commander/auth';
+import { resolveTvOrStaffRead } from '../../src/lib/commander/deviceCredential';
+import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColors, normalizeSdDeep, DESK_COLOR_KEYS } from '../../src/lib/commander/sdPalette';
@@ -554,6 +556,56 @@ export const MANAGER_ONLY_SETTINGS_KEYS = [
   'updated_by',
 ];
 
+const SAFE_TV_DESK_KEYS = [
+  'headerColor',
+  'accentColor',
+  'bgColor',
+  'cardBgColor',
+  'textColor',
+  'borderColor',
+  'logoUrl',
+  'tickerMessage',
+  'gameTypes',
+  'playerFontSize',
+  'waitlist_theme',
+  'display_slides',
+  'sdColors',
+];
+
+/**
+ * Minimal, zero-secret display settings projection for paired Wall TVs (`kiosk`).
+ * Never exposes PINs, owner/report emails, Twilio/Stripe config, vault/box
+ * balances, role permissions, or revocation lists.
+ */
+export function tvDisplaySettings(hydrated, venueRow, venueId) {
+  const rawDesk = hydrated?.desk_customization && typeof hydrated.desk_customization === 'object'
+    ? hydrated.desk_customization
+    : {};
+  const safeDesk = {};
+  for (const key of SAFE_TV_DESK_KEYS) {
+    if (rawDesk[key] !== undefined) safeDesk[key] = rawDesk[key];
+  }
+  const profile = venueProfileForDesk(venueRow, venueId);
+  return {
+    venue_id: hydrated?.venue_id ?? venueId,
+    room_open: hydrated?.room_open !== false,
+    club_logo_url: hydrated?.club_logo_url || '',
+    auto_refresh_interval: hydrated?.auto_refresh_interval ?? 30,
+    show_player_names_on_display: Boolean(hydrated?.show_player_names_on_display),
+    default_wait_time_per_player: hydrated?.default_wait_time_per_player ?? 15,
+    call_timeout_minutes: hydrated?.call_timeout_minutes ?? 10,
+    desk_customization: safeDesk,
+    venue_profile: {
+      id: profile.id,
+      name: profile.name,
+      city: profile.city,
+      state: profile.state,
+      timezone: profile.timezone,
+      public_waitlist_available: profile.public_waitlist_available,
+    },
+  };
+}
+
 /** The settings a role may read. Managers get everything. */
 export function settingsForRole(data, staff) {
   const myId = String(staff?.id || staff?.user_id || staff?.linked_user_id || '');
@@ -639,7 +691,7 @@ export default async function handler(req, res) {
     let interestListOnly = null;
     let quietHoursOnly = null;
     if (req.method === 'GET') {
-      staff = await guardStaff(req, res);
+      staff = await resolveTvOrStaffRead(req, res, getSupabase);
     } else if (req.method === 'PUT') {
       const bodyObj = req.body && typeof req.body === 'object' ? req.body : {};
       interestListOnly = interestListOnlyUpdate(bodyObj);
@@ -672,6 +724,9 @@ export default async function handler(req, res) {
 
     try {
       if (req.method === 'GET') {
+        if (req.query?.venue_id && denyCrossVenue(res, staff, { venue_id: req.query.venue_id }, 'Settings')) {
+          return;
+        }
         const [{ data: settings, error: settingsErr }, { data: venueRow, error: venueErr }] = await Promise.all([
           supabase
             .from('commander_venue_settings')
@@ -699,6 +754,13 @@ export default async function handler(req, res) {
         );
         const { allowed: hardStopAllowed } = await resolveVenueHardStopEligibility(supabase, staff.venue_id, venueRow);
         const hydrated = hardStopAllowed ? hydratedBase : maskHardStopFields(hydratedBase);
+
+        if (staff.isDeviceCredential) {
+          return res.status(200).json({
+            success: true,
+            data: tvDisplaySettings(hydrated, venueRow, staff.venue_id),
+          });
+        }
 
         return res.status(200).json({
           success: true,

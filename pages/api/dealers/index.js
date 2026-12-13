@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { resolveTvOrStaffRead } from '../../../src/lib/commander/deviceCredential';
 import { MANAGER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -28,7 +29,9 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    const staff = await guardStaff(req, res);
+    const staff = req.method === 'GET'
+      ? await resolveTvOrStaffRead(req, res, getSupabase)
+      : await guardStaff(req, res);
     if (!staff) return;
     // The dealer roster is managed from /commander/dealers, an owner/manager
     // screen. Any staff session (a dealer's tablet included) could add one.
@@ -56,7 +59,19 @@ export default async function handler(req, res) {
         .eq('venue_id', effectiveVenueId)
         .order('name');
       if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
-      return res.json({ success: true, data: { dealers: Array.isArray(data) ? data : [] } });
+      const rawDealers = Array.isArray(data) ? data : [];
+      const safeDealers = staff.isDeviceCredential
+        ? rawDealers.map((d) => ({
+            id: d.id,
+            venue_id: d.venue_id,
+            name: d.name,
+            is_active: d.is_active,
+            current_status: d.current_status,
+            break_started_at: d.break_started_at || null,
+            certified_games: Array.isArray(d.certified_games) ? d.certified_games : [],
+          }))
+        : rawDealers;
+      return res.json({ success: true, data: { dealers: safeDealers } });
     }
 
     if (req.method === 'POST') {

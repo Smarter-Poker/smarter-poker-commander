@@ -5,6 +5,8 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { resolveTvOrStaffRead } from '../../../src/lib/commander/deviceCredential';
+import { broadcastTvSignalServer } from '../../../src/lib/commander/tvRealtimeServer';
 import { denyUnlessRole, DISPLAY_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -37,7 +39,9 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const staff = await guardStaff(req, res);
+    const staff = req.method === 'GET'
+      ? await resolveTvOrStaffRead(req, res, getSupabase)
+      : await guardStaff(req, res);
     if (!staff) return;
 
     const rawVenueId = req.method === 'GET' ? req.query?.venue_id : req.body?.venue_id;
@@ -96,6 +100,7 @@ export default async function handler(req, res) {
       return res.status(500).json({ success: false, error: 'Failed To Save Display Slides' });
     }
 
+    broadcastTvSignalServer({ venueId, event: 'config', payload: { slides_updated: true } });
     return res.status(200).json({
       success: true,
       data: {

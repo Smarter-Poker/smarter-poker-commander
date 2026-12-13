@@ -26,11 +26,18 @@ export const TV_REALTIME_EVENTS = Object.freeze([
 
 export const TV_REALTIME_DEBOUNCE_MS = 500;
 const LOCAL_BROADCAST_CHANNEL = 'commander-tv-realtime';
+const LOCAL_PAIR_CHANNEL = 'commander-tv-pair-realtime';
 
 /** Canonical Supabase Realtime broadcast channel name for a venue's Wall TVs. */
 export function tvVenueChannelName(venueId) {
   const id = String(venueId ?? '').trim();
   return id ? `commander-tv-venue-${id}` : '';
+}
+
+/** Canonical Supabase Realtime broadcast channel name for a pending /tv pairing code. */
+export function tvPairChannelName(pairCode) {
+  const code = String(pairCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  return code.length === 6 ? `commander-tv-pair-${code}` : '';
 }
 
 /**
@@ -107,7 +114,7 @@ function subscribeVenueChannel(venueId, listener, onStatus) {
     if (supabase && typeof supabase.channel === 'function') {
       try {
         const ch = supabase.channel(tvVenueChannelName(key), {
-          config: { broadcast: { self: false } },
+          config: { broadcast: { self: false, ack: true } },
         });
         for (const evt of TV_REALTIME_EVENTS) {
           ch.on('broadcast', { event: evt }, (msg) => {
@@ -186,7 +193,7 @@ export function broadcastTvSignal(venueId, event, payload = {}) {
   if (supabase && typeof supabase.channel === 'function') {
     try {
       const tempChannel = supabase.channel(tvVenueChannelName(key), {
-        config: { broadcast: { self: false } },
+        config: { broadcast: { self: false, ack: true } },
       });
       let cleanedUp = false;
       const cleanupTempChannel = () => {
@@ -266,6 +273,96 @@ export function useTvRealtime(
   }, [venueId, debounceMs, enabled]);
 
   return { connected };
+}
+
+/**
+ * Emit a zero-secret wake-up signal for a pending /tv pairing code so the TV
+ * claims its minted device credential in <300ms instead of waiting for the 3s poll.
+ * Carries NO credentials or tokens — only `{ pair_code, ts }`.
+ */
+export function broadcastPairClaim(pairCode) {
+  const code = String(pairCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  const channelName = tvPairChannelName(code);
+  if (!channelName) return false;
+
+  const envelope = { pair_code: code, ts: Date.now() };
+  try {
+    broadcastSync(LOCAL_PAIR_CHANNEL, envelope);
+  } catch { /* ignore browser channel restriction */ }
+
+  if (supabase && typeof supabase.channel === 'function') {
+    try {
+      const tempChannel = supabase.channel(channelName, {
+        config: { broadcast: { self: false, ack: true } },
+      });
+      let cleanedUp = false;
+      const cleanupTempChannel = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        if (typeof supabase.removeChannel === 'function') {
+          try { supabase.removeChannel(tempChannel); } catch { /* ignore */ }
+        }
+      };
+      tempChannel.subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          Promise.resolve()
+            .then(() => tempChannel.send({ type: 'broadcast', event: 'paired', payload: envelope }))
+            .catch(() => { /* ignore transport failure */ })
+            .finally(cleanupTempChannel);
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          cleanupTempChannel();
+        }
+      });
+    } catch { /* ignore */ }
+  }
+  return true;
+}
+
+/**
+ * React hook for /tv to wake immediately when staff claims its 6-character code.
+ * Existing 3s HTTP polling remains active as resilient fallback.
+ */
+export function useTvPairRealtime(pairCode, onClaimed, { enabled = true } = {}) {
+  const onClaimedRef = useRef(onClaimed);
+  onClaimedRef.current = onClaimed;
+
+  useEffect(() => {
+    const code = String(pairCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+    const channelName = tvPairChannelName(code);
+    if (!enabled || !channelName) return undefined;
+
+    const triggerClaim = () => {
+      try { onClaimedRef.current?.(); } catch { /* isolate callback error */ }
+    };
+
+    const unsubLocal = listenBroadcast(LOCAL_PAIR_CHANNEL, (msg) => {
+      if (!msg || String(msg.pair_code || '').toUpperCase() !== code) return;
+      if (msg.ts && Date.now() - Number(msg.ts) > 15000) return;
+      triggerClaim();
+    });
+
+    let sbChannel = null;
+    if (supabase && typeof supabase.channel === 'function') {
+      try {
+        sbChannel = supabase.channel(channelName, {
+          config: { broadcast: { self: false, ack: true } },
+        });
+        sbChannel.on('broadcast', { event: 'paired' }, () => {
+          triggerClaim();
+        });
+        sbChannel.subscribe();
+      } catch {
+        sbChannel = null;
+      }
+    }
+
+    return () => {
+      unsubLocal();
+      if (sbChannel && supabase && typeof supabase.removeChannel === 'function') {
+        try { supabase.removeChannel(sbChannel); } catch { /* ignore */ }
+      }
+    };
+  }, [pairCode, enabled]);
 }
 
 export default useTvRealtime;

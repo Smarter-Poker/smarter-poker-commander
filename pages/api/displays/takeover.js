@@ -12,6 +12,8 @@
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../../src/lib/commander/auth';
+import { resolveTvOrStaffRead } from '../../../src/lib/commander/deviceCredential';
+import { broadcastTvSignalServer } from '../../../src/lib/commander/tvRealtimeServer';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -222,7 +224,9 @@ export default async function handler(req, res) {
     }
 
     const staff =
-      req.method === 'GET' ? await guardStaff(req, res) : await guardManager(req, res);
+      req.method === 'GET'
+        ? await resolveTvOrStaffRead(req, res, getSupabase)
+        : await guardManager(req, res);
     if (!staff) return;
 
     const venue_id =
@@ -342,6 +346,7 @@ export default async function handler(req, res) {
       } catch (logErr) {
         console.warn('TV emergency clear activity log warning:', logErr?.message || logErr);
       }
+      broadcastTvSignalServer({ venueId: venue_id, event: 'emergency', payload: { cleared: true } });
       return res.status(200).json({
         success: true,
         data: {
@@ -388,6 +393,7 @@ export default async function handler(req, res) {
         console.warn('TV takeover delete clear error:', upsertErr);
         return res.status(500).json({ success: false, error: 'Failed To Clear TV Takeover' });
       }
+      broadcastTvSignalServer({ venueId: venue_id, event: 'takeover', payload: { cleared: true } });
       return res.status(200).json({
         success: true,
         data: {
@@ -420,6 +426,7 @@ export default async function handler(req, res) {
         console.warn('Bilingual TV mode save error:', saveErr);
         return res.status(500).json({ success: false, error: 'Failed To Save Bilingual TV Mode' });
       }
+      broadcastTvSignalServer({ venueId: venue_id, event: 'config', payload: { bilingual_tv_mode: nextMode } });
       return res.status(200).json({
         success: true,
         data: {
@@ -520,6 +527,7 @@ export default async function handler(req, res) {
         console.warn('TV emergency activity log warning:', logErr?.message || logErr);
       }
 
+      broadcastTvSignalServer({ venueId: venue_id, event: 'emergency', payload: { active: true } });
       return res.status(200).json({
         success: true,
         data: {
@@ -635,6 +643,7 @@ export default async function handler(req, res) {
         console.warn('TV takeover activity log warning:', logErr?.message || logErr);
       }
 
+      broadcastTvSignalServer({ venueId: venue_id, event: 'takeover', payload: { kind, headline: cleanHeadline } });
       return res.status(200).json({
         success: true,
         data: {
@@ -703,6 +712,7 @@ export default async function handler(req, res) {
         console.warn('TV takeover clear activity log warning:', logErr?.message || logErr);
       }
 
+      broadcastTvSignalServer({ venueId: venue_id, event: 'takeover', payload: { cleared: true } });
       return res.status(200).json({
         success: true,
         data: {
@@ -760,6 +770,7 @@ export default async function handler(req, res) {
         console.warn('TV fleet reload activity log warning:', logErr?.message || logErr);
       }
 
+      broadcastTvSignalServer({ venueId: venue_id, event: 'force_reload', payload: { all: true } });
       return res.status(200).json({
         success: true,
         data: {
@@ -856,6 +867,8 @@ export default async function handler(req, res) {
         console.warn('TV reset activity log warning:', logErr?.message || logErr);
       }
 
+      broadcastTvSignalServer({ venueId: venue_id, event: 'config', payload: { reset_all: true } });
+      broadcastTvSignalServer({ venueId: venue_id, event: 'takeover', payload: { cleared: true } });
       return res.status(200).json({
         success: true,
         data: { active_takeover: null, reload_nonce: nextNonce, devices: results, failed },

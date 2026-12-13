@@ -6,6 +6,7 @@ import { floorTransaction } from '../../../src/lib/commander/floorOperationServe
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { resolveTvOrStaffRead } from '../../../src/lib/commander/deviceCredential';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -127,7 +128,9 @@ export default async function handler(req, res) {
       });
     }
 
-    const staff = await guardStaff(req, res);
+    const staff = req.method === 'GET'
+      ? await resolveTvOrStaffRead(req, res, getSupabase)
+      : await guardStaff(req, res);
     if (!staff) return;
 
     if (req.method === 'GET') {
@@ -187,7 +190,7 @@ async function handleGet(req, res, staff) {
       .map((d) => ({
         id: d.id,
         name: d.name,
-        employee_id: d.employee_id || null,
+        ...(staff.isDeviceCredential ? {} : { employee_id: d.employee_id || null }),
         current_status: d.current_status || 'available',
         certified_games: Array.isArray(d.certified_games) ? d.certified_games : [],
       }));
@@ -198,7 +201,7 @@ async function handleGet(req, res, staff) {
       .map((d) => ({
         id: d.id,
         name: d.name,
-        employee_id: d.employee_id || null,
+        ...(staff.isDeviceCredential ? {} : { employee_id: d.employee_id || null }),
         current_status: 'on_break',
         break_started_at: d.break_started_at || null,
         certified_games: Array.isArray(d.certified_games) ? d.certified_games : [],

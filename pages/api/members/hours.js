@@ -9,6 +9,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { resolveTvOrStaffRead } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -33,7 +34,7 @@ export default async function handler(req, res) {
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
-      const _g = await guardStaff(req, res); if (!_g) return;
+      const _g = await resolveTvOrStaffRead(req, res, getSupabase); if (!_g) return;
 
       res.setHeader('Cache-Control', 'private, no-store');
 
@@ -121,11 +122,15 @@ export default async function handler(req, res) {
               const sessionCount = sess ? sess.sessionCount : (m.total_visits || 0);
               const totalHours = Math.round((totalMinutes / 60) * 10) / 10; // 1 decimal
 
+              const safeLastName = _g.isDeviceCredential
+                  ? (m.last_name ? `${String(m.last_name).trim().charAt(0).toUpperCase()}.` : '')
+                  : m.last_name;
+
               return {
                   member_id: m.id,
                   first_name: m.first_name,
-                  last_name: m.last_name,
-                  member_number: m.member_number,
+                  last_name: safeLastName,
+                  ...(_g.isDeviceCredential ? {} : { member_number: m.member_number }),
                   photo_url: m.photo_url,
                   membership_tier: m.membership_tier,
                   visit_count: m.total_visits || 0,
@@ -174,11 +179,14 @@ export default async function handler(req, res) {
                   const totalHours = recordedHours > 0
                       ? Math.round(recordedHours * 10) / 10
                       : Math.round(((m.total_visits || 0) * 3) * 10) / 10;
+                  const safeLastName = _g.isDeviceCredential
+                      ? (m.last_name ? `${String(m.last_name).trim().charAt(0).toUpperCase()}.` : '')
+                      : m.last_name;
                   return {
                       member_id: m.id,
                       first_name: m.first_name,
-                      last_name: m.last_name,
-                      member_number: m.member_number,
+                      last_name: safeLastName,
+                      ...(_g.isDeviceCredential ? {} : { member_number: m.member_number }),
                       photo_url: m.photo_url,
                       membership_tier: m.membership_tier,
                       visit_count: m.total_visits || 0,

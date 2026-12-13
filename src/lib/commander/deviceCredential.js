@@ -35,7 +35,7 @@
  * as valid, and a settings read that errors is "could not tell", which refuses.
  */
 import crypto from 'crypto';
-import { deriveSessionSubkey, verifyStaffSession } from './auth';
+import { deriveSessionSubkey, guardStaff, verifyStaffSession } from './auth';
 import { patchDeskKeyIfUnchanged } from './deskCustomizationWrite';
 
 export const DEVICE_CREDENTIAL_HEADER = 'x-device-credential';
@@ -528,6 +528,63 @@ export async function resolveFloorCaller(req, supabase) {
 }
 
 /**
+ * Authorize a READ-ONLY (`GET`) TV display route accepting either:
+ *   1) a verified staff session (`guardStaff`), OR
+ *   2) a verified, non-revoked paired Wall TV floor credential (`kind: 'kiosk'`
+ *      via `x-device-credential`, strictly scoped to `venue_id`).
+ *
+ * Security invariants:
+ *   - NEVER accepts device credentials on non-GET methods (delegates to `guardStaff`).
+ *   - Fails closed (401/503) when a presented device credential is invalid,
+ *     expired, revoked, or unverifiable.
+ *   - Rejects non-kiosk (`tablet`) credentials with 403 unless `allowTablet: true`.
+ *   - Returned device caller carries `{ venue_id, role: 'tv_display', isDeviceCredential: true, device }`
+ *     so `denyCrossVenue` enforces venue isolation and staff role guards fail closed.
+ */
+export async function resolveTvOrStaffRead(req, res, supabaseOrFactory, { allowTablet = false } = {}) {
+  if (req?.method !== 'GET') {
+    return guardStaff(req, res);
+  }
+  const hasDeviceHeader = Boolean(headerValue(req, DEVICE_CREDENTIAL_HEADER));
+  if (!hasDeviceHeader) {
+    return guardStaff(req, res);
+  }
+
+  const supabase = typeof supabaseOrFactory === 'function' ? supabaseOrFactory() : supabaseOrFactory;
+  const caller = await resolveFloorCaller(req, supabase);
+  if (caller.kind === 'staff') {
+    return caller.staff;
+  }
+  if (caller.kind === 'error') {
+    res.status(caller.error?.status || 401).json({
+      success: false,
+      error: caller.error || DEVICE_ERRORS.invalid,
+    });
+    return null;
+  }
+  if (caller.kind === 'device') {
+    const allowed = caller.device?.kind === 'kiosk' || (allowTablet && caller.device?.kind === 'tablet');
+    if (!allowed) {
+      res.status(403).json({
+        success: false,
+        error: {
+          code: 'DEVICE_KIND_FORBIDDEN',
+          message: 'Paired Wall TV Credential Required For Display Feeds',
+        },
+      });
+      return null;
+    }
+    return {
+      venue_id: caller.venue_id,
+      role: 'tv_display',
+      isDeviceCredential: true,
+      device: caller.device,
+    };
+  }
+  return guardStaff(req, res);
+}
+
+/**
  * Privacy-safe display name: "First L." from a stored full name, a single
  * name as is, "Player" when there is none. The same rule the TV feed
  * (displays/[deviceId]/content.js) and the public waitlist already apply.
@@ -559,6 +616,7 @@ const deviceCredential = {
   revokeTableDeviceCredentials,
   revokeSingleDeviceCredential,
   resolveFloorCaller,
+  resolveTvOrStaffRead,
   shortDisplayName,
 };
 export default deviceCredential;
