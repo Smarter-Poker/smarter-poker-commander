@@ -6,6 +6,8 @@
  * and `/api/compliance/id-retention-purge`.
  */
 
+import { businessDateKey, browserTimeZone } from './businessDate';
+
 export const DEFAULT_ID_SECURITY = Object.freeze({
   minimum_age: 21,
   require_front_and_back: true,
@@ -102,12 +104,16 @@ export function normalizeIdSecurityConfig(raw) {
   };
 }
 
+function defaultTodayDateKey() {
+  return businessDateKey(new Date(), browserTimeZone()) || businessDateKey();
+}
+
 /**
  * Compute exact integer age in years from a `YYYY-MM-DD` date of birth
- * compared against `todayDateKey` (`YYYY-MM-DD`, defaults to UTC today).
+ * compared against `todayDateKey` (`YYYY-MM-DD`, defaults to local/venue today).
  * Returns null if `dobStr` is missing or not a valid calendar date.
  */
-export function computeAgeYears(dobStr, todayDateKey = new Date().toISOString().slice(0, 10)) {
+export function computeAgeYears(dobStr, todayDateKey = defaultTodayDateKey()) {
   if (typeof dobStr !== 'string') return null;
   const dm = ISO_DATE_RE.exec(dobStr.trim());
   const tm = ISO_DATE_RE.exec(String(todayDateKey || '').trim());
@@ -129,7 +135,7 @@ export function computeAgeYears(dobStr, todayDateKey = new Date().toISOString().
 }
 
 /** True strictly when a `YYYY-MM-DD` date is before `todayDateKey`. */
-export function isIsoDateInPast(dateStr, todayDateKey = new Date().toISOString().slice(0, 10)) {
+export function isIsoDateInPast(dateStr, todayDateKey = defaultTodayDateKey()) {
   if (typeof dateStr !== 'string') return false;
   const clean = dateStr.trim();
   const today = String(todayDateKey || '').trim();

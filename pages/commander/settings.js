@@ -54,7 +54,7 @@ const SettingsTabletOpsPanel = dynamic(
 );
 import { apiData, apiFailed, apiError, asArray, isPlainObject, readJson } from '../../src/lib/commander/apiShape';
 import s from '../../src/components/commander/settings/SettingsPage.module.css';
-import { FLOOR_ALERT_SWITCHES, floorAlertSwitches, extractTabletOps } from '../../src/lib/commander/floorAttentionConfig';
+import { FLOOR_ALERT_SWITCHES, floorAlertSwitches, extractTabletOps, extractIdSecurity } from '../../src/lib/commander/floorAttentionConfig';
 import {
   FLOOR_PERMISSION_KEYS,
   FLOOR_PERMISSION_LABELS,
@@ -71,6 +71,10 @@ const AppearanceThemePanel = dynamic(
 );
 const MemberCardStickerPanel = dynamic(
   () => import('../../src/components/commander/settings/MemberCardStickerPanel'),
+  { ssr: false }
+);
+const IdSecuritySettingsPanel = dynamic(
+  () => import('../../src/components/commander/settings/IdSecuritySettingsPanel'),
   { ssr: false }
 );
 
@@ -399,6 +403,7 @@ export default function CommanderSettingsPage() {
   // Settings & Venue profile state
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [tabletOps, setTabletOps] = useState(null);
+  const [idSecurityConfig, setIdSecurityConfig] = useState(null);
   const [venueProfile, setVenueProfile] = useState(DEFAULT_PROFILE);
   const [savedSnapshot, setSavedSnapshot] = useState({ settings: DEFAULT_SETTINGS, profile: DEFAULT_PROFILE });
 
@@ -563,6 +568,7 @@ export default function CommanderSettingsPage() {
 
     setSettings(nextSettings);
     setTabletOps(extractTabletOps(d));
+    setIdSecurityConfig(extractIdSecurity(d));
     setVenueProfile(nextProfile);
     if (typeof d.hard_stop_available === 'boolean') {
       setServerHardStopAvailable(d.hard_stop_available);
@@ -612,12 +618,13 @@ export default function CommanderSettingsPage() {
 
   const lastLocalSubpanelSaveAtRef = useRef(0);
   const tabletOpsDirtyRef = useRef(false);
+  const idSecurityDirtyRef = useRef(false);
 
   // Cross-tab + cross-device sync — NEVER silently clobber unsaved edits!
   const syncSettings = useCallback(() => {
     if (!venueId) return;
     if (Date.now() - lastLocalSubpanelSaveAtRef.current < 3000) return;
-    if (isDirtyRef.current || tabletOpsDirtyRef.current) {
+    if (isDirtyRef.current || tabletOpsDirtyRef.current || idSecurityDirtyRef.current) {
       setRemoteUpdatePending(true);
       return;
     }
@@ -2169,6 +2176,22 @@ export default function CommanderSettingsPage() {
                 this sign-in; the cage and staff routes ask for it once their
                 role's policy row is ON. */}
             {currentTab.id === 'security' && <StaffTwoFactorPanel />}
+            {currentTab.id === 'security' && canManageSettings && (
+              <IdSecuritySettingsPanel
+                venueId={venueId}
+                initialIdSecurity={idSecurityConfig}
+                controlsDisabled={controlsDisabled}
+                canManageSettings={canManageSettings}
+                settingsLoaded={settingsLoaded}
+                onDirtyChange={(dirty) => { idSecurityDirtyRef.current = Boolean(dirty); }}
+                onLocalSave={() => { lastLocalSubpanelSaveAtRef.current = Date.now(); }}
+                onSaved={(nextCfg) => {
+                  lastLocalSubpanelSaveAtRef.current = Date.now();
+                  setIdSecurityConfig(nextCfg);
+                  broadcastChange('settings');
+                }}
+              />
+            )}
 {/* Security Gate Toggle (OWNER ONLY) */}
             {staff.role === 'owner' && (
               <section className="cmd-panel">
