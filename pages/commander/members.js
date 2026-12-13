@@ -32,7 +32,10 @@ import {
   decodeM280FlatbedFrame,
   getSharedFlatbedScanner,
 } from '@smarter-poker/commander-shared/lib/idscan/m280Flatbed.mjs';
-import { encodeEphemeralIdCanvas } from '@smarter-poker/commander-shared/lib/idscan/ephemeralIdImage.mjs';
+import {
+  encodeEphemeralIdCanvas,
+  encodeIdPortraitPhoto,
+} from '@smarter-poker/commander-shared/lib/idscan/ephemeralIdImage.mjs';
 const AddMemberModal = dynamic(() => import('../../src/components/commander/members/AddMemberModal'), { ssr: false });
 import ScanMemberModal from '../../src/components/commander/members/ScanMemberModal';
 import useDebounce from '../../src/hooks/useDebounce';
@@ -404,7 +407,7 @@ export default function MembersPage() {
     }
   };
 
-  const handleScannedIdFields = useCallback(async (fields, meta = {}, idImages = null) => {
+  const handleScannedIdFields = useCallback(async (fields, meta = {}, idImages = null, extra = {}) => {
     if (!fields || !Object.keys(fields).length) {
       setToast({ type: 'error', text: 'That Scan Could Not Be Read As An ID.' });
       return false;
@@ -443,7 +446,14 @@ export default function MembersPage() {
       setSelectedMember(null);
       setShowScanModal(false);
       setOpenAddWithScanner(false);
-      setPendingScannedId({ fields, meta, source: 'scanner', ...(idImages ? { idImages } : {}) });
+      setPendingScannedId({
+        fields,
+        meta,
+        source: 'scanner',
+        ...(idImages ? { idImages } : {}),
+        ...(extra?.portraitPhotoUrl ? { portraitPhotoUrl: extra.portraitPhotoUrl } : {}),
+        ...(extra?.flatbedSide ? { flatbedSide: extra.flatbedSide } : {}),
+      });
       setShowAddModal(true);
       const scannedName = `${fields.first_name || ''} ${fields.last_name || ''}`.trim();
       setToast({
@@ -508,6 +518,8 @@ export default function MembersPage() {
         return;
       }
       let flatbedImages = null;
+      let portraitPhotoUrl = null;
+      const sideKey = (decoded.via === 'face' || decoded.mode === 'face') ? 'front' : 'back';
       if (rgbaSnapshot && frame.width > 0 && frame.height > 0) {
         const rendered = renderM280FrameToCanvases(
           rgbaSnapshot,
@@ -519,15 +531,20 @@ export default function MembersPage() {
           try {
             const encoded = encodeEphemeralIdCanvas(rendered.croppedCanvas);
             if (encoded) {
-              const sideKey = (decoded.via === 'face' || decoded.mode === 'face') ? 'front' : 'back';
               flatbedImages = { [sideKey]: encoded };
+            }
+            if (sideKey === 'front') {
+              portraitPhotoUrl = encodeIdPortraitPhoto(rendered.croppedCanvas);
             }
           } finally {
             rendered.dispose();
           }
         }
       }
-      await handleScannedIdFields(decoded.fields, decoded.meta || {}, flatbedImages);
+      await handleScannedIdFields(decoded.fields, decoded.meta || {}, flatbedImages, {
+        portraitPhotoUrl,
+        flatbedSide: sideKey,
+      });
     } finally {
       flatbedDecodingRef.current = false;
       setFlatbedDecoding(false);
@@ -1177,8 +1194,8 @@ export default function MembersPage() {
                               <td className="px-4 py-3">
                                 <div className="flex items-center gap-3">
                                   <div className="w-9 h-9 bg-[#132A42] rounded-full flex items-center justify-center flex-shrink-0 overflow-hidden">
-                                    {m.photo_url
-                                      ? <Image src={m.photo_url} alt="" width={36} height={36} className="w-9 h-9 rounded-full object-cover" />
+                                    {(m.effective_photo_url || m.photo_url)
+                                      ? <Image src={m.effective_photo_url || m.photo_url} alt="" width={36} height={36} unoptimized className="w-9 h-9 rounded-full object-cover" />
                                       : <User className="w-4 h-4 text-[#BDD0E2]" />}
                                   </div>
                                   <div>
@@ -1292,8 +1309,8 @@ export default function MembersPage() {
                           <div className="cmd-member-identity">
                             <div className="flex items-center gap-3 flex-1 min-w-0 text-left">
                               <div className="cmd-member-avatar w-10 h-10 bg-[#132A42] rounded-full flex items-center justify-center flex-shrink-0 overflow-hidden">
-                                {m.photo_url
-                                  ? <Image src={m.photo_url} alt="" width={40} height={40} className="w-10 h-10 rounded-full object-cover" />
+                                {(m.effective_photo_url || m.photo_url)
+                                  ? <Image src={m.effective_photo_url || m.photo_url} alt="" width={40} height={40} unoptimized className="w-10 h-10 rounded-full object-cover" />
                                   : <User className="w-5 h-5 text-[#BDD0E2]" />}
                               </div>
                               <div className="flex-1 min-w-0">
@@ -1385,6 +1402,7 @@ export default function MembersPage() {
             }}
             onSubmit={handleMemberCreated}
             venueId={venueId}
+            venueName={venueName}
             initialIdData={pendingScannedId}
             initialOpenScanner={openAddWithScanner}
           />
