@@ -129,10 +129,19 @@ select pg_temp.check((select (out->>'venues')::int = 7 from nightly1), 'every ve
 -- Venue 24's change is found only by a full walk; on a Sunday (UTC) the nightly makes one.
 select pg_temp.check((select (out->>'failed')::int = case when extract(isodow from now() at time zone 'UTC') = 7 then 5 else 4 end from nightly1),
   'broken venues failed: 9, 21, 22, 23 (and 24 on a Sunday)');
+-- On a Sunday (UTC), commander_audit_chain_nightly() runs the full walk first;
+-- for venue 21 (whose link 2 was tampered and rehashed), the full walk breaks
+-- at link 3 ('A Link Does Not Follow The Row Before It') whereas the Mon-Sat
+-- checkpoint walk catches link 2 ('A Checkpointed Link Was Changed').
 select pg_temp.check((select count(*) = 1 from ca_drift_incidents where source = 'commander_audit_chain_nightly'
   and severity = 'critical' and classification = 'unauthorized_adjustment' and layer = 'reporting'
-  and dedupe_key = 'commander-audit-chain:venue-21:seq-2' and (metadata->>'venue_key')::int = 21
-  and metadata->>'reason' = 'A Checkpointed Link Was Changed'
+  and dedupe_key = case when extract(isodow from now() at time zone 'UTC') = 7
+                        then 'commander-audit-chain:venue-21:seq-3'
+                        else 'commander-audit-chain:venue-21:seq-2' end
+  and (metadata->>'venue_key')::int = 21
+  and metadata->>'reason' = case when extract(isodow from now() at time zone 'UTC') = 7
+                                 then 'A Link Does Not Follow The Row Before It'
+                                 else 'A Checkpointed Link Was Changed' end
   and suspected_cause like 'Commander audit chain for venue key 21 failed%'), 'the tampered checkpointed row raised a critical alert');
 select pg_temp.check((select count(*) = 1 from ca_drift_incidents where dedupe_key = 'commander-audit-chain:venue-23:seq-2'
   and entity_id = (select id from commander_audit_logs where venue_id = 23 and chain_seq = 2)), 'the alert names the changed row');
@@ -140,7 +149,10 @@ select pg_temp.check((select count(*) = 0 from ca_drift_incidents where metadata
 select pg_temp.check((select count(*) = 7 from commander_audit_chain_anchors where anchor_date = (now() at time zone 'UTC')::date), 'one anchor per venue key');
 select pg_temp.check((select a.head_seq = 5 and a.head_hash = l.entry_hash and a.verified and a.reason is null
   from commander_audit_chain_anchors a join commander_audit_logs l on l.venue_id = 7 and l.chain_seq = 5 where a.venue_key = 7), 'venue 7 anchor is its verified head');
-select pg_temp.check((select not verified and head_seq = 3 and reason = 'A Checkpointed Link Was Changed'
+select pg_temp.check((select not verified and head_seq = 3
+  and reason = case when extract(isodow from now() at time zone 'UTC') = 7
+                    then 'A Link Does Not Follow The Row Before It'
+                    else 'A Checkpointed Link Was Changed' end
   from commander_audit_chain_anchors where venue_key = 21), 'a broken venue is anchored as it stands, marked unverified');
 select pg_temp.check((select detail->>'pass' = 'false' and (detail->>'failed')::int >= 4 from ca_detector_runs
   where detector = 'commander_audit_chain_nightly' order by id desc limit 1), 'the run is recorded for the detector watch');
@@ -148,7 +160,10 @@ select pg_temp.check((select detail->>'pass' = 'false' and (detail->>'failed')::
 -- A second run the same day folds into the open alerts and appends no anchors.
 create temp table nightly2 as select commander_audit_chain_nightly() as out;
 select pg_temp.check((select count(*) = 7 from commander_audit_chain_anchors), 'no second anchor on the same day');
-select pg_temp.check((select occurrences = 2 from ca_drift_incidents where dedupe_key = 'commander-audit-chain:venue-21:seq-2'), 'the same break is one alert seen twice');
+select pg_temp.check((select occurrences = 2 from ca_drift_incidents
+  where dedupe_key = case when extract(isodow from now() at time zone 'UTC') = 7
+                          then 'commander-audit-chain:venue-21:seq-3'
+                          else 'commander-audit-chain:venue-21:seq-2' end), 'the same break is one alert seen twice');
 
 -- The full walk on request (what Sundays do) raises venue 24.
 set commander.audit_chain_full_walk = 'on';

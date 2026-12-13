@@ -135,8 +135,8 @@ async function updatePromotion(req, res, id, staff) {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const updates = {};
     const allowedFields = [
-      'name', 'description', 'promotion_type', 'promo_type', 'prize_type', 'prize_value',
-      'prize_description', 'prize_amount', 'start_date', 'end_date', 'days_of_week',
+      'name', 'description', 'promotion_type', 'prize_type', 'prize_value',
+      'prize_description', 'start_date', 'end_date', 'days_of_week',
       'days_active', 'start_time', 'end_time', 'frequency', 'is_recurring',
       'min_stakes', 'min_hours_played', 'min_buyin', 'game_types', 'qualifying_hands',
       'status', 'is_active', 'is_featured', 'image_url', 'terms_conditions',
@@ -148,6 +148,14 @@ async function updatePromotion(req, res, id, staff) {
         updates[field] = body[field];
       }
     });
+    // Map legacy payload aliases onto real commander_promotions columns so
+    // PostgREST PGRST204 (nonexistent column) can never occur.
+    if (updates.promotion_type === undefined && body.promo_type !== undefined) {
+      updates.promotion_type = body.promo_type;
+    }
+    if (updates.prize_value === undefined && body.prize_amount !== undefined) {
+      updates.prize_value = body.prize_amount;
+    }
 
     if (Object.keys(updates).length === 0) {
       return res.status(400).json({ success: false, error: 'No Updates Provided' });
@@ -157,20 +165,20 @@ async function updatePromotion(req, res, id, staff) {
     if (normalizedUpdates.error) {
       return res.status(400).json({ success: false, error: normalizedUpdates.error });
     }
-    Object.assign(updates, normalizedUpdates.value);
+    const finalUpdates = { ...normalizedUpdates.value };
 
     // PR-P0-4: Keep status and is_active strictly synchronized
-    if (updates.status !== undefined && updates.is_active === undefined) {
-      updates.is_active = updates.status === 'active';
-    } else if (updates.is_active !== undefined && updates.status === undefined) {
-      updates.status = updates.is_active ? 'active' : 'paused';
+    if (finalUpdates.status !== undefined && finalUpdates.is_active === undefined) {
+      finalUpdates.is_active = finalUpdates.status === 'active';
+    } else if (finalUpdates.is_active !== undefined && finalUpdates.status === undefined) {
+      finalUpdates.status = finalUpdates.is_active ? 'active' : 'paused';
     }
 
-    updates.updated_at = new Date().toISOString();
+    finalUpdates.updated_at = new Date().toISOString();
 
     const { data: promotion, error } = await getSupabase()
       .from('commander_promotions')
-      .update(updates)
+      .update(finalUpdates)
       .eq('id', id)
       .select(`
         *,

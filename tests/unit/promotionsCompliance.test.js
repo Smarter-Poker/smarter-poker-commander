@@ -17,6 +17,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 import { resetWithExtras } from './helpers/cmdbHarness';
 import { installDeskPatch } from './helpers/cmdRpcHarness';
+import { businessDateKey } from '../../src/lib/commander/businessDate';
 
 const mockSendWebPush = vi.fn(async () => ({ sent: 1, failed: 0 }));
 
@@ -793,12 +794,7 @@ describe('8. Close-Day Promo & Jackpot Tie-Out', () => {
 
     const startIso = new Date(Date.now() - 3600000).toISOString();
     const endIso = new Date(Date.now() + 3600000).toISOString();
-    const todayKey = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Chicago',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date());
+    const todayKey = businessDateKey(new Date(), { timeZone: 'America/Chicago', rolloverHour: 0 });
 
     const tieOut = await computeDayPromotionsTieOut(harness.client(), VENUE, todayKey, {
       timeZone: 'America/Chicago',
