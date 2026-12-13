@@ -391,6 +391,30 @@ export function classifyTvHealth(device, nowMs = Date.now()) {
   };
 }
 
+export const DEFAULT_TV_AUTOMATION = Object.freeze({
+  auto_dim_when_room_closed: false,
+  auto_high_hand_takeover: false,
+  auto_bbj_takeover: false,
+  auto_tournament_takeover: false,
+  auto_new_game_takeover: false,
+  high_hand_takeover_zone: '',
+});
+
+export function normalizeTvAutomation(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const rawZone = typeof src.high_hand_takeover_zone === 'string'
+    ? src.high_hand_takeover_zone.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32)
+    : '';
+  return {
+    auto_dim_when_room_closed: src.auto_dim_when_room_closed === true,
+    auto_high_hand_takeover: src.auto_high_hand_takeover === true,
+    auto_bbj_takeover: src.auto_bbj_takeover === true,
+    auto_tournament_takeover: src.auto_tournament_takeover === true,
+    auto_new_game_takeover: src.auto_new_game_takeover === true,
+    high_hand_takeover_zone: rawZone,
+  };
+}
+
 /**
  * Claim a per-TV hard_repair_nonce in sessionStorage (single-shot guard so a
  * remote cache clear + repair never triggers an infinite reload loop).

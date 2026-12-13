@@ -216,7 +216,7 @@ describe('Phase C — Hardware APK Telemetry, OLED Burn-In Saver, Offline Cache,
       },
     });
     expect(setAuto.statusCode).toBe(200);
-    expect(setAuto.body.data.tv_automation).toEqual({
+    expect(setAuto.body.data.tv_automation).toMatchObject({
       auto_dim_when_room_closed: true,
       auto_high_hand_takeover: true,
       high_hand_takeover_zone: 'cash_floor',

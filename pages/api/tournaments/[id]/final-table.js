@@ -13,6 +13,7 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 import { runInBatches } from '../../../../src/lib/commander/batchAsync';
+import { maybeTriggerAutomatedTvTakeover } from '../../../../src/lib/commander/tvAutoTakeover';
 
 let _supabase = null;
 function getSupabase() {
@@ -302,6 +303,20 @@ export default async function handler(req, res) {
             (releasedRows || []).forEach(r => tablesReleased.push(r.table_number));
           }
         }
+      }
+
+      if (moveErrors.length === 0) {
+        await maybeTriggerAutomatedTvTakeover(getSupabase(), {
+          venueId: tournament.venue_id,
+          flagKey: 'auto_tournament_takeover',
+          kind: 'break',
+          headline: `${tournament.name || 'Tournament'} Final Table Set!`,
+          subtext: `Table ${targetTable} With ${activeEntries.length} Remaining Players`,
+          durationSeconds: 20,
+          targetZoneOverride: '',
+          actor: _g.display_name || _g.name || 'Tournament Director',
+          updatedBy: _g.id || null,
+        });
       }
 
       return res.status(200).json({
