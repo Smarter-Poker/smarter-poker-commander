@@ -810,3 +810,102 @@ test('Phase 6 Hardening: rejects invalid Desk Routing IP, reprints Audit Log on 
   await page.goto('/commander/downloads');
   await expect(page.locator('[data-desktop-runtime]')).toContainText('Up To Date (1.1.7)');
 });
+
+test('Print Station holds an uncertain batch and queues only the selected missing copy', async ({ page, context, baseURL }) => {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
+  await installStaffSession(context, { withMockStarPrinter: true });
+  const actions: string[] = [];
+  let suppliedCopies: Array<Record<string, unknown>> = [];
+  type Job = {
+    id: string, venue_id: number, job_type: string, status: string, title: string,
+    receipt_count: number, created_at: string, payload: Record<string, unknown>,
+    source?: string, error?: string,
+  };
+  const issued = new Date().toISOString();
+  const parent: Job = {
+    id: 'job-review-original', venue_id: 990001, job_type: 'buyin', status: 'queued',
+    title: 'QA Tournament Receipt', receipt_count: 3, created_at: issued,
+    payload: { receipts: ['CUSTOMER COPY', 'DEALER COPY', 'CASINO COPY'].map((copyLabel) => ({
+      copyLabel, venue_name: 'Fixture Poker Club', tournament_name: 'QA Tournament',
+      player_name: 'Sample Player', buyin_amount: 100, table_number: 12, seat_number: 4, timestamp: issued,
+    })) },
+  };
+  let child: Job | null = null;
+  let copyIndex: number | null = null;
+
+  // The first copy is sent. Every transfer for the second copy fails until staff
+  // selects the third copy for recovery. Fixture APIs are kept off the network.
+  await context.addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', async () => {
+      const fixture = window as unknown as Record<string, any>;
+      const usb = (navigator as unknown as Record<string, any>).usb;
+      if (!usb) return;
+      const devices = await usb.getDevices();
+      const device = devices[0];
+      if (!device) return;
+      const send = device.transferOut.bind(device);
+      device.transferOut = async (...args: unknown[]) => {
+        if (!fixture.__allowRecovery && fixture.__starUsbLog?.length === 1) {
+          throw new Error('Synthetic write timed out');
+        }
+        return send(...args);
+      };
+    }, { once: true });
+  });
+
+  await context.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort('blockedbyclient');
+    if (!url.pathname.startsWith('/api/')) return route.continue();
+    const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+    if (path === '/print-jobs') {
+      const jobs = child ? [parent, child] : [parent];
+      return route.fulfill({ json: { success: true, data: { jobs: jobs.filter((job) =>
+        (url.searchParams.get('status') || 'queued').split(',').includes(job.status)
+      ) } } });
+    }
+    if (path.startsWith('/print-jobs/')) {
+      const job = path.endsWith(parent.id) ? parent : child;
+      if (!job) return route.fulfill({ status: 404, json: { success: false } });
+      if (route.request().method() === 'POST') {
+        const request = route.request().postDataJSON();
+        actions.push(`${job.id}:${request.action}`);
+        if (request.action === 'claim') job.status = 'printing';
+        if (request.action === 'printed') job.status = 'printed';
+        if (request.action === 'review') {
+          suppliedCopies = request.copies;
+          expect(request.sent).toBe(1);
+          expect(request.uncertain).toBe(true);
+          job.error = 'Printer Delivery Needs Review';
+          job.payload.print_delivery_review = { copies: suppliedCopies.map((receipt, index) => ({
+            receipt, state: index === 0 ? 'sent' : index === 1 ? 'unknown' : 'unsent',
+          })) };
+        }
+        if (request.action === 'recover_copy') {
+          copyIndex = request.copy_index;
+          child = {
+            ...parent, id: 'job-review-child', status: 'queued', error: undefined,
+            receipt_count: 1, source: 'print_recovery',
+            payload: { receipts: [{ ...suppliedCopies[copyIndex!], receipt_kind: 'prepared_print_copy' }], print_role: 'tournament' },
+          };
+          return route.fulfill({ json: { success: true, data: { job: child } } });
+        }
+      }
+      return route.fulfill({ json: { success: true, data: { job } } });
+    }
+    return route.fulfill({ json: { success: true, data: {} } });
+  });
+
+  await page.goto('/commander/print-station');
+  const review = page.getByRole('region', { name: 'Receipt Copy Review' });
+  await expect(review).toBeVisible();
+  await expect(review.getByText('Delivery Unknown', { exact: true })).toBeVisible();
+  await expect(review.getByText('Not Sent', { exact: true })).toBeVisible();
+  expect(actions).toEqual(['job-review-original:claim', 'job-review-original:review']);
+  await page.evaluate(() => { (window as unknown as Record<string, unknown>).__allowRecovery = true; });
+  await review.getByRole('button', { name: 'Queue Missing Copy' }).click();
+  await expect.poll(() => copyIndex).toBe(2);
+  await expect.poll(() => actions).toContain('job-review-child:printed');
+  expect(actions).not.toContain('job-review-original:printed');
+  expect(actions).not.toContain('job-review-original:requeue');
+});
