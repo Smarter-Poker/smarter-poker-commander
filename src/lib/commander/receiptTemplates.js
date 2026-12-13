@@ -21,6 +21,7 @@
  * caller can requeue instead of silently losing the cards.
  */
 
+import { PREPARED_PRINT_COPY } from './printDeliveryReview';
 import { resolveConfiguredReceiptCopies } from './receiptCopyPolicy';
 import { qrSymbol } from './qrSymbol';
 import QRCode from 'qrcode';
@@ -195,6 +196,21 @@ body { font-family: Arial, Helvetica, sans-serif; background: #fff; color: #000;
 .customer-copy { text-align: center; font-size: 13px; font-weight: bold; letter-spacing: 1px; margin-top: 4mm; }
 `.trim();
 
+const NARROW_SEAT_CHANGE_CSS = `
+@page { margin: 0; size: 58mm auto; }
+.card { width: 52mm; padding: 4mm 2.5mm 5mm; }
+.venue-name { font-size: 18px; letter-spacing: 0.5px; overflow-wrap: anywhere; }
+.venue-location, .receipt-type { font-size: 11px; }
+.tourn-name { font-size: 15px; overflow-wrap: anywhere; }
+.field-label { min-width: 13mm; font-size: 12px; }
+.field-val { font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
+.boxes { gap: 5mm; margin: 4mm 0; }
+.box-wrap, .box-num { width: 18mm; }
+.box-title, .moved-from, .footer-line, .customer-copy { font-size: 11px; }
+.box-num { font-size: 24px; padding: 2mm 0; }
+.info-row { font-size: 12px; }
+`.trim();
+
 /** One physical card for one move. */
 function seatChangeCardFragment(r, copyLabel) {
   const receipt = r || {};
@@ -246,7 +262,9 @@ export function buildSeatChangeCardsHtml(receipts, options = {}) {
     .map(r => copies.map(label => seatChangeCardFragment(r, label)).join('\n'))
     .join('\n');
 
-  return htmlDoc(options.title || 'Seat Change Cards', SEAT_CHANGE_CSS, body);
+  const paperWidth = options.paperWidth || readStoredPosSettings().paperWidth;
+  const css = paperWidth === '58mm' ? `${SEAT_CHANGE_CSS}\n${NARROW_SEAT_CHANGE_CSS}` : SEAT_CHANGE_CSS;
+  return htmlDoc(options.title || 'Seat Change Cards', css, body);
 }
 
 /* ── Tournament Buy-In Receipt (3 Standard Casino Templates) ──── */
@@ -1452,6 +1470,10 @@ export function buildJobHtml(job) {
   if (receipts.length === 0) return '';
   const title = job?.title || JOB_TYPE_LABELS[job?.job_type] || 'Receipts';
 
+  if (receipts[0]?.receipt_kind === PREPARED_PRINT_COPY) {
+    return buildThermalPayloadFallbackHtml(receipts, { title });
+  }
+
   if (receipts.length > 0 && receipts[0]?.receipt_kind === 'seat_transfer') {
     return buildActionReceiptsHtml(receipts, { title });
   }
@@ -1668,6 +1690,10 @@ export function buildThermalReceiptsForJob(job, options = {}) {
   if (receipts.length === 0) return [];
   const fallbackVenue = options.venueName || 'Club Commander Poker Room';
   const firstKind = receipts[0]?.receipt_kind;
+
+  if (firstKind === PREPARED_PRINT_COPY) {
+    return receipts.filter((receipt) => receipt?.receipt_kind === PREPARED_PRINT_COPY);
+  }
 
   if (firstKind === 'cashier_receipt' || receipts.some(isCashierReceipt)) {
     return receipts.filter(isCashierReceipt).map((r) => {
@@ -2188,6 +2214,7 @@ body { font-family: Arial, Helvetica, sans-serif; background: #fff; color: #000;
 
     return `<div class="slip" data-fallback-receipt="1">
   ${isReprint ? `<div class="reprint-banner">${escapeHtml(reprintText)}</div>` : ''}
+  ${receiptLogoHtml(p.venueLogoUrl || p.venue_logo_url)}
   <div class="c venue">${escapeHtml(p.venueName || 'SMARTER.POKER')}</div>
   ${p.subtitle ? `<div class="c sub">${escapeHtml(p.subtitle)}</div>` : ''}
   ${p.title ? `<div class="c title">${escapeHtml(p.title)}</div>` : ''}
@@ -2267,6 +2294,7 @@ export async function autoPrintReceipt({
   isReprint = false,
   openDrawer = null,
   disableDualCopy = false,
+  deferCopyReview = false,
   playerName = '',
   amount = '',
 } = {}) {
@@ -2431,7 +2459,7 @@ export async function autoPrintReceipt({
         if (!direct?.printed && (direct?.deliveryUnknown || direct?.count > 0)) {
           const sent = direct.count || 0;
           const error = 'Check The Printer Before Retrying Any Missing Copy.';
-          thermalList.slice(sent).forEach((item, index) => {
+          if (!deferCopyReview) thermalList.slice(sent).forEach((item, index) => {
             const deliveryUnknown = Boolean(direct.deliveryUnknown && index === 0);
             safeOptionalCall(mod, 'enqueueFailedPrint', {
               id: dedupeKey ? `review:${dedupeKey}:${sent + index}` : undefined,
@@ -2443,7 +2471,7 @@ export async function autoPrintReceipt({
               error: deliveryUnknown ? 'Delivery Unknown. Check For This Copy Before Reprinting.' : 'This Copy Was Not Sent.',
             });
           });
-          return { printed: false, method: 'review', sent, error };
+          return { printed: false, method: 'review', sent, error, uncertain: Boolean(direct.deliveryUnknown), copies: thermalList };
         }
         if (direct?.printed) {
           thermalList.forEach((item) => safeOptionalCall(mod, 'recordPrintAudit', {

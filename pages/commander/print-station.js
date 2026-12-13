@@ -26,6 +26,8 @@ import {
   Loader2, Bell, Layers, Zap, ZapOff, Volume2, VolumeX,
   FileText, CreditCard, Armchair, TestTube2, Usb, Monitor, Wifi
 } from 'lucide-react';
+import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
+import { PREPARED_PRINT_COPY } from '../../src/lib/commander/printDeliveryReview';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -385,6 +387,8 @@ function buildHtmlForAnyJob(job) {
 export default function PrintStation() {
   useEffect(() => { busEmit.sessionStart('commander-print-station'); }, []);
 
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
+  const [reviewJob, setReviewJob] = useState(null);
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [receiptBrand, setReceiptBrand] = useState(null);
@@ -800,8 +804,8 @@ export default function PrintStation() {
     }
 
     let status = job.status;
-    if (status === 'printing' && job.error) {
-      setToast({ type: 'error', text: job.error });
+    if (status === 'printing') {
+      setToast({ type: 'error', text: job.error || 'This Job Is Already Claimed.' });
       return false;
     }
     if (status === 'queued') {
@@ -817,7 +821,9 @@ export default function PrintStation() {
     const receipts = asArray(job?.payload?.receipts);
     const firstReceipt = receipts[0] || {};
     const firstKind = firstReceipt?.receipt_kind || job?.job_type || 'receipt';
-    const role = job?.job_type === 'buyin'
+    const prepared = firstKind === PREPARED_PRINT_COPY;
+    const effectiveReprint = isReprint || job?.source === 'reprint';
+    const role = prepared ? job.payload.print_role : job?.job_type === 'buyin'
       ? 'tournament'
       : (firstKind === 'cashier_receipt' || firstKind === 'w2g'
         ? 'cage'
@@ -828,7 +834,7 @@ export default function PrintStation() {
     const thermalReceipts = silentAutoPrintRef.current
       ? buildThermalReceiptsForJob(job, {
           venueName: venueName || 'Club Commander Poker Room',
-          isReprint,
+          isReprint: effectiveReprint,
         })
       : [];
 
@@ -844,8 +850,9 @@ export default function PrintStation() {
       role,
       receiptKind,
       playerName: firstReceipt.player_name || firstReceipt.playerName || firstReceipt.member_name || '',
-      isReprint,
-      openDrawer: firstKind === 'w2g' ? false : undefined,
+      isReprint: effectiveReprint,
+      deferCopyReview: true,
+      openDrawer: firstKind === 'w2g' || prepared ? false : undefined,
       disableDualCopy: job?.job_type === 'buyin',
       dedupeKey: !isReprint && job?.id ? `job:${job.id}` : '',
       ...(isMemberCardJob
@@ -863,7 +870,13 @@ export default function PrintStation() {
     }
     if (!printed) {
       if (printRes?.method === 'review') {
-        const result = await act(job.id, 'review');
+        const result = await act(job.id, 'review', {
+          copies: printRes.copies,
+          sent: printRes.sent,
+          uncertain: printRes.uncertain,
+          role,
+        });
+        if (result.ok && result.job?.payload?.print_delivery_review) setReviewJob(result.job);
         setToast({ type: 'error', text: result.ok ? printRes.error : `${printRes.error} ${result.message || ''}`.trim() });
         await fetchJobs();
         return false;
@@ -928,6 +941,39 @@ export default function PrintStation() {
     setPopupBlocked(false);
     attemptedRef.current = new Set();
     setToast({ type: 'success', text: 'Auto Print Resumed.' });
+  };
+
+  const viewCopyReview = async (job) => {
+    const loaded = await withReceipts(job);
+    if (!loaded?.payload?.print_delivery_review) {
+      setToast({ type: 'error', text: 'No Saved Copy Review For This Job.' });
+      return;
+    }
+    setReviewJob(loaded);
+  };
+
+  const recoverCopy = async (index, delivery) => {
+    if (!reviewJob || busyId) return;
+    const jobId = reviewJob.id;
+    setBusyId(`${jobId}-recover-copy`);
+    try {
+      if (delivery === 'unknown' && !await requestConfirm({
+        title: 'Confirm Missing Copy',
+        message: 'Check The Printer. Continue Only If This Copy Did Not Print.',
+        confirmLabel: 'Queue Missing Copy',
+      })) return;
+      const result = await act(jobId, 'recover_copy', { copy_index: index, confirmed_missing: delivery === 'unknown' });
+      if (result.ok && result.job?.status === 'queued' && !autoPrintRef.current) {
+        await printJob(result.job);
+      }
+      setToast({
+        type: result.ok ? 'success' : 'error',
+        text: result.ok ? 'Recovery Copy Recorded In Print Queue.' : result.message,
+      });
+      await Promise.all([fetchJobs(), viewCopyReview({ id: jobId })]);
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const runAction = async (job, action) => {
@@ -1529,7 +1575,7 @@ export default function PrintStation() {
         <div className="flex flex-wrap gap-2 mt-3">
           <SatinButton variant="primary"
             onClick={() => runAction(job, 'print')}
-            disabled={busyId === `${job.id}-print` || (job.status === 'printing' && Boolean(job.error))}
+            disabled={busyId === `${job.id}-print` || job.status !== 'queued'}
             className="flex-1 min-w-[110px] min-h-[44px] rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
           >
             {busyId === `${job.id}-print`
@@ -1557,9 +1603,14 @@ export default function PrintStation() {
             </>
           )}
 
+          {job.status === 'printing' && job.error && (
+            <SatinButton variant="secondary" onClick={() => viewCopyReview(job)}>
+              Review Copies
+            </SatinButton>
+          )}
           <SatinButton variant="secondary"
             onClick={() => runAction(job, 'reprint')}
-            disabled={busyId === `${job.id}-reprint`}
+            disabled={busyId === `${job.id}-reprint` || (job.status === 'printing' && Boolean(job.error))}
             className="flex-1 min-w-[100px] min-h-[44px] rounded-xl text-[#F2F7FF] text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
           >
             <RotateCcw className="w-4 h-4" /> Reprint
@@ -1581,6 +1632,35 @@ export default function PrintStation() {
           <meta name="viewport" content="width=device-width, initial-scale=1" />
         </Head>
 
+        <ConfirmDialog />
+        {reviewJob && (
+          <section aria-label="Receipt Copy Review" className="m-4 rounded-xl border border-[#445E77] p-4">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="font-bold">Receipt Copy Review</h2>
+              <SatinButton variant="ghost" onClick={() => setReviewJob(null)}>Close</SatinButton>
+            </div>
+            <ul className="mt-3 space-y-2">
+              {reviewJob.payload.print_delivery_review.copies.map(({ receipt, state }, index) => {
+                const recovered = reviewJob.recovery_jobs?.find((job) => job.index === index);
+                const status = recovered?.needsReview ? 'Recovery Needs Review'
+                  : recovered?.status === 'printed' ? 'Recovery Copy Sent'
+                    : recovered ? 'Recovery Job Exists'
+                      : state === 'sent' ? 'Sent To Printer' : state === 'unknown' ? 'Delivery Unknown' : 'Not Sent';
+                return (
+                <li key={index} className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{index + 1}. {receipt.copyLabel || receipt.footer?.[0] || receipt.title}</span>
+                  <span>{status}</span>
+                  {state !== 'sent' && !recovered && (
+                    <SatinButton type="button" variant="secondary" disabled={Boolean(busyId)} onClick={() => recoverCopy(index, state)}>
+                      {state === 'unknown' ? 'Review And Reprint' : 'Queue Missing Copy'}
+                    </SatinButton>
+                  )}
+                </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
         <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
           {/* Header */}
           <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5 flex items-start gap-2" data-page-bar="">

@@ -119,3 +119,34 @@ describe('queueing receipts answers the pages that queue them', () => {
     expect((await act(other, 'void')).statusCode).toBe(403);
   });
 });
+
+it('keeps an uncertain batch on the original job and admits each missing copy only once across stations', async () => {
+  harness.db.uniqueKeys = { commander_print_jobs: ['id'] };
+  const run = async (row, action, args = {}) => call(job, {
+    method: 'POST',
+    query: { id: 'pj-1' },
+    headers: await staffHeader(row),
+    body: { action, ...args },
+  });
+  const copies = ['CUSTOMER COPY', 'DEALER COPY', 'CASINO COPY'].map((copyLabel) => ({
+    title: 'Receipt', copyLabel, lines: [{ label: 'Player', value: 'Ada Lovelace' }],
+  }));
+  expect((await run(S.floor, 'claim')).statusCode).toBe(200);
+  expect((await run(S.floor, 'review', { copies, sent: 1, uncertain: true, role: 'tournament' })).statusCode).toBe(200);
+  expect(jobs()[0].status).toBe('printing');
+  expect(jobs()[0].payload.receipts).toEqual(PAYOUT.payload.receipts);
+  expect((await run(S.manager, 'requeue')).statusCode).toBe(409);
+  expect((await run(S.manager, 'reprint')).statusCode).toBe(409);
+  expect((await run(S.manager, 'recover_copy', { copy_index: 0, confirmed_missing: true })).statusCode).toBe(409);
+  expect((await run(S.manager, 'recover_copy', { copy_index: 1 })).statusCode).toBe(409);
+  const other = staffRow('mgr-b', 99, 'manager');
+  harness.db.tables.commander_staff.push(other);
+  expect((await run(other, 'recover_copy', { copy_index: 2 })).statusCode).toBe(403);
+  const first = await run(S.manager, 'recover_copy', { copy_index: 2 });
+  const repeat = await run(S.floor, 'recover_copy', { copy_index: 2 });
+  expect(first.statusCode).toBe(200);
+  expect(repeat.body.data.job.id).toBe(first.body.data.job.id);
+  expect(jobs()).toHaveLength(2);
+  expect(first.body.data.job.payload.receipts).toMatchObject([{ copyLabel: 'CASINO COPY' }]);
+  expect((await read(S.owner)).body.data.job.recovery_jobs).toMatchObject([{ index: 2, status: 'queued' }]);
+});

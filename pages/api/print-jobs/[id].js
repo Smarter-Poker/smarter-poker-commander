@@ -10,6 +10,8 @@
  * requeue -> any      -> queued    (station failed to print, try again)
  * reprint -> creates a NEW queued job copying this one's receipts
  */
+import { createHash } from 'node:crypto';
+import { getRecoverablePrintCopy, makePrintDeliveryReview } from '../../../src/lib/commander/printDeliveryReview';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, PRINT_STATION_ROLES } from '../../../src/lib/commander/roleGuard';
@@ -77,11 +79,23 @@ export default async function handler(req, res) {
           error: { code: 'WRONG_VENUE', message: 'Print Job Belongs To A Different Venue' }
         });
       }
+      if (one.payload?.print_delivery_review) {
+        const { data: children, error: recoveryError } = await getSupabase().from('commander_print_jobs')
+          .select('id,status,error,payload').eq('reprint_of', one.id).eq('venue_id', one.venue_id)
+          .eq('source', 'print_recovery').limit(256);
+        if (recoveryError) throw recoveryError;
+        one.recovery_jobs = (children || []).map((child) => ({
+          index: child.payload?.recovery_copy_index,
+          id: child.id,
+          status: child.status,
+          needsReview: child.status === 'printing' && Boolean(child.error),
+        }));
+      }
       return res.status(200).json({ success: true, data: { job: one } });
     }
 
     const action = req.body?.action;
-    const VALID = ['claim', 'printed', 'void', 'review', 'requeue', 'reprint'];
+    const VALID = ['claim', 'printed', 'void', 'review', 'recover_copy', 'requeue', 'reprint'];
     if (!VALID.includes(action)) {
       return res.status(400).json({
         success: false,
@@ -116,6 +130,42 @@ export default async function handler(req, res) {
       });
     }
 
+    const review = job.payload?.print_delivery_review;
+    if (action === 'recover_copy') {
+      const index = req.body?.copy_index;
+      const receipt = getRecoverablePrintCopy(review, index, req.body?.confirmed_missing);
+      if (!receipt || job.status !== 'printing') {
+        return res.status(409).json({ success: false, error: 'This Copy Cannot Be Recovered.' });
+      }
+      // A stable child key makes repeated requests, including across stations, safe.
+      const hex = createHash('sha256').update(`print-recovery:${id}:${index}`).digest('hex');
+      const childId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+      const { error: saveError } = await getSupabase().from('commander_print_jobs').insert({
+        id: childId,
+        venue_id: job.venue_id,
+        tournament_id: job.tournament_id,
+        table_number: job.table_number,
+        job_type: job.job_type,
+        status: 'queued',
+        source: 'print_recovery',
+        title: `Recovery Copy, ${job.title || 'Receipt'}`.slice(0, 150),
+        receipt_count: 1,
+        payload: { receipts: [receipt], print_role: review.role, recovery_copy_index: index },
+        created_by: staff.id || null,
+        reprint_of: job.id,
+      });
+      if (saveError && saveError.code !== '23505') throw saveError;
+      const { data: child, error: childError } = await getSupabase().from('commander_print_jobs')
+        .select('*').eq('id', childId).eq('venue_id', job.venue_id).eq('reprint_of', job.id).maybeSingle();
+      if (childError) throw childError;
+      if (!child) return res.status(409).json({ success: false, error: 'Recovery Job Unavailable.' });
+      return res.status(200).json({ success: true, data: { job: child } });
+    }
+
+    if (review && job.status === 'printing' && (action === 'requeue' || action === 'reprint')) {
+      return res.status(409).json({ success: false, error: 'Review The Missing Copies Before Reprinting The Job.' });
+    }
+
     if (action === 'reprint') {
       const receipts = Array.isArray(job.payload?.receipts) ? job.payload.receipts : [];
       if (receipts.length === 0) {
@@ -132,7 +182,7 @@ export default async function handler(req, res) {
           job_type: job.job_type,
           status: 'queued',
           title: job.title ? `Reprint, ${job.title}` : 'Reprint',
-          payload: job.payload,
+          payload: { ...job.payload, print_delivery_review: undefined },
           receipt_count: receipts.length,
           source: 'reprint',
           table_number: job.table_number,
@@ -183,20 +233,26 @@ export default async function handler(req, res) {
       updates = { status: 'voided' };
       expectedStatuses = ['queued', 'printing'];
     } else if (action === 'review') {
+      if (review && job.status === 'printing') return res.status(200).json({ success: true, data: { job } });
+      const snapshot = makePrintDeliveryReview(req.body?.copies, req.body?.sent, req.body?.uncertain, req.body?.role);
+      if (req.body?.copies !== undefined && !snapshot) {
+        return res.status(400).json({ success: false, error: 'Invalid Print Delivery Review.' });
+      }
       updates = { error: 'Printer Delivery Needs Review. Check For Copies Before Reprinting.' };
+      if (snapshot) updates.payload = { ...job.payload, print_delivery_review: snapshot };
       expectedStatuses = ['printing'];
     } else if (action === 'requeue') {
       updates = { status: 'queued', claimed_at: null, error: req.body?.error ? String(req.body.error).slice(0, 300) : null };
       expectedStatuses = ['queued', 'printing', 'printed', 'voided'];
     }
 
-    const { data: updated, error } = await getSupabase()
-      .from('commander_print_jobs')
-      .update(updates)
-      .eq('id', id)
-      .in('status', expectedStatuses)
-      .select()
-      .maybeSingle();
+    let update = getSupabase().from('commander_print_jobs')
+      .update(updates).eq('id', id).in('status', expectedStatuses);
+    if (action === 'review' && updates.payload) {
+      update = update.is('payload->print_delivery_review', null);
+      if (job.claimed_at) update = update.eq('claimed_at', job.claimed_at);
+    }
+    const { data: updated, error } = await update.select().maybeSingle();
 
     if (error) throw error;
     if (!updated) {
