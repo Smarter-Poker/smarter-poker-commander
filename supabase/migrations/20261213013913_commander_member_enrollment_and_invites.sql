@@ -26,8 +26,8 @@ create index if not exists idx_commander_member_invites_open_email
   where claimed_at is null;
 
 alter table public.commander_member_invites enable row level security;
-revoke all on public.commander_member_invites from public, anon, authenticated;
-grant all on public.commander_member_invites to service_role;
+revoke all on public.commander_member_invites from public, anon, authenticated, service_role;
+grant select, insert, update on public.commander_member_invites to service_role;
 
 create or replace function public.commander_enroll_member_with_payment(
   p_venue bigint,
