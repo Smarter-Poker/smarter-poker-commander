@@ -1925,3 +1925,29 @@ test('tablet confirms the reviewed cash game and retries the same request after 
   expect(requests[0].request_id).toBeTruthy();
   expect(requests[1]).toEqual(requests[0]);
 });
+
+test('a queue move requires a reason and confirms the reviewed order', async ({ page, context, baseURL }) => {
+  const rows = [entry('one', 'Taylor West', games[0], 1), entry('two', 'Jamie West', games[0], 2)];
+  await room(page, context, baseURL, rows);
+  const writes: Record<string, unknown>[] = [];
+  await page.route('**/api/commander/waitlist/reorder', route => {
+    writes.push(route.request().postDataJSON());
+    rows[0].position = 2;
+    rows[1].position = 1;
+    return route.fulfill({ json: { success: true, data: { reordered: true } } });
+  });
+  await page.goto('/commander/waitlist/desk');
+  const game = page.getByRole('region', { name: games[0], exact: true });
+  await game.getByRole('button', { name: 'More Actions For Jamie West' }).click();
+  await page.getByRole('button', { name: 'Move Up', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Reorder Waitlist' });
+  const confirm = dialog.getByRole('button', { name: 'Confirm Move' });
+  await expect(confirm).toBeDisabled();
+  await expect(dialog).toContainText('#2 → #1');
+  await dialog.getByRole('combobox').selectOption('Correct Queue Position');
+  await confirm.click();
+  await expect(dialog).toBeHidden();
+  expect(writes).toEqual([{ entry_id: 'two', direction: 'up', reason: 'Correct Queue Position', expected_ids: ['one', 'two'],
+    game_type: 'NLH', stakes: '1/2', request_id: expect.any(String) }]);
+  await expect(game.getByRole('button', { name: /More Actions For/ }).first()).toHaveAccessibleName('More Actions For Jamie West');
+});
