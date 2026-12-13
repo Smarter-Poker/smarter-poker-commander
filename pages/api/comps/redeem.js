@@ -9,6 +9,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { cashTimeMinutes } from '../../../src/lib/commander/compRules';
+import { savedDeskRedemptionTimeMinutes } from '../../../src/lib/commander/compRedemptionReceipt';
 import { checkCompRedemptionEligibility } from '../../../src/lib/commander/compRedemptionGuard';
 import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
 import { canDo, denyUnless } from '../../../src/lib/commander/promotionRoles';
@@ -202,8 +203,8 @@ async function redeemComps(req, res) {
       ].filter(Boolean);
 
       const noteParts = [
+        `Desk Redemption v2: +${timeDeltaMinutes}m Time Credit`,
         `Voucher: ${voucherCode}`,
-        timeDeltaMinutes > 0 ? `+${timeDeltaMinutes}m Time Credit` : null,
         notes ? String(notes).trim() : null,
       ].filter(Boolean);
 
@@ -273,12 +274,12 @@ async function redeemComps(req, res) {
       }
 
       const origVoucherMatch = isReplayed
-        ? String(replayedTx?.notes || '').match(/^Voucher:\s*([^\s|]+)/)
+        ? String(replayedTx?.notes || '').match(/^(?:Desk Redemption v2: \+\d+m Time Credit \| )?Voucher:\s*([^\s|]+)/)
         : null;
       const original = replayedTx || compResult?.transaction;
       const responseVoucherCode = origVoucherMatch?.[1] || (isReplayed ? (original?.id || null) : voucherCode);
-      const persistedMinutes = String(original?.notes || '').match(/(?:^|\|)\s*\+(\d+)m Time Credit(?:\s*\||$)/i);
-      const printedMinutes = persistedMinutes ? Number(persistedMinutes[1]) : (isReplayed ? null : timeDeltaMinutes);
+      const printedMinutes = redemption_type !== 'cash_time' ? 0
+        : isReplayed ? savedDeskRedemptionTimeMinutes(original?.notes) : timeDeltaMinutes;
       const responseCreatedAt = (isReplayed && replayedTx?.created_at) ? replayedTx.created_at : new Date().toISOString();
       const newBalance = compResult?.member?.comp_balance
         ?? (isReplayed ? currentBalance : Math.max(0, Math.round((currentBalance - parsedAmount) * 100) / 100));

@@ -20,6 +20,7 @@ import {
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { membershipAfterCompVoid, membershipCompDays, membershipCompNotes } from '../../../src/lib/commander/compRules';
+import { reversibleRedemptionTimeMinutes } from '../../../src/lib/commander/compRedemptionReceipt';
 import { canDo, denyUnless } from '../../../src/lib/commander/promotionRoles';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
@@ -1084,14 +1085,15 @@ async function voidComp(req, res, terminalStaff) {
       compDelta = originalAmount;
       redeemedDelta = -originalAmount;
       if (compCategory === 'cash_time') {
-        const timeCreditMatch = String(logEntry.notes || '').match(/\+(\d+)m\s*Time Credit/i)
-          || String(logEntry.notes || '').match(/(\d+)\s*minutes/i);
-        if (timeCreditMatch) {
-          const creditedMinutes = parseInt(timeCreditMatch[1], 10);
-          if (Number.isFinite(creditedMinutes) && creditedMinutes > 0) {
-            timeDelta = -creditedMinutes;
-          }
+        const creditedMinutes = reversibleRedemptionTimeMinutes(logEntry);
+        if (!(creditedMinutes > 0)) {
+          return res.status(409).json({
+            success: false,
+            code: 'ORIGINAL_TIME_CREDIT_UNAVAILABLE',
+            error: 'The Original Cash Time Credit Could Not Be Verified. No Balances Were Changed.',
+          });
         }
+        timeDelta = -creditedMinutes;
       }
     } else if (isExpiryReversal) {
       // Reversing an inactivity expiry restores the expired comp balance

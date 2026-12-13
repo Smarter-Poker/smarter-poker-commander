@@ -18,6 +18,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { cashTimeMinutes } from '../../../src/lib/commander/compRules';
+import { savedKioskRedemptionTimeMinutes } from '../../../src/lib/commander/compRedemptionReceipt';
 import { checkCompRedemptionEligibility } from '../../../src/lib/commander/compRedemptionGuard';
 import { enqueuePrintJob } from '../../../src/lib/commander/printQueue';
 import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
@@ -381,8 +382,8 @@ export default async function handler(req, res) {
       : (Number(member.time_balance_minutes) || 0) + (isReplayed ? 0 : timeDeltaMinutes);
     const original = replayedTx || compResult?.transaction;
     const createdAt = original?.created_at || new Date().toISOString();
-    const persistedMinutes = String(original?.notes || '').match(/(?:^|\|)\s*\+(\d+)m Time Credit(?:\s*\||$)/i);
-    const printedMinutes = persistedMinutes ? Number(persistedMinutes[1]) : (isReplayed ? null : timeDeltaMinutes);
+    const printedMinutes = redemption_type !== 'cash_time' ? 0
+      : isReplayed ? savedKioskRedemptionTimeMinutes(original?.notes) : timeDeltaMinutes;
 
     let compLogId = compResult?.transaction?.id || replayedTx?.id || compResult?.log_id || null;
     if (!compLogId && idemKey) {
