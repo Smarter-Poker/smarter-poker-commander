@@ -11,7 +11,7 @@ import { supabase } from '../../src/lib/supabase';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Gift, Plus, DollarSign, Trophy, Zap, Target, Loader2, X, BarChart3,
-  Tv, Download, ShieldCheck, Shuffle
+  Tv, Download, ShieldCheck, Shuffle, Calendar
 } from 'lucide-react';
 import { readDisplayHighHand } from '../../src/lib/commander/displayHighHand';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -85,6 +85,22 @@ const RoomEconomicsWinBackPanel = dynamic(
   () => import('../../src/components/commander/analytics/RoomEconomicsWinBackPanel'),
   { ssr: false }
 );
+const PrintQueueAlertDrawer = dynamic(
+  () => import('../../src/components/commander/shared/PrintQueueAlertDrawer'),
+  { ssr: false }
+);
+const AutomationPauseBanner = dynamic(
+  () => import('../../src/components/commander/shared/AutomationPauseBanner'),
+  { ssr: false }
+);
+const PromoWeeklyCalendarPanel = dynamic(
+  () => import('../../src/components/commander/promotions/PromoWeeklyCalendarPanel'),
+  { ssr: false }
+);
+const PromoPhase4FinancePanel = dynamic(
+  () => import('../../src/components/commander/promotions/PromoPhase4FinancePanel'),
+  { ssr: false }
+);
 
 import {
   isPromoActive, formatHandRankLabel, extractError, sanitizeDuplicatedPromoSettings,
@@ -106,8 +122,8 @@ const PROMO_STEPS = [
     body: 'A Bad Beat Jackpot Payout Or A High Hand Period Winner Takes Over The Room TVs For 20 Seconds. An Owner Or Manager Turns This On Or Off With Big Wins On TVs.',
   },
   {
-    title: 'Six Tabs',
-    body: 'Promotions, High Hands, Promo Codes, Drawings, Ledger And Analytics. The Button Beside The Count Changes With The Tab.',
+    title: 'Seven Tabs',
+    body: 'Promotions, High Hands, Promo Codes, Drawings, Calendar, Ledger And Analytics. The Button Beside The Count Changes With The Tab.',
     target: '[data-tour="promo-tabs"]',
   },
   {
@@ -1426,6 +1442,8 @@ export default function PromotionsPage() {
         ? `${promoCodes.length} Promo Code${promoCodes.length !== 1 ? 's' : ''}`
         : activeTab === 'drawings'
           ? `${promotions.filter((p) => p.promotion_type === 'drawing').length} Drawing${promotions.filter((p) => p.promotion_type === 'drawing').length !== 1 ? 's' : ''}`
+        : activeTab === 'calendar'
+          ? 'Weekly Schedule'
         : activeTab === 'ledger'
           ? 'Promotions Ledger'
         : `${analytics?.total || 0} Promotion${(analytics?.total || 0) !== 1 ? 's' : ''} Tracked`;
@@ -1489,6 +1507,9 @@ export default function PromotionsPage() {
                 Room Economics &amp; VIP Win-Back
               </SatinButton>
 
+              <AutomationPauseBanner venueId={venueId} staff={staff} onNotify={setToast} />
+              <PrintQueueAlertDrawer venueId={venueId} onNotify={setToast} />
+
               {activeTab === 'promotions' ? (
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
                   <SatinButton
@@ -1548,7 +1569,7 @@ export default function PromotionsPage() {
                   <Plus size={15} />
                   New Drawing
                 </SatinButton>
-              ) : activeTab === 'ledger' ? null : (
+              ) : activeTab === 'ledger' || activeTab === 'calendar' ? null : (
                 <SatinButton
                   variant="primary"
                   size="sm"
@@ -1577,6 +1598,7 @@ export default function PromotionsPage() {
               { key: 'high-hands', label: 'High Hands', icon: Trophy, color: '#F2F7FF' },
               { key: 'promo-codes', label: 'Promo Codes', icon: Target, color: '#F2F7FF' },
               { key: 'drawings', label: 'Drawings', icon: Shuffle, color: '#F2F7FF' },
+              { key: 'calendar', label: 'Calendar', icon: Calendar, color: '#F2F7FF' },
               { key: 'ledger', label: 'Ledger', icon: DollarSign, color: '#F2F7FF' },
               { key: 'analytics', label: 'Analytics', icon: BarChart3, color: '#F2F7FF' },
             ].map(tab => {
@@ -1646,12 +1668,26 @@ export default function PromotionsPage() {
               canPay={canDo(staff, 'drawing.pay')}
               onChanged={() => fetchPromotions()}
             />
+          ) : activeTab === 'calendar' ? (
+            <PromoWeeklyCalendarPanel
+              venueId={venueId}
+              promotions={promotions}
+              staff={staff}
+              onPromotionsChanged={() => fetchPromotions()}
+              onNotify={setToast}
+            />
           ) : activeTab === 'ledger' ? (
-            <PromotionsLedgerTab venueId={venueId} today={today} />
+            <>
+              <PromoPhase4FinancePanel venueId={venueId} staff={staff} />
+              <PromotionsLedgerTab venueId={venueId} today={today} />
+            </>
           ) : activeTab === 'promo-codes' ? (
             <PromoCodesTab ctx={tabCtx} />
           ) : (
-            <AnalyticsTab ctx={tabCtx} />
+            <>
+              <PromoPhase4FinancePanel venueId={venueId} staff={staff} />
+              <AnalyticsTab ctx={tabCtx} />
+            </>
           )}
         </main>
       </div>

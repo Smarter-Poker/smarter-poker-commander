@@ -274,8 +274,10 @@ describe('floor report export', () => {
 describe('the screens are wired to the floor records', () => {
   const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
   it('Close Day shows the checklist before the final confirm and a blocking item stops it', () => {
-    const src = read('pages/commander/close-day.js');
-    const step3 = src.indexOf('{!loadError && step === 3 && (');
+    const page = read('pages/commander/close-day.js');
+    expect(page).toContain('(step === 3 || step === 4) && <CloseDayStep3BlindCount');
+    const src = read('src/components/commander/close-day/CloseDayStep3BlindCount.jsx');
+    const step3 = src.indexOf('Back To Z-Report');
     const list = src.indexOf('<CloseoutChecklist', step3);
     const confirm = src.indexOf('Confirm Close &amp; Lock Room', step3);
     expect(step3).toBeGreaterThan(0);

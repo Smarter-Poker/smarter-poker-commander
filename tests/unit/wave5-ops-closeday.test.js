@@ -15,7 +15,14 @@ import { parseIncidentMeta } from '../../pages/api/incidents.js';
 import { normalizeHandoff } from '../../pages/api/shift-handoff.js';
 
 describe('Wave 5B — Close Day P0 Fixes & P1 Upgrades', () => {
-  const page = read('pages/commander/close-day.js');
+  const page = [
+    'pages/commander/close-day.js',
+    'src/components/commander/close-day/closeDayShared.js',
+    'src/components/commander/close-day/CloseDayStep1Tables.jsx',
+    'src/components/commander/close-day/CloseDayStep2ZReport.jsx',
+    'src/components/commander/close-day/CloseDayStep3BlindCount.jsx',
+    'src/components/commander/close-day/CloseDayHistoryModal.jsx',
+  ].map(read).join('\n');
   const api = read('pages/api/close-day.js');
 
   it('CD-P0-1: forceCloseAll uses atomic server-side close-day action instead of PUT /tables/:id with invalid closed status', () => {
