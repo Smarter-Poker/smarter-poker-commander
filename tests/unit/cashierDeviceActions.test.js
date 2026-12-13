@@ -30,7 +30,7 @@ describe('cashier device actions', () => {
 
   it('prints the latest transaction, or a test slip when there is none', () => {
     const lines = buildToolbarReceiptLines({ id: 'abcdef1234', player_name: 'Ava Stone', type: 'buy_in', payment_method: 'cash', created_at: '2026-12-06T20:00:00Z' }, null);
-    expect(lines[0]).toEqual({ label: 'Receipt', value: 'ABCDEF12' });
+    expect(lines[0]).toEqual({ label: 'Receipt', value: 'abcdef1234' });
     expect(lines[2].value).toBe('BUY IN');
     const slip = buildToolbarReceiptLines(null, { player_name: 'Sam Oak' });
     expect(slip[0].value).toBe('Cashier Cage');

@@ -195,6 +195,25 @@ export default function PrintStationPosControls({
   const [roleDraft, setRoleDraft] = useState({ cage: '', tournament: '', floor: '' });
   const [printHistory, setPrintHistory] = useState([]);
   const [failedQueue, setFailedQueue] = useState([]);
+  const [deskHealth, setDeskHealth] = useState({});
+  const [checkingDesks, setCheckingDesks] = useState(false);
+  const deskRoutes = [
+    { role: 'cage', label: 'Cage' },
+    { role: 'tournament', label: 'Tournament' },
+    { role: 'floor', label: 'Floor' },
+  ].map((desk) => ({ ...desk, host: posSettings.rolePrinters?.[desk.role] || printerInfo?.host || '' }));
+
+  const checkDeskRoutes = async () => {
+    setCheckingDesks(true);
+    try {
+      const hosts = [...new Set(deskRoutes.map(({ host }) => host).filter(Boolean))];
+      const statuses = await Promise.all(hosts.map(async (host) => [host, await getLanPrinterStatus(host)]));
+      setDeskHealth(Object.fromEntries(statuses));
+    } finally {
+      setCheckingDesks(false);
+    }
+  };
+
   const [healthStatus, setHealthStatus] = useState(null);
   const [healthBusy, setHealthBusy] = useState(false);
   const [sampleBusyId, setSampleBusyId] = useState('');
@@ -873,6 +892,33 @@ export default function PrintStationPosControls({
             </SatinButton>
           </div>
         </div>
+
+        <section aria-label="Receipt Station Readiness" className="rounded-lg border border-[#1E3554] bg-[#0E1D30] p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-bold text-[#F2F7FF]">Receipt Station Readiness</h3>
+              <p className="text-xs text-[#BDD0E2]">Configured Paper Width: {posSettings.paperWidth}. Match The Loaded Roll Before Printing.</p>
+            </div>
+            <SatinButton type="button" variant="secondary" size="sm" disabled={checkingDesks} onClick={checkDeskRoutes}>
+              {checkingDesks ? 'Checking Desk Printers...' : 'Check Desk Printers'}
+            </SatinButton>
+          </div>
+          <ul className="space-y-1 text-xs">
+            {deskRoutes.map(({ role, label, host }) => {
+              const status = deskHealth[host];
+              const attention = status?.paperOut || status?.paperLow || status?.coverOpen || status?.cutterError;
+              return (
+                <li key={role} className="flex flex-wrap justify-between gap-2">
+                  <span>{label} · {host || printerInfo?.name || 'Browser Print Service'}</span>
+                  <span className={attention || (status?.ok && status.online === false) ? 'text-[#FCA5A5]' : 'text-[#BDD0E2]'}>
+                    {attention ? 'Printer Needs Attention' : (status?.ok && status.online === false) ? 'Printer Offline'
+                      : status?.online ? 'Printer Online' : 'Hardware Status Unverified'}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
 
         {/* Multi-Desk Role Printer Routing */}
         <div className="rounded-lg border border-[#1E3554] bg-[#0E1D30] p-3 space-y-2.5">

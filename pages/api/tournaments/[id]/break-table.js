@@ -16,6 +16,7 @@ import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeat
 import { sendSMS, isTwilioConfigured } from '../../../../src/lib/commander/twilio';
 import { sendPushNotification, isOneSignalConfigured } from '../../../../src/lib/commander/pushNotifications';
 import { sendWebPushToPlayer } from '../../../../src/lib/commander/webPushSender';
+import { createSeatSlipReference } from '../../../../src/lib/commander/seatSlipReference';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { runInBatches } from '../../../../src/lib/commander/batchAsync';
@@ -346,6 +347,7 @@ export default async function handler(req, res) {
           return { ok: false, error: { entry_id: a.entry_id, error: 'Entry Not Found In This Tournament' } };
         }
 
+        const movedAt = new Date().toISOString();
         const { error: uErr } = await getSupabase()
           .from('commander_tournament_entries')
           .update({
@@ -353,7 +355,7 @@ export default async function handler(req, res) {
             seat_number: a.to_seat,
             metadata: {
               ...(entry.metadata || {}),
-              last_moved_at: new Date().toISOString(),
+              last_moved_at: movedAt,
               last_moved_from: { table: entry.table_number, seat: entry.seat_number },
               move_reason: 'table_break'
             }
@@ -387,7 +389,8 @@ export default async function handler(req, res) {
             from_seat: entry?.seat_number,
             to_table: a.to_table,
             to_seat: a.to_seat,
-            chips: entry?.current_chips || null
+            chips: entry?.current_chips || null,
+            moved_at: movedAt,
           },
           contact: {
             entry_id: a.entry_id,
@@ -455,7 +458,6 @@ export default async function handler(req, res) {
       }
 
       // Build receipt data - full venue-level identity
-      const now = new Date().toISOString();
       const receipts = results.map(r => ({
         venue_name: venueName,
         venue_city: venueCity,
@@ -469,7 +471,15 @@ export default async function handler(req, res) {
         to_table: r.to_table,
         to_seat: r.to_seat,
         chips: r.chips,
-        timestamp: now
+        timestamp: r.moved_at,
+        seat_slip_reference: createSeatSlipReference({
+          venueId: tournament.venue_id,
+          tournamentId,
+          entryId: r.entry_id,
+          toTable: r.to_table,
+          toSeat: r.to_seat,
+          movedAt: r.moved_at,
+        }),
       }));
 
       // Queue the cards server-side. This endpoint is called from the TD tablet

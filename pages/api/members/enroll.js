@@ -15,6 +15,7 @@
  *      or creates a hashed single-use invite token and emails a Smarter.Poker signup link
  *      so new players auto-connect to the club and can update their profile photo.
  */
+import { readCashierTenderDetails } from '../../../src/lib/commander/cashierReceiptDetails.server';
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, verifyPin, guardCageSecondFactor } from '../../../src/lib/commander/auth';
@@ -959,6 +960,10 @@ export default async function handler(req, res) {
 
     const effectivePhotoUrl = resolveEffectiveMemberPhoto(linkedProfile?.avatar_url, createdMember.photo_url);
 
+    const tender = replayed
+      ? (await readCashierTenderDetails(sb, Number(venueId), [transaction])).get(transaction.id)
+      : { amount_collected: roundedCollected, change_due: changeDue };
+
     return res.status(replayed ? 200 : 201).json({
       success: true,
       replayed,
@@ -972,8 +977,8 @@ export default async function handler(req, res) {
         plan_name: payload.plan_name || plan.name || plan.tier,
         expires_at: payload.expires_at || createdMember.membership_expires,
         amount_due: planPrice,
-        amount_collected: roundedCollected,
-        change_due: changeDue,
+        amount_collected: tender?.amount_collected ?? null,
+        change_due: tender?.change_due ?? null,
         payment_method: normalizedMethod,
         cashier_name: cashierName,
         venue_name: venueName,

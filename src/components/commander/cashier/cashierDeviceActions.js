@@ -4,6 +4,8 @@
  * (which most cages never touch) stays out of the page's first load.
  */
 
+import { cashierReceiptReference, cashierTenderFields } from '../../../lib/commander/cashierReceiptDetails';
+
 export function extractQrCodeValue(raw) {
   const trimmed = String(raw || '').trim();
   const match = trimmed.match(/\/check-in\/([^/?#]+)/i);
@@ -66,7 +68,7 @@ export async function toggleNfcTap({ nfcListening, stopNfcRef, setNfcListening, 
 export function buildToolbarReceiptLines(latestTx, selectedPlayer, printedAt = new Date()) {
   return latestTx
     ? [
-        { label: 'Receipt', value: String(latestTx.id || '').slice(0, 8).toUpperCase() || 'CAGE' },
+        ...(cashierReceiptReference(latestTx) ? [{ label: 'Receipt', value: cashierReceiptReference(latestTx) }] : []),
         { label: 'Player', value: latestTx.player_name || selectedPlayer?.player_name || 'Walk-Up' },
         { label: 'Type', value: String(latestTx.type || 'Transaction').replace(/_/g, ' ').toUpperCase() },
         { label: 'Method', value: String(latestTx.payment_method || 'Cash').toUpperCase() },
@@ -107,7 +109,10 @@ export async function runThermalToolbarPrint({ transactions, selectedPlayer, ven
       venueName: venueName || 'Club Commander',
       venueLogoUrl,
       title: latestTx ? 'CASHIER RECEIPT COPY' : 'THERMAL PRINTER TEST SLIP',
-      lines: buildToolbarReceiptLines(latestTx, selectedPlayer),
+      lines: [
+        ...buildToolbarReceiptLines(latestTx, selectedPlayer),
+        ...cashierTenderFields(latestTx).map(({ label, amount }) => ({ label, value: formatCurrency(amount) })),
+      ],
       total: latestTx ? formatCurrency(latestTx.amount || 0) : '',
       footer: ['Club Commander Cage Terminal'],
     };

@@ -9,6 +9,8 @@
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
+import dynamic from 'next/dynamic';
+import { seatSlipReferenceFromHash } from '../../src/lib/commander/seatSlipLink';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   ShieldCheck,
@@ -76,8 +78,17 @@ function formatStatus(status) {
   return map[clean] || clean.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+const SeatSlipVerificationPanel = dynamic(() => import('../../src/components/commander/tournaments/SeatSlipVerificationPanel'));
+
 export default function VerifyReceiptPage() {
   const router = useRouter();
+  const [seatSlipReference, setSeatSlipReference] = useState('');
+  useEffect(() => {
+    const applyHash = () => setSeatSlipReference(seatSlipReferenceFromHash(window.location.hash));
+    applyHash();
+    window.addEventListener('hashchange', applyHash);
+    return () => window.removeEventListener('hashchange', applyHash);
+  }, []);
   const [tokenInput, setTokenInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -266,6 +277,15 @@ export default function VerifyReceiptPage() {
       );
     }
   };
+
+  if (seatSlipReference) {
+    return (
+      <>
+        <SEOHead title="Verify Tournament Seat Slip | Club Commander" noindex={true} />
+        <SeatSlipVerificationPanel key={seatSlipReference} reference={seatSlipReference} />
+      </>
+    );
+  }
 
   const isAuthentic = Boolean(result?.authentic);
   const isVoided = Boolean(result?.voided);

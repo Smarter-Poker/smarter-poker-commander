@@ -776,18 +776,18 @@ describe('Item #14 - PrintQueueAlertDrawer stuck/failed filtering and reprint/vo
     expect(flagged.map((j) => j.id)).toEqual(['j-stuck', 'j-err', 'j-printing-stuck']);
   });
 
-  it('uses SatinDialog with Reprint Slip and Dismiss / Void Job controls and mounts on comps & promotions', () => {
+  it('uses SatinDialog with Print Station and Dismiss / Void Job controls and mounts on comps & promotions', () => {
     const drawerSrc = read('src/components/commander/shared/PrintQueueAlertDrawer.jsx');
     expect(drawerSrc).toContain('id="print-queue-alert-drawer"');
-    expect(drawerSrc).toContain("handleJobAction(job, 'reprint')");
+    expect(drawerSrc).toContain('href="/commander/print-station"');
     expect(drawerSrc).toContain("handleJobAction(job, 'void')");
-    expect(drawerSrc).toContain('Reprint Slip');
+    expect(drawerSrc).toContain('Open Print Station');
     expect(drawerSrc).toContain('Dismiss / Void Job');
     expect(drawerSrc).toContain('data-testid="print-queue-alert-pill"');
 
     expect(read('pages/commander/comps.js')).toContain('<PrintQueueAlertDrawer');
     expect(read('pages/commander/promotions.js')).toContain('<PrintQueueAlertDrawer');
-    expect(drawerSrc).toContain('void_original: true');
+    expect(drawerSrc).toContain("job.status === 'queued'");
     expect(drawerSrc).toContain('busyAction');
   });
 });
