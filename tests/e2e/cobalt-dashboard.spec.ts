@@ -1654,19 +1654,23 @@ test('Free Rolls roster searches by name and preserves registration and check-in
   await expect(roster.getByText('Lee White')).toHaveCount(0);
 });
 
-test('two Back presses restore a filtered subpage and its originating tool menu', async ({ page, dashboard }) => {
+test('Leagues and Free Rolls open separately without a tab switcher and Back restores the tool menu', async ({ page, dashboard }) => {
   await dashboard.open('/commander/dashboard?card=tournaments');
   const menu = roomDialog(page, 'Tournaments & Events');
   await menu.getByRole('button', { name: 'Free Rolls', exact: true }).click();
   await expect(page).toHaveURL(/\/commander\/leagues\?tab=freerolls$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Free Rolls', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Leagues', exact: true }).click();
-  await expect(page).toHaveURL(/\/commander\/leagues$/);
+  await expect(page.getByRole('button', { name: 'Leagues', exact: true })).toHaveCount(0);
   const back = page.getByRole('button', { name: 'Go Back', exact: true }).first();
   await back.click();
-  await expect(page).toHaveURL(/\/commander\/leagues\?tab=freerolls$/);
-  await expect(page.getByRole('heading', { level: 1, name: 'Free Rolls', exact: true })).toBeVisible();
-  await back.click();
+  await expect(menu).toBeVisible();
+
+  await menu.getByRole('button', { name: 'Leagues', exact: true }).click();
+  await expect(page).toHaveURL(/\/commander\/leagues$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Leagues', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Free Rolls', exact: true })).toHaveCount(0);
+  await expect(page.getByText('One-Click League Templates', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Go Back', exact: true }).first().click();
   await expect(menu).toBeVisible();
 });
 
