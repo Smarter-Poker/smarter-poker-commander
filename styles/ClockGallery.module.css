@@ -10,7 +10,7 @@
 .studio { scroll-margin-top: 100px; container-type: inline-size; }
 .operations { container-type: inline-size; }
 .operations > div[id], .operations > section[id] { padding-inline: 0; }
-.operations h2 { font-size: 18px; font-weight: 700; text-transform: none; letter-spacing: normal; color: white; }
+.operations h2 { font-size: 18px; font-weight: 700; text-transform: none; letter-spacing: normal; }
 .operations :global(.cmd-display-card) > div:last-child > * { max-width: 100%; min-width: 0; }
 .operations :global(.cmd-display-card) select { max-width: 100%; min-width: 0; }
 .operations :global(.cmd-display-card) > div:first-child p:first-child { font-size: 17px; margin-bottom: 4px; }

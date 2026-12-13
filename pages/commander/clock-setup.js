@@ -27,7 +27,7 @@ import {
     ANNOUNCER_VOICES,
     DEFAULT_ANNOUNCER_VOICE,
     normalizeAnnouncerVoice,
-    setSelectedAnnouncerVoice,
+    preloadAnnouncerVoice,
     previewAnnouncerVoice,
 } from '../../src/lib/commander/announcementVoices';
 
@@ -220,6 +220,24 @@ export function ClockPresetStudio({ staff, canEdit }) {
         return () => controller.abort();
     }, [staff?.venue_id, fetchPresets]);
 
+    const [venueDefaultVoice, setVenueDefaultVoice] = useState(DEFAULT_ANNOUNCER_VOICE);
+    useEffect(() => {
+        if (!staff?.venue_id) return undefined;
+        let cancelled = false;
+        commanderFetch(`/api/commander/settings?venue_id=${encodeURIComponent(staff.venue_id)}`)
+            .then((res) => (res.ok ? res.json() : null))
+            .then((json) => {
+                if (cancelled) return;
+                const v = json?.data?.default_announcer_voice;
+                if (typeof v === 'string' && v.trim()) {
+                    const norm = normalizeAnnouncerVoice(v);
+                    setVenueDefaultVoice(norm);
+                    preloadAnnouncerVoice(norm).catch(() => {});
+                }
+            })
+            .catch(() => {});
+        return () => { cancelled = true; };
+    }, [staff?.venue_id]);
 
     useCommanderSync(staff?.venue_id || '', () => { fetchPresets(); }, { entities: ['tournaments'] });
 
@@ -233,7 +251,14 @@ export function ClockPresetStudio({ staff, canEdit }) {
             id: preset?.id,
             name: preset?.name || '',
             theme: { ...DEFAULT_THEME, ...preset?.theme },
-            display_options: { ...DEFAULT_DISPLAY_OPTIONS, ...preset?.display_options },
+            display_options: {
+                ...DEFAULT_DISPLAY_OPTIONS,
+                announcer_voice: venueDefaultVoice,
+                ...preset?.display_options,
+                chip_denominations: Array.isArray(preset?.display_options?.chip_denominations)
+                    ? preset.display_options.chip_denominations.map(c => ({ ...c }))
+                    : DEFAULT_DISPLAY_OPTIONS.chip_denominations.map(c => ({ ...c })),
+            },
             is_default: preset?.is_default ?? (presets.length === 0),
         };
         setEditing(draft);
@@ -293,9 +318,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
             }
             const updated = normalizeClockPreset(apiData(json));
             if (!updated?.id) throw new Error('Missing Saved Preset');
-            if (formDisplay.announcer_voice !== editing.display_options.announcer_voice) {
-                setSelectedAnnouncerVoice(formDisplay.announcer_voice);
-            }
+            preloadAnnouncerVoice(formDisplay.announcer_voice).catch(() => {});
             setSaved(true);
             setChoice(updated.id);
             loadDraft(updated);
@@ -475,7 +498,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                                 onChange={e => {
                                                     const nextVoice = normalizeAnnouncerVoice(e.target.value);
                                                     setFormDisplay({ ...formDisplay, announcer_voice: nextVoice });
-
+                                                    preloadAnnouncerVoice(nextVoice).catch(() => {});
                                                 }}
                                                 style={{ ...inputStyle, cursor: 'pointer', flex: 1 }}
                                             >

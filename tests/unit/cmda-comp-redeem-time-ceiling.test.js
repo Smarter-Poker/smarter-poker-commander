@@ -78,7 +78,11 @@ describe('POST /api/comps/redeem cash time', () => {
   });
 
   it('allowed: a verified PIN override is recorded as the authorizer with the PIN flag', async () => {
-    const override = { 'x-staff-override': (await staffHeader(MANAGER))['x-staff-session'] };
+    const { signStaffSession } = await import('../../src/lib/commander/auth');
+    const signedOverride = signStaffSession({
+      id: MANAGER.id, venue_id: MANAGER.venue_id, role: MANAGER.role, receipt_auth: 'pin_override',
+    });
+    const override = { 'x-staff-override': JSON.stringify(signedOverride) };
     await post({ amount: 12, authorized_by: 'Morgan Manager', authorized_pin: true }, override);
     expect(awarded[0].p_authorized_by).toBe('Morgan Manager');
     expect(awarded[0].p_authorized_pin).toBe(true);

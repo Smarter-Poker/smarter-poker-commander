@@ -46,7 +46,10 @@ export function buildPromoPayoutSlip({
   description = '',
   referenceId = '',
   paidAt,
+  isReprint = false,
   approverName = '',
+  approverMethod = '',
+  paidBy = '',
   venueName = 'Poker Room',
   venueLogoUrl,
   verificationToken = '',
@@ -62,9 +65,11 @@ export function buildPromoPayoutSlip({
   if (tableNumber !== null && tableNumber !== undefined && tableNumber !== '') {
     lines.push({ label: 'Table:', value: `Table ${tableNumber}` });
   }
-  if (approverName) {
-    lines.push({ label: 'Dual-Custody Approver:', value: String(approverName) });
-  }
+  if (paidBy) lines.push({ label: 'Paid By:', value: String(paidBy) });
+  if (approverName) lines.push({
+    label: approverMethod === 'pin' ? 'PIN Authorized By:' : 'Dual-Custody Approver:',
+    value: String(approverName),
+  });
   lines.push({ label: 'Winner Signature:', value: '____________________' });
 
   const verifyUrl = resolveReceiptVerificationUrl({
@@ -92,6 +97,7 @@ export function buildPromoPayoutSlip({
     { title }
   );
   const thermalLines = [
+    ...(paidAt ? [{ label: 'Paid At', value: paidAt }] : []),
     { label: 'Player', value: String(playerName || 'Player') },
     ...(numAmount > 0 ? [{ label: 'Payout', value: `$${numAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` }] : []),
     ...lines.map((l) => ({
@@ -106,6 +112,7 @@ export function buildPromoPayoutSlip({
     openDrawer: false,
     thermalReceipts: [
       {
+        isReprint,
         venueName: venueName,
         venueLogoUrl: venueLogoUrl,
         title: String(title || 'PROMOTION PAYOUT SLIP').toUpperCase(),
@@ -120,9 +127,13 @@ export function buildPromoPayoutSlip({
 
 export async function printPromoPayoutSlip(options = {}) {
   const brand = await readActiveReceiptVenueBrand(options.venueId);
-  return autoPrintReceipt(buildPromoPayoutSlip({
-    ...options,
-    venueName: brand.venueName || options.venueName,
-    venueLogoUrl: brand.venueLogoUrl,
-  }));
+  return autoPrintReceipt({
+    ...buildPromoPayoutSlip({
+      ...options,
+      isReprint: true,
+      venueName: brand.venueName || options.venueName,
+      venueLogoUrl: brand.venueLogoUrl,
+    }),
+    isReprint: true,
+  });
 }

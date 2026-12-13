@@ -498,6 +498,7 @@ test('reference clock shows the approved sample with ten readable payout places'
   await expect(page.getByRole('region',{name:'Top 10 Chip Leaders'}).getByRole('heading'))
     .toHaveCSS('background-image',/rgb\(1, 67, 185\).*rgb\(0, 36, 105\)/);
   const payouts=page.getByLabel('Payout List',{exact:true});
+  await expect(payouts).toHaveAttribute('data-scrolling','false');
   const tenth=payouts.getByText('10th',{exact:true}).first();
   await expect(tenth).toBeVisible();
   const tenthFits=await tenth.evaluate(el=> {
@@ -537,6 +538,9 @@ test('clock gallery and editor preview both scenes without writing the event or 
     });
     expect(layout, 'Two columns of full-width artwork at ' + width).toEqual({columns:2, rows:3, covered:true, fullTabs:true, fits:true});
   }
+  // Allow the entire staff panel to fit under the fixed Commander navigation.
+  await page.setViewportSize({width:850,height:1650});
+  await page.evaluate(() => window.scrollTo(0, 0));
   await gallery.screenshot({path:(process.env.CLOCK_MATERIAL_SHOTS || 'test-results')+'/clock-gallery.png',animations:'disabled'});
   await gallery.getByRole('button',{name:'Royal Blue'}).click();
   await gallery.getByRole('button',{name:'Preview Clock'}).click();
@@ -556,6 +560,7 @@ test('clock gallery and editor preview both scenes without writing the event or 
     '[aria-label="Preset Settings"]', '[data-tour="cs-colors"]', '[data-tour="cs-save"]',
   ].map(selector => el.querySelector(selector)!.getBoundingClientRect().top));
   expect(order.every((top,i) => i === 0 || top > order[i-1])).toBe(true);
+  await page.evaluate(() => window.scrollTo(0, 0));
   await editor.screenshot({path:(process.env.CLOCK_MATERIAL_SHOTS || 'test-results')+'/clock-editor.png',animations:'disabled'});
   await editor.getByLabel('Preset Name').fill('Draft Only');
   await editor.getByRole('button',{name:'Reset',exact:true}).click();

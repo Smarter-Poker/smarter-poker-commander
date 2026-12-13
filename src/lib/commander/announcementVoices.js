@@ -173,9 +173,35 @@ function setAudioLockState(nextState) {
   }
 }
 
+const SILENT_WAV_DATA_URI = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+export const ANNOUNCEMENT_PLAYED_EVENT = 'commander-announcement-played';
+
+function recordAnnouncementPlayed(voiceId, clipKey) {
+  const ts = new Date().toISOString();
+  lastAnnouncementPlayedAt = ts;
+  if (typeof window !== 'undefined') {
+    if (window.__commanderTvTelemetry && typeof window.__commanderTvTelemetry === 'object') {
+      window.__commanderTvTelemetry.last_announcement_at = ts;
+      if (voiceId) window.__commanderTvTelemetry.announcer_voice = voiceId;
+    }
+    if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      try {
+        window.dispatchEvent(new CustomEvent(ANNOUNCEMENT_PLAYED_EVENT, {
+          detail: { at: ts, voiceId, clipKey },
+        }));
+      } catch {
+        // ignore event errors
+      }
+    }
+  }
+  return ts;
+}
+
 /**
  * Unlock browser audio autoplay inside a user gesture (click/tap) and warm the
  * active announcer voice pack into offline Cache Storage.
+ * Uses an ephemeral Audio element with a silent WAV URI so it never races with
+ * or interrupts live `activeAudio` playback.
  */
 export function armRoomAudio(voiceId) {
   if (typeof window === 'undefined') return false;
@@ -188,7 +214,10 @@ export function armRoomAudio(voiceId) {
         ctx.resume().catch(() => {});
       }
       setTimeout(() => {
-        try { ctx.close(); } catch { /* ignore */ }
+        try {
+          const closing = ctx.close?.();
+          if (closing && typeof closing.catch === 'function') closing.catch(() => {});
+        } catch { /* ignore */ }
       }, 250);
       unlocked = true;
     }
@@ -198,29 +227,34 @@ export function armRoomAudio(voiceId) {
   try {
     const AudioCtor = window.Audio;
     if (typeof AudioCtor === 'function') {
-      if (!activeAudio) activeAudio = new AudioCtor();
-      activeAudio.muted = true;
-      const p = activeAudio.play?.();
+      const probe = new AudioCtor();
+      probe.muted = true;
+      probe.volume = 0;
+      probe.src = SILENT_WAV_DATA_URI;
+      const p = probe.play?.();
       if (p && typeof p.then === 'function') {
         p.then(() => {
           try {
-            activeAudio.pause();
-            activeAudio.currentTime = 0;
-            activeAudio.muted = false;
+            probe.pause();
           } catch { /* ignore */ }
-        }).catch(() => {
-          try { activeAudio.muted = false; } catch { /* ignore */ }
+          setAudioLockState('armed');
+        }).catch((err) => {
+          if (err && (err.name === 'NotAllowedError' || /not allowed|user didn't interact/i.test(String(err.message || '')))) {
+            setAudioLockState('locked');
+          }
         });
       } else {
-        activeAudio.muted = false;
+        setAudioLockState('armed');
       }
       unlocked = true;
     }
   } catch {
     // ignore HTMLAudio unlock failure
   }
-  setAudioLockState('armed');
-  preloadAnnouncerVoice(voiceId || getSelectedAnnouncerVoice()).catch(() => {});
+  if (unlocked) {
+    setAudioLockState('armed');
+    preloadAnnouncerVoice(voiceId || getSelectedAnnouncerVoice()).catch(() => {});
+  }
   return unlocked;
 }
 
@@ -236,7 +270,6 @@ export async function preloadAnnouncerVoice(voiceId) {
   if (preloadedVoices.has(safeVoice)) {
     return { cached: clipKeys.length, total: clipKeys.length };
   }
-  preloadedVoices.add(safeVoice);
 
   let cache = null;
   try {
@@ -254,6 +287,9 @@ export async function preloadAnnouncerVoice(voiceId) {
       if (!url) return;
       try {
         let response = cache ? await cache.match(url) : null;
+        if (response && response.ok === false) {
+          response = null;
+        }
         if (!response) {
           response = await fetch(url, { cache: 'force-cache' });
           if (!response || !response.ok) return;
@@ -263,7 +299,8 @@ export async function preloadAnnouncerVoice(voiceId) {
         }
         if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && !preloadedBlobUrls.has(url)) {
           const blob = await response.blob();
-          if (blob && blob.size > 0) {
+          if (!blob || blob.size === 0) return;
+          if (!preloadedBlobUrls.has(url)) {
             preloadedBlobUrls.set(url, URL.createObjectURL(blob));
           }
         }
@@ -274,10 +311,22 @@ export async function preloadAnnouncerVoice(voiceId) {
     })
   );
 
-  if (cached === 0) {
+  if (cached >= clipKeys.length) {
+    preloadedVoices.add(safeVoice);
+  } else {
     preloadedVoices.delete(safeVoice);
   }
   return { cached, total: clipKeys.length };
+}
+
+export function revokePreloadedVoiceUrls() {
+  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+    for (const blobUrl of preloadedBlobUrls.values()) {
+      try { URL.revokeObjectURL(blobUrl); } catch { /* ignore */ }
+    }
+  }
+  preloadedBlobUrls.clear();
+  preloadedVoices.clear();
 }
 
 /**
@@ -305,7 +354,7 @@ export function matchAnnouncementClip(textOrKey) {
   if (/\bbreak\s+has\s+started\b|\bbreak\s+time\b|\bscheduled\s+break\b|\bminute\s+break\b|\bon\s+break\b/i.test(raw)) {
     return 'break_started';
   }
-  if (/\bregistration\s+(?:is\s+)?closing\b|\blast\s+call\s+to\s+enter\b|\blate\s+reg(?:istration)?\b.*\bclosing\b/i.test(raw)) {
+  if (/\bregistration\s+(?:is\s+)?(?:closing|closed)\b|\blast\s+call\s+to\s+enter\b|\blate\s+reg(?:istration)?\b.*\b(?:closing|closed)\b/i.test(raw)) {
     return 'registration_closing';
   }
   if (/\bcolor[\s-]*up\b/i.test(raw)) {
@@ -364,10 +413,18 @@ export function stopAnnouncementClip() {
 }
 
 export function resetAnnouncementDedupe() {
+  stopAnnouncementClip();
   recentDedupeMap.clear();
   audioLockState = 'unknown';
   lastAnnouncementPlayedAt = null;
   activeAudio = null;
+  preloadedVoices.clear();
+}
+
+export function isAnnouncementDuplicate(dedupeKey, dedupeMs = DEFAULT_DEDUPE_MS) {
+  if (!dedupeKey) return false;
+  const prev = recentDedupeMap.get(dedupeKey);
+  return Boolean(prev && Date.now() - prev < dedupeMs);
 }
 
 function claimDedupeKey(dedupeKey, dedupeMs = DEFAULT_DEDUPE_MS) {
@@ -388,21 +445,21 @@ function claimDedupeKey(dedupeKey, dedupeMs = DEFAULT_DEDUPE_MS) {
   return true;
 }
 
-export function playAnnouncementClip(clipKey, options = {}) {
-  if (typeof window === 'undefined') return false;
+export function playAnnouncementClipDetailed(clipKey, options = {}) {
+  if (typeof window === 'undefined') return { played: false, suppressed: false, reason: 'ssr' };
   const AudioCtor = window.Audio;
-  if (typeof AudioCtor !== 'function') return false;
+  if (typeof AudioCtor !== 'function') return { played: false, suppressed: false, reason: 'no_audio' };
 
   const resolvedClip = matchAnnouncementClip(clipKey);
-  if (!resolvedClip) return false;
+  if (!resolvedClip) return { played: false, suppressed: false, reason: 'no_clip' };
 
   if (options?.dedupeKey && !claimDedupeKey(options.dedupeKey, options?.dedupeMs ?? DEFAULT_DEDUPE_MS)) {
-    return false;
+    return { played: false, suppressed: true, reason: 'duplicate' };
   }
 
   const voiceId = normalizeAnnouncerVoice(options?.voiceId || getSelectedAnnouncerVoice());
   const url = getAnnouncementClipUrl(voiceId, resolvedClip);
-  if (!url) return false;
+  if (!url) return { played: false, suppressed: false, reason: 'no_url' };
 
   const delayMs = Number.isFinite(Number(options?.delayMs)) && Number(options.delayMs) > 0
     ? Math.min(2000, Math.round(Number(options.delayMs)))
@@ -412,7 +469,15 @@ export function playAnnouncementClip(clipKey, options = {}) {
   const seq = playSeq;
 
   const startPlayback = () => {
-    if (seq !== playSeq) return false;
+    if (seq !== playSeq) return { played: false, suppressed: false, reason: 'superseded' };
+    let errored = false;
+    const fireErrorOnce = () => {
+      if (errored || seq !== playSeq) return;
+      errored = true;
+      if (typeof options?.onError === 'function') {
+        try { options.onError(); } catch { /* ignore */ }
+      }
+    };
     try {
       if (!activeAudio) {
         activeAudio = new AudioCtor();
@@ -422,40 +487,36 @@ export function playAnnouncementClip(clipKey, options = {}) {
       audio.muted = false;
       audio.volume = Number.isFinite(rawVol) ? Math.min(1, Math.max(0, rawVol)) : 1.0;
       audio.src = preloadedBlobUrls.get(url) || url;
-      audio.currentTime = 0;
-
-      if (typeof options?.onError === 'function') {
-        audio.onerror = () => {
-          try { options.onError(); } catch { /* ignore */ }
-        };
-      } else {
-        audio.onerror = null;
+      if (!audio.readyState || audio.readyState > 0) {
+        try { audio.currentTime = 0; } catch { /* Safari InvalidStateError when readyState === 0 */ }
       }
 
+      audio.onerror = typeof options?.onError === 'function' ? () => fireErrorOnce() : null;
+
       const playResult = audio.play();
-      lastAnnouncementPlayedAt = new Date().toISOString();
       if (playResult && typeof playResult.then === 'function') {
         playResult
           .then(() => {
+            if (seq !== playSeq) return;
+            recordAnnouncementPlayed(voiceId, resolvedClip);
             setAudioLockState('armed');
           })
           .catch((err) => {
+            if (seq !== playSeq) return;
+            if (err && err.name === 'AbortError') return;
             if (err && (err.name === 'NotAllowedError' || /not allowed|user didn't interact/i.test(String(err.message || '')))) {
               setAudioLockState('locked');
             }
-            if (typeof options?.onError === 'function') {
-              try { options.onError(); } catch { /* ignore */ }
-            }
+            fireErrorOnce();
           });
       } else {
+        recordAnnouncementPlayed(voiceId, resolvedClip);
         setAudioLockState('armed');
       }
-      return true;
+      return { played: true, suppressed: false, reason: 'ok' };
     } catch {
-      if (typeof options?.onError === 'function') {
-        try { options.onError(); } catch { /* ignore */ }
-      }
-      return false;
+      fireErrorOnce();
+      return { played: false, suppressed: false, reason: 'exception' };
     }
   };
 
@@ -464,10 +525,14 @@ export function playAnnouncementClip(clipKey, options = {}) {
       pendingTimer = null;
       startPlayback();
     }, delayMs);
-    return true;
+    return { played: true, suppressed: false, reason: 'scheduled' };
   }
 
   return startPlayback();
+}
+
+export function playAnnouncementClip(clipKey, options = {}) {
+  return playAnnouncementClipDetailed(clipKey, options).played;
 }
 
 export function previewAnnouncerVoice(voiceId, clipKey = 'tournament_starting') {
@@ -481,6 +546,7 @@ const announcementVoices = {
   ANNOUNCER_VOICE_STORAGE_KEY,
   ANNOUNCER_VOICE_EVENT,
   AUDIO_LOCK_EVENT,
+  ANNOUNCEMENT_PLAYED_EVENT,
   VOICE_CACHE_NAME,
   DEFAULT_ANNOUNCER_VOICE,
   DEFAULT_CHIME_PREROLL_MS,
@@ -500,8 +566,11 @@ const announcementVoices = {
   getLastAnnouncementPlayedAt,
   armRoomAudio,
   preloadAnnouncerVoice,
+  revokePreloadedVoiceUrls,
+  isAnnouncementDuplicate,
   matchAnnouncementClip,
   buildBlindAnnouncementClips,
+  playAnnouncementClipDetailed,
   playAnnouncementClip,
   stopAnnouncementClip,
   resetAnnouncementDedupe,

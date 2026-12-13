@@ -13,8 +13,11 @@ import { matchesTvZone } from './tvZones';
 import {
   getSelectedAnnouncerVoice,
   matchAnnouncementClip,
-  playAnnouncementClip,
+  playAnnouncementClipDetailed,
 } from './announcementVoices';
+
+let pendingTvTtsTimer = null;
+let tvTtsSeq = 0;
 
 export { CHIME_PROFILE_EVENTS };
 
@@ -206,18 +209,25 @@ export function playTvChime(eventType = 'announcement', { enabled = false, volum
 }
 
 /**
- * Speak a short room callout via window.speechSynthesis when enabled.
- * Never throws when speechSynthesis is unavailable or blocked.
+ * Speak a short room callout via pre-recorded studio voice (when `clipKey` or
+ * `preferClip: true` is provided) or window.speechSynthesis fallback.
+ * Honors `delayMs` for both studio clips and TTS so chimes never collide.
  */
-export function speakTvCallout(text, { enabled = false, rate = 0.98, pitch = 1.0, volume = 1, clipKey, voiceId, delayMs = 0 } = {}) {
+export function speakTvCallout(text, { enabled = false, rate = 0.98, pitch = 1.0, volume = 1, clipKey, voiceId, delayMs = 0, preferClip = false } = {}) {
   if (!enabled) return false;
   const clean = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim().slice(0, 220) : '';
-  const matchedClip = clipKey ? matchAnnouncementClip(clipKey) : matchAnnouncementClip(clean);
+  const matchedClip = clipKey
+    ? matchAnnouncementClip(clipKey)
+    : (preferClip ? matchAnnouncementClip(clean) : null);
   if (!clean && !matchedClip) return false;
   if (typeof window === 'undefined') return false;
   const safeVolume = Number.isFinite(Number(volume)) ? Math.min(1, Math.max(0, Number(volume))) : 1;
+  if (safeVolume <= 0) return false;
+  const safeDelay = Number.isFinite(Number(delayMs)) && Number(delayMs) > 0
+    ? Math.min(2000, Math.round(Number(delayMs)))
+    : 0;
 
-  const speakSynth = () => {
+  const speakSynthNow = () => {
     if (!clean) return false;
     const synth = window.speechSynthesis;
     const UtteranceCtor = window.SpeechSynthesisUtterance;
@@ -237,31 +247,52 @@ export function speakTvCallout(text, { enabled = false, rate = 0.98, pitch = 1.0
     }
   };
 
-  if (matchedClip) {
-    const played = playAnnouncementClip(matchedClip, {
-      voiceId: voiceId || getSelectedAnnouncerVoice(),
-      volume: safeVolume,
-      delayMs,
-      onError: clean ? speakSynth : undefined,
-    });
-    if (played) return true;
+  tvTtsSeq += 1;
+  if (pendingTvTtsTimer) {
+    clearTimeout(pendingTvTtsTimer);
+    pendingTvTtsTimer = null;
   }
 
-  return speakSynth();
+  if (matchedClip) {
+    const result = playAnnouncementClipDetailed(matchedClip, {
+      voiceId: voiceId || getSelectedAnnouncerVoice(),
+      volume: safeVolume,
+      delayMs: safeDelay,
+      onError: clean ? speakSynthNow : undefined,
+    });
+    if (result.suppressed) return false;
+    if (result.played) return true;
+  }
+
+  if (safeDelay > 0) {
+    const seq = tvTtsSeq;
+    pendingTvTtsTimer = setTimeout(() => {
+      pendingTvTtsTimer = null;
+      if (seq !== tvTtsSeq) return;
+      speakSynthNow();
+    }, safeDelay);
+    return true;
+  }
+
+  return speakSynthNow();
 }
 
 /**
  * Resolve effective TV voice PA policy honoring Primary Audio Leader Election
  * (`primary_audio_only`), independent `audio_profile.voice_volume`, and
- * quiet-hours `mute_voice` override.
+ * quiet-hours `mute_voice` override (exempting emergency alerts when
+ * `mute_emergency` is false).
  */
-export function resolveTvVoicePolicy(deviceConfig, { now = new Date(), timeZone = null } = {}) {
+export function resolveTvVoicePolicy(deviceConfig, { now = new Date(), timeZone = null, eventType = 'announcement' } = {}) {
   const cfg = extractConfigObject(deviceConfig);
   const secondaryMuted = isTvSecondaryAudioMuted(deviceConfig);
   const profile = sanitizeTvChimeProfiles(cfg.audio_profile);
   const effectiveTimeZone = timeZone || deviceConfig?.time_zone || cfg.time_zone || null;
   const inQuiet = isWithinTvQuietHours(profile.quiet_hours, now, effectiveTimeZone);
-  const quietMuted = inQuiet && profile.quiet_hours.mute_voice !== false;
+  const isEmergency = String(eventType || '').toLowerCase() === 'emergency';
+  const quietMuted = inQuiet && (isEmergency
+    ? profile.quiet_hours.mute_emergency === true
+    : profile.quiet_hours.mute_voice !== false);
   const volume = Number.isFinite(Number(profile.voice_volume))
     ? Math.max(0, Math.min(1, Number(profile.voice_volume)))
     : 1.0;
@@ -355,7 +386,7 @@ export function triggerTvAudioAlert(eventType, details, deviceConfig, { now = ne
   const { voiceCallouts } = getTvAudioPrefs(deviceConfig);
   const effectiveTimeZone = timeZone || deviceConfig?.time_zone || deviceConfig?.config?.time_zone || null;
   const chimeProfile = resolveTvChimeProfile(deviceConfig, eventType, { now, timeZone: effectiveTimeZone });
-  const voicePolicy = resolveTvVoicePolicy(deviceConfig, { now, timeZone: effectiveTimeZone });
+  const voicePolicy = resolveTvVoicePolicy(deviceConfig, { now, timeZone: effectiveTimeZone, eventType });
   const chimed = chimeProfile.enabled
     ? playTvChime(eventType, { enabled: true, volume: chimeProfile.volume })
     : false;
@@ -365,6 +396,9 @@ export function triggerTvAudioAlert(eventType, details, deviceConfig, { now = ne
         enabled: true,
         volume: voicePolicy.volume,
         delayMs: chimed ? 350 : 0,
+        clipKey: details?.clipKey || details?.clip_key || undefined,
+        voiceId: details?.voiceId || details?.voice_id || undefined,
+        preferClip: false,
       })
     : false;
   return { chimed, spoken };
@@ -375,7 +409,7 @@ const claimedPaCalloutIds = new Set();
 
 /**
  * Play a zone-targeted Floor PA voice announcement at most once per callout ID.
- * Honors TV zone targeting, secondary-audio muting, quiet hours, and ?muted=1.
+ * Honors TV zone targeting, secondary-audio muting, voice policy volume & quiet hours, and ?muted=1.
  */
 export function playZonePaCallout(
   payload,
@@ -385,33 +419,44 @@ export function playZonePaCallout(
   if (!payload || typeof payload !== 'object') return { played: false, reason: 'invalid' };
   const id = String(payload.id || '').trim();
   const message = typeof payload.message === 'string' ? payload.message.replace(/\s+/g, ' ').trim().slice(0, 180) : '';
-  if (!id || !message) return { played: false, reason: 'missing_fields' };
+  const explicitClip = typeof payload.clip_key === 'string' && payload.clip_key.trim() ? payload.clip_key.trim() : null;
+  if (!id || (!message && !explicitClip)) return { played: false, reason: 'missing_fields' };
   if (payload.expires_at) {
     const expMs = new Date(payload.expires_at).getTime();
     const nowMs = now instanceof Date ? now.getTime() : Number(now) || Date.now();
     if (Number.isFinite(expMs) && expMs <= nowMs) return { played: false, reason: 'expired' };
   }
+  if (!deviceConfig || typeof deviceConfig !== 'object') {
+    return { played: false, chimed: false, spoken: false, reason: 'config_unloaded' };
+  }
   const targetZone = String(payload.target_zone || '').trim();
-  if (targetZone && deviceConfig && !matchesTvZone(deviceConfig, targetZone)) {
+  if (targetZone && !matchesTvZone(deviceConfig, targetZone)) {
     return { played: false, reason: 'zone_mismatch' };
   }
+  if (isUrlMuted()) return { played: false, chimed: false, spoken: false, reason: 'url_muted' };
+  if (isTvSecondaryAudioMuted(deviceConfig)) return { played: false, chimed: false, spoken: false, reason: 'secondary_muted' };
   if (claimedIds.has(id)) return { played: false, reason: 'duplicate' };
   if (claimedIds.size >= MAX_CLAIMED_PA_IDS) claimedIds.clear();
   claimedIds.add(id);
 
-  if (isUrlMuted()) return { played: false, chimed: false, spoken: false, reason: 'url_muted' };
-  if (isTvSecondaryAudioMuted(deviceConfig)) return { played: false, chimed: false, spoken: false, reason: 'secondary_muted' };
-
   const wantsChime = payload.chime !== false;
   const effectiveTimeZone = timeZone || deviceConfig?.time_zone || deviceConfig?.config?.time_zone || null;
   const chimeProfile = resolveTvChimeProfile(deviceConfig, 'announcement', { now, timeZone: effectiveTimeZone });
+  const voicePolicy = resolveTvVoicePolicy(deviceConfig, { now, timeZone: effectiveTimeZone, eventType: 'announcement' });
   const { voiceCallouts } = getTvAudioPrefs(deviceConfig);
   const chimed = wantsChime && chimeProfile.enabled
     ? playTvChime('announcement', { enabled: true, volume: chimeProfile.volume })
     : false;
-  const voiceAllowed = voiceCallouts && !chimeProfile.quietMuted;
+  const voiceAllowed = voiceCallouts && voicePolicy.allowed;
   const spoken = voiceAllowed
-    ? speakTvCallout(message, { enabled: true, volume: chimeProfile.volume })
+    ? speakTvCallout(message, {
+        enabled: true,
+        volume: voicePolicy.volume,
+        delayMs: chimed ? 350 : 0,
+        clipKey: explicitClip || undefined,
+        voiceId: payload.voice_id || undefined,
+        preferClip: Boolean(explicitClip),
+      })
     : false;
   return { played: Boolean(chimed || spoken), chimed, spoken };
 }

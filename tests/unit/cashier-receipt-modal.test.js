@@ -51,3 +51,17 @@ it('reprints selected copies of the authoritative transaction and suppresses a r
   await act(async () => finishPrint({ printed: true }));
   expect(screen.getByRole('button', { name: 'Reprint Receipt' }).disabled).toBe(false);
 });
+
+it('keeps reprinting disabled when the original receipt cannot be verified', async () => {
+  vi.mocked(commanderFetch).mockResolvedValue(new Response(null, { status: 503 }));
+  render(React.createElement(ThermalReceiptModal, {
+    transaction: { id: 'saved-refund', type: 'void', amount: 20 },
+    onClose: vi.fn(),
+  }));
+
+  expect((await screen.findByRole('status')).textContent).toMatch(/Original Receipt Could Not Be Loaded/);
+  const reprint = screen.getByRole('button', { name: 'Reprint Receipt' });
+  expect(reprint.disabled).toBe(true);
+  fireEvent.click(reprint);
+  expect(autoPrintReceipt).not.toHaveBeenCalled();
+});
