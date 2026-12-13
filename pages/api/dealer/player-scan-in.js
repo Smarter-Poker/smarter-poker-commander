@@ -44,6 +44,7 @@ import {
   extractEntryVerificationFields,
   broadcastTableSync,
 } from '../../../src/lib/commander/tableTabletAuth';
+import { beginPromoIdempotency } from '../../../src/lib/commander/promotionCompliance';
 
 let _supabase = null;
 function getSupabase() {
@@ -353,6 +354,18 @@ export async function seatOrVerifyTournamentMember(
       }
       throw upErr;
     }
+    if (!updated) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'ENTRY_UPDATE_CONFLICT', message: 'Tournament Entry Changed Concurrently. Please Scan Again.' },
+      });
+    }
+
+    const seatMismatch = Boolean(
+      requestedSeat != null &&
+      existing.seat_number != null &&
+      Number(requestedSeat) !== Number(existing.seat_number)
+    );
 
     await writeTournamentAudit('tournament_player_verified', updated.id, targetSeat);
     broadcastTableSync({
@@ -368,6 +381,7 @@ export async function seatOrVerifyTournamentMember(
         mode: 'tournament',
         action: 'verified_and_seated',
         tournament_id: tournament.id,
+        ...(seatMismatch ? { seat_mismatch: true, requested_seat: Number(requestedSeat), assigned_seat: targetSeat } : {}),
         entry: updated,
         ...extractEntryVerificationFields(updated),
         player_name: updated.player_name || playerName,
@@ -429,6 +443,12 @@ export async function seatOrVerifyTournamentMember(
         });
       }
       throw upErr;
+    }
+    if (!updated) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'ENTRY_UPDATE_CONFLICT', message: 'Tournament Entry Changed Concurrently. Please Scan Again.' },
+      });
     }
 
     await writeTournamentAudit('tournament_player_seated_and_verified', updated.id, targetSeat);
@@ -689,6 +709,12 @@ export async function seatOrVerifyTournamentMember(
     }
     throw createErr;
   }
+  if (!created) {
+    return res.status(409).json({
+      success: false,
+      error: { code: 'ENTRY_CREATE_CONFLICT', message: 'Could Not Create Tournament Entry. Please Scan Again.' },
+    });
+  }
 
   await writeTournamentAudit(
     'tournament_player_walkup_registered',
@@ -876,6 +902,57 @@ export default async function handler(req, res) {
     // Enforce table-lock for paired table tablets
     if (denyWrongDeviceTable(res, caller, tableNum)) return;
 
+    // Request-level idempotency via commander_floor_operation_receipts so flaky Wi-Fi
+    // retries with Idempotency-Key / X-Idempotency-Key replay the exact original 200 payload
+    // without double-charging time or failing with ALREADY_SEATED.
+    let idem = { active: false, handled: false, commit: async () => {}, fail: async () => {} };
+    try {
+      idem = await beginPromoIdempotency(supabase, req, res, {
+        venueId: resolvedVenueId,
+        operation: 'dealer_player_scan_in',
+        intent: {
+          table_number: tableNum,
+          seat_number: seat_number ?? null,
+          move_existing: moveExisting,
+        },
+      });
+    } catch (idemErr) {
+      console.warn('[dealer/player-scan-in] idempotency init warning:', idemErr?.message || idemErr);
+    }
+    if (idem.handled) return;
+
+    let capturedStatus = null;
+    let capturedBody = null;
+    const outRes = idem.active
+      ? {
+          setHeader: (...a) => res.setHeader(...a),
+          get headersSent() { return capturedStatus !== null || res.headersSent; },
+          status(code) {
+            capturedStatus = code;
+            return this;
+          },
+          json(payload) {
+            if (capturedStatus === null) capturedStatus = 200;
+            capturedBody = payload;
+            return this;
+          },
+        }
+      : res;
+
+    let idemFinalized = false;
+    const finalizeIdem = async () => {
+      if (!idem.active || idemFinalized) return;
+      idemFinalized = true;
+      if (capturedStatus !== null && capturedStatus >= 200 && capturedStatus < 300) {
+        await idem.commit(capturedStatus, capturedBody);
+      } else {
+        await idem.fail();
+      }
+      if (capturedStatus !== null && !res.headersSent) {
+        res.status(capturedStatus).json(capturedBody);
+      }
+    };
+
     try {
       // ── 1. Authoritative case-insensitive, venue-scoped QR / member_number lookup + cross-club guard ──
       // Paired devices require physical QR/card scan (no UUID/phone enumeration); staff keeps UUID & phone lookup.
@@ -887,14 +964,19 @@ export default async function handler(req, res) {
         detectOtherClubQr: true,
       });
       if (!lookup.ok) {
-        return res.status(lookup.status).json({
+        outRes.status(lookup.status).json({
           success: false,
           ...(lookup.code ? { code: lookup.code } : {}),
           error: lookup.status === 404 ? 'Member Not Found. QR Code Not Recognized.' : lookup.error,
         });
+        await finalizeIdem();
+        return;
       }
       const member = lookup.member;
-      if (denyCrossVenue(res, { venue_id: caller.venueId }, member, 'Member')) return;
+      if (denyCrossVenue(outRes, { venue_id: caller.venueId }, member, 'Member')) {
+        await finalizeIdem();
+        return;
+      }
 
       const playerName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
 
@@ -904,12 +986,14 @@ export default async function handler(req, res) {
         venueId: resolvedVenueId,
       });
       if (!elig.ok) {
-        return res.status(elig.status).json({
+        outRes.status(elig.status).json({
           success: false,
           code: elig.code,
           error: elig.error,
           member_name: playerName,
         });
+        await finalizeIdem();
+        return;
       }
 
       // ── 2. Verify table belongs to caller venue & load table mode/tournament_id ──
@@ -921,9 +1005,14 @@ export default async function handler(req, res) {
         .maybeSingle();
       if (tableErr) throw tableErr;
       if (!tableRow) {
-        return res.status(404).json({ success: false, error: 'Table Not Found At This Venue' });
+        outRes.status(404).json({ success: false, error: 'Table Not Found At This Venue' });
+        await finalizeIdem();
+        return;
       }
-      if (denyCrossVenue(res, { venue_id: caller.venueId }, tableRow, 'Table')) return;
+      if (denyCrossVenue(outRes, { venue_id: caller.venueId }, tableRow, 'Table')) {
+        await finalizeIdem();
+        return;
+      }
 
       const requestedSeat =
         seat_number !== undefined && seat_number !== null && seat_number !== ''
@@ -932,7 +1021,7 @@ export default async function handler(req, res) {
 
       // ── 2b. TOURNAMENT TABLE PATH (NEVER writes commander_table_sessions!) ──
       if (isTournamentTableRow(tableRow)) {
-        return await seatOrVerifyTournamentMember(supabase, res, {
+        await seatOrVerifyTournamentMember(supabase, outRes, {
           caller,
           tableRow,
           tableNum,
@@ -942,6 +1031,8 @@ export default async function handler(req, res) {
           resolvedVenueId,
           method: 'qr_scan',
         });
+        await finalizeIdem();
+        return;
       }
 
       // ── 3. CASH TABLE PATH ──
@@ -1037,6 +1128,40 @@ export default async function handler(req, res) {
         tableId: tableRow.id,
         tableNumber: tableNum,
       });
+
+      // When moving an existing session on the same table, exclude the player's own current
+      // seat from occupiedSeats so they never self-block (and moving to the exact same seat
+      // returns an idempotent 200 confirmation).
+      if (existingSession && moveExisting && Number(existingSession.table_number) === tableNum) {
+        const ownSeat = Number(existingSession.seat_number);
+        if (Number.isInteger(ownSeat)) {
+          occupiedSeats.delete(ownSeat);
+        }
+        if (seatNum !== null && Number(seatNum) === ownSeat) {
+          outRes.status(200).json({
+            success: true,
+            data: {
+              mode: 'cash',
+              action: 'moved_seat',
+              session_id: existingSession.id,
+              player_name: existingSession.player_name || playerName,
+              member_id: member.id,
+              table_number: tableNum,
+              seat_number: ownSeat,
+              from_table_number: tableNum,
+              from_seat_number: ownSeat,
+              time_allocated_minutes: existingSession.time_allocated_minutes || 0,
+              time_minutes: existingSession.time_allocated_minutes || 0,
+              venue_type: venueType,
+              membership_tier: member.membership_tier || 'standard',
+              photo_url: member.photo_url || null,
+              started_at: existingSession.started_at || null,
+            },
+          });
+          await finalizeIdem();
+          return;
+        }
+      }
 
       if (!seatNum) {
         for (let s = 1; s <= maxSeats; s++) {
@@ -1136,7 +1261,7 @@ export default async function handler(req, res) {
           reason: 'cash_player_moved_in',
         });
 
-        return res.status(200).json({
+        outRes.status(200).json({
           success: true,
           data: {
             mode: 'cash',
@@ -1156,6 +1281,8 @@ export default async function handler(req, res) {
             started_at: movedSession.started_at || null,
           },
         });
+        await finalizeIdem();
+        return;
       }
 
       // ── 6. Claim time atomically (Texas cash) and create session ──
@@ -1218,6 +1345,9 @@ export default async function handler(req, res) {
           }
         }
         throw sessionError;
+      }
+      if (!session) {
+        throw new Error('Cash table session insert returned no row');
       }
 
       // ── 7. Visit tracking ──
@@ -1295,7 +1425,7 @@ export default async function handler(req, res) {
         reason: 'cash_player_scan_in',
       });
 
-      return res.status(200).json({
+      outRes.status(200).json({
         success: true,
         data: {
           mode: 'cash',
@@ -1313,9 +1443,14 @@ export default async function handler(req, res) {
           started_at: session.started_at,
         },
       });
+      await finalizeIdem();
+      return;
     } catch (err) {
+      await finalizeIdem();
       console.warn('Player scan-in error:', err);
-      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+      if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    } finally {
+      await finalizeIdem();
     }
   } catch (err) {
     try {

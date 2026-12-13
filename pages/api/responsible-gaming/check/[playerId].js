@@ -90,13 +90,16 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
 
     try {
-      // 1. Resolve member record at this venue by commander_members.id.
+      // 1. Resolve member record at this venue by BOTH commander_members.id AND linked user_id.
       let memberRecord = null;
+      const isUuidTarget = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(safePlayerId);
       let memberQuery = supabase
         .from('commander_members')
-        .select('id, first_name, last_name, membership_status, venue_id')
-        .eq('id', safePlayerId)
+        .select('id, user_id, first_name, last_name, membership_status, notes, venue_id')
         .limit(5);
+      memberQuery = isUuidTarget
+        ? memberQuery.or(`id.eq.${safePlayerId},user_id.eq.${safePlayerId}`)
+        : memberQuery.eq('id', safePlayerId);
 
       if (venueId !== null && venueId !== undefined) {
         memberQuery = memberQuery.eq('venue_id', venueId);
@@ -107,29 +110,48 @@ export default async function handler(req, res) {
 
       if (Array.isArray(matchedMembers) && matchedMembers.length > 0) {
         memberRecord = matchedMembers.find((m) => String(m.id) === safePlayerId)
+          || matchedMembers.find((m) => m.user_id && String(m.user_id) === safePlayerId)
           || matchedMembers[0];
       }
 
       const candidateIds = Array.from(
         new Set(
-          [safePlayerId, memberRecord?.id]
+          [safePlayerId, memberRecord?.id, memberRecord?.user_id]
             .filter(Boolean)
             .map((v) => String(v))
         )
       );
 
-      // 2. Query commander_self_exclusions across ALL candidate IDs (fail closed on error).
-      const { data: rawExclusions, error: exclusionErr } = await supabase
-        .from('commander_self_exclusions')
-        .select('*')
-        .in('player_id', candidateIds)
-        .is('lifted_at', null)
-        .limit(100);
+      // 2. Query commander_self_exclusions across ALL candidate IDs on BOTH player_id and member_id (fail closed on error).
+      const [byPlayerRes, byMemberRes] = await Promise.all([
+        supabase
+          .from('commander_self_exclusions')
+          .select('*')
+          .in('player_id', candidateIds)
+          .is('lifted_at', null)
+          .limit(100),
+        supabase
+          .from('commander_self_exclusions')
+          .select('*')
+          .in('member_id', candidateIds)
+          .is('lifted_at', null)
+          .limit(100),
+      ]);
 
-      if (exclusionErr) throw exclusionErr;
+      if (byPlayerRes.error) throw byPlayerRes.error;
+      if (byMemberRes.error) throw byMemberRes.error;
+
+      const seenExIds = new Set();
+      const rawExclusions = [];
+      for (const row of [...(byPlayerRes.data || []), ...(byMemberRes.data || [])]) {
+        const key = row?.id ? String(row.id) : JSON.stringify(row);
+        if (seenExIds.has(key)) continue;
+        seenExIds.add(key);
+        rawExclusions.push(row);
+      }
 
       const nowMs = Date.now();
-      const activeExclusions = (rawExclusions || []).filter((ex) =>
+      const activeExclusions = rawExclusions.filter((ex) =>
         isExclusionActiveForVenue(ex, safeVenueId, nowMs)
       );
 
@@ -142,10 +164,26 @@ export default async function handler(req, res) {
         return bTime - aTime;
       });
 
-      const isSelfExcluded = activeExclusions.length > 0;
+      const hasNoteSelfExclusion = Boolean(
+        memberRecord &&
+        (String(memberRecord.membership_status || '').toLowerCase() === 'self_excluded' ||
+          /\[SELF_EXCLUSION:/i.test(String(memberRecord.notes || '')))
+      );
+      const isSelfExcluded = activeExclusions.length > 0 || hasNoteSelfExclusion;
       const isVenueBanned = memberRecord?.membership_status === 'banned';
       const isExcluded = isSelfExcluded || isVenueBanned;
-      const activeExclusion = activeExclusions[0] || (isVenueBanned
+      const activeExclusion = activeExclusions[0] || (hasNoteSelfExclusion
+        ? {
+            id: `note-exclusion-${memberRecord.id}`,
+            player_id: memberRecord.user_id || memberRecord.id,
+            exclusion_type: 'self_exclusion',
+            scope: 'venue',
+            venue_id: memberRecord.venue_id,
+            expires_at: null,
+            reason: 'Member Self-Exclusion On File',
+            exclusion_status: 'active',
+          }
+        : isVenueBanned
         ? {
             id: `venue-ban-${memberRecord.id}`,
             player_id: memberRecord.user_id || memberRecord.id,

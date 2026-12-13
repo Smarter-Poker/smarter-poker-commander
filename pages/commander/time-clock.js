@@ -43,6 +43,7 @@ import useClientNow from '../../src/hooks/useClientNow';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import {
   HARDWARE_SCAN_EVENT,
+  isHardwareWedgeBurstActive,
   isMemberCardScan,
   isStaffBadgeScan,
 } from '../../src/lib/commander/hardwareWedge';
@@ -343,7 +344,9 @@ export default function TimeClock() {
   }, [handlePunch]);
 
   // Socket Mobile S740 / USB Wedge Staff Badge QR -> instant Clock-In / Clock-Out / Break
+  // Ignored while manager Timecard Edit or Toke Pool modal is open.
   useEffect(() => {
+    if (editingEntry || showTokePoolModal) return undefined;
     const onHardwareScan = (event) => {
       if (event?.defaultPrevented) return;
       const parsed = event?.detail;
@@ -351,12 +354,13 @@ export default function TimeClock() {
       const code = parsed.code || parsed.raw;
       if (!code) return;
       event.preventDefault();
+      setPinDigits('');
       setPunchMode('qr');
       handlePunchRef.current?.({ qr_code: code });
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-  }, []);
+  }, [editingEntry, showTokePoolModal]);
 
   // Start camera: request MediaStream first, then setScanning(true) so <video> mounts
   const startCamera = useCallback(async () => {
@@ -439,9 +443,11 @@ export default function TimeClock() {
   }, []);
 
   // Keyboard support for PIN keypad when PIN tab is active and no input/modal is open
+  // Guarded by isHardwareWedgeBurstActive() so STAFF-<venueId>-... QR bursts never auto-submit digits as a PIN!
   useEffect(() => {
-    if (punchMode !== 'pin' || editingEntry) return undefined;
+    if (punchMode !== 'pin' || editingEntry || showTokePoolModal) return undefined;
     const onKeyDown = (e) => {
+      if (isHardwareWedgeBurstActive()) return;
       const tag = (e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
       if (/^[0-9]$/.test(e.key)) {
@@ -456,7 +462,7 @@ export default function TimeClock() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [punchMode, editingEntry, appendPinDigit]);
+  }, [punchMode, editingEntry, showTokePoolModal, appendPinDigit]);
 
   const handleManualSubmit = (e) => {
     e.preventDefault();

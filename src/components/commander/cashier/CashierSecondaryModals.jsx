@@ -506,6 +506,7 @@ export function CashierPlayerSearchModal({
               const trimmed = (e.currentTarget?.value ?? searchQuery).trim();
               const upper = trimmed.toUpperCase();
               const looksLikeCardScan =
+                upper.startsWith('CMDV2.') ||
                 upper.startsWith('CMD-') ||
                 upper.startsWith('STAFF-') ||
                 upper.startsWith('MBR-') ||

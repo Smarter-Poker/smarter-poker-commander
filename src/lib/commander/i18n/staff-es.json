@@ -14767,5 +14767,10 @@
   "Unpair Stick For {{1}}": "Desvincular Dispositivo Para {{1}}",
   "Text Scale": "Escala De Texto",
   "{{1}} Text Scale Set To {{2}}%": "Escala De Texto De {{1}} Configurada En {{2}}%",
-  "Set {{1}} Text Scale To {{2}}%": "Configurar Escala De Texto De {{1}} En {{2}}%"
+  "Set {{1}} Text Scale To {{2}}%": "Configurar Escala De Texto De {{1}} En {{2}}%",
+  "Loaded Dealer {{1}} For Table Push": "Repartidor {{1}} Cargado Para Cambio De Mesa",
+  "ALERT: {{1}} Is Restricted / Excluded": "ALERTA: {{1}} Está Restringido / Excluido",
+  "ALERT: {{1}} Is Excluded Or Banned - Do Not Seat": "ALERTA: {{1}} Está Excluido O Vetado - No Sentar",
+  "Clear: {{1}} Passed Responsible Gaming Check": "Aprobado: {{1}} Pasó La Verificación De Juego Responsable",
+  "Second Staff PIN Or Badge QR Rejected": "PIN De Segundo Personal O QR De Insignia Rechazado"
 }

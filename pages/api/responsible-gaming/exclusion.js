@@ -130,7 +130,7 @@ async function handleList(req, res) {
         .eq('venue_id', venueId),
       supabase
         .from('commander_members')
-        .select('id, first_name, last_name, member_number, phone, membership_status, updated_at, created_at')
+        .select('id, user_id, first_name, last_name, member_number, phone, membership_status, updated_at, created_at')
         .eq('venue_id', venueId)
         .eq('membership_status', 'banned')
         .limit(200)
