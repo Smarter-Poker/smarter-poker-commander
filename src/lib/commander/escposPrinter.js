@@ -1277,7 +1277,7 @@ export async function getDesktopPrintSpool() {
   }
   try {
     const res = await bridge.listSpool();
-    const items = Array.isArray(res?.items) ? res.items : [];
+    const items = Array.isArray(res?.items) ? res.items : (Array.isArray(res?.jobs) ? res.jobs : []);
     return { ok: res?.ok !== false, supported: true, count: Number(res?.count) || items.length, items };
   } catch (err) {
     return { ok: false, supported: true, count: 0, items: [], error: err?.message || 'Could Not Read Print Spool.' };
@@ -1964,7 +1964,7 @@ function normalizeReceipt(receipt) {
         : '*** REPRINT ***'
     ),
     copyLabel,
-    isReprint: Boolean(r.isReprint ?? r.is_reprint),
+    isReprint: Boolean(r.isReprint ?? r.is_reprint) || (Number.isInteger(Number(r.reprintNumber ?? r.reprint_number)) && Number(r.reprintNumber ?? r.reprint_number) > 0),
     templateId: VALID_TOURNAMENT_TEMPLATES.includes(r.templateId) ? r.templateId : '',
     paperWidth: r.paperWidth === '58mm' || r.paperWidth === '80mm' ? r.paperWidth : '',
     density: r.density === 'normal' || r.density === 'dark' || r.density === 'extra-dark' ? r.density : '',

@@ -919,11 +919,14 @@ export default async function handler(req, res) {
         if (action === 'rotate_cloudprnt_token') {
           const token = crypto.randomBytes(24).toString('base64url');
           const tokenHash = crypto.createHash('sha256').update(token, 'utf8').digest('hex');
-          const { data: existingRow } = await supabase
+          const { data: existingRow, error: existingErr } = await supabase
             .from('commander_venue_settings')
             .select('desk_customization')
             .eq('venue_id', staff.venue_id)
             .maybeSingle();
+          if (existingErr) {
+            return res.status(500).json({ success: false, error: 'Failed To Load Venue Settings' });
+          }
           const curDesk = existingRow?.desk_customization && typeof existingRow.desk_customization === 'object'
             ? existingRow.desk_customization
             : {};

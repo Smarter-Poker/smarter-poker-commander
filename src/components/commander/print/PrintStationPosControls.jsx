@@ -800,7 +800,7 @@ export default function PrintStationPosControls({
     : (!healthStatus.online || healthStatus.paperOut || healthStatus.coverOpen || healthStatus.cutterError)
       ? 'border-[#EF4444]/60 bg-[#EF4444]/15 text-[#FECACA]'
       : healthStatus.paperLow
-        ? 'border-[#1054AE]/60 bg-[#1054AE]/15 text-[#86DAFF]'
+        ? 'border-[#1054AE]/60 bg-[#1054AE]/15 text-[#F2F7FF]'
         : 'border-[#1054AE]/60 bg-[#1054AE]/15 text-[#F2F7FF]';
 
   return (
@@ -810,11 +810,11 @@ export default function PrintStationPosControls({
       {desktopSpool.length > 0 && (
         <div
           data-testid="desktop-print-spool-banner"
-          className="rounded-xl border border-[#2E74E8]/60 bg-[#0A1D37] p-4 space-y-2.5"
+          className="rounded-xl border border-[#1054AE]/60 bg-[#0A1829] p-4 space-y-2.5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-bold text-[#E0F2FE]">
-              <AlertTriangle className="w-4 h-4 text-[#86DAFF]" />
+              <AlertTriangle className="w-4 h-4 text-[#F2F7FF]" />
               <span>Desktop Disk Spool Waiting ({desktopSpool.length})</span>
             </div>
             <div className="flex items-center gap-2">
@@ -1132,10 +1132,10 @@ export default function PrintStationPosControls({
           <div className="flex-1 min-w-[200px] space-y-1.5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-bold text-[#F2F7FF] inline-flex items-center gap-1.5">
-                <Gauge className="w-3.5 h-3.5 text-[#86DAFF]" />
+                <Gauge className="w-3.5 h-3.5 text-[#F2F7FF]" />
                 Paper Roll Fuel Gauge
               </span>
-              <span className={`font-bold ${paperRoll.lowWarning ? 'text-[#F87171]' : 'text-[#86DAFF]'}`}>
+              <span className={`font-bold ${paperRoll.lowWarning ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`}>
                 {paperRoll.remainingPct}% Remaining ({paperRoll.metersPrinted}m / {paperRoll.totalMeters}m)
               </span>
             </div>
@@ -1164,7 +1164,7 @@ export default function PrintStationPosControls({
         {netDiag && (
           <div
             data-testid="network-diagnostics-output"
-            className="rounded-lg border border-[#1E3554] bg-[#08111E] px-3 py-2 text-xs text-[#BDD0E2] space-y-1"
+            className="rounded-lg border border-[#1E3554] bg-[#040D18] px-3 py-2 text-xs text-[#BDD0E2] space-y-1"
           >
             <div className="font-bold text-[#F2F7FF]">
               LAN Check ({netDiag.platform || 'workstation'}): UDP 22222 {netDiag.udpBroadcastOk ? 'OK' : 'Blocked'}
@@ -1175,13 +1175,13 @@ export default function PrintStationPosControls({
         )}
 
         {updateAvailable && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#1054AE]/50 bg-[#1054AE]/10 px-3 py-2 text-xs text-[#86DAFF]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#1054AE]/50 bg-[#1054AE]/10 px-3 py-2 text-xs text-[#F2F7FF]">
             <span>
               Club Commander Desktop Version {latestDesktopVersion} Is Available (Running Version {bridgeMeta.version}).
             </span>
             <Link
               href="/commander/downloads"
-              className="font-bold underline text-[#F2F7FF] hover:text-[#86DAFF]"
+              className="font-bold underline text-[#F2F7FF] hover:text-[#F2F7FF]"
             >
               Update Desktop App
             </Link>
@@ -1396,7 +1396,7 @@ export default function PrintStationPosControls({
                   value={roleDraft[field.key]}
                   onChange={(e) => setRoleDraft((prev) => ({ ...prev, [field.key]: e.target.value }))}
                   placeholder={field.placeholder}
-                  className="w-full rounded-lg border border-[#2A4560] bg-[#08111E] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                  className="w-full rounded-lg border border-[#2A4560] bg-[#040D18] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
                 />
               </div>
             ))}
@@ -1516,7 +1516,7 @@ export default function PrintStationPosControls({
                   value={failoverDraft}
                   onChange={(e) => setFailoverDraft(e.target.value)}
                   placeholder="192.168.0.81"
-                  className="w-full rounded-lg border border-[#2A4560] bg-[#08111E] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                  className="w-full rounded-lg border border-[#2A4560] bg-[#040D18] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
                 />
               </div>
               <div>
@@ -1530,7 +1530,7 @@ export default function PrintStationPosControls({
                   value={disclaimerDraft}
                   onChange={(e) => setDisclaimerDraft(e.target.value)}
                   placeholder="Management Reserves The Right To Modify Or Cancel This Event."
-                  className="w-full rounded-lg border border-[#2A4560] bg-[#08111E] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                  className="w-full rounded-lg border border-[#2A4560] bg-[#040D18] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
                 />
               </div>
               <div>
@@ -1544,7 +1544,7 @@ export default function PrintStationPosControls({
                   value={mediaReleaseDraft}
                   onChange={(e) => setMediaReleaseDraft(e.target.value)}
                   placeholder="Player Consents To Event Photography And Video Coverage."
-                  className="w-full rounded-lg border border-[#2A4560] bg-[#08111E] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                  className="w-full rounded-lg border border-[#2A4560] bg-[#040D18] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
                 />
               </div>
             </div>
@@ -1563,7 +1563,7 @@ export default function PrintStationPosControls({
                 value={vlanDraft}
                 onChange={(e) => setVlanDraft(e.target.value)}
                 placeholder="10.20.30.80"
-                className="flex-1 rounded-lg border border-[#2A4560] bg-[#08111E] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                className="flex-1 rounded-lg border border-[#2A4560] bg-[#040D18] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
               />
               <SatinButton type="button" variant="secondary" size="sm" onClick={handleAddVlanPrinter}>
                 Add VLAN IP
@@ -1574,7 +1574,7 @@ export default function PrintStationPosControls({
                 {posSettings.savedVlanPrinters.map((ip) => (
                   <span
                     key={ip}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-[#2A4560] bg-[#08111E] px-2.5 py-0.5 text-[11px] font-semibold text-[#F2F7FF]"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#2A4560] bg-[#040D18] px-2.5 py-0.5 text-[11px] font-semibold text-[#F2F7FF]"
                   >
                     {ip}
                     <button
@@ -1611,7 +1611,7 @@ export default function PrintStationPosControls({
                 </SatinButton>
               </div>
               {cloudPrntUrl && (
-                <div className="rounded-lg border border-[#1E3A5F] bg-[#08111E] p-2 text-[11px] font-mono text-[#86DAFF] break-all">
+                <div className="rounded-lg border border-[#1E3A5F] bg-[#040D18] p-2 text-[11px] font-mono text-[#F2F7FF] break-all">
                   {cloudPrntUrl}
                 </div>
               )}
@@ -1725,7 +1725,7 @@ export default function PrintStationPosControls({
 
         {setupGuideOpen && (
           <div className="mt-3 pt-3 border-t border-[#1E3554] space-y-2.5 text-xs text-[#BDD0E2] leading-relaxed">
-            <p className="rounded-lg border border-[#1054AE]/40 bg-[#1054AE]/10 px-3 py-2 text-[#86DAFF]">
+            <p className="rounded-lg border border-[#1054AE]/40 bg-[#1054AE]/10 px-3 py-2 text-[#F2F7FF]">
               Note: The Rear USB-A Port On Star TSP100IIIW Is 5V iPad Charging Only And Does Not Carry Printer Data. Connect TSP100IIIW Over 2.4 GHz Router Wi-Fi Below.
             </p>
             <ol className="list-decimal list-inside space-y-1.5 text-[#F2F7FF]">

@@ -191,11 +191,14 @@ export default async function handler(req, res) {
       }
 
       if (job.status === 'queued') {
-        await supabase
+        const { error: claimErr } = await supabase
           .from('commander_print_jobs')
           .update({ status: 'printing', claimed_at: new Date().toISOString() })
           .eq('id', job.id)
           .eq('venue_id', venueId);
+        if (claimErr) {
+          return res.status(500).json({ success: false, error: 'Failed To Claim Print Job' });
+        }
       }
 
       const textBody = formatPrintJobForCloudPrntText(job);
@@ -210,11 +213,15 @@ export default async function handler(req, res) {
       ? { status: 'printed', printed_at: new Date().toISOString(), error: null }
       : { status: 'queued', error: `CloudPRNT Status ${code.slice(0, 40)}` };
 
-    await supabase
+    const { error: ackErr } = await supabase
       .from('commander_print_jobs')
       .update(updatePatch)
       .eq('id', jobToken)
       .eq('venue_id', venueId);
+
+    if (ackErr) {
+      return res.status(500).json({ success: false, error: 'Failed To Update Print Job Status' });
+    }
 
     return res.status(200).json({ success: true, status: updatePatch.status });
   } catch (err) {

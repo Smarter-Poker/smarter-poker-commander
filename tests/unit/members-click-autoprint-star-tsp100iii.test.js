@@ -1848,4 +1848,36 @@ describe('Phase 7: Casino POS & Print Suite v2.0 Permanent Regression Suite', ()
     expect(posControls).toContain('New Roll Loaded');
     expect(posControls).toContain('Star CloudPRNT');
   });
+
+  it('hardens chop_deal action branding, numbered reprint auto-banner, and underscore-free action titles', () => {
+    const chopPayloads = buildThermalReceiptsForJob({
+      job_type: 'chop_deal',
+      payload: {
+        receipts: [{
+          venue_name: 'Test Club',
+          tournament_name: 'Main Event',
+          player_name: 'Alex Rivera',
+          amount: 12000,
+        }],
+      },
+    });
+    expect(chopPayloads).toHaveLength(1);
+    expect(chopPayloads[0].title).toBe('CHOP / DEAL PAYOUT AGREEMENT');
+    expect(chopPayloads[0].totalLabel).toBe('AGREED PAYOUT');
+    expect(chopPayloads[0].dualSignatures).toEqual(['Player Signature', 'Tournament Director Signature']);
+
+    const customPayloads = buildThermalReceiptsForJob({
+      job_type: 'special_promo',
+      payload: { receipts: [{ venue_name: 'Test Club', player_name: 'Dana', amount: 100 }] },
+    });
+    expect(customPayloads[0].title).toBe('SPECIAL PROMO RECEIPT');
+
+    const reprintEscPos = new TextDecoder().decode(buildEscPosReceipt({
+      venueName: 'Test Club',
+      title: 'VOIDED RECEIPT',
+      reprintNumber: 2,
+      lines: [{ label: 'Player', value: 'Jordan Smith' }],
+    }));
+    expect(reprintEscPos).toContain('*** REPRINT #2 ***');
+  });
 });

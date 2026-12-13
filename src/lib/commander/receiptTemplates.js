@@ -954,13 +954,13 @@ function resolveCasinoActionMeta(receipt) {
   if (key === 'bounty' || key === 'bountyclaim') {
     return { badge: 'BOUNTY CLAIM RECEIPT', needsDualSig: true, sigLabels: ['Player Signature', 'Floor Signature'], amountLabel: 'Bounty Payout' };
   }
-  if (key === 'chop' || key === 'deal' || key === 'choppayout') {
+  if (key === 'chop' || key === 'deal' || key === 'chopdeal' || key === 'choppayout' || key === 'dealpayout' || key === 'icmchop' || key === 'icmdeal') {
     return { badge: 'CHOP / DEAL PAYOUT AGREEMENT', needsDualSig: true, sigLabels: ['Player Signature', 'Tournament Director Signature'], amountLabel: 'Agreed Payout' };
   }
   if (key === 'payout') {
     return { badge: 'TOURNAMENT PAYOUT RECEIPT', needsDualSig: true, sigLabels: ['Player Signature', 'Cage / Floor Signature'], amountLabel: 'Payout Amount' };
   }
-  return { badge: `${raw.toUpperCase()} RECEIPT`, needsDualSig: false, sigLabels: [], amountLabel: 'Cost' };
+  return { badge: `${raw.replace(/[_-]+/g, ' ').toUpperCase()} RECEIPT`, needsDualSig: false, sigLabels: [], amountLabel: 'Cost' };
 }
 
 function actionReceiptFragment(receipt) {

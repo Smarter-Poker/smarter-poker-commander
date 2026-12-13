@@ -118,10 +118,10 @@ export default function MemberQuickReprintStrip({
   return (
     <div
       data-testid="member-quick-reprint-strip"
-      className="rounded-xl border border-[#1E3A5F] bg-[#0A1829]/90 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 mb-4"
+      className="rounded-xl border border-[#445E77] bg-[#0A1829]/90 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 mb-4"
     >
       <div className="flex items-center gap-2 text-xs font-semibold text-[#BDD0E2]">
-        <Printer className="w-4 h-4 text-[#86DAFF]" />
+        <Printer className="w-4 h-4 text-[#F2F7FF]" />
         <span>Quick Thermal Print</span>
       </div>
       <div className="flex flex-wrap items-center gap-2">

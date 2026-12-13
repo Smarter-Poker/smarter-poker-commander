@@ -103,14 +103,14 @@ export default function PrinterHealthBanner({ className = '', onRetried }) {
       aria-live="polite"
       className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 ${
         critical
-          ? 'bg-[#2A1015] border-[#DC2626]/60 text-[#FECACA]'
-          : 'bg-[#0A1D37] border-[#2E74E8]/60 text-[#E0F2FE]'
+          ? 'bg-[#EF4444]/15 border-[#EF4444]/60 text-[#F2F7FF]'
+          : 'bg-[#0A1829] border-[#1054AE]/60 text-[#F2F7FF]'
       } ${className}`}
     >
       <div className="flex items-center gap-2.5 min-w-0">
-        <AlertTriangle className={`w-4 h-4 shrink-0 ${critical ? 'text-[#F87171]' : 'text-[#86DAFF]'}`} />
+        <AlertTriangle className={`w-4 h-4 shrink-0 ${critical ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`} />
         <div className="text-xs sm:text-sm font-semibold leading-snug">
-          <span className="font-bold mr-1.5">{critical ? 'Printer Attention Required:' : 'Thermal Printer Notice:'}</span>
+          <span className="font-bold mr-1.5">{critical ? 'Printer Attention Required:' : 'Thermal Printer Notice:'}</span>{' '}
           <span>{alerts.join(' | ')}</span>
         </div>
       </div>
@@ -129,7 +129,7 @@ export default function PrinterHealthBanner({ className = '', onRetried }) {
         )}
         <Link
           href="/commander/print-station"
-          className="inline-flex items-center gap-1 rounded-lg border border-[#3B5F8F] bg-[#12233B] px-2.5 py-1.5 text-xs font-semibold text-[#F2F7FF] hover:bg-[#1A3152]"
+          className="inline-flex items-center gap-1 rounded-lg border border-[#445E77] bg-[#132A42] px-2.5 py-1.5 text-xs font-semibold text-[#F2F7FF] hover:bg-[#1B3753]"
         >
           <Printer className="w-3.5 h-3.5" />
           Print Station

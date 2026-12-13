@@ -871,7 +871,7 @@ test('Phase 7 POS v2.0: selectable 3 templates + venue cloud save, paper-roll ga
         });
       }
       if (url.pathname === '/spool') {
-        return route.fulfill({ headers, json: { ok: true, count: spoolJobs.length, jobs: spoolJobs } });
+        return route.fulfill({ headers, json: { ok: true, count: spoolJobs.length, items: spoolJobs } });
       }
       if (url.pathname === '/spool/retry') {
         const retried = spoolJobs.length;
@@ -879,7 +879,30 @@ test('Phase 7 POS v2.0: selectable 3 templates + venue cloud save, paper-roll ga
         return route.fulfill({ headers, json: { ok: true, succeeded: retried, remaining: 0 } });
       }
       if (url.pathname === '/diagnostics/network') {
-        return route.fulfill({ headers, json: { ok: true, host: '192.168.0.80', port: 9100, tcpReachable: true, tcpLatencyMs: 9, udpBroadcastOk: true, firewallHint: null } });
+        return route.fulfill({
+          headers,
+          json: {
+            ok: true,
+            platform: 'darwin',
+            subnets: ['192.168.0.0/24'],
+            udpBroadcastOk: true,
+            udpError: null,
+            target: {
+              host: '192.168.0.80',
+              port: 9100,
+              tcpReachable: true,
+              tcpLatencyMs: 9,
+              statusSupported: true,
+              statusSource: 'http-prnstas',
+              online: true,
+              coverOpen: false,
+              paperOut: false,
+              paperLow: false,
+              cutterError: false,
+            },
+            firewallHint: null,
+          },
+        });
       }
       if (url.pathname === '/print-raw') {
         return route.fulfill({ headers, json: { ok: true, printed: true, bytesWritten: 4096, host: body.host, port: body.port } });

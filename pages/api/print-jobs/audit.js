@@ -147,13 +147,19 @@ export default async function handler(req, res) {
 
     let reprintNumber = 0;
     if (actionType === 'reprint') {
-      const { count } = await supabase
+      const { count, error: countErr } = await supabase
         .from('commander_audit_logs')
         .select('id', { count: 'exact', head: true })
         .eq('venue_id', venueId)
         .eq('action_category', PRINT_AUDIT_DB_CATEGORY)
         .eq('action', 'receipt_reprint')
         .eq('target_id', receiptKey);
+      if (countErr) {
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DB_ERROR', message: 'Failed To Query Reprint Counter' },
+        });
+      }
       reprintNumber = (Number(count) || 0) + 1;
     }
 

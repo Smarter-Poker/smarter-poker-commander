@@ -146,7 +146,7 @@ export default function SystemPrintFleetCard() {
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <Printer className="w-5 h-5 text-[#86DAFF]" />
+          <Printer className="w-5 h-5 text-[#F2F7FF]" />
           <div>
             <h2 className="text-base font-bold text-[#F2F7FF]">Workstation Thermal Print Fleet</h2>
             <p className="text-xs text-[#BDD0E2]">
@@ -186,15 +186,15 @@ export default function SystemPrintFleetCard() {
           <div className="text-[11px] uppercase tracking-wider text-[#BDD0E2]">Desktop Bridge</div>
           <div className="mt-1 flex items-center gap-1.5 text-sm font-bold text-[#F2F7FF]">
             {bridge?.available ? (
-              <CheckCircle2 className="w-4 h-4 text-[#34D399]" />
+              <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" />
             ) : (
-              <AlertTriangle className="w-4 h-4 text-[#F87171]" />
+              <AlertTriangle className="w-4 h-4 text-[#EF4444]" />
             )}
             <span>{bridge?.available ? `v${bridge.version || '1.1.x'}` : 'Not Detected'}</span>
           </div>
           <div className="mt-1 text-[11px] text-[#BDD0E2]">
             {updateAvailable ? (
-              <Link href="/commander/downloads" className="text-[#86DAFF] underline inline-flex items-center gap-1">
+              <Link href="/commander/downloads" className="text-[#F2F7FF] underline inline-flex items-center gap-1">
                 <Download className="w-3 h-3" /> Update To Version {latestVersion}
               </Link>
             ) : latestVersion ? (
@@ -209,9 +209,9 @@ export default function SystemPrintFleetCard() {
           <div className="text-[11px] uppercase tracking-wider text-[#BDD0E2]">Star Printer Health</div>
           <div className="mt-1 flex items-center gap-1.5 text-sm font-bold text-[#F2F7FF]">
             {status?.online ? (
-              <ShieldCheck className="w-4 h-4 text-[#34D399]" />
+              <ShieldCheck className="w-4 h-4 text-[#F2F7FF]" />
             ) : (
-              <AlertTriangle className="w-4 h-4 text-[#86DAFF]" />
+              <AlertTriangle className="w-4 h-4 text-[#BDD0E2]" />
             )}
             <span>
               {status?.coverOpen
@@ -236,9 +236,9 @@ export default function SystemPrintFleetCard() {
           <div className="mt-1 text-sm font-bold text-[#F2F7FF]">
             {roll ? `${roll.remainingPct}% Remaining` : '100% Remaining'}
           </div>
-          <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#12233B] overflow-hidden">
+          <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#132A42] overflow-hidden">
             <div
-              className={`h-full rounded-full ${roll?.lowWarning ? 'bg-[#F87171]' : 'bg-[#2E74E8]'}`}
+              className={`h-full rounded-full ${roll?.lowWarning ? 'bg-[#EF4444]' : 'bg-[#1054AE]'}`}
               style={{ width: `${roll ? roll.remainingPct : 100}%` }}
             />
           </div>
@@ -257,7 +257,7 @@ export default function SystemPrintFleetCard() {
               <button
                 type="button"
                 onClick={handleRetrySpool}
-                className="text-[11px] font-semibold text-[#86DAFF] underline"
+                className="text-[11px] font-semibold text-[#F2F7FF] underline"
               >
                 Retry Spool
               </button>
@@ -266,32 +266,32 @@ export default function SystemPrintFleetCard() {
               <button
                 type="button"
                 onClick={handleFlushAudit}
-                className="text-[11px] font-semibold text-[#86DAFF] underline"
+                className="text-[11px] font-semibold text-[#F2F7FF] underline"
               >
                 Sync Audit
               </button>
             )}
             {spoolCount === 0 && offlineAuditCount === 0 && (
-              <span className="text-[11px] text-[#34D399]">All Queues Clear</span>
+              <span className="text-[11px] text-[#BDD0E2]">All Queues Clear</span>
             )}
           </div>
         </div>
       </div>
 
       {netDiag && (
-        <div className="rounded-lg border border-[#1E3A5F] bg-[#040D18] p-3 text-xs text-[#BDD0E2] space-y-1">
+        <div className="rounded-lg border border-[#445E77] bg-[#040D18] p-3 text-xs text-[#BDD0E2] space-y-1">
           <div className="font-semibold text-[#F2F7FF]">
             Network Diagnostic ({netDiag.platform || 'workstation'}): UDP 22222 {netDiag.udpBroadcastOk ? 'OK' : 'Blocked'}
             {netDiag.target ? ` | TCP 9100 ${netDiag.target.tcpReachable ? `OK (${netDiag.target.tcpLatencyMs}ms)` : 'Unreachable'}` : ''}
           </div>
           {netDiag.firewallHint && (
-            <div className="text-[#FECACA]">{netDiag.firewallHint}</div>
+            <div className="text-[#EF4444]">{netDiag.firewallHint}</div>
           )}
         </div>
       )}
 
       {notice && (
-        <div className="text-xs font-medium text-[#86DAFF]">{notice}</div>
+        <div className="text-xs font-medium text-[#F2F7FF]">{notice}</div>
       )}
     </section>
   );
