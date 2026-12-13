@@ -1370,6 +1370,46 @@ for (const size of [{width:1920,height:1080},{width:1280,height:720}]) {
 
 test.describe('low-DPR premium waiting list QR', () => {
 test.use({ deviceScaleFactor: 1 });
+test('ten waiting names use the approved readable type and keep hold and call metadata inside their rows', async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 960, height: 540 });
+  const labels = ['NLH 1/2', 'NLH 2/5', 'PLO 1/2'];
+  const entries = Array.from({ length: 10 }, (_, index) => ({
+    ...entry('readable-' + index, `Guest${index + 1} Surname`, labels[0], index + 1, index === 0 ? 'called' : 'waiting'),
+    ...(index === 0 ? { call_expires_at: new Date(Date.now() + 120000).toISOString() } : {}),
+    ...(index === 9 ? { signup_method: 'web', hold_expires_at: new Date(Date.now() + 600000).toISOString() } : {}),
+  }));
+  await room(page, context, baseURL, entries, 'Room Announcement');
+  await page.route('**/api/commander/settings*', route => route.fulfill({ json: { success: true, data: {
+    venue_profile: { id: venueId, name: 'Fixture Poker Room', public_waitlist_available: true },
+    show_player_names_on_display: false, desk_customization: { gameTypes: labels },
+  } } }));
+  await page.route('**/api/commander/tables?*', route => route.fulfill({ json: { success: true, data: { tables: [tables[0], tables[1], tables[3]] } } }));
+  await page.goto('/commander/displays/waitlist?venue_id=' + venueId);
+  const card = page.getByRole('article', { name: labels[0], exact: true });
+  await expect(card.locator('li')).toHaveCount(10);
+  await expect(page.locator('[data-qr-grid-ready]')).toHaveAttribute('data-qr-grid-ready', 'true');
+  const metrics = await card.evaluate(el => {
+    const rows = el.querySelectorAll('li');
+    const plain = rows[1].querySelector('div > span') as HTMLElement;
+    const held = rows[9], heldName = held.querySelector('div > span')!, metadata = held.querySelector('small')!;
+    const scale = rows[1].getBoundingClientRect().height / (rows[1] as HTMLElement).offsetHeight;
+    return { physicalFont: parseFloat(getComputedStyle(plain).fontSize) * scale,
+      plainFont: getComputedStyle(plain).fontSize, heldFont: getComputedStyle(heldName).fontSize,
+      row: held.getBoundingClientRect().toJSON(), rank: held.firstElementChild!.getBoundingClientRect().toJSON(), name: heldName.getBoundingClientRect().toJSON(),
+      metadata: metadata.getBoundingClientRect().toJSON(), card: el.getBoundingClientRect().toJSON() };
+  });
+  expect.soft(metrics.physicalFont, 'Names match the approved mockup normalized to 960px').toBeGreaterThanOrEqual(19.5);
+  expect.soft(metrics.heldFont).toBe(metrics.plainFont);
+  for (const box of [metrics.rank, metrics.name, metrics.metadata]) {
+    expect.soft(box.y).toBeGreaterThanOrEqual(metrics.row.y - 0.5);
+    expect.soft(box.y + box.height).toBeLessThanOrEqual(metrics.row.y + metrics.row.height + 0.5);
+  }
+  expect(metrics.row.y + metrics.row.height).toBeLessThanOrEqual(metrics.card.y + metrics.card.height + 1);
+  await expect(card.getByText(/^Called/)).toBeVisible();
+  await expect(card.locator('li').last().locator('small')).toContainText('Web');
+  await expect(card.getByText('Guest10 Surname', { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
 for (const palette of ['saved-black','standard-navy']) {
 test('three cash queues fill the chrome board with centered headers and one QR footer band '+palette,async ({page,context,baseURL})=>{
   await page.setViewportSize({width:960,height:540});

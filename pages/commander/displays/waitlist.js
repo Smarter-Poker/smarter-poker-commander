@@ -584,7 +584,8 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const [rowHeight, setRowHeight] = useState(48);
   const [boardWidth, setBoardWidth] = useState(1280);
   const preferredPlayerFont = Math.round((Number(c.playerFontSize) || 28) * fontScale * Math.max(1, boardWidth / 1280));
-  const playerFontPx = Math.min(preferredPlayerFont, Math.max(18, Math.floor((rowHeight - 10) / 1.3)));
+  // Match the row's actual 3px top/bottom padding, 1px border and name line-height.
+  const playerFontPx = Math.min(preferredPlayerFont, Math.max(18, Math.floor((rowHeight - 7) / 1.17)));
   useEffect(() => {
     const board = boardRef.current;
     if (!board) return;
@@ -802,7 +803,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
                     : source + (webMinutesLeft !== null ? ' · ' + webMinutesLeft + 'm' : ''));
                   return <li key={entry.id} className={isCalled ? styles.calledRow : undefined}>
                     <span className={styles.number}>{isCalled ? '•' : rowNumber}</span>
-                    <div className={styles.player}>
+                    <div className={hold ? `${styles.player} ${styles.playerWithHold}` : styles.player}>
                       <span>{titleCase(displayPlayerName(entry.player_name, showNames))}</span>
                       {hold && <small>{hold}</small>}
                     </div>

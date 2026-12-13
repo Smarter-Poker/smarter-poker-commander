@@ -53,10 +53,13 @@
 .players li:nth-child(odd) { background: #ffffff07; }
 .players li:first-child { background: color-mix(in srgb, var(--header-color) 50%, var(--card-bg)); }
 .players li:last-child { border-bottom: 0; }
-.number { min-width: 1.55em; color: #bdd0e2; font-weight: 750; font-size: var(--player-size); font-variant-numeric: tabular-nums; }
+.number { min-width: 1.55em; color: #bdd0e2; font-weight: 750; font-size: var(--player-size); line-height: 1.17; font-variant-numeric: tabular-nums; }
 .player { min-width: 0; }
 .player > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 750; line-height: 1.17; font-size: var(--player-size); }
 .player small { line-height: 1.1; font-size: 18px; }
+.playerWithHold { display: flex; align-items: baseline; gap: 8px; }
+.playerWithHold > span { min-width: 0; }
+.playerWithHold small { flex-shrink: 0; white-space: nowrap; }
 .calledRow { background: color-mix(in srgb, var(--accent) 12%, var(--card-bg)); }
 .called { color: var(--accent); flex-shrink: 0; margin-left: auto; font-weight: 800; font-size: 18px; }
 .empty { grid-column: 1 / -1; align-self: center; text-align: center; color: var(--ink); }
