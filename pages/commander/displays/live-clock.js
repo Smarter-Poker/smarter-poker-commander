@@ -18,6 +18,7 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../src/lib/commander/tvOfflineCache';
+import { getServerClockOffsetMs } from '../../../src/lib/commander/tvClockSync';
 import { getTvCredential } from '../../../src/lib/commander/deviceCredentialClient';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import useWakeLock from '../../../src/hooks/useWakeLock';
@@ -260,7 +261,7 @@ export default function LiveTournamentClockDisplay() {
                       <span>{activeTournament ? 'Launching Live Clock' : `Starts At ${formatStartTime(nextEvent.scheduled_start)}`}</span>
                     </div>
                     <div style={{ fontSize: 64, fontWeight: 900, color: '#FFFFFF', fontVariantNumeric: 'tabular-nums', lineHeight: 1 }}>
-                      {activeTournament ? 'LIVE' : formatCountdown(nextEvent.scheduled_start, nowMs)}
+                      {activeTournament ? 'LIVE' : formatCountdown(nextEvent.scheduled_start, nowMs ? nowMs + getServerClockOffsetMs() : nowMs)}
                     </div>
                   </div>
                 </div>

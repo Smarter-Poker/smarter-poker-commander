@@ -5,6 +5,7 @@
  * player QR card on the TD Control Center immediately pulls up their entry with
  * 1-tap Register, Re-Entry, Rebuy, Add-On, Eliminate, or Thermal Seat Card Print.
  */
+import useClubBranding from '../../../lib/commander/useClubBranding';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
 import {
@@ -28,6 +29,7 @@ export default function TdQrActionBar({
   venueId,
   onRefresh,
 }) {
+  const { clubName: receiptClubName, logoUrl: receiptClubLogo } = useClubBranding();
   const router = useRouter();
   const [scannedMember, setScannedMember] = useState(null);
   const [entry, setEntry] = useState(null);
@@ -198,8 +200,8 @@ export default function TdQrActionBar({
       try { staffMeta = JSON.parse(localStorage.getItem('commander_staff') || '{}') || {}; } catch { /* ignore */ }
       try { venueMeta = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; } catch { /* ignore */ }
       const receiptData = {
-        venueName: staffMeta.venue_name || venueMeta.name || '',
-        venueLogoUrl: venueMeta.logo_url || staffMeta.venue_logo_url || '',
+        venueName: receiptClubName,
+        venueLogoUrl: receiptClubLogo || venueMeta.logo_url || staffMeta.venue_logo_url || '',
         venueCity: staffMeta.venue_city || venueMeta.city || '',
         venueState: staffMeta.venue_state || venueMeta.state || '',
         tournamentName: tournament?.name || 'Tournament',

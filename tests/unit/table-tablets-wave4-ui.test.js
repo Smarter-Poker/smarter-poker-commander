@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { buildCashierReceiptHtml } from '../../src/lib/commander/receiptTemplates';
 
 globalThis.React = React;
 
@@ -618,7 +619,13 @@ describe('5. Wave 4 UI Components - SSR rendering, keypad math & contracts', () 
     expect(tablet).toContain('matchesDeviceRevokePayload');
     expect(tablet).toContain('matchesFleetPowerPayload');
     expect(tablet).toContain('commander_seat_timers_');
-    expect(tablet).toContain('escapeHtml(');
+    expect(tablet).toContain('printTabletSeatSlip(receiptConfig)');
+    const slip = buildCashierReceiptHtml({
+      title: 'TABLE SEAT SLIP',
+      lines: [{ label: 'Player', value: '<img src=x onerror=alert(1)>' }],
+    });
+    expect(slip).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(slip).not.toContain('<img src=x');
     expect(tablet).not.toContain('label: `Verify ${player.player_name');
     expect(statusStrip).toContain('Print Move Slip');
     expect(statusStrip).toContain('Tablet Unpaired - Scan Or Enter Manager PIN');
