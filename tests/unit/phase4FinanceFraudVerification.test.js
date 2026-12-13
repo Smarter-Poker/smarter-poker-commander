@@ -379,6 +379,9 @@ describe('Item #12 - Staff Anomaly Radar Promo, High-Hand & Jackpot Detectors', 
   });
 
   it('GET /api/reports/anomaly-radar surfaces all 4 new promo/jackpot fraud signals end-to-end', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-12T18:00:00.000Z'));
+    try {
     const t = Date.now();
     const recent = (ms) => new Date(t - ms).toISOString();
     harness.reset({
@@ -420,6 +423,9 @@ describe('Item #12 - Staff Anomaly Radar Promo, High-Hand & Jackpot Detectors', 
       expect(keys, `missing ${sig}`).toContain(sig);
     }
     expect(res.body.data.sources_unavailable).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
