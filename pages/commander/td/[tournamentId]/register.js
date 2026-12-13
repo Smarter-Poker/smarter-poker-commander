@@ -7,10 +7,11 @@ import { CLUB_CHANGED, useConfirmationClub } from '../../../../src/lib/commander
  * endpoint used by the cashier flow.
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
-import { Trophy, Search, Users, Loader2, CheckCircle2, AlertTriangle, DollarSign, UserPlus, RotateCcw, X, Printer, ListChecks, Clock, QrCode, Camera } from 'lucide-react';
+import { Trophy, Search, Users, Loader2, CheckCircle2, AlertTriangle, DollarSign, UserPlus, RotateCcw, X, Printer, ListChecks, Clock, QrCode, Camera, Copy, Check } from 'lucide-react';
 import { HARDWARE_SCAN_EVENT, classifyHardwareScan } from '../../../../src/lib/commander/hardwareWedge';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { busEmit } from '../../../../src/engine/EventBus';
@@ -27,7 +28,13 @@ import {
     buildThermalReceiptsForJob,
     autoPrintReceipt,
     formatSeatAssignmentSlip,
+    resolveReceiptVerificationUrl,
 } from '../../../../src/lib/commander/receiptTemplates';
+
+const PrinterHealthBanner = dynamic(
+    () => import('../../../../src/components/commander/print/PrinterHealthBanner'),
+    { ssr: false }
+);
 import { resolveConfiguredReceiptCopies } from '../../../../src/lib/commander/receiptCopyPolicy';
 import { extractTabletOps } from '../../../../src/lib/commander/floorAttention';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
@@ -114,6 +121,7 @@ export default function TDRegisterPlayer() {
     // screen threw both away, so the TD registered a player and was never told
     // where they were sitting. The cashier screen has always shown it.
     const [lastResult, setLastResult] = useState(null);
+    const [copiedReceiptLink, setCopiedReceiptLink] = useState(false);
     const debouncedSearchQuery = useDebounce(searchQuery, 300);
 
     // ── Cash waitlist conversion ──
@@ -1042,6 +1050,8 @@ export default function TDRegisterPlayer() {
                     style={{ marginBottom: 12 }}
                 />
 
+                <PrinterHealthBanner className="mb-3" />
+
                 {loadError && (
                     <LoadError message={loadError} onRetry={() => fetchTournament()} />
                 )}
@@ -1198,6 +1208,34 @@ export default function TDRegisterPlayer() {
                                 style={{ flex: 1, minWidth: 150, minHeight: 44, borderRadius: 10, border: '1px solid #3A5873', color: '#F2F7FF', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                                 <Printer size={15} color="#F2F7FF" />
                                 Print Receipts Here
+                            </SatinButton>
+                            <SatinButton variant="secondary"
+                                data-testid="td-copy-receipt-link-btn"
+                                onClick={async () => {
+                                    const firstR = Array.isArray(lastResult.receipts) ? lastResult.receipts[0] : null;
+                                    const verifyUrl = resolveReceiptVerificationUrl(firstR || lastResult);
+                                    const text = verifyUrl || [
+                                        venueProfileName || 'Club Commander',
+                                        tournament?.name || 'Tournament',
+                                        `Player: ${lastResult.playerName}`,
+                                        `Ticket: ${ticketNumber(lastResult.entryId)}`,
+                                        lastResult.tableNumber && lastResult.seatNumber ? `Table ${lastResult.tableNumber} Seat ${lastResult.seatNumber}` : (lastResult.isAlternate ? 'Alternate List' : ''),
+                                        lastResult.buyinAmount ? `Buy-In: $${Number(lastResult.buyinAmount).toLocaleString()}` : '',
+                                    ].filter(Boolean).join(' | ');
+                                    try {
+                                        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                                            await navigator.clipboard.writeText(text);
+                                            setCopiedReceiptLink(true);
+                                            setMessage({ type: 'success', text: verifyUrl ? 'Verification Link Copied.' : 'Digital Receipt Summary Copied.' });
+                                            setTimeout(() => setCopiedReceiptLink(false), 2500);
+                                        }
+                                    } catch {
+                                        setMessage({ type: 'error', text: 'Could Not Copy Receipt Link.' });
+                                    }
+                                }}
+                                style={{ flex: 1, minWidth: 150, minHeight: 44, borderRadius: 10, border: '1px solid #3A5873', color: '#F2F7FF', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                                {copiedReceiptLink ? <Check size={15} color="#F2F7FF" /> : <Copy size={15} color="#F2F7FF" />}
+                                {copiedReceiptLink ? 'Copied' : (resolveReceiptVerificationUrl((Array.isArray(lastResult.receipts) ? lastResult.receipts[0] : null) || lastResult) ? 'Copy Verification Link' : 'Copy Digital Receipt')}
                             </SatinButton>
                         </div>
                     </div>

@@ -622,6 +622,33 @@ export default function CloseDay() {
     setTimeout(() => win.print(), 250);
   };
 
+  const printThermalZTape = async (record = null) => {
+    try {
+      const { buildCageZReportHtml, buildCageZReportThermalPayload, autoPrintReceipt } = await import('../../src/lib/commander/receiptTemplates');
+      const t = asObject(record?.totals);
+      const summary = {
+        venueName: staff?.venue_name || 'Poker Room',
+        shiftLabel: record?.close_date || todayKey || formatDateKey(new Date()),
+        staffName: record?.closed_by_name || staff?.display_name || staff?.name || 'Manager',
+        chipBuyIns: t.total_buy_ins ?? cageStats.total_buy_ins ?? 0,
+        chipCashOuts: t.total_cash_outs ?? cageStats.total_cash_outs ?? 0,
+        tournamentFees: t.tournament_revenue ?? dayStats.tournament_revenue ?? 0,
+        timeSales: t.time_revenue ?? dayStats.time_revenue ?? 0,
+        membershipSales: t.membership_revenue ?? dayStats.membership_revenue ?? 0,
+        voidsTotal: t.void_total ?? cageStats.void_total ?? 0,
+        expectedDrawer: t.expected_cash_drawer ?? expectedDrawer,
+        actualDrawer: t.actual_cash_count ?? (hasActualCash ? parsedActualCash : expectedDrawer),
+        variance: t.cash_variance ?? (hasActualCash ? cashVariance : 0),
+        notes: record?.shift_notes || notes || '',
+      };
+      const res = await autoPrintReceipt({
+        html: buildCageZReportHtml(summary), thermalReceipts: [buildCageZReportThermalPayload(summary)],
+        title: `Cage Z-Tape ${summary.shiftLabel}`, role: 'cage', receiptKind: 'z_tape', auditActionType: 'z_tape', openDrawer: false,
+      });
+      setToast({ type: res?.printed ? 'success' : 'error', text: res?.printed ? '80mm Cage Z-Tape Sent To Thermal Printer' : 'Could Not Print Cage Z-Tape' });
+    } catch { setToast({ type: 'error', text: 'Could Not Print Cage Z-Tape' }); }
+  };
+
   const buildCurrentAccountingSummary = (record = null) => buildCloseDayAccountingSummary({
     record, todayKey, venueName: staff?.venue_name || 'Poker Room', dayStats,
     cageStats: { ...cageStats, buy_ins_only: cageStats.buy_ins_only },
@@ -677,7 +704,7 @@ export default function CloseDay() {
   const stepCtx = {
     step, setStep, roomOpen, openTables, activeSessions, waitlistCount, allClear, forceCloseAll, closing,
     activeTournaments, clockedInStaff, clockingOutStaff, handleClockOutRemainingStaff, openFloorCalls, pendingHandoffs,
-    router, venueId, currencyRefresh, CurrencyReportsPanel, printZReport, lastClose, todayClose, blindMode,
+    router, venueId, currencyRefresh, CurrencyReportsPanel, printZReport, printThermalZTape, lastClose, todayClose, blindMode,
     handleToggleBlindMode, blindSubmitted, cageStats, expectedDrawer, startingBankInput, setStartingBankInput,
     actualCashCount, setActualCashCount, hasActualCash, parsedActualCash, cashVariance, cageReconciliation,
     varianceReason, setVarianceReason, dayStats, promotionsTieOut, digestPhone, setDigestPhone, sendingDigest,
