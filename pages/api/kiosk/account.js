@@ -113,11 +113,17 @@ export default async function handler(req, res) {
           tableNumber: 0,
           doorLabel: 'Player Kiosk',
         });
-        return res.status(403).json({
-          success: false,
-          code: elig.code,
-          error: elig.error,
-        });
+        // Always refuse profile mutations for banned/self-excluded accounts, and
+        // block self-excluded accounts from accessing kiosk account screens.
+        // Read-only banned lookups still surface the member's `banned` banner
+        // while alerting floor security immediately.
+        if (elig.code === 'SELF_EXCLUDED' || req.body?.action === 'update') {
+          return res.status(403).json({
+            success: false,
+            code: elig.code,
+            error: elig.error,
+          });
+        }
       }
     }
     if (req.body?.action === 'update') {

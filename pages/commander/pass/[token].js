@@ -13,6 +13,8 @@ import Head from 'next/head';
 import { useRouter } from 'next/router';
 import { ShieldCheck, AlertTriangle, RefreshCw, Smartphone } from 'lucide-react';
 import { qrImageUrl } from '../../../src/lib/commander/qrSymbol';
+import { apiData } from '../../../src/lib/commander/apiShape';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 function splitClubLines(venueName) {
   const words = String(venueName || 'Club Commander').trim().split(/\s+/).filter(Boolean);
@@ -55,15 +57,16 @@ export default function DigitalMemberPassPage() {
         .then((res) => res.json().catch(() => null).then((json) => ({ ok: res.ok, json })))
         .then(({ ok, json }) => {
           if (!active) return;
-          if (!ok || !json?.success || !json?.data) {
+          const payload = apiData(json);
+          if (!ok || !json?.success || !payload || typeof payload !== 'object' || Object.keys(payload).length === 0) {
             setError(json?.error || 'This Digital Member Pass Could Not Be Verified.');
             setPassData(null);
             return;
           }
           setError('');
-          setPassData(json.data);
-          const refreshSec = Number(json.data.refresh_after_seconds);
-          if (json.data.valid && json.data.rotating && Number.isFinite(refreshSec) && refreshSec >= 15) {
+          setPassData(payload);
+          const refreshSec = Number(payload.refresh_after_seconds);
+          if (payload.valid && payload.rotating && Number.isFinite(refreshSec) && refreshSec >= 15) {
             refreshTimer = setTimeout(() => {
               if (active) fetchPass(true);
             }, refreshSec * 1000);
@@ -129,14 +132,15 @@ export default function DigitalMemberPassPage() {
               <AlertTriangle className="w-8 h-8 text-[#EF4444] mx-auto" aria-hidden="true" />
               <h1 className="text-base font-bold text-[#F2F7FF]">Pass Unavailable</h1>
               <p className="text-sm text-[#BDD0E2]">{error}</p>
-              <button
-                type="button"
+              <SatinButton
+                variant="primary"
+                size="sm"
                 onClick={handleRetry}
-                className="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] rounded-lg bg-[#1054AE] text-[#F2F7FF] text-sm font-semibold hover:bg-[#1054AE]/90"
+                className="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] text-sm font-semibold"
               >
                 <RefreshCw className="w-4 h-4" aria-hidden="true" />
                 Retry Verification
-              </button>
+              </SatinButton>
             </div>
           ) : passData && !passData.valid ? (
             <div className="bg-[#0A1829] border border-[#EF4444]/70 rounded-2xl p-6 text-center space-y-2">

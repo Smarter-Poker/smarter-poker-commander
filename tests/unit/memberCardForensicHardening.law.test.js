@@ -258,7 +258,8 @@ describe('3. Digital Member Pass, Self-Exclusion & Offline Cache Security Laws',
 
     const kioskAcct = read('pages/api/kiosk/account.js');
     expect(kioskAcct).toContain('checkMemberScanEligibility');
-    expect(kioskAcct).toMatch(/elig\.code === 'MEMBER_BANNED' \|\| elig\.code === 'SELF_EXCLUDED'[\s\S]*?return res\.status\(403\)/);
+    expect(kioskAcct).toContain("if (elig.code === 'SELF_EXCLUDED' || req.body?.action === 'update')");
+    expect(kioskAcct).toContain('return res.status(403)');
 
     const searchApi = read('pages/api/members/search.js');
     const cmdv2Slice = searchApi.slice(searchApi.indexOf('if (isMobilePassTokenFormat(searchQuery))'), searchApi.indexOf('const results = [];'));
