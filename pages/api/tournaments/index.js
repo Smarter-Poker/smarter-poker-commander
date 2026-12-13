@@ -88,6 +88,8 @@ async function listTournaments(req, res) {
           scheduled_start, status, current_entries, max_entries,
           poker_venues (id, name, city, state)
         `)
+        .eq('broadcast_to_smarter', true)
+        .is('settings->>test_batch', null)
         .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table'])
         .gte('scheduled_start', since)
         .order('scheduled_start', { ascending: true })
@@ -129,13 +131,16 @@ async function listTournaments(req, res) {
 
     const sortDescending = sort === 'desc';
 
+    const calendar = req.query.calendar === '1' && isVenueStaff;
     let query = getSupabase()
       .from('commander_tournaments')
       .select(isVenueStaff ? `*, poker_venues (id, name, city, state)` : PUBLIC_COLUMNS)
       .eq('venue_id', venue_id)
-      .order('scheduled_start', { ascending: !sortDescending })
+      .order(calendar ? 'id' : 'scheduled_start', { ascending: calendar || !sortDescending })
       .limit(limit);
 
+    if (!isVenueStaff) query = query.eq('broadcast_to_smarter', true).is('settings->>test_batch', null);
+    if (calendar && req.query.calendar_after) query = query.gt('id', req.query.calendar_after);
     if (isVenueStaff) query = filterBatchQuery(query, 'settings->>test_batch', req.query.test_data);
     if (status && typeof status === 'string') {
       // Support comma-separated compound filters like 'upcoming,active'

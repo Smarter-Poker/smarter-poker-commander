@@ -161,6 +161,7 @@ export const SATIN_DIALOG_IDS = {
   'comps-rate-editor': 'src/components/commander/comps/tabs/CompsModals.jsx',
   'high-hands-record-modal': 'src/components/commander/high-hands/HighHandsPayoutModal.jsx',
   'leaderboard-board-form': 'pages/commander/leaderboard-builder.js',
+  'calendar-dialog': 'src/components/commander/tournaments/CalendarDialog.jsx',
   'tournament-maint-reschedule': 'pages/commander/tournament-maintenance.js',
   'tournament-maint-clone': 'pages/commander/tournament-maintenance.js',
   'td-color-up-apply-confirm': 'pages/commander/td/[tournamentId]/color-up.js',

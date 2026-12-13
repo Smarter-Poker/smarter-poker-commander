@@ -12,8 +12,9 @@ import CreateTournamentModal from '../../src/components/commander/modals/CreateT
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import {
-    Calendar, ChevronLeft, ChevronRight, Edit2, Loader2, Clock, DollarSign, Users,
-    List, Copy, XCircle, Plus, Play, Printer, Download, CalendarClock, X
+    Calendar, ChevronLeft, ChevronRight, Edit2, Loader2, Clock, Users, LayoutGrid, CalendarDays,
+    List, Copy, Trash2, Plus, Play, Printer, CalendarClock, X, Cloud, CloudCheck,
+    MoreHorizontal, Eye, SlidersHorizontal, Search, Share2, Image as ImageIcon, Spade, Settings
 } from 'lucide-react';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -28,10 +29,15 @@ import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { nextVenueLocalStart, parseVenueLocalStart, venueLocalStart } from '../../src/lib/commander/tournamentSchedule';
 import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
 
+import { weekFor, zoneName, published, entryLabel, eventCover, eventsForDay } from '../../src/lib/commander/calendarEvents';
+import CopyDayModal from '../../src/components/commander/tournaments/CopyDayModal';
+import CalendarDialog from '../../src/components/commander/tournaments/CalendarDialog';
+import styles from '../../styles/TournamentCalendar.module.css';
+
 const MAINT_STEPS = [
     {
         title: 'The Calendar',
-        body: 'Every Scheduled Tournament Shows On Its Local Venue Day. Use Arrows Or Today To Navigate, Or Switch To Agenda View.',
+        body: 'Choose A Day, Then Select A Tournament To See Its Details. Use The Week Arrows Or Return To Today.',
         target: '[data-tour="tm-calendar"]',
     },
     {
@@ -39,32 +45,6 @@ const MAINT_STEPS = [
         body: 'Tap A Day To Reschedule, Clone, Cancel, Launch TD Controls, Or Schedule A New Event On That Date.',
     },
 ];
-
-const STATUS_COLORS = {
-    scheduled: 'bg-[#0C55C0]/15 text-[#F2F7FF]',
-    registration: 'bg-[#1054AE]/15 text-[#F2F7FF]',
-    registering: 'bg-[#1054AE]/15 text-[#F2F7FF]',
-    running: 'bg-[#1054AE]/15 text-[#F2F7FF]',
-    break: 'bg-[#1054AE]/15 text-[#F2F7FF]',
-    hand_for_hand: 'bg-[#EF4444]/15 text-[#EF4444]',
-    completed: 'bg-[#9FB3C8]/15 text-[#9FB3C8]',
-    cancelled: 'bg-[#EF4444]/15 text-[#EF4444]',
-    paused: 'bg-[#1054AE]/15 text-[#F2F7FF]',
-    final_table: 'bg-[#1054AE]/15 text-[#F2F7FF]'
-};
-
-const STATUS_DOT = {
-    scheduled: 'text-[#F2F7FF]',
-    registration: 'text-[#F2F7FF]',
-    registering: 'text-[#F2F7FF]',
-    running: 'text-[#F2F7FF]',
-    break: 'text-[#F2F7FF]',
-    hand_for_hand: 'text-[#EF4444]',
-    completed: 'text-[#9FB3C8]',
-    cancelled: 'text-[#EF4444]',
-    paused: 'text-[#F2F7FF]',
-    final_table: 'text-[#F2F7FF]'
-};
 
 function extractError(json, fallback) {
     if (!json) return fallback;
@@ -74,6 +54,7 @@ function extractError(json, fallback) {
 }
 
 function formatStatusLabel(status) {
+    if (status === "re_entry" || status === "reentry") return "Re-Entry";
     return String(status || 'scheduled')
         .replace(/_/g, ' ')
         .replace(/\b\w/g, (ch) => ch.toUpperCase());
@@ -88,6 +69,33 @@ function formatVenueTime(iso, tz) {
     return d.toLocaleTimeString('en-US', opts);
 }
 
+function countText(n) {
+    return n + (n === 1 ? ' Event' : ' Events');
+}
+
+function weekTitle(days) {
+    if (!days.length) return '';
+    const crossYear = days[0].slice(0,4) !== days[6].slice(0,4);
+    const sameMonth = days[0].slice(0,7) === days[6].slice(0,7);
+    return formatDateKey(days[0], { month: 'short', day: 'numeric', ...(crossYear && {year: 'numeric'}) }) +
+        ' – ' + (sameMonth ? Number(days[6].slice(-2)) + ', ' + days[6].slice(0,4)
+            : formatDateKey(days[6], {month:'short', day:'numeric', year:'numeric'}));
+}
+
+function stackLabel(n) {
+    return n && n % 1000 === 0 ? n / 1000 + 'K' : Number(n || 0).toLocaleString('en-US');
+}
+
+function gameLabel(t) {
+    const variant = String(t.variant || 'nlh').toLowerCase();
+    return ({ nlh: 'No-Limit Hold’em', nlhe: 'No-Limit Hold’em', plo: 'Pot-Limit Omaha' })[variant] || variant.toUpperCase();
+}
+
+function registrationLabel(t) {
+    if (t.late_reg_open === false || ['cancelled','completed'].includes(t.status)) return 'Closed';
+    return t.late_registration_levels ? 'After Level ' + t.late_registration_levels : 'At Start';
+}
+
 export default function TournamentMaintenance() {
     useEffect(() => { busEmit.sessionStart('commander-tournament-maintenance'); }, []);
     const router = useRouter();
@@ -98,7 +106,18 @@ export default function TournamentMaintenance() {
     const [tournaments, setTournaments] = useState([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(null);
-    const [viewMode, setViewMode] = useState('calendar'); // 'calendar' | 'agenda'
+    const [viewMode, setViewMode] = useState('week');
+    const [search, setSearch] = useState('');
+    const [filter, setFilter] = useState('all');
+    const [showFilter, setShowFilter] = useState(false);
+    const [picked, setPicked] = useState(null);
+    const [dialog, setDialog] = useState(null);
+    const [club, setClub] = useState(undefined);
+    const [linkError, setLinkError] = useState(false);
+    const [retry, setRetry] = useState(0);
+    const [busy, setBusy] = useState(false);
+    const writing = useRef(false);
+    const navigated = useRef(false);
 
     // Month state derived cleanly from venue business date (hydration-safe)
     const [monthAnchor, setMonthAnchor] = useState(null); // { year, month } (month 0-11)
@@ -127,11 +146,11 @@ export default function TournamentMaintenance() {
     }, [toast]);
 
     useEffect(() => {
-        if (!businessToday || monthAnchor) return;
+        if (!businessToday || navigated.current) return;
         const [y, m] = businessToday.split('-').map(Number);
         setMonthAnchor({ year: y, month: m - 1 });
         setSelectedDateKey(businessToday);
-    }, [businessToday, monthAnchor]);
+    }, [businessToday]);
 
     useEffect(() => {
         const stored = getStaffSession();
@@ -155,6 +174,9 @@ export default function TournamentMaintenance() {
     );
     const monthEndKey = useMemo(() => endOfMonthKey(monthStartKey) || monthStartKey, [monthStartKey]);
 
+    const days = weekFor(selectedDateKey);
+    const firstKey = viewMode === 'week' && days[0] < monthStartKey ? days[0] : monthStartKey;
+    const lastKey = viewMode === 'week' && days[6] > monthEndKey ? days[6] : monthEndKey;
     const calendarScope = useRef(null);
     const fetchTournaments = useCallback(async () => {
         const scope = calendarScope.current;
@@ -165,15 +187,25 @@ export default function TournamentMaintenance() {
         const isCurrent = () => calendarScope.current === scope && scope.request === controller && !controller.signal.aborted;
         setLoading(true);
         try {
-            const res = await commanderFetch(`/api/commander/tournaments?${scope.params}`, { signal: controller.signal });
-            const json = await readJson(res);
-            if (!isCurrent()) return;
-            if (apiFailed(res, json)) {
-                setLoadError(extractError(json, 'Could Not Load Schedule'));
-                return;
+            const items = [];
+            const params = new URLSearchParams(scope.params);
+            for (;;) {
+                const res = await commanderFetch(`/api/commander/tournaments?${params}`, { signal: controller.signal });
+                const json = await readJson(res);
+                if (!isCurrent()) return;
+                const batch = apiData(json).tournaments;
+                if (apiFailed(res, json) || !Array.isArray(batch)) {
+                    setLoadError(extractError(json, 'Could Not Load Schedule'));
+                    return;
+                }
+                items.push(...asArray(batch).filter(t => t?.id && t.scheduled_start));
+                if (batch.length < 250) break;
+                const after = batch[batch.length - 1]?.id;
+                if (!after || after <= (params.get('calendar_after') || '')) throw new Error('Unexpected Page Order');
+                params.set('calendar_after', after);
             }
             setLoadError(null);
-            setTournaments(asArray(apiData(json).tournaments));
+            setTournaments(items);
         } catch (err) {
             if (!isCurrent() || err?.name === 'AbortError') return;
             console.warn(err);
@@ -189,19 +221,20 @@ export default function TournamentMaintenance() {
         if (!venueId || !hasMonth) return;
         const params = new URLSearchParams({
             venue_id: String(venueId),
-            from_date: addDaysToKey(monthStartKey, -1) || monthStartKey,
-            to_date: addDaysToKey(monthEndKey, 1) || monthEndKey,
+            from_date: addDaysToKey(firstKey, -1) || firstKey,
+            to_date: addDaysToKey(lastKey, 1) || lastKey, calendar: '1',
             limit: '250',
         });
         const scope = { params, request: null };
         calendarScope.current = scope;
+        setTournaments([]);
         setLoadError(null);
         fetchTournaments();
         return () => {
             scope.request?.abort();
             calendarScope.current = null;
         };
-    }, [venueId, hasMonth, monthStartKey, monthEndKey, fetchTournaments]);
+    }, [venueId, hasMonth, firstKey, lastKey, fetchTournaments]);
 
     // Mutation completions, retries and device sync all refresh the currently visible month.
     useCommanderSync(venueId || '', fetchTournaments, { entities: ['tournaments'] });
@@ -236,32 +269,74 @@ export default function TournamentMaintenance() {
     const daysInMonth = new Date(year, month + 1, 0).getDate();
     const monthName = formatDateKey(monthStartKey, { month: 'long', year: 'numeric' });
 
-    const prevMonth = () => {
-        setMonthAnchor(prev => {
-            if (!prev) return prev;
-            const d = new Date(prev.year, prev.month - 1, 1);
-            return { year: d.getFullYear(), month: d.getMonth() };
-        });
-        setSelectedDateKey(null);
-    };
+    const socialEndpoint = '/api/commander/calendar-social?venue_id=' + encodeURIComponent(venueId);
+    useEffect(() => {
+        if (!venueId) return;
+        const request = new AbortController();
+        setLinkError(false);
+        setClub(undefined);
+        commanderFetch(socialEndpoint, { signal: request.signal }).then(async res => {
+            const json = await readJson(res);
+            if (request.signal.aborted) return;
+            if (apiFailed(res, json)) throw new Error('Page Link Unavailable');
+            const page = apiData(json).page;
+            setClub(page?.id ? page : null);
+        }).catch(() => { if (!request.signal.aborted) setLinkError(true); });
+        return () => request.abort();
+    }, [venueId, socialEndpoint, retry]);
 
-    const nextMonth = () => {
-        setMonthAnchor(prev => {
-            if (!prev) return prev;
-            const d = new Date(prev.year, prev.month + 1, 1);
-            return { year: d.getFullYear(), month: d.getMonth() };
-        });
-        setSelectedDateKey(null);
-    };
-
-    const jumpToToday = () => {
-        if (!businessToday) return;
-        const [y, m] = businessToday.split('-').map(Number);
+    function choose(key, today = false) {
+        if (!key) return;
+        navigated.current = !today;
+        const [y, m] = key.split('-').map(Number);
         setMonthAnchor({ year: y, month: m - 1 });
-        setSelectedDateKey(businessToday);
-    };
-
-    const selectedTournaments = selectedDateKey ? (tournamentsByDateKey[selectedDateKey] || []) : [];
+        setSelectedDateKey(key);
+        setPicked(null);
+    }
+    const jumpToToday = () => choose(businessToday, true);
+    function move(direction) {
+        if (viewMode === 'week') return choose(addDaysToKey(selectedDateKey, direction * 7));
+        const date = new Date(Date.UTC(year, month + direction, 1));
+        choose(businessDateKey(date, 'UTC'));
+    }
+    const matches = t => (filter === 'all' || (filter === 'hidden' ? !t.broadcast_to_smarter : filter === 'public' ? published(t) : t.status === filter))
+        && [t.name, t.variant, t.tournament_type].join(' ').toLowerCase().includes(search.toLowerCase().trim());
+    const selectedTournaments = tournamentsByDateKey[selectedDateKey] || [];
+    const agenda = viewMode === 'agenda';
+    const rows = (agenda ? monthTournaments : selectedTournaments).filter(matches);
+    const selected = rows.find(t => t.id === picked) || rows[0];
+    const activeDay = selected && agenda ? businessDateKey(selected.scheduled_start, venueTz) : selectedDateKey;
+    const shareRows = eventsForDay(tournaments, activeDay, venueTz);
+    function refreshed(message) {
+        if (message) setToast({ type: 'success', text: message });
+        broadcastChange('tournaments');
+        fetchTournaments();
+    }
+    function open(kind, event = selected) {
+        setDialog({ kind, event, day: activeDay, events: kind === 'day' ? shareRows : event ? [event] : [] });
+    }
+    async function setVisibility(t) {
+        if (writing.current) return;
+        writing.current = true;
+        setBusy(true);
+        try {
+            const res = await commanderFetch('/api/commander/tournaments/' + t.id, {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ broadcast_to_smarter: !t.broadcast_to_smarter })
+            });
+            const json = await readJson(res);
+            if (apiFailed(res, json) || apiData(json).tournament?.broadcast_to_smarter !== !t.broadcast_to_smarter) {
+                throw new Error(extractError(json, 'Could Not Confirm Publication'));
+            }
+            refreshed();
+        } catch (err) {
+            setToast({ type: 'error', text: err.message || 'Could Not Confirm Publication' });
+            fetchTournaments();
+        } finally {
+            writing.current = false;
+            setBusy(false);
+        }
+    }
 
     /* ── Inline Actions (P1-05) ── */
     const openReschedule = (t) => {
@@ -291,6 +366,11 @@ export default function TournamentMaintenance() {
             }
             setToast({ type: 'success', text: `"${rescheduleTarget.name || 'Tournament'}" Rescheduled.` });
             setRescheduleTarget(null);
+            const saved = apiData(json).tournament;
+            if (saved?.id === rescheduleTarget.id && saved.scheduled_start) {
+                choose(businessDateKey(saved.scheduled_start, venueTz));
+                setPicked(saved.id);
+            }
             broadcastChange('tournaments');
             fetchTournaments();
         } catch (err) {
@@ -398,8 +478,9 @@ export default function TournamentMaintenance() {
         setToast({ type: 'success', text: 'Schedule CSV Exported.' });
     };
 
-    const printSchedule = () => {
-        const rows = monthTournaments.map(t => {
+    const printSchedule = (dayOnly = false) => {
+        const printRows = dayOnly ? (tournamentsByDateKey[activeDay] || []) : monthTournaments;
+        const rows = printRows.map(t => {
             const dk = businessDateKey(t.scheduled_start, venueTz || undefined);
             const dateLabel = dk ? formatDateKey(dk, { weekday: 'short', month: 'short', day: 'numeric' }) : '';
             const buyinStr = Number(t.buyin_amount) === 0
@@ -418,7 +499,7 @@ export default function TournamentMaintenance() {
 
         const opened = openPrintReport({
             title: 'Tournament Schedule',
-            subtitle: `${monthName} - ${monthTournaments.length} Event${monthTournaments.length === 1 ? '' : 's'}`,
+            subtitle: `${dayOnly ? formatDateKey(activeDay) : monthName} - ${printRows.length} Event${printRows.length === 1 ? '' : 's'}`,
             venueName: staff?.venue_name || 'Poker Room',
             sections: [
                 {
@@ -435,8 +516,8 @@ export default function TournamentMaintenance() {
 
     if (!staff || !monthAnchor) {
         return (
-            <CommanderLayout title="Tournament Maintenance | Commander" backHref="/commander/dashboard?card=tournaments">
-                <SEOHead title="Commander - Tournament Maintenance" description="Tournament schedule calendar" noindex={true} />
+            <CommanderLayout title="Tournament Calendar | Commander" backHref="/commander/dashboard?card=tournaments">
+                <SEOHead title="Commander - Tournament Calendar" description="Tournament schedule calendar" noindex={true} />
                 <div className="cmd-page flex items-center justify-center">
                     <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
                 </div>
@@ -445,253 +526,143 @@ export default function TournamentMaintenance() {
     }
 
     return (
-        <CommanderLayout title="Tournament Maintenance | Commander" backHref="/commander/dashboard?card=tournaments">
-            <SEOHead title="Commander - Tournament Maintenance" description="Tournament schedule calendar" noindex={true} />
+        <CommanderLayout title="Tournament Calendar | Commander" backHref="/commander/dashboard?card=tournaments">
+            <SEOHead title="Commander - Tournament Calendar" description="Tournament schedule calendar" noindex={true} />
             <div className="cmd-page">
-                {/* The Quick Jump toolbar reserves its own bottom space on every
-                    page (src/lib/commander/quickJumpDock.js). */}
-                <div className="max-w-3xl mx-auto px-4 py-6 space-y-4" data-maint-root="">
-
-                    <PageBar
-                        title="Tournament Maintenance"
-                        summary="View The Venue Schedule, Reschedule Or Clone Events, Print Schedules, And Export CSV."
-                        steps={MAINT_STEPS}
-                    >
-                        <div className="flex items-center gap-2 flex-wrap">
-                            <SatinButton variant="secondary"
-                                onClick={() => setViewMode(viewMode === 'calendar' ? 'agenda' : 'calendar')}
-                                className="h-10 px-3 rounded-lg hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
-                            >
-                                {viewMode === 'calendar' ? <><List className="w-4 h-4" /> Agenda</> : <><Calendar className="w-4 h-4" /> Calendar</>}
-                            </SatinButton>
-                            <SatinButton variant="secondary"
-                                onClick={printSchedule}
-                                className="h-10 px-3 rounded-lg hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
-                                title="Print Monthly Schedule"
-                            >
-                                <Printer className="w-4 h-4" /> Print
-                            </SatinButton>
-                            <SatinButton variant="secondary"
-                                onClick={exportScheduleCsv}
-                                className="h-10 px-3 rounded-lg hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
-                                title="Export Schedule CSV"
-                            >
-                                <Download className="w-4 h-4" /> CSV
-                            </SatinButton>
+                <div className="mx-auto px-4 py-6 space-y-4" data-maint-root="">
+                  <div className={styles.calendar} data-dark-surface="" data-tour="tm-calendar">
+                    <PageBar title="Tournament Calendar" summary="Manage The Weekly Schedule, Player View And Club Page." steps={MAINT_STEPS}>
+                      <div className={styles.tools}>
+                        <div className={styles.views}>
+                          {[[Calendar, 'month', 'Month'], [CalendarDays, 'week', 'Week'], [LayoutGrid, 'flyers', 'Flyers']].map(([Icon, key, title]) =>
+                            <SatinButton key={key} pressed={viewMode === key} variant={viewMode === key ? 'primary' : 'secondary'} onClick={() => setViewMode(key)}><Icon />{title}</SatinButton>)}
                         </div>
+                        <div className={styles.connect}>
+                          {club ? <span className={styles.synced}><CloudCheck />Club Page Linked</span> :
+                            <SatinButton variant="ghost" onClick={() => setRetry(n => n + 1)}><Cloud />{linkError ? 'Retry Club Link' : club === undefined ? 'Checking Page' : 'No Linked Page'}</SatinButton>}
+                          <SatinButton onClick={() => open('player')}><Eye />Player View</SatinButton>
+                          <SatinButton variant="primary" onClick={() => open('add', null)}><Plus />Add Event</SatinButton>
+                          <SatinButton aria-label="Calendar Tools" title="Calendar Tools" onClick={() => open('tools')}><MoreHorizontal /></SatinButton>
+                        </div>
+                      </div>
                     </PageBar>
-
-                    {loadError && <LoadError message={loadError} onRetry={() => fetchTournaments()} />}
-
-                    {/* Calendar / Agenda Panel */}
-                    <div className="cmd-panel p-4" data-tour="tm-calendar">
-                        {/* Month Navigation */}
-                        <div className="flex items-center justify-between mb-4 gap-2">
-                            <button onClick={prevMonth} aria-label="Previous Month" className="p-2 rounded-lg hover:bg-[#132240] text-[#9FB3C8] hover:text-white transition-colors">
-                                <ChevronLeft className="w-5 h-5" />
-                            </button>
-                            <div className="flex items-center gap-3">
-                                <h2 className="text-lg font-bold text-white">{monthName}</h2>
-                                <SatinButton variant="secondary"
-                                    onClick={jumpToToday}
-                                    className="px-2.5 py-1 rounded-md hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold"
-                                >
-                                    Today
-                                </SatinButton>
-                            </div>
-                            <button onClick={nextMonth} aria-label="Next Month" className="p-2 rounded-lg hover:bg-[#132240] text-[#9FB3C8] hover:text-white transition-colors">
-                                <ChevronRight className="w-5 h-5" />
-                            </button>
+                    <section className={styles.panel} aria-label="Calendar Navigation">
+                      <div className={styles.navigation}>
+                        <div className={styles.arrows}>
+                          <SatinButton aria-label={viewMode === 'week' ? 'Previous Week' : 'Previous Month'} onClick={() => move(-1)}><ChevronLeft /></SatinButton>
+                          <SatinButton aria-label={viewMode === 'week' ? 'Next Week' : 'Next Month'} onClick={() => move(1)}><ChevronRight /></SatinButton>
+                          <strong>{viewMode === 'week' ? weekTitle(days) : monthName}</strong>
+                          <SatinButton onClick={jumpToToday}>Today</SatinButton>
                         </div>
-
-                        {viewMode === 'calendar' ? (
-                            <>
-                                {/* Day Headers */}
-                                <div className="grid grid-cols-7 gap-1 mb-1">
-                                    {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => (
-                                        <div key={d} className="text-center text-xs font-semibold text-[#9FB3C8] uppercase py-1">{d}</div>
-                                    ))}
-                                </div>
-
-                                {/* Calendar Grid */}
-                                <div className="grid grid-cols-7 gap-1">
-                                    {Array(firstDay).fill(null).map((_, i) => (
-                                        <div key={`empty-${i}`} className="min-h-[48px] sm:min-h-[76px]" />
-                                    ))}
-                                    {Array(daysInMonth).fill(null).map((_, i) => {
-                                        const day = i + 1;
-                                        const dayKey = `${String(year).padStart(4, '0')}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-                                        const dayTournaments = tournamentsByDateKey[dayKey] || [];
-                                        const isTodayCell = businessToday === dayKey;
-                                        const isSelected = selectedDateKey === dayKey;
-
-                                        return (
-                                            <SatinButton variant="primary"
-                                                key={dayKey}
-                                                aria-label={dayKey + ', ' + dayTournaments.length + ' Tournaments'}
-                                                aria-pressed={isSelected}
-                                                onClick={() => setSelectedDateKey(isSelected ? null : dayKey)}
-                                                className={`min-h-[48px] sm:min-h-[76px] rounded-lg flex flex-col items-start p-1.5 transition-all relative text-left ${isSelected
-                                                    ? 'text-white ring-2 ring-[#1054AE]/60'
-                                                    : isTodayCell
-                                                        ? 'text-white border border-[#1054AE]/40'
-                                                        : 'text-[#D2E4F4] border border-[#324960] hover:bg-[#163550]'
-                                                    }`}
-                                            >
-                                                <span className="text-xs font-semibold">{day}</span>
-                                                {dayTournaments.length > 0 && (
-                                                    <div className="mt-1 w-full space-y-0.5 overflow-hidden flex-1">
-                                                        {dayTournaments.slice(0, 2).map((t, j) => {
-                                                            const dotColor = isSelected ? 'text-white/90' : (STATUS_DOT[t.status] || 'text-[#F2F7FF]');
-                                                            const safeName = t.name || 'Tournament';
-                                                            const shortName = safeName.length > 10 ? safeName.slice(0, 9) + '…' : safeName;
-                                                            return (
-                                                                <div key={t.id || j} className={`text-xs leading-tight font-medium truncate ${dotColor}`}>
-                                                                    {shortName}
-                                                                </div>
-                                                            );
-                                                        })}
-                                                        {dayTournaments.length > 2 && (
-                                                            <div className={`text-xs leading-tight font-semibold ${isSelected ? 'text-white/80' : 'text-[#9FB3C8]'}`}>
-                                                                +{dayTournaments.length - 2} More
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                )}
-                                            </SatinButton>
-                                        );
-                                    })}
-                                </div>
-                            </>
-                        ) : (
-                            /* Agenda View */
-                            <div className="space-y-2">
-                                {loading && monthTournaments.length === 0 ? null : monthTournaments.length === 0 ? (
-                                    <p className="text-center text-sm text-[#9FB3C8] py-8">No Tournaments Scheduled In {monthName}</p>
-                                ) : monthTournaments.map(t => {
-                                    const dk = businessDateKey(t.scheduled_start, venueTz || undefined);
-                                    return (
-                                        <div key={t.id} className="p-3 rounded-lg bg-[#0D192E] border border-[#1E3A5F] flex items-center justify-between gap-3 flex-wrap">
-                                            <div className="min-w-0 flex-1">
-                                                <div className="flex items-center gap-2 flex-wrap">
-                                                    <span className="text-xs font-bold text-[#F2F7FF]">
-                                                        {dk ? formatDateKey(dk, { weekday: 'short', month: 'short', day: 'numeric' }) : '--'} · {formatVenueTime(t.scheduled_start, venueTz)}
-                                                    </span>
-                                                    <span className={`px-2 py-0.5 rounded text-xs font-semibold ${STATUS_COLORS[t.status] || STATUS_COLORS.scheduled}`}>
-                                                        {formatStatusLabel(t.status)}
-                                                    </span>
-                                                </div>
-                                                <p className="text-sm font-semibold text-white truncate mt-1">{t.name || 'Tournament'}</p>
-                                                <p className="text-xs text-[#9FB3C8] mt-0.5">
-                                                    {Number(t.buyin_amount) === 0 ? 'Freeroll' : `$${t.buyin_amount}${t.buyin_fee ? `+$${t.buyin_fee}` : ''}`}
-                                                    {' · '}{t.current_entries || 0}/{t.max_entries || '∞'} Entries
-                                                </p>
-                                            </div>
-                                            <div className="flex items-center gap-1">
-                                                <SatinButton variant="secondary" onClick={() => router.push(`/commander/td/${t.id}`)} className="p-2 rounded-lg text-[#F2F7FF]" title="TD Controls"><Play className="w-4 h-4" /></SatinButton>
-                                                <SatinButton variant="secondary" onClick={() => openReschedule(t)} className="p-2 rounded-lg text-[#F2F7FF]" title="Reschedule"><CalendarClock className="w-4 h-4" /></SatinButton>
-                                                <SatinButton variant="secondary" onClick={() => openClone(t)} className="p-2 rounded-lg text-[#BDD0E2]" title="Clone"><Copy className="w-4 h-4" /></SatinButton>
-                                                <SatinButton variant="secondary" onClick={() => router.push(`/commander/tournaments/${t.id}/settings`)} className="p-2 rounded-lg text-[#BDD0E2]" title="Edit Settings"><Edit2 className="w-4 h-4" /></SatinButton>
-                                            </div>
-                                        </div>
-                                    );
-                                })}
+                        <div className={styles.filters}>
+                          <span title={venueTz}><Clock />{zoneName(venueTz,activeDay)}</span>
+                          <label><Search /><input type="search" placeholder="Search Tournaments" aria-label="Search Tournaments" value={search} onChange={e => setSearch(e.target.value)} /></label>
+                          <SatinButton pressed={showFilter || filter !== 'all'} onClick={() => setShowFilter(v => !v)}><SlidersHorizontal />Filters</SatinButton>
+                        </div>
+                      </div>
+                      {showFilter && <div className={styles.pills}>{['all','scheduled','registration','running','paused','completed','cancelled','public','hidden'].map(value =>
+                        <SatinButton size="sm" key={value} pressed={filter === value} onClick={() => setFilter(value)}>{formatStatusLabel(value)}</SatinButton>)}</div>}
+                      {viewMode === 'week' && <div className={styles.days}>
+                        {days.map(key => <SatinButton variant="card" key={key} pressed={key === selectedDateKey} onClick={() => choose(key)} aria-current={key === businessToday ? 'date' : undefined}>
+                          <b>{Number(key.slice(-2))}</b>
+                          <span><strong data-short={formatDateKey(key,{weekday:'short'})}>{formatDateKey(key,{weekday:'long'})}</strong><small data-count={(tournamentsByDateKey[key] || []).filter(matches).length}>{loading && !tournaments.length ? '…' : countText((tournamentsByDateKey[key] || []).filter(matches).length)}</small></span>
+                        </SatinButton>)}
+                      </div>}
+                      {viewMode === 'month' && <div className={styles.month}>
+                        {['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d => <b key={d}>{d}</b>)}
+                        {Array.from({length:daysInMonth}, (_,i) => {
+                          const key = addDaysToKey(monthStartKey, i);
+                          const list = (tournamentsByDateKey[key] || []).filter(matches);
+                          return <SatinButton key={key} style={i === 0 ? {gridColumnStart:firstDay + 1} : {}} variant="card" pressed={key === selectedDateKey} onClick={() => choose(key)}>
+                            <b>{i+1}</b><small data-count={list.length || ''}>{list.length ? countText(list.length) : ''}</small>
+                          </SatinButton>;
+                        })}
+                      </div>}
+                    </section>
+                    {loadError && <LoadError message={loadError} onRetry={() => fetchTournaments()} />}
+                    {loading && <div role="status" className={styles.loading}><Loader2 className="animate-spin" /> Loading Schedule</div>}
+                    {!loadError && (loading && monthTournaments.length === 0 ? null : (
+                    <div className={styles.body}>
+                      <section className={styles.panel} aria-label="Tournament Lineup">
+                        <div className={styles.sectionHead}>
+                          <strong>{agenda ? 'Agenda' : formatDateKey(selectedDateKey,{weekday:'long',month:'short',day:'numeric'})}</strong>
+                          <small>{countText(rows.length)}</small>
+                          <div>
+                            <SatinButton variant="ghost" aria-label="Agenda" title="Monthly Agenda" pressed={agenda} onClick={() => setViewMode(agenda ? 'week' : 'agenda')}><List /></SatinButton>
+                            <SatinButton variant="ghost" onClick={() => printSchedule(!agenda)}><Printer />Print</SatinButton>
+                            <SatinButton variant="ghost" onClick={() => open('copy')}><Copy />Copy Day</SatinButton>
+                            <SatinButton onClick={() => open('day', null)} disabled={!shareRows.length}><Share2 />Share</SatinButton>
+                          </div>
+                        </div>
+                        {viewMode !== 'flyers' && <div className={styles.heading}><span>Start</span><span>Tournament</span><span>Buy-In + Fee</span><span>Entries</span><span>Status</span></div>}
+                        {rows.length ? (
+                        <div className={viewMode === 'flyers' ? styles.flyers : styles.rows}>
+                          {rows.map(t => {
+                            const count = Number(t.current_entries || 0);
+                            const status = t.status || 'scheduled';
+                            return <SatinButton key={t.id} variant="card" className={styles.event} pressed={selected?.id === t.id}
+                                onClick={() => { setPicked(t.id); if (window.matchMedia('(max-width: 940px)').matches) document.getElementById('calendar-detail')?.scrollIntoView({block:'start'}); }}>
+                              {viewMode === 'flyers' && <img alt="" loading="lazy" src={eventCover(t)} />}
+                              <span>{agenda && <small>{formatDateKey(businessDateKey(t.scheduled_start,venueTz),{month:'short',day:'numeric'})}</small>}{formatVenueTime(t.scheduled_start, venueTz)}</span>
+                              <b>{t.name || 'Tournament'}</b>
+                              <span>{entryLabel(t)}</span>
+                              <span>{count} / {t.max_entries || '∞'}{t.max_entries > 0 && <progress value={count} max={t.max_entries} />}</span>
+                              <span data-status={status}>{formatStatusLabel(status)}{t.settings?.test_batch != null ? <small>Test</small> : t.broadcast_to_smarter === false && <small>Hidden</small>}</span>
+                              <ChevronRight />
+                            </SatinButton>;
+                          })}
+                        </div>
+                        ) : loading ? null : (
+                            <div className={styles.empty}><CalendarDays size={38} />{search || filter !== 'all' ? 'No Matching Events' : 'No Tournaments Scheduled'}
+                              {search || filter !== 'all' ? <SatinButton onClick={() => {setSearch('');setFilter('all');}}>Clear Filters</SatinButton> :
+                                <SatinButton variant="primary" onClick={() => open('add',null)}><Plus />New Tournament On This Date</SatinButton>}
                             </div>
                         )}
-                    </div>
-
-                    {/* Selected Date Detail (Calendar Mode) */}
-                    {viewMode === 'calendar' && selectedDateKey && (
-                        <div className="space-y-3">
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                                <p className="text-xs text-[#9FB3C8] font-semibold uppercase tracking-wider">
-                                    {formatDateKey(selectedDateKey, { weekday: 'long', month: 'long', day: 'numeric' })}
-                                </p>
-                                <SatinButton variant="primary"
-                                    onClick={() => setShowCreateModal(true)}
-                                    className="px-3 py-1.5 rounded-lg text-white text-xs font-semibold flex items-center gap-1.5"
-                                >
-                                    <Plus className="w-3.5 h-3.5" /> New Tournament On This Date
-                                </SatinButton>
-                            </div>
-
-                            {selectedTournaments.length > 0 ? (
-                                <div className="space-y-2">
-                                    {selectedTournaments.map(t => (
-                                        <div key={t.id} className="cmd-panel p-4 space-y-3">
-                                            <div className="flex items-start justify-between gap-3">
-                                                <div className="flex-1 min-w-0">
-                                                    <p className="font-semibold text-white truncate">{t.name || 'Tournament'}</p>
-                                                    <div className="flex items-center gap-3 mt-1 text-xs text-[#9FB3C8] flex-wrap">
-                                                        <span className="flex items-center gap-1">
-                                                            <Clock className="w-3.5 h-3.5" /> {formatVenueTime(t.scheduled_start, venueTz)}
-                                                        </span>
-                                                        <span className="flex items-center gap-1">
-                                                            <DollarSign className="w-3.5 h-3.5" />
-                                                            {Number(t.buyin_amount) === 0 ? 'Freeroll' : `$${t.buyin_amount}${t.buyin_fee ? `+$${t.buyin_fee}` : ''}`}
-                                                        </span>
-                                                        <span className="flex items-center gap-1">
-                                                            <Users className="w-3.5 h-3.5" /> {t.current_entries || 0}/{t.max_entries || '∞'}
-                                                        </span>
-                                                    </div>
-                                                </div>
-                                                <span className={`px-2 py-0.5 rounded text-xs font-semibold flex-shrink-0 ${STATUS_COLORS[t.status] || STATUS_COLORS.scheduled}`}>
-                                                    {formatStatusLabel(t.status)}
-                                                </span>
-                                            </div>
-
-                                            <div className="flex items-center gap-2 flex-wrap pt-2 border-t border-[#1E3A5F]">
-                                                <SatinButton variant="primary"
-                                                    onClick={() => router.push(`/commander/td/${t.id}`)}
-                                                    className="px-3 py-1.5 rounded-lg text-white text-xs font-semibold flex items-center gap-1.5"
-                                                >
-                                                    <Play className="w-3.5 h-3.5" /> TD Controls
-                                                </SatinButton>
-                                                <SatinButton variant="secondary"
-                                                    onClick={() => openReschedule(t)}
-                                                    className="px-3 py-1.5 rounded-lg hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
-                                                >
-                                                    <CalendarClock className="w-3.5 h-3.5" /> Reschedule
-                                                </SatinButton>
-                                                <SatinButton variant="secondary"
-                                                    onClick={() => openClone(t)}
-                                                    className="px-3 py-1.5 rounded-lg hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
-                                                >
-                                                    <Copy className="w-3.5 h-3.5" /> Clone
-                                                </SatinButton>
-                                                <SatinButton variant="secondary"
-                                                    onClick={() => router.push(`/commander/tournaments/${t.id}/settings`)}
-                                                    className="px-3 py-1.5 rounded-lg hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
-                                                >
-                                                    <Edit2 className="w-3.5 h-3.5" /> Settings
-                                                </SatinButton>
-                                                {t.status !== 'cancelled' && t.status !== 'completed' && (
-                                                    <SatinButton variant="danger"
-                                                        onClick={() => handleCancelEvent(t)}
-                                                        className="px-3 py-1.5 rounded-lg hover:bg-[#EF4444]/20 text-[#EF4444] text-xs font-semibold flex items-center gap-1.5 ml-auto"
-                                                    >
-                                                        <XCircle className="w-3.5 h-3.5" /> Cancel
-                                                    </SatinButton>
-                                                )}
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            ) : loading ? null : (
-                                <div className="cmd-panel p-4 text-center text-[#9FB3C8] text-sm">
-                                    No Tournaments Scheduled For This Date
-                                </div>
-                            )}
+                      </section>
+                      {selected ? <aside className={styles.detail} id="calendar-detail">
+                        <div className={styles.hero} style={{backgroundImage:'linear-gradient(90deg,rgba(1,9,24,.93),rgba(2,10,20,.48) 49%,transparent 80%),url("' + eventCover(selected) + '")'}}>
+                          <small>{selected.settings?.featured ? '★ Featured' : formatStatusLabel(selected.status)}</small>
+                          <SatinButton aria-label="Change Cover" onClick={() => open('image')}><ImageIcon /></SatinButton>
+                          <strong>{agenda && 'Selected · '}{selected.name || 'Tournament'}</strong>
+                          <b>{formatDateKey(activeDay,{month:'short',day:'numeric'})} • {formatVenueTime(selected.scheduled_start,venueTz)} {zoneName(venueTz,activeDay,true)}</b>
                         </div>
-                    )}
-
-                    {loading && (
-                        <div className="flex items-center justify-center py-8">
-                            <Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF]" />
+                        <div className={styles.stats}>
+                          <div>Buy-In + Fee<b>{entryLabel(selected)}</b></div>
+                          <div>Starting Stack<b>{stackLabel(selected.starting_chips)}</b></div>
+                          <div>Entries<b>{selected.current_entries || 0} / {selected.max_entries || '∞'}</b></div>
                         </div>
-                    )}
+                        <div className={styles.facts}>
+                          <p><Spade />{gameLabel(selected)}<span>{formatStatusLabel(selected.tournament_type || 'Tournament')}</span></p>
+                          <p><Clock />Registration Closes<span>{registrationLabel(selected)}</span></p>
+                        </div>
+                        <div className={styles.visibility}>
+                          <CloudCheck /><div><b>Show On Club Page</b><small>{selected.settings?.test_batch != null ? 'Test Events Stay Private' : !club ? 'No Verified Public Page' : published(selected) ? 'Changes Sync To Upcoming Events' : selected.broadcast_to_smarter ? 'Outside The Public Schedule' : 'Hidden From Upcoming Events'}</small></div>
+                          <SatinButton role="switch" aria-checked={!!selected.broadcast_to_smarter && selected.settings?.test_batch == null} aria-label="Show On Club Page" disabled={busy || selected.settings?.test_batch != null || (!club && !selected.broadcast_to_smarter) || ['completed','cancelled'].includes(selected.status)} onClick={() => setVisibility(selected)}><i /></SatinButton>
+                        </div>
+                        <div className={styles.actions}>
+                          <SatinButton onClick={() => open('edit')}><Edit2 />Edit Event</SatinButton>
+                          <SatinButton variant="primary" onClick={() => open('share')} disabled={!published(selected)}><Share2 />Share Event</SatinButton>
+                          <SatinButton disabled={!['scheduled','registration'].includes(selected.status)} onClick={() => openReschedule(selected)}><CalendarClock />Reschedule</SatinButton>
+                          <div>
+                            <SatinButton onClick={() => open('image')}><ImageIcon />Change Image</SatinButton>
+                            <SatinButton aria-label="Clone" title="Clone" onClick={() => openClone(selected)}><Copy /></SatinButton>
+                          </div>
+                        </div>
+                        <div className={styles.bottom}>
+                          <SatinButton variant="ghost" onClick={() => router.push('/commander/td/' + selected.id)}><Play />TD Controls</SatinButton>
+                          <SatinButton variant="ghost" aria-label="Settings" title="Settings" onClick={() => router.push('/commander/tournaments/' + selected.id + '/settings')}><Settings /></SatinButton>
+                          {!['completed','cancelled'].includes(selected.status) && <SatinButton variant="ghost" onClick={() => handleCancelEvent(selected)}><Trash2 />Remove Event</SatinButton>}
+                        </div>
+                      </aside> : <aside className={styles.detail}><div className={styles.empty}><Users />Select An Event To View Details</div></aside>}
+                    </div>))}
+                  </div>
                 </div>
             </div>
+            {dialog?.kind === 'copy' ? <CopyDayModal today={dialog.day} onClose={() => setDialog(null)} onDone={msg => {setDialog(null);refreshed(msg);}} />
+            : dialog && <CalendarDialog {...dialog} club={club} venue={staff} zone={venueTz} url={socialEndpoint}
+                close={() => setDialog(null)} done={(msg,created) => {setDialog(null);if(created?.id){ choose(businessDateKey(created.scheduled_start,venueTz));setPicked(created.id); } refreshed(msg);}}
+                advanced={() => {setDialog(null);setShowCreateModal(true);}} print={printSchedule} csv={exportScheduleCsv}
+                playerRows={(tournamentsByDateKey[activeDay] || []).filter(t => published(t))} />}
 
             {/* Reschedule Modal */}
             {rescheduleTarget && (
@@ -794,7 +765,7 @@ export default function TournamentMaintenance() {
             />
 
             {toast && (
-                <div className="fixed bottom-6 left-4 right-4 z-50 flex justify-center">
+                <div className="fixed top-6 left-4 right-4 z-[99999] pointer-events-none flex justify-center">
                     <div className={`max-w-md w-full px-4 py-3 rounded-xl text-sm font-semibold text-white shadow-lg ${toast.type === 'error' ? 'bg-[#EF4444]' : 'bg-[#0C55C0]'}`}>
                         {toast.text}
                     </div>

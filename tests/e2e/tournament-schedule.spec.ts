@@ -244,3 +244,100 @@ test('League standings refresh on reopen and ignore a superseded request', async
   await expect(page.getByText('50 Pts', { exact: true })).toBeVisible();
   await expect(exportButton).toBeEnabled();
 });
+
+test('weekly calendar previews the public schedule, sends only explicit posts and hides private events', async ({ page, context, baseURL }) => {
+  await page.setViewportSize({width:1440,height:1080});
+  await page.clock.setFixedTime(new Date('2026-12-13T17:30:00Z'));
+  const { id, venue } = await scheduleFixture(context, baseURL);
+  const names = ['Noon Turbo NLH','Afternoon Deepstack','Tidal PLO','Bounty Hunt NLH','Evening Freezeout','Sunday Championship','Mystery Bounty','Late Night Hyper'];
+  const rows = names.map((name,i) => ({
+    id: i === 5 ? id : 'fixture-' + i, name, venue_id:venue, settings:{featured:i === 5},
+    scheduled_start:new Date(Date.UTC(2026,11,13,[17,19,20,21,23,25,26,27][i])).toISOString(),
+    status:i ? 'scheduled':'running', broadcast_to_smarter:i !== 6, variant:i === 2 ? 'plo' : 'nlh',
+    tournament_type:'re_entry', buyin_amount:[60,100,80,125,150,200,100,50][i], buyin_fee:[10,20,20,25,25,30,20,10][i],
+    starting_chips:40000, current_entries:[20,15,10,16,12,9,0,7][i], max_entries:60, late_registration_levels:6
+  }));
+  const posts: Record<string,unknown>[] = [];
+  await page.route('**/api/commander/tournaments?**', route => route.fulfill({json:{success:true,data:{tournaments:rows}}}));
+  await page.route('**/api/commander/tournaments/' + id, route => {
+    Object.assign(rows[5], route.request().postDataJSON());
+    return route.fulfill({json:{success:true,data:{tournament:rows[5]}}});
+  });
+  await page.route('**/api/commander/calendar-social?**', route => {
+    const post = route.request().method() === 'POST';
+    if (post) posts.push(route.request().postDataJSON());
+    return route.fulfill({json:{success:true,data:post ? {postId:'fixture'} : {page:{id:'fixture-page',slug:'test-club',name:'Test Club'}}}});
+  });
+  await page.goto('/commander/tournament-maintenance');
+  const button = (name:string) => page.getByRole('button',{name,exact:true});
+  await expect(button('Week')).toHaveAttribute('aria-pressed','true');
+  await page.getByRole('button',{name:/Sunday Championship/}).click();
+  await expect(page.getByText('Club Page Linked')).toBeVisible();
+  await button('Share Event').click();
+  await expect(page.getByRole('link',{name:'Facebook'})).toHaveAttribute('href',/test-club.*event%3D/);
+  await expect(page.getByLabel('Share Preview')).toHaveValue(/Sunday Championship/);
+  expect(posts).toHaveLength(0);
+  await button('Post To Test Club').click();
+  await expect.poll(() => posts[0]).toMatchObject({action:'share',day:'2026-12-13',pageId:'fixture-page',id});
+  await button('Share').click();
+  await expect(page.getByLabel('Share Preview')).not.toHaveValue(/Mystery Bounty/);
+  await button('Close').click();
+  await page.getByRole('switch',{name:'Show On Club Page'}).click();
+  await expect(button('Share Event')).toBeDisabled();
+  await button('Player View').click();
+  await expect(page.getByRole('dialog')).not.toContainText('Sunday Championship');
+  await button('Close').click();
+  await button('Add Event').click();
+  await expect(page.getByLabel(/Start Date And Time/)).toHaveValue('2026-12-13T19:00');
+  await button('Close').click();
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('staff can create on a selected day, edit, update a cover and confirm removal', async ({page,context,baseURL}) => {
+  await page.clock.setFixedTime(new Date('2026-12-13T17:30:00Z'));
+  const {id} = await scheduleFixture(context,baseURL);
+  let event: Record<string,unknown> | undefined;
+  let cancelled = false;
+  await page.route('**/api/commander/calendar-social?**', route => {
+    if (route.request().method() === 'GET') return route.fulfill({json:{success:true,data:{page:{id:'page',name:'Test Club'}}}});
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({action:'cover',id,cover:'freezeout'});
+    if (event) event.settings = {calendar_cover:body.cover};
+    return route.fulfill({json:{success:true,data:{id}}});
+  });
+  await page.route('**/api/commander/tournaments?**', route =>
+    route.fulfill({json:{success:true,data:{tournaments:event ? [event] : []}}}));
+  await page.route('**/api/commander/tournaments', route => {
+    event = {...route.request().postDataJSON(),id,status:'scheduled'};
+    return route.fulfill({json:{success:true,data:{tournament:event}}});
+  });
+  await page.route('**/api/commander/tournaments/' + id, route => {
+    if (route.request().method() === 'DELETE') {
+      cancelled = true;
+      event = {...event,status:'cancelled'};
+    } else event = {...event,...route.request().postDataJSON()};
+    return route.fulfill({json:{success:true,data:{tournament:event}}});
+  });
+  const click = (name:string) => page.getByRole('button',{name,exact:true}).click();
+  await page.goto('/commander/tournament-maintenance');
+  await expect(page.getByText('Club Page Linked')).toBeVisible();
+  await page.getByRole('button',{name:/Monday/}).click();
+  await click('Add Event');
+  await page.getByLabel('Event Name').fill('Calendar Fixture');
+  await click('Create Event');
+  await expect.poll(() => event).toMatchObject({scheduled_start:'2026-12-15T00:00:00.000Z',broadcast_to_smarter:true});
+  await click('Edit Event');
+  await page.getByLabel('Event Name').fill('Updated Calendar Fixture');
+  await click('Save Changes');
+  await expect(page.getByRole('button',{name:/Updated Calendar Fixture/})).toBeVisible();
+  await click('Change Image');
+  await click('freezeout');
+  await click('Save Image');
+  await expect(page.locator('#calendar-detail > div').first()).toHaveCSS('background-image',/freezeout.webp/);
+  await click('Remove Event');
+  expect(cancelled).toBe(false);
+  await click('Cancel Event');
+  await expect.poll(() => cancelled).toBe(true);
+  await expect(page.getByRole('button',{name:'Share Event',exact:true})).toBeDisabled();
+});
