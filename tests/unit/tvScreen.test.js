@@ -63,10 +63,10 @@ describe('every room TV uses the shared TV behaviour', () => {
       expect(src).toMatch(/markGood\(\)/);
       const usesShell = /<TvDisplayShell\b/.test(src) && /staleLabel=/.test(src) && /deviceConfig=\{deviceConfig\}/.test(src);
       expect(usesShell || /<TvStaleNote label=/.test(src)).toBe(true);
-      expect(usesShell || /<TvDimOverlay config=\{deviceConfig\} \/>/.test(src)).toBe(true);
+      expect(usesShell || /<TvDimOverlay config=\{deviceConfig\}(?:\s+venueName=[^/]+)?\s*\/>/.test(src)).toBe(true);
       if (usesShell) {
         expect(shellSrc).toMatch(/<TvStaleNote label=\{staleLabel\} \/>/);
-        expect(shellSrc).toMatch(/<TvDimOverlay config=\{deviceConfig\} \/>/);
+        expect(shellSrc).toMatch(/<TvDimOverlay config=\{deviceConfig\}(?:\s+venueName=[^/]+)?\s*\/>/);
       }
     });
   }

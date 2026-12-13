@@ -19,6 +19,26 @@ import {
   extractVerifiedHealthVersion,
 } from '@smarter-poker/commander-shared/lib/commander/versionSkew';
 
+/**
+ * Tiny zero-dependency check kept out of tvViewportFit.js so _app.js pays
+ * zero extra First-Load JS on staff routes. Returns true ONLY when a web
+ * browser tab (Amazon Silk / Chromium) holds an active HTML5 fullscreen
+ * element — never in the native Fire TV Kiosk APK or windowed tabs.
+ */
+function shouldDeferBrowserFullscreenReload(doc, win) {
+  if (!doc || !win) return false;
+  try {
+    if (win.__COMMANDER_NATIVE_TV_KIOSK__ === true) return false;
+    if (/CommanderTvKiosk\//i.test(String(win.navigator?.userAgent || ''))) return false;
+  } catch { /* ignore */ }
+  return Boolean(
+    doc.fullscreenElement ||
+    doc.webkitFullscreenElement ||
+    doc.mozFullScreenElement ||
+    doc.msFullscreenElement
+  );
+}
+
 export {
   VERSION_HEADER,
   COMMANDER_HEALTH_PATH,
@@ -64,6 +84,9 @@ export function installVersionSkewRecovery({
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     // Room TVs reload at a quiet moment through useTvAutoReload (tvScreen.js).
     if (window.__commanderTvReloadOwner > 0) return;
+    // Never kick a wall TV actively locked in browser Fullscreen Mode (e.g.
+    // Amazon Silk on Fire TV) back to the URL bar for a routine version poll.
+    if (shouldDeferBrowserFullscreenReload(document, window)) return;
     try {
       // ALWAYS use `/api/commander/health` (NOT bare `/api/health`) so proxied
       // sessions on `smarter.poker/commander/*` hit Commander rather than

@@ -294,7 +294,7 @@
    with >= 18px typography and zero horizontal overflow. */
 .cmd-tv-portrait {
   width: 100%;
-  max-width: 100vw;
+  max-width: 100%;
   overflow-x: hidden;
 }
 .cmd-tv-portrait .cmd-tv-grid {

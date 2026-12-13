@@ -101,6 +101,7 @@ export const SATIN_DIALOG_IDS = {
   'floor-quick-jump': 'src/components/commander/floor/FloorQuickJumpBar.jsx',
   'seat-waitlist-bridge': 'src/components/commander/tables/SeatWaitlistBridgeModal.jsx',
   'table-directive-modal': 'src/components/commander/tablets/TableDirectiveModal.jsx',
+  'tablet-qr-seat': 'src/components/commander/tablets/TabletQrSeatModal.jsx',
   'stream-configure': 'src/components/commander/streaming/StreamConfigureModal.jsx',
   'churn-winback-offer': 'src/components/commander/churn/WinBackOfferDialog.jsx',
   'add-member-modal': 'src/components/commander/members/AddMemberModal.jsx',

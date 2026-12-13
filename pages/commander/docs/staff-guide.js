@@ -182,6 +182,26 @@ const GUIDE_SECTIONS = [
           'Record Rebuys, Add-Ons, Eliminations, And Final Payouts (W-2G Thresholds Flag Automatically)',
         ],
       },
+      {
+        title: 'Dealer QR Scan-In (Cash & Tournament)',
+        steps: [
+          'Tap Any Open Seat On A Cash Or Tournament Table Tablet To Open The QR Scan-In Modal',
+          'Scan A Member QR Card Using The Tablet Camera, USB Barcode Scanner, Or Manual Card Entry',
+          'Cash Tables Seat The Player And Start Their Live Time Session In One Scan',
+          'Tournament Tables Register, Seat, And Activate The Player In One Scan With Starting Chips Loaded',
+        ],
+        tip: 'Scanning A Player QR Code Directly At A Tournament Table Activates And Verifies Their Seat Immediately.',
+      },
+      {
+        title: 'Cage-To-Tablet Tournament Verification',
+        steps: [
+          'Register Players At Cashier (/commander/cashier) Or Tournament Registration To Auto-Assign Their Table And Seat',
+          'Cage Registrations Auto-Appear On The Assigned Table Tablet And Dealer Tablet As Pending Verify',
+          'When The Player Arrives At The Seat, The Dealer Taps Verify On The Table Tablet To Flip Them To Active',
+          'Floor Staff Can Track Pending Verify Counts On The Tournament Table Map And Verify Seats From The Players Roster',
+        ],
+        note: 'Auto-Seating Runs Whenever Tournament Tables Are Assigned, Including Pre-Start Registration Before Level 1 Begins.',
+      },
     ],
   },
   {

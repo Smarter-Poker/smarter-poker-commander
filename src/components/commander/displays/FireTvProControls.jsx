@@ -18,7 +18,139 @@ import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { broadcastTvSignal } from '../../../lib/commander/tvRealtime';
 import { DISPLAY_MODE_OPTIONS } from '../../../lib/commander/displayHubOptions';
 import { TV_OVERSCAN_STEPS } from '../../../lib/commander/tvViewportFit';
+import { useQrImage } from '../../../lib/commander/useQrImage';
 import { SatinButton } from '../shared/Satin';
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Build a clean, self-contained 1-page printable Room TV Quick-Start Sheet
+ * (zero inline scripts/handlers, CSP-safe, black-on-white print friendly)
+ * for hanging in the poker room AV closet or brush desk.
+ */
+export function buildRoomTvQuickStartHtml({
+  tvUrl = 'https://commander.smarter.poker/tv',
+  apkUrl = 'https://commander.smarter.poker/downloads/commander-tv-kiosk.apk',
+  qrDataUrl = '',
+  adbCmd = 'bash scripts/ops/provision-firetv.sh 192.168.1.50 --install-apk',
+} = {}) {
+  const safeTvUrl = escapeHtml(tvUrl);
+  const safeApkUrl = escapeHtml(apkUrl);
+  const safeAdbCmd = escapeHtml(adbCmd);
+  const qrMarkup = qrDataUrl && /^data:image\/(png|svg\+xml);/i.test(String(qrDataUrl))
+    ? `<img src="${escapeHtml(qrDataUrl)}" alt="TV Pairing QR Code" width="148" height="148" style="display:block;border:2px solid #0A1829;border-radius:8px;padding:6px;background:#fff;" />`
+    : `<div style="width:148px;height:148px;border:2px dashed #445E77;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:12px;text-align:center;padding:8px;">Open ${safeTvUrl}</div>`;
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Club Commander Wall TV Quick-Start Sheet</title>
+<style>
+  @page { size: letter portrait; margin: 0.45in; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; color: #0A1829; background: #FFFFFF; line-height: 1.4; }
+  .sheet { max-width: 7.6in; margin: 0 auto; }
+  .banner { display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #1054AE; padding-bottom: 12px; margin-bottom: 16px; }
+  .banner h1 { margin: 0; font-size: 22px; letter-spacing: 0.4px; }
+  .banner p { margin: 4px 0 0; font-size: 13px; color: #354D66; }
+  .grid { display: grid; grid-template-columns: 1fr 172px; gap: 16px; align-items: start; margin-bottom: 14px; }
+  .card { border: 1.5px solid #B8C8D8; border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
+  .card h2 { margin: 0 0 8px; font-size: 15px; color: #1054AE; text-transform: uppercase; letter-spacing: 0.6px; }
+  ol, ul { margin: 0; padding-left: 18px; font-size: 13px; }
+  li { margin-bottom: 5px; }
+  code { display: block; background: #F1F5F9; border: 1px solid #CBD5E1; border-radius: 6px; padding: 6px 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; word-break: break-all; margin-top: 4px; }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { border: 1px solid #CBD5E1; padding: 6px 8px; text-align: left; }
+  th { background: #F1F5F9; font-weight: 700; }
+  .footer { margin-top: 10px; border-top: 1px solid #CBD5E1; padding-top: 8px; font-size: 11px; color: #475569; display: flex; justify-content: space-between; }
+</style>
+</head>
+<body>
+  <div class="sheet">
+    <header class="banner">
+      <div>
+        <h1>Club Commander Wall TV Quick-Start Sheet</h1>
+        <p>Amazon Fire TV Stick, Native Kiosk APK, Never-Sleep &amp; Picture Size Reference</p>
+      </div>
+      <div style="font-weight:800;font-size:13px;color:#1054AE;">Powered By Smarter.Poker</div>
+    </header>
+
+    <div class="grid">
+      <section class="card" style="margin-bottom:0;">
+        <h2>1. Zero-Typing Wall TV Pairing (30 Seconds)</h2>
+        <ol>
+          <li>Open the <strong>Commander TV Kiosk App</strong> (recommended) or Amazon Silk on the Fire TV Stick and navigate to:<code>${safeTvUrl}</code></li>
+          <li>The TV displays a large 6-character pairing code and QR code.</li>
+          <li>Scan the QR with any staff phone/tablet OR open <strong>Display Hub</strong> and enter the 6-character code, TV label, display mode, rotation, and overscan.</li>
+          <li>The TV locks onto its assigned screen automatically and stays paired across power cycles.</li>
+        </ol>
+      </section>
+      <div style="text-align:center;">
+        ${qrMarkup}
+        <div style="font-size:11px;font-weight:700;margin-top:6px;">Scan Or Visit /tv</div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <section class="card">
+        <h2>2. Native Fire TV Kiosk App (Zero Address Bar)</h2>
+        <ul>
+          <li>Eliminates Silk browser toolbar permanently at the Android OS window level.</li>
+          <li>Hardware wake lock, auto-start on power restore, and instant Wi-Fi recovery.</li>
+          <li>Install via Amazon Downloader or ADB:<code>${safeApkUrl}</code></li>
+        </ul>
+      </section>
+      <section class="card">
+        <h2>3. 1-Command LAN Never-Sleep (ADB)</h2>
+        <ul>
+          <li>On Fire Stick: <strong>Settings &gt; My Fire TV &gt; Developer Options &gt; ADB Debugging = ON</strong>.</li>
+          <li>Run from the room Mac to disable Fire OS sleep &amp; screensaver forever:<code>${safeAdbCmd}</code></li>
+        </ul>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>4. TV Panel Settings (Eliminate Side Cropping &amp; Auto-Off)</h2>
+      <ul>
+        <li><strong>Roku TV:</strong> Settings &gt; TV Picture Settings &gt; Picture Size = <strong>Direct</strong>. Settings &gt; System &gt; Power &gt; Auto Power Savings = <strong>Off</strong>.</li>
+        <li><strong>Samsung TV:</strong> Settings &gt; Picture &gt; Picture Size = <strong>16:9 Standard / Fit To Screen = On</strong>. General &gt; Eco Solution &gt; Auto Power Off = <strong>Off</strong>.</li>
+        <li><strong>LG TV:</strong> Settings &gt; Picture &gt; Aspect Ratio &gt; <strong>Just Scan = On</strong>. General &gt; Energy Saving / Auto Power Off = <strong>Off</strong>.</li>
+        <li><strong>Bezel Safe-Area:</strong> If a commercial TV still crops edges after Direct/Just Scan, set <strong>Overscan Inset (1% to 5%)</strong> for that TV in Display Hub.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>5. Fire TV Remote Quick Controls</h2>
+      <table>
+        <thead><tr><th>Remote Button</th><th>Action On Wall TV Display</th></tr></thead>
+        <tbody>
+          <tr><td><strong>OK / Select / Play</strong></td><td>Lock Fullscreen Mode &amp; Unlock Tournament Clock Audio / PA</td></tr>
+          <tr><td><strong>Menu / Info</strong></td><td>Toggle Live Diagnostic HUD (Viewport, Scale, Wake Lock, Rotation, Overscan)</td></tr>
+          <tr><td><strong>Up / Down Arrows</strong></td><td>Cycle Readability Text Boost (100% / 112% / 125%)</td></tr>
+          <tr><td><strong>Left / Right Arrows</strong></td><td>Advance Or Go Back Between Waitlist / Clock / Payout Pages</td></tr>
+          <tr><td><strong>Fast Forward / Rewind</strong></td><td>Reload Display Immediately</td></tr>
+          <tr><td><strong>Back (5x Rapidly in Kiosk App)</strong></td><td>Exit Kiosk App For Service</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <footer class="footer">
+      <span>Club Commander Display Operations</span>
+      <span>${safeTvUrl}</span>
+    </footer>
+  </div>
+</body>
+</html>`;
+}
 
 export function PairTvByCodeBar({
   venueId,
@@ -240,9 +372,13 @@ export function FireTvSetupAndQuickStartPanel({ onCopy }) {
 
   const cleanIp = String(fireTvIp || '192.168.1.50').trim().replace(/[^0-9a-zA-Z.:-]/g, '') || '192.168.1.50';
   const adbCmd = `bash scripts/ops/provision-firetv.sh ${cleanIp} --install-apk`;
+  const tvShortUrl = typeof window !== 'undefined'
+    ? `${window.location.origin}/tv`
+    : 'https://commander.smarter.poker/tv';
   const apkUrl = typeof window !== 'undefined'
     ? `${window.location.origin}/downloads/commander-tv-kiosk.apk`
     : 'https://commander.smarter.poker/downloads/commander-tv-kiosk.apk';
+  const tvQrDataUrl = useQrImage(tvShortUrl);
 
   const copyText = (key, value, label) => {
     setCopiedKey(key);
@@ -252,6 +388,23 @@ export function FireTvSetupAndQuickStartPanel({ onCopy }) {
 
   const handlePrintGuide = () => {
     if (typeof window === 'undefined') return;
+    const html = buildRoomTvQuickStartHtml({
+      tvUrl: tvShortUrl,
+      apkUrl,
+      qrDataUrl: tvQrDataUrl,
+      adbCmd,
+    });
+    const printWin = window.open('', '_blank', 'width=860,height=1040');
+    if (printWin && printWin.document) {
+      printWin.document.open();
+      printWin.document.write(html);
+      printWin.document.close();
+      printWin.focus();
+      setTimeout(() => {
+        try { printWin.print(); } catch { /* ignore */ }
+      }, 200);
+      return;
+    }
     window.print();
   };
 

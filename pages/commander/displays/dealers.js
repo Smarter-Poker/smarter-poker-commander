@@ -95,6 +95,7 @@ export default function DealerRotationDisplay() {
   const isTvMode = router.query.tv === '1' || router.query.tv === 'true';
 
   const [venueId, setVenueId] = useState(null);
+  const [venueName, setVenueName] = useState('');
   const [dealers, setDealers] = useState([]);
   const [rotations, setRotations] = useState([]);
   const [pushString, setPushString] = useState(null);
@@ -117,6 +118,7 @@ export default function DealerRotationDisplay() {
       const s = getStaffData();
       const vid = router.query.venue_id || router.query.venue || s?.venue_id || getVenueId() || null;
       if (vid) setVenueId(vid);
+      if (s?.venue_name) setVenueName(s.venue_name);
     } catch { /* ignore */ }
   }, [router.query.venue_id, router.query.venue]);
 
@@ -296,6 +298,7 @@ export default function DealerRotationDisplay() {
       <TvDisplayShell
         screenName="Dealer Rotation"
         venueId={venueId}
+        venueName={venueName || ''}
         deviceId={deviceId}
         deviceConfig={deviceConfig}
         queryOrientation={router.query.orientation}

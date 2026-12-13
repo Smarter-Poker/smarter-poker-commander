@@ -29,13 +29,17 @@ import {
   TV_REMOTE_FONT_SCALES,
   applyTvStageFitToElements,
   classifyTvRemoteKey,
+  computeOverflowSafeScale,
   isFullscreenActive,
+  isNativeTvKiosk,
   isPreviewQuery,
   isTvBrowserUserAgent,
   normalizeOverscanPct,
   normalizeTvRotation,
   readLiveTvViewportSize,
   requestElementFullscreen,
+  resolveVisibleViewportSize,
+  shouldDeferBrowserFullscreenReload,
   shouldRunQuietOvernightRefresh,
   shouldSkipGestureFullscreenTarget,
   supportsFullscreenApi,
@@ -56,9 +60,27 @@ const DIAGNOSTICS_INIT_DELAY_MS = 1500;
 const PROMPT_AUTO_HIDE_MS = 12000;
 const BLOCKED_NOTICE_HIDE_MS = 8000;
 const CURSOR_IDLE_MS = 3000;
+const SETTLE_REFIT_DELAYS_MS = [150, 500];
 const OVERNIGHT_REFRESH_STORAGE_KEY = 'commander_tv_overnight_refresh_date';
 const REMOTE_SCALE_STORAGE_KEY = 'commander_tv_remote_scale';
+const FULLSCREEN_LOCKED_STORAGE_KEY = 'commander_tv_fullscreen_locked';
 
+function readLiveViewportSize(viewportEl) {
+  if (typeof window === 'undefined') return { width: 0, height: 0 };
+  const rect = viewportEl?.getBoundingClientRect?.();
+  const vv = window.visualViewport;
+  return resolveVisibleViewportSize({
+    rectWidth: rect?.width || 0,
+    rectHeight: rect?.height || 0,
+    visualWidth: vv?.width || 0,
+    visualHeight: vv?.height || 0,
+    innerWidth: window.innerWidth || 0,
+    innerHeight: window.innerHeight || 0,
+    clientWidth: document.documentElement?.clientWidth || 0,
+    clientHeight: document.documentElement?.clientHeight || 0,
+    isBelowHeader: viewportEl?.dataset?.tvStageViewport === 'below-header',
+  });
+}
 function readOrientation(canvasEl, queryOrientation) {
   const q = Array.isArray(queryOrientation) ? queryOrientation[0] : queryOrientation;
   if (String(q || '').trim().toLowerCase() === 'portrait') return 'portrait';
@@ -72,7 +94,7 @@ function readQueryString(val) {
   return Array.isArray(val) ? String(val[0] || '') : String(val || '');
 }
 
-export default function TvViewportFitController({ query = {}, isPreview: isPreviewProp }) {
+export default function TvViewportFitController({ query = {}, pathname = '', isPreview: isPreviewProp }) {
   const isPreview = isPreviewProp !== undefined ? Boolean(isPreviewProp) : isPreviewQuery(query);
   const queryOrientation = readQueryString(query?.orientation);
   const queryRotation = readQueryString(query?.rotation);
@@ -81,6 +103,7 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
   const queryLowPower = readQueryString(query?.low_power);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showPrompt, setShowPrompt] = useState(false);
+  const [fullscreenLost, setFullscreenLost] = useState(false);
   const [blockedHint, setBlockedHint] = useState(false);
   const [audioUnlocked, setAudioUnlocked] = useState(false);
   const [showHud, setShowHud] = useState(false);
@@ -111,8 +134,12 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
   const keepAwakeRef = useRef(null);
   const hideTimerRef = useRef(null);
   const blockedCheckRef = useRef(null);
+  const relockCheckRef = useRef(null);
+  const settleTimersRef = useRef([]);
   const identifyTimerRef = useRef(null);
   const printingRef = useRef(false);
+  const fullscreenLockedRef = useRef(false);
+  const wasFullscreenRef = useRef(false);
   const deviceMetaRef = useRef(deviceMeta);
   const audioUnlockedRef = useRef(false);
   const keepAwakeUrls = useMemo(() => resolveKeepAwakeMediaUrls(), []);
@@ -161,6 +188,17 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
       clearTimeout(blockedCheckRef.current);
       blockedCheckRef.current = null;
     }
+    if (relockCheckRef.current) {
+      clearTimeout(relockCheckRef.current);
+      relockCheckRef.current = null;
+    }
+  }, []);
+
+  const clearSettleTimers = useCallback(() => {
+    for (const id of settleTimersRef.current) {
+      clearTimeout(id);
+    }
+    settleTimersRef.current = [];
   }, []);
 
   const schedulePromptAutoHide = useCallback((ms = PROMPT_AUTO_HIDE_MS) => {
@@ -192,6 +230,11 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
     const viewportEl = document.querySelector('[data-tv-stage-viewport]');
     const canvasEl = document.querySelector('[data-tv-stage-canvas]');
     if (!viewportEl || !canvasEl) return;
+
+    if (!printingRef.current && (window.scrollX !== 0 || window.scrollY !== 0)) {
+      try { window.scrollTo(0, 0); } catch { /* ignore */ }
+    }
+
     const orientation = readOrientation(canvasEl, queryOrientation);
     const meta = deviceMetaRef.current;
     const rotDeg = queryRotation ? normalizeTvRotation(queryRotation) : meta.rotationDeg;
@@ -210,12 +253,51 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
     if (!applied) return;
 
     const { fit, width, height } = applied;
+
+    if (fit.rotationDeg === 90 || fit.rotationDeg === 270) {
+      const orientFrame = canvasEl.querySelector('[data-tv-orientation]');
+      if (orientFrame) {
+        orientFrame.classList.add('cmd-tv-portrait');
+        orientFrame.classList.remove('cmd-tv-landscape');
+      }
+    }
+
+    // Overflow safety clamp: if dynamic content (wide titles, remote text boost,
+    // or live data growth) ever exceeds the stage bounds, clamp scale cleanly
+    // so left/right/bottom edges never get cut off.
+    let finalScale = fit.scale;
+    if (fit.rotationDeg === 0 && fit.mode !== 'disabled') {
+      const contentW = canvasEl.scrollWidth || 0;
+      const contentH = canvasEl.scrollHeight || 0;
+      const safe = computeOverflowSafeScale({
+        baseScale: fit.scale,
+        stageWidth: fit.stageWidth,
+        stageHeight: fit.stageHeight,
+        contentWidth: contentW,
+        contentHeight: contentH,
+        viewportWidth: width,
+        viewportHeight: height,
+        overscanPct: fit.overscanPct || 0,
+      });
+      if (safe) {
+        finalScale = safe.scale;
+        canvasEl.dataset.tvStageCanvas = 'scaled';
+        canvasEl.dataset.tvStageScale = String(safe.scale);
+        canvasEl.style.setProperty('--tv-stage-w', `${safe.stageWidth}px`);
+        canvasEl.style.setProperty('--tv-stage-h', `${safe.stageHeight}px`);
+        canvasEl.style.setProperty('--commander-public-viewport', `${safe.stageHeight}px`);
+        canvasEl.style.width = `${safe.stageWidth}px`;
+        canvasEl.style.height = `${safe.stageHeight}px`;
+        canvasEl.style.transform = safe.transform;
+        canvasEl.style.transformOrigin = '0 0';
+      }
+    }
     const lowPower = html.dataset.tvLowPower === '1';
     setHudStats((prev) => {
       if (
         prev.viewportW === width &&
         prev.viewportH === height &&
-        prev.scale === fit.scale &&
+        prev.scale === finalScale &&
         prev.rotationDeg === (fit.rotationDeg || 0) &&
         prev.overscanPct === (fit.overscanPct || 0) &&
         prev.lowPower === lowPower
@@ -226,7 +308,7 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
         ...prev,
         viewportW: width,
         viewportH: height,
-        scale: fit.scale,
+        scale: finalScale,
         rotationDeg: fit.rotationDeg || 0,
         overscanPct: fit.overscanPct || 0,
         wakeLock: html.dataset.tvWakeLock || prev.wakeLock,
@@ -236,7 +318,7 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
     });
 
     publishTelemetry({
-      stage_scale: fit.scale,
+      stage_scale: finalScale,
       rotation_deg: fit.rotationDeg || 0,
       overscan_pct: fit.overscanPct || 0,
       viewport_w: width,
@@ -256,25 +338,54 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
     }
   }, [publishTelemetry]);
 
+  const scheduleSettledFit = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    clearSettleTimers();
+    applyViewportFit();
+    requestAnimationFrame(applyViewportFit);
+    settleTimersRef.current = SETTLE_REFIT_DELAYS_MS.map((delayMs) =>
+      setTimeout(() => {
+        applyViewportFit();
+      }, delayMs)
+    );
+  }, [applyViewportFit, clearSettleTimers]);
+
+  const markFullscreenLocked = useCallback(() => {
+    fullscreenLockedRef.current = true;
+    wasFullscreenRef.current = true;
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.tvFullscreenLocked = '1';
+    }
+    try {
+      sessionStorage.setItem(FULLSCREEN_LOCKED_STORAGE_KEY, '1');
+    } catch { /* ignore */ }
+  }, []);
+
   const enterFullscreen = useCallback(async ({ userInitiated = false } = {}) => {
     if (typeof document === 'undefined' || typeof window === 'undefined') return false;
     if (userInitiated) performAudioUnlock();
     if (isFullscreenActive(document, window)) {
+      markFullscreenLocked();
       setIsFullscreen(true);
       setShowPrompt(false);
+      setFullscreenLost(false);
       setBlockedHint(false);
+      clearPromptTimers();
       publishTelemetry({ is_fullscreen: true });
+      scheduleSettledFit();
       return true;
     }
     const ok = await requestElementFullscreen(document.documentElement);
     const nowFull = ok || isFullscreenActive(document, window);
     if (nowFull) {
+      markFullscreenLocked();
       setIsFullscreen(true);
       setShowPrompt(false);
+      setFullscreenLost(false);
       setBlockedHint(false);
       clearPromptTimers();
       publishTelemetry({ is_fullscreen: true });
-      requestAnimationFrame(applyViewportFit);
+      scheduleSettledFit();
       return true;
     }
     if (userInitiated) {
@@ -289,7 +400,7 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
       }, 350);
     }
     return false;
-  }, [applyViewportFit, clearPromptTimers, performAudioUnlock, publishTelemetry, schedulePromptAutoHide]);
+  }, [clearPromptTimers, markFullscreenLocked, performAudioUnlock, publishTelemetry, schedulePromptAutoHide, scheduleSettledFit]);
 
   // 0. Subscribe to live deviceConfig updates & Identify signals from useDisplayHeartbeat.
   useEffect(() => {
@@ -324,16 +435,26 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
       }
 
       // Check once-per-day quiet overnight memory refresh when dimmed + online + quiet.
-      if (!isPreview && nextMeta.dimmed && typeof navigator !== 'undefined' && !navigator.webdriver) {
+      // Skip while locked in browser HTML5 fullscreen (Amazon Silk) so the reload
+      // never exits fullscreen back to the web address bar; native Kiosk APKs
+      // and standalone/windowed displays still refresh cleanly overnight.
+      if (
+        !isPreview &&
+        nextMeta.dimmed &&
+        typeof navigator !== 'undefined' &&
+        !navigator.webdriver &&
+        !shouldDeferBrowserFullscreenReload(document, window)
+      ) {
         const hasTakeover = Boolean(document.querySelector('[data-tv-takeover], [data-tv-emergency], .cmd-tv-emergency'));
         let lastKey = '';
         try { lastKey = localStorage.getItem(OVERNIGHT_REFRESH_STORAGE_KEY) || ''; } catch { /* ignore */ }
         const sched = nextMeta.tvSchedule && typeof nextMeta.tvSchedule === 'object' ? nextMeta.tvSchedule : {};
+        const closedWindow = sched.closed && typeof sched.closed === 'object' ? sched.closed : {};
         const check = shouldRunQuietOvernightRefresh({
           now: new Date(),
-          closedStart: sched.dim_start || '',
-          closedEnd: sched.dim_end || '',
-          timeZone: sched.timezone || 'America/Chicago',
+          closedStart: closedWindow.start || sched.dim_start || '',
+          closedEnd: closedWindow.end || sched.dim_end || '',
+          timeZone: detail.time_zone || sched.timezone || 'America/Chicago',
           lastRefreshDateKey: lastKey,
           isOnline: navigator.onLine !== false,
           isQuiet: !hasTakeover,
@@ -345,6 +466,14 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
         }
       }
     };
+
+    // Hydrate immediately from any config fetched before this dynamic chunk mounted.
+    const cachedCfg = window.__commanderLastTvConfig;
+    if (cachedCfg && typeof cachedCfg === 'object') {
+      if (!queryDeviceId || !cachedCfg.device_id || cachedCfg.device_id === queryDeviceId) {
+        applyConfig(cachedCfg);
+      }
+    }
 
     const onConfigEvent = (event) => applyConfig(event?.detail);
     const onIdentifyEvent = (event) => {
@@ -379,6 +508,23 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
     const canvasEl = document.querySelector('[data-tv-stage-canvas]');
 
     html.dataset.tvDisplayActive = '1';
+
+    // Ensure viewport-fit=cover + initial-scale=1 on TV displays (prevents Amazon Silk auto-zoom
+    // while keeping zero maximum-scale restriction and zero First-Load JS cost in _app.js).
+    let createdViewportMeta = null;
+    let prevViewportContent = null;
+    const existingMeta = document.querySelector('meta[name="viewport"]');
+    if (existingMeta) {
+      prevViewportContent = existingMeta.getAttribute('content');
+      if (!/viewport-fit\s*=\s*cover/i.test(String(prevViewportContent || ''))) {
+        existingMeta.setAttribute('content', 'width=device-width, initial-scale=1, viewport-fit=cover');
+      }
+    } else if (document.head) {
+      createdViewportMeta = document.createElement('meta');
+      createdViewportMeta.setAttribute('name', 'viewport');
+      createdViewportMeta.setAttribute('content', 'width=device-width, initial-scale=1, viewport-fit=cover');
+      document.head.appendChild(createdViewportMeta);
+    }
 
     // Enable low-RAM compositor profile on Amazon Fire TV / Silk or explicit query flag.
     const lowPower = !isPreview && (
@@ -439,31 +585,50 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
     };
 
     const applyImmediatelyAndSchedule = () => {
-      applyViewportFit();
-      scheduleFit();
+      scheduleSettledFit();
+    };
+
+    const onVisualViewportScroll = () => {
+      if (window.scrollX !== 0 || window.scrollY !== 0) {
+        try { window.scrollTo(0, 0); } catch { /* ignore */ }
+      }
+      scheduleSettledFit();
     };
 
     window.addEventListener('resize', applyImmediatelyAndSchedule);
-    window.addEventListener('orientationchange', scheduleFit);
+    window.addEventListener('orientationchange', applyImmediatelyAndSchedule);
+    window.addEventListener('focus', applyImmediatelyAndSchedule);
+    window.addEventListener('pageshow', applyImmediatelyAndSchedule);
     window.addEventListener('beforeprint', onBeforePrint);
     window.addEventListener('afterprint', onAfterPrint);
     window.visualViewport?.addEventListener?.('resize', applyImmediatelyAndSchedule);
-    document.addEventListener('fullscreenchange', scheduleFit);
-    document.addEventListener('webkitfullscreenchange', scheduleFit);
+    window.visualViewport?.addEventListener?.('scroll', onVisualViewportScroll);
+    document.addEventListener('fullscreenchange', applyImmediatelyAndSchedule);
+    document.addEventListener('webkitfullscreenchange', applyImmediatelyAndSchedule);
 
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
+      clearSettleTimers();
       ro?.disconnect();
       mo?.disconnect();
       window.removeEventListener('resize', applyImmediatelyAndSchedule);
-      window.removeEventListener('orientationchange', scheduleFit);
+      window.removeEventListener('orientationchange', applyImmediatelyAndSchedule);
+      window.removeEventListener('focus', applyImmediatelyAndSchedule);
+      window.removeEventListener('pageshow', applyImmediatelyAndSchedule);
       window.removeEventListener('beforeprint', onBeforePrint);
       window.removeEventListener('afterprint', onAfterPrint);
       window.visualViewport?.removeEventListener?.('resize', applyImmediatelyAndSchedule);
-      document.removeEventListener('fullscreenchange', scheduleFit);
-      document.removeEventListener('webkitfullscreenchange', scheduleFit);
+      window.visualViewport?.removeEventListener?.('scroll', onVisualViewportScroll);
+      document.removeEventListener('fullscreenchange', applyImmediatelyAndSchedule);
+      document.removeEventListener('webkitfullscreenchange', applyImmediatelyAndSchedule);
       delete html.dataset.tvDisplayActive;
+      if (createdViewportMeta && createdViewportMeta.parentNode) {
+        createdViewportMeta.parentNode.removeChild(createdViewportMeta);
+      } else if (existingMeta && prevViewportContent !== null) {
+        existingMeta.setAttribute('content', prevViewportContent);
+      }
       delete html.dataset.tvFullscreenState;
+      delete html.dataset.tvFullscreenLocked;
       delete html.dataset.tvLowPower;
       delete html.dataset.tvRotated;
       delete html.dataset.tvRemoteScale;
@@ -487,35 +652,99 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
         canvasEl.style.removeProperty('--commander-public-viewport');
       }
     };
-  }, [applyViewportFit, isPreview, queryLowPower]);
+  }, [applyViewportFit, clearSettleTimers, isPreview, queryLowPower, scheduleSettledFit]);
 
-  // 2. Fullscreen sync + Fire TV / Smart TV remote quick controls (OK, Menu HUD, Up/Down scale, Left/Right nav, FF/RW refresh).
+  // Refit cleanly after every SPA route swap (auto-rotate playlist, live-clock handoff).
+  useEffect(() => {
+    if (isPreview || !pathname) return;
+    scheduleSettledFit();
+  }, [isPreview, pathname, scheduleSettledFit]);
+
+  // 2. Fullscreen lock persistence, automatic exit recovery, + Fire TV / Smart TV remote quick controls.
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return undefined;
     const html = document.documentElement;
 
+    // Restore prior session fullscreen lock intent (e.g. across SPA routes or unexpected exit).
+    if (!isPreview && !isNativeTvKiosk(window)) {
+      try {
+        if (sessionStorage.getItem(FULLSCREEN_LOCKED_STORAGE_KEY) === '1') {
+          fullscreenLockedRef.current = true;
+          html.dataset.tvFullscreenLocked = '1';
+        }
+      } catch { /* ignore */ }
+    }
+
+    const attemptFullscreenRecovery = () => {
+      if (isPreview || !fullscreenLockedRef.current || isNativeTvKiosk(window)) return;
+      if (isFullscreenActive(document, window)) return;
+      if (!supportsFullscreenApi(document.documentElement)) return;
+      // Try silent re-entry first (succeeds in trusted kiosk/browser contexts);
+      // if the browser requires a fresh gesture, keep the auto-focused re-lock pill visible.
+      Promise.resolve(requestElementFullscreen(document.documentElement))
+        .catch(() => false)
+        .finally(() => {
+          if (relockCheckRef.current) clearTimeout(relockCheckRef.current);
+          relockCheckRef.current = setTimeout(() => {
+            relockCheckRef.current = null;
+            if (!isFullscreenActive(document, window) && fullscreenLockedRef.current) {
+              setFullscreenLost(true);
+              setBlockedHint(false);
+              setShowPrompt(true);
+              if (hideTimerRef.current) {
+                clearTimeout(hideTimerRef.current);
+                hideTimerRef.current = null;
+              }
+            }
+          }, 150);
+        });
+    };
+
     const syncFullscreenState = () => {
       const full = isFullscreenActive(document, window);
+      const exitedFromFullscreen = wasFullscreenRef.current && !full;
       setIsFullscreen(full);
       html.dataset.tvFullscreenState = full ? 'fullscreen' : 'windowed';
       if (full) {
+        markFullscreenLocked();
         setShowPrompt(false);
+        setFullscreenLost(false);
         setBlockedHint(false);
         clearPromptTimers();
+      } else if (exitedFromFullscreen && !isPreview) {
+        attemptFullscreenRecovery();
       }
       publishTelemetry({ is_fullscreen: full });
-      requestAnimationFrame(applyViewportFit);
+      scheduleSettledFit();
       return full;
+    };
+
+    const onVisibilityOrFocusRecovery = () => {
+      if (document.visibilityState === 'hidden') return;
+      const full = isFullscreenActive(document, window);
+      setIsFullscreen(full);
+      html.dataset.tvFullscreenState = full ? 'fullscreen' : 'windowed';
+      scheduleSettledFit();
+      if (!full && fullscreenLockedRef.current && !isPreview) {
+        attemptFullscreenRecovery();
+      }
     };
 
     const initiallyFull = syncFullscreenState();
     document.addEventListener('fullscreenchange', syncFullscreenState);
     document.addEventListener('webkitfullscreenchange', syncFullscreenState);
+    document.addEventListener('visibilitychange', onVisibilityOrFocusRecovery);
+    window.addEventListener('focus', onVisibilityOrFocusRecovery);
+    window.addEventListener('pageshow', onVisibilityOrFocusRecovery);
 
     if (isPreview) {
       return () => {
+        clearPromptTimers();
         document.removeEventListener('fullscreenchange', syncFullscreenState);
         document.removeEventListener('webkitfullscreenchange', syncFullscreenState);
+        document.removeEventListener('visibilitychange', onVisibilityOrFocusRecovery);
+        window.removeEventListener('focus', onVisibilityOrFocusRecovery);
+        window.removeEventListener('pageshow', onVisibilityOrFocusRecovery);
       };
     }
 
@@ -524,15 +753,20 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
     const { width, height } = readLiveTvViewportSize(document.querySelector('[data-tv-stage-viewport]'));
     const isCompactTvViewport = width > height && width > 0 && width <= 1280 && height < 680;
 
-    if (!initiallyFull && canRequest && (isTvUa || isCompactTvViewport)) {
-      setShowPrompt(true);
-      schedulePromptAutoHide(PROMPT_AUTO_HIDE_MS);
+    if (!initiallyFull && canRequest) {
+      if (fullscreenLockedRef.current) {
+        attemptFullscreenRecovery();
+      } else if (isTvUa || isCompactTvViewport) {
+        setShowPrompt(true);
+        schedulePromptAutoHide(PROMPT_AUTO_HIDE_MS);
+      }
     }
 
     const onKeyDown = (event) => {
       const action = classifyTvRemoteKey(event.key);
-      if (!action) {
-        if (event.key === 'Escape') setShowHud(false);
+      if (event.key === 'Escape') {
+        setShowHud(false);
+        setShowPrompt(false);
         return;
       }
 
@@ -547,6 +781,17 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
         setShowHud((prev) => !prev);
         return;
       }
+
+      // If fullscreen was previously locked and reverted, ANY non-Escape remote key
+      // immediately re-locks fullscreen cleanly on the first tap.
+      if (fullscreenLockedRef.current && !isFullscreenActive(document, window)) {
+        if (!shouldSkipGestureFullscreenTarget(event.target)) {
+          enterFullscreen({ userInitiated: true });
+          if (action === 'fullscreen') return;
+        }
+      }
+
+      if (!action) return;
 
       if (action === 'fullscreen') {
         if (isFullscreenActive(document, window)) {
@@ -569,6 +814,7 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
           html.style.setProperty('--tv-remote-scale', String(scaleVal));
           html.dataset.tvRemoteScale = String(scaleVal);
           try { sessionStorage.setItem(REMOTE_SCALE_STORAGE_KEY, String(scaleVal)); } catch { /* ignore */ }
+          requestAnimationFrame(applyViewportFit);
           return nextIdx;
         });
         return;
@@ -598,10 +844,13 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
       clearPromptTimers();
       document.removeEventListener('fullscreenchange', syncFullscreenState);
       document.removeEventListener('webkitfullscreenchange', syncFullscreenState);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocusRecovery);
+      window.removeEventListener('focus', onVisibilityOrFocusRecovery);
+      window.removeEventListener('pageshow', onVisibilityOrFocusRecovery);
       document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('click', onClick, true);
     };
-  }, [isPreview, applyViewportFit, enterFullscreen, clearPromptTimers, performAudioUnlock, publishTelemetry, schedulePromptAutoHide]);
+  }, [isPreview, applyViewportFit, enterFullscreen, clearPromptTimers, markFullscreenLocked, performAudioUnlock, publishTelemetry, schedulePromptAutoHide, scheduleSettledFit]);
 
   // 3. Dual-layer never-sleep wake lock (Screen Wake Lock + silent looping video)
   //    on live wall TVs so Fire TV Sticks stay awake indefinitely.
@@ -857,7 +1106,9 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
             <span>
               {blockedHint
                 ? 'Browser Blocked Fullscreen: Use Silk Fullscreen Or Commander TV App'
-                : 'Press OK For Fullscreen & Audio'}
+                : fullscreenLost
+                  ? 'Press OK To Re-Lock Fullscreen'
+                  : 'Press OK For Fullscreen & Audio'}
             </span>
           </button>
         </div>

@@ -11,7 +11,7 @@ export default function TvDimOverlay({ config, venueName = '' }) {
   return (
     <div data-tv-dimmed="" aria-hidden="true" className="cmd-tv-dim">
       <div className="cmd-tv-dim__drift">
-        <span className="cmd-tv-dim__label">{label}</span>
+        <span className="cmd-tv-dim__club">{label}</span>
         <span className="cmd-tv-dim__sub">Room Closed · Display Standby</span>
       </div>
     </div>

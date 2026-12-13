@@ -930,12 +930,13 @@ export default function ClockDisplay() {
   }, [rotationScreens, payoutPageCount]);
 
   // Auto-follow return: when launched from /commander/displays/live-clock (?auto_follow=1),
-  // hand back cleanly to live-clock once this tournament completes or is cancelled so
-  // the wall TV automatically picks up the next tournament on the schedule.
+  // hand back cleanly to live-clock once this tournament completes, is cancelled,
+  // or becomes unavailable (e.g. deleted) so the TV picks up the next event.
   useEffect(() => {
     if (previewParam || router.query.auto_follow !== '1') return undefined;
     const status = String(data?.tournament?.status || '').toLowerCase();
-    if (status !== 'completed' && status !== 'cancelled') return undefined;
+    const shouldReturn = status === 'completed' || status === 'cancelled' || (Boolean(loadError) && !data?.tournament?.id);
+    if (!shouldReturn) return undefined;
     const timer = setTimeout(() => {
       const params = new URLSearchParams();
       if (router.query.device_id) params.set('device_id', String(router.query.device_id));
@@ -944,7 +945,7 @@ export default function ClockDisplay() {
       router.replace(`/commander/displays/live-clock?${params.toString()}`).catch(() => {});
     }, 15000);
     return () => clearTimeout(timer);
-  }, [previewParam, router, data?.tournament?.status, resolvedVenueId]);
+  }, [previewParam, router, data?.tournament?.status, data?.tournament?.id, loadError, resolvedVenueId]);
 
   // Auto-advance level when timer hits 0 (suppressed in ?preview=1 iframe mode or public read-only TV mode)
   useEffect(() => {
@@ -1320,6 +1321,7 @@ export default function ClockDisplay() {
       <TvDisplayShell
         screenName="Tournament Clock"
         venueId={resolvedVenueId}
+        venueName={t.venue_name || ''}
         deviceId={deviceId}
         deviceConfig={deviceConfig}
         queryOrientation={router.query.orientation}
@@ -1334,7 +1336,9 @@ export default function ClockDisplay() {
           ...bgStyle,
           ...buildDisplayContainerStyle(displayPrefs, 0),
           color: theme.text,
-          transform: `translate(${burnInOffset.x}px, ${burnInOffset.y}px)`
+          transform: (burnInOffset.x !== 0 || burnInOffset.y !== 0)
+            ? `translate(${burnInOffset.x}px, ${burnInOffset.y}px) scale(0.995)`
+            : undefined,
         }}
         onClick={goFullscreen}
       >
@@ -2129,6 +2133,7 @@ function StatCell({ label, value, text = '#FFFFFF' }) {
 const S = {
   loading: { minHeight: 'var(--commander-public-viewport, 100vh)', background: '#0D192E', display: 'flex', alignItems: 'center', justifyContent: 'center' },
   container: {
+    width: '100%', maxWidth: '100%', boxSizing: 'border-box',
     height: 'var(--commander-public-viewport, 100vh)', maxHeight: 'var(--commander-public-viewport, 100vh)', fontFamily: "'CommanderTvTabular', 'Inter', -apple-system, 'Segoe UI', sans-serif", color: '#FFFFFF',
     display: 'flex', flexDirection: 'column', userSelect: 'none', position: 'relative',
     overflow: 'hidden', transition: 'transform 0.5s ease', fontFeatureSettings: "'zero' 0",
@@ -2136,17 +2141,17 @@ const S = {
   },
   header: {
     background: 'rgba(0,0,0,0.35)', textAlign: 'center', padding: '10px 16px 8px',
-    borderBottom: '2px solid #1054AE', flexShrink: 0,
+    borderBottom: '2px solid #1054AE', flexShrink: 0, maxWidth: '100%', overflow: 'hidden',
   },
   headerTitle: { fontSize: 28, fontWeight: 700 },
   main: {
-    flex: 1, display: 'grid', gridTemplateColumns: '175px 1fr 270px', minHeight: 0,
+    flex: 1, display: 'grid', gridTemplateColumns: '175px minmax(0, 1fr) 270px', minHeight: 0, width: '100%', maxWidth: '100%',
     overflow: 'hidden', borderBottom: '2px solid rgba(255,255,255,0.15)',
   },
   leftPanel: { display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0 },
-  rightPanel: { display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0 },
+  rightPanel: { display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0, minWidth: 0 },
   centerPanel: {
-    display: 'flex', flexDirection: 'column', minHeight: 0,
+    display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0,
     position: 'relative', padding: '0', overflow: 'hidden',
   },
   statCell: {
@@ -2209,7 +2214,7 @@ const S = {
     maskImage: 'linear-gradient(to bottom, transparent, black 2%, black 98%, transparent)',
   },
   sportsTickerBar: {
-    flexShrink: 0, background: 'rgba(0,0,0,0.4)',
+    flexShrink: 0, width: '100%', maxWidth: '100%', minWidth: 0, background: 'rgba(0,0,0,0.4)',
     borderTop: '2px solid rgba(255,255,255,0.15)',
     overflow: 'hidden', whiteSpace: 'nowrap', height: 58,
     display: 'flex', alignItems: 'center',

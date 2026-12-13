@@ -83,6 +83,15 @@ export default async function handler(req, res) {
         error: { code: 'WRONG_DEVICE', message: 'This Device Can Only Report Itself' }
       });
     }
+    if (caller.kind === 'device' && caller.device.kind === 'kiosk'
+        && typeof caller.device.pairing_id === 'string'
+        && caller.device.pairing_id.startsWith('tv-')
+        && deviceId !== caller.device.pairing_id) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'WRONG_DEVICE', message: 'This Device Can Only Report Itself' }
+      });
+    }
 
     try {
       // Update heartbeat. UPDATE only - never creates rows - and scoped to the
