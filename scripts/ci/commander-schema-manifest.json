@@ -1007,7 +1007,11 @@
       "total_visits": "number | null",
       "updated_at": "string | null",
       "user_id": "string | null",
-      "venue_id": "number"
+      "venue_id": "number",
+      "card_print_count": "number",
+      "card_printed_at": "string | null",
+      "card_version": "number",
+      "previous_qr_codes": "string[]"
     },
     "commander_membership_plans": {
       "color": "string | null",

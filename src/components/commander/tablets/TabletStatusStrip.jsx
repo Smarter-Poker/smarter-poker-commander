@@ -286,6 +286,7 @@ export default function TabletStatusStrip({
   onDismissDealerHandoff = null,
   outgoingMoveOrders = [],
   venueName = '',
+  venueLogoUrl,
   tableNum = 0,
   onNotify = null,
   // Overlay mode props
@@ -353,6 +354,7 @@ export default function TabletStatusStrip({
     try {
       const receiptConfig = {
         venueName: venueName || 'Club Commander',
+        venueLogoUrl,
         title: 'TABLE MOVE SLIP',
         highlightBoxes: [
           { label: 'TO TABLE', value: String(order.to_table ?? '--') },
@@ -382,6 +384,7 @@ export default function TabletStatusStrip({
       } else if (typeof templateMod.printSeatChangeCards === 'function') {
         templateMod.printSeatChangeCards([{
           venue_name: venueName || 'Club Commander',
+          venue_logo_url: venueLogoUrl,
           player_name: order.player_name || 'Player',
           from_table: order.from_table || tableNum,
           from_seat: order.from_seat,
