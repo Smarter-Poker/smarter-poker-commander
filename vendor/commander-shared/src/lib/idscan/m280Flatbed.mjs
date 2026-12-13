@@ -285,9 +285,152 @@ export function renderM280FrameToCanvases(rgba, width, height, info = DEFAULT_M2
 }
 
 /**
- * Decode an M280 flatbed capture: tries PDF417 barcode (back of ID, 0 & 180 deg)
- * first, then falls back to printed card-face OCR (front of ID, 0 & 180 deg).
- * Always wipes pixel canvases in `finally`.
+ * Build a 2x bilinear-upscaled, contrast-stretched grayscale canvas from a region
+ * of a flatbed card canvas. The M280v2 native 272 DPI (892x564) color frame is
+ * sharp optically, but 2x grayscale + portrait-free text-zone cropping dramatically
+ * improves both Tesseract card-face OCR and ZXing PDF417 barcode decoding.
+ * Caller MUST dispose the returned canvas (width = 0, height = 0).
+ */
+export function buildEnhancedFlatbedCanvas(
+    sourceCanvas,
+    { xRatio = 0, yRatio = 0, wRatio = 1, hRatio = 1, scale = 2, pctLow = 0, pctHigh = 0 } = {},
+) {
+    if (typeof document === 'undefined' || !sourceCanvas) return null;
+    const sw = Number(sourceCanvas.width) || 0;
+    const sh = Number(sourceCanvas.height) || 0;
+    if (sw < 16 || sh < 16) return null;
+
+    const sx = Math.max(0, Math.min(sw - 1, Math.round(sw * xRatio)));
+    const sy = Math.max(0, Math.min(sh - 1, Math.round(sh * yRatio)));
+    const cw = Math.max(1, Math.min(sw - sx, Math.round(sw * wRatio)));
+    const ch = Math.max(1, Math.min(sh - sy, Math.round(sh * hRatio)));
+
+    const srcCtx = typeof sourceCanvas.getContext === 'function' ? sourceCanvas.getContext('2d') : null;
+    if (!srcCtx || typeof srcCtx.getImageData !== 'function') return null;
+
+    const srcImg = srcCtx.getImageData(sx, sy, cw, ch);
+    const data = srcImg.data;
+    const pixelCount = cw * ch;
+    const lum = new Uint8Array(pixelCount);
+    const hist = new Uint32Array(256);
+
+    for (let i = 0; i < pixelCount; i += 1) {
+        const off = i * 4;
+        const y = Math.max(0, Math.min(255, Math.round(0.299 * data[off] + 0.587 * data[off + 1] + 0.114 * data[off + 2])));
+        lum[i] = y;
+        hist[y] += 1;
+    }
+
+    let pLow = 0;
+    let pHigh = 255;
+    if (pctLow > 0 || pctHigh > 0) {
+        let acc = 0;
+        const lowTarget = pixelCount * pctLow;
+        for (let i = 0; i < 256; i += 1) {
+            acc += hist[i];
+            if (acc >= lowTarget) { pLow = i; break; }
+        }
+        acc = 0;
+        const highTarget = pixelCount * pctHigh;
+        for (let i = 255; i >= 0; i -= 1) {
+            acc += hist[i];
+            if (acc >= highTarget) { pHigh = i; break; }
+        }
+    } else {
+        while (pLow < 255 && hist[pLow] === 0) pLow += 1;
+        while (pHigh > 0 && hist[pHigh] === 0) pHigh -= 1;
+    }
+    const span = Math.max(1, pHigh - pLow);
+
+    const grayCanvas = document.createElement('canvas');
+    grayCanvas.width = cw;
+    grayCanvas.height = ch;
+    const grayCtx = grayCanvas.getContext('2d');
+    const grayRgba = new Uint8ClampedArray(pixelCount * 4);
+    for (let i = 0; i < pixelCount; i += 1) {
+        const v = Math.max(0, Math.min(255, Math.round(((lum[i] - pLow) * 255) / span)));
+        const off = i * 4;
+        grayRgba[off] = v;
+        grayRgba[off + 1] = v;
+        grayRgba[off + 2] = v;
+        grayRgba[off + 3] = 255;
+    }
+    grayCtx.putImageData(new ImageData(grayRgba, cw, ch), 0, 0);
+
+    if (!scale || scale <= 1) {
+        grayRgba.fill(0);
+        return grayCanvas;
+    }
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = Math.round(cw * scale);
+    outCanvas.height = Math.round(ch * scale);
+    const outCtx = outCanvas.getContext('2d');
+    outCtx.imageSmoothingEnabled = true;
+    outCtx.imageSmoothingQuality = 'high';
+    outCtx.drawImage(grayCanvas, 0, 0, outCanvas.width, outCanvas.height);
+
+    grayRgba.fill(0);
+    grayCanvas.width = 0;
+    grayCanvas.height = 0;
+    return outCanvas;
+}
+
+/**
+ * Merge fields from complementary flatbed OCR passes (for example the right-side
+ * portrait-free text block at PSM 6 + the full 2x contrast-stretched card at PSM 3).
+ * Never overwrites a populated field from the primary pass, and recomputes `ok`
+ * using the exact AAMVA face-identity threshold (DOB + last name or ID number).
+ */
+export function mergeFlatbedFaceResults(...results) {
+    const valid = results.filter((r) => r && typeof r === 'object' && r.fields && typeof r.fields === 'object');
+    if (!valid.length) {
+        return { ok: false, fields: {}, meta: { source: 'face' }, confidence: 0 };
+    }
+    const mergedFields = {};
+    let bestMeta = { source: 'face' };
+    let maxConfidence = 0;
+
+    for (const r of valid) {
+        if (Number.isFinite(r.confidence) && r.confidence > maxConfidence) {
+            maxConfidence = r.confidence;
+        }
+        if (r.meta && typeof r.meta === 'object') {
+            bestMeta = { ...r.meta, ...bestMeta };
+        }
+        for (const [k, v] of Object.entries(r.fields)) {
+            if (v === '' || v === null || v === undefined) continue;
+            if (!(k in mergedFields)) mergedFields[k] = v;
+        }
+    }
+
+    let score = 0;
+    if (mergedFields.last_name) score += 22;
+    if (mergedFields.first_name) score += 22;
+    if (mergedFields.date_of_birth) score += 26;
+    if (mergedFields.id_number) score += 18;
+    if (mergedFields.id_expiry) score += 8;
+    if (mergedFields.id_state) score += 4;
+    const confidence = Math.max(maxConfidence, Math.min(100, score));
+    const ok = Boolean(
+        (mergedFields.date_of_birth && (mergedFields.last_name || mergedFields.id_number))
+        || (mergedFields.first_name && mergedFields.last_name && mergedFields.id_number)
+    );
+
+    return {
+        ok,
+        fields: mergedFields,
+        meta: bestMeta,
+        confidence,
+    };
+}
+
+/**
+ * Decode an M280 flatbed capture: tries PDF417 barcode (back of ID, 1x + 2x
+ * contrast-stretched + 180 deg + full) first, then falls back to multi-pass 2x
+ * grayscale card-face OCR (right portrait-free text zone at PSM 6 merged with
+ * full 2x contrast-stretched card at PSM 3, with 180 deg fallback).
+ * Always wipes pixel buffers and canvases in `finally`.
  */
 export async function decodeM280FlatbedFrame(
     rawFrame,
@@ -303,13 +446,25 @@ export async function decodeM280FlatbedFrame(
         return { ok: false, reason: 'no-canvas' };
     }
 
+    const tempCanvases = [];
+    const track = (canvas) => {
+        if (canvas) tempCanvases.push(canvas);
+        return canvas;
+    };
+
     try {
+        const full2x = track(
+            buildEnhancedFlatbedCanvas(rendered.croppedCanvas, { scale: 2, pctLow: 0.02, pctHigh: 0.02 }),
+        );
+
         if (typeof decodePdf417FromCandidates === 'function' && typeof parseAamva === 'function') {
-            const pdfResult = await decodePdf417FromCandidates([
+            const pdfCandidates = [
                 { label: 'flatbed-crop', source: rendered.croppedCanvas },
+                ...(full2x ? [{ label: 'flatbed-crop-2x', source: full2x }] : []),
                 { label: 'flatbed-180', source: rendered.rotated180Canvas },
                 { label: 'flatbed-full', source: rendered.fullCanvas },
-            ]);
+            ];
+            const pdfResult = await decodePdf417FromCandidates(pdfCandidates);
             if (pdfResult && pdfResult.ok && pdfResult.value) {
                 const parsed = parseAamva(pdfResult.value);
                 if (parsed && parsed.ok && parsed.fields && Object.keys(parsed.fields).length) {
@@ -324,30 +479,54 @@ export async function decodeM280FlatbedFrame(
         }
 
         if (typeof readLicenceFace === 'function' && (!hasFaceReader || hasFaceReader())) {
-            const firstFace = await readLicenceFace(rendered.croppedCanvas);
-            if (firstFace && firstFace.ok && firstFace.fields && Object.keys(firstFace.fields).length) {
+            const readOrientation = async (baseCanvas, enhancedFullCanvas) => {
+                const rightZone2x = track(
+                    buildEnhancedFlatbedCanvas(baseCanvas, {
+                        xRatio: 0.28,
+                        wRatio: 0.72,
+                        scale: 2,
+                        pctLow: 0,
+                        pctHigh: 0,
+                    }),
+                );
+                const fullEnhanced = enhancedFullCanvas || track(
+                    buildEnhancedFlatbedCanvas(baseCanvas, { scale: 2, pctLow: 0.02, pctHigh: 0.02 }),
+                );
+                const passRight = rightZone2x
+                    ? await readLicenceFace(rightZone2x, { psm: '6' })
+                    : null;
+                const passFull = await readLicenceFace(fullEnhanced || baseCanvas, { psm: '3' });
+                return mergeFlatbedFaceResults(passRight, passFull);
+            };
+
+            const upright = await readOrientation(rendered.croppedCanvas, full2x);
+            if (upright.ok && Object.keys(upright.fields).length) {
                 return {
                     ok: true,
                     mode: 'face',
-                    fields: firstFace.fields,
-                    meta: firstFace.meta || {},
-                    confidence: firstFace.confidence,
+                    fields: upright.fields,
+                    meta: upright.meta || {},
+                    confidence: upright.confidence,
                 };
             }
-            const flippedFace = await readLicenceFace(rendered.rotated180Canvas);
-            if (flippedFace && flippedFace.ok && flippedFace.fields && Object.keys(flippedFace.fields).length) {
+
+            const flipped = await readOrientation(rendered.rotated180Canvas, null);
+            if (flipped.ok && Object.keys(flipped.fields).length) {
                 return {
                     ok: true,
                     mode: 'face',
-                    fields: flippedFace.fields,
-                    meta: flippedFace.meta || {},
-                    confidence: flippedFace.confidence,
+                    fields: flipped.fields,
+                    meta: flipped.meta || {},
+                    confidence: flipped.confidence,
                 };
             }
         }
 
         return { ok: false, reason: 'no-id-detected' };
     } finally {
+        for (const c of tempCanvases) {
+            try { c.width = 0; c.height = 0; } catch (_err) { /* ignore */ }
+        }
         rendered.dispose();
     }
 }

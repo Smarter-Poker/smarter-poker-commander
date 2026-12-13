@@ -124,4 +124,28 @@ export function safeAllowedOriginUrl(raw, extraOrigins = [], fallback = null) {
   return parsed.href;
 }
 
+const PLAYER_RETURN_PATHS = new Set(['/commander/my-promos']);
+
+/**
+ * Resolves a validated relative player destination when signing in from a
+ * player companion route (e.g. `?mode=player` or `?redirect=/commander/my-promos`).
+ * Player logins skip staff subscription/venue minting and redirect straight back
+ * to the validated player route after Supabase Auth succeeds.
+ */
+export function resolvePlayerLoginTarget(query = {}) {
+  const explicitReturn = extractSafeRedirectParam(query, null, {
+    allowedPrefixes: ['/commander'],
+    disallowPrefixes: ['/commander/login'],
+  });
+  const modeIsPlayer = String(query?.mode || '').trim().toLowerCase() === 'player';
+  const returnPathOnly = explicitReturn ? explicitReturn.split('?')[0].split('#')[0] : null;
+  if (modeIsPlayer) {
+    return explicitReturn || '/commander/my-promos';
+  }
+  if (returnPathOnly && PLAYER_RETURN_PATHS.has(returnPathOnly)) {
+    return explicitReturn;
+  }
+  return null;
+}
+
 export default safeRedirectPath;

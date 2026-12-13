@@ -66,25 +66,26 @@ export default function MyPromosPage() {
   const [error, setError] = useState('');
   const [payload, setPayload] = useState(null);
   const [selectedVenueId, setSelectedVenueId] = useState('all');
+  const [signInEmail, setSignInEmail] = useState('');
+  const [signInPassword, setSignInPassword] = useState('');
+  const [signingIn, setSigningIn] = useState(false);
+  const [signInError, setSignInError] = useState('');
 
   const resolvePlayerToken = useCallback(async () => {
-    const stored = getToken();
-    if (stored) return stored;
     try {
       const { data } = await supabase.auth.getSession();
-      return data?.session?.access_token || null;
-    } catch {
-      return null;
-    }
+      if (data?.session?.access_token) return data.session.access_token;
+    } catch { /* fall back to stored token */ }
+    return getToken() || null;
   }, []);
 
-  const loadData = useCallback(async (signal, isRefresh = false) => {
+  const loadData = useCallback(async (signal, isRefresh = false, overrideToken = null) => {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     setError('');
 
     try {
-      const token = await resolvePlayerToken();
+      const token = overrideToken || (await resolvePlayerToken());
       if (signal?.aborted) return;
 
       const headers = {};
@@ -122,6 +123,33 @@ export default function MyPromosPage() {
       }
     }
   }, [resolvePlayerToken]);
+
+  const handleInlineSignIn = async (e) => {
+    e.preventDefault();
+    const trimmedEmail = signInEmail.trim();
+    if (!trimmedEmail || !signInPassword) {
+      setSignInError('Email And Password Are Required');
+      return;
+    }
+    setSigningIn(true);
+    setSignInError('');
+    try {
+      const { data, error: authErr } = await supabase.auth.signInWithPassword({
+        email: trimmedEmail,
+        password: signInPassword,
+      });
+      if (authErr || !data?.session?.access_token) {
+        setSignInError(authErr?.message || 'Invalid Email Or Password');
+        return;
+      }
+      setSignInPassword('');
+      await loadData(null, false, data.session.access_token);
+    } catch (err) {
+      setSignInError(err?.message || 'Sign-In Failed. Please Try Again.');
+    } finally {
+      setSigningIn(false);
+    }
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -198,28 +226,93 @@ export default function MyPromosPage() {
             <p className="text-sm text-[#BDD0E2]">Loading Your Rewards...</p>
           </div>
         ) : authState === 'logged_out' ? (
-          <SatinPanel depth="raised" className="rounded-2xl p-6 sm:p-8 text-center space-y-4 max-w-lg mx-auto" data-testid="my-promos-signin-gate">
-            <div className="w-12 h-12 rounded-full bg-[#0C55C0]/20 border border-[#1054AE]/40 flex items-center justify-center mx-auto">
-              <LogIn className="w-6 h-6 text-[#F2F7FF]" aria-hidden="true" />
-            </div>
-            <div className="space-y-1.5">
+          <SatinPanel depth="raised" className="rounded-2xl p-6 sm:p-8 space-y-5 max-w-md mx-auto" data-testid="my-promos-signin-gate">
+            <div className="text-center space-y-2">
+              <div className="w-12 h-12 rounded-full bg-[#0C55C0]/20 border border-[#1054AE]/40 flex items-center justify-center mx-auto">
+                <LogIn className="w-6 h-6 text-[#F2F7FF]" aria-hidden="true" />
+              </div>
               <h2 className="text-lg font-bold text-[#F2F7FF]">Sign In To View Your Rewards</h2>
               <p className="text-sm text-[#BDD0E2]">
                 Sign In With Your Smarter.Poker Account To See Your Live Comp Balance, Active Room Promotions, Leaderboard Rank, And Drawing Wins.
               </p>
             </div>
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+
+            <form onSubmit={handleInlineSignIn} className="space-y-3.5" data-testid="my-promos-signin-form">
+              <div className="space-y-1.5 text-left">
+                <label htmlFor="my-promos-email" className="block text-xs font-semibold text-[#BDD0E2]">
+                  Email Address
+                </label>
+                <input
+                  id="my-promos-email"
+                  name="email"
+                  type="email"
+                  inputMode="email"
+                  autoComplete="username"
+                  required
+                  disabled={signingIn}
+                  value={signInEmail}
+                  onChange={(e) => {
+                    setSignInEmail(e.target.value);
+                    if (signInError) setSignInError('');
+                  }}
+                  placeholder="Your Email Address"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1.5 text-left">
+                <label htmlFor="my-promos-password" className="block text-xs font-semibold text-[#BDD0E2]">
+                  Password
+                </label>
+                <input
+                  id="my-promos-password"
+                  name="password"
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                  disabled={signingIn}
+                  value={signInPassword}
+                  onChange={(e) => {
+                    setSignInPassword(e.target.value);
+                    if (signInError) setSignInError('');
+                  }}
+                  placeholder="Your Password"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                />
+              </div>
+
+              {signInError && (
+                <div role="alert" className="rounded-xl px-3 py-2.5 bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#FCA5A5] flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" aria-hidden="true" />
+                  <span>{signInError}</span>
+                </div>
+              )}
+
               <SatinButton
+                type="submit"
                 variant="primary"
-                onClick={() => router.push('/commander/login?redirect=/commander/my-promos')}
-                className="min-h-[44px] px-5 py-2.5 text-sm font-semibold flex items-center gap-2"
+                disabled={signingIn}
+                className="w-full min-h-[44px] px-5 py-2.5 text-sm font-semibold flex items-center justify-center gap-2"
               >
-                <LogIn className="w-4 h-4" aria-hidden="true" />
-                <span>Sign In</span>
+                {signingIn ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <LogIn className="w-4 h-4" aria-hidden="true" />
+                )}
+                <span>{signingIn ? 'Signing In...' : 'Sign In'}</span>
               </SatinButton>
+            </form>
+
+            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 pt-1 border-t border-[#445E77]/60">
+              <Link
+                href="/commander/login?mode=player&redirect=/commander/my-promos"
+                className="min-h-[44px] px-2 inline-flex items-center text-xs font-semibold text-[#F2F7FF] hover:underline"
+              >
+                Use SSO Or Google Sign-In
+              </Link>
               <Link
                 href="/commander/lobby"
-                className="min-h-[44px] px-4 py-2.5 inline-flex items-center text-xs font-semibold text-[#F2F7FF] hover:underline"
+                className="min-h-[44px] px-2 inline-flex items-center text-xs font-semibold text-[#BDD0E2] hover:text-[#F2F7FF] hover:underline"
               >
                 Return To Live Lobby
               </Link>

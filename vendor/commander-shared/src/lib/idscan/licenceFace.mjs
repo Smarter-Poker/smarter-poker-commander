@@ -71,10 +71,10 @@ export function toLines(text) {
  */
 export function faceDate(value) {
     const text = String(value || '');
-    const m = text.match(/\b(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})\b/);
+    const m = text.match(/\b(\d{1,2})\s*[/\-.]\s*(\d\s?\d|\d)\s*[/\-.]\s*(\d{4})\b/);
     if (!m) return null;
     const month = Number(m[1]);
-    const day = Number(m[2]);
+    const day = Number(m[2].replace(/\s+/g, ''));
     const year = Number(m[3]);
     if (month < 1 || month > 12 || day < 1 || day > 31) return null;
     if (year < 1900 || year > 2100) return null;
@@ -84,23 +84,31 @@ export function faceDate(value) {
 /**
  * The text following a label on the line that carries it.
  *
- * Labels are matched at a word boundary and the AAMVA numerals only when they
- * sit at the start of a line, because "3" appears in an address and "1"
- * appears in a licence number.
+ * Pure-digit AAMVA labels (1, 2, 3, 8) are anchored to the start of a line
+ * (allowing leading non-alphanumeric OCR border specks from the portrait edge)
+ * so digits inside addresses or licence numbers never false-match. Alphanumeric
+ * labels (4a, 4b, 4d, DOB, EXP, DLN) match at any word boundary so side-by-side
+ * layouts like "4b EXP: 08/15/2029  4a ISS: 08/15/2021" both read cleanly.
  */
-function valueFor(lines, labels) {
+function valueFor(lines, labels, accept = null) {
     for (const label of labels) {
-        const numeric = /^\d/.test(label);
-        const pattern = numeric
-            ? new RegExp(`^\\s*${label}\\b[\\s:.]*(.*)$`, 'i')
+        const pureNumeric = /^\d+$/.test(label);
+        const pattern = pureNumeric
+            ? new RegExp(`^[\\s|~_\\-—–•·.,;:«»"'\\\\/\\[\\](){}=+*$<>°§]*${label}\\b[\\s:.#]*(.*)$`, 'i')
             : new RegExp(`\\b${label}\\b[\\s:.#]*(.*)$`, 'i');
         for (let i = 0; i < lines.length; i++) {
             const m = lines[i].match(pattern);
             if (!m) continue;
             const value = m[1].trim();
-            if (value) return { value, line: i };
+            if (value) {
+                if (!accept || accept(value, i)) return { value, line: i };
+                continue;
+            }
             // Some layouts print the label and its value on separate lines.
-            if (i + 1 < lines.length) return { value: lines[i + 1].trim(), line: i + 1 };
+            if (i + 1 < lines.length) {
+                const nextVal = lines[i + 1].trim();
+                if (!accept || accept(nextVal, i + 1)) return { value: nextVal, line: i + 1 };
+            }
         }
     }
     return null;
@@ -108,7 +116,7 @@ function valueFor(lines, labels) {
 
 function dateFor(lines, labels) {
     for (const label of labels) {
-        const found = valueFor(lines, [label]);
+        const found = valueFor(lines, [label], (val, lineIdx) => Boolean(faceDate(val) || faceDate(lines[lineIdx + 1])));
         if (!found) continue;
         const onLine = faceDate(found.value);
         if (onLine) return onLine;
@@ -174,9 +182,19 @@ export function findIdNumber(lines) {
     return '';
 }
 
+const NON_NAME_LINE_RE = /\b(?:4[ABD]|DOB|EXP|ISS|DLN|SEX|HGT|WGT|CLASS|END|RESTR?|DRIVER'?S?\s+LICEN[CS]E|IDENTIFICATION\s+CARD)\b/i;
+
+function isPlausibleNameValue(value) {
+    if (!value || NON_NAME_LINE_RE.test(value) || faceDate(value)) return false;
+    const cleaned = cleanName(value);
+    if (!cleaned) return false;
+    const firstTok = cleaned.split(' ')[0] || '';
+    return firstTok.length >= 2;
+}
+
 function findNames(lines) {
-    let last = cleanName(valueFor(lines, ['1', 'LN', 'FAMILY NAME', 'LAST NAME', 'SURNAME'])?.value);
-    let first = cleanName(valueFor(lines, ['2', 'FN', 'GIVEN NAMES', 'FIRST NAME'])?.value);
+    let last = cleanName(valueFor(lines, ['1', 'LN', 'FAMILY NAME', 'LAST NAME', 'SURNAME'], isPlausibleNameValue)?.value);
+    let first = cleanName(valueFor(lines, ['2', 'FN', 'GIVEN NAMES', 'FIRST NAME'], isPlausibleNameValue)?.value);
     let middle = '';
 
     // "2 MARY JANE" is a first name and a middle name in one field, which is
@@ -186,8 +204,40 @@ function findNames(lines) {
         first = parts[0];
         middle = parts.slice(1).join(' ');
     }
-    if (!middle) middle = cleanName(valueFor(lines, ['MI', 'MIDDLE NAME'])?.value);
+    if (!middle) middle = cleanName(valueFor(lines, ['MI', 'MIDDLE NAME'], isPlausibleNameValue)?.value);
     return { first, middle, last };
+}
+
+function cleanAddressLine(value) {
+    const cleaned = String(value || '')
+        .replace(/[^A-Za-z0-9#'.,/\- ]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    return cleaned.length >= 4 && /\d/.test(cleaned) && /[A-Za-z]{2,}/.test(cleaned) ? cleaned : '';
+}
+
+function findAddress(lines) {
+    const streetRaw = valueFor(lines, ['8', 'ADDR', 'ADDRESS'])?.value || '';
+    const street = cleanAddressLine(streetRaw);
+    let city = '';
+    let state = '';
+    let zip = '';
+
+    for (const line of lines) {
+        const upper = line.toUpperCase();
+        const m = upper.match(/(?:^|[^A-Z])([A-Z][A-Z .'-]{1,26}),?\s+([A-Z]{2})\s+(\d{5}(?:-\d{4})?|[A-Z]\d[A-Z]\s?\d[A-Z]\d)\b/);
+        if (m && STATE_CODES.has(m[2])) {
+            const rawCity = m[1].replace(/^[\s.,'-]+|[\s.,'-]+$/g, '').replace(/\s+/g, ' ');
+            if (rawCity.length >= 2) {
+                city = rawCity;
+                state = m[2];
+                zip = m[3].replace(/\s+/g, ' ');
+                break;
+            }
+        }
+    }
+
+    return { street, city, state, zip };
 }
 
 /**
@@ -222,11 +272,12 @@ export function parseLicenceFace(text) {
     }
 
     const { first, middle, last } = findNames(lines);
-    const dateOfBirth = dateFor(lines, ['3', 'DOB', 'DATE OF BIRTH', 'BIRTH']);
+    const dateOfBirth = dateFor(lines, ['3', 'DOB', 'D0B', 'OOB', 'DATE OF BIRTH', 'BIRTH']);
     const expiry = dateFor(lines, ['4b', 'EXP', 'EXPIRES', 'EXPIRATION']);
     const issued = dateFor(lines, ['4a', 'ISS', 'ISSUED', 'ISSUE DATE']);
     const idNumber = findIdNumber(lines);
-    const state = findState(lines);
+    const addr = findAddress(lines);
+    const state = findState(lines) || addr.state;
 
     const upper = lines.map((l) => l.toUpperCase()).join(' ');
     const isIdCard = /\bIDENTIFICATION CARD\b/.test(upper) && !/\bDRIVER'?S? LICENSE\b/.test(upper);
@@ -240,6 +291,10 @@ export function parseLicenceFace(text) {
         id_state: state || '',
         id_expiry: expiry,
         id_type: isIdCard ? 'state_id' : 'drivers_license',
+        address_street: titleCaseName(addr.street),
+        address_city: titleCaseName(addr.city),
+        address_state: addr.state || '',
+        address_zip: addr.zip || '',
     };
 
     // Same rule parseAamva follows: an empty key is dropped, so applying a
@@ -347,7 +402,7 @@ async function readerOrNull() {
  * @param {*} source anything the registered reader accepts (a canvas, a blob)
  * @returns {Promise<{ok:boolean, fields:object, meta:object, confidence:number, reason?:string}>}
  */
-export async function readLicenceFace(source) {
+export async function readLicenceFace(source, options = undefined) {
     const empty = { ok: false, fields: {}, meta: { source: 'face' }, confidence: 0 };
     if (!source) return { ...empty, reason: 'no-image' };
 
@@ -359,7 +414,7 @@ export async function readLicenceFace(source) {
     let text = '';
     let engineConfidence = null;
     try {
-        const out = await read(source);
+        const out = options !== undefined ? await read(source, options) : await read(source);
         text = String((out && out.text) || '');
         engineConfidence = Number.isFinite(out && out.confidence) ? out.confidence : null;
     } catch (err) {
