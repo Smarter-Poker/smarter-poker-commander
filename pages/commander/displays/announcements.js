@@ -32,6 +32,7 @@ import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverla
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
 import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../src/lib/commander/tvOfflineCache';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { playUrgentFloorCall } from '../../../src/lib/commander/soundEngine';
@@ -189,6 +190,15 @@ export default function AnnouncementsDisplay() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  useEffect(() => {
+    if (!venueId) return;
+    const cached = loadTvBoardSnapshot('announcements', venueId);
+    if (cached?.payload && Array.isArray(cached.payload.announcements) && cached.payload.announcements.length > 0) {
+      setAnnouncements((prev) => (prev.length > 0 ? prev : cached.payload.announcements));
+      setFeedState((prev) => (prev === 'loading' ? 'ready' : prev));
+    }
+  }, [venueId]);
+
   // Fetch active announcements (for display)
   const fetchData = useCallback(async (signal) => {
     if (!venueId) return;
@@ -201,6 +211,7 @@ export default function AnnouncementsDisplay() {
         setAnnouncements(sorted);
         setFeedState('ready');
         markGood();
+        saveTvBoardSnapshot('announcements', venueId, { announcements: sorted });
 
         // Trigger urgent audio alert for genuinely new urgent announcements
         const urgentIds = sorted.filter(a => a.priority === 'urgent' && a.id).map(a => a.id);

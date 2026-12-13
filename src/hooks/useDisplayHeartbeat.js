@@ -403,6 +403,15 @@ export default function useDisplayHeartbeat({
           const feedHealth = typeof window !== 'undefined' && window.__commanderTvFeedHealth && typeof window.__commanderTvFeedHealth === 'object'
             ? window.__commanderTvFeedHealth
             : null;
+          const nativeInfo = typeof window !== 'undefined' && window.__commanderNativeInfo && typeof window.__commanderNativeInfo === 'object'
+            ? window.__commanderNativeInfo
+            : null;
+          const pendingImpressions = typeof window !== 'undefined'
+            && window.__commanderSlideImpressions
+            && typeof window.__commanderSlideImpressions === 'object'
+            && Object.keys(window.__commanderSlideImpressions).length > 0
+            ? { ...window.__commanderSlideImpressions }
+            : null;
           const dataAgeSec = feedHealth && Number.isFinite(Number(feedHealth.last_good_at)) && Number(feedHealth.last_good_at) > 0
             ? Math.max(0, Math.round((Date.now() - Number(feedHealth.last_good_at)) / 1000))
             : undefined;
@@ -431,11 +440,23 @@ export default function useDisplayHeartbeat({
               ...(dataAgeSec !== undefined ? { data_age_sec: dataAgeSec } : {}),
               ...(feedHealth && feedHealth.last_error_code ? { last_error_code: feedHealth.last_error_code } : {}),
               ...(feedHealth && feedHealth.last_error_at ? { last_error_at: feedHealth.last_error_at } : {}),
+              ...(nativeInfo && nativeInfo.lan_ip ? { lan_ip: nativeInfo.lan_ip } : {}),
+              ...(nativeInfo && Number.isFinite(Number(nativeInfo.wifi_rssi)) ? { wifi_rssi: Number(nativeInfo.wifi_rssi) } : {}),
+              ...(nativeInfo && nativeInfo.app_version ? { native_app_version: nativeInfo.app_version } : {}),
+              ...(pendingImpressions ? { slide_impressions: pendingImpressions } : {}),
             }),
             signal: controller.signal,
           });
           if (await clearIfCredentialRevoked(hbRes)) return;
           if (hbRes?.ok && !cancelled) {
+            if (pendingImpressions && typeof window !== 'undefined' && window.__commanderSlideImpressions) {
+              for (const [sid, sentVal] of Object.entries(pendingImpressions)) {
+                const cur = Number(window.__commanderSlideImpressions[sid]) || 0;
+                const rem = cur - (Number(sentVal) || 0);
+                if (rem <= 0) delete window.__commanderSlideImpressions[sid];
+                else window.__commanderSlideImpressions[sid] = rem;
+              }
+            }
             const hbEndMs = Date.now();
             const hbJson = await hbRes.json().catch(() => null);
             if (hbJson && Number.isFinite(Number(hbJson.server_now_ms))) {
@@ -484,6 +505,12 @@ export default function useDisplayHeartbeat({
           try {
             window.__commanderLastTvConfig = display;
             window.dispatchEvent(new CustomEvent('commander-tv-config', { detail: display }));
+            if (window.CommanderNativeKiosk && typeof window.CommanderNativeKiosk.setClosedHoursWakeLock === 'function') {
+              const dimMode = String(display?.config?.dim_mode || 'branded').toLowerCase();
+              window.CommanderNativeKiosk.setClosedHoursWakeLock(
+                Boolean(display.dimmed && (dimMode === 'oled_black' || dimMode === 'blackout'))
+              );
+            }
           } catch { /* ignore */ }
         }
         if (typeof onConfigRef.current === 'function') {

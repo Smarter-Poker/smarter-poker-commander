@@ -167,6 +167,7 @@ export default function DisplayManagement() {
   const queryPairCode = typeof router.query.pair_code === 'string' ? router.query.pair_code.trim() : '';
   const claimTvCode = typeof router.query.claim_tv === 'string' ? router.query.claim_tv : '';
   const claimTvDeviceId = typeof router.query.device_id === 'string' ? router.query.device_id : '';
+  const focusDeviceParam = typeof router.query.focus_device === 'string' ? router.query.focus_device.trim() : '';
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
   useEffect(() => { busEmit.sessionStart('commander-displays-index'); }, []);
 
@@ -189,6 +190,13 @@ export default function DisplayManagement() {
   const [emergencyDraft, setEmergencyDraft] = useState({ headline: '', message: '', category: 'general' });
   const [bilingualMode, setBilingualMode] = useState('off');
   const [savingBilingual, setSavingBilingual] = useState(false);
+  const [tvAutomation, setTvAutomation] = useState({
+    auto_dim_when_room_closed: false,
+    auto_high_hand_takeover: false,
+    high_hand_takeover_zone: '',
+  });
+  const [savingAutomation, setSavingAutomation] = useState(false);
+  const [highlightedDeviceId, setHighlightedDeviceId] = useState('');
   const [serverVersion, setServerVersion] = useState('');
   const [reloadingOutdated, setReloadingOutdated] = useState(false);
   const [customAlert, setCustomAlert] = useState({
@@ -286,6 +294,15 @@ export default function DisplayManagement() {
         setActiveEmergency(td.active_emergency || td.emergency_notice || null);
         if (td.bilingual_tv_mode) {
           setBilingualMode(normalizeBilingualTvMode(td.bilingual_tv_mode));
+        }
+        if (td.tv_automation && typeof td.tv_automation === 'object') {
+          setTvAutomation({
+            auto_dim_when_room_closed: td.tv_automation.auto_dim_when_room_closed === true,
+            auto_high_hand_takeover: td.tv_automation.auto_high_hand_takeover === true,
+            high_hand_takeover_zone: typeof td.tv_automation.high_hand_takeover_zone === 'string'
+              ? td.tv_automation.high_hand_takeover_zone
+              : '',
+          });
         }
       }
 
@@ -603,6 +620,50 @@ export default function DisplayManagement() {
       setToast({ type: 'error', text: 'Network Error Saving Bilingual TV Setting' });
     } finally {
       setSavingBilingual(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!focusDeviceParam || devices.length === 0) return;
+    const match = devices.find((d) => d.device_id === focusDeviceParam);
+    if (!match) return;
+    setHighlightedDeviceId(match.device_id);
+    if (typeof document !== 'undefined') {
+      const el = document.getElementById(`tv-card-${match.device_id}`);
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+  }, [focusDeviceParam, devices]);
+
+  const handleSaveTvAutomation = async (patch) => {
+    if (!venueId || savingAutomation) return;
+    const next = { ...tvAutomation, ...patch };
+    setSavingAutomation(true);
+    try {
+      const res = await commanderFetch('/api/commander/displays/takeover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'set_tv_automation',
+          ...next,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Save TV Automation') });
+      } else {
+        const saved = apiData(json)?.tv_automation || next;
+        setTvAutomation(saved);
+        broadcastChange('displays');
+        broadcastTvSignal(venueId, 'config', { tv_automation: true });
+        setToast({ type: 'success', text: 'TV Floor Automation Rules Saved' });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Saving TV Automation' });
+    } finally {
+      setSavingAutomation(false);
     }
   };
 
@@ -1415,6 +1476,52 @@ export default function DisplayManagement() {
               </div>
             </div>
 
+            <div className="pt-2 border-t border-[#445E77]/40 space-y-2.5" data-testid="tv-floor-automation-controls">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-[#F2F7FF]">Room-Close &amp; High-Hand TV Automation</p>
+                  <p className="text-[11px] text-[#9FB3C8]">
+                    Auto-Dim All TVs When The Room Closes Or Auto-Celebrate Verified High Hands On Floor TVs.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <SatinChip
+                    selected={tvAutomation.auto_dim_when_room_closed}
+                    disabled={!venueId || savingAutomation}
+                    data-testid="tv-auto-dim-closed-chip"
+                    onClick={() => handleSaveTvAutomation({ auto_dim_when_room_closed: !tvAutomation.auto_dim_when_room_closed })}
+                    className="min-h-[38px] px-3 text-xs font-semibold"
+                  >
+                    Auto-Dim When Room Closed
+                  </SatinChip>
+                  <SatinChip
+                    selected={tvAutomation.auto_high_hand_takeover}
+                    disabled={!venueId || savingAutomation}
+                    data-testid="tv-auto-hh-takeover-chip"
+                    onClick={() => handleSaveTvAutomation({ auto_high_hand_takeover: !tvAutomation.auto_high_hand_takeover })}
+                    className="min-h-[38px] px-3 text-xs font-semibold"
+                  >
+                    Auto High-Hand Takeover
+                  </SatinChip>
+                  {tvAutomation.auto_high_hand_takeover && (
+                    <select
+                      aria-label="Auto High-Hand Takeover Zone"
+                      data-testid="tv-auto-hh-zone-select"
+                      value={tvAutomation.high_hand_takeover_zone}
+                      disabled={!venueId || savingAutomation}
+                      onChange={(e) => handleSaveTvAutomation({ high_hand_takeover_zone: e.target.value })}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-white min-h-[38px]"
+                    >
+                      <option value="">All Room TVs</option>
+                      {STANDARD_TV_ZONES.map((z) => (
+                        <option key={z.value} value={z.value}>{z.label}</option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
+            </div>
+
             <div className="pt-2 border-t border-[#445E77]/40 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-[#9FB3C8] max-w-md">Clears Any Takeover And Returns Every Paired TV To Its Standard Screen. Owners And Managers.</p>
@@ -1591,7 +1698,16 @@ export default function DisplayManagement() {
                 const audioChimesOn = dev.config?.audio_chimes === true;
                 const voiceCalloutsOn = dev.config?.voice_callouts === true;
                 return (
-                  <div key={dev.device_id} id={`tv-card-${dev.device_id}`} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3">
+                  <div
+                    key={dev.device_id}
+                    id={`tv-card-${dev.device_id}`}
+                    data-tv-focused={highlightedDeviceId === dev.device_id ? '1' : undefined}
+                    className={`bg-[#0A1829] rounded-xl border p-4 space-y-3 ${
+                      highlightedDeviceId === dev.device_id
+                        ? 'border-2 border-[#1054AE] ring-2 ring-[#1054AE]/50'
+                        : 'border-[#445E77]'
+                    }`}
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-3 min-w-0">
                         <span
@@ -1967,7 +2083,7 @@ export default function DisplayManagement() {
           )}
         </div>
 
-        <FireTvSetupAndQuickStartPanel onCopy={copyUrl} />
+        <FireTvSetupAndQuickStartPanel onCopy={copyUrl} devices={devices} venueId={venueId} baseUrl={getBaseUrl()} />
 
         {/* Waitlist Display */}
         <div id="display-boards" className="scroll-mt-24 px-4 pb-3" data-tour="dsp-first">

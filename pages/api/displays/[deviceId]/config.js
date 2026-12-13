@@ -142,11 +142,34 @@ async function handleGet(req, res, deviceId, staff) {
     // stored_display_mode / stored_rotation_screens) and `dimmed` is true
     // during the room's marked closed hours. See src/lib/commander/tvSchedule.js.
     const timeZone = await fetchVenueTimeZone(getSupabase(), display.venue_id);
+    const evaluated = effectiveDisplay(display, new Date(), timeZone);
+
+    // Optional Room-Close Auto-Dim: when the room is explicitly closed
+    // (`room_open === false`) and venue TV automation has `auto_dim_when_room_closed`
+    // enabled, dim every TV automatically without per-TV schedules.
+    evaluated.auto_dimmed_by_room_close = false;
+    if (!evaluated.dimmed) {
+      const { data: vSettings, error: vSetErr } = await getSupabase()
+        .from('commander_venue_settings')
+        .select('room_open, desk_customization')
+        .eq('venue_id', display.venue_id)
+        .maybeSingle();
+      if (vSetErr) {
+        console.warn('[displays/config] room_open auto-dim lookup warning:', vSetErr.message || vSetErr);
+      } else if (
+        vSettings?.room_open === false
+        && vSettings?.desk_customization?.tc_config?.tv_automation?.auto_dim_when_room_closed === true
+      ) {
+        evaluated.dimmed = true;
+        evaluated.auto_dimmed_by_room_close = true;
+      }
+    }
+
     return res.status(200).json({
       success: true,
       data: {
         display: {
-          ...effectiveDisplay(display, new Date(), timeZone),
+          ...evaluated,
           time_zone: timeZone,
         },
       },
@@ -373,6 +396,13 @@ async function handlePatch(req, res, deviceId, staff) {
     if (body.is_canary !== undefined) {
       nextConfig = { ...(nextConfig || baseConfig), is_canary: Boolean(body.is_canary) };
     }
+    if (body.dim_mode !== undefined) {
+      const dm = String(body.dim_mode || '').trim().toLowerCase();
+      if (!['branded', 'oled_black', 'blackout'].includes(dm)) {
+        return bad('Dim Mode Must Be Branded, OLED Black, Or Blackout');
+      }
+      nextConfig = { ...(nextConfig || baseConfig), dim_mode: dm };
+    }
     if (body.sync_playlist !== undefined) {
       nextConfig = { ...(nextConfig || baseConfig), sync_playlist: Boolean(body.sync_playlist) };
     }
@@ -428,7 +458,7 @@ async function handlePatch(req, res, deviceId, staff) {
         ? srcRow.config
         : {};
       const CLONEABLE_KEYS = [
-        'orientation', 'rotation_deg', 'overscan_pct', 'text_scale', 'zone',
+        'orientation', 'rotation_deg', 'overscan_pct', 'text_scale', 'zone', 'dim_mode',
         'tv_schedule', 'standard', 'audio_chimes', 'voice_callouts', 'audio_profile',
         'sync_playlist', 'playlist_offset', 'stream_overlay', 'custom_slides',
       ];

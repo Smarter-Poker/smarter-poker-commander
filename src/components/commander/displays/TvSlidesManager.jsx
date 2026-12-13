@@ -7,7 +7,7 @@
  * Combined Wall TVs.
  */
 import { useState, useEffect, useCallback } from 'react';
-import { Image as ImageIcon, Plus, Trash2, Edit3, Loader2, CheckCircle2, Calendar, Upload } from 'lucide-react';
+import { Image as ImageIcon, Plus, Trash2, Edit3, Loader2, CheckCircle2, Calendar, Upload, Download } from 'lucide-react';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
 import { commanderFetch, commanderFetchJSON } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
@@ -19,6 +19,7 @@ import {
   validateSlideImageUrl,
   slideCategoryLabel,
   isSlideInDateRange,
+  buildSlideProofOfPlayCsv,
 } from '../../../lib/commander/tvSlides';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { broadcastTvSignal } from '../../../lib/commander/tvRealtime';
@@ -37,6 +38,8 @@ const BLANK_DRAFT = {
 
 export default function TvSlidesManager({ venueId, onToast }) {
   const [slides, setSlides] = useState([]);
+  const [impressionsBySlide, setImpressionsBySlide] = useState({});
+  const [totalImpressions, setTotalImpressions] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
@@ -57,6 +60,8 @@ export default function TvSlidesManager({ venueId, onToast }) {
       if (json?.success) {
         const d = apiData(json);
         setSlides(asArray(d.slides));
+        setImpressionsBySlide(d.impressions_by_slide && typeof d.impressions_by_slide === 'object' ? d.impressions_by_slide : {});
+        setTotalImpressions(Number(d.total_impressions) || 0);
       }
     } catch (err) {
       if (err?.name !== 'AbortError') {
@@ -194,6 +199,21 @@ export default function TvSlidesManager({ venueId, onToast }) {
     persistSlides(next, 'TV Slide Removed');
   };
 
+  const handleExportProofOfPlay = () => {
+    if (typeof window === 'undefined' || slides.length === 0) return;
+    const csv = buildSlideProofOfPlayCsv(slides, impressionsBySlide);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `tv-sponsor-proof-of-play-${venueId || 'venue'}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    onToast?.({ type: 'success', text: 'Proof-Of-Play CSV Exported' });
+  };
+
   const activeCount = slides.filter((s) => isSlideInDateRange(s)).length;
 
   return (
@@ -213,16 +233,31 @@ export default function TvSlidesManager({ venueId, onToast }) {
               </p>
             </div>
           </div>
-          <SatinButton
-            variant="primary"
-            size="sm"
-            disabled={saving || slides.length >= MAX_DISPLAY_SLIDES || !venueId}
-            onClick={openCreate}
-            className="min-h-[44px] px-3.5 text-xs font-bold flex items-center gap-1.5"
-          >
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            Add Custom Slide
-          </SatinButton>
+          <div className="flex flex-wrap items-center gap-2">
+            {slides.length > 0 && (
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                type="button"
+                data-testid="tv-slides-export-csv-btn"
+                onClick={handleExportProofOfPlay}
+                className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Download className="w-4 h-4" aria-hidden="true" />
+                Export Proof-Of-Play CSV{totalImpressions > 0 ? ` (${totalImpressions})` : ''}
+              </SatinButton>
+            )}
+            <SatinButton
+              variant="primary"
+              size="sm"
+              disabled={saving || slides.length >= MAX_DISPLAY_SLIDES || !venueId}
+              onClick={openCreate}
+              className="min-h-[44px] px-3.5 text-xs font-bold flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              Add Custom Slide
+            </SatinButton>
+          </div>
         </div>
 
         {showEditor && (
@@ -434,6 +469,12 @@ export default function TvSlidesManager({ venueId, onToast }) {
                       )}
                       <p className="text-[11px] text-[#9FB3C8] flex items-center gap-2 mt-0.5">
                         <span>{slide.duration_seconds || DEFAULT_SLIDE_DURATION_SEC}s Display</span>
+                        <span
+                          data-testid={`tv-slide-impressions-${slide.id || idx}`}
+                          className="font-semibold text-[#F2F7FF]"
+                        >
+                          {Number(impressionsBySlide[slide.id]) || 0} Verified Plays
+                        </span>
                         {(slide.start_date || slide.end_date) && (
                           <span className="inline-flex items-center gap-1">
                             <Calendar className="w-3 h-3" aria-hidden="true" />

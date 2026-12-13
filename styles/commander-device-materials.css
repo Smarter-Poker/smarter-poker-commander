@@ -254,6 +254,16 @@
   align-items: center;
   justify-content: center;
 }
+.cmd-tv-dim--oled_black,
+.cmd-tv-dim--blackout {
+  background: #000000;
+}
+.cmd-tv-dim--oled_black .cmd-tv-dim__drift {
+  opacity: 0.16;
+}
+.cmd-tv-dim--blackout .cmd-tv-dim__drift {
+  opacity: 0;
+}
 .cmd-tv-dim__drift {
   display: flex;
   flex-direction: column;
