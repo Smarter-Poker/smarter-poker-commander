@@ -1,5 +1,5 @@
 /**
- * Add Member Modal - Multi-step registration flow (local override on Satin primitives).
+ * Add Member Modal - Multi-step paid onboarding flow (local override on Satin primitives).
  *
  * ID capture enters the app here, so both fallbacks are registered here.
  * The imports are side effects on purpose: registration must happen before
@@ -7,9 +7,14 @@
  *   - PDF417, when the browser has no native barcode decoder (every iPad).
  *   - Card face OCR, when the barcode itself will not scan on a worn card.
  *
- * The vendored twin (vendor/commander-shared/src/components/commander/members/AddMemberModal.jsx)
- * stays untouched (CLAUDE.md 3.5); this local override adds optional Smarter.Poker
- * Player Account linking on Step 2 and builds every control on Satin primitives.
+ * Step 1: Identification (guided Front & Back scan on camera or M280v2 flatbed,
+ *         auto-extracted ID portrait photo, private Club DB front/back images).
+ * Step 2: Mandatory Email & Full Phone + Clean Smarter.Poker Player Account Lookup
+ *         (Full Name + Birth Month & Year).
+ * Step 3: Mandatory Paid Membership Plan selection with live venue pricing
+ *         (no "No Plan" option).
+ * Step 4: Payment Collection + Employee PIN Verification -> Atomic Enrollment ->
+ *         Instant Payment Receipt Print + Auto-Printed Member QR Code Sticker.
  */
 import '../../../lib/idscan/registerPdf417Fallback';
 import '../../../lib/idscan/registerFaceReader';
@@ -20,6 +25,7 @@ import {
   X, Camera, User, CreditCard, MapPin, Phone, Mail, Calendar,
   FileText, Shield, ChevronRight, ChevronLeft, Check, AlertCircle, Loader2,
   ScanLine, Keyboard, ShieldCheck, Link2, Search, UserCheck, Usb, Unplug,
+  DollarSign, Lock, Printer, QrCode, RefreshCw,
 } from 'lucide-react';
 import { useFormExitGuard, useFormViewport } from '@smarter-poker/commander-shared/hooks/useFormExitGuard';
 import IdCaptureModal from '@smarter-poker/commander-shared/components/commander/members/IdCaptureModal';
@@ -42,12 +48,26 @@ import {
 } from '@smarter-poker/commander-shared/lib/idscan/m280Flatbed.mjs';
 import {
   encodeEphemeralIdCanvas,
+  encodeIdPortraitPhoto,
   isValidIdImagePayload,
 } from '@smarter-poker/commander-shared/lib/idscan/ephemeralIdImage.mjs';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import {
+  pricedMembershipTiers,
+  buildThermalReceiptHtml,
+  buildCashierThermalPayload,
+  autoPrintThermalReceipt,
+} from '../cashier/cashierUtils';
+import {
+  autoPrintEnrollmentDocs,
+  autoPrintMemberCard,
+} from '../../../lib/commander/memberCardPrint';
+import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 
 const SCANNER_BAUD_PREF_KEY = 'commander_id_scanner_baud';
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const PIN_ENTRY_RE = /^\d{4,6}$/;
 
 function readSavedBaudRate() {
   try {
@@ -90,6 +110,48 @@ function sanitizeDateField(value) {
   return trimmed ? trimmed : null;
 }
 
+function isValidEmail(value) {
+  const s = String(value || '').trim();
+  return EMAIL_RE.test(s);
+}
+
+function phoneDigits(value) {
+  return String(value || '').replace(/\D/g, '');
+}
+
+function isCompletePhone(value) {
+  const len = phoneDigits(value).length;
+  return len >= 10 && len <= 15;
+}
+
+function formatMoney(amount) {
+  const num = Number(amount);
+  if (!Number.isFinite(num)) return '$0.00';
+  return `$${num.toFixed(2)}`;
+}
+
+function planDurationText(days) {
+  const n = Number(days);
+  if (n === 1) return 'Single-Day Access Pass';
+  if (n === 7) return '7-Day Membership';
+  if (n === 30) return '30-Day Membership';
+  if (n === 365) return 'Full-Year Membership';
+  return Number.isFinite(n) && n > 0 ? `${n}-Day Membership` : 'Paid Membership';
+}
+
+function rotateCanvas180(sourceCanvas) {
+  if (!sourceCanvas || typeof document === 'undefined') return sourceCanvas;
+  const rotated = document.createElement('canvas');
+  rotated.width = sourceCanvas.width;
+  rotated.height = sourceCanvas.height;
+  const ctx = rotated.getContext('2d');
+  if (!ctx) return sourceCanvas;
+  ctx.translate(rotated.width, rotated.height);
+  ctx.rotate(Math.PI);
+  ctx.drawImage(sourceCanvas, 0, 0);
+  return rotated;
+}
+
 const ID_TYPES = [
   { value: 'drivers_license', label: "Driver's License" },
   { value: 'state_id', label: 'State ID' },
@@ -111,17 +173,14 @@ const FIELD_DEFAULTS = {
   id_type: 'drivers_license',
 };
 
-const TIERS = [
-  { value: 'standard', label: 'No Plan', desc: 'Sell A Plan At The Cashier', color: '#BDD0E2' },
-  { value: 'daily', label: 'Daily', desc: 'Single-Day Access Pass', color: '#F2F7FF' },
-  { value: 'weekly', label: 'Weekly', desc: '7-Day Membership', color: '#F2F7FF' },
-  { value: 'monthly', label: 'Monthly', desc: '30-Day Membership', color: '#F2F7FF' },
-  { value: 'yearly', label: 'Yearly', desc: 'Full Year Membership', color: '#F2F7FF' },
-];
-
 function profileDisplayName(profile) {
   if (!profile) return 'Smarter.Poker Player';
-  return profile.display_name || profile.full_name || profile.username || 'Smarter.Poker Player';
+  return profile.display_full_name || profile.full_name || profile.display_name || profile.username || 'Smarter.Poker Player';
+}
+
+function profileBirthSubtitle(profile) {
+  if (profile?.birth_month_year) return `Born ${profile.birth_month_year}`;
+  return 'Birthdate Not On File';
 }
 
 const EMPTY_FORM = {
@@ -138,7 +197,7 @@ const EMPTY_FORM = {
   address_city: '',
   address_state: '',
   address_zip: '',
-  membership_tier: 'standard',
+  membership_tier: '',
   notes: '',
   photo_url: '',
 };
@@ -148,6 +207,7 @@ export default function AddMemberModal({
   onClose,
   onSubmit,
   venueId,
+  venueName = 'Club Commander',
   initialIdData = null,
   initialOpenScanner = false,
 }) {
@@ -179,6 +239,7 @@ export default function AddMemberModal({
   const [flatbedDecoding, setFlatbedDecoding] = useState(false);
   const flatbedDecodingRef = useRef(false);
   const [flatbedError, setFlatbedError] = useState('');
+  const [flatbedSidesScanned, setFlatbedSidesScanned] = useState({ front: false, back: false });
   const [pingingSlot, setPingingSlot] = useState(false);
   const [idImagesAttached, setIdImagesAttached] = useState({ front: false, back: false });
   const videoRef = useRef(null);
@@ -195,23 +256,66 @@ export default function AddMemberModal({
   const [form, setForm] = useState(EMPTY_FORM);
   const formRef = useRef(EMPTY_FORM);
   formRef.current = form;
+
+  // Step 2: Smarter.Poker Player Account Search
   const [selectedProfile, setSelectedProfile] = useState(null);
   const [profileQuery, setProfileQuery] = useState('');
   const [profileResults, setProfileResults] = useState([]);
   const [profileSearching, setProfileSearching] = useState(false);
   const [profileSearchError, setProfileSearchError] = useState('');
+
+  // Step 3: Live Paid Membership Plans (No "No Plan" option)
+  const [plans, setPlans] = useState([]);
+  const [plansLoading, setPlansLoading] = useState(false);
+  const [plansError, setPlansError] = useState('');
+  const [selectedPlanId, setSelectedPlanId] = useState('');
+
+  // Step 4: Payment Collection & Employee PIN Confirmation
+  const [paymentMethod, setPaymentMethod] = useState('cash');
+  const [amountCollected, setAmountCollected] = useState('');
+  const [staffPin, setStaffPin] = useState('');
+  const [enrollmentComplete, setEnrollmentComplete] = useState(null);
+  const [reprinting, setReprinting] = useState('');
+
   const saving = useRef(false);
   const requestId = useRef(null);
-  const dirty = Boolean(selectedProfile)
+
+  const selectedPlan = plans.find((p) => String(p.planId) === String(selectedPlanId)) || null;
+  const parsedCollected = Number(amountCollected);
+  const collectedValid = Boolean(
+    selectedPlan &&
+    Number.isFinite(parsedCollected) &&
+    parsedCollected >= selectedPlan.price &&
+    parsedCollected <= 1000000
+  );
+  const changeDue = selectedPlan && collectedValid && paymentMethod === 'cash'
+    ? Math.max(0, Math.round((parsedCollected - selectedPlan.price) * 100) / 100)
+    : 0;
+
+  const emailReady = isValidEmail(form.email);
+  const phoneReady = isCompletePhone(form.phone);
+  const step2Ready = emailReady && phoneReady;
+  const step3Ready = Boolean(selectedPlan && selectedPlan.price > 0);
+  const step4Ready = Boolean(
+    step3Ready &&
+    collectedValid &&
+    PIN_ENTRY_RE.test(staffPin.trim())
+  );
+
+  const dirty = !enrollmentComplete && (
+    Boolean(selectedProfile)
+    || Boolean(selectedPlanId)
     || Object.keys(EMPTY_FORM).some((key) => form[key] !== EMPTY_FORM[key])
     || idImagesAttached.front
-    || idImagesAttached.back;
+    || idImagesAttached.back
+  );
   const canLeave = useFormExitGuard(isOpen && dirty, isOpen && submitting);
   const overlay = useFormViewport(isOpen);
 
   const clearPendingIdImages = useCallback(() => {
     pendingIdImagesRef.current = null;
     setIdImagesAttached({ front: false, back: false });
+    setFlatbedSidesScanned({ front: false, back: false });
   }, []);
 
   useEffect(() => {
@@ -219,6 +323,56 @@ export default function AddMemberModal({
       pendingIdImagesRef.current = null;
     };
   }, []);
+
+  const loadMembershipPlans = useCallback(async () => {
+    if (!venueId) return;
+    setPlansLoading(true);
+    setPlansError('');
+    try {
+      const res = await commanderFetch(`/api/commander/membership-plans?venue_id=${encodeURIComponent(venueId)}`);
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setPlansError(extractError(json, 'Could Not Load Club Membership Plans'));
+        setPlans([]);
+        return;
+      }
+      const rawPlans = Array.isArray(apiData(json).plans)
+        ? apiData(json).plans
+        : (Array.isArray(json?.plans) ? json.plans : []);
+      const activeOnly = rawPlans.filter((p) => p && p.is_active !== false);
+      const priced = pricedMembershipTiers(activeOnly)
+        .filter((t) => t.price > 0 && t.planId)
+        .map((t) => {
+          const raw = activeOnly.find((p) => String(p.id) === String(t.planId));
+          return {
+            ...t,
+            description: raw?.description || planDurationText(t.duration),
+          };
+        });
+      setPlans(priced);
+      if (priced.length === 0) {
+        setPlansError('No Active Paid Membership Plans Are Configured For This Club. Configure Plans Under Membership Plans First.');
+      }
+    } catch (_err) {
+      setPlansError('Could Not Reach Membership Plans');
+      setPlans([]);
+    } finally {
+      setPlansLoading(false);
+    }
+  }, [venueId]);
+
+  useEffect(() => {
+    if (isOpen && venueId) {
+      loadMembershipPlans();
+    }
+  }, [isOpen, venueId, loadMembershipPlans]);
+
+  // Keep amountCollected synced to the selected plan price whenever plan changes
+  useEffect(() => {
+    if (selectedPlan && selectedPlan.price > 0) {
+      setAmountCollected(selectedPlan.price.toFixed(2));
+    }
+  }, [selectedPlan]);
 
   useEffect(() => {
     if (!isOpen || step !== 2) return undefined;
@@ -295,10 +449,13 @@ export default function AddMemberModal({
   const capturePhoto = useCallback(() => {
     if (!videoRef.current) return;
     const canvas = document.createElement('canvas');
-    canvas.width = videoRef.current.videoWidth;
-    canvas.height = videoRef.current.videoHeight;
-    canvas.getContext('2d').drawImage(videoRef.current, 0, 0);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+    const vw = videoRef.current.videoWidth || 640;
+    const vh = videoRef.current.videoHeight || 480;
+    const scale = Math.min(1, 640 / Math.max(vw, vh));
+    canvas.width = Math.max(1, Math.round(vw * scale));
+    canvas.height = Math.max(1, Math.round(vh * scale));
+    canvas.getContext('2d').drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
     updateForm('photo_url', dataUrl);
     stopCamera();
   }, [stopCamera]);
@@ -317,11 +474,26 @@ export default function AddMemberModal({
     return true;
   }, []);
 
-  const applyIdFields = useCallback((fields, meta, source, idImages = null) => {
+  const applyIdFields = useCallback((fields, meta, source, idImages = null, options = {}) => {
     const attachedNow = attachPendingIdImages(idImages);
+    const portraitPhotoUrl = typeof options.portraitPhotoUrl === 'string' && options.portraitPhotoUrl.startsWith('data:image/')
+      ? options.portraitPhotoUrl
+      : null;
+    const authoritativeBarcode = Boolean(options.isBarcode);
+    const scannedSide = options.flatbedSide || null;
+
+    if (scannedSide === 'front' || scannedSide === 'back') {
+      setFlatbedSidesScanned((prev) => ({ ...prev, [scannedSide]: true }));
+    }
+
     const incomingEntries = fields && typeof fields === 'object'
       ? Object.entries(fields).filter(([key, val]) => (key in EMPTY_FORM) && val !== '' && val !== null && val !== undefined)
       : [];
+
+    if (portraitPhotoUrl) {
+      setForm((prev) => (prev.photo_url ? prev : { ...prev, photo_url: portraitPhotoUrl }));
+    }
+
     if (!incomingEntries.length) {
       setIdSource(source || null);
       setIdNotice({
@@ -332,6 +504,7 @@ export default function AddMemberModal({
       });
       return;
     }
+
     const currentForm = formRef.current || EMPTY_FORM;
     setForm((prev) => {
       const next = { ...prev };
@@ -339,16 +512,23 @@ export default function AddMemberModal({
         if (!(key in next)) continue;
         const current = String(next[key] || '').trim();
         const untouched = !current || current === FIELD_DEFAULTS[key];
-        if (untouched) next[key] = value;
+        // Upgrade OCR fields with authoritative AAMVA barcode values (especially id_number)
+        if (untouched || (authoritativeBarcode && (key === 'id_number' || key === 'date_of_birth' || key === 'id_expiry' || key === 'id_state'))) {
+          next[key] = value;
+        }
+      }
+      if (portraitPhotoUrl && !next.photo_url) {
+        next.photo_url = portraitPhotoUrl;
       }
       return next;
     });
+
     let populatedCount = 0;
     let keptCount = 0;
     for (const [key] of incomingEntries) {
       const current = String(currentForm[key] || '').trim();
       const untouched = !current || current === FIELD_DEFAULTS[key];
-      if (untouched) populatedCount += 1;
+      if (untouched || (authoritativeBarcode && key === 'id_number')) populatedCount += 1;
       else keptCount += 1;
     }
     setIdSource(source);
@@ -388,7 +568,7 @@ export default function AddMemberModal({
       setIdNotice({ tone: 'warn', text: 'That Scan Could Not Be Read As An ID.' });
       return false;
     }
-    applyIdFields(record.fields, record.meta, 'scanner');
+    applyIdFields(record.fields, record.meta, 'scanner', null, { isBarcode: true, flatbedSide: 'back' });
     return true;
   }, [applyIdFields]);
 
@@ -428,6 +608,11 @@ export default function AddMemberModal({
         initialIdData.meta || {},
         initialIdData.source || 'scanner',
         initialIdData.idImages || null,
+        {
+          portraitPhotoUrl: initialIdData.portraitPhotoUrl || null,
+          flatbedSide: initialIdData.flatbedSide || null,
+          isBarcode: initialIdData.flatbedSide === 'back',
+        },
       );
     }
   }, [isOpen, initialIdData, initialOpenScanner, applyIdFields, clearPendingIdImages]);
@@ -508,7 +693,10 @@ export default function AddMemberModal({
         });
         return;
       }
+      const isFace = decoded.via === 'face' || decoded.mode === 'face';
+      const sideKey = isFace ? 'front' : 'back';
       let flatbedImages = null;
+      let portraitPhotoUrl = null;
       if (rgbaSnapshot && frame.width > 0 && frame.height > 0) {
         const rendered = renderM280FrameToCanvases(
           rgbaSnapshot,
@@ -517,18 +705,34 @@ export default function AddMemberModal({
           frame.info,
         );
         if (rendered) {
+          let uprightCanvas = null;
           try {
             const encoded = encodeEphemeralIdCanvas(rendered.croppedCanvas);
             if (encoded) {
-              const sideKey = (decoded.via === 'face' || decoded.mode === 'face') ? 'front' : 'back';
               flatbedImages = { [sideKey]: encoded };
             }
+            if (isFace) {
+              if (decoded.orientation === 'rotated180') {
+                uprightCanvas = rotateCanvas180(rendered.croppedCanvas);
+                portraitPhotoUrl = encodeIdPortraitPhoto(uprightCanvas);
+              } else {
+                portraitPhotoUrl = encodeIdPortraitPhoto(rendered.croppedCanvas);
+              }
+            }
           } finally {
+            if (uprightCanvas && uprightCanvas !== rendered.croppedCanvas) {
+              uprightCanvas.width = 0;
+              uprightCanvas.height = 0;
+            }
             rendered.dispose();
           }
         }
       }
-      applyIdFields(decoded.fields, decoded.meta || {}, 'scanner', flatbedImages);
+      applyIdFields(decoded.fields, decoded.meta || {}, 'scanner', flatbedImages, {
+        portraitPhotoUrl,
+        flatbedSide: sideKey,
+        isBarcode: !isFace,
+      });
     } finally {
       flatbedDecodingRef.current = false;
       setFlatbedDecoding(false);
@@ -631,6 +835,22 @@ export default function AddMemberModal({
         return false;
       }
     }
+    if (s === 2) {
+      if (!isValidEmail(form.email)) {
+        setError('Enter A Valid Email Address Before Continuing');
+        return false;
+      }
+      if (!isCompletePhone(form.phone)) {
+        setError('Enter A Complete 10-Digit Phone Number Before Continuing');
+        return false;
+      }
+    }
+    if (s === 3) {
+      if (!selectedPlan || selectedPlan.price <= 0) {
+        setError('Select A Membership Plan To Continue');
+        return false;
+      }
+    }
     return true;
   };
 
@@ -667,25 +887,67 @@ export default function AddMemberModal({
     setProfileResults([]);
     setProfileSearching(false);
     setProfileSearchError('');
+    setSelectedPlanId('');
+    setPaymentMethod('cash');
+    setAmountCollected('');
+    setStaffPin('');
+    setEnrollmentComplete(null);
+    setReprinting('');
     setError('');
     onClose();
   }, [stopCamera, clearPendingIdImages, onClose]);
 
   const handleClose = useCallback(() => {
+    if (enrollmentComplete) {
+      const completedMember = enrollmentComplete.member;
+      resetAndClose();
+      onSubmit?.(completedMember);
+      return;
+    }
     if (!saving.current && canLeave()) resetAndClose();
-  }, [canLeave, resetAndClose]);
+  }, [enrollmentComplete, canLeave, resetAndClose, onSubmit]);
+
+  const queueToPrintStation = useCallback(async (receiptObj) => {
+    try {
+      const res = await commanderFetch('/api/commander/print-jobs', {
+        method: 'POST',
+        body: JSON.stringify({
+          venue_id: venueId,
+          job_type: 'custom',
+          title: receiptObj?.receipt_kind === 'member_card'
+            ? `Member QR Sticker: ${receiptObj.member_name || 'Member'}`
+            : `Membership Receipt: ${receiptObj.venue_name || venueName}`,
+          payload: { receipts: [receiptObj] },
+        }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }, [venueId, venueName]);
 
   const handleSubmit = async () => {
     if (saving.current) return;
+    if (!validateStep(1) || !validateStep(2) || !validateStep(3)) return;
+    if (!collectedValid) {
+      setError(`Amount Collected Must Be At Least ${formatMoney(selectedPlan?.price || 0)}`);
+      return;
+    }
+    const cleanPin = staffPin.trim();
+    if (!PIN_ENTRY_RE.test(cleanPin)) {
+      setError('Enter Your 4 To 6 Digit Employee PIN To Confirm Payment Was Accepted');
+      return;
+    }
+
     saving.current = true;
     setSubmitting(true);
     setError('');
 
     try {
       requestId.current ??= window.crypto.randomUUID();
-      const res = await commanderFetch('/api/commander/members', {
+      const res = await commanderFetch('/api/commander/members/enroll', {
         method: 'POST',
-        headers: { 'Idempotency-Key': requestId.current },
+        headers: { 'Idempotency-Key': `membership_${requestId.current}` },
         body: JSON.stringify({
           venue_id: venueId,
           first_name: form.first_name.trim(),
@@ -695,8 +957,8 @@ export default function AddMemberModal({
           id_number: form.id_number.trim() || null,
           id_state: form.id_state || null,
           id_expiry: sanitizeDateField(form.id_expiry),
-          email: form.email.trim() || null,
-          phone: form.phone.trim() || null,
+          email: form.email.trim(),
+          phone: form.phone.trim(),
           photo_url: form.photo_url || null,
           address: {
             street: form.address_street.trim(),
@@ -704,25 +966,25 @@ export default function AddMemberModal({
             state: form.address_state,
             zip: form.address_zip.trim(),
           },
-          membership_tier: form.membership_tier,
           notes: form.notes.trim() || null,
           ...(selectedProfile?.id ? { user_id: selectedProfile.id } : {}),
+          plan_id: selectedPlan.planId,
+          payment_method: paymentMethod,
+          amount_collected: parsedCollected,
+          staff_pin: cleanPin,
+          operation_id: requestId.current,
         }),
       });
 
       const data = await res.json().catch(() => null);
 
       if (!res.ok || !data?.success) {
-        throw new Error(extractError(data, `Failed To Create Member (${res.status})`));
-      }
-
-      if (data.duplicate) {
-        throw new Error(extractError(data, 'Member Already Exists'));
+        throw new Error(extractError(data, `Failed To Confirm Payment & Create Member (${res.status})`));
       }
 
       const payload = apiData(data);
-      if (!payload.member) {
-        throw new Error('Failed To Create Member');
+      if (!payload.member || !payload.transaction) {
+        throw new Error('Enrollment Returned Incomplete Result');
       }
 
       let createdMember = payload.member;
@@ -772,13 +1034,86 @@ export default function AddMemberModal({
         }
       }
 
-      onSubmit?.(createdMember);
-      resetAndClose();
+      // Immediately print Payment Receipt AND auto-print Member QR Code Sticker
+      const resolvedVenue = payload.venue_name || venueName || 'Club Commander';
+      const expiresDateStr = payload.expires_at
+        ? new Date(payload.expires_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+        : '';
+      const receiptTx = {
+        ...payload.transaction,
+        type: 'membership',
+        venue_name: resolvedVenue,
+        player_name: `${createdMember.first_name || ''} ${createdMember.last_name || ''}`.trim() || 'Member',
+        staff_name: payload.cashier_name || 'Staff',
+        tier: payload.plan_name || selectedPlan.label,
+        expires: expiresDateStr,
+        notes: [
+          `Collected: ${formatMoney(payload.amount_collected ?? parsedCollected)}`,
+          payload.change_due > 0 ? `Change: ${formatMoney(payload.change_due)}` : '',
+          `Member #${createdMember.member_number || ''}`,
+        ].filter(Boolean).join(' | '),
+      };
+
+      const receiptHtml = buildThermalReceiptHtml(receiptTx, { venueName: resolvedVenue });
+      const receiptThermal = buildCashierThermalPayload(receiptTx, { venueName: resolvedVenue });
+
+      let printOutcome = { receiptPrinted: false, qrStickerPrinted: false, method: 'none' };
+      try {
+        printOutcome = await autoPrintEnrollmentDocs({
+          receiptHtml,
+          receiptThermal,
+          member: createdMember,
+          venueName: resolvedVenue,
+          queueFn: queueToPrintStation,
+        });
+      } catch (printErr) {
+        console.warn('[AddMemberModal] Auto-print warning:', printErr?.message || printErr);
+      }
+
+      setStaffPin('');
+      setEnrollmentComplete({
+        member: createdMember,
+        receiptTx,
+        venueName: resolvedVenue,
+        planName: payload.plan_name || selectedPlan.label,
+        expiresAt: expiresDateStr,
+        amountDue: payload.amount_due ?? selectedPlan.price,
+        amountCollected: payload.amount_collected ?? parsedCollected,
+        changeDue: payload.change_due ?? changeDue,
+        cashierName: payload.cashier_name || 'Staff',
+        accountLink: payload.account_link || null,
+        printOutcome,
+      });
     } catch (err) {
-      setError(err?.message || 'Failed To Create Member');
+      setError(err?.message || 'Failed To Confirm Payment & Create Member');
     } finally {
       saving.current = false;
       setSubmitting(false);
+    }
+  };
+
+  const handleReprintReceipt = async () => {
+    if (!enrollmentComplete || reprinting) return;
+    setReprinting('receipt');
+    try {
+      await autoPrintThermalReceipt(enrollmentComplete.receiptTx, {
+        venueName: enrollmentComplete.venueName,
+      });
+    } finally {
+      setReprinting('');
+    }
+  };
+
+  const handleReprintQrSticker = async () => {
+    if (!enrollmentComplete || reprinting) return;
+    setReprinting('qr');
+    try {
+      await autoPrintMemberCard(enrollmentComplete.member, {
+        venueName: enrollmentComplete.venueName,
+        queueFn: queueToPrintStation,
+      });
+    } finally {
+      setReprinting('');
     }
   };
 
@@ -787,6 +1122,22 @@ export default function AddMemberModal({
     : idImagesAttached.front
       ? 'Front Only'
       : 'Back Only';
+
+  const needBackScan = flatbedSidesScanned.front && !flatbedSidesScanned.back;
+  const needFrontScan = flatbedSidesScanned.back && !flatbedSidesScanned.front;
+  const flatbedPrimaryButtonLabel = flatbedState.status === 'scanning'
+    ? 'Scanning Flatbed...'
+    : flatbedDecoding
+      ? 'Reading ID...'
+      : needBackScan
+        ? 'Scan Back Of ID'
+        : needFrontScan
+          ? 'Scan Front Of ID'
+          : 'Scan ID On Flatbed';
+
+  const nextDisabled = (step === 1 && (!form.first_name.trim() || !form.last_name.trim()))
+    || (step === 2 && !step2Ready)
+    || (step === 3 && !step3Ready);
 
   if (!isOpen) return null;
 
@@ -806,11 +1157,19 @@ export default function AddMemberModal({
         <div className="sticky top-0 bg-[#0A1829] border-b border-[#445E77] p-4 flex items-center justify-between z-10">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-full flex items-center justify-center">
-              <User className="w-5 h-5 text-[#F2F7FF]" />
+              {enrollmentComplete
+                ? <Check className="w-5 h-5 text-[#F2F7FF]" />
+                : <User className="w-5 h-5 text-[#F2F7FF]" />}
             </div>
             <div>
-              <h2 className="text-lg font-bold text-[#F2F7FF]">New Club Member</h2>
-              <p className="text-xs text-[#BDD0E2]">Step {step} Of 4</p>
+              <h2 className="text-lg font-bold text-[#F2F7FF]">
+                {enrollmentComplete ? 'Member Account Created' : 'New Club Member'}
+              </h2>
+              <p className="text-xs text-[#BDD0E2]">
+                {enrollmentComplete
+                  ? `${enrollmentComplete.member.member_number || 'Active Member'} - Paid & Printed`
+                  : `Step ${step} Of 4`}
+              </p>
             </div>
           </div>
           <SatinButton
@@ -825,841 +1184,1113 @@ export default function AddMemberModal({
           </SatinButton>
         </div>
 
-        {/* Progress Bar */}
-        <div className="px-4 pt-3">
-          <div className="flex gap-1">
-            {[1, 2, 3, 4].map((s) => (
-              <div
-                key={s}
-                className={`h-1 flex-1 rounded-full transition-colors ${s <= step ? 'bg-[#0C55C0]' : 'bg-[#132A42]'}`}
-              />
-            ))}
-          </div>
-        </div>
-
-        {/* Error */}
-        {error && (
-          <div role="alert" className="mx-4 mt-3 p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" />
-            <p className="text-sm text-[#EF4444]">{error}</p>
-          </div>
-        )}
-
-        {/* Content */}
-        <div className="p-4 space-y-4">
-          {/* Step 1: ID & Personal Info */}
-          {step === 1 && (
-            <>
-              <p className="text-sm text-[#BDD0E2] font-medium">Identification</p>
-
-              {/* ID capture: camera or hardware scanner, both optional */}
-              <SatinPanel depth="inset" className="p-4 space-y-3">
-                <div className="grid grid-cols-2 gap-3">
-                  <SatinButton
-                    variant="card"
-                    onClick={() => { setIdNotice(null); setShowIdCapture(true); }}
-                    className="py-5 px-3 flex flex-col items-center gap-2 text-center"
-                  >
-                    <ScanLine className="w-7 h-7 text-[#F2F7FF]" />
-                    <span className="text-sm font-medium text-[#F2F7FF]">Scan ID</span>
-                    <span className="text-xs text-[#9FB3C8] text-center">Camera - Front And Back</span>
-                  </SatinButton>
-                  <SatinButton
-                    variant="card"
-                    pressed={wedgeOpen || serialState.status === 'connected' || flatbedState.status === 'connected' || flatbedState.status === 'scanning'}
-                    onClick={() => { setIdNotice(null); setWedgeOpen((open) => !open); }}
-                    className="py-5 px-3 flex flex-col items-center gap-2 text-center"
-                  >
-                    {(flatbedState.status === 'connected' || flatbedState.status === 'scanning' || serialState.status === 'connected')
-                      ? <Usb className="w-7 h-7 text-[#F2F7FF]" />
-                      : <Keyboard className="w-7 h-7 text-[#BDD0E2]" />}
-                    <span className="text-sm font-medium text-[#F2F7FF]">ID Scanner</span>
-                    <span className="text-xs text-[#9FB3C8] text-center">
-                      {(flatbedState.status === 'connected' || flatbedState.status === 'scanning' || serialState.status === 'connected')
-                        ? 'USB Scanner Connected'
-                        : 'USB Or Keyboard Reader'}
-                    </span>
-                  </SatinButton>
+        {/* Enrollment Complete Confirmation View */}
+        {enrollmentComplete ? (
+          <>
+            <div className="p-4 space-y-4" data-testid="enrollment-complete-panel">
+              <SatinPanel depth="inset" className="p-4 space-y-3 text-center">
+                {(enrollmentComplete.member.effective_photo_url || enrollmentComplete.member.photo_url) && (
+                  <img
+                    src={enrollmentComplete.member.effective_photo_url || enrollmentComplete.member.photo_url}
+                    alt="Member"
+                    className="w-20 h-20 object-cover rounded-full mx-auto border-2 border-[#1054AE]"
+                  />
+                )}
+                <div>
+                  <h3 className="text-xl font-bold text-[#F2F7FF]">
+                    {enrollmentComplete.member.first_name} {enrollmentComplete.member.last_name}
+                  </h3>
+                  <p className="text-sm font-mono text-[#BDD0E2] mt-0.5">
+                    {enrollmentComplete.member.member_number}
+                  </p>
                 </div>
-
-                {(flatbedState.status === 'connected' || flatbedState.status === 'scanning') && !wedgeOpen && (
-                  <div
-                    data-testid="usb-flatbed-connected-banner"
-                    className="p-3 rounded-lg bg-[#0C55C0]/10 border border-[#1054AE]/40 flex flex-wrap items-center justify-between gap-2"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <ScanLine className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
-                      <p className="text-xs text-[#F2F7FF] truncate">
-                        {flatbedState.deviceLabel} Ready - Place ID Face-Down On Glass
-                      </p>
-                    </div>
-                    <SatinButton
-                      variant="primary"
-                      size="sm"
-                      disabled={flatbedState.status === 'scanning' || flatbedDecoding}
-                      onClick={handleScanFlatbed}
-                      className="px-3.5 py-2 flex-shrink-0"
-                    >
-                      {(flatbedState.status === 'scanning' || flatbedDecoding)
-                        ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        : <ScanLine className="w-3.5 h-3.5" />}
-                      {flatbedState.status === 'scanning'
-                        ? 'Scanning...'
-                        : flatbedDecoding
-                          ? 'Reading ID...'
-                          : 'Scan ID On Flatbed'}
-                    </SatinButton>
-                  </div>
-                )}
-
-                {serialState.status === 'connected' && flatbedState.status !== 'connected' && flatbedState.status !== 'scanning' && !wedgeOpen && (
-                  <div
-                    data-testid="usb-scanner-connected-banner"
-                    className="p-2.5 rounded-lg bg-[#0C55C0]/10 border border-[#1054AE]/40 flex items-center justify-between gap-2"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Usb className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
-                      <p className="text-xs text-[#F2F7FF] truncate">
-                        {serialState.deviceLabel} Ready ({serialState.baudRate} Baud) - Slide In Barcode Slot Or Swipe MagStripe
-                      </p>
-                    </div>
-                    <SatinButton
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setWedgeOpen(true)}
-                      className="px-3 py-1.5 flex-shrink-0"
-                    >
-                      Settings
-                    </SatinButton>
-                  </div>
-                )}
-
-                {wedgeOpen && (
-                  <div className="space-y-3 pt-1">
-                    {usbSupported && (
-                      <div className="p-3 rounded-lg bg-[#0A1829] border border-[#445E77] space-y-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <ScanLine className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
-                            <span className="text-xs font-semibold text-[#F2F7FF]">
-                              {(flatbedState.status === 'connected' || flatbedState.status === 'scanning')
-                                ? `Connected: ${flatbedState.deviceLabel}`
-                                : 'M280 Flatbed Glass Scanner (USB)'}
-                            </span>
-                          </div>
-                          {(flatbedState.status === 'connected' || flatbedState.status === 'scanning') && (
-                            <SatinButton
-                              variant="secondary"
-                              size="sm"
-                              onClick={handleDisconnectFlatbed}
-                              className="px-3 py-1.5 flex-shrink-0"
-                            >
-                              <Unplug className="w-3.5 h-3.5" /> Disconnect
-                            </SatinButton>
-                          )}
-                        </div>
-
-                        {(flatbedState.status === 'connected' || flatbedState.status === 'scanning') ? (
-                          <>
-                            <SatinButton
-                              variant="primary"
-                              disabled={flatbedState.status === 'scanning' || flatbedDecoding}
-                              onClick={handleScanFlatbed}
-                              data-testid="scan-flatbed-button"
-                              className="w-full py-2.5 px-4 text-sm font-semibold justify-center"
-                            >
-                              {(flatbedState.status === 'scanning' || flatbedDecoding)
-                                ? <Loader2 className="w-4 h-4 animate-spin" />
-                                : <ScanLine className="w-4 h-4" />}
-                              {flatbedState.status === 'scanning'
-                                ? 'Scanning Flatbed...'
-                                : flatbedDecoding
-                                  ? 'Reading ID...'
-                                  : 'Scan ID On Flatbed'}
-                            </SatinButton>
-                            <p className="text-xs text-[#9FB3C8]">
-                              Place Front Or Back Of ID Face-Down On The Glass, Then Click Scan Or Press The Scanner Button.
-                            </p>
-                          </>
-                        ) : (
-                          <>
-                            <SatinButton
-                              variant="primary"
-                              disabled={flatbedState.status === 'connecting'}
-                              onClick={handleConnectFlatbed}
-                              className="w-full py-2.5 px-4 text-xs font-semibold justify-center"
-                            >
-                              {flatbedState.status === 'connecting'
-                                ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                : <Usb className="w-3.5 h-3.5" />}
-                              {flatbedState.status === 'connecting' ? 'Connecting Flatbed...' : 'Connect M280 Flatbed Glass'}
-                            </SatinButton>
-                            <p className="text-xs text-[#9FB3C8]">
-                              Pairs The M280 Glass Imager So You Can Scan IDs Directly Off The Flatbed.
-                            </p>
-                          </>
-                        )}
-
-                        {flatbedError && (
-                          <p className="text-xs text-[#EF4444]" role="alert">{flatbedError}</p>
-                        )}
-                      </div>
-                    )}
-
-                    {serialSupported ? (
-                      <div className="p-3 rounded-lg bg-[#0A1829] border border-[#445E77] space-y-2.5">
-                        <div className="flex items-center gap-2">
-                          <Usb className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
-                          <span className="text-xs font-semibold text-[#F2F7FF]">
-                            {serialState.status === 'connected'
-                              ? `Connected: ${serialState.deviceLabel}`
-                              : 'USB Barcode Slot / MagStripe Reader'}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          {serialState.status === 'connected' ? (
-                            <>
-                              <SatinButton
-                                variant="primary"
-                                size="sm"
-                                disabled={pingingSlot}
-                                onClick={handlePingSlotScanner}
-                                className="px-3.5 py-2"
-                              >
-                                {pingingSlot ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                                {pingingSlot ? 'Testing...' : 'Test Slot Reader'}
-                              </SatinButton>
-                              <SatinButton
-                                variant="secondary"
-                                size="sm"
-                                onClick={handleDisconnectUsbScanner}
-                                className="px-3.5 py-2"
-                              >
-                                <Unplug className="w-3.5 h-3.5" /> Disconnect
-                              </SatinButton>
-                            </>
-                          ) : (
-                            <SatinButton
-                              variant={usbSupported ? 'secondary' : 'primary'}
-                              disabled={serialState.status === 'connecting'}
-                              onClick={handleConnectUsbScanner}
-                              className="w-full py-2.5 px-4 text-xs font-semibold justify-center"
-                            >
-                              {serialState.status === 'connecting'
-                                ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                : <Usb className="w-3.5 h-3.5" />}
-                              {serialState.status === 'connecting' ? 'Connecting...' : 'Connect USB Scanner'}
-                            </SatinButton>
-                          )}
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#9FB3C8]">
-                          <span>
-                            {serialState.status === 'connected'
-                              ? 'Slide ID Through The Narrow Vertical Barcode Slot Or Swipe MagStripe.'
-                              : 'Pairs The Side Barcode Slot And MagStripe Reader (E-Seek / COM).'}
-                          </span>
-                          <SatinButton
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setShowBaudSelect((v) => !v)}
-                            className="px-2.5 py-1 text-[11px]"
-                          >
-                            Speed: {serialBaudRate} Baud
-                          </SatinButton>
-                        </div>
-
-                        {showBaudSelect && (
-                          <label className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#445E77]/60 text-xs text-[#9FB3C8]">
-                            <span>Connection Speed (Advanced)</span>
-                            <select
-                              aria-label="USB Scanner Baud Rate"
-                              value={serialBaudRate}
-                              onChange={(e) => handleBaudRateChange(e.target.value)}
-                              className="px-2.5 py-1.5 bg-[#132A42] border border-[#5A7590] rounded text-xs text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none"
-                            >
-                              {SUPPORTED_BAUD_RATES.map((rate) => (
-                                <option key={rate} value={rate}>
-                                  {rate}{rate === DEFAULT_BAUD_RATE ? ' (E-Seek)' : ''}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        )}
-
-                        {serialState.status === 'connected' && serialActivity && (
-                          <p data-testid="usb-scanner-activity" className="text-[11px] text-[#9FB3C8]">
-                            Last Signal: {serialActivity.byteLength} Bytes
-                            {serialActivity.likelyBaudMismatch ? ' - Unreadable (Check Baud Rate)' : ''}
-                          </p>
-                        )}
-
-                        {serialError && (
-                          <p className="text-xs text-[#EF4444]" role="alert">{serialError}</p>
-                        )}
-                      </div>
-                    ) : (
-                      <p className="text-xs text-[#9FB3C8]">
-                        Direct USB Serial Scanners (Such As E-Seek M280) Require Chrome Or Edge On Mac Or Windows.
-                        On iPad Or Safari, Use Camera Scan Above Or A Bluetooth Keyboard-Wedge Scanner Below.
-                      </p>
-                    )}
-
-                    {(showWedgeInput || (serialState.status !== 'connected' && flatbedState.status !== 'connected' && flatbedState.status !== 'scanning')) ? (
-                      <div className="space-y-1.5">
-                        <p className="text-xs text-[#BDD0E2]">
-                          Keyboard-Wedge Reader (USB/Bluetooth HID): Click The Box Below And Scan The ID.
-                        </p>
-                        <textarea
-                          ref={wedgeRef}
-                          rows={2}
-                          onChange={(e) => handleWedgeInput(e.target.value)}
-                          onBlur={() => { if (wedgeRef.current) wedgeRef.current.value = ''; }}
-                          className="w-full px-3 py-2.5 bg-[#132A42] border border-[#1054AE] rounded-lg text-[#F2F7FF] text-xs font-mono focus:outline-none resize-none"
-                          placeholder="Waiting For The ID Scanner..."
-                          aria-label="ID Scanner Input"
-                        />
-                      </div>
-                    ) : (
-                      <SatinButton
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setShowWedgeInput(true)}
-                        className="px-3 py-1.5 text-xs"
-                      >
-                        Or Use Keyboard-Wedge Reader Box
-                      </SatinButton>
-                    )}
-
-                    <div>
-                      <SatinButton
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => { if (wedgeRef.current) wedgeRef.current.value = ''; setWedgeOpen(false); }}
-                        className="px-3 py-1.5"
-                      >
-                        Hide Scanner Controls
-                      </SatinButton>
-                    </div>
-                  </div>
-                )}
-
-                {idNotice && (
-                  <div className={`p-2.5 rounded-lg flex items-start gap-2 border ${idNotice.tone === 'ok'
-                    ? 'bg-[#0C55C0]/10 border-[#1054AE]/30'
-                    : 'bg-[#1054AE]/10 border-[#1054AE]/30'}`}>
-                    {idNotice.tone === 'ok'
-                      ? <ShieldCheck className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
-                      : <AlertCircle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" />}
-                    <p className="text-xs text-[#F2F7FF]">
-                      {idNotice.text}
-                      {idSource === 'camera' && idNotice.tone === 'ok' && !idImagesAttached.front && !idImagesAttached.back && (
-                        <span className="text-[#9FB3C8]"> Never Saved To Device.</span>
-                      )}
-                    </p>
-                  </div>
-                )}
-
-                {(idImagesAttached.front || idImagesAttached.back) && (
-                  <div
-                    data-testid="id-images-ready-badge"
-                    className="p-2.5 rounded-lg bg-[#0C55C0]/10 border border-[#1054AE]/40 flex items-center justify-between gap-2"
-                  >
-                    <div className="flex items-start gap-2 min-w-0">
-                      <ShieldCheck className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium text-[#F2F7FF]">
-                          ID Images Ready (Club Database Only - Never Saved To Device)
-                        </p>
-                        <p className="text-[11px] text-[#BDD0E2]">{idImagesStatus}</p>
-                      </div>
-                    </div>
-                    <SatinButton
-                      variant="secondary"
-                      size="sm"
-                      onClick={clearPendingIdImages}
-                      className="px-2.5 py-1 text-xs flex-shrink-0"
-                    >
-                      Clear
-                    </SatinButton>
-                  </div>
-                )}
-
-                <div className="border-t border-[#445E77] pt-3">
-                  {showCamera ? (
-                    <div className="space-y-3">
-                      <video ref={videoRef} autoPlay playsInline className="w-full rounded-lg bg-black" />
-                      <div className="flex gap-2">
-                        <SatinButton variant="primary" onClick={capturePhoto} className="flex-1 min-h-[44px]">
-                          <Camera className="w-4 h-4" /> Capture Photo
-                        </SatinButton>
-                        <SatinButton variant="secondary" onClick={stopCamera} className="min-h-[44px]">
-                          Cancel
-                        </SatinButton>
-                      </div>
-                    </div>
-                  ) : form.photo_url ? (
-                    <div className="text-center space-y-2">
-                      <img src={form.photo_url} alt="Member" className="w-32 h-32 object-cover rounded-full mx-auto" />
-                      <SatinButton variant="ghost" size="sm" onClick={() => updateForm('photo_url', '')}>
-                        Remove Photo
-                      </SatinButton>
-                    </div>
-                  ) : (
-                    <SatinButton variant="ghost" onClick={startCamera} className="w-full min-h-[44px]">
-                      <Camera className="w-4 h-4" />
-                      Take Member Photo
-                      <span className="text-xs text-[#9FB3C8]">- Optional</span>
-                    </SatinButton>
-                  )}
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0C55C0]/20 border border-[#1054AE]/50 text-xs font-semibold text-[#F2F7FF]">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>{enrollmentComplete.planName} Active</span>
+                  {enrollmentComplete.expiresAt && <span>· Expires {enrollmentComplete.expiresAt}</span>}
                 </div>
               </SatinPanel>
 
-              {/* Name Fields */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs text-[#BDD0E2] mb-1">First Name *</label>
-                  <input
-                    type="text"
-                    value={form.first_name}
-                    onChange={(e) => updateForm('first_name', e.target.value)}
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
-                    placeholder="John"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-[#BDD0E2] mb-1">Last Name *</label>
-                  <input
-                    type="text"
-                    value={form.last_name}
-                    onChange={(e) => updateForm('last_name', e.target.value)}
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
-                    placeholder="Smith"
-                  />
-                </div>
-              </div>
-
-              {/* DOB */}
-              <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
-                  <Calendar className="w-3 h-3" /> Date Of Birth
-                </label>
-                <input
-                  type="date"
-                  value={form.date_of_birth}
-                  onChange={(e) => updateForm('date_of_birth', e.target.value)}
-                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
-                />
-              </div>
-
-              {/* ID Info */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
-                    <CreditCard className="w-3 h-3" /> ID Type
-                  </label>
-                  <select
-                    value={form.id_type}
-                    onChange={(e) => updateForm('id_type', e.target.value)}
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
-                  >
-                    {ID_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs text-[#BDD0E2] mb-1">ID Number</label>
-                  <input
-                    type="text"
-                    value={form.id_number}
-                    onChange={(e) => updateForm('id_number', e.target.value)}
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
-                    placeholder="DL12345678"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs text-[#BDD0E2] mb-1">Issuing State</label>
-                  <select
-                    value={form.id_state}
-                    onChange={(e) => updateForm('id_state', e.target.value)}
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
-                  >
-                    <option value="">Select...</option>
-                    {US_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs text-[#BDD0E2] mb-1">ID Expiry</label>
-                  <input
-                    type="date"
-                    value={form.id_expiry}
-                    onChange={(e) => updateForm('id_expiry', e.target.value)}
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
-                  />
-                </div>
-              </div>
-            </>
-          )}
-
-          {/* Step 2: Contact, Address & Optional Smarter.Poker Account Link */}
-          {step === 2 && (
-            <>
-              <p className="text-sm text-[#BDD0E2] font-medium">Contact Information</p>
-
-              <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
-                  <Mail className="w-3 h-3" /> Email
-                </label>
-                <input
-                  type="email"
-                  value={form.email}
-                  onChange={(e) => updateForm('email', e.target.value)}
-                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
-                  placeholder="john@example.com"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
-                  <Phone className="w-3 h-3" /> Phone
-                </label>
-                <input
-                  type="tel"
-                  value={form.phone}
-                  onChange={(e) => updateForm('phone', e.target.value)}
-                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
-                  placeholder="(555) 123-4567"
-                />
-              </div>
-
-              <p className="text-sm text-[#BDD0E2] font-medium mt-4 flex items-center gap-1">
-                <MapPin className="w-3 h-3" /> Address
-              </p>
-
-              <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1">Street</label>
-                <input
-                  type="text"
-                  value={form.address_street}
-                  onChange={(e) => updateForm('address_street', e.target.value)}
-                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
-                  placeholder="123 Main St"
-                />
-              </div>
-
-              <div className="grid grid-cols-4 gap-3">
-                <div className="col-span-2">
-                  <label className="block text-xs text-[#BDD0E2] mb-1">City</label>
-                  <input
-                    type="text"
-                    value={form.address_city}
-                    onChange={(e) => updateForm('address_city', e.target.value)}
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
-                    placeholder="City"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-[#BDD0E2] mb-1">State</label>
-                  <select
-                    value={form.address_state}
-                    onChange={(e) => updateForm('address_state', e.target.value)}
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
-                  >
-                    <option value="">--</option>
-                    {US_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs text-[#BDD0E2] mb-1">ZIP</label>
-                  <input
-                    type="text"
-                    value={form.address_zip}
-                    onChange={(e) => updateForm('address_zip', e.target.value)}
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
-                    placeholder="40202"
-                    maxLength={10}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
-                  <FileText className="w-3 h-3" /> Notes
-                </label>
-                <textarea
-                  value={form.notes}
-                  onChange={(e) => updateForm('notes', e.target.value)}
-                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none resize-none"
-                  rows={2}
-                  placeholder="Optional Notes About This Member..."
-                />
-              </div>
-
-              {/* Optional Smarter.Poker Player Account Link */}
-              <SatinPanel depth="inset" className="p-3 space-y-2.5" data-testid="add-member-profile-picker">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5">
-                    <Link2 className="w-3.5 h-3.5 text-[#F2F7FF]" />
-                    Smarter.Poker Player Account (Optional)
-                  </p>
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                    selectedProfile
-                      ? 'bg-[#1054AE]/20 text-[#F2F7FF] border border-[#1054AE]/40'
-                      : 'bg-[#132A42] text-[#9FB3C8] border border-[#445E77]'
-                  }`}>
-                    {selectedProfile ? 'Linked' : 'Unlinked'}
+              <SatinPanel depth="inset" className="p-3.5 space-y-2 text-xs">
+                <div className="flex items-center justify-between text-[#F2F7FF]">
+                  <span className="flex items-center gap-1.5 font-semibold">
+                    <Printer className="w-4 h-4 text-[#F2F7FF]" />
+                    Payment Receipt
+                  </span>
+                  <span className="text-[#BDD0E2]">
+                    {enrollmentComplete.printOutcome?.receiptPrinted ? 'Sent To Printer' : 'Ready To Print'}
                   </span>
                 </div>
-                <p className="text-xs text-[#9FB3C8]">
-                  Link Now For Push Alerts, Waitlist Updates, And Player Rewards.
-                </p>
-
-                {selectedProfile ? (
-                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#132A42] border border-[#1054AE]/60">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-semibold text-[#F2F7FF] truncate flex items-center gap-1.5">
-                        <UserCheck className="w-3.5 h-3.5 text-[#F2F7FF] flex-shrink-0" />
-                        <span>{profileDisplayName(selectedProfile)}</span>
-                      </p>
-                      <p className="text-[11px] text-[#BDD0E2] truncate">
-                        {selectedProfile.username ? `@${selectedProfile.username} · ` : ''}
-                        ID {String(selectedProfile.id).slice(0, 8)}
-                      </p>
-                    </div>
-                    <SatinButton
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setSelectedProfile(null)}
-                      className="min-h-[44px]"
-                    >
-                      Remove
-                    </SatinButton>
+                <div className="flex items-center justify-between text-[#BDD0E2]">
+                  <span>Amount Paid ({paymentMethod.toUpperCase()})</span>
+                  <span className="font-semibold text-[#F2F7FF]">{formatMoney(enrollmentComplete.amountDue)}</span>
+                </div>
+                {enrollmentComplete.changeDue > 0 && (
+                  <div className="flex items-center justify-between text-[#BDD0E2]">
+                    <span>Change Due</span>
+                    <span className="font-semibold text-[#F2F7FF]">{formatMoney(enrollmentComplete.changeDue)}</span>
                   </div>
-                ) : (
-                  <div className="space-y-2">
-                    <div className="relative">
-                      <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        type="text"
-                        value={profileQuery}
-                        onChange={(e) => setProfileQuery(e.target.value)}
-                        placeholder="Search By Username, Display Name, Or Account ID..."
-                        aria-label="Search Smarter.Poker Player Accounts"
-                        className="w-full pl-9 pr-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
-                      />
+                )}
+                <div className="flex items-center justify-between text-[#BDD0E2]">
+                  <span>Confirmed By</span>
+                  <span className="text-[#F2F7FF]">{enrollmentComplete.cashierName}</span>
+                </div>
+              </SatinPanel>
+
+              <SatinPanel depth="inset" className="p-3.5 space-y-2 text-xs">
+                <div className="flex items-center justify-between text-[#F2F7FF]">
+                  <span className="flex items-center gap-1.5 font-semibold">
+                    <QrCode className="w-4 h-4 text-[#F2F7FF]" />
+                    Member QR Code Sticker
+                  </span>
+                  <span className="text-[#BDD0E2]">
+                    {enrollmentComplete.printOutcome?.qrStickerPrinted ? 'Auto-Printed' : 'Ready To Print'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[#F2F7FF] pt-1 border-t border-[#445E77]/50">
+                  <span className="flex items-center gap-1.5 font-semibold">
+                    <Link2 className="w-4 h-4 text-[#F2F7FF]" />
+                    Smarter.Poker Account
+                  </span>
+                  <span className="text-[#BDD0E2] text-right">
+                    {enrollmentComplete.accountLink?.status === 'linked_existing'
+                      ? 'Existing Account Linked & Club Added'
+                      : enrollmentComplete.accountLink?.email_sent
+                        ? 'Signup & Profile Photo Link Emailed'
+                        : 'Invite Created'}
+                  </span>
+                </div>
+              </SatinPanel>
+
+              {enrollmentComplete.member.id_images_upload_warning && (
+                <div role="alert" className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg flex items-center gap-2 text-xs text-[#FCA5A5]">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  <span>{enrollmentComplete.member.id_images_upload_warning}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <SatinButton
+                  variant="secondary"
+                  disabled={Boolean(reprinting)}
+                  onClick={handleReprintReceipt}
+                  className="min-h-[44px] justify-center text-xs"
+                >
+                  {reprinting === 'receipt' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
+                  Reprint Receipt
+                </SatinButton>
+                <SatinButton
+                  variant="secondary"
+                  disabled={Boolean(reprinting)}
+                  onClick={handleReprintQrSticker}
+                  className="min-h-[44px] justify-center text-xs"
+                >
+                  {reprinting === 'qr' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <QrCode className="w-3.5 h-3.5" />}
+                  Reprint QR Sticker
+                </SatinButton>
+              </div>
+            </div>
+
+            <div className="sticky bottom-0 bg-[#0A1829] border-t border-[#445E77] p-4 flex justify-end">
+              <SatinButton variant="primary" onClick={handleClose} className="min-h-[44px] px-8">
+                <Check className="w-4 h-4" /> Done
+              </SatinButton>
+            </div>
+          </>
+        ) : (
+          <>
+            {/* Progress Bar */}
+            <div className="px-4 pt-3">
+              <div className="flex gap-1">
+                {[1, 2, 3, 4].map((s) => (
+                  <div
+                    key={s}
+                    className={`h-1 flex-1 rounded-full transition-colors ${s <= step ? 'bg-[#0C55C0]' : 'bg-[#132A42]'}`}
+                  />
+                ))}
+              </div>
+            </div>
+
+            {/* Error */}
+            {error && (
+              <div role="alert" className="mx-4 mt-3 p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" />
+                <p className="text-sm text-[#EF4444]">{error}</p>
+              </div>
+            )}
+
+            {/* Content */}
+            <div className="p-4 space-y-4">
+              {/* Step 1: ID & Personal Info */}
+              {step === 1 && (
+                <>
+                  <p className="text-sm text-[#BDD0E2] font-medium">Identification</p>
+
+                  {/* ID capture: camera or hardware scanner */}
+                  <SatinPanel depth="inset" className="p-4 space-y-3">
+                    <div className="grid grid-cols-2 gap-3">
+                      <SatinButton
+                        variant="card"
+                        onClick={() => { setIdNotice(null); setShowIdCapture(true); }}
+                        className="py-5 px-3 flex flex-col items-center gap-2 text-center"
+                      >
+                        <ScanLine className="w-7 h-7 text-[#F2F7FF]" />
+                        <span className="text-sm font-medium text-[#F2F7FF]">Scan ID</span>
+                        <span className="text-xs text-[#9FB3C8] text-center">Camera - Front And Back</span>
+                      </SatinButton>
+                      <SatinButton
+                        variant="card"
+                        pressed={wedgeOpen || serialState.status === 'connected' || flatbedState.status === 'connected' || flatbedState.status === 'scanning'}
+                        onClick={() => { setIdNotice(null); setWedgeOpen((open) => !open); }}
+                        className="py-5 px-3 flex flex-col items-center gap-2 text-center"
+                      >
+                        {(flatbedState.status === 'connected' || flatbedState.status === 'scanning' || serialState.status === 'connected')
+                          ? <Usb className="w-7 h-7 text-[#F2F7FF]" />
+                          : <Keyboard className="w-7 h-7 text-[#BDD0E2]" />}
+                        <span className="text-sm font-medium text-[#F2F7FF]">ID Scanner</span>
+                        <span className="text-xs text-[#9FB3C8] text-center">
+                          {(flatbedState.status === 'connected' || flatbedState.status === 'scanning' || serialState.status === 'connected')
+                            ? 'USB Scanner Connected'
+                            : 'USB Or Keyboard Reader'}
+                        </span>
+                      </SatinButton>
                     </div>
-                    {profileSearching && (
-                      <p className="text-xs text-[#BDD0E2] flex items-center gap-1.5">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#F2F7FF]" />
-                        Searching Player Accounts...
-                      </p>
+
+                    {/* Guided Second-Side Flatbed Prompt (Front -> Flip -> Scan Back, or Back -> Flip -> Scan Front) */}
+                    {(needBackScan || needFrontScan) && (
+                      <div
+                        data-testid="flatbed-flip-side-prompt"
+                        className="p-3 rounded-lg bg-[#0C55C0]/15 border border-[#1054AE] space-y-2"
+                      >
+                        <div className="flex items-start gap-2">
+                          <ScanLine className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-[#F2F7FF]">
+                              {needBackScan
+                                ? 'Front Scanned - Now Flip ID To Scan The Back'
+                                : 'Back Barcode Scanned - Now Flip ID To Scan The Front'}
+                            </p>
+                            <p className="text-[11px] text-[#BDD0E2] mt-0.5">
+                              {needBackScan
+                                ? 'Place The Back Of The ID Face-Down On The Glass To Capture The Barcode, License Number, And Back Photo.'
+                                : 'Place The Front Of The ID Face-Down On The Glass To Capture The Member Profile Photo And Front ID Image.'}
+                            </p>
+                          </div>
+                        </div>
+                        {(flatbedState.status === 'connected' || flatbedState.status === 'scanning') && (
+                          <SatinButton
+                            variant="primary"
+                            size="sm"
+                            disabled={flatbedState.status === 'scanning' || flatbedDecoding}
+                            onClick={handleScanFlatbed}
+                            data-testid="scan-second-side-button"
+                            className="w-full py-2 justify-center text-xs font-semibold"
+                          >
+                            {(flatbedState.status === 'scanning' || flatbedDecoding)
+                              ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              : <ScanLine className="w-3.5 h-3.5" />}
+                            {flatbedPrimaryButtonLabel}
+                          </SatinButton>
+                        )}
+                      </div>
                     )}
-                    {profileSearchError && (
-                      <p className="text-xs text-[#EF4444]" role="alert">{profileSearchError}</p>
+
+                    {(flatbedState.status === 'connected' || flatbedState.status === 'scanning') && !wedgeOpen && !needBackScan && !needFrontScan && (
+                      <div
+                        data-testid="usb-flatbed-connected-banner"
+                        className="p-3 rounded-lg bg-[#0C55C0]/10 border border-[#1054AE]/40 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <ScanLine className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                          <p className="text-xs text-[#F2F7FF] truncate">
+                            {flatbedState.deviceLabel} Ready - Place ID Face-Down On Glass
+                          </p>
+                        </div>
+                        <SatinButton
+                          variant="primary"
+                          size="sm"
+                          disabled={flatbedState.status === 'scanning' || flatbedDecoding}
+                          onClick={handleScanFlatbed}
+                          className="px-3.5 py-2 flex-shrink-0"
+                        >
+                          {(flatbedState.status === 'scanning' || flatbedDecoding)
+                            ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            : <ScanLine className="w-3.5 h-3.5" />}
+                          {flatbedPrimaryButtonLabel}
+                        </SatinButton>
+                      </div>
                     )}
-                    {!profileSearching && !profileSearchError && profileQuery.trim().length >= 2 && profileResults.length === 0 && (
-                      <p className="text-xs text-[#9FB3C8]">No Matching Player Accounts Found.</p>
+
+                    {serialState.status === 'connected' && flatbedState.status !== 'connected' && flatbedState.status !== 'scanning' && !wedgeOpen && (
+                      <div
+                        data-testid="usb-scanner-connected-banner"
+                        className="p-2.5 rounded-lg bg-[#0C55C0]/10 border border-[#1054AE]/40 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Usb className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                          <p className="text-xs text-[#F2F7FF] truncate">
+                            {serialState.deviceLabel} Ready ({serialState.baudRate} Baud) - Slide In Barcode Slot Or Swipe MagStripe
+                          </p>
+                        </div>
+                        <SatinButton
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setWedgeOpen(true)}
+                          className="px-3 py-1.5 flex-shrink-0"
+                        >
+                          Settings
+                        </SatinButton>
+                      </div>
                     )}
-                    {profileResults.length > 0 && (
-                      <div className="max-h-44 overflow-y-auto space-y-1.5">
-                        {profileResults.map((p) => {
-                          const taken = Boolean(p.linked_member);
-                          return (
-                            <div
-                              key={p.id}
-                              className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77]"
-                            >
-                              <div className="min-w-0 flex-1">
-                                <p className="text-xs font-semibold text-[#F2F7FF] truncate">{profileDisplayName(p)}</p>
-                                <p className="text-[11px] text-[#9FB3C8] truncate">
-                                  {p.username ? `@${p.username} · ` : ''}
-                                  {String(p.id).slice(0, 8)}
-                                </p>
-                              </div>
-                              {taken ? (
-                                <span className="text-[11px] text-[#9FB3C8] text-right">
-                                  Linked To {p.linked_member.name}
+
+                    {wedgeOpen && (
+                      <div className="space-y-3 pt-1">
+                        {usbSupported && (
+                          <div className="p-3 rounded-lg bg-[#0A1829] border border-[#445E77] space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <ScanLine className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                                <span className="text-xs font-semibold text-[#F2F7FF]">
+                                  {(flatbedState.status === 'connected' || flatbedState.status === 'scanning')
+                                    ? `Connected: ${flatbedState.deviceLabel}`
+                                    : 'M280 Flatbed Glass Scanner (USB)'}
                                 </span>
-                              ) : (
+                              </div>
+                              {(flatbedState.status === 'connected' || flatbedState.status === 'scanning') && (
                                 <SatinButton
-                                  variant="primary"
+                                  variant="secondary"
                                   size="sm"
-                                  onClick={() => {
-                                    setSelectedProfile(p);
-                                    setProfileQuery('');
-                                    setProfileResults([]);
-                                    setProfileSearchError('');
-                                  }}
-                                  className="min-h-[44px]"
+                                  onClick={handleDisconnectFlatbed}
+                                  className="px-3 py-1.5 flex-shrink-0"
                                 >
-                                  Link Account
+                                  <Unplug className="w-3.5 h-3.5" /> Disconnect
                                 </SatinButton>
                               )}
                             </div>
-                          );
-                        })}
+
+                            {(flatbedState.status === 'connected' || flatbedState.status === 'scanning') ? (
+                              <>
+                                <SatinButton
+                                  variant="primary"
+                                  disabled={flatbedState.status === 'scanning' || flatbedDecoding}
+                                  onClick={handleScanFlatbed}
+                                  data-testid="scan-flatbed-button"
+                                  className="w-full py-2.5 px-4 text-sm font-semibold justify-center"
+                                >
+                                  {(flatbedState.status === 'scanning' || flatbedDecoding)
+                                    ? <Loader2 className="w-4 h-4 animate-spin" />
+                                    : <ScanLine className="w-4 h-4" />}
+                                  {flatbedPrimaryButtonLabel}
+                                </SatinButton>
+                                <p className="text-xs text-[#9FB3C8]">
+                                  Place Front Or Back Of ID Face-Down On The Glass, Then Click Scan Or Press The Scanner Button.
+                                </p>
+                              </>
+                            ) : (
+                              <>
+                                <SatinButton
+                                  variant="primary"
+                                  disabled={flatbedState.status === 'connecting'}
+                                  onClick={handleConnectFlatbed}
+                                  className="w-full py-2.5 px-4 text-xs font-semibold justify-center"
+                                >
+                                  {flatbedState.status === 'connecting'
+                                    ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    : <Usb className="w-3.5 h-3.5" />}
+                                  {flatbedState.status === 'connecting' ? 'Connecting Flatbed...' : 'Connect M280 Flatbed Glass'}
+                                </SatinButton>
+                                <p className="text-xs text-[#9FB3C8]">
+                                  Pairs The M280 Glass Imager So You Can Scan IDs Directly Off The Flatbed.
+                                </p>
+                              </>
+                            )}
+
+                            {flatbedError && (
+                              <p className="text-xs text-[#EF4444]" role="alert">{flatbedError}</p>
+                            )}
+                          </div>
+                        )}
+
+                        {serialSupported ? (
+                          <div className="p-3 rounded-lg bg-[#0A1829] border border-[#445E77] space-y-2.5">
+                            <div className="flex items-center gap-2">
+                              <Usb className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                              <span className="text-xs font-semibold text-[#F2F7FF]">
+                                {serialState.status === 'connected'
+                                  ? `Connected: ${serialState.deviceLabel}`
+                                  : 'USB Barcode Slot / MagStripe Reader'}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              {serialState.status === 'connected' ? (
+                                <>
+                                  <SatinButton
+                                    variant="primary"
+                                    size="sm"
+                                    disabled={pingingSlot}
+                                    onClick={handlePingSlotScanner}
+                                    className="px-3.5 py-2"
+                                  >
+                                    {pingingSlot ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                                    {pingingSlot ? 'Testing...' : 'Test Slot Reader'}
+                                  </SatinButton>
+                                  <SatinButton
+                                    variant="secondary"
+                                    size="sm"
+                                    onClick={handleDisconnectUsbScanner}
+                                    className="px-3.5 py-2"
+                                  >
+                                    <Unplug className="w-3.5 h-3.5" /> Disconnect
+                                  </SatinButton>
+                                </>
+                              ) : (
+                                <SatinButton
+                                  variant={usbSupported ? 'secondary' : 'primary'}
+                                  disabled={serialState.status === 'connecting'}
+                                  onClick={handleConnectUsbScanner}
+                                  className="w-full py-2.5 px-4 text-xs font-semibold justify-center"
+                                >
+                                  {serialState.status === 'connecting'
+                                    ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    : <Usb className="w-3.5 h-3.5" />}
+                                  {serialState.status === 'connecting' ? 'Connecting...' : 'Connect USB Scanner'}
+                                </SatinButton>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#9FB3C8]">
+                              <span>
+                                {serialState.status === 'connected'
+                                  ? 'Slide ID Through The Narrow Vertical Barcode Slot Or Swipe MagStripe.'
+                                  : 'Pairs The Side Barcode Slot And MagStripe Reader (E-Seek / COM).'}
+                              </span>
+                              <SatinButton
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setShowBaudSelect((v) => !v)}
+                                className="px-2.5 py-1 text-[11px]"
+                              >
+                                Speed: {serialBaudRate} Baud
+                              </SatinButton>
+                            </div>
+
+                            {showBaudSelect && (
+                              <label className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#445E77]/60 text-xs text-[#9FB3C8]">
+                                <span>Connection Speed (Advanced)</span>
+                                <select
+                                  aria-label="USB Scanner Baud Rate"
+                                  value={serialBaudRate}
+                                  onChange={(e) => handleBaudRateChange(e.target.value)}
+                                  className="px-2.5 py-1.5 bg-[#132A42] border border-[#5A7590] rounded text-xs text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none"
+                                >
+                                  {SUPPORTED_BAUD_RATES.map((rate) => (
+                                    <option key={rate} value={rate}>
+                                      {rate}{rate === DEFAULT_BAUD_RATE ? ' (E-Seek)' : ''}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            )}
+
+                            {serialState.status === 'connected' && serialActivity && (
+                              <p data-testid="usb-scanner-activity" className="text-[11px] text-[#9FB3C8]">
+                                Last Signal: {serialActivity.byteLength} Bytes
+                                {serialActivity.likelyBaudMismatch ? ' - Unreadable (Check Baud Rate)' : ''}
+                              </p>
+                            )}
+
+                            {serialError && (
+                              <p className="text-xs text-[#EF4444]" role="alert">{serialError}</p>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="text-xs text-[#9FB3C8]">
+                            Direct USB Serial Scanners (Such As E-Seek M280) Require Chrome Or Edge On Mac Or Windows.
+                            On iPad Or Safari, Use Camera Scan Above Or A Bluetooth Keyboard-Wedge Scanner Below.
+                          </p>
+                        )}
+
+                        {(showWedgeInput || (serialState.status !== 'connected' && flatbedState.status !== 'connected' && flatbedState.status !== 'scanning')) ? (
+                          <div className="space-y-1.5">
+                            <p className="text-xs text-[#BDD0E2]">
+                              Keyboard-Wedge Reader (USB/Bluetooth HID): Click The Box Below And Scan The ID.
+                            </p>
+                            <textarea
+                              ref={wedgeRef}
+                              rows={2}
+                              onChange={(e) => handleWedgeInput(e.target.value)}
+                              onBlur={() => { if (wedgeRef.current) wedgeRef.current.value = ''; }}
+                              className="w-full px-3 py-2.5 bg-[#132A42] border border-[#1054AE] rounded-lg text-[#F2F7FF] text-xs font-mono focus:outline-none resize-none"
+                              placeholder="Waiting For The ID Scanner..."
+                              aria-label="ID Scanner Input"
+                            />
+                          </div>
+                        ) : (
+                          <SatinButton
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setShowWedgeInput(true)}
+                            className="px-3 py-1.5 text-xs"
+                          >
+                            Or Use Keyboard-Wedge Reader Box
+                          </SatinButton>
+                        )}
+
+                        <div>
+                          <SatinButton
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => { if (wedgeRef.current) wedgeRef.current.value = ''; setWedgeOpen(false); }}
+                            className="px-3 py-1.5"
+                          >
+                            Hide Scanner Controls
+                          </SatinButton>
+                        </div>
                       </div>
                     )}
-                  </div>
-                )}
-              </SatinPanel>
-            </>
-          )}
 
-          {/* Step 3: Membership Tier */}
-          {step === 3 && (
-            <>
-              <p className="text-sm text-[#BDD0E2] font-medium flex items-center gap-1">
-                <Shield className="w-3 h-3" /> Select Membership Tier
-              </p>
+                    {idNotice && (
+                      <div className={`p-2.5 rounded-lg flex items-start gap-2 border ${idNotice.tone === 'ok'
+                        ? 'bg-[#0C55C0]/10 border-[#1054AE]/30'
+                        : 'bg-[#1054AE]/10 border-[#1054AE]/30'}`}>
+                        {idNotice.tone === 'ok'
+                          ? <ShieldCheck className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
+                          : <AlertCircle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" />}
+                        <p className="text-xs text-[#F2F7FF]">
+                          {idNotice.text}
+                          {idSource === 'camera' && idNotice.tone === 'ok' && !idImagesAttached.front && !idImagesAttached.back && (
+                            <span className="text-[#9FB3C8]"> Never Saved To Device.</span>
+                          )}
+                        </p>
+                      </div>
+                    )}
 
-              <div className="space-y-3">
-                {TIERS.map((tier) => {
-                  const selected = form.membership_tier === tier.value;
-                  return (
-                    <SatinButton
-                      key={tier.value}
-                      variant="card"
-                      pressed={selected}
-                      onClick={() => updateForm('membership_tier', tier.value)}
-                      className="w-full p-4"
-                    >
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                          <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
-                            selected ? 'border-[#1054AE] bg-[#0C55C0]' : 'border-[#9FB3C8]'
-                          }`}>
-                            {selected && <Check className="w-3 h-3 text-white" />}
-                          </div>
-                          <div>
-                            <div className="font-semibold text-[#F2F7FF]">{tier.label}</div>
-                            <div className="text-xs text-[#BDD0E2]">{tier.desc}</div>
+                    {(idImagesAttached.front || idImagesAttached.back) && (
+                      <div
+                        data-testid="id-images-ready-badge"
+                        className="p-2.5 rounded-lg bg-[#0C55C0]/10 border border-[#1054AE]/40 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-start gap-2 min-w-0">
+                          <ShieldCheck className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-[#F2F7FF]">
+                              ID Images Ready (Club Database Only - Never Saved To Device)
+                            </p>
+                            <p className="text-[11px] text-[#BDD0E2]">{idImagesStatus}</p>
                           </div>
                         </div>
-                        <div className="w-3 h-3 rounded-full" style={{ backgroundColor: tier.color }} />
+                        <SatinButton
+                          variant="secondary"
+                          size="sm"
+                          onClick={clearPendingIdImages}
+                          className="px-2.5 py-1 text-xs flex-shrink-0"
+                        >
+                          Clear
+                        </SatinButton>
                       </div>
-                    </SatinButton>
-                  );
-                })}
-              </div>
-            </>
-          )}
+                    )}
 
-          {/* Step 4: Review & Confirm */}
-          {step === 4 && (
-            <>
-              <p className="text-sm text-[#BDD0E2] font-medium">Review Member Information</p>
+                    <div className="border-t border-[#445E77] pt-3">
+                      {showCamera ? (
+                        <div className="space-y-3">
+                          <video ref={videoRef} autoPlay playsInline className="w-full rounded-lg bg-black" />
+                          <div className="flex gap-2">
+                            <SatinButton variant="primary" onClick={capturePhoto} className="flex-1 min-h-[44px]">
+                              <Camera className="w-4 h-4" /> Capture Photo
+                            </SatinButton>
+                            <SatinButton variant="secondary" onClick={stopCamera} className="min-h-[44px]">
+                              Cancel
+                            </SatinButton>
+                          </div>
+                        </div>
+                      ) : form.photo_url ? (
+                        <div className="text-center space-y-2">
+                          <img src={form.photo_url} alt="Member" className="w-28 h-28 object-cover rounded-full mx-auto border-2 border-[#1054AE]" />
+                          <p className="text-[11px] text-[#9FB3C8]">
+                            Member Profile Photo (Players Can Also Update This Anytime In Smarter.Poker)
+                          </p>
+                          <div className="flex items-center justify-center gap-2">
+                            <SatinButton variant="secondary" size="sm" onClick={startCamera}>
+                              <Camera className="w-3.5 h-3.5" /> Retake Photo
+                            </SatinButton>
+                            <SatinButton variant="ghost" size="sm" onClick={() => updateForm('photo_url', '')}>
+                              Remove Photo
+                            </SatinButton>
+                          </div>
+                        </div>
+                      ) : (
+                        <SatinButton variant="ghost" onClick={startCamera} className="w-full min-h-[44px]">
+                          <Camera className="w-4 h-4" />
+                          Take Member Photo
+                          <span className="text-xs text-[#9FB3C8]">- Auto-Grabbed From ID Scan Or Optional Camera</span>
+                        </SatinButton>
+                      )}
+                    </div>
+                  </SatinPanel>
 
-              <SatinPanel depth="inset" className="p-4 space-y-3">
-                {form.photo_url && (
-                  <div className="text-center">
-                    <img src={form.photo_url} alt="Member" className="w-24 h-24 object-cover rounded-full mx-auto border-2 border-[#445E77]" />
+                  {/* Name Fields */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-[#BDD0E2] mb-1">First Name *</label>
+                      <input
+                        type="text"
+                        value={form.first_name}
+                        onChange={(e) => updateForm('first_name', e.target.value)}
+                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
+                        placeholder="John"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[#BDD0E2] mb-1">Last Name *</label>
+                      <input
+                        type="text"
+                        value={form.last_name}
+                        onChange={(e) => updateForm('last_name', e.target.value)}
+                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
+                        placeholder="Smith"
+                      />
+                    </div>
                   </div>
-                )}
 
-                <div className="text-center">
-                  <h3 className="text-xl font-bold text-[#F2F7FF]">{form.first_name} {form.last_name}</h3>
-                  <span
-                    className="inline-block mt-1 px-3 py-1 rounded-full text-xs font-medium"
-                    style={{
-                      backgroundColor: `${TIERS.find((t) => t.value === form.membership_tier)?.color || '#BDD0E2'}20`,
-                      color: TIERS.find((t) => t.value === form.membership_tier)?.color || '#BDD0E2',
-                    }}
-                  >
-                    {TIERS.find((t) => t.value === form.membership_tier)?.label} Member
-                  </span>
-                </div>
+                  {/* DOB */}
+                  <div>
+                    <label className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
+                      <Calendar className="w-3 h-3" /> Date Of Birth
+                    </label>
+                    <input
+                      type="date"
+                      value={form.date_of_birth}
+                      onChange={(e) => updateForm('date_of_birth', e.target.value)}
+                      className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
+                    />
+                  </div>
 
-                <div className="grid grid-cols-2 gap-2 text-sm">
-                  {form.date_of_birth && (
-                    <div><span className="text-[#9FB3C8]">DOB:</span> <span className="text-[#F2F7FF]">{form.date_of_birth}</span></div>
-                  )}
-                  {form.id_number && (
-                    <div><span className="text-[#9FB3C8]">ID:</span> <span className="text-[#F2F7FF]">{form.id_number}</span></div>
-                  )}
-                  {form.email && (
-                    <div><span className="text-[#9FB3C8]">Email:</span> <span className="text-[#F2F7FF]">{form.email}</span></div>
-                  )}
-                  {form.phone && (
-                    <div><span className="text-[#9FB3C8]">Phone:</span> <span className="text-[#F2F7FF]">{form.phone}</span></div>
-                  )}
-                  {form.address_city && (
+                  {/* ID Info */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
+                        <CreditCard className="w-3 h-3" /> ID Type
+                      </label>
+                      <select
+                        value={form.id_type}
+                        onChange={(e) => updateForm('id_type', e.target.value)}
+                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
+                      >
+                        {ID_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[#BDD0E2] mb-1">ID Number</label>
+                      <input
+                        type="text"
+                        value={form.id_number}
+                        onChange={(e) => updateForm('id_number', e.target.value)}
+                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
+                        placeholder="DL12345678"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-[#BDD0E2] mb-1">Issuing State</label>
+                      <select
+                        value={form.id_state}
+                        onChange={(e) => updateForm('id_state', e.target.value)}
+                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
+                      >
+                        <option value="">Select...</option>
+                        {US_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[#BDD0E2] mb-1">ID Expiry</label>
+                      <input
+                        type="date"
+                        value={form.id_expiry}
+                        onChange={(e) => updateForm('id_expiry', e.target.value)}
+                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* Step 2: Mandatory Contact Info, Address & Clean Smarter.Poker Account Link */}
+              {step === 2 && (
+                <>
+                  <p className="text-sm text-[#BDD0E2] font-medium">Contact Information</p>
+
+                  <div>
+                    <label className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
+                      <Mail className="w-3 h-3" /> Email *
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={form.email}
+                      onChange={(e) => updateForm('email', e.target.value)}
+                      className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
+                      placeholder="john@example.com"
+                    />
+                    {form.email.trim().length > 0 && !emailReady ? (
+                      <p className="text-[11px] text-[#FCA5A5] mt-1">Enter A Valid Email Address To Continue.</p>
+                    ) : (
+                      <p className="text-[11px] text-[#9FB3C8] mt-1">
+                        Sends A Smarter.Poker Signup &amp; Profile Photo Link (Existing Smarter.Poker Members Auto-Connect To This Club).
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
+                      <Phone className="w-3 h-3" /> Phone *
+                    </label>
+                    <input
+                      type="tel"
+                      required
+                      value={form.phone}
+                      onChange={(e) => updateForm('phone', e.target.value)}
+                      className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
+                      placeholder="(555) 123-4567"
+                    />
+                    {!phoneReady && (
+                      <p className="text-[11px] text-[#FCA5A5] mt-1">
+                        {form.phone.trim().length > 0
+                          ? `Enter A Complete 10-Digit Phone Number (${phoneDigits(form.phone).length}/10 Digits).`
+                          : 'Complete Phone Number Is Required To Continue.'}
+                      </p>
+                    )}
+                  </div>
+
+                  <p className="text-sm text-[#BDD0E2] font-medium mt-4 flex items-center gap-1">
+                    <MapPin className="w-3 h-3" /> Address
+                  </p>
+
+                  <div>
+                    <label className="block text-xs text-[#BDD0E2] mb-1">Street</label>
+                    <input
+                      type="text"
+                      value={form.address_street}
+                      onChange={(e) => updateForm('address_street', e.target.value)}
+                      className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
+                      placeholder="123 Main St"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-3">
                     <div className="col-span-2">
-                      <span className="text-[#9FB3C8]">Address:</span>{' '}
-                      <span className="text-[#F2F7FF]">
-                        {form.address_street}{form.address_street && ', '}{form.address_city}, {form.address_state} {form.address_zip}
+                      <label className="block text-xs text-[#BDD0E2] mb-1">City</label>
+                      <input
+                        type="text"
+                        value={form.address_city}
+                        onChange={(e) => updateForm('address_city', e.target.value)}
+                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
+                        placeholder="City"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[#BDD0E2] mb-1">State</label>
+                      <select
+                        value={form.address_state}
+                        onChange={(e) => updateForm('address_state', e.target.value)}
+                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
+                      >
+                        <option value="">--</option>
+                        {US_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[#BDD0E2] mb-1">ZIP</label>
+                      <input
+                        type="text"
+                        value={form.address_zip}
+                        onChange={(e) => updateForm('address_zip', e.target.value)}
+                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
+                        placeholder="40202"
+                        maxLength={10}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
+                      <FileText className="w-3 h-3" /> Notes
+                    </label>
+                    <textarea
+                      value={form.notes}
+                      onChange={(e) => updateForm('notes', e.target.value)}
+                      className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none resize-none"
+                      rows={2}
+                      placeholder="Optional Notes About This Member..."
+                    />
+                  </div>
+
+                  {/* Smarter.Poker Player Account Link (Displayed by Name + Birth Month & Year) */}
+                  <SatinPanel depth="inset" className="p-3 space-y-2.5" data-testid="add-member-profile-picker">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5">
+                        <Link2 className="w-3.5 h-3.5 text-[#F2F7FF]" />
+                        Smarter.Poker Player Account (Optional)
+                      </p>
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        selectedProfile
+                          ? 'bg-[#1054AE]/20 text-[#F2F7FF] border border-[#1054AE]/40'
+                          : 'bg-[#132A42] text-[#9FB3C8] border border-[#445E77]'
+                      }`}>
+                        {selectedProfile ? 'Linked' : 'Unlinked'}
                       </span>
                     </div>
-                  )}
-                  {selectedProfile && (
-                    <div className="col-span-2">
-                      <span className="text-[#9FB3C8]">Player Account:</span>{' '}
-                      <span className="text-[#F2F7FF] font-medium">
-                        {profileDisplayName(selectedProfile)}{selectedProfile.username ? ` (@${selectedProfile.username})` : ''}
-                      </span>
+                    <p className="text-xs text-[#9FB3C8]">
+                      Link Now By Name &amp; Birth Month/Year, Or Leave Unlinked To Auto-Match Or Email A Signup Link.
+                    </p>
+
+                    {selectedProfile ? (
+                      <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#132A42] border border-[#1054AE]/60">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-[#F2F7FF] truncate flex items-center gap-1.5">
+                            <UserCheck className="w-3.5 h-3.5 text-[#F2F7FF] flex-shrink-0" />
+                            <span>{profileDisplayName(selectedProfile)}</span>
+                          </p>
+                          <p className="text-[11px] text-[#BDD0E2] truncate">
+                            {profileBirthSubtitle(selectedProfile)}
+                          </p>
+                        </div>
+                        <SatinButton
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setSelectedProfile(null)}
+                          className="min-h-[44px]"
+                        >
+                          Remove
+                        </SatinButton>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="relative">
+                          <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={profileQuery}
+                            onChange={(e) => setProfileQuery(e.target.value)}
+                            placeholder="Search By Player Name..."
+                            aria-label="Search Smarter.Poker Player Accounts"
+                            className="w-full pl-9 pr-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                          />
+                        </div>
+                        {profileSearching && (
+                          <p className="text-xs text-[#BDD0E2] flex items-center gap-1.5">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#F2F7FF]" />
+                            Searching Player Accounts...
+                          </p>
+                        )}
+                        {profileSearchError && (
+                          <p className="text-xs text-[#EF4444]" role="alert">{profileSearchError}</p>
+                        )}
+                        {!profileSearching && !profileSearchError && profileQuery.trim().length >= 2 && profileResults.length === 0 && (
+                          <p className="text-xs text-[#9FB3C8]">No Matching Player Accounts Found.</p>
+                        )}
+                        {profileResults.length > 0 && (
+                          <div className="max-h-44 overflow-y-auto space-y-1.5">
+                            {profileResults.map((p) => {
+                              const taken = Boolean(p.linked_member);
+                              return (
+                                <div
+                                  key={p.id}
+                                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77]"
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-xs font-semibold text-[#F2F7FF] truncate">{profileDisplayName(p)}</p>
+                                    <p className="text-[11px] text-[#9FB3C8] truncate">
+                                      {profileBirthSubtitle(p)}
+                                    </p>
+                                  </div>
+                                  {taken ? (
+                                    <span className="text-[11px] text-[#9FB3C8] text-right">
+                                      Linked To {p.linked_member.name}
+                                    </span>
+                                  ) : (
+                                    <SatinButton
+                                      variant="primary"
+                                      size="sm"
+                                      onClick={() => {
+                                        setSelectedProfile(p);
+                                        setProfileQuery('');
+                                        setProfileResults([]);
+                                        setProfileSearchError('');
+                                      }}
+                                      className="min-h-[44px]"
+                                    >
+                                      Link Account
+                                    </SatinButton>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </SatinPanel>
+                </>
+              )}
+
+              {/* Step 3: Mandatory Paid Membership Plan Selection (with Live Prices, No "No Plan") */}
+              {step === 3 && (
+                <>
+                  <div className="flex items-center justify-between">
+                    <p className="text-sm text-[#BDD0E2] font-medium flex items-center gap-1.5">
+                      <Shield className="w-3.5 h-3.5" /> Select Membership Plan *
+                    </p>
+                    <span className="text-[11px] text-[#9FB3C8]">Membership Purchase Required</span>
+                  </div>
+
+                  {plansLoading ? (
+                    <div className="py-8 flex items-center justify-center gap-2 text-sm text-[#BDD0E2]">
+                      <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" />
+                      <span>Loading Membership Plans...</span>
+                    </div>
+                  ) : plansError ? (
+                    <SatinPanel depth="inset" className="p-4 space-y-3 text-center">
+                      <p className="text-xs text-[#FCA5A5]" role="alert">{plansError}</p>
+                      <SatinButton variant="secondary" size="sm" onClick={loadMembershipPlans}>
+                        <RefreshCw className="w-3.5 h-3.5" /> Retry Loading Plans
+                      </SatinButton>
+                    </SatinPanel>
+                  ) : (
+                    <div className="space-y-3" data-testid="membership-plan-options">
+                      {plans.map((plan) => {
+                        const selected = String(selectedPlanId) === String(plan.planId);
+                        return (
+                          <SatinButton
+                            key={plan.planId}
+                            variant="card"
+                            pressed={selected}
+                            onClick={() => {
+                              setSelectedPlanId(plan.planId);
+                              updateForm('membership_tier', plan.tier);
+                            }}
+                            data-testid={`membership-plan-option-${plan.tier}`}
+                            className="w-full p-4"
+                          >
+                            <div className="flex items-center justify-between gap-3 w-full">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${
+                                  selected ? 'border-[#1054AE] bg-[#0C55C0]' : 'border-[#9FB3C8]'
+                                }`}>
+                                  {selected && <Check className="w-3 h-3 text-white" />}
+                                </div>
+                                <div className="text-left min-w-0">
+                                  <div className="font-semibold text-[#F2F7FF] truncate">{plan.label}</div>
+                                  <div className="text-xs text-[#BDD0E2] truncate">{plan.description}</div>
+                                </div>
+                              </div>
+                              <div className="text-right flex-shrink-0">
+                                <div className="text-base font-bold text-[#F2F7FF]">{formatMoney(plan.price)}</div>
+                                <div className="text-[10px] text-[#9FB3C8] uppercase">{plan.tier}</div>
+                              </div>
+                            </div>
+                          </SatinButton>
+                        );
+                      })}
                     </div>
                   )}
-                </div>
+                </>
+              )}
 
-                {(idImagesAttached.front || idImagesAttached.back) && (
-                  <div
-                    data-testid="review-id-images-ready-badge"
-                    className="p-2.5 rounded-lg bg-[#0C55C0]/10 border border-[#1054AE]/40 flex items-center justify-between gap-2"
-                  >
-                    <div className="flex items-start gap-2 min-w-0">
-                      <ShieldCheck className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium text-[#F2F7FF]">
-                          ID Images Ready (Club Database Only - Never Saved To Device)
+              {/* Step 4: Collect Payment, Employee PIN, Instant Receipt & Account Creation */}
+              {step === 4 && (
+                <>
+                  <p className="text-sm text-[#BDD0E2] font-medium">Collect Payment &amp; Confirm Member</p>
+
+                  {/* Compact Member Summary */}
+                  <SatinPanel depth="inset" className="p-3.5 space-y-2.5">
+                    <div className="flex items-center gap-3">
+                      {form.photo_url ? (
+                        <img src={form.photo_url} alt="Member" className="w-12 h-12 object-cover rounded-full border border-[#445E77] flex-shrink-0" />
+                      ) : (
+                        <div className="w-12 h-12 rounded-full bg-[#132A42] border border-[#445E77] flex items-center justify-center flex-shrink-0">
+                          <User className="w-5 h-5 text-[#BDD0E2]" />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <h3 className="text-base font-bold text-[#F2F7FF] truncate">{form.first_name} {form.last_name}</h3>
+                        <p className="text-xs text-[#BDD0E2] truncate">{form.email} · {form.phone}</p>
+                        {form.id_number && (
+                          <p className="text-[11px] text-[#9FB3C8] truncate">
+                            ID: {form.id_number}{form.id_state ? ` (${form.id_state})` : ''}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {selectedProfile && (
+                      <div className="text-xs text-[#BDD0E2] pt-1.5 border-t border-[#445E77]/50">
+                        <span className="text-[#9FB3C8]">Player Account:</span>{' '}
+                        <span className="text-[#F2F7FF] font-medium">
+                          {profileDisplayName(selectedProfile)}
+                          {selectedProfile.birth_month_year ? ` (${selectedProfile.birth_month_year})` : ''}
+                        </span>
+                      </div>
+                    )}
+
+                    {(idImagesAttached.front || idImagesAttached.back) && (
+                      <div
+                        data-testid="review-id-images-ready-badge"
+                        className="p-2.5 rounded-lg bg-[#0C55C0]/10 border border-[#1054AE]/40 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-start gap-2 min-w-0">
+                          <ShieldCheck className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-[#F2F7FF]">
+                              ID Images Ready (Club Database Only - Never Saved To Device)
+                            </p>
+                            <p className="text-[11px] text-[#BDD0E2]">{idImagesStatus}</p>
+                          </div>
+                        </div>
+                        <SatinButton
+                          variant="secondary"
+                          size="sm"
+                          onClick={clearPendingIdImages}
+                          className="px-2.5 py-1 text-xs flex-shrink-0"
+                        >
+                          Clear
+                        </SatinButton>
+                      </div>
+                    )}
+                  </SatinPanel>
+
+                  {/* Payment Collection Card */}
+                  <SatinPanel depth="inset" className="p-4 space-y-3.5" data-testid="enrollment-payment-panel">
+                    <div className="flex items-center justify-between pb-2.5 border-b border-[#445E77]/60">
+                      <div>
+                        <p className="text-xs text-[#9FB3C8]">Membership Plan</p>
+                        <p className="text-sm font-bold text-[#F2F7FF]">{selectedPlan?.label || 'Membership'}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-xs text-[#9FB3C8]">Amount Due</p>
+                        <p className="text-xl font-bold text-[#F2F7FF]" data-testid="enrollment-amount-due">
+                          {formatMoney(selectedPlan?.price || 0)}
                         </p>
-                        <p className="text-[11px] text-[#BDD0E2]">{idImagesStatus}</p>
                       </div>
                     </div>
-                    <SatinButton
-                      variant="secondary"
-                      size="sm"
-                      onClick={clearPendingIdImages}
-                      className="px-2.5 py-1 text-xs flex-shrink-0"
-                    >
-                      Clear
-                    </SatinButton>
-                  </div>
-                )}
-              </SatinPanel>
-            </>
-          )}
-        </div>
 
-        {/* Footer / Navigation */}
-        <div className="sticky bottom-0 bg-[#0A1829] border-t border-[#445E77] p-4 flex items-center justify-between">
-          {step > 1 ? (
-            <SatinButton variant="ghost" disabled={submitting} onClick={prevStep} className="min-h-[44px]">
-              <ChevronLeft className="w-4 h-4" /> Back
-            </SatinButton>
-          ) : (
-            <div />
-          )}
+                    {/* Payment Method */}
+                    <div>
+                      <label className="block text-xs text-[#BDD0E2] mb-1.5">Payment Method *</label>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {CASH_TX_PAYMENT_METHOD_OPTIONS.map((m) => (
+                          <SatinButton
+                            key={m.value}
+                            variant={paymentMethod === m.value ? 'primary' : 'secondary'}
+                            size="sm"
+                            onClick={() => { setPaymentMethod(m.value); setError(''); }}
+                            className="py-2 text-xs justify-center"
+                          >
+                            {m.label}
+                          </SatinButton>
+                        ))}
+                      </div>
+                    </div>
 
-          {step < 4 ? (
-            <SatinButton variant="primary" onClick={nextStep} className="min-h-[44px] px-6">
-              Next <ChevronRight className="w-4 h-4" />
-            </SatinButton>
-          ) : (
-            <SatinButton variant="primary" onClick={handleSubmit} disabled={submitting} className="min-h-[44px] px-6">
-              {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-              {submitting ? 'Saving…' : 'Create Member'}
-            </SatinButton>
-          )}
-        </div>
+                    {/* Amount Collected */}
+                    <div>
+                      <label className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
+                        <DollarSign className="w-3 h-3" /> Payment Amount Collected *
+                      </label>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        step="0.01"
+                        min={selectedPlan?.price || 0}
+                        value={amountCollected}
+                        onChange={(e) => { setAmountCollected(e.target.value); setError(''); }}
+                        aria-label="Payment Amount Collected"
+                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm font-semibold focus:border-[#1054AE] focus:outline-none"
+                      />
+                      {paymentMethod === 'cash' && changeDue > 0 && (
+                        <p className="text-xs text-[#F2F7FF] font-semibold mt-1">
+                          Change Due To Member: {formatMoney(changeDue)}
+                        </p>
+                      )}
+                      {amountCollected !== '' && !collectedValid && (
+                        <p className="text-[11px] text-[#FCA5A5] mt-1">
+                          Payment Collected Must Be At Least {formatMoney(selectedPlan?.price || 0)}.
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Employee PIN Confirmation */}
+                    <div>
+                      <label className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
+                        <Lock className="w-3 h-3" /> Employee PIN (Confirm Payment Accepted) *
+                      </label>
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        value={staffPin}
+                        onChange={(e) => { setStaffPin(e.target.value.replace(/\D/g, '').slice(0, 6)); setError(''); }}
+                        placeholder="Enter 4-6 Digit Staff PIN"
+                        aria-label="Employee PIN"
+                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm tracking-widest font-mono focus:border-[#1054AE] focus:outline-none"
+                      />
+                      <p className="text-[11px] text-[#9FB3C8] mt-1">
+                        Confirming Your PIN Posts Payment, Prints The Receipt, Creates The Account, And Auto-Prints The Member QR Code Sticker.
+                      </p>
+                    </div>
+                  </SatinPanel>
+                </>
+              )}
+            </div>
+
+            {/* Footer / Navigation */}
+            <div className="sticky bottom-0 bg-[#0A1829] border-t border-[#445E77] p-4 flex items-center justify-between gap-2">
+              {step > 1 ? (
+                <SatinButton variant="ghost" disabled={submitting} onClick={prevStep} className="min-h-[44px]">
+                  <ChevronLeft className="w-4 h-4" /> Back
+                </SatinButton>
+              ) : (
+                <div />
+              )}
+
+              {step < 4 ? (
+                <SatinButton
+                  variant="primary"
+                  disabled={nextDisabled}
+                  onClick={nextStep}
+                  className="min-h-[44px] px-6"
+                >
+                  Next <ChevronRight className="w-4 h-4" />
+                </SatinButton>
+              ) : (
+                <SatinButton
+                  variant="primary"
+                  onClick={handleSubmit}
+                  disabled={submitting || !step4Ready}
+                  className="min-h-[44px] px-5"
+                >
+                  {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                  {submitting ? 'Processing Payment...' : 'Confirm Payment & Create Account'}
+                </SatinButton>
+              )}
+            </div>
+          </>
+        )}
       </SatinDialog>
 
       <IdCaptureModal
         isOpen={showIdCapture}
         onClose={() => setShowIdCapture(false)}
-        onComplete={({ fields, meta, source, idImages }) => applyIdFields(fields, meta, source, idImages)}
+        onComplete={({ fields, meta, source, idImages, portraitPhotoUrl }) => applyIdFields(
+          fields,
+          meta,
+          source,
+          idImages,
+          { portraitPhotoUrl: portraitPhotoUrl || null, isBarcode: source === 'camera' && Boolean(meta?.via !== 'face') },
+        )}
         onUseHardwareScanner={() => setWedgeOpen(true)}
         onReleaseFaceReader={releaseFaceReader}
       />

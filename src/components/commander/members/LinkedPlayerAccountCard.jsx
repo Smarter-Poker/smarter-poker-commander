@@ -13,7 +13,12 @@ import useDebounce from '../../../hooks/useDebounce';
 
 function profileTitle(profile) {
   if (!profile) return 'Smarter.Poker Player';
-  return profile.display_name || profile.full_name || profile.username || 'Smarter.Poker Player';
+  return profile.display_full_name || profile.full_name || profile.display_name || profile.username || 'Smarter.Poker Player';
+}
+
+function profileBirthSubtitle(profile) {
+  if (profile?.birth_month_year) return `Born ${profile.birth_month_year}`;
+  return 'Birthdate Not On File';
 }
 
 function profileInitials(profile) {
@@ -210,8 +215,7 @@ export default function LinkedPlayerAccountCard({
           <div className="flex-1 min-w-0">
             <p className="text-sm font-semibold text-[#F2F7FF] truncate">{profileTitle(linkedProfile)}</p>
             <p className="text-xs text-[#BDD0E2] truncate">
-              {linkedProfile?.username ? `@${linkedProfile.username} · ` : ''}
-              ID {String(member.user_id).slice(0, 8)}
+              {profileBirthSubtitle(linkedProfile)}
             </p>
           </div>
           {canManage && (
@@ -290,7 +294,7 @@ export default function LinkedPlayerAccountCard({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search By Username, Display Name, Or Account ID..."
+              placeholder="Search By Player Name..."
               aria-label="Search Smarter.Poker Player Accounts"
               className="w-full pl-9 pr-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:outline-none focus:border-[#1054AE]"
             />
@@ -325,8 +329,7 @@ export default function LinkedPlayerAccountCard({
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-[#F2F7FF] truncate">{profileTitle(p)}</p>
                       <p className="text-xs text-[#BDD0E2] truncate">
-                        {p.username ? `@${p.username} · ` : ''}
-                        {String(p.id).slice(0, 8)}
+                        {profileBirthSubtitle(p)}
                       </p>
                     </div>
                     {isCurrent ? (

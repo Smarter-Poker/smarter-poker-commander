@@ -173,6 +173,80 @@ export function encodeEphemeralIdCanvas(sourceCanvas, options = {}) {
 }
 
 /**
+ * Crop the standard US Driver's License portrait headshot region from a
+ * rectified front ID canvas or RGBA crop (`{ data, width, height }`) and
+ * encode it as a compact JPEG data URL (`data:image/jpeg;base64,...`) fit
+ * within 320x320 max at quality 0.84. Collapses every temporary canvas and
+ * wipes copied pixel buffers in finally.
+ *
+ * @param {HTMLCanvasElement | { data: Uint8ClampedArray, width: number, height: number }} sourceCanvas
+ * @param {{ xRatio?: number, yRatio?: number, wRatio?: number, hRatio?: number, maxDim?: number, quality?: number }} [opts]
+ * @returns {string | null}
+ */
+export function encodeIdPortraitPhoto(sourceCanvas, opts = {}) {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+    if (!sourceCanvas) return null;
+    const width = Number(sourceCanvas.width);
+    const height = Number(sourceCanvas.height);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 16 || height < 16) return null;
+
+    const {
+        xRatio = 0.03,
+        yRatio = 0.16,
+        wRatio = 0.30,
+        hRatio = 0.66,
+        maxDim = 320,
+        quality = 0.84,
+    } = opts || {};
+
+    const sx = Math.max(0, Math.min(width - 1, Math.round(width * xRatio)));
+    const sy = Math.max(0, Math.min(height - 1, Math.round(height * yRatio)));
+    const cw = Math.max(1, Math.min(width - sx, Math.round(width * wRatio)));
+    const ch = Math.max(1, Math.min(height - sy, Math.round(height * hRatio)));
+    const target = computeTargetSize(cw, ch, maxDim);
+
+    let srcCanvas = null;
+    let outCanvas = null;
+    let rgbaCopy = null;
+
+    try {
+        let drawSource = sourceCanvas;
+        if (sourceCanvas.data && ArrayBuffer.isView(sourceCanvas.data)) {
+            const expectedLen = width * height * 4;
+            if (sourceCanvas.data.length < expectedLen) return null;
+            srcCanvas = document.createElement('canvas');
+            srcCanvas.width = width;
+            srcCanvas.height = height;
+            const srcCtx = srcCanvas.getContext && srcCanvas.getContext('2d');
+            if (!srcCtx || typeof srcCtx.putImageData !== 'function') return null;
+            rgbaCopy = new Uint8ClampedArray(sourceCanvas.data.buffer, sourceCanvas.data.byteOffset, expectedLen).slice();
+            const imageData = makeImageData(srcCtx, rgbaCopy, width, height);
+            srcCtx.putImageData(imageData, 0, 0);
+            drawSource = srcCanvas;
+        }
+
+        outCanvas = document.createElement('canvas');
+        outCanvas.width = target.width;
+        outCanvas.height = target.height;
+        const outCtx = outCanvas.getContext && outCanvas.getContext('2d');
+        if (!outCtx || typeof outCtx.drawImage !== 'function') return null;
+        outCtx.imageSmoothingEnabled = true;
+        outCtx.imageSmoothingQuality = 'high';
+        outCtx.drawImage(drawSource, sx, sy, cw, ch, 0, 0, target.width, target.height);
+
+        const base64 = extractJpegBase64(outCanvas, quality);
+        if (!base64) return null;
+        return `${JPEG_DATA_URL_PREFIX}${base64}`;
+    } catch (_err) {
+        return null;
+    } finally {
+        wipeBuffer(rgbaCopy);
+        collapseCanvas(outCanvas);
+        collapseCanvas(srcCanvas);
+    }
+}
+
+/**
  * Validate an encoded ID image payload shape before handing it off.
  *
  * @param {*} img

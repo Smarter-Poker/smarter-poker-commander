@@ -233,14 +233,17 @@ describe('B-29: the cashier reaches the TD Results screen and nothing else under
   });
 });
 
-describe('O-8: a new member starts with no paid plan', () => {
-  it('AddMemberModal offers No Plan first and defaults to it', () => {
-    const src = read(`${VENDOR}/components/commander/members/AddMemberModal.jsx`);
-    expect(src).toMatch(/const TIERS = \[\n\s*\{ value: 'standard', label: 'No Plan'/);
-    expect(src).not.toMatch(/membership_tier: 'daily'/);
-    const defaults = src.match(/const EMPTY_FORM = \{([\s\S]*?)\n\};/)?.[1] || '';
-    expect(defaults).toMatch(/membership_tier: 'standard'/);
-    expect(src).toMatch(/const \[form, setForm\] = useState\(EMPTY_FORM\)/);
-    expect(src).toMatch(/setForm\(EMPTY_FORM\)/);
+describe('O-8: a new member purchases a configured paid plan (no free No Plan enrollment)', () => {
+  it('AddMemberModal removes No Plan, loads priced plans from membership-plans, and collects PIN-verified payment before creation', () => {
+    const vendorSrc = read(`${VENDOR}/components/commander/members/AddMemberModal.jsx`);
+    const localSrc = read('src/components/commander/members/AddMemberModal.jsx');
+    for (const src of [vendorSrc, localSrc]) {
+      expect(src).not.toMatch(/label:\s*'No Plan'/);
+      expect(src).toContain('/api/commander/membership-plans');
+      expect(src).toMatch(/const \[form, setForm\] = useState\(EMPTY_FORM\)/);
+      expect(src).toMatch(/setForm\(EMPTY_FORM\)/);
+    }
+    expect(localSrc).toContain('/api/commander/members/enroll');
+    expect(localSrc).toContain('autoPrintEnrollmentDocs');
   });
 });

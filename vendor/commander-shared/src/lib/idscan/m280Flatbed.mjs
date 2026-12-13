@@ -289,11 +289,13 @@ export function renderM280FrameToCanvases(rgba, width, height, info = DEFAULT_M2
  * of a flatbed card canvas. The M280v2 native 272 DPI (892x564) color frame is
  * sharp optically, but 2x grayscale + portrait-free text-zone cropping dramatically
  * improves both Tesseract card-face OCR and ZXing PDF417 barcode decoding.
+ * Pass `channel: 'green'` to isolate red-ink fields (such as Illinois `4d DLN`):
+ * red ink absorbs green light strongly while the card background stays bright.
  * Caller MUST dispose the returned canvas (width = 0, height = 0).
  */
 export function buildEnhancedFlatbedCanvas(
     sourceCanvas,
-    { xRatio = 0, yRatio = 0, wRatio = 1, hRatio = 1, scale = 2, pctLow = 0, pctHigh = 0 } = {},
+    { xRatio = 0, yRatio = 0, wRatio = 1, hRatio = 1, scale = 2, pctLow = 0, pctHigh = 0, channel = 'luma' } = {},
 ) {
     if (typeof document === 'undefined' || !sourceCanvas) return null;
     const sw = Number(sourceCanvas.width) || 0;
@@ -313,10 +315,13 @@ export function buildEnhancedFlatbedCanvas(
     const pixelCount = cw * ch;
     const lum = new Uint8Array(pixelCount);
     const hist = new Uint32Array(256);
+    const useGreenChannel = channel === 'green';
 
     for (let i = 0; i < pixelCount; i += 1) {
         const off = i * 4;
-        const y = Math.max(0, Math.min(255, Math.round(0.299 * data[off] + 0.587 * data[off + 1] + 0.114 * data[off + 2])));
+        const y = useGreenChannel
+            ? data[off + 1]
+            : Math.max(0, Math.min(255, Math.round(0.299 * data[off] + 0.587 * data[off + 1] + 0.114 * data[off + 2])));
         lum[i] = y;
         hist[y] += 1;
     }
@@ -496,7 +501,43 @@ export async function decodeM280FlatbedFrame(
                     ? await readLicenceFace(rightZone2x, { psm: '6' })
                     : null;
                 const passFull = await readLicenceFace(fullEnhanced || baseCanvas, { psm: '3' });
-                return mergeFlatbedFaceResults(passRight, passFull);
+                let merged = mergeFlatbedFaceResults(passRight, passFull);
+
+                const hadPartialText = Boolean(
+                    merged.fields.first_name
+                    || merged.fields.last_name
+                    || merged.fields.date_of_birth
+                    || merged.fields.id_state
+                    || merged.fields.id_expiry
+                    || merged.fields.address_street
+                    || merged.fields.address_city
+                    || (passRight && passRight.reason === 'not-enough-identity')
+                    || (passFull && passFull.reason === 'not-enough-identity'),
+                );
+
+                // Targeted red-ink green-channel 2x pass on the upper-right header
+                // zone whenever id_number is missing after luma OCR (e.g. Illinois
+                // red-ink 4d DLN) and this orientation showed real card text.
+                if (!merged.fields.id_number && (merged.ok || hadPartialText)) {
+                    const redInkZone2x = track(
+                        buildEnhancedFlatbedCanvas(baseCanvas, {
+                            xRatio: 0.24,
+                            yRatio: 0.0,
+                            wRatio: 0.76,
+                            hRatio: 0.48,
+                            scale: 2,
+                            pctLow: 0.01,
+                            pctHigh: 0.01,
+                            channel: 'green',
+                        }),
+                    );
+                    if (redInkZone2x) {
+                        const passRedInk = await readLicenceFace(redInkZone2x, { psm: '6' });
+                        merged = mergeFlatbedFaceResults(merged, passRedInk);
+                    }
+                }
+
+                return merged;
             };
 
             const upright = await readOrientation(rendered.croppedCanvas, full2x);
@@ -504,6 +545,7 @@ export async function decodeM280FlatbedFrame(
                 return {
                     ok: true,
                     mode: 'face',
+                    orientation: 'upright',
                     fields: upright.fields,
                     meta: upright.meta || {},
                     confidence: upright.confidence,
@@ -515,6 +557,7 @@ export async function decodeM280FlatbedFrame(
                 return {
                     ok: true,
                     mode: 'face',
+                    orientation: 'rotated180',
                     fields: flipped.fields,
                     meta: flipped.meta || {},
                     confidence: flipped.confidence,
@@ -700,7 +743,7 @@ export function createM280FlatbedScanner({
             return await openDevice(chosen);
         } catch (err) {
             const classified = classifyFlatbedError(err);
-            if (!silent && !classified.cancelled && typeof onError === 'function') {
+            if (!classified.cancelled && typeof onError === 'function') {
                 onError(classified.message);
             }
             return { ok: false, cancelled: classified.cancelled, error: classified.message };
