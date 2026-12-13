@@ -105,6 +105,170 @@ export function formatLoginBridgeReport({ results, hub, commander, check_latenci
 }
 
 /**
+ * Critical API 5xx Canary Checks.
+ *
+ * Probes high-impact Commander auth and cage endpoints for HTTP 5xx or
+ * malformed-JSON regressions without mutating production data or spending any
+ * venue PIN lockout budget. Safe in both production and PROBE_LOCAL=1 builds:
+ *   - POST /api/commander/staff/verify-pin returns HTTP 200 { success: true,
+ *     data: { valid: false } } immediately for non-alphanumeric venue_id before
+ *     touching Supabase or rate-limit counters.
+ *   - POST /api/commander/cashier/prepaid and PUT /api/commander/members/<uuid>
+ *     return HTTP 401/403 JSON in guardStaff before touching Supabase.
+ *
+ * Never throws on transport or timeout failures; returns { ok, results,
+ * failures, check_latencies_ms }.
+ */
+export async function runCriticalApiCanaryChecks({
+  commander = DEFAULTS.commander,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = DEFAULTS.timeoutMs,
+  requestId = '',
+} = {}) {
+  const baseUrl = String(commander || DEFAULTS.commander).replace(/\/+$/, '');
+  const timeout = Number(timeoutMs || DEFAULTS.timeoutMs);
+  const fetcher = typeof fetchImpl === 'function' ? fetchImpl : fetch;
+  const reqId = requestId ? String(requestId).slice(0, 128) : '';
+
+  const checks = [
+    {
+      code: 'commander_canary_verify_pin',
+      name: 'critical API canary: staff/verify-pin responds 200 valid=false (no 5xx)',
+      url: `${baseUrl}/api/commander/staff/verify-pin`,
+      method: 'POST',
+      body: JSON.stringify({ venue_id: 'canary invalid!@#', pin_code: '0000' }),
+      evaluate: ({ status, json }) => {
+        const hasValidJson = json !== null && typeof json === 'object';
+        if (status >= 500) {
+          return { ok: false, detail: `HTTP ${status} server error` };
+        }
+        if (status !== 200) {
+          return { ok: false, detail: `expected 200, got status=${status}` };
+        }
+        if (!hasValidJson || json.success !== true || json.data?.valid !== false) {
+          return {
+            ok: false,
+            detail: `status=200 malformed or unexpected JSON (success=${String(json?.success)} valid=${String(json?.data?.valid)})`,
+          };
+        }
+        return { ok: true, detail: 'status=200 valid=false' };
+      },
+    },
+    {
+      code: 'commander_canary_cashier_prepaid',
+      name: 'critical API canary: cashier/prepaid enforces auth (401/403 JSON, no 5xx)',
+      url: `${baseUrl}/api/commander/cashier/prepaid`,
+      method: 'POST',
+      body: '{}',
+      evaluate: ({ status, json }) => {
+        const hasValidJson = json !== null && typeof json === 'object';
+        if (status >= 500) {
+          return { ok: false, detail: `HTTP ${status} server error` };
+        }
+        if (status !== 401 && status !== 403) {
+          return { ok: false, detail: `expected 401 or 403, got status=${status}` };
+        }
+        if (!hasValidJson) {
+          return { ok: false, detail: `status=${status} malformed non-JSON body` };
+        }
+        return { ok: true, detail: `status=${status}` };
+      },
+    },
+    {
+      code: 'commander_canary_member_update',
+      name: 'critical API canary: members/[id] PUT enforces auth (401/403 JSON, no 5xx)',
+      url: `${baseUrl}/api/commander/members/00000000-0000-0000-0000-000000000000`,
+      method: 'PUT',
+      body: '{}',
+      evaluate: ({ status, json }) => {
+        const hasValidJson = json !== null && typeof json === 'object';
+        if (status >= 500) {
+          return { ok: false, detail: `HTTP ${status} server error` };
+        }
+        if (status !== 401 && status !== 403) {
+          return { ok: false, detail: `expected 401 or 403, got status=${status}` };
+        }
+        if (!hasValidJson) {
+          return { ok: false, detail: `status=${status} malformed non-JSON body` };
+        }
+        return { ok: true, detail: `status=${status}` };
+      },
+    },
+  ];
+
+  const results = [];
+  const checkLatenciesMs = {};
+
+  for (const check of checks) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeout);
+    const started = Date.now();
+    const headers = { 'content-type': 'application/json' };
+    if (reqId) headers['x-request-id'] = reqId;
+    try {
+      const res = await fetcher(check.url, {
+        method: check.method,
+        redirect: 'manual',
+        headers,
+        body: check.body,
+        signal: ctl.signal,
+      });
+      let json = null;
+      if (typeof res?.text === 'function') {
+        const text = await res.text();
+        try {
+          json = JSON.parse(text);
+        } catch {
+          json = null;
+        }
+      } else if (typeof res?.json === 'function') {
+        try {
+          json = await res.json();
+        } catch {
+          json = null;
+        }
+      }
+      const durationMs = Date.now() - started;
+      const status = Number(res?.status || 0);
+      const verdict = check.evaluate({ status, json });
+      checkLatenciesMs[check.code] = durationMs;
+      results.push({
+        leg: 'structural',
+        name: check.name,
+        ok: verdict.ok,
+        detail: verdict.detail,
+        warnOnly: false,
+        code: check.code,
+        duration_ms: durationMs,
+      });
+    } catch (error) {
+      const durationMs = Date.now() - started;
+      const probeError = new ProbeRequestError(check.url, error, durationMs, ctl.signal.aborted);
+      checkLatenciesMs[check.code] = durationMs;
+      results.push({
+        leg: 'structural',
+        name: check.name,
+        ok: false,
+        detail: probeError.message,
+        warnOnly: false,
+        code: check.code,
+        duration_ms: durationMs,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const failed = results.filter((row) => !row.ok);
+  return {
+    ok: failed.length === 0,
+    results,
+    failures: failed,
+    check_latencies_ms: checkLatenciesMs,
+  };
+}
+
+/**
  * @param {object} [opts]
  * @param {string} [opts.hub]
  * @param {string} [opts.commander]
@@ -336,6 +500,21 @@ export async function runLoginBridgeProbe(opts = {}) {
       record(leg, 'health exposes auth booleans', false, 'deploy predates this probe - redeploy');
     }
 
+    // 6. Critical API 5xx Canary Checks (safe in both local and remote modes;
+    //    no production data mutated and zero venue PIN lockout budget spent).
+    const canaryReport = await runCriticalApiCanaryChecks({
+      commander: CMD,
+      fetchImpl: typeof opts.fetchImpl === 'function' ? opts.fetchImpl : fetch,
+      timeoutMs: TIMEOUT_MS,
+      requestId: REQUEST_ID,
+    });
+    for (const row of canaryReport.results) {
+      record(row.leg, row.name, row.ok, row.detail, {
+        warnOnly: false,
+        code: row.code,
+        durationMs: row.duration_ms,
+      });
+    }
   }
 
   async function hubStructuralLeg() {

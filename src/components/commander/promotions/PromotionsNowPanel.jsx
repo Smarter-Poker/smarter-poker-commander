@@ -223,7 +223,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
         onChanged?.();
         await load();
       } else if (approverPin) {
-        setDualCustodyError(err?.message || 'Second Staff PIN Rejected');
+        setDualCustodyError(err?.message || 'Second Staff PIN Or Badge QR Rejected');
       } else {
         setMessage({ ok: false, text: err?.message || 'Action Failed' });
         await load();

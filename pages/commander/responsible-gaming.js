@@ -482,7 +482,15 @@ export default function ResponsibleGaming() {
     }
   }, [venueId, checkSinglePlayer]);
 
+  const skipNextDebounceRef = useRef(false);
+  const checkSinglePlayerRef = useRef(checkSinglePlayer);
+  checkSinglePlayerRef.current = checkSinglePlayer;
+
   useEffect(() => {
+    if (skipNextDebounceRef.current) {
+      skipNextDebounceRef.current = false;
+      return;
+    }
     if (debouncedSearchQuery && debouncedSearchQuery.trim()) {
       executeSearch(debouncedSearchQuery);
     } else {
@@ -624,15 +632,27 @@ export default function ResponsibleGaming() {
       event.preventDefault();
       try {
         let member = null;
+        let scanStatus = 200;
+        let scanErrMsg = '';
+        let scanCode = '';
         if (isDriverLicenseScan(parsed)) {
           const { parseAamva } = await import('../../vendor/commander-shared/src/lib/idscan/aamva.mjs');
           const rec = parseAamva(parsed.raw);
+          const idNum = String(rec?.fields?.id_number || '').trim().toLowerCase();
+          const first = String(rec?.fields?.first_name || '').trim().toLowerCase();
+          const last = String(rec?.fields?.last_name || '').trim().toLowerCase();
           const term = String(rec?.fields?.id_number || `${rec?.fields?.first_name || ''} ${rec?.fields?.last_name || ''}`).trim();
           if (term) {
             const res = await commanderFetch(`/api/commander/members?venue_id=${encodeURIComponent(venueId)}&search=${encodeURIComponent(term)}&limit=10`);
             const json = await readJson(res);
             const rows = asArray(apiData(json).members);
-            member = rows[0] || null;
+            // Match strictly by id_number or exact first + last name (never blind rows[0])
+            member = rows.find((m) =>
+              (idNum && m.id_number && String(m.id_number).trim().toLowerCase() === idNum) ||
+              (first && last &&
+                String(m.first_name || '').trim().toLowerCase() === first &&
+                String(m.last_name || '').trim().toLowerCase() === last)
+            ) || null;
           }
         } else {
           const code = parsed.code || parsed.raw;
@@ -641,16 +661,22 @@ export default function ResponsibleGaming() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false }),
           });
+          scanStatus = res.status;
           const json = await readJson(res);
+          scanCode = String(json?.code || '').toUpperCase();
+          scanErrMsg =
+            (typeof json?.error === 'string' && json.error.trim()) ||
+            (json?.error && typeof json.error.message === 'string' && json.error.message.trim()) ||
+            '';
           member = apiData(json).member || null;
         }
         if (!member?.id) {
           playScanTone('error');
-          setToast({ type: 'error', text: 'Member Not Found For Responsible Gaming Check' });
+          setToast({ type: 'error', text: scanErrMsg || 'Member Not Found For Responsible Gaming Check' });
           return;
         }
         const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
-        playScanTone('success');
+        const isScanRestricted = scanStatus === 403 || ['SELF_EXCLUDED', 'MEMBER_BANNED', 'MEMBER_SUSPENDED'].includes(scanCode);
         recordScanTelemetry({
           venueId,
           eventType: 'rg_qr_scan',
@@ -658,13 +684,30 @@ export default function ResponsibleGaming() {
           memberId: member.id,
         });
         if (activeTabRef.current === 'enroll') {
+          playScanTone(isScanRestricted ? 'error' : 'success');
           selectMemberForEnrollmentRef.current?.(member);
-          setToast({ type: 'success', text: `Loaded ${fullName} For Exclusion Or Spending Limits` });
+          setToast({
+            type: isScanRestricted ? 'error' : 'success',
+            text: isScanRestricted
+              ? (scanErrMsg || `ALERT: ${fullName} Is Restricted / Excluded`)
+              : `Loaded ${fullName} For Exclusion Or Spending Limits`,
+          });
         } else {
           setActiveTab('check');
+          skipNextDebounceRef.current = true;
           setSearchQuery(fullName);
-          executeSearchRef.current?.(member.member_number || member.qr_code || fullName);
-          setToast({ type: 'success', text: `Checked Responsible Gaming Status For ${fullName}` });
+          const checked = await checkSinglePlayerRef.current?.(member);
+          const isAlert = isScanRestricted || Boolean(checked?.is_excluded || checked?.is_venue_banned || checked?.can_play === false);
+          playScanTone(isAlert ? 'error' : 'success');
+          if (checked) {
+            setSearchResult({ found: true, players: [checked], query: fullName });
+          }
+          setToast({
+            type: isAlert ? 'error' : 'success',
+            text: isAlert
+              ? (scanErrMsg || `ALERT: ${fullName} Is Excluded Or Banned - Do Not Seat`)
+              : `Clear: ${fullName} Passed Responsible Gaming Check`,
+          });
         }
       } catch {
         playScanTone('error');

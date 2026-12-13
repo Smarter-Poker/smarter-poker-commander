@@ -142,7 +142,15 @@ export default function SystemHealthOpsPanel({ venueId }) {
     };
   }, [venueId, loadHealth]);
 
-  if (forbidden) return null;
+  // Non-managers cannot view manager-only System Health Ops, but still need the
+  // Socket Mobile S740 Diagnostics Tester, Bench Checklist, and Setup Sheet.
+  if (forbidden) {
+    return (
+      <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] p-4">
+        <ScannerHardwarePanel />
+      </section>
+    );
+  }
 
   const alerts = asArray(report?.alerts);
   const missedHeartbeats = asArray(report?.missed_heartbeat_alerts);
