@@ -22,6 +22,13 @@ export const TV_REALTIME_EVENTS = Object.freeze([
   'dealer_rotation',
   'force_reload',
   'identify',
+  'seat_call',
+  'must_move_call',
+  'tournament_moment',
+  'high_hand_celebration',
+  'jackpot_hit',
+  'commissioning_grid',
+  'capture_proof',
   'calibrate',
   'test_audio',
   'hard_repair',
@@ -34,6 +41,15 @@ const LOCAL_BROADCAST_CHANNEL = 'commander-tv-realtime';
 export function tvVenueChannelName(venueId) {
   const id = String(venueId ?? '').trim();
   return id ? `commander-tv-venue-${id}` : '';
+}
+
+/** True when a device-targeted Realtime payload (identify, commissioning_grid, capture_proof) targets this display. */
+export function matchesIdentifyTarget(payload, deviceId) {
+  if (!payload || typeof payload !== 'object') return false;
+  if (payload.all === true) return true;
+  const target = String(payload.device_id || '').trim();
+  if (!target) return true;
+  return Boolean(deviceId) && target === String(deviceId).trim();
 }
 
 /**
@@ -122,7 +138,16 @@ function subscribeVenueChannel(venueId, listener, onStatus) {
         }
         ch.subscribe((status) => {
           const isSub = status === 'SUBSCRIBED';
+          const wasConnected = entry.connected;
           entry.connected = isSub;
+          if (
+            typeof window !== 'undefined' &&
+            (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || (wasConnected && status === 'CLOSED'))
+          ) {
+            try {
+              window.dispatchEvent(new CustomEvent('commander-tv-ws-reconnect', { detail: { venueId: key, status } }));
+            } catch { /* ignore */ }
+          }
           entry.statusWatchers.forEach((w) => {
             try { w(isSub); } catch { /* ignore */ }
           });

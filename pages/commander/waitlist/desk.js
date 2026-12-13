@@ -63,6 +63,23 @@ const triggerAnnounceSeatReady = (payload, opts) => (
     .then((m) => Boolean(m.announceSeatReady?.(payload, opts)))
     .catch(() => false)
 );
+const triggerTvSeatCallBroadcast = (vid, payload) => {
+  if (!vid) return;
+  Promise.all([
+    import('../../../src/lib/commander/tvRealtime'),
+    import('../../../src/lib/commander/displayPrivacy'),
+  ])
+    .then(([rt, priv]) => {
+      const maskedName = priv.displayPlayerName
+        ? priv.displayPlayerName(payload?.player_name || '', false)
+        : '';
+      rt.broadcastTvSignal?.(vid, 'seat_call', {
+        ...payload,
+        player_name: maskedName,
+      });
+    })
+    .catch(() => {});
+};
 
 
 // Default customization (shared with displays/waitlist.js, #SmarterDesign Standard swatches).
@@ -644,6 +661,11 @@ export default function WaitlistDesk() {
         },
         { playChime: false }
       );
+      triggerTvSeatCallBroadcast(venueId, {
+        player_name: entry.player_name,
+        table_number: callPayload.entry?.called_table_number ?? entry.called_table_number ?? null,
+        game_label: `${String(entry.game_type || '').toUpperCase()} ${entry.stakes || ''}`.trim(),
+      });
       busEmit.waitlistPlayerCalled(entry.player_name, entry.game_type);
       await fetchData();
       broadcastChange('waitlist');

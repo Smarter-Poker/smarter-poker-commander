@@ -162,6 +162,8 @@ const IPV4_RE = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?
 const NATIVE_VER_RE = /^[0-9A-Za-z._-]{1,24}$/;
 const UNVERSIONED = new Set(['', 'local', 'dev', 'unknown']);
 const WAKE_LOCK_STATES = new Set(['screen+video', 'screen', 'video', 'pending', 'active', 'none', 'starting', 'failed']);
+const TELEMETRY_HEALTH_STATUSES = new Set(['healthy', 'degraded']);
+const TELEMETRY_DEGRADED_REASONS = new Set(['low_fps', 'high_latency', 'ws_drops', 'low_ram']);
 const VALID_TEXT_SCALES = new Set([100, 112, 125]);
 
 /** Sanitize heartbeat telemetry stored in commander_table_displays.config.telemetry. */
@@ -219,6 +221,19 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
   const rawNativeVer = typeof raw.native_app_version === 'string' ? raw.native_app_version.trim() : '';
   const nativeAppVersion = NATIVE_VER_RE.test(rawNativeVer) ? rawNativeVer : '';
 
+  const fpsNum = raw.fps !== undefined && raw.fps !== null && raw.fps !== '' ? Number(raw.fps) : NaN;
+  const fps = Number.isFinite(fpsNum) && fpsNum >= 0 && fpsNum <= 240 ? Number(fpsNum.toFixed(1)) : null;
+  const heapNum = raw.heap_mb !== undefined && raw.heap_mb !== null && raw.heap_mb !== '' ? Number(raw.heap_mb) : NaN;
+  const heapMb = Number.isFinite(heapNum) && heapNum >= 0 && heapNum <= 16384 ? Number(heapNum.toFixed(1)) : null;
+  const wsNum = raw.ws_reconnects !== undefined && raw.ws_reconnects !== null && raw.ws_reconnects !== '' ? Number(raw.ws_reconnects) : NaN;
+  const wsReconnects = Number.isFinite(wsNum) && wsNum >= 0 ? Math.min(9999, Math.floor(wsNum)) : null;
+  const p95Num = raw.api_p95_ms !== undefined && raw.api_p95_ms !== null && raw.api_p95_ms !== '' ? Number(raw.api_p95_ms) : NaN;
+  const apiP95Ms = Number.isFinite(p95Num) && p95Num >= 0 ? Math.min(120000, Math.round(p95Num)) : null;
+  const healthRaw = typeof raw.health_status === 'string' ? raw.health_status.trim().toLowerCase() : '';
+  const healthStatus = TELEMETRY_HEALTH_STATUSES.has(healthRaw) ? healthRaw : '';
+  const reasonRaw = typeof raw.degraded_reason === 'string' ? raw.degraded_reason.trim().toLowerCase() : '';
+  const degradedReason = TELEMETRY_DEGRADED_REASONS.has(reasonRaw) ? reasonRaw : null;
+
   if (
     !versionRaw &&
     !effectiveSha &&
@@ -232,6 +247,12 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
     overscanPct === null &&
     !hasFireTv &&
     !hasAudioUnlocked &&
+    fps === null &&
+    heapMb === null &&
+    wsReconnects === null &&
+    apiP95Ms === null &&
+    !healthStatus &&
+    degradedReason === null &&
     !hasFsRecovery &&
     textScale === null &&
     dataAgeSec === null &&
@@ -258,6 +279,12 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
     ...(overscanPct !== null ? { overscan_pct: overscanPct } : {}),
     ...(hasFireTv ? { is_fire_tv: raw.is_fire_tv } : {}),
     ...(hasAudioUnlocked ? { audio_unlocked: raw.audio_unlocked } : {}),
+    ...(fps !== null ? { fps } : {}),
+    ...(heapMb !== null ? { heap_mb: heapMb } : {}),
+    ...(wsReconnects !== null ? { ws_reconnects: wsReconnects } : {}),
+    ...(apiP95Ms !== null ? { api_p95_ms: apiP95Ms } : {}),
+    ...(healthStatus ? { health_status: healthStatus } : {}),
+    ...(degradedReason !== null ? { degraded_reason: degradedReason } : {}),
     ...(hasFsRecovery ? { fullscreen_recovery_required: raw.fullscreen_recovery_required } : {}),
     ...(textScale !== null ? { text_scale: textScale } : {}),
     ...(dataAgeSec !== null ? { data_age_sec: dataAgeSec } : {}),

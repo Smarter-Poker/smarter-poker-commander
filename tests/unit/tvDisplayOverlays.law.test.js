@@ -26,16 +26,21 @@ const TV_DISPLAY_PAGES = [
   'pages/commander/displays/announcements.js',
   'pages/commander/displays/tables.js',
   'pages/commander/displays/floor-wallboard.js',
+  'pages/commander/displays/cashier-customer.js',
   'pages/commander/displays/live-clock.js',
+  'pages/commander/displays/l-bar.js',
+  'pages/commander/lobby.js',
   'pages/commander/tournaments/[id]/clock-display.js',
+  'pages/commander/tournaments/[id]/seating-display.js',
+  'pages/commander/tournaments/[id]/structure-display.js',
 ];
 
 const REQUIRED_OVERLAYS = ['TvEmergencyOverlay', 'TvTakeoverOverlay', 'TvDimOverlay'];
 
 /**
- * Scan JSX tags for <TvOrientationFrame>, </TvOrientationFrame>, and overlay
- * mounts, reporting whether each overlay mount occurred inside or outside an
- * open <TvOrientationFrame>.
+ * Scan JSX tags for <TvOrientationFrame>, </TvOrientationFrame>, <TvDisplayShell>,
+ * and overlay mounts, reporting whether each overlay mount occurred inside or
+ * outside an open <TvOrientationFrame>.
  */
 export function inspectTvOverlayPlacement(source) {
   const tokenRe = /<(\/)?(TvOrientationFrame|TvEmergencyOverlay|TvTakeoverOverlay|TvDimOverlay)\b([^>]*)>/g;
@@ -72,6 +77,12 @@ export function inspectTvOverlayPlacement(source) {
   return { frameCount, unclosedFrames: frameDepth, mounts };
 }
 
+function inspectTvShellMounts(source) {
+  const openTags = [...source.matchAll(/<TvDisplayShell\b[\s\S]*?>/g)].map((m) => m[0]);
+  const closeCount = (source.match(/<\/TvDisplayShell>/g) || []).length;
+  return { openTags, closeCount };
+}
+
 describe('Law: every TV display page mounts Emergency, Takeover & Dim overlays outside TvOrientationFrame', () => {
   it('parser self-test detects an overlay mounted inside TvOrientationFrame', () => {
     const badJsx = `
@@ -90,39 +101,48 @@ describe('Law: every TV display page mounts Emergency, Takeover & Dim overlays o
     expect(report.mounts.TvTakeoverOverlay.outside).toBe(1);
   });
 
+  it('TvDisplayShell wraps content in TvOrientationFrame and mounts all 3 TV overlays outside it with deviceConfig', () => {
+    const shellSrc = read('src/components/commander/displays/TvDisplayShell.jsx');
+    const report = inspectTvOverlayPlacement(shellSrc);
+    expect(report.frameCount).toBe(1);
+    expect(report.unclosedFrames).toBe(0);
+    for (const overlay of REQUIRED_OVERLAYS) {
+      expect(report.mounts[overlay].inside, `TvDisplayShell must NOT mount <${overlay}> inside <TvOrientationFrame>`).toBe(0);
+      expect(report.mounts[overlay].outside, `TvDisplayShell must mount <${overlay}> outside <TvOrientationFrame>`).toBe(1);
+    }
+    for (const tag of report.mounts.TvTakeoverOverlay.tags) {
+      expect(tag).toContain('deviceConfig={deviceConfig}');
+    }
+  });
+
   for (const pagePath of TV_DISPLAY_PAGES) {
-    it(`${pagePath} mounts all 3 TV overlays outside TvOrientationFrame and passes deviceConfig to TvTakeoverOverlay`, () => {
+    it(`${pagePath} mounts all 3 TV overlays outside TvOrientationFrame via TvDisplayShell and passes deviceConfig`, () => {
       const src = read(pagePath);
-      const report = inspectTvOverlayPlacement(src);
+      const shell = inspectTvShellMounts(src);
+      const inline = inspectTvOverlayPlacement(src);
 
-      expect(report.frameCount, `${pagePath} must wrap display in <TvOrientationFrame>`).toBeGreaterThanOrEqual(1);
-      expect(report.unclosedFrames, `${pagePath} has unclosed <TvOrientationFrame>`).toBe(0);
-
+      expect(inline.unclosedFrames, `${pagePath} has unclosed <TvOrientationFrame>`).toBe(0);
       for (const overlay of REQUIRED_OVERLAYS) {
-        expect(
-          report.mounts[overlay].inside,
-          `${pagePath} must NOT mount <${overlay}> inside <TvOrientationFrame>`
-        ).toBe(0);
-        expect(
-          report.mounts[overlay].outside,
-          `${pagePath} must mount <${overlay}> outside <TvOrientationFrame>`
-        ).toBeGreaterThanOrEqual(1);
+        expect(inline.mounts[overlay].inside, `${pagePath} must NOT mount <${overlay}> inside <TvOrientationFrame>`).toBe(0);
       }
 
-      for (const tag of report.mounts.TvTakeoverOverlay.tags) {
-        expect(
-          tag,
-          `${pagePath} must pass deviceConfig={deviceConfig} to <TvTakeoverOverlay>`
-        ).toContain('deviceConfig={deviceConfig}');
+      if (shell.openTags.length > 0) {
+        expect(shell.openTags.length, `${pagePath} must close every <TvDisplayShell>`).toBe(shell.closeCount);
+        for (const tag of shell.openTags) {
+          expect(tag, `${pagePath} must pass deviceConfig={deviceConfig} to <TvDisplayShell>`).toContain('deviceConfig={deviceConfig}');
+        }
+      } else {
+        expect(inline.frameCount, `${pagePath} must wrap display in <TvDisplayShell> or <TvOrientationFrame>`).toBeGreaterThanOrEqual(1);
+        for (const overlay of REQUIRED_OVERLAYS) {
+          expect(inline.mounts[overlay].outside).toBeGreaterThanOrEqual(1);
+        }
       }
     });
   }
 
   it('pages/commander/displays/tables.js covers BOTH locked table kiosk and all-tables branches', () => {
-    const report = inspectTvOverlayPlacement(read('pages/commander/displays/tables.js'));
-    expect(report.frameCount).toBe(2);
-    expect(report.mounts.TvEmergencyOverlay.outside).toBe(2);
-    expect(report.mounts.TvTakeoverOverlay.outside).toBe(2);
-    expect(report.mounts.TvDimOverlay.outside).toBe(2);
+    const shell = inspectTvShellMounts(read('pages/commander/displays/tables.js'));
+    expect(shell.openTags.length).toBe(2);
+    expect(shell.closeCount).toBe(2);
   });
 });

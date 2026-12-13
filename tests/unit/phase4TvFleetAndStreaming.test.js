@@ -846,6 +846,9 @@ describe('Item #20: Bilingual Wall TV Display Rotation (EN / ES)', () => {
     expect(hubSrc).toContain('Bilingual TV Display (EN / ES)');
     expect(hubSrc).toContain('set_bilingual_mode');
 
+    const shellSrc = read('src/components/commander/displays/TvDisplayShell.jsx');
+    expect(shellSrc, 'TvDisplayShell wraps TvOrientationFrame').toContain('<TvOrientationFrame');
+
     for (const pagePath of [
       'pages/commander/displays/waitlist.js',
       'pages/commander/displays/announcements.js',
@@ -858,7 +861,10 @@ describe('Item #20: Bilingual Wall TV Display Rotation (EN / ES)', () => {
       const src = read(pagePath);
       expect(src, pagePath).toContain('useVenueBilingualMode');
       expect(src, pagePath).toContain('requestElementFullscreen');
-      expect(src, pagePath).toContain('<TvOrientationFrame');
+      expect(
+        src.includes('<TvOrientationFrame') || src.includes('<TvDisplayShell'),
+        `${pagePath} must render TvOrientationFrame directly or via TvDisplayShell`
+      ).toBe(true);
     }
   });
 });
@@ -894,6 +900,7 @@ describe('Phase 5 Hardening: Audio Profiles, Full Bilingual Coverage, Takeover R
     expect(read('src/components/commander/displays/TvAudioProfileEditor.jsx')).toContain('audio_chimes');
     expect(read('pages/commander/displays/waitlist.js')).toMatch(/triggerTvAudioAlert\(\s*'waitlist_call'/);
     expect(read('pages/commander/tournaments/[id]/clock-display.js')).toContain('isWithinTvQuietHours');
+    expect(read('src/components/commander/displays/TvDisplayShell.jsx')).toMatch(/<TvEmergencyOverlay[^>]*deviceConfig=\{deviceConfig\}/);
     for (const p of [
       'pages/commander/displays/waitlist.js',
       'pages/commander/displays/tables.js',
@@ -907,7 +914,7 @@ describe('Phase 5 Hardening: Audio Profiles, Full Bilingual Coverage, Takeover R
       'pages/commander/displays/stream-overlay.js',
       'pages/commander/tournaments/[id]/clock-display.js',
     ]) {
-      expect(read(p), `${p} must pass deviceConfig to TvEmergencyOverlay`).toMatch(/<TvEmergencyOverlay[^>]*deviceConfig=\{deviceConfig\}/);
+      expect(read(p), `${p} must pass deviceConfig to TvEmergencyOverlay or TvDisplayShell`).toMatch(/<(?:TvEmergencyOverlay|TvDisplayShell)[^>]*deviceConfig=\{deviceConfig\}/);
     }
   });
 

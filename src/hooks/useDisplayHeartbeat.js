@@ -42,6 +42,11 @@ import {
 } from '../lib/commander/versionSkew';
 import { clearTvBoardSnapshots } from '../lib/commander/tvOfflineCache';
 import { useTvRealtime } from '../lib/commander/tvRealtime';
+import {
+  getCachedDeviceConfig,
+  setCachedDeviceConfig,
+  prefetchNextTvScreenData,
+} from '../lib/commander/tvSessionCache';
 
 const HEARTBEAT_INTERVAL_MS = 45000;
 const FORCE_RELOAD_RETRY_MS = 5000;
@@ -59,6 +64,7 @@ const SCREEN_TO_PATH = {
   live_clock: '/commander/displays/live-clock',
   combined: '/commander/displays/combined',
   stream_overlay: '/commander/displays/stream-overlay',
+  l_bar: '/commander/displays/l-bar',
   'floor-wallboard': '/commander/displays/floor-wallboard',
 };
 
@@ -165,6 +171,51 @@ export function nextRotationScreen(playlist, currentScreen) {
   return next === current ? null : next;
 }
 
+const MAX_CLAIMED_STAGGER_KEYS = 64;
+const claimedStaggerKeys = new Set();
+
+/** Resolve staggered starting slot index for multi-TV wall zones. */
+export function staggeredRotationIndex(playlist, staggerIndex = 0) {
+  const screens = String(playlist || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (screens.length === 0) return 0;
+  const n = Math.max(0, Math.floor(Number(staggerIndex) || 0));
+  return n % screens.length;
+}
+
+/**
+ * Determine whether a rotating TV should jump ONCE to its staggered initial
+ * screen. Prevents both double-staggering (when `/api/displays/zones` already
+ * pre-rotated `rotation_screens`) and infinite screen-skipping across Next.js
+ * page remounts by tracking claimed `(deviceId, playlist, staggerIndex)` keys
+ * at module scope rather than per-page component refs.
+ */
+export function shouldApplyInitialStagger({
+  deviceId = '',
+  playlist = '',
+  staggerIndex = 0,
+  staggerPreRotated = false,
+  currentScreen = '',
+  claimedKeys = claimedStaggerKeys,
+} = {}) {
+  if (staggerPreRotated) return { apply: false, targetScreen: null };
+  const idx = Math.max(0, Math.floor(Number(staggerIndex) || 0));
+  if (idx <= 0 || !deviceId || !playlist) return { apply: false, targetScreen: null };
+  const screens = String(playlist).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (screens.length <= 1) return { apply: false, targetScreen: null };
+
+  const key = `${deviceId}|${screens.join(',')}|${idx}`;
+  if (claimedKeys.has(key)) return { apply: false, targetScreen: null };
+  if (claimedKeys.size >= MAX_CLAIMED_STAGGER_KEYS) {
+    claimedKeys.clear();
+  }
+  claimedKeys.add(key);
+
+  const target = screens[staggeredRotationIndex(playlist, idx)];
+  const current = String(currentScreen || '').trim().toLowerCase();
+  if (!target || target === current) return { apply: false, targetScreen: null };
+  return { apply: true, targetScreen: target };
+}
+
 function parseLocalScreenUrl(url) {
   try {
     const parsed = new URL(String(url || ''), 'http://localhost');
@@ -240,9 +291,20 @@ export default function useDisplayHeartbeat({
   onConfig = null,
 } = {}) {
   const router = useRouter();
-  const [deviceConfig, setDeviceConfig] = useState(null);
-  const [credentialRevoked, setCredentialRevoked] = useState(false);
+  const rawQueryDeviceId = router?.query?.device_id;
+  const queryDeviceId = typeof rawQueryDeviceId === 'string' && rawQueryDeviceId.trim()
+    ? rawQueryDeviceId.trim()
+    : '';
+  const isPreview = router?.query?.preview === '1';
+
   const [storedTv, setStoredTv] = useState(null);
+  const deviceId = queryDeviceId || storedTv?.device_id || '';
+  const effectiveVenueId = venueId || storedTv?.venue_id || null;
+
+  const [deviceConfig, setDeviceConfig] = useState(() => (
+    !disabled && !isPreview && queryDeviceId ? getCachedDeviceConfig(queryDeviceId) : null
+  ));
+  const [credentialRevoked, setCredentialRevoked] = useState(false);
   const onConfigRef = useRef(onConfig);
   onConfigRef.current = onConfig;
   const deviceConfigRef = useRef(null);
@@ -253,13 +315,11 @@ export default function useDisplayHeartbeat({
   const forceReloadRetryRef = useRef(null);
   const syncNowRef = useRef(null);
 
-  const rawQueryDeviceId = router?.query?.device_id;
-  const queryDeviceId = typeof rawQueryDeviceId === 'string' && rawQueryDeviceId.trim()
-    ? rawQueryDeviceId.trim()
-    : '';
-  const deviceId = queryDeviceId || storedTv?.device_id || '';
-  const effectiveVenueId = venueId || storedTv?.venue_id || null;
-  const isPreview = router?.query?.preview === '1';
+  useEffect(() => {
+    if (disabled || isPreview || !deviceId || deviceConfigRef.current) return;
+    const cached = getCachedDeviceConfig(deviceId);
+    if (cached) setDeviceConfig(cached);
+  }, [disabled, isPreview, deviceId]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -409,6 +469,9 @@ export default function useDisplayHeartbeat({
           const tvTele = typeof window !== 'undefined' && window.__commanderTvTelemetry && typeof window.__commanderTvTelemetry === 'object'
             ? window.__commanderTvTelemetry
             : null;
+          const api_p95_ms = tvTele ? tvTele.api_p95_ms : null;
+          const navConn = typeof navigator !== 'undefined' ? (navigator.connection || navigator.mozConnection || navigator.webkitConnection || null) : null;
+          const devMemGb = typeof navigator !== 'undefined' && Number.isFinite(Number(navigator.deviceMemory)) ? Number(navigator.deviceMemory) : null;
           const feedHealth = typeof window !== 'undefined' && window.__commanderTvFeedHealth && typeof window.__commanderTvFeedHealth === 'object'
             ? window.__commanderTvFeedHealth
             : null;
@@ -457,6 +520,16 @@ export default function useDisplayHeartbeat({
               ...(tvTele && Number.isFinite(tvTele.text_scale) ? { text_scale: tvTele.text_scale } : {}),
               ...(tvTele && typeof tvTele.is_fire_tv === 'boolean' ? { is_fire_tv: tvTele.is_fire_tv } : {}),
               ...(tvTele && typeof tvTele.audio_unlocked === 'boolean' ? { audio_unlocked: tvTele.audio_unlocked } : {}),
+              ...(tvTele && Number.isFinite(tvTele.fps) ? { fps: tvTele.fps } : {}),
+              ...(tvTele && Number.isFinite(tvTele.heap_mb) ? { heap_mb: tvTele.heap_mb } : {}),
+              ...(tvTele && Number.isFinite(tvTele.ws_reconnects) ? { ws_reconnects: tvTele.ws_reconnects } : {}),
+              ...(Number.isFinite(api_p95_ms) ? { api_p95_ms } : {}),
+              ...(tvTele && tvTele.health_status ? { health_status: tvTele.health_status } : {}),
+              ...(tvTele && tvTele.degraded_reason ? { degraded_reason: tvTele.degraded_reason } : {}),
+              ...(navConn && Number.isFinite(Number(navConn.rtt)) ? { rtt_ms: Number(navConn.rtt) } : {}),
+              ...(navConn && Number.isFinite(Number(navConn.downlink)) ? { downlink_mbps: Number(navConn.downlink) } : {}),
+              ...(navConn && typeof navConn.effectiveType === 'string' ? { effective_type: navConn.effectiveType } : {}),
+              ...(devMemGb !== null ? { device_memory_gb: devMemGb } : {}),
               ...(tvTele && typeof tvTele.fullscreen_recovery_required === 'boolean' ? { fullscreen_recovery_required: tvTele.fullscreen_recovery_required } : {}),
               ...(dataAgeSec !== undefined ? { data_age_sec: dataAgeSec } : {}),
               ...(feedHealth && feedHealth.last_error_code ? { last_error_code: feedHealth.last_error_code } : {}),
@@ -524,6 +597,7 @@ export default function useDisplayHeartbeat({
         const display = apiData(json).display || null;
         if (!display) return;
         setDeviceConfig(display);
+        setCachedDeviceConfig(deviceId, display);
         if (typeof window !== 'undefined') {
           try {
             window.__commanderLastTvConfig = display;
@@ -672,9 +746,13 @@ export default function useDisplayHeartbeat({
     ? deviceConfig.config.stream_overlay
     : null;
   const rotationStreamOverlayKey = rotationStreamOverlay ? JSON.stringify(rotationStreamOverlay) : '';
+  const staggerIndex = Math.max(0, Math.floor(Number(deviceConfig?.config?.stagger_index) || 0));
+  const staggerPreRotated = Boolean(deviceConfig?.config?.stagger_pre_rotated);
 
   // Identical config readbacks must not restart the countdown every 45 seconds.
   // When sync_playlist is enabled, rotation flips lockstep to synced server epoch boundaries.
+  // Otherwise, applies initial stagger once and prefetches the next board's read-only JSON
+  // endpoints 5 seconds prior to rotation so rotation renders with 0ms data delay on cycle 1.
   useEffect(() => {
     if (disabled || isPreview || !deviceId || rotationMode !== 'rotation') return undefined;
     const screensList = playlist ? playlist.split(',') : [];
@@ -705,20 +783,57 @@ export default function useDisplayHeartbeat({
       return () => clearTimeout(boundaryTimer);
     }
 
-    const nextScreen = nextRotationScreen(playlist, currentScreen);
-    if (!nextScreen) return undefined;
-    const timer = setTimeout(() => {
+    const staggerDecision = shouldApplyInitialStagger({
+      deviceId,
+      playlist,
+      staggerIndex,
+      staggerPreRotated,
+      currentScreen,
+    });
+    if (staggerDecision.apply && staggerDecision.targetScreen) {
       const target = buildScreenUrl(
-        nextScreen,
+        staggerDecision.targetScreen,
         deviceId,
         rotationVenue,
         rotationTournament,
         streamOverlayExtra
       );
       if (target) router.replace(target).catch(() => {});
-    }, intervalSec * 1000);
-    return () => clearTimeout(timer);
-  }, [disabled, isPreview, deviceId, rotationMode, playlist, intervalSec, syncPlaylist, playlistOffset, currentScreen, rotationVenue, rotationTournament, rotationStreamOverlayKey, router]);
+      return undefined;
+    }
+
+    const nextScreen = nextRotationScreen(playlist, currentScreen);
+    if (!nextScreen) return undefined;
+    const target = buildScreenUrl(
+      nextScreen,
+      deviceId,
+      rotationVenue,
+      rotationTournament,
+      streamOverlayExtra
+    );
+    const totalMs = intervalSec * 1000;
+    const prefetchDelayMs = Math.max(0, totalMs - 5000);
+    const prefetchController = new AbortController();
+
+    const prefetchTimer = setTimeout(() => {
+      if (target && typeof router.prefetch === 'function') {
+        Promise.resolve(router.prefetch(target)).catch(() => {});
+      }
+      prefetchNextTvScreenData(nextScreen, rotationVenue, rotationTournament, {
+        signal: prefetchController.signal,
+      }).catch(() => {});
+    }, prefetchDelayMs);
+
+    const timer = setTimeout(() => {
+      if (target) router.replace(target).catch(() => {});
+    }, totalMs);
+
+    return () => {
+      clearTimeout(prefetchTimer);
+      clearTimeout(timer);
+      prefetchController.abort();
+    };
+  }, [disabled, isPreview, deviceId, rotationMode, playlist, intervalSec, staggerIndex, staggerPreRotated, syncPlaylist, playlistOffset, currentScreen, rotationVenue, rotationTournament, rotationStreamOverlayKey, router]);
 
   return { deviceId, deviceConfig, credentialRevoked };
 }

@@ -1443,7 +1443,7 @@ for (const width of [390, 1440]) {
     }).toBeLessThanOrEqual(width);
     await templates.click();
     await expect(page.getByRole('dialog')).toBeVisible();
-    await page.goto('/commander/displays/leaderboard');
+    await page.goto('/commander/displays/leaderboard?preview=1');
     const poy = page.getByRole('button', { name: 'POY Standings' });
     await expectRelief(poy);
     await poy.click();

@@ -12,6 +12,7 @@ import { useBurnInOrbiter } from '../../../lib/commander/tvScreen';
 
 export default function TvOrientationFrame({
   orientation = 'landscape',
+  ambientMode = 'off',
   disableOrbiter = false,
   className = '',
   children,
@@ -19,9 +20,11 @@ export default function TvOrientationFrame({
   const mode = normalizeTvOrientation(orientation);
   const isPortrait = mode === 'portrait';
   const orbiter = useBurnInOrbiter({ enabled: !disableOrbiter });
+  const ambientAttr = ambientMode === 'day' || ambientMode === 'night' ? ambientMode : undefined;
   return (
     <div
       data-tv-orientation={mode}
+      data-tv-ambient={ambientAttr}
       data-tv-orbiter={orbiter.active ? `${orbiter.x},${orbiter.y}` : 'off'}
       style={orbiter.style}
       className={`${isPortrait ? 'cmd-tv-portrait' : 'cmd-tv-landscape'} ${className}`.trim()}

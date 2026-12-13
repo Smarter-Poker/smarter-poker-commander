@@ -351,10 +351,11 @@ describe('Zero-Typing /api/displays/pair, Device-Credential Config GET & /api/di
   });
 });
 
-describe('Offline Service Worker v3 & Native Fire TV Kiosk APK Artifacts', () => {
-  it('precaches keep-awake media in public/sw.js v3 with zero em-dash in offline HTML', () => {
+describe('Offline Service Worker v4 & Native Fire TV Kiosk APK Artifacts', () => {
+  it('precaches keep-awake media and tabular TV font in public/sw.js v4 with zero em-dash in offline HTML', () => {
     const sw = read('public/sw.js');
-    expect(sw).toContain("CACHE_NAME = 'commander-shell-v3'");
+    expect(sw).toContain("CACHE_NAME = 'commander-shell-v4'");
+    expect(sw).toContain("'/fonts/commander-tv-tabular.woff2'");
     expect(sw).toContain("'/media/tv-keepawake.mp4'");
     expect(sw).toContain("'/media/tv-keepawake.webm'");
     expect(sw).not.toContain('Connection Lost —');

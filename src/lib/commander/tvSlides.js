@@ -20,7 +20,14 @@ export const SLIDE_CATEGORIES = Object.freeze([
   { value: 'event', label: 'Upcoming Event' },
 ]);
 
+export const SLIDE_SCHEDULE_MODES = Object.freeze([
+  { value: 'always', label: 'Always Rotate' },
+  { value: 'tournament_break', label: 'Tournament Breaks Only' },
+  { value: 'idle_only', label: 'Idle Room Only' },
+]);
+
 const VALID_CATEGORY_VALUES = new Set(SLIDE_CATEGORIES.map((c) => c.value));
+const VALID_SCHEDULE_MODES = new Set(SLIDE_SCHEDULE_MODES.map((m) => m.value));
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$/i;
 
@@ -81,6 +88,33 @@ function cleanDateField(raw) {
   return { ok: true, value: s };
 }
 
+function cleanTimestampField(raw) {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, value: '' };
+  const s = String(raw).trim().slice(0, 40);
+  if (!s) return { ok: true, value: '' };
+  const ms = Date.parse(s);
+  if (!Number.isFinite(ms)) return { ok: false, value: '', error: 'Schedule Timestamp Must Be Valid ISO Format' };
+  return { ok: true, value: new Date(ms).toISOString() };
+}
+
+/** Validate an optional sponsor coupon/landing URL (HTTP/HTTPS only, <= 500 chars). */
+export function validateCouponUrl(raw) {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, value: '', error: '' };
+  if (typeof raw !== 'string') return { ok: false, value: '', error: 'Coupon URL Must Be A String' };
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: '', error: '' };
+  if (trimmed.length > 500) return { ok: false, value: '', error: 'Coupon URL Is Too Long' };
+  try {
+    const parsed = new URL(trimmed);
+    if (!['https:', 'http:'].includes(parsed.protocol)) {
+      return { ok: false, value: '', error: 'Coupon URL Must Use HTTP Or HTTPS' };
+    }
+    return { ok: true, value: trimmed, error: '' };
+  } catch {
+    return { ok: false, value: '', error: 'Enter A Valid HTTP Or HTTPS Coupon URL' };
+  }
+}
+
 /** Validate and normalize a single slide object. Returns { ok, slide, error }. */
 export function sanitizeDisplaySlide(raw, index = 0) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -107,6 +141,29 @@ export function sanitizeDisplaySlide(raw, index = 0) {
     return { ok: false, slide: null, error: 'End Date Must Be On Or After Start Date' };
   }
 
+  const startsAtCheck = cleanTimestampField(raw.starts_at);
+  if (!startsAtCheck.ok) return { ok: false, slide: null, error: startsAtCheck.error };
+  const endsAtCheck = cleanTimestampField(raw.ends_at);
+  if (!endsAtCheck.ok) return { ok: false, slide: null, error: endsAtCheck.error };
+  if (startsAtCheck.value && endsAtCheck.value && Date.parse(endsAtCheck.value) < Date.parse(startsAtCheck.value)) {
+    return { ok: false, slide: null, error: 'End Time Must Be After Start Time' };
+  }
+
+  const rawSchedMode = String(raw.schedule_mode || 'always').trim().toLowerCase();
+  const scheduleMode = VALID_SCHEDULE_MODES.has(rawSchedMode) ? rawSchedMode : 'always';
+
+  const sponsorName = typeof raw.sponsor_name === 'string'
+    ? raw.sponsor_name.replace(/\s+/g, ' ').trim().slice(0, 80)
+    : '';
+
+  const couponCheck = validateCouponUrl(raw.coupon_url);
+  if (!couponCheck.ok) return { ok: false, slide: null, error: couponCheck.error };
+
+  const rawImpressions = Number(raw.impressions);
+  const impressions = Number.isFinite(rawImpressions) && rawImpressions >= 0
+    ? Math.min(100_000_000, Math.floor(rawImpressions))
+    : 0;
+
   const rawDur = raw.duration_seconds === undefined || raw.duration_seconds === null || raw.duration_seconds === ''
     ? DEFAULT_SLIDE_DURATION_SEC
     : Number(raw.duration_seconds);
@@ -130,6 +187,12 @@ export function sanitizeDisplaySlide(raw, index = 0) {
       end_date: endCheck.value,
       duration_seconds: durationSeconds,
       active: raw.active !== false,
+      schedule_mode: scheduleMode,
+      ...(sponsorName ? { sponsor_name: sponsorName } : {}),
+      ...(couponCheck.value ? { coupon_url: couponCheck.value } : {}),
+      ...(startsAtCheck.value ? { starts_at: startsAtCheck.value } : {}),
+      ...(endsAtCheck.value ? { ends_at: endsAtCheck.value } : {}),
+      ...(raw.impressions !== undefined || impressions > 0 ? { impressions } : {}),
     },
   };
 }
@@ -185,8 +248,41 @@ export function filterActiveSlides(slides, nowDate = new Date()) {
   return slides.filter((s) => isSlideInDateRange(s, nowDate));
 }
 
+/**
+ * Filter active slides honoring optional sponsor scheduling windows
+ * (`starts_at` / `ends_at`) and break/idle gating (`schedule_mode`).
+ */
+export function filterEligibleSponsorSlides(
+  slides,
+  { now = new Date(), isTournamentBreak = false, isIdle = false } = {}
+) {
+  if (!Array.isArray(slides)) return [];
+  const nowDate = now instanceof Date ? now : new Date(now);
+  const nowMs = Number.isNaN(nowDate.getTime()) ? Date.now() : nowDate.getTime();
+  return slides.filter((slide) => {
+    if (!isSlideInDateRange(slide, nowDate)) return false;
+    if (slide.starts_at) {
+      const sMs = Date.parse(slide.starts_at);
+      if (Number.isFinite(sMs) && nowMs < sMs) return false;
+    }
+    if (slide.ends_at) {
+      const eMs = Date.parse(slide.ends_at);
+      if (Number.isFinite(eMs) && nowMs > eMs) return false;
+    }
+    const mode = String(slide.schedule_mode || 'always').trim().toLowerCase();
+    if (mode === 'tournament_break') return Boolean(isTournamentBreak);
+    if (mode === 'idle_only') return Boolean(isIdle);
+    return true;
+  });
+}
+
 export function slideCategoryLabel(category) {
   return SLIDE_CATEGORIES.find((c) => c.value === category)?.label || 'Venue Flyer';
+}
+
+export function slideScheduleModeLabel(mode) {
+  const key = String(mode || 'always').trim().toLowerCase();
+  return SLIDE_SCHEDULE_MODES.find((m) => m.value === key)?.label || 'Always Rotate';
 }
 
 const SLIDE_ID_RE = /^[a-zA-Z0-9._:-]{1,64}$/;
@@ -269,8 +365,10 @@ export default {
   MAX_SLIDE_DURATION_SEC,
   DEFAULT_SLIDE_DURATION_SEC,
   SLIDE_CATEGORIES,
+  SLIDE_SCHEDULE_MODES,
   estimateDataUrlBytes,
   validateSlideImageUrl,
+  validateCouponUrl,
   sanitizeSlideImpressions,
   mergeSlideImpressions,
   buildSlideProofOfPlayCsv,
@@ -279,5 +377,7 @@ export default {
   localDateKey,
   isSlideInDateRange,
   filterActiveSlides,
+  filterEligibleSponsorSlides,
   slideCategoryLabel,
+  slideScheduleModeLabel,
 };

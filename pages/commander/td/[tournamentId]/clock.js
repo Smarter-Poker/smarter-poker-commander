@@ -33,6 +33,13 @@ import {
 import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
+const triggerTvTournamentMoment = (vid, payload) => {
+  if (!vid) return;
+  import('../../../../src/lib/commander/tvRealtime')
+    .then((rt) => rt.broadcastTvSignal?.(vid, 'tournament_moment', payload))
+    .catch(() => {});
+};
+
 function computeLateRegRemainingMinutes(structure, currentIndex, remainingSeconds, lateRegLevels) {
   if (!Array.isArray(structure) || structure.length === 0) return 0;
   const targetPlayLevels = Math.max(0, Number(lateRegLevels) || 0);
@@ -647,6 +654,13 @@ export default function TDClock() {
         } else {
           await fetchFloor();
         }
+        if (action === 'start_break') {
+          triggerTvTournamentMoment(floor?.tournament?.venue_id, {
+            moment: 'break',
+            tournament_name: floor?.tournament?.name || '',
+            duration_minutes: Number(extra?.duration_minutes || extra?.minutes) || undefined,
+          });
+        }
         if (paEnabledRef.current) {
           const actionClips = {
             start: { clipKey: 'tournament_starting', text: 'Attention Players, Welcome To The Tournament. Shuffle Up And Deal.' },
@@ -747,6 +761,12 @@ export default function TDClock() {
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success) {
         setH4hState(apiData(json));
+        if (!isActive) {
+          triggerTvTournamentMoment(floor?.tournament?.venue_id, {
+            moment: 'hand_for_hand',
+            tournament_name: floor?.tournament?.name || '',
+          });
+        }
         if (!isActive && paEnabledRef.current) {
           announceCustom('Attention Players, We Are Now Hand For Hand.', {
             force: true,
@@ -836,6 +856,10 @@ export default function TDClock() {
       });
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success) {
+        triggerTvTournamentMoment(floor?.tournament?.venue_id, {
+          moment: 'final_table_redraw',
+          tournament_name: floor?.tournament?.name || '',
+        });
         await fetchFloor();
         broadcastChange('tournaments');
       } else {
@@ -922,6 +946,24 @@ export default function TDClock() {
         });
       }
 
+      if (bannerOk) {
+        const momentByKey = {
+          break: 'break',
+          color_up: 'color_up',
+          final_table: 'final_table_redraw',
+          bubble: 'bubble',
+          hand_for_hand: 'hand_for_hand',
+        };
+        const mappedMoment = momentByKey[item.key];
+        if (mappedMoment) {
+          triggerTvTournamentMoment(floor?.tournament?.venue_id, {
+            moment: mappedMoment,
+            tournament_name: floor?.tournament?.name || '',
+            headline: item.label || item.message,
+            message: item.notifyMessage || item.message,
+          });
+        }
+      }
       if ((bannerOk || pushOk) && paEnabledRef.current && item.clipKey) {
         announceCustom(item.notifyMessage || item.message, {
           force: true,

@@ -138,17 +138,19 @@ function hasStaffOrTvCredentials() {
   return null;
 }
 
-export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false }) {
+export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false, isDisplayRoute = false }) {
   const hydratingPersonalRef = useRef(false);
-
   // Recover floor tablets, kiosks, and TVs cleanly after production deploys
   // when a stale Next.js chunk fails to load or `/api/commander/health` serves a newer SHA.
+  // On TV display routes, keep chunk-error recovery active while letting
+  // useTvScreen() own quiet deploy reloads (avoiding redundant 5-min polling).
   useEffect(
     () =>
       installVersionSkewRecovery({
         currentVersion: process.env.NEXT_PUBLIC_COMMANDER_VERSION || 'local',
+        disablePolling: isDisplayRoute,
       }),
-    []
+    [isDisplayRoute]
   );
 
   // Hydrate venue theme_config + timezone + personal staff my_theme_preference from

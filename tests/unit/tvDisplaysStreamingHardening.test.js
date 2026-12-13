@@ -272,7 +272,7 @@ describe('Fix 2: isTvQuiet emergency protection & orientation resolution', () =>
 
   it('clock-display.js wires deviceConfig, FloorStatusStrip on public TVs, and router.query.venue', () => {
     const src = read('pages/commander/tournaments/[id]/clock-display.js');
-    expect(src).toContain('const { deviceConfig } = useDisplayHeartbeat(');
+    expect(src).toMatch(/const \{[^}]*\bdeviceConfig\b[^}]*\} = useDisplayHeartbeat\(/);
     expect(src).toContain('router.query.venue_id || router.query.venue');
     expect(src).toContain('<FloorStatusStrip venueId={resolvedVenueId} deviceConfig={deviceConfig}');
     expect(src).not.toContain('!isPublicMode && !rehearsalScene && <FloorStatusStrip');

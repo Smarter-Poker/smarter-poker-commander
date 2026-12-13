@@ -138,6 +138,7 @@ const COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT = new Set([
 // authenticated staff routes.
 const PUBLIC_SCREEN_ROUTES = new Set([
   '/tv',
+  '/commander/tv',
   '/commander/kiosk',
   '/commander/lobby',
   '/commander/my-promos',
@@ -164,6 +165,7 @@ export function isPublicScreenRoute(pathname) {
 // mode (direct TV output, staff ?preview=1, or ?manage=1).
 const DISPLAY_AND_TV_ROUTES = new Set([
   '/tv',
+  '/commander/tv',
   '/commander/lobby',
   '/commander/player/[tableNumber]',
   '/commander/tablet/[tableNumber]',
@@ -208,6 +210,7 @@ export default function CommanderApp({ Component, pageProps }) {
   const showPublicHeader = shouldShowPublicHeader(router.pathname, router.query);
   const outputOnly = isOutputOnlyScreen(router.pathname, router.query);
   const usePublicStage = isPublicScreen && !outputOnly;
+  const isDisplayRoute = isDisplayOrTvRoute(router.pathname);
   const useTvViewportStage = isTvViewportRoute(router.pathname, router.query);
   const staffWorkspace = router.pathname === '/commander/waitlist/desk' || (
     router.pathname.startsWith('/commander/') && !needsAppHeader && !isPublicScreen
@@ -266,7 +269,7 @@ export default function CommanderApp({ Component, pageProps }) {
             <Component {...pageProps} />
           )}
           {shouldMountPowerHost(router.pathname) && <CommanderPowerHost />}
-          <ThemeSyncBridge pathname={router.pathname} asPath={router.asPath} isOutputOnly={isOutputOnlyScreen(router.pathname, router.query)} />
+          <ThemeSyncBridge pathname={router.pathname} asPath={router.asPath} isOutputOnly={isOutputOnlyScreen(router.pathname, router.query)} isDisplayRoute={isDisplayRoute} />
           {shouldMountVenuePush(router.pathname) && <VenuePushBridge />}
           {shouldMountStaffLanguage(router.pathname) && <StaffLanguageBridge />}
         </div>

@@ -81,6 +81,10 @@ const SeatWaitlistBridgeModal = dynamic(
   () => import('../../src/components/commander/tables/SeatWaitlistBridgeModal'),
   { ssr: false }
 );
+const FloorTvRemoteDrawer = dynamic(
+  () => import('../../src/components/commander/floor/FloorTvRemoteDrawer'),
+  { ssr: false }
+);
 
 const STATUS_CONFIG = {
   in_use: { color: '#F2F7FF', glow: '0 0 12px rgba(16, 84, 174,0.45)', label: 'Active' },
@@ -210,6 +214,7 @@ export default function FloorMap() {
   const [showBalanceAdvisor, setShowBalanceAdvisor] = useState(false);
   const [showAuditPanel, setShowAuditPanel] = useState(false);
   const [showQuickJump, setShowQuickJump] = useState(false);
+  const [showTvRemote, setShowTvRemote] = useState(false);
   const [waitlistBridge, setWaitlistBridge] = useState(null); // { table, seatNumber, openSeatNumbers }
 
   // Room Landmarks, Named Pit Zones & Multi-Select Align/Distribute state
@@ -1417,7 +1422,7 @@ export default function FloorMap() {
             </SatinButton>
 
             <SatinButton
-              onClick={() => router.push('/commander/displays/floor-wallboard').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e))}
+              onClick={() => router.push('/commander/displays/floor-wallboard?preview=1').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e))}
               aria-label="Open Pit Boss Wallboard"
               style={{
                 ...btnStyle,
@@ -1430,6 +1435,23 @@ export default function FloorMap() {
               }}
             >
               <Monitor size={14} aria-hidden="true" /> Pit Boss Wallboard
+            </SatinButton>
+
+            <SatinButton
+              onClick={() => setShowTvRemote(true)}
+              aria-label="Open TV Remote Control"
+              data-testid="floor-tv-remote-btn"
+              style={{
+                ...btnStyle,
+                width: 'auto',
+                padding: '0 10px',
+                gap: 5,
+                color: '#F2F7FF',
+                fontSize: 12,
+                fontWeight: 700,
+              }}
+            >
+              <Tv size={14} aria-hidden="true" /> TV Remote
             </SatinButton>
 
             <SatinButton
@@ -2226,6 +2248,16 @@ export default function FloorMap() {
             open={true}
             venueId={venueId}
             onClose={() => setShowAuditPanel(false)}
+          />
+        )}
+
+        {/* Lazy-Loaded Floor-Tablet Instant TV Remote Control Drawer */}
+        {showTvRemote && venueId && (
+          <FloorTvRemoteDrawer
+            open={true}
+            venueId={venueId}
+            onClose={() => setShowTvRemote(false)}
+            onToast={setToast}
           />
         )}
 

@@ -452,12 +452,18 @@ describe('Forensic Hardening — Structural Source-Contract Anti-Regression Laws
       'pages/commander/displays/leaderboard.js',
       'pages/commander/displays/floor-wallboard.js',
     ];
+    const shellSrc = read('src/components/commander/displays/TvDisplayShell.jsx');
+    expect(shellSrc, 'TvDisplayShell must pass venueName to TvDimOverlay').toMatch(/<TvDimOverlay[^>]*venueName=/);
+    expect(shellSrc, 'TvDisplayShell must pass deviceConfig to TvTakeoverOverlay').toMatch(/<TvTakeoverOverlay[^>]*deviceConfig=/);
     for (const file of ALL_NINE_WALL_BOARDS) {
       const src = read(file);
       expect(src, `${file} must import and call saveTvBoardSnapshot`).toContain('saveTvBoardSnapshot(');
       expect(src, `${file} must import and call loadTvBoardSnapshot`).toContain('loadTvBoardSnapshot(');
-      expect(src, `${file} must pass venueName to TvDimOverlay`).toMatch(/<TvDimOverlay[^>]*venueName=/);
-      expect(src, `${file} must pass deviceConfig to TvTakeoverOverlay`).toMatch(/<TvTakeoverOverlay[^>]*deviceConfig=/);
+      const usesShell = /<TvDisplayShell[\s\S]*?venueName=[\s\S]*?deviceConfig=|<TvDisplayShell[\s\S]*?deviceConfig=[\s\S]*?venueName=/.test(src);
+      if (!usesShell) {
+        expect(src, `${file} must pass venueName to TvDimOverlay`).toMatch(/<TvDimOverlay[^>]*venueName=/);
+        expect(src, `${file} must pass deviceConfig to TvTakeoverOverlay`).toMatch(/<TvTakeoverOverlay[^>]*deviceConfig=/);
+      }
     }
   });
 });

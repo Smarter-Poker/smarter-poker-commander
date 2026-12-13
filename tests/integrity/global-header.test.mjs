@@ -123,6 +123,8 @@ test('display and TV routes never render the global header while non-display pla
     .filter((file) => !file.endsWith('/index.js'));
   const displayRoutes = [
     ...displayFiles.map(pageRoute),
+    '/tv',
+    '/commander/tv',
     '/commander/lobby',
     '/commander/player/[tableNumber]',
     '/commander/tablet/[tableNumber]',
@@ -141,6 +143,8 @@ test('display and TV routes never render the global header while non-display pla
   // No display or TV page file may import or mount CommanderLayout or any global header.
   const displaySourceFiles = [
     ...displayFiles,
+    join(root, 'pages/tv.js'),
+    join(root, 'pages/commander/tv.js'),
     join(root, 'pages/commander/lobby.js'),
     join(root, 'pages/commander/player/[tableNumber].js'),
     join(root, 'pages/commander/tablet/[tableNumber].js'),

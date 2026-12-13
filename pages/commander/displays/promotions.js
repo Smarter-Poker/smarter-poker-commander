@@ -5,7 +5,6 @@
  * Bad Beat Jackpot Ticker, interactive slide dots, and verified high hands.
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { supabase } from '../../../src/lib/supabase';
 import { Loader2, Trophy, Sparkles, AlertTriangle } from 'lucide-react';
@@ -25,30 +24,28 @@ import { parseDateKey } from '../../../src/lib/commander/businessDate';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
-import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
-import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
-import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
-import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
+import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import TvSlideRotation, { useVenueDisplaySlides } from '../../../src/components/commander/displays/TvSlideRotation';
 import WaitlistQr from '../../../src/components/commander/displays/WaitlistQr';
 import usePublicWaitlistAccess from '../../../src/hooks/usePublicWaitlistAccess';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
-import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../src/lib/commander/tvOfflineCache';
+import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
-import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
-import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
+import { useTvRealtime, broadcastTvSignal } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
+import { displayPlayerName } from '../../../src/lib/commander/displayPrivacy';
+import { resolveSmartTvQr } from '../../../src/lib/commander/tvSmartQr';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
-
-const TvTakeoverOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
-  { ssr: false }
-);
-
-const TvEmergencyOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
-  { ssr: false }
-);
+import {
+  saveTvBoardSnapshot,
+  loadTvBoardSnapshot,
+  formatSnapshotAgeLabel,
+} from '../../../src/lib/commander/tvOfflineSnapshot';
+import {
+  getCachedVenueMeta,
+  setCachedVenueMeta,
+  getPrefetchedScreenData,
+} from '../../../src/lib/commander/tvSessionCache';
 
 const PROMO_TYPE_STYLES = {
   high_hand: { bg: 'from-blue-900/40 to-blue-800/20', accent: '#F2F7FF', label: 'HIGH HAND' },
@@ -81,13 +78,17 @@ export default function PromotionsDisplay() {
   const [now, setNow] = useClientNow();
   const [venueId, setVenueId] = useState(null);
   useWakeLock();
-  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: highHandOnly ? 'high_hand' : 'promotions' });
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: highHandOnly ? 'high_hand' : 'promotions' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
   const bilingual = useVenueBilingualMode(venueId, router.query.bilingual || router.query.lang);
   const tr = bilingual.tr;
   const [publicProfile, setPublicProfile] = useState(null);
-  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
-  const customSlides = useVenueDisplaySlides(venueId, deviceConfig);
+  const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
+  const boardLoadedRef = useRef(false);
+  boardLoadedRef.current = boardLoaded;
+  const customSlides = useVenueDisplaySlides(venueId, deviceConfig, {
+    isIdle: !loading && promotions.length === 0 && !highHand,
+  });
   const lastHighHandIdRef = useRef(undefined);
   const deviceConfigRef = useRef(deviceConfig);
   deviceConfigRef.current = deviceConfig;
@@ -95,26 +96,60 @@ export default function PromotionsDisplay() {
   useEffect(() => {
     try {
       const vid = router.query.venue_id || router.query.venue || getVenueId();
-      if (vid) setVenueId(vid);
+      if (vid) {
+        setVenueId(vid);
+        if (!isPreview) {
+          const prefetched = getPrefetchedScreenData(highHandOnly ? 'high_hand' : 'promotions', vid)
+            || getPrefetchedScreenData('promotions', vid);
+          if (prefetched?.endpoints) {
+            const encVid = encodeURIComponent(String(vid));
+            const pJson = prefetched.endpoints[`/api/commander/promotions?venue_id=${encVid}&status=active`];
+            if (pJson?.success) {
+              const d = apiData(pJson);
+              const list = asArray(d.promotions).length > 0 ? asArray(d.promotions) : asArray(pJson.data);
+              setPromotions(
+                list
+                  .filter(p => p.status === 'active')
+                  .sort((a, b) => ((a.settings?.display_order ?? 999) - (b.settings?.display_order ?? 999)))
+              );
+              setLoading(false);
+            }
+            const hJson = prefetched.endpoints[`/api/commander/high-hands?venue_id=${encVid}&limit=5`];
+            const hFeed = hJson ? readDisplayHighHand(hJson) : null;
+            if (hFeed) {
+              setHighHand(hFeed.current ?? null);
+              setRecentHighHands(hFeed.recent ?? []);
+              setLoading(false);
+            }
+            const bJson = prefetched.endpoints[`/api/commander/promotions?venue_id=${encVid}&resource=jackpots`];
+            if (bJson?.success) {
+              const bd = apiData(bJson);
+              const bList = asArray(bd.jackpots).length > 0 ? asArray(bd.jackpots) : asArray(bJson?.jackpots);
+              setJackpots(bList.filter(j => j && (j.status === 'active' || !j.status)));
+              setLoading(false);
+            }
+          }
+        }
+      }
     } catch { /* ignore */ }
-  }, [router.query.venue_id, router.query.venue]);
+  }, [router.query.venue_id, router.query.venue, isPreview, highHandOnly]);
 
   const { clubName, logoUrl: clubLogoUrl } = useClubBranding();
 
   // Hydrate immediately from reboot-resilient offline snapshot during temporary Wi-Fi outages.
   useEffect(() => {
     if (!venueId) return;
-    const cached = loadTvBoardSnapshot('promotions', venueId);
-    if (cached?.payload) {
-      if (cached.payload.highHand) setHighHand((prev) => prev || cached.payload.highHand);
-      if (Array.isArray(cached.payload.recentHighHands) && cached.payload.recentHighHands.length > 0) {
-        setRecentHighHands((prev) => (prev.length > 0 ? prev : cached.payload.recentHighHands));
+    const cached = loadTvBoardSnapshot(venueId, 'promotions');
+    if (cached?.data) {
+      if (cached.data.highHand) setHighHand((prev) => prev || cached.data.highHand);
+      if (Array.isArray(cached.data.recentHighHands) && cached.data.recentHighHands.length > 0) {
+        setRecentHighHands((prev) => (prev.length > 0 ? prev : cached.data.recentHighHands));
       }
-      if (Array.isArray(cached.payload.promotions) && cached.payload.promotions.length > 0) {
-        setPromotions((prev) => (prev.length > 0 ? prev : cached.payload.promotions));
+      if (Array.isArray(cached.data.promotions) && cached.data.promotions.length > 0) {
+        setPromotions((prev) => (prev.length > 0 ? prev : cached.data.promotions));
       }
-      if (Array.isArray(cached.payload.jackpots) && cached.payload.jackpots.length > 0) {
-        setJackpots((prev) => (prev.length > 0 ? prev : cached.payload.jackpots));
+      if (Array.isArray(cached.data.jackpots) && cached.data.jackpots.length > 0) {
+        setJackpots((prev) => (prev.length > 0 ? prev : cached.data.jackpots));
       }
       setLoading(false);
     }
@@ -137,19 +172,18 @@ export default function PromotionsDisplay() {
 
       let promotionsReady = false;
       let jackpotsReady = false;
-      let activePromos = null;
-      let activeJackpots = null;
+      let nextPromos = null;
+      let nextJackpots = null;
 
       if (promoRes?.ok) {
         const json = await promoRes.json().catch(() => null);
         if (json?.success) {
           const d = apiData(json);
           const promos = asArray(d.promotions).length > 0 ? asArray(d.promotions) : asArray(json.data);
-          const active = promos
+          nextPromos = promos
             .filter(p => p.status === 'active')
             .sort((a, b) => ((a.settings?.display_order ?? 999) - (b.settings?.display_order ?? 999)));
-          activePromos = active;
-          setPromotions(active);
+          setPromotions(nextPromos);
           promotionsReady = true;
         }
       }
@@ -159,8 +193,8 @@ export default function PromotionsDisplay() {
         if (bbjJson?.success) {
           const bd = apiData(bbjJson);
           const list = asArray(bd.jackpots).length > 0 ? asArray(bd.jackpots) : asArray(bbjJson?.jackpots);
-          activeJackpots = list.filter(j => j && (j.status === 'active' || !j.status));
-          setJackpots(activeJackpots);
+          nextJackpots = list.filter(j => j && (j.status === 'active' || !j.status));
+          setJackpots(nextJackpots);
           jackpotsReady = true;
         }
       }
@@ -174,25 +208,52 @@ export default function PromotionsDisplay() {
           lastHighHandIdRef.current = nextHhId;
         } else if (nextHhId && nextHhId !== lastHighHandIdRef.current) {
           lastHighHandIdRef.current = nextHhId;
+          const hhDesc = stripPaidTag(nextHh.hand_description || nextHh.notes || '') || nextHh.hand_rank;
           triggerTvAudioAlert('high_hand', {
-            hand: stripPaidTag(nextHh.hand_description || nextHh.notes || '') || nextHh.hand_rank,
+            hand: hhDesc,
             tableNumber: nextHh.table_number,
             prizeAmount: nextHh.prize_amount,
           }, deviceConfigRef.current, { timeZone: deviceConfigRef.current?.time_zone });
+          const celebPayload = {
+            id: nextHhId,
+            hand: hhDesc,
+            player_name: displayPlayerName(nextHh.player_name, false),
+            table_number: nextHh.table_number,
+            prize_amount: nextHh.prize_amount,
+          };
+          broadcastTvSignal(vid, 'high_hand_celebration', celebPayload);
+          if (typeof window !== 'undefined') {
+            try {
+              window.dispatchEvent(new CustomEvent('commander-tv-celebration', {
+                detail: { ...celebPayload, event: 'high_hand_celebration', audioHandled: true },
+              }));
+            } catch { /* ignore */ }
+          }
         }
         setHighHand(nextHh);
         setRecentHighHands(handFeed.recent ?? []);
       }
       if (promotionsReady && jackpotsReady && handFeed) {
         markGood();
-        saveTvBoardSnapshot('promotions', vid, {
-          promotions: activePromos || [],
-          jackpots: activeJackpots || [],
+        setOfflineSnapLabel('');
+        saveTvBoardSnapshot(venueId, 'promotions', {
+          promotions: nextPromos || [],
+          jackpots: nextJackpots || [],
           highHand: handFeed.current ?? null,
           recentHighHands: handFeed.recent ?? [],
         });
       }
       if (!promotionsReady && !jackpotsReady && !handFeed) {
+        if (!boardLoadedRef.current) {
+          const snap = loadTvBoardSnapshot(venueId, 'promotions');
+          if (snap?.data) {
+            if (Array.isArray(snap.data.promotions)) setPromotions(snap.data.promotions);
+            if (Array.isArray(snap.data.jackpots)) setJackpots(snap.data.jackpots);
+            if (snap.data.highHand !== undefined) setHighHand(snap.data.highHand);
+            if (Array.isArray(snap.data.recentHighHands)) setRecentHighHands(snap.data.recentHighHands);
+            setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+          }
+        }
         setFetchError('Live Promotions Feed Unavailable. Reconnecting.');
       } else if (!handFeed) {
         setFetchError('Live High Hand Unavailable. Reconnecting.');
@@ -204,6 +265,16 @@ export default function PromotionsDisplay() {
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[displays/promotions]', err);
+        if (!boardLoadedRef.current) {
+          const snap = loadTvBoardSnapshot(venueId, 'promotions');
+          if (snap?.data) {
+            if (Array.isArray(snap.data.promotions)) setPromotions(snap.data.promotions);
+            if (Array.isArray(snap.data.jackpots)) setJackpots(snap.data.jackpots);
+            if (snap.data.highHand !== undefined) setHighHand(snap.data.highHand);
+            if (Array.isArray(snap.data.recentHighHands)) setRecentHighHands(snap.data.recentHighHands);
+            setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+          }
+        }
         setFetchError('Connection Interrupted - Retrying Automatically');
       }
     } finally {
@@ -215,7 +286,8 @@ export default function PromotionsDisplay() {
   // The "Scan For Promotions" QR follows the waitlist TV's rule: only a venue
   // whose public profile is this room gets a QR to its smarter.poker page.
   useEffect(() => {
-    setPublicProfile(null);
+    const cached = venueId ? getCachedVenueMeta(venueId) : null;
+    setPublicProfile(cached?.publicProfile || null);
     if (!venueId) return undefined;
     const controller = new AbortController();
     const load = async () => {
@@ -224,7 +296,9 @@ export default function PromotionsDisplay() {
         const json = res.ok ? await res.json().catch(() => null) : null;
         if (controller.signal.aborted || !json) return;
         const profile = apiData(json)?.venue_profile;
-        setPublicProfile(json.success && profile?.id != null && String(profile.id) === String(venueId) ? profile : null);
+        const matched = json.success && profile?.id != null && String(profile.id) === String(venueId) ? profile : null;
+        setPublicProfile(matched);
+        if (matched) setCachedVenueMeta(venueId, { publicProfile: matched });
       } catch { /* keep the last answer until the next read */ }
     };
     load();
@@ -232,8 +306,16 @@ export default function PromotionsDisplay() {
     return () => { controller.abort(); clearInterval(timer); };
   }, [venueId]);
   const publicMode = usePublicWaitlistAccess(venueId ? String(venueId) : '', publicProfile);
-  const promotionsQrTarget = venueId && publicMode !== 'desk'
-    ? `https://smarter.poker/hub/venues/${encodeURIComponent(venueId)}` : '';
+  const smartPromoQr = resolveSmartTvQr({
+    venueId: venueId ? String(venueId) : '',
+    publicMode,
+    hasActiveWaitlist: false,
+    hasActiveTournamentReg: false,
+    deviceId: isPreview ? '' : deviceId,
+    defaultKind: 'promotions',
+  });
+  const promotionsQrTarget = smartPromoQr.url;
+  const promotionsQrLabel = smartPromoQr.label || 'Scan For Promotions';
 
   const activeJackpot = useMemo(() => {
     if (jackpots.length === 0) return null;
@@ -401,7 +483,17 @@ export default function PromotionsDisplay() {
         .pulse-glow { animation: pulse-glow 3s ease-in-out infinite; }
       `} />
 
-      <TvOrientationFrame orientation={orientation}>
+      <TvDisplayShell
+        screenName="Promotions"
+        venueId={venueId}
+        venueName={clubName || ''}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        queryAmbient={router.query.ambient}
+        staleLabel={tr(staleLabel) || offlineSnapLabel}
+        isPreview={isPreview}
+      >
       <div
         onClick={goFullscreen}
         className="h-screen relative bg-black text-white font-sans select-none overflow-hidden flex flex-col"
@@ -488,7 +580,7 @@ export default function PromotionsDisplay() {
           ) : slides.length === 0 ? (
             <div className="text-center">
               <Sparkles className="w-16 h-16 text-white/20 mx-auto mb-4" />
-              <p className="text-3xl sm:text-5xl font-bold text-[#BDD0E2] mb-3">{tr(highHandOnly ? 'No Qualifying High Hand' : 'No Active Promotions')}</p>
+              <p className="text-3xl sm:text-5xl cmd-tv-desktop-text-5xl font-bold text-[#BDD0E2] mb-3">{tr(highHandOnly ? 'No Qualifying High Hand' : 'No Active Promotions')}</p>
               <p className="text-xl text-[#BDD0E2]">{tr('Check Back Soon!')}</p>
             </div>
           ) : currentSlide?.kind === 'high_hand' ? (
@@ -598,7 +690,7 @@ export default function PromotionsDisplay() {
               )}
             </div>
           ) : currentSlide?.kind === 'custom_slide' && currentSlide?.slide ? (
-            <TvSlideRotation key={currentSlide.id} slide={currentSlide.slide} />
+            <TvSlideRotation key={currentSlide.id} slide={currentSlide.slide} venueId={venueId} isPreview={isPreview} />
           ) : null}
         </div>
 
@@ -633,17 +725,13 @@ export default function PromotionsDisplay() {
           <span>{tr('Powered By Smarter.Poker')}</span>
           {promotionsQrTarget && (
             <a href={promotionsQrTarget} onClick={e => e.stopPropagation()} className="inline-flex items-center gap-4 text-2xl font-bold text-[#F2F7FF] no-underline">
-              <span>{tr('Scan For Promotions')}</span>
+              <span>{tr(promotionsQrLabel)}</span>
               <WaitlistQr target={promotionsQrTarget} />
             </a>
           )}
         </footer>
       </div>
-      </TvOrientationFrame>
-      <TvStaleNote label={tr(staleLabel)} />
-      <TvDimOverlay config={deviceConfig} venueName={clubName || ''} />
-      <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} venueName={clubName || ''} deviceConfig={deviceConfig} />
+      </TvDisplayShell>
     </>
   );
 

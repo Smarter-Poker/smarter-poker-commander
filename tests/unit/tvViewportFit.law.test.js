@@ -117,8 +117,9 @@ describe('computeTvViewportFit — real-time TV scaling across hardware viewport
 });
 
 describe('isTvViewportRoute & TV browser fullscreen helpers', () => {
-  it('matches all 16 full-screen TV display routes and excludes staff/manage/embed/stream/overlay routes', () => {
-    expect(TV_VIEWPORT_ROUTES.length).toBe(16);
+  it('matches all 18 full-screen TV display routes and excludes staff/manage/embed/stream/overlay routes', () => {
+    expect(TV_VIEWPORT_ROUTES.length).toBe(18);
+    expect(TV_VIEWPORT_ROUTES).toContain('/commander/displays/l-bar');
     expect(TV_VIEWPORT_ROUTES).toContain('/commander/displays/pair');
     for (const route of TV_VIEWPORT_ROUTES) {
       expect(isTvViewportRoute(route)).toBe(true);
@@ -241,6 +242,7 @@ describe('TV fullscreen & viewport fit source contracts', () => {
       'pages/commander/displays/announcements.js',
       'pages/commander/displays/floor-wallboard.js',
       'pages/commander/displays/cashier-customer.js',
+      'pages/commander/displays/l-bar.js',
       'pages/commander/lobby.js',
     ];
     for (const file of displayFiles) {

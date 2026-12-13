@@ -18,6 +18,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 
 import { DISPLAY_SCREENS } from '../../../src/lib/commander/displayRegistration';
 import { sanitizeTvTelemetry } from '../../../src/lib/commander/displayPrefs';
+import { updateUptimeTelemetry } from '../../../src/lib/commander/tvLiveProof';
 import { sanitizeSlideImpressions, mergeSlideImpressions } from '../../../src/lib/commander/tvSlides';
 import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 
@@ -137,6 +138,7 @@ export default async function handler(req, res) {
               observation.reported_at = now;
           }
 
+          const { api_p95_ms } = body;
           const telemetry = sanitizeTvTelemetry({
               app_version: body.app_version,
               build_sha: body.build_sha,
@@ -156,11 +158,57 @@ export default async function handler(req, res) {
               data_age_sec: body.data_age_sec,
               last_error_code: body.last_error_code,
               last_error_at: body.last_error_at,
+              fps: body.fps,
+              heap_mb: body.heap_mb,
+              ws_reconnects: body.ws_reconnects,
+              api_p95_ms,
+              health_status: body.health_status,
               lan_ip: body.lan_ip,
               wifi_rssi: body.wifi_rssi,
               native_app_version: body.native_app_version,
           }, now);
           const impressionDelta = sanitizeSlideImpressions(body.slide_impressions);
+
+          // Optional read of existing telemetry + last_heartbeat so Wave B 7-day rolling
+          // uptime buckets & degraded_reason merge cleanly before the atomic RPC writes
+          // config.telemetry via jsonb_set (preserving staff config keys & CAS updated_at).
+          let prevTele = {};
+          let prevHeartbeatIso = null;
+          try {
+              const { data: prevRow, error: prevErr } = await getSupabase()
+                  .from('commander_table_displays')
+                  .select('config, last_heartbeat')
+                  .eq('device_id', deviceId)
+                  .eq('venue_id', venue_id)
+                  .maybeSingle();
+              if (prevErr) {
+                  console.warn('[displays/heartbeat] previous telemetry read warning:', prevErr.message || prevErr);
+              } else if (prevRow) {
+                  prevTele = prevRow.config?.telemetry && typeof prevRow.config.telemetry === 'object'
+                      ? prevRow.config.telemetry
+                      : {};
+                  prevHeartbeatIso = prevRow.last_heartbeat || prevTele.reported_at || null;
+              }
+          } catch { /* non-fatal; authoritative existence & error handling lives in RPC */ }
+
+          const uptimePatch = updateUptimeTelemetry(prevTele, {
+              nowMs: Date.parse(now) || Date.now(),
+              lastHeartbeatIso: prevHeartbeatIso,
+              degradedReason: body.degraded_reason,
+              rttMs: body.rtt_ms,
+              downlinkMbps: body.downlink_mbps,
+              effectiveType: body.effective_type,
+              deviceMemoryGb: body.device_memory_gb,
+          });
+          const mergedTelemetry = {
+              ...prevTele,
+              ...(telemetry || {}),
+              ...uptimePatch,
+              reported_at: now,
+          };
+          if (!uptimePatch.degraded_reason) {
+              delete mergedTelemetry.degraded_reason;
+          }
 
           // Single atomic DB RPC merges config.telemetry via jsonb_set without
           // clobbering concurrent staff config edits and without bumping updated_at.
@@ -168,7 +216,7 @@ export default async function handler(req, res) {
           const { data: rpcData, error } = await getSupabase().rpc('fn_commander_display_heartbeat_telemetry', {
               p_venue_id: Number(venue_id),
               p_device_id: deviceId,
-              p_telemetry: telemetry || {},
+              p_telemetry: mergedTelemetry,
               p_reported_screen: observation.reported_screen ?? null,
               p_reported_tournament_id: observation.reported_tournament_id ?? null,
               p_now: now,

@@ -55,14 +55,23 @@ describe('quiet reload after a release', () => {
 
 describe('every room TV uses the shared TV behaviour', () => {
   const pages = ['waitlist', 'promotions', 'leaderboard', 'combined', 'dealers', 'announcements', 'tables'];
+  const shellSrc = readFileSync(join(process.cwd(), 'src/components/commander/displays/TvDisplayShell.jsx'), 'utf8');
   for (const page of pages) {
     it(`${page} keeps its board, reloads quietly and dims with its approved freshness UI`, () => {
       const src = readFileSync(join(process.cwd(), `pages/commander/displays/${page}.js`), 'utf8');
       expect(src).toMatch(/useTvScreen\(\)/);
       expect(src).toMatch(/markGood\(\)/);
-      if (page === 'waitlist') expect(src).not.toContain('TvStaleNote');
-      else expect(src).toMatch(/<TvStaleNote label=/);
-      expect(src).toMatch(/<TvDimOverlay config=\{deviceConfig\}(?:\s+venueName=[^/]+)?\s*\/>/);
+      const usesShell = /<TvDisplayShell\b/.test(src) && /deviceConfig=\{deviceConfig\}/.test(src);
+      if (page === 'waitlist') {
+        expect(src).not.toContain('TvStaleNote');
+      } else {
+        expect(usesShell || /<TvStaleNote label=/.test(src)).toBe(true);
+      }
+      expect(usesShell || /<TvDimOverlay config=\{deviceConfig\}(?:\s+venueName=[^/]+)?\s*\/>/.test(src)).toBe(true);
+      if (usesShell) {
+        expect(shellSrc).toMatch(/<TvStaleNote label=\{staleLabel\} \/>/);
+        expect(shellSrc).toMatch(/<TvDimOverlay config=\{deviceConfig\}(?:\s+venueName=[^/]+)?\s*\/>/);
+      }
     });
   }
   it('the app-wide skew reload stands aside on a TV', () => {

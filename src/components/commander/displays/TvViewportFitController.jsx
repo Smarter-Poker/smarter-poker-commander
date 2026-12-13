@@ -5,11 +5,9 @@
  * routes so zero JS weight is added to staff screens' First-Load bundle.
  *
  * Responsibilities:
- *  1. Real-time viewport measurement (ResizeObserver + visualViewport + resize
- *     + fullscreenchange + orientationchange) that dynamically scales the TV
- *     canvas to fit 100% of any screen size edge-to-edge with zero clipping and
- *     zero scrolling (Fire TV Stick 960x540 / ~960x484 Silk toolbar, 720p,
- *     1080p native, 4K, portrait wall TVs).
+ *  1. Real-time always-desktop 1920x1080 (or 1080x1920 explicit portrait) stage
+ *     fitting via ResizeObserver + visualViewport + resize + fullscreenchange +
+ *     orientationchange + [data-tv-orientation] MutationObserver (zero polling).
  *  2. Software 90deg / 270deg GPU portrait rotation (for vertically mounted
  *     wall TVs driven by Fire TV Sticks) and remote per-TV overscan bezel
  *     safe-area calibration (0%..5%), applied live via commander-tv-config.
@@ -17,8 +15,8 @@
  *     via a non-blocking bottom-center pill that never covers top metrics.
  *  4. Dual-layer TV keep-awake engine (Screen Wake Lock + silent looping
  *     H.264/WebM video), low-RAM Fire TV compositor mode (data-tv-low-power),
- *     universal +-4px burn-in pixel orbit, and once-per-day quiet overnight
- *     memory refresh during closed dimmed hours.
+ *     universal +-4px burn-in pixel orbit, idle cursor auto-hide after 3s, and
+ *     once-per-day quiet overnight memory refresh during closed dimmed hours.
  *  5. Fire TV remote quick controls (OK fullscreen+audio, Menu/Info Diagnostic
  *     HUD, Up/Down readability scale boost, Left/Right remote slide nav,
  *     FF/RW refresh) and 10-second full-screen Identify TV flash overlay.
@@ -30,9 +28,9 @@ import { Maximize2, RefreshCw, Activity, X, RotateCw, Tv } from 'lucide-react';
 import { getSyncedServerNowMs } from '../../../lib/commander/tvClockSync';
 import {
   TV_REMOTE_FONT_SCALES,
+  applyTvStageFitToElements,
   classifyTvRemoteKey,
   computeOverflowSafeScale,
-  computeTvViewportFit,
   measureTvVisibleViewport,
   isFullscreenActive,
   isNativeTvKiosk,
@@ -40,6 +38,7 @@ import {
   isTvBrowserUserAgent,
   normalizeOverscanPct,
   normalizeTvRotation,
+  readLiveTvViewportSize,
   normalizeTvTextScale,
   requestElementFullscreen,
   resolveVisibleViewportSize,
@@ -53,12 +52,20 @@ import {
   createTvKeepAwake,
   resolveKeepAwakeMediaUrls,
 } from '../../../lib/commander/tvKeepAwake';
+import {
+  classifyTvHealth,
+  collectRecentApiLatencies,
+  computeLatencyPercentile,
+} from '../../../lib/commander/tvDiagnostics';
 import { playUrgentFloorCall } from '../../../lib/commander/soundEngine';
+
+const DIAGNOSTICS_INIT_DELAY_MS = 1500;
 
 import { shouldPreserveTvDocument } from '../../../lib/commander/tvFullscreenPolicy';
 
 const PROMPT_AUTO_HIDE_MS = 12000;
 const BLOCKED_NOTICE_HIDE_MS = 8000;
+const CURSOR_IDLE_MS = 3000;
 const SETTLE_REFIT_DELAYS_MS = [150, 500];
 const OVERNIGHT_REFRESH_STORAGE_KEY = 'commander_tv_overnight_refresh_date';
 const REMOTE_SCALE_STORAGE_KEY = 'commander_tv_remote_scale';
@@ -83,7 +90,6 @@ function readLiveViewportSize(viewportEl) {
     offsetTop: vv?.offsetTop || 0,
   });
 }
-
 function readOrientation(canvasEl, queryOrientation) {
   const q = Array.isArray(queryOrientation) ? queryOrientation[0] : queryOrientation;
   if (String(q || '').trim().toLowerCase() === 'portrait') return 'portrait';
@@ -97,14 +103,13 @@ function readQueryString(val) {
   return Array.isArray(val) ? String(val[0] || '') : String(val || '');
 }
 
-export default function TvViewportFitController({ query = {}, pathname = '' }) {
-  const isPreview = isPreviewQuery(query);
+export default function TvViewportFitController({ query = {}, pathname = '', isPreview: isPreviewProp }) {
+  const isPreview = isPreviewProp !== undefined ? Boolean(isPreviewProp) : isPreviewQuery(query);
   const queryOrientation = readQueryString(query?.orientation);
   const queryRotation = readQueryString(query?.rotation);
   const queryOverscan = readQueryString(query?.overscan);
   const queryDeviceId = readQueryString(query?.device_id);
   const queryLowPower = readQueryString(query?.low_power);
-
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showPrompt, setShowPrompt] = useState(false);
   const [fullscreenLost, setFullscreenLost] = useState(false);
@@ -248,84 +253,35 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
     const canvasEl = document.querySelector('[data-tv-stage-canvas]');
     if (!viewportEl || !canvasEl) return;
 
-    if (printingRef.current) {
-      canvasEl.dataset.tvStageCanvas = 'native';
-      canvasEl.style.width = '';
-      canvasEl.style.height = '';
-      canvasEl.style.transform = '';
-      canvasEl.style.transformOrigin = '';
-      canvasEl.style.removeProperty('--tv-stage-w');
-      canvasEl.style.removeProperty('--tv-stage-h');
-      canvasEl.style.removeProperty('--commander-public-viewport');
-      return;
-    }
-
-    if (window.scrollX !== 0 || window.scrollY !== 0) {
+    if (!printingRef.current && (window.scrollX !== 0 || window.scrollY !== 0)) {
       try { window.scrollTo(0, 0); } catch { /* ignore */ }
     }
-    const { width, height, offsetX, offsetY } = readLiveViewportSize(viewportEl);
-    if (width <= 0 || height <= 0) return;
 
     const orientation = readOrientation(canvasEl, queryOrientation);
     const meta = deviceMetaRef.current;
     const rotDeg = queryRotation ? normalizeTvRotation(queryRotation) : meta.rotationDeg;
     const overscanPct = queryOverscan ? normalizeOverscanPct(queryOverscan) : meta.overscanPct;
-    const isBelowHeader = viewportEl.dataset.tvStageViewport === 'below-header';
 
-    const responsivePortrait = height > width && rotDeg === 0 && orientation !== 'portrait';
-    const safeInsetPx = isPreview || responsivePortrait ? 0 : 4 * Math.max(1, width / 1920, height / 1080);
-    const fit = isBelowHeader && safeInsetPx === 0 && width >= 1920 && rotDeg === 0 && overscanPct === 0
-      ? {
-          mode: 'native',
-          scale: 1,
-          stageWidth: width,
-          stageHeight: height,
-          orientation,
-          rotationDeg: 0,
-          overscanPct: 0,
-          transform: '',
-        }
-      : computeTvViewportFit({
-          viewportWidth: width,
-          viewportHeight: height,
-          orientation,
-          rotationDeg: rotDeg,
-          overscanPct,
-          safeInsetPx,
-          enabled: true,
-        });
+    const applied = applyTvStageFitToElements({
+      viewportEl,
+      canvasEl,
+      orientation,
+      rotationDeg: rotDeg,
+      overscanPct,
+      isPreview,
+      userAgent: window.navigator?.userAgent || '',
+      isPrinting: printingRef.current,
+    });
+    if (!applied) return;
 
-    canvasEl.dataset.tvStageCanvas = fit.mode === 'scaled' ? 'scaled' : 'native';
-    canvasEl.dataset.tvStageOrientation = fit.orientation;
-    canvasEl.dataset.tvStageScale = String(fit.scale);
-    canvasEl.dataset.tvStageRotation = String(fit.rotationDeg || 0);
-    canvasEl.dataset.tvStageOverscan = String(fit.overscanPct || 0);
-    canvasEl.style.setProperty('--tv-stage-w', `${fit.stageWidth}px`);
-    canvasEl.style.setProperty('--tv-stage-h', `${fit.stageHeight}px`);
+    const { fit, width, height, offsetX, offsetY, safeInsetPx } = applied;
 
     if (fit.rotationDeg === 90 || fit.rotationDeg === 270) {
-      html.dataset.tvRotated = String(fit.rotationDeg);
       const orientFrame = canvasEl.querySelector('[data-tv-orientation]');
       if (orientFrame) {
         orientFrame.classList.add('cmd-tv-portrait');
         orientFrame.classList.remove('cmd-tv-landscape');
       }
-    } else {
-      delete html.dataset.tvRotated;
-    }
-
-    if (fit.mode === 'scaled') {
-      canvasEl.style.setProperty('--commander-public-viewport', `${fit.stageHeight}px`);
-      canvasEl.style.width = `${fit.stageWidth}px`;
-      canvasEl.style.height = `${fit.stageHeight}px`;
-      canvasEl.style.transform = `translate(${offsetX}px, ${offsetY}px) ${fit.transform || `scale(${fit.scale})`}`;
-      canvasEl.style.transformOrigin = '0 0';
-    } else {
-      canvasEl.style.removeProperty('--commander-public-viewport');
-      canvasEl.style.width = '100%';
-      canvasEl.style.height = '100%';
-      canvasEl.style.transform = '';
-      canvasEl.style.transformOrigin = '';
     }
 
     // Overflow safety clamp: if dynamic content (wide titles, remote text boost,
@@ -359,7 +315,6 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
         canvasEl.style.transformOrigin = '0 0';
       }
     }
-
     const lowPower = html.dataset.tvLowPower === '1';
     setHudStats((prev) => {
       if (
@@ -393,7 +348,7 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
       viewport_w: width,
       viewport_h: height,
     });
-  }, [queryOrientation, queryRotation, queryOverscan, publishTelemetry, isPreview]);
+  }, [queryOrientation, queryRotation, queryOverscan, isPreview, publishTelemetry]);
 
   const performAudioUnlock = useCallback(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -821,6 +776,7 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
         canvasEl.dataset.tvStageCanvas = 'native';
         delete canvasEl.dataset.tvStageOrientation;
         delete canvasEl.dataset.tvStageScale;
+        delete canvasEl.dataset.tvDesktop;
         delete canvasEl.dataset.tvStageRotation;
         delete canvasEl.dataset.tvStageOverscan;
         canvasEl.style.width = '';
@@ -840,7 +796,7 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
     scheduleSettledFit();
   }, [isPreview, pathname, scheduleSettledFit]);
 
-  // 2. Fullscreen lock persistence, automatic exit recovery, + Fire TV remote quick controls.
+  // 2. Fullscreen lock persistence, automatic exit recovery, + Fire TV / Smart TV remote quick controls.
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return undefined;
     const html = document.documentElement;
@@ -931,7 +887,7 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
 
     const canRequest = supportsFullscreenApi(document.documentElement);
     const isTvUa = isTvBrowserUserAgent(window.navigator?.userAgent || '');
-    const { width, height } = readLiveViewportSize(document.querySelector('[data-tv-stage-viewport]'));
+    const { width, height } = readLiveTvViewportSize(document.querySelector('[data-tv-stage-viewport]'));
     const isCompactTvViewport = width > height && width > 0 && width <= 1280 && height < 680;
 
     if (!initiallyFull && canRequest) {
@@ -1059,6 +1015,137 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
       delete html.dataset.tvBurnInOrbit;
       engine.destroy();
       if (keepAwakeRef.current === engine) keepAwakeRef.current = null;
+    };
+  }, [isPreview, publishTelemetry]);
+
+  // 4. Idle cursor auto-hide on live non-preview wall TVs (single bounded timer).
+  useEffect(() => {
+    if (isPreview || typeof window === 'undefined' || typeof document === 'undefined') return undefined;
+    const html = document.documentElement;
+    let idleTimer = null;
+
+    const armIdle = () => {
+      delete html.dataset.tvCursorIdle;
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        idleTimer = null;
+        html.dataset.tvCursorIdle = '1';
+      }, CURSOR_IDLE_MS);
+    };
+
+    armIdle();
+    window.addEventListener('pointermove', armIdle, { passive: true });
+    window.addEventListener('pointerdown', armIdle, { passive: true });
+
+    return () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      delete html.dataset.tvCursorIdle;
+      window.removeEventListener('pointermove', armIdle);
+      window.removeEventListener('pointerdown', armIdle);
+    };
+  }, [isPreview]);
+
+  // 5. Passive Hardware & Wi-Fi self-diagnostics telemetry (disabled during preview & webdriver soak runs).
+  useEffect(() => {
+    if (
+      isPreview ||
+      typeof window === 'undefined' ||
+      typeof navigator === 'undefined' ||
+      navigator.webdriver === true
+    ) {
+      return undefined;
+    }
+
+    let wsReconnects = 0;
+    let cancelled = false;
+    let fpsRafId = 0;
+    let initTimer = null;
+
+    const sampleDiagnostics = () => {
+      if (cancelled || document.visibilityState === 'hidden') return;
+      if (fpsRafId) {
+        cancelAnimationFrame(fpsRafId);
+        fpsRafId = 0;
+      }
+
+      const started = performance.now();
+      let frames = 0;
+
+      const finishSample = (fpsVal) => {
+        if (cancelled) return;
+        let heapMb = null;
+        try {
+          const usedBytes = performance?.memory?.usedJSHeapSize;
+          if (Number.isFinite(usedBytes) && usedBytes > 0) {
+            heapMb = Number((usedBytes / (1024 * 1024)).toFixed(1));
+          }
+        } catch { /* non-Chromium browsers */ }
+
+        const latencies = collectRecentApiLatencies(performance, 20);
+        const apiP95Ms = computeLatencyPercentile(latencies, 95);
+        const health = classifyTvHealth({
+          fps: fpsVal,
+          heapMb,
+          wsReconnects,
+          apiLatencyP95Ms: apiP95Ms,
+        });
+
+        publishTelemetry({
+          ...(fpsVal !== null ? { fps: fpsVal } : {}),
+          ...(heapMb !== null ? { heap_mb: heapMb } : {}),
+          ws_reconnects: wsReconnects,
+          ...(apiP95Ms !== null ? { api_p95_ms: apiP95Ms } : {}),
+          health_status: health.status,
+          degraded_reason: health.reason,
+        });
+      };
+
+      const step = () => {
+        if (cancelled) return;
+        frames += 1;
+        const elapsed = performance.now() - started;
+        if (frames >= 10 || elapsed >= 450) {
+          fpsRafId = 0;
+          const fpsVal = elapsed > 0 ? Number(Math.min(240, (frames * 1000) / elapsed).toFixed(1)) : null;
+          finishSample(fpsVal);
+          return;
+        }
+        fpsRafId = requestAnimationFrame(step);
+      };
+
+      if (typeof requestAnimationFrame === 'function') {
+        fpsRafId = requestAnimationFrame(step);
+      } else {
+        finishSample(null);
+      }
+    };
+
+    const onWsReconnect = () => {
+      wsReconnects += 1;
+      sampleDiagnostics();
+    };
+    const onHeartbeatConfig = () => {
+      sampleDiagnostics();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') sampleDiagnostics();
+    };
+
+    window.addEventListener('commander-tv-ws-reconnect', onWsReconnect);
+    window.addEventListener('commander-tv-config', onHeartbeatConfig);
+    document.addEventListener('visibilitychange', onVisibility);
+    initTimer = setTimeout(() => {
+      initTimer = null;
+      sampleDiagnostics();
+    }, DIAGNOSTICS_INIT_DELAY_MS);
+
+    return () => {
+      cancelled = true;
+      if (initTimer) clearTimeout(initTimer);
+      if (fpsRafId) cancelAnimationFrame(fpsRafId);
+      window.removeEventListener('commander-tv-ws-reconnect', onWsReconnect);
+      window.removeEventListener('commander-tv-config', onHeartbeatConfig);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [isPreview, publishTelemetry]);
 
