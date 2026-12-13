@@ -137,6 +137,7 @@ test('Manager, Maintenance and Free Rolls save venue wall times across DST on a 
     path: `/tournaments/${id}`, body: { scheduled_start: '2026-03-08T23:00:00.000Z' },
   });
 
+  await page.getByRole('button', { name: 'Event Options', exact: true }).click();
   await page.getByRole('button', { name: 'Clone', exact: true }).click();
   const calendarClone = page.getByLabel('Start Date And Time (America/New_York)', { exact: true });
   await expect(calendarClone).toHaveValue('2026-03-14T19:00');
@@ -180,6 +181,7 @@ test('a delayed Calendar refresh cannot discard the month selected by staff', as
   });
 
   await page.goto('/commander/tournament-maintenance');
+  await page.getByRole('button', { name: 'Calendar Tools', exact: true }).click();
   await page.getByRole('button', { name: 'Agenda', exact: true }).click();
   await expect(page.getByText('March Event', { exact: true })).toBeVisible();
   const oldRequest = page.waitForRequest(req => req.url().includes('from_date=2026-02-28'));
@@ -309,7 +311,8 @@ test('weekly calendar previews the public schedule, sends only explicit posts an
     scheduled_start:new Date(Date.UTC(2026,11,13,[17,19,20,21,23,25,26,27][i])).toISOString(),
     status:i ? 'scheduled':'running', broadcast_to_smarter:i !== 6, variant:i === 2 ? 'plo' : 'nlh',
     tournament_type:'re_entry', buyin_amount:[60,100,80,125,150,200,100,50][i], buyin_fee:[10,20,20,25,25,30,20,10][i],
-    starting_chips:40000, current_entries:[20,15,10,16,12,9,0,7][i], max_entries:60, late_registration_levels:6
+    starting_chips:40000, current_entries:[20,15,10,16,12,9,0,7][i], max_entries:60, late_registration_levels:6,
+    blind_structure:Array.from({length:6}, () => ({duration:15}))
   }));
   const posts: Record<string,unknown>[] = [];
   await page.route('**/api/commander/tournaments?**', route => route.fulfill({json:{success:true,data:{tournaments:rows}}}));
@@ -325,8 +328,17 @@ test('weekly calendar previews the public schedule, sends only explicit posts an
   await page.goto('/commander/tournament-maintenance');
   const button = (name:string) => page.getByRole('button',{name,exact:true});
   await expect(button('Week')).toHaveAttribute('aria-pressed','true');
+  const detail = page.locator('#calendar-detail');
+  await expect(detail).toContainText('Sunday Championship');
+  await expect(detail).toContainText('9:30 PM ET');
+  await expect(page.getByText('Start (ET)', {exact:true})).toBeVisible();
+  await page.getByRole('button',{name:/Noon Turbo NLH/}).click();
+  await expect(detail).toContainText('Noon Turbo NLH');
   await page.getByRole('button',{name:/Sunday Championship/}).click();
-  await expect(page.getByText('Club Page Linked')).toBeVisible();
+  await button('Event Options').click();
+  await expect(button('Settings')).toBeVisible();
+  await button('Close').click();
+  await expect(page.getByText('Club Page Synced')).toBeVisible();
   await button('Share Event').click();
   await expect(page.getByRole('link',{name:'Facebook'})).toHaveAttribute('href',/test-club.*event%3D/);
   await expect(page.getByLabel('Share Preview')).toHaveValue(/Sunday Championship/);
@@ -375,7 +387,7 @@ test('staff can create on a selected day, edit, update a cover and confirm remov
   });
   const click = (name:string) => page.getByRole('button',{name,exact:true}).click();
   await page.goto('/commander/tournament-maintenance');
-  await expect(page.getByText('Club Page Linked')).toBeVisible();
+  await expect(page.getByText('Club Page Synced')).toBeVisible();
   await page.getByRole('button',{name:/Monday/}).click();
   await click('Add Event');
   await page.getByLabel('Event Name').fill('Calendar Fixture');
