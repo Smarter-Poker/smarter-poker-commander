@@ -49,8 +49,11 @@ function renderQrBlock(url, caption, size = 84) {
 
 function openPrintPopup(html, width = 900, height = 1050) {
   if (typeof window === 'undefined') return false;
-  const win = window.open('', '_blank', `noopener,noreferrer,width=${width},height=${height}`);
+  // Open a local blank document and detach the opener before writing to it.
+  // The noopener feature returns null even when the browser opened the window.
+  const win = window.open('about:blank', '_blank', `width=${width},height=${height}`);
   if (!win) return false;
+  win.opener = null;
   win.document.open();
   win.document.write(html);
   win.document.close();

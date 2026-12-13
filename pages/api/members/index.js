@@ -3,6 +3,7 @@
  * GET: List members for a venue (with search, status/tier/quick filters, sort, pagination)
  * POST: Create a new member (preserves supplied member_number or auto-generates PREFIX-NNNNN + qr_code)
  */
+import { filterCurrentPlans } from '../../../src/lib/commander/memberDefaults';
 import crypto from 'crypto';
 import { createRequestId, replayCreate } from '../../../src/lib/commander/createRequest';
 import { filterBatchQuery } from '../../../src/lib/commander/testDataFilter';
@@ -11,10 +12,22 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { isDateKey } from '../../../src/lib/commander/businessDate';
-import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
+import { isDateKey, businessDateKey } from '../../../src/lib/commander/businessDate';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { denyUnlessRole, CASHIER_VIEW_ROLES, ID_DOCUMENT_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { memberRowFor } from '../../../src/lib/commander/memberPrivacy';
+import { memberRowFor, maySeeMemberIdDocuments } from '../../../src/lib/commander/memberPrivacy';
+import {
+  normalizeIdSecurityConfig,
+  computeAgeYears,
+  isIsoDateInPast,
+  buildNormalizedIdNumberPattern,
+} from '../../../src/lib/commander/idSecurityConfig';
+import {
+  evaluateMemberExclusionRecord,
+  checkPlayerSelfExclusion,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
 import {
   normalizeHubAvatarUrl,
   resolveEffectiveMemberPhoto,
@@ -41,6 +54,7 @@ function getSupabase() {
 }
 
 const VALID_STATUSES = ['active', 'suspended', 'expired', 'banned'];
+const ALLOWED_ID_TYPES = new Set(['drivers_license', 'state_id', 'passport', 'id_card', 'military_id', 'tribal_id', 'other']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LINKED_PROFILE_SELECT = 'id, username, display_name, full_name, avatar_url';
 
@@ -115,6 +129,7 @@ async function handleList(req, res, staff) {
     needs_card,
     vip,
     linked,
+    filter,
     sort = 'created_at',
     dir = 'desc',
     page = 1,
@@ -152,7 +167,11 @@ async function handleList(req, res, staff) {
     .order('id', { ascending: true });
   query = filterBatchQuery(query, 'test_batch', req.query.test_data);
 
-  if (status === 'suspended_banned') {
+  const nowIso = new Date().toISOString();
+  const expiringSoon = String(expiring_soon) === 'true';
+  if (expiringSoon || (status === 'active' && req.query.current_plan === 'true')) {
+    query = filterCurrentPlans(query, nowIso, expiringSoon);
+  } else if (status === 'suspended_banned') {
     query = query.in('membership_status', ['suspended', 'banned']);
   } else if (status) {
     query = query.eq('membership_status', status);
@@ -166,13 +185,9 @@ async function handleList(req, res, staff) {
     query = query.in('membership_tier', ['yearly', 'vip']);
   }
 
-  const nowIso = new Date().toISOString();
-  if (String(expiring_soon) === 'true') {
+  if (expiringSoon) {
     const sevenDaysIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-    query = query
-      .eq('membership_status', 'active')
-      .gte('membership_expires', nowIso)
-      .lte('membership_expires', sevenDaysIso);
+    query = query.lte('membership_expires', sevenDaysIso);
   }
 
   if (String(expired) === 'true') {
@@ -195,6 +210,44 @@ async function handleList(req, res, staff) {
   if (linkedFilter === 'linked') {
     query = query.not('user_id', 'is', null);
   } else if (linkedFilter === 'unlinked') {
+    query = query.is('user_id', null);
+  }
+
+  const quickFilter = String(filter || '').trim().toLowerCase();
+  if (quickFilter === 'missing_id') {
+    if (staff !== true && denyUnlessRole(res, staff, ID_DOCUMENT_VIEW_ROLES, 'Missing ID Filter')) {
+      return;
+    }
+    const sb = getSupabase();
+    let idSecurity = normalizeIdSecurityConfig(null);
+    let venueTodayDateKey = businessDateKey(new Date(), undefined, 0);
+    try {
+      const { timeZone: venueTz } = await fetchVenueBusinessContext(sb, venue_id);
+      venueTodayDateKey = businessDateKey(new Date(), venueTz, 0);
+      const { data: settingsRow, error: settingsErr } = await sb
+        .from('commander_venue_settings')
+        .select('desk_customization')
+        .eq('venue_id', venue_id)
+        .maybeSingle();
+      if (settingsErr) {
+        console.warn('[members/index] missing_id settings lookup warning:', settingsErr.message || settingsErr);
+      } else if (settingsRow?.desk_customization?.id_security) {
+        idSecurity = normalizeIdSecurityConfig(settingsRow.desk_customization.id_security);
+      }
+    } catch {
+      // Keep safe defaults when settings lookup is unavailable in isolated tests
+    }
+    const missingClauses = [
+      'id_number.is.null',
+      'id_front_storage_path.is.null',
+      `id_expiry.lt.${venueTodayDateKey}`,
+    ];
+    if (idSecurity.require_front_and_back !== false) {
+      // L1: Exclude passports from the back-photo requirement (passports are front MRZ only).
+      missingClauses.push('and(id_back_storage_path.is.null,or(id_type.is.null,id_type.neq.passport))');
+    }
+    query = query.or(missingClauses.join(','));
+  } else if (quickFilter === 'unlinked') {
     query = query.is('user_id', null);
   }
 
@@ -335,6 +388,11 @@ async function handleCreate(req, res, staff) {
     ? String(rawStatus || 'active').toLowerCase()
     : 'active';
 
+  const normalizedIdType = id_type ? String(id_type).trim().toLowerCase() : 'drivers_license';
+  if (!ALLOWED_ID_TYPES.has(normalizedIdType)) {
+    return res.status(400).json({ success: false, error: 'Invalid ID Type' });
+  }
+
   const trimmedFirst = String(first_name).trim();
   const trimmedLast = String(last_name).trim();
   const trimmedEmail = email ? String(email).trim().toLowerCase() : null;
@@ -342,6 +400,9 @@ async function handleCreate(req, res, staff) {
     return res.status(400).json({ success: false, error: 'Invalid Email Address' });
   }
   const trimmedMemberNum = rawMemberNumber ? String(rawMemberNumber).trim() : '';
+  const trimmedIdNumber = id_number ? String(id_number).trim() : '';
+  const trimmedPhone = phone ? String(phone).trim() : '';
+  const trimmedNotes = notes ? String(notes).trim() : '';
 
   let targetUserId = null;
   if (rawUserId !== undefined && rawUserId !== null && String(rawUserId).trim() !== '') {
@@ -358,6 +419,56 @@ async function handleCreate(req, res, staff) {
     return res.status(400).json({ success: false, error: error.message });
   }
   try {
+    // M7: Enforce venue minimum age, expired-ID supervisor gate, waiver refusal,
+    // and Responsible Gaming self-exclusion on legacy POST /api/members as well
+    // as POST /api/members/enroll.
+    const sb = getSupabase();
+    let idSecurity = normalizeIdSecurityConfig(null);
+    let venueTodayDateKey = businessDateKey(new Date(), undefined, 0);
+    try {
+      const { timeZone: venueTz } = await fetchVenueBusinessContext(sb, venue_id);
+      venueTodayDateKey = businessDateKey(new Date(), venueTz, 0);
+      const { data: settingsRow, error: settingsErr } = await sb
+        .from('commander_venue_settings')
+        .select('desk_customization')
+        .eq('venue_id', venue_id)
+        .maybeSingle();
+      if (settingsErr) {
+        console.warn('[members/index] missing_id settings lookup warning:', settingsErr.message || settingsErr);
+      } else if (settingsRow?.desk_customization?.id_security) {
+        idSecurity = normalizeIdSecurityConfig(settingsRow.desk_customization.id_security);
+      }
+    } catch {
+      // Fall back to default policy when venue settings are unavailable in isolated tests
+    }
+
+    if (dobResult.value) {
+      const ageYears = computeAgeYears(dobResult.value, venueTodayDateKey);
+      if (ageYears !== null && ageYears < idSecurity.minimum_age) {
+        return res.status(400).json({
+          success: false,
+          code: 'UNDER_MINIMUM_AGE',
+          error: `Player Must Be At Least ${idSecurity.minimum_age} Years Old To Enroll`,
+        });
+      }
+    }
+
+    if (idExpiryResult.value && isIsoDateInPast(idExpiryResult.value, venueTodayDateKey) && !maySeeMemberIdDocuments(staff)) {
+      return res.status(403).json({
+        success: false,
+        code: 'ID_EXPIRED_OVERRIDE_REQUIRED',
+        error: 'This ID Is Expired. Owner Or Supervisor Authorization Is Required.',
+      });
+    }
+
+    if (idSecurity.require_waiver_on_enroll !== false && req.body?.waiver_accepted === false) {
+      return res.status(400).json({
+        success: false,
+        code: 'WAIVER_REQUIRED',
+        error: 'Club Rules & Waiver Acceptance Is Required To Enroll',
+      });
+    }
+
     // Legacy POST /api/members never grants an unpaid paid membership tier or expiry:
     // paid memberships must be sold through POST /api/members/enroll or the cashier route.
     void membership_tier;
@@ -365,10 +476,10 @@ async function handleCreate(req, res, staff) {
       first_name: trimmedFirst,
       last_name: trimmedLast,
       email: trimmedEmail || null,
-      phone: phone ? String(phone).trim() || null : null,
+      phone: trimmedPhone || null,
       date_of_birth: dobResult.value ?? null,
-      id_type: id_type || 'drivers_license',
-      id_number: id_number ? String(id_number).trim() || null : null,
+      id_type: normalizedIdType,
+      id_number: trimmedIdNumber || null,
       id_state: id_state ? String(id_state).trim() || null : null,
       id_expiry: idExpiryResult.value ?? null,
       photo_url: photoCheck.value,
@@ -377,7 +488,7 @@ async function handleCreate(req, res, staff) {
       membership_active: false,
       membership_expires: null,
       membership_status: normalizedStatus,
-      notes: notes ? String(notes).trim() || null : null,
+      notes: trimmedNotes || null,
       created_by: staff?.id || null,
     };
 
@@ -386,8 +497,70 @@ async function handleCreate(req, res, staff) {
     }
 
     if (trimmedMemberNum) expected.member_number = trimmedMemberNum;
-    const replay = () => replayCreate(getSupabase(), 'commander_members', operationId, venue_id, expected, 'member', res);
+    const replay = () => replayCreate(sb, 'commander_members', operationId, venue_id, expected, 'member', res);
     if (operationId && await replay()) return;
+
+    // Responsible Gaming / self-exclusion enforcement before creating any member.
+    const noteExcl = evaluateMemberExclusionRecord({ member: { notes: trimmedNotes } });
+    if (noteExcl?.excluded) {
+      return res.status(403).json({
+        success: false,
+        code: 'MEMBER_RESTRICTED',
+        error: 'Cannot Enroll A Self-Excluded Player',
+      });
+    }
+    const rgCheck = await checkPlayerSelfExclusion(sb, {
+      venueId: Number(venue_id),
+      playerId: targetUserId || null,
+      playerPhone: trimmedPhone || null,
+      playerEmail: trimmedEmail || null,
+    });
+    if (rgCheck?.unavailable) {
+      return res.status(503).json({
+        success: false,
+        code: 'EXCLUSION_CHECK_UNAVAILABLE',
+        error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+      });
+    }
+    if (rgCheck?.excluded) {
+      return res.status(403).json({
+        success: false,
+        code: 'MEMBER_RESTRICTED',
+        error: 'Cannot Enroll A Self-Excluded Player',
+      });
+    }
+
+    // Check duplicate / banned member by normalized id_number in same venue.
+    if (trimmedIdNumber.length >= 4) {
+      const idPattern = buildNormalizedIdNumberPattern(trimmedIdNumber);
+      let idQuery = sb
+        .from('commander_members')
+        .select(`${DUPLICATE_MEMBER_SELECT}, notes`)
+        .eq('venue_id', venue_id);
+      if (idPattern && typeof idQuery.filter === 'function') {
+        idQuery = idQuery.filter('id_number', 'imatch', idPattern);
+      } else {
+        idQuery = idQuery.ilike('id_number', escapeIlike(trimmedIdNumber));
+      }
+      const { data: idMatches, error: idErr } = await idQuery.limit(5);
+      if (idErr) throw idErr;
+      if (Array.isArray(idMatches) && idMatches.length > 0) {
+        const match = idMatches[0];
+        const status = String(match?.membership_status || '').trim().toLowerCase();
+        if (evaluateMemberExclusionRecord({ member: match })?.excluded || status === 'banned' || status === 'suspended') {
+          return res.status(403).json({
+            success: false,
+            code: 'MEMBER_RESTRICTED',
+            error: 'Cannot Enroll A Banned, Suspended, Or Self-Excluded Player',
+          });
+        }
+        return res.status(409).json({
+          success: false,
+          error: 'A Member With This ID Number Already Exists At This Venue',
+          data: { existing: memberRowFor(staff, match) },
+        });
+      }
+    }
 
     let linkedProfile = null;
     if (targetUserId) {
@@ -563,12 +736,13 @@ async function handleCreate(req, res, staff) {
 
     if (!member) return res.status(500).json({ success: false, error: 'Failed To Create Member' });
 
+    const safeCreated = memberRowFor(staff, member);
     return res.status(201).json({
       success: true,
       data: {
         member: {
-          ...member,
-          effective_photo_url: resolveEffectiveMemberPhoto(linkedProfile?.avatar_url, member.photo_url),
+          ...safeCreated,
+          effective_photo_url: resolveEffectiveMemberPhoto(linkedProfile?.avatar_url, safeCreated?.photo_url),
         },
         ...(linkedProfile ? { linked_profile: linkedProfile } : {}),
       },

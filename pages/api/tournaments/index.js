@@ -98,6 +98,8 @@ async function listTournaments(req, res) {
           scheduled_start, status, current_entries, max_entries,
           poker_venues (id, name, city, state)
         `)
+        .eq('broadcast_to_smarter', true)
+        .is('settings->>test_batch', null)
         .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table'])
         .gte('scheduled_start', since)
         .order('scheduled_start', { ascending: true })
@@ -166,6 +168,7 @@ async function listTournaments(req, res) {
       query = query.order('scheduled_start', { ascending: !sortDescending }).limit(limit);
     }
 
+    if (!isVenueStaff) query = query.eq('broadcast_to_smarter', true).is('settings->>test_batch', null);
     if (isVenueStaff) query = filterBatchQuery(query, 'settings->>test_batch', req.query.test_data);
     if (status && typeof status === 'string') {
       // Support comma-separated compound filters like 'upcoming,active'

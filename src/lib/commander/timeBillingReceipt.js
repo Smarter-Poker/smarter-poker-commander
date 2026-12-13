@@ -12,10 +12,15 @@ export function buildTimeBillingThermalPayload({
       { label: 'Duration', value: durationText },
       { label: 'Rate', value: `$${rate.toFixed(2)}/hr` },
       ...(isPayment ? [{ label: 'Method', value: methodLabel }] : []),
-      ...(receipt.staff_name ? [{ label: 'Processed By', value: receipt.staff_name }] : []),
       { label: 'Time', value: new Date(receipt.timestamp || Date.now()).toLocaleString() },
     ],
     total: `$${amount.toFixed(2)}`,
-    footer: [isPayment ? 'AMOUNT PAID' : 'AMOUNT DUE', 'Club Commander'],
+    footer: [
+      isPayment ? 'AMOUNT PAID' : 'AMOUNT DUE',
+      receipt.transaction_id ? `Transaction #: ${receipt.transaction_id}` : '',
+      receipt.employee_name || receipt.staff_name ? `Employee: ${receipt.employee_name || receipt.staff_name}` : '',
+      receipt.authorized_by ? `Authorized By: ${receipt.authorized_by}` : '',
+      'Club Commander',
+    ].filter(Boolean),
   };
 }

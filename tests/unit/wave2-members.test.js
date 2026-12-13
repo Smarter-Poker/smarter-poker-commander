@@ -260,6 +260,24 @@ describe('pages/api/members/index.js & [id].js (PII Preservation & DATE Coercion
     expect(observed.range).toEqual([50, 99]);
   });
 
+  it('filters active plans before pagination and preserves account-only lookups', async () => {
+    const { default: handler } = await import('../../pages/api/members/index.js');
+    let observed;
+    mockTables.commander_members = state => { observed = state; return { data: [], count: 0 }; };
+    for (const query of [{ status: 'active', current_plan: 'true' }, { expiring_soon: 'true' }, { status: 'active' }]) {
+      const { req, res } = makeReqRes({ query: { venue_id: 101, ...query } });
+      await handler(req, res);
+      expect(res.statusCode).toBe(200);
+      expect(observed.eqs).toContainEqual(['membership_status', 'active']);
+      if (query.current_plan || query.expiring_soon) {
+        expect(observed.ins).toContainEqual(['membership_tier', ['daily', 'weekly', 'monthly', 'yearly', 'vip']]);
+      } else {
+        expect(observed.ins).toEqual([]);
+      }
+      if (query.current_plan) expect(observed.orFilters[0]).toMatch(/^membership_expires.gt.*membership_tier.eq.vip/);
+    }
+  });
+
   it('keeps punctuation in directory searches and searches across both name columns', async () => {
     const { default: handler } = await import('../../pages/api/members/index.js');
     let observed;

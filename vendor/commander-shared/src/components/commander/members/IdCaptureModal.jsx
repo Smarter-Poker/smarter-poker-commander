@@ -50,11 +50,20 @@ import {
 import { decodePdf417FromCandidates } from '../../../lib/idscan/pdf417.mjs';
 import { parseAamva, ageOn, isExpired } from '../../../lib/idscan/aamva.mjs';
 import { readLicenceFace, hasFaceReader } from '../../../lib/idscan/licenceFace.mjs';
+import { parseMrz } from '../../../lib/idscan/mrz.mjs';
 import {
     encodeEphemeralIdCrop,
     encodeEphemeralIdCanvas,
     encodeIdPortraitPhoto,
+    assessPortraitImageQuality,
 } from '../../../lib/idscan/ephemeralIdImage.mjs';
+
+const PORTRAIT_REGION = Object.freeze({
+    xRatio: 0.03,
+    yRatio: 0.16,
+    wRatio: 0.30,
+    hRatio: 0.66,
+});
 
 const LIVE_DETECT_DIM = 384;
 const DETECT_INTERVAL_MS = 120;
@@ -112,11 +121,12 @@ function buildRotated180Canvas(sourceCanvas) {
 }
 
 function encodeFrontCapture(front, rotated180) {
-    if (!front) return { frontImg: null, portraitPhotoUrl: null };
+    if (!front) return { frontImg: null, portraitPhotoUrl: null, portraitQuality: null };
     if (!rotated180 || typeof document === 'undefined') {
         return {
             frontImg: encodeEphemeralIdCrop(front),
             portraitPhotoUrl: encodeIdPortraitPhoto(front),
+            portraitQuality: assessPortraitImageQuality(front, PORTRAIT_REGION),
         };
     }
     let srcCanvas = null;
@@ -135,11 +145,13 @@ function encodeFrontCapture(front, rotated180) {
         return {
             frontImg: encodeEphemeralIdCanvas(rotatedCanvas),
             portraitPhotoUrl: encodeIdPortraitPhoto(rotatedCanvas),
+            portraitQuality: assessPortraitImageQuality(rotatedCanvas, PORTRAIT_REGION),
         };
     } catch (_err) {
         return {
             frontImg: encodeEphemeralIdCrop(front),
             portraitPhotoUrl: encodeIdPortraitPhoto(front),
+            portraitQuality: assessPortraitImageQuality(front, PORTRAIT_REGION),
         };
     } finally {
         wipe(rgbaCopy);
@@ -166,12 +178,18 @@ function withTimeout(promise, ms) {
     ]);
 }
 
+function buildIdImages(frontImg, backImg) {
+    if (!frontImg && !backImg) return null;
+    return { ...(frontImg ? { front: frontImg } : {}), ...(backImg ? { back: backImg } : {}) };
+}
+
 export default function IdCaptureModal({
     isOpen,
     onClose,
     onComplete,
     onUseHardwareScanner,
     onReleaseFaceReader,
+    idType = 'drivers_license',
 }) {
     // camera | processing | confirm
     const [phase, setPhase] = useState('camera');
@@ -211,6 +229,8 @@ export default function IdCaptureModal({
     const cropRef = useRef(null);       // { data, width, height } current side
     const frontCropRef = useRef(null);  // front side, kept until finish or cancel
     const frontOrientationRef = useRef('upright'); // 'upright' | 'rotated180'
+    const frontFieldsRef = useRef(null);
+    const frontReadCacheRef = useRef(null);
 
     if (!clientRef.current && typeof window !== 'undefined' && isOpen) {
         clientRef.current = createScanClient();
@@ -238,6 +258,8 @@ export default function IdCaptureModal({
         // handoff on finish, and obeys the exact same zero-fill wipe rule.
         if (frontCropRef.current) { wipe(frontCropRef.current.data); frontCropRef.current = null; }
         frontOrientationRef.current = 'upright';
+        frontFieldsRef.current = null;
+        frontReadCacheRef.current = null;
         smoothQuadRef.current = null;
         lastQuadRef.current = null;
         collapseCanvas(previewRef.current);
@@ -394,6 +416,7 @@ export default function IdCaptureModal({
     // ── live detection ──────────────────────────────────────────────────────
 
     const captureSideRef = useRef(null);
+    const completeFrontOnlyRef = useRef(null);
 
     const runDetection = useCallback(async () => {
         const video = videoRef.current;
@@ -574,9 +597,74 @@ export default function IdCaptureModal({
      * showing it would invite somebody to accept it. Everything below the bar
      * falls through to the honest "enter by hand".
      */
+    const resolveMrzRead = useCallback((result) => {
+        if (!result || typeof result !== 'object') return { read: result, isMrz: false };
+        if (result.ok && result.meta && result.meta.source === 'mrz') {
+            return { read: result, isMrz: true };
+        }
+        const raw = typeof result.rawText === 'string' ? result.rawText : (typeof result.text === 'string' ? result.text : '');
+        if (raw) {
+            const mrz = parseMrz(raw);
+            if (mrz.ok) return { read: mrz, isMrz: true };
+        }
+        return { read: result, isMrz: false };
+    }, []);
+
+    const readCropForFront = useCallback(async (crop, expectedToken) => {
+        if (!crop || !hasFaceReader()) return null;
+        const token = expectedToken ?? sessionTokenRef.current;
+        let canvas = null;
+        let rotated = null;
+        let rgbaCopy = null;
+        try {
+            canvas = document.createElement('canvas');
+            canvas.width = crop.width;
+            canvas.height = crop.height;
+            rgbaCopy = new Uint8ClampedArray(crop.data);
+            canvas.getContext('2d').putImageData(
+                new ImageData(rgbaCopy, crop.width, crop.height), 0, 0,
+            );
+            wipe(rgbaCopy);
+            rgbaCopy = null;
+            rotated = buildRotated180Canvas(canvas);
+
+            const attempt = (async () => {
+                const firstRaw = await readLicenceFace(canvas);
+                if (!mountedRef.current || sessionTokenRef.current !== token) return null;
+                const first = resolveMrzRead(firstRaw);
+                if (first.read && first.read.ok) {
+                    return { read: first.read, isMrz: first.isMrz, orientation: 'upright' };
+                }
+                const flippedRaw = await readLicenceFace(rotated);
+                if (!mountedRef.current || sessionTokenRef.current !== token) return null;
+                const flipped = resolveMrzRead(flippedRaw);
+                if (flipped.read && flipped.read.ok) {
+                    return { read: flipped.read, isMrz: flipped.isMrz, orientation: 'rotated180' };
+                }
+                return { read: flipped.read, isMrz: false, orientation: 'upright' };
+            })();
+
+            const outcome = await withTimeout(attempt, FACE_READ_TIMEOUT_MS);
+            if (!mountedRef.current || sessionTokenRef.current !== token) return null;
+            if (outcome && outcome.read && outcome.read.ok) {
+                frontOrientationRef.current = outcome.orientation === 'rotated180' ? 'rotated180' : 'upright';
+            }
+            return outcome;
+        } catch (_err) {
+            return null;
+        } finally {
+            wipe(rgbaCopy);
+            collapseCanvas(rotated);
+            collapseCanvas(canvas);
+        }
+    }, [resolveMrzRead]);
+
     const readFrontFace = useCallback(async () => {
         const front = frontCropRef.current;
         if (!front || !hasFaceReader()) return null;
+        if (frontReadCacheRef.current && frontReadCacheRef.current.ok) {
+            return frontReadCacheRef.current;
+        }
         const token = sessionTokenRef.current;
         if (mountedRef.current) setProcessingLabel('Reading Front Of ID...');
         let canvas = null;
@@ -605,6 +693,8 @@ export default function IdCaptureModal({
             const read = outcome && outcome.read ? outcome.read : null;
             if (read && read.ok) {
                 frontOrientationRef.current = outcome.orientation === 'rotated180' ? 'rotated180' : 'upright';
+                frontReadCacheRef.current = read;
+                frontFieldsRef.current = read.fields || null;
             }
             return read && read.ok ? read : null;
         } catch (_err) {
@@ -756,6 +846,23 @@ export default function IdCaptureModal({
             if (side === 'back') {
                 await decodeBack(full, token);
             } else {
+                const isPassportMode = idType === 'passport';
+                let frontOutcome = null;
+                if (hasFaceReader()) {
+                    setProcessingLabel(isPassportMode ? 'Reading Passport MRZ...' : 'Checking Front Of ID...');
+                    frontOutcome = await readCropForFront(cropRef.current, token);
+                    if (!mountedRef.current || sessionTokenRef.current !== token) return;
+                }
+                const frontRead = frontOutcome && frontOutcome.read ? frontOutcome.read : null;
+                if (frontRead && frontRead.ok) {
+                    frontReadCacheRef.current = frontRead;
+                    frontFieldsRef.current = frontRead.fields || null;
+                }
+                const mrzMatched = Boolean(frontOutcome && frontOutcome.isMrz && frontRead && frontRead.ok);
+                if (isPassportMode || mrzMatched) {
+                    completeFrontOnlyRef.current?.(frontRead);
+                    return;
+                }
                 setCaptured((c) => ({ ...c, front: true }));
                 setPhase('confirm');
             }
@@ -769,7 +876,7 @@ export default function IdCaptureModal({
             // The source frame has served its purpose; zero-fill on every exit path.
             wipe(full.data);
         }
-    }, [side, stopCamera, decodeBack]);
+    }, [side, idType, stopCamera, decodeBack, readCropForFront]);
 
     useEffect(() => { captureSideRef.current = captureSide; }, [captureSide]);
 
@@ -786,6 +893,10 @@ export default function IdCaptureModal({
             wipe(frontCropRef.current.data);
             frontCropRef.current = null;
             frontOrientationRef.current = 'upright';
+        }
+        if (side === 'front') {
+            frontFieldsRef.current = null;
+            frontReadCacheRef.current = null;
         }
         collapseCanvas(previewRef.current);
         setParsed(null);
@@ -811,7 +922,7 @@ export default function IdCaptureModal({
             wipe(cropRef.current.data);
             cropRef.current = null;
         }
-        frontOrientationRef.current = 'upright';
+        if (!frontReadCacheRef.current) frontOrientationRef.current = 'upright';
         collapseCanvas(previewRef.current);
         setParsed(null);
         setDecodeState(null);
@@ -822,26 +933,45 @@ export default function IdCaptureModal({
 
     const finish = useCallback(() => {
         const front = frontCropRef.current;
-        const { frontImg, portraitPhotoUrl } = encodeFrontCapture(
-            front,
-            frontOrientationRef.current === 'rotated180',
-        );
+        const { frontImg, portraitPhotoUrl, portraitQuality } = encodeFrontCapture(front, frontOrientationRef.current === 'rotated180');
         const backImg = cropRef.current ? encodeEphemeralIdCrop(cropRef.current) : null;
+        const frontFields = frontFieldsRef.current || (decodeState === 'face' ? parsed?.fields : null);
         destroyImages();
         stopCamera();
-        const idImages = (frontImg || backImg)
-            ? { ...(frontImg ? { front: frontImg } : {}), ...(backImg ? { back: backImg } : {}) }
-            : null;
+        const idImages = buildIdImages(frontImg, backImg);
         const payload = {
-            fields: parsed ? parsed.fields : {},
-            meta: parsed ? parsed.meta : {},
-            source: 'camera',
-            ...(idImages ? { idImages } : {}),
-            ...(portraitPhotoUrl ? { portraitPhotoUrl } : {}),
+            fields: parsed ? parsed.fields : {}, meta: parsed ? parsed.meta : {}, source: 'camera',
+            ...(idImages && { idImages }), ...(portraitPhotoUrl && { portraitPhotoUrl }),
+            ...(portraitQuality && { portraitQuality }), ...(frontFields && { frontFields }),
         };
         onComplete(payload);
         handleClose();
-    }, [parsed, destroyImages, stopCamera, onComplete, handleClose]);
+    }, [parsed, decodeState, destroyImages, stopCamera, onComplete, handleClose]);
+
+    const completeFrontOnly = useCallback((frontRead) => {
+        const front = cropRef.current;
+        const { frontImg, portraitPhotoUrl, portraitQuality } = encodeFrontCapture(
+            front,
+            frontOrientationRef.current === 'rotated180',
+        );
+        const fields = frontRead && frontRead.fields ? frontRead.fields : {};
+        const meta = frontRead && frontRead.meta ? frontRead.meta : {};
+        destroyImages();
+        stopCamera();
+        const idImages = frontImg ? { front: frontImg } : null;
+        const payload = {
+            fields,
+            meta,
+            source: 'camera',
+            ...(idImages ? { idImages } : {}),
+            ...(portraitPhotoUrl ? { portraitPhotoUrl } : {}),
+            ...(portraitQuality ? { portraitQuality } : {}),
+            frontFields: fields,
+        };
+        onComplete(payload);
+        handleClose();
+    }, [destroyImages, stopCamera, onComplete, handleClose]);
+    completeFrontOnlyRef.current = completeFrontOnly;
 
     if (!isOpen) return null;
 
@@ -874,7 +1004,9 @@ export default function IdCaptureModal({
                         <div>
                             <h2 className="text-lg font-bold text-[#F2F7FF]">Scan ID</h2>
                             <p className="text-xs text-[#BDD0E2]">
-                                {phase === 'confirm' && side === 'back' ? 'Review' : `${cfg.title} - Step ${side === 'front' ? 1 : 2} Of 2`}
+                                {idType === 'passport'
+                                    ? 'Passport Photo Page - Step 1 Of 1'
+                                    : (phase === 'confirm' && side === 'back' ? 'Review' : `${cfg.title} - Step ${side === 'front' ? 1 : 2} Of 2`)}
                             </p>
                         </div>
                     </div>
@@ -922,7 +1054,7 @@ export default function IdCaptureModal({
                         <>
                             <div className="flex items-center gap-2 text-sm text-[#BDD0E2]">
                                 <CreditCard className="w-4 h-4" />
-                                <span>{cfg.hint}</span>
+                                <span>{side === 'front' && idType === 'passport' ? 'Position The Passport Photo Page & MRZ Inside The Frame' : cfg.hint}</span>
                             </div>
 
                             <div className="relative rounded-xl overflow-hidden bg-black aspect-[4/3]">
@@ -957,7 +1089,9 @@ export default function IdCaptureModal({
                                     <span className="w-12 h-12 rounded-full bg-[#F2F7FF]" />
                                 </button>
                                 <div className="w-[104px] text-right">
-                                    <span className="text-xs text-[#9FB3C8]">{cfg.purpose}</span>
+                                    <span className="text-xs text-[#9FB3C8]">
+                                        {side === 'front' && idType === 'passport' ? 'Reads The Passport MRZ & Photo' : cfg.purpose}
+                                    </span>
                                 </div>
                             </div>
                         </>

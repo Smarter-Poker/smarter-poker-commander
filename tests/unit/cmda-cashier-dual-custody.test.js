@@ -99,6 +99,24 @@ describe('PATCH /api/cashier void above the dual custody threshold', () => {
     expect(row('tx-big').voided_by).toBe('mgr-a');
   });
 
+  it('requires a recorded void reason and reports the employee and verified authorizer', async () => {
+    const headers = { ...(await staffHeader(CASHIER_A)), ...(await override(MANAGER_A)) };
+    const invalid = await call(cashier, { method: 'PATCH', headers, body: {
+      transaction_id: 'tx-big', void_reason: '   ',
+    } });
+    expect(invalid.body.code).toBe('VOID_REASON_REQUIRED');
+    expect(row('tx-big').voided_at).toBeNull();
+
+    const valid = await call(cashier, { method: 'PATCH', headers, body: {
+      transaction_id: 'tx-big', void_reason: '  Duplicate Cash Tender  ',
+    } });
+    expect(valid.body.data).toMatchObject({
+      id: 'tx-big', void_reason: 'Duplicate Cash Tender',
+      staff_name: CASHIER_A.display_name, authorized_by: MANAGER_A.display_name,
+    });
+    expect(row('tx-big')).toMatchObject({ voided_by: MANAGER_A.id, void_reason: 'Duplicate Cash Tender' });
+  });
+
   it('allowed: a cashier still voids their own transaction at or below the threshold', async () => {
     expect((await voidTx(CASHIER_A, 'tx-small')).statusCode).toBe(200);
     expect((await voidTx(CASHIER_A, 'tx-edge')).statusCode).toBe(200);
@@ -124,6 +142,56 @@ describe('POST /api/cashier chip fill and table credit above the threshold', () 
     expect((await chipOp(CASHIER_A, 'chip_fill', 50000, await override(MANAGER_A))).statusCode).toBe(201);
     expect((await chipOp(CASHIER_A, 'chip_fill', 500)).statusCode).toBe(201);
     expect(chipRows()).toHaveLength(2);
+  });
+
+  it('snapshots the previous dealer for the exact room and table, preserving it on retry', async () => {
+    const rotation = (id, endedAt, extra = {}) => ({
+      id, dealer_id: 'dealer-' + id, dealer_name: id, venue_id: 12, table_number: 4,
+      started_at: '2026-12-10T09:00:00Z', ended_at: endedAt, ...extra,
+    });
+    harness.db.tables.commander_dealer_rotations = [
+      rotation('Current Dealer', null),
+      rotation('Different Room', '2026-12-10T12:00:00Z', { venue_id: 99 }),
+      rotation('Different Table', '2026-12-10T12:00:00Z', { table_number: 5 }),
+      rotation('Previous Dealer', '2026-12-10T11:00:00Z', { started_at: '2026-12-10T10:00:00Z' }),
+      rotation('Earlier Dealer', '2026-12-10T10:00:00Z'),
+    ];
+    const authorization = await override(MANAGER_A);
+    const first = await chipOp(CASHIER_A, 'table_credit', 50000, authorization);
+    expect(first.statusCode).toBe(201);
+    expect(first.body.data).toMatchObject({
+      staff_name: MANAGER_A.display_name, authorized_by: MANAGER_A.display_name,
+      previous_dealer_name: 'Previous Dealer',
+    });
+    expect(chipRows()[0].receipt_previous_dealer).toMatchObject({
+      rotation_id: 'Previous Dealer', dealer_name: 'Previous Dealer',
+    });
+
+    harness.db.tables.commander_dealer_rotations.push(rotation('Later Dealer', '2026-12-10T13:00:00Z'));
+    const replay = await chipOp(CASHIER_A, 'table_credit', 50000, authorization);
+    expect(replay.statusCode).toBe(200);
+    expect(replay.body.data).toMatchObject({ id: first.body.data.id, previous_dealer_name: 'Previous Dealer' });
+    expect(chipRows()).toHaveLength(1);
+  });
+
+  it('rejects a table credit when no completed dealer rotation is recorded', async () => {
+    const res = await chipOp(CASHIER_A, 'table_credit', 50000, await override(MANAGER_A));
+    expect(res.statusCode).toBe(409);
+    expect(res.body.code).toBe('PREVIOUS_DEALER_UNCONFIRMED');
+    expect(chipRows()).toHaveLength(0);
+  });
+
+  it('rejects a table credit when two different dealers have overlapping completed rotations', async () => {
+    harness.db.tables.commander_dealer_rotations = [
+      { id: 'rotation-a', dealer_id: 'dealer-a', dealer_name: 'Dealer A', venue_id: 12, table_number: 4,
+        started_at: '2026-12-10T09:00:00Z', ended_at: '2026-12-10T10:30:00Z' },
+      { id: 'rotation-b', dealer_id: 'dealer-b', dealer_name: 'Dealer B', venue_id: 12, table_number: 4,
+        started_at: '2026-12-10T10:00:00Z', ended_at: '2026-12-10T11:00:00Z' },
+    ];
+    const res = await chipOp(CASHIER_A, 'table_credit', 50000, await override(MANAGER_A));
+    expect(res.statusCode).toBe(409);
+    expect(res.body.code).toBe('PREVIOUS_DEALER_UNCONFIRMED');
+    expect(chipRows()).toHaveLength(0);
   });
 
   it('unchanged: buy-ins and cash-outs are not dual custody actions on the screen, so not here', async () => {
@@ -166,9 +234,9 @@ describe('prepaid card purchase and void share the cashier authority', () => {
     const rpc = vi.fn(() => ({data:{transaction:{id:'tx-big',venue_id:12,type:'time_purchase'},balance:0,member_id:member,replayed:false}}));
     harness.db.rpcHandlers.commander_void_card_time_purchase = rpc;
     expect((await voidTx(MANAGER_A,'tx-big')).statusCode).toBe(409);
-    expect((await send(CASHIER_A,'PATCH',{transaction_id:'tx-big',prepaid_void:true})).statusCode).toBe(403);
+    expect((await send(CASHIER_A,'PATCH',{transaction_id:'tx-big',prepaid_void:true,void_reason:'Duplicate Sale'})).statusCode).toBe(403);
     expect(rpc).not.toHaveBeenCalled();
-    expect((await send(MANAGER_A,'PATCH',{transaction_id:'tx-big',prepaid_void:true})).body.prepaid_settled).toBe(true);
+    expect((await send(MANAGER_A,'PATCH',{transaction_id:'tx-big',prepaid_void:true,void_reason:'Duplicate Sale'})).body.prepaid_settled).toBe(true);
     expect(rpc).toHaveBeenCalledTimes(1);
   });
 });

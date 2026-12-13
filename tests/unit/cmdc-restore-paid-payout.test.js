@@ -117,7 +117,7 @@ describe('paid tournament receipt readback', () => {
   });
 
   it('returns the live paid amount, method and reference without touching the ledger or the entry', async () => {
-    seed({ payout_status: 'paid' }, [
+    seed({ payout_status: 'paid', metadata: { payout_transaction_id: payment.id, payout_total_invested: 325.25 } }, [
       { ...payment, id: 'old', voided_at: '2026-12-10T19:59:00Z' },
       { ...payment, id: 'foreign', venue_id: 99 },
       payment,
@@ -127,7 +127,7 @@ describe('paid tournament receipt readback', () => {
     expect(response.statusCode).toBe(200);
     expect(response.body.data).toMatchObject({
       transaction_id: payment.id, amount: payment.amount, payment_method: payment.payment_method,
-      paid_at: payment.created_at, position: 2,
+      paid_at: payment.created_at, position: 2, total_invested: 325.25,
     });
     expect(JSON.stringify(harness.db.tables)).toBe(before);
   });

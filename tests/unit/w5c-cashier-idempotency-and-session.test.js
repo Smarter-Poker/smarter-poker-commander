@@ -163,7 +163,7 @@ describe('Cashier membership settlement route', () => {
       member_id, membership: { membership_tier: 'daily' },
     }, error: null }));
     harness.db.rpcHandlers.commander_void_membership_purchase = rpc;
-    const req = { method: 'PATCH', body: { transaction_id: tx.id }, headers: await staffHeader(CASHIER_A) };
+    const req = { method: 'PATCH', body: { transaction_id: tx.id, void_reason: 'Duplicate Membership Sale' }, headers: await staffHeader(CASHIER_A) };
     expect((await call(cashier, req)).statusCode).toBe(409);
     const result = await call(membership, req);
     expect(result.statusCode).toBe(200);

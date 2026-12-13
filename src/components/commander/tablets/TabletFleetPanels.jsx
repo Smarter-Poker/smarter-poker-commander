@@ -1089,9 +1089,15 @@ export function FullscreenTableChrome({
                     if (p === 6 && !shotClockVoiceFired.current) {
                       shotClockVoiceFired.current = true;
                       try {
-                        const u = new SpeechSynthesisUtterance('5 seconds');
-                        u.rate = 1.1; u.pitch = 1.0; u.volume = 1.0;
-                        speechSynthesis.speak(u);
+                        const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
+                        const UtterCtor = typeof window !== 'undefined' ? window.SpeechSynthesisUtterance : null;
+                        const mutedLocally = typeof window !== 'undefined' && window.localStorage?.getItem('commander_audio_muted') === '1';
+                        if (!mutedLocally && synth && typeof synth.speak === 'function' && typeof UtterCtor === 'function') {
+                          if (typeof synth.cancel === 'function') synth.cancel();
+                          const u = new UtterCtor('5 seconds');
+                          u.rate = 1.1; u.pitch = 1.0; u.volume = 1.0;
+                          synth.speak(u);
+                        }
                       } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
                     }
                     return p - 1;

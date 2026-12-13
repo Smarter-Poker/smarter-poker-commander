@@ -74,6 +74,21 @@ describe('generating the W-2G', () => {
     method: 'POST', headers: await staffHeader(owner), body: { action: 'generate_w2g', tax_event_id: id },
   });
 
+  it('allows a read-only restricted print request from an authorized manager for a generated event', async () => {
+    const read = async (who, id) => call(taxW2g, {
+      method: 'POST', headers: await staffHeader(who),
+      body: { action: 'read_print_worksheet', tax_event_id: id, taxpayer_tin: '999887766', date_of_birth: '1975-09-18' },
+    });
+    const before = JSON.stringify(harness.db.tables);
+    expect((await read(floor, 'g')).statusCode).toBe(403);
+    expect((await read(owner, 'a')).statusCode).toBe(409);
+    const response = await read(owner, 'g');
+    expect(response.statusCode).toBe(200);
+    expect(response.body.data.w2g).toMatchObject({ tin_status: 'on_file', club_name: 'Test Room' });
+    expect(JSON.stringify(response.body)).not.toMatch(/999887766|1975-09-18/);
+    expect(JSON.stringify(harness.db.tables)).toBe(before);
+  });
+
   it('is refused until the answer is recorded, and writes nothing', async () => {
     const res = await generate('a');
     expect(res.statusCode).toBe(409);

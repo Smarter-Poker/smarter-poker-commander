@@ -281,6 +281,11 @@ export default function ChipFillRunnerDrawer({
   };
 
   const handlePrintSlip = async (ticket) => {
+    if (ticket.ticket_type === 'table_credit' &&
+        (!ticket.receipt_previous_dealer?.dealer_name || !(ticket.authorized_by || ticket.co_sign_actor || ticket.signed_by))) {
+      notify('error', 'Record The Previous Dealer And Complete Sign-Off Before Printing The Table Credit');
+      return;
+    }
     const receiptConfig = { ...buildFillReceiptConfig(
       ticket, venueName || clubName, getTypeLabel(ticket.ticket_type), STATUS_META[ticket.status]?.label || 'Requested',
     ), venueLogoUrl: logoUrl };

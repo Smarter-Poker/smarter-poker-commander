@@ -44,6 +44,10 @@ import {
 } from '../../src/lib/commander/floorPermissions';
 import { normalizeVenueThemeConfig } from '@smarter-poker/commander-shared/lib/commander/themeMode';
 import {
+  validateIdSecurityConfig,
+  normalizeIdSecurityConfig,
+} from '../../src/lib/commander/idSecurityConfig';
+import {
   normalizeVenuePosPrintSettings,
   validateVenuePosPrintSettings,
 } from '../../src/lib/commander/posSettingsSchema';
@@ -577,6 +581,24 @@ function validateSettingsPayload(updates) {
     }
   }
 
+  if (updates.default_announcer_voice !== undefined && updates.default_announcer_voice !== null) {
+    const v = String(updates.default_announcer_voice).trim().toLowerCase();
+    if (!['gideon', 'helena', 'fraser'].includes(v)) {
+      return 'Default Announcer Voice Must Be Gideon, Helena, Or Fraser';
+    }
+  }
+
+  if (updates.auto_pause_rules !== undefined && updates.auto_pause_rules !== null) {
+    if (typeof updates.auto_pause_rules !== 'object' || Array.isArray(updates.auto_pause_rules)) {
+      return 'Auto-Pause Rules Must Be An Object';
+    }
+    for (const k of ['on_final_table', 'on_final_level_end', 'on_emergency']) {
+      if (updates.auto_pause_rules[k] !== undefined && typeof updates.auto_pause_rules[k] !== 'boolean') {
+        return 'Auto-Pause Rule Flags Must Be True Or False';
+      }
+    }
+  }
+
   if (updates.member_card_auto_print_on_enroll !== undefined && typeof updates.member_card_auto_print_on_enroll !== 'boolean') {
     return 'Auto-Print On New Sign-Up Must Be True Or False';
   }
@@ -615,6 +637,10 @@ function validateSettingsPayload(updates) {
     if (updates.desk_customization && updates.desk_customization.tablet_ops !== undefined) {
       const tabletOpsErr = validateTabletOps(updates.desk_customization.tablet_ops);
       if (tabletOpsErr) return tabletOpsErr;
+    }
+    if (updates.desk_customization && updates.desk_customization.id_security !== undefined) {
+      const idSecurityErr = validateIdSecurityConfig(updates.desk_customization.id_security);
+      if (idSecurityErr) return idSecurityErr;
     }
   }
 
@@ -784,7 +810,7 @@ export function settingsForRole(data, staff) {
     delete out.my_theme_preference;
     delete out.floor_role_permissions;
     if (out.desk_customization && typeof out.desk_customization === 'object') {
-      const { floor_alerts: _fa, staff_theme_prefs: _stp, ...tvDesk } = out.desk_customization;
+      const { floor_alerts: _fa, staff_theme_prefs: _stp, id_security: _ids, ...tvDesk } = out.desk_customization;
       out.desk_customization = tvDesk;
     }
   }
@@ -853,7 +879,7 @@ export default async function handler(req, res) {
     let quietHoursOnly = null;
     let themePrefOnly = null;
     if (req.method === 'GET') {
-      staff = await guardStaffOrTvRead(req, res, getSupabase);
+      staff = await guardStaffOrTvRead(req, res, getSupabase, { allowKinds: ['tv', 'kiosk', 'tablet'] });
     } else if (req.method === 'PUT') {
       const bodyObj = req.body && typeof req.body === 'object' ? req.body : {};
       interestListOnly = interestListOnlyUpdate(bodyObj);
@@ -1163,6 +1189,7 @@ export default async function handler(req, res) {
             floor_map_annotations: _omitFloorMapAnnotations,
             floor_call_fills: _omitFloorCallFills,
             tablet_ops: incomingTabletOps,
+            id_security: incomingIdSecurity,
             ...incomingDeskColors
           } = incomingDeskRaw;
 
@@ -1194,6 +1221,42 @@ export default async function handler(req, res) {
               ...existingTabletOps,
               ...normalizedIncomingTabletOps,
             };
+          }
+
+          if (incomingIdSecurity !== undefined && incomingIdSecurity && typeof incomingIdSecurity === 'object' && !Array.isArray(incomingIdSecurity)) {
+            const existingIdSecurity =
+              currentDesk.id_security && typeof currentDesk.id_security === 'object' && !Array.isArray(currentDesk.id_security)
+                ? currentDesk.id_security
+                : {};
+            const pickedIdSecurity = {};
+            if (incomingIdSecurity.minimum_age !== undefined) {
+              pickedIdSecurity.minimum_age = Number(incomingIdSecurity.minimum_age) === 18 ? 18 : 21;
+            }
+            if (incomingIdSecurity.require_front_and_back !== undefined) {
+              pickedIdSecurity.require_front_and_back = Boolean(incomingIdSecurity.require_front_and_back);
+            }
+            if (incomingIdSecurity.require_waiver_on_enroll !== undefined) {
+              pickedIdSecurity.require_waiver_on_enroll = Boolean(incomingIdSecurity.require_waiver_on_enroll);
+            }
+            if (incomingIdSecurity.waiver_version !== undefined) {
+              pickedIdSecurity.waiver_version = incomingIdSecurity.waiver_version === null
+                ? 'v1'
+                : (String(incomingIdSecurity.waiver_version).trim().slice(0, 32) || 'v1');
+            }
+            if (incomingIdSecurity.waiver_text !== undefined) {
+              pickedIdSecurity.waiver_text = incomingIdSecurity.waiver_text === null
+                ? ''
+                : String(incomingIdSecurity.waiver_text).slice(0, 4000);
+            }
+            if (incomingIdSecurity.id_retention_days !== undefined) {
+              pickedIdSecurity.id_retention_days = (incomingIdSecurity.id_retention_days === null || incomingIdSecurity.id_retention_days === '')
+                ? null
+                : Math.round(Number(incomingIdSecurity.id_retention_days));
+            }
+            incomingDeskColors.id_security = normalizeIdSecurityConfig({
+              ...existingIdSecurity,
+              ...pickedIdSecurity,
+            });
           }
 
           const nextTcConfig = {
@@ -1412,8 +1475,10 @@ export default async function handler(req, res) {
             });
             if (saved.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
             if (saved.error) return res.status(500).json({ success: false, error: 'Failed To Upsert Settings' });
-            if (saved.updated_at && currentReadRow) {
-              currentReadRow = { ...currentReadRow, updated_at: saved.updated_at };
+            if (saved.updated_at) {
+              currentReadRow = currentReadRow
+                ? { ...currentReadRow, updated_at: saved.updated_at }
+                : { updated_at: saved.updated_at };
             }
           }
           if (deskPatches.hasFloorAlertsUpdate && stableObj(deskPatches.currentDesk.floor_alerts) !== stableObj(deskPatches.nextFloorAlerts)) {

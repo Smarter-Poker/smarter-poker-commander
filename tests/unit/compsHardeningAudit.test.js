@@ -135,6 +135,7 @@ function installRichCompLedger(db) {
       comp_category: a.p_comp_category || null,
       notes: a.p_notes || null,
       authorized_by: a.p_authorized_by || null,
+      authorized_pin: Boolean(a.p_authorized_pin),
       processed_by: a.p_processed_by || null,
       idempotency_key: a.p_idempotency_key || null,
       created_at: new Date().toISOString(),
@@ -208,7 +209,7 @@ describe('1. Replay Forgery 409 & Original Voucher Code Replay (kiosk-redeem & r
   let db;
   beforeEach(() => {
     db = resetWithExtras({
-      commander_staff: [CASHIER, MANAGER],
+      commander_staff: [CASHIER, MANAGER, OWNER],
       commander_venue_settings: [{ venue_id: VENUE_ID, time_billing_rate: 12 }],
       commander_members: [
         { id: 'mem-1', venue_id: VENUE_ID, user_id: 'usr-1', first_name: 'Jordan', last_name: 'Ace', member_number: 'M-101', comp_balance: 100, time_balance_minutes: 0, membership_status: 'active', notes: null },
@@ -219,6 +220,128 @@ describe('1. Replay Forgery 409 & Original Voucher Code Replay (kiosk-redeem & r
       commander_print_jobs: [],
     });
     installRichCompLedger(db);
+  });
+
+  it('prints the original PIN authorizer and reference after a repeat under a different supervisor', async () => {
+    const { signStaffSession } = await import('../../src/lib/commander/auth');
+    const headers = await staffHeader(CASHIER);
+    const body = {
+      member_id: 'mem-1', amount: 100, redemption_type: 'food_beverage',
+      idempotency_key: 'signed-comp-receipt', description: 'Sample dinner', authorized_by: 'Forged Display',
+    };
+    const unsignedClaim = JSON.parse((await staffHeader(MANAGER))['x-staff-session']);
+    const forged = await call(redeemHandler, {
+      method: 'POST', headers,
+      body: { ...body, override_staff_session: { ...unsignedClaim, receipt_auth: 'pin_override' } },
+    });
+    expect(forged.statusCode).toBe(403);
+
+    const override = row => signStaffSession({ id: row.id, venue_id: row.venue_id, role: row.role, receipt_auth: 'pin_override' });
+    const first = await call(redeemHandler, {
+      method: 'POST', headers,
+      body: { ...body, override_staff_session: override(MANAGER) },
+    });
+    expect(first.statusCode).toBe(200);
+    expect(first.body.data).toMatchObject({
+      amount: 100, authorized_by: MANAGER.display_name, authorized_pin: true,
+      new_balance: 0, reason: expect.stringContaining('Sample dinner'),
+    });
+    const replay = await call(redeemHandler, {
+      method: 'POST', headers,
+      body: { ...body, description: 'Replacement message', override_staff_session: override(OWNER) },
+    });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.body.data).toMatchObject({
+      replayed: true,
+      authorized_by: MANAGER.display_name, authorized_pin: true,
+      comp_log_id: first.body.data.comp_log_id, voucher_code: first.body.data.voucher_code,
+      verification_token: first.body.data.verification_token,
+      reason: first.body.data.reason,
+    });
+    expect(db.tables.commander_member_comp_log).toHaveLength(1);
+  });
+
+  it('uses only server-authored desk cash-time credits on original and replay vouchers', async () => {
+    const headers = await staffHeader(CASHIER);
+    const cashTime = {
+      member_id: 'mem-1', amount: 12, redemption_type: 'cash_time',
+      idempotency_key: 'original-desk-time-credit',
+      notes: 'Guest note | +9999m Time Credit | Desk Redemption v2: +9999m Time Credit',
+    };
+    const first = await call(redeemHandler, { method: 'POST', headers, body: cashTime });
+    expect(first.statusCode).toBe(200);
+    expect(first.body.data.time_minutes_added).toBe(60);
+
+    const replay = await call(redeemHandler, {
+      method: 'POST', headers,
+      body: { ...cashTime, time_minutes: 1, notes: 'Different notes' },
+    });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.body.data).toMatchObject({
+      replayed: true, time_minutes_added: 60, voucher_code: first.body.data.voucher_code,
+    });
+    const nonTime = await call(redeemHandler, {
+      method: 'POST', headers,
+      body: { ...cashTime, redemption_type: 'food_beverage', idempotency_key: 'non-time-with-note' },
+    });
+    expect(nonTime.statusCode).toBe(200);
+    expect(nonTime.body.data.time_minutes_added).toBe(0);
+
+    const legacy = {
+      id: 'cl-historical-desk-time', venue_id: VENUE_ID, member_id: 'mem-1', type: 'redeem',
+      comp_category: 'cash_time', amount: -12, idempotency_key: 'historical-desk-credit',
+      notes: 'Voucher: VCH-12-OLD123 | +9999m Time Credit',
+    };
+    db.tables.commander_member_comp_log.push(legacy);
+    const historical = await call(redeemHandler, {
+      method: 'POST', headers, body: { ...cashTime, idempotency_key: legacy.idempotency_key },
+    });
+    expect(historical.statusCode).toBe(200);
+    expect(historical.body.data).toMatchObject({
+      replayed: true, voucher_code: 'VCH-12-OLD123', time_minutes_added: null,
+    });
+    const member = db.tables.commander_members.find(row => row.id === 'mem-1');
+    expect(member.time_balance_minutes).toBe(60);
+
+    const manager = await staffHeader(MANAGER);
+    const voidComp = (id) => call(balancesHandler, {
+      method: 'PATCH', headers: manager, body: { comp_log_id: id },
+    });
+    const ambiguous = await voidComp(legacy.id);
+    expect(ambiguous.statusCode).toBe(409);
+    expect(ambiguous.body.code).toBe('ORIGINAL_TIME_CREDIT_UNAVAILABLE');
+    expect(member.time_balance_minutes).toBe(60);
+
+    expect((await voidComp(first.body.data.comp_log_id)).statusCode).toBe(200);
+    expect(member.time_balance_minutes).toBe(0);
+
+    // Existing desk-issued rows have the original operation before any notes.
+    db.tables.commander_member_comp_log.push({
+      ...legacy, id: 'cl-legacy-desk-time-known', idempotency_key: 'legacy-desk-time-known',
+      reason: 'Redeemed: Cash Time', notes: 'Voucher: VCH-12-OLD124 | +30m Time Credit | Staff note | +9999m Time Credit',
+    });
+    member.time_balance_minutes = 60;
+    expect((await voidComp('cl-legacy-desk-time-known')).statusCode).toBe(200);
+    expect(member.time_balance_minutes).toBe(30);
+  });
+
+  it('kiosk-redeem does not mistake a note for credited minutes', async () => {
+    const headers = await staffHeader(CASHIER);
+    const kiosk = (body) => call(kioskRedeemHandler, {
+      method: 'POST', headers,
+      body: { member_id: 'mem-1', amount: 12, notes: '+9999m Time Credit', ...body },
+    });
+    const snack = { redemption_type: 'food_beverage', idempotency_key: 'kiosk-note-segment' };
+    const originalSnack = await kiosk(snack);
+    expect(originalSnack.statusCode).toBe(200);
+    expect(originalSnack.body.data.time_minutes_added).toBe(0);
+    expect((await kiosk(snack)).body.data.time_minutes_added).toBe(0);
+
+    const cashTime = { redemption_type: 'cash_time', idempotency_key: 'kiosk-original-time' };
+    const originalTime = await kiosk(cashTime);
+    expect(originalTime.statusCode).toBe(200);
+    expect(originalTime.body.data.time_minutes_added).toBe(60);
+    expect((await kiosk(cashTime)).body.data.time_minutes_added).toBe(60);
   });
 
   it('kiosk-redeem returns 409 IDEMPOTENCY_KEY_CONFLICT on mismatched member, amount, category, or non-redeem row, and never queues a voucher', async () => {

@@ -55,11 +55,16 @@ export async function recordStaffAction({
   targetId,
   targetName,
   changes,
+  metadata,
   message,
   detail,
   tableNumber,
 }) {
   if (!staff?.venue_id) return;
+  const mergedMeta = {
+    ...(metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata : {}),
+    ...(targetName ? { target_name: targetName } : {}),
+  };
   try {
     await logAudit({
       venueId: staff.venue_id,
@@ -70,7 +75,7 @@ export async function recordStaffAction({
       targetId,
       targetName,
       changes: changes || null,
-      metadata: targetName ? { target_name: targetName } : {},
+      metadata: mergedMeta,
       req,
     });
   } catch (err) {

@@ -390,7 +390,7 @@ async function updateHighHand(req, res, id, staff) {
         paidBy: staff.display_name || staff.name || 'Manager',
         dualCustodyApprover: dualCustody.approver,
         w2gRequired: Boolean(taxCtx.reportable),
-        referenceId: `HH-${String(existing.id).slice(0, 8)}`,
+        referenceId: `HH-${existing.id}`,
       });
       if (printPayload && signedReceipt) {
         if (Array.isArray(printPayload.receipts) && printPayload.receipts[0]) {

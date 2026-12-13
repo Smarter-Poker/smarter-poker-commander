@@ -11,6 +11,7 @@ import { getStaffData } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
 import { readActiveReceiptVenueBrand } from '../../src/lib/commander/receiptVenueBrand';
+import { buildCompReceiptPayload, buildRedemptionVoucherPayload } from '../../src/components/commander/comps/tabs/compsPrint';
 import { printPromoPayoutSlip } from '../../src/lib/commander/promoPayoutSlip';
 
 const brand = { venueName: 'Fixture Poker Club', venueLogoUrl: '/fixture-club.webp' };
@@ -60,5 +61,30 @@ describe('direct receipt branding', () => {
       lines: expect.arrayContaining([{ label: 'Reference', value: 'receipt-1' }]),
     });
     expect(openDrawer).toBe(false);
+  });
+});
+
+describe('printed attribution and traceability', () => {
+  it('prints the PIN authorizer and stable comp ledger reference on branded award and voucher copies', () => {
+    const award = buildCompReceiptPayload({
+      memberName: 'Sample Player', amount: 30, category: 'Food', reason: 'Sample dinner',
+      authorizedBy: 'Morgan Manager', authorizedPin: true, compLogId: 'comp-award-1',
+    });
+    const voucher = buildRedemptionVoucherPayload({
+      member_name: 'Sample Player', amount: 30, reason: 'Sample dinner', comp_log_id: 'comp-redemption-1',
+      authorized_by: 'Morgan Manager', authorized_pin: true, voucher_code: 'TEST-VOUCHER',
+    });
+    for (const [result, reference] of [[award, 'comp-award-1'], [voucher, 'comp-redemption-1']]) {
+      expect(result.html).toContain('PIN Authorized By:');
+      expect(result.html).toContain('Morgan Manager');
+      expect(result.thermalReceipts[0].lines).toEqual(expect.arrayContaining([
+        { label: 'Reference', value: reference },
+        { label: 'Reason', value: 'Sample dinner' },
+        { label: 'PIN Authorized By', value: 'Morgan Manager' },
+      ]));
+    }
+    const selfService = buildRedemptionVoucherPayload({ authorized_by: 'Kiosk Self-Service' });
+    expect(selfService.html).not.toContain('PIN Authorized By');
+    expect(selfService.thermalReceipts[0].lines).toContainEqual({ label: 'Processed By', value: 'Kiosk Self-Service' });
   });
 });
