@@ -1,13 +1,29 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import { acceptTvCredentialRenewal, clearTvCredentialIfCurrent, getTvCredential, setTvCredential, storeDeviceCredential, tvCredentialHeaders } from '../../src/lib/commander/deviceCredentialClient';
-const router = vi.hoisted(() => ({ query: { device_id: 'tv-lobby' }, asPath: '/commander/displays/waitlist', replace: vi.fn().mockResolvedValue(true) }));
+import * as React from 'react';
+import * as jsxRuntime from 'react/jsx-runtime';
+import ts from 'typescript';
+import { readFileSync } from 'node:fs';
+import * as credentialClient from '../../src/lib/commander/deviceCredentialClient';
+import * as apiShape from '../../src/lib/commander/apiShape';
+const router = vi.hoisted(() => ({ isReady: true, query: { device_id: 'tv-lobby' }, asPath: '/commander/displays/waitlist', replace: vi.fn().mockResolvedValue(true) }));
 vi.mock('next/router', () => ({ useRouter: () => router }));
 vi.mock('../../src/lib/commander/clientAuth', () => ({ getStaffSession: () => null }));
 vi.mock('../../src/lib/commander/tvRealtime', () => ({ useTvRealtime: () => null }));
 vi.mock('../../src/lib/commander/commanderFetch', () => ({ commanderFetch: (...args) => fetch(...args) }));
-import useDisplayHeartbeat from '../../src/hooks/useDisplayHeartbeat';
+vi.mock('../../src/components/seo/SEOHead', () => ({ default: () => null }));
+vi.mock('../../src/lib/commander/useQrImage', () => ({ useQrImage: () => '' }));
+vi.mock('../../src/hooks/useWakeLock', () => ({ default: () => {} }));
+import useDisplayHeartbeat, { buildScreenUrl } from '../../src/hooks/useDisplayHeartbeat';
+// The Pages Router keeps JSX in .js files; transpile the actual page with the
+// locked compiler so its effects run here without changing global test config.
+const pageModule = { exports: {} };
+const pageDependencies = { react: React, 'react/jsx-runtime': jsxRuntime, 'next/router': { useRouter: () => router }, 'lucide-react': new Proxy({}, { get: () => () => null }), '../src/components/seo/SEOHead': { default: () => null }, '../src/lib/commander/useQrImage': { useQrImage: () => '' }, '../src/lib/commander/deviceCredentialClient': credentialClient, '../src/lib/commander/tvPairing': { detectTvBrandFromUA: () => 'Fire TV' }, '../src/hooks/useDisplayHeartbeat': { buildScreenUrl }, '../src/lib/commander/apiShape': apiShape, '../src/hooks/useWakeLock': { default: () => {} } };
+const compiledPage = ts.transpileModule(readFileSync('pages/tv.js', 'utf8'), { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS }, fileName: 'tv.jsx' }).outputText;
+new Function('require', 'module', 'exports', compiledPage)(name => { if (!(name in pageDependencies)) throw new Error(`Unmocked Page Dependency: ${name}`); return pageDependencies[name]; }, pageModule, pageModule.exports);
+const TvPairingPage = pageModule.exports.default;
 const renewal = token => ({ token, device_id: 'tv-lobby', venue_id: '12', expires_at: new Date(Date.now() + 180 * 86400000).toISOString() });
 const pair = token => setTvCredential(renewal(token));
 beforeEach(() => { localStorage.clear(); sessionStorage.clear(); router.replace.mockClear(); });
@@ -59,4 +75,26 @@ it('the real heartbeat hook cannot unpair a fresh credential when an older reque
   await act(async () => { resolveHeartbeat(Response.json({ error: { code: 'DEVICE_CREDENTIAL_REVOKED' } }, { status: 401 })); });
   expect(getTvCredential('tv-lobby').token).toBe('fresh');
   expect(router.replace).not.toHaveBeenCalled();
+});
+
+it.each([401, 404])('real /tv resume follows a fresh assignment after delayed %s without opening a new pairing code', async status => {
+  pair('old');
+  let resolveOld;
+  const fetcher = vi.fn(async (url, init) => {
+    if (init?.headers?.['x-device-credential'] === 'old') return new Promise(resolve => { resolveOld = resolve; });
+    if (String(url).endsWith('/config')) return Response.json({ success: true, data: { display: { device_id: 'tv-fresh', venue_id: '12', display_mode: 'waitlist' } } });
+    return Response.json({ success: true });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  render(React.createElement(TvPairingPage));
+  await waitFor(() => expect(resolveOld).toBeTypeOf('function'));
+  setTvCredential({ ...renewal('fresh'), device_id: 'tv-fresh' });
+  storeDeviceCredential('12', 'fresh');
+  expect(acceptTvCredentialRenewal('tv-lobby', '12', 'old', renewal('late-old-device'))).toBe(false);
+  await act(async () => { resolveOld(Response.json({ error: { code: 'DEVICE_CREDENTIAL_REVOKED' } }, { status })); });
+  await waitFor(() => expect(router.replace).toHaveBeenCalledWith(expect.stringContaining('device_id=tv-fresh')));
+  expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith('/config'))).toHaveLength(2);
+  expect(fetcher.mock.calls.some(([url]) => String(url).includes('/displays/pair'))).toBe(false);
+  expect(getTvCredential('tv-fresh').token).toBe('fresh');
+  expect(tvCredentialHeaders('tv-fresh', '12')['x-device-credential']).toBe('fresh');
 });

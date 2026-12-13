@@ -208,6 +208,8 @@ export function acceptTvCredentialRenewal(deviceId, venueId, expectedToken, rene
   if (!expectedToken || !renewal?.token || renewal.device_id !== deviceId || String(renewal.venue_id) !== String(venueId)) return false;
   const expiry = Date.parse(renewal.expires_at);
   if (!Number.isFinite(expiry) || expiry <= Date.now()) return false;
+  const active = getTvCredential(null);
+  if (active && active.device_id !== deviceId) return false;
   const current = getTvCredential(deviceId);
   if (current ? current.token !== expectedToken || String(current.venue_id) !== String(venueId)
     : getDeviceCredential(venueId, null) !== expectedToken) return false;
@@ -219,6 +221,8 @@ export function acceptTvCredentialRenewal(deviceId, venueId, expectedToken, rene
 /** Refusals affect only the exact credential attached to the refused request. */
 export function clearTvCredentialIfCurrent(deviceId, venueId, expectedToken) {
   if (!expectedToken) return false;
+  const active = getTvCredential(null);
+  if (active && active.device_id !== deviceId) return false;
   const current = getTvCredential(deviceId);
   if (current ? current.token !== expectedToken || String(current.venue_id) !== String(venueId)
     : getDeviceCredential(venueId, null) !== expectedToken) return false;
