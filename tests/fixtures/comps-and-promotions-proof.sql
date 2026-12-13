@@ -22,12 +22,15 @@ DECLARE
   v_member_old uuid := '66666666-6666-4666-8666-666666666666';
   v_member_zero uuid := '77777777-7777-4777-8777-777777777777';
   v_promo_id uuid := '88888888-8888-4888-8888-888888888888';
+  v_other_promo_id uuid := '89898989-8989-4898-8989-898989898989';
   v_hh_id uuid := '99999999-9999-4999-8999-999999999999';
   v_hh_linked_id uuid := '98989898-9898-4989-8989-989898989898';
   v_hh_refused_id uuid := '97979797-9797-4979-8979-979797979797';
+  v_hh_sym_id uuid := '96969696-9696-4969-8969-969696969696';
   v_award_draft_id uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   v_award_gen_id uuid := 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   v_tourney_id uuid := 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  v_other_tourney_id uuid := 'cdcdcdcd-cdcd-4cdc-8dcd-cdcdcdcdcdcd';
   v_now timestamptz := '2026-12-13T12:00:00Z'::timestamptz;
 
   v_txn_id uuid;
@@ -55,6 +58,11 @@ DECLARE
   v_bad_grants integer;
   v_bad_meta integer;
   v_overlap_count integer;
+  v_constraint_count integer;
+  v_linked_award_status text;
+  v_linked_award_voided_via text;
+  v_ledger_count_before integer;
+  v_ledger_count_after integer;
 BEGIN
   -- Seed base venues, users, profiles, staff, members, promotion, high hand, awards, tournament.
   INSERT INTO public.poker_venues (id, name, city, state)
@@ -98,7 +106,8 @@ BEGIN
        'issue_manual_comp', 'redeem_comps', 'commander_adjust_member_balances',
        'commander_txn_award_comp', 'fn_commander_comp_totals',
        'fn_commander_comp_liability_aging', 'fn_commander_jackpot_ledger_mutate',
-       'fn_commander_promo_payout_atomic', 'fn_commander_display_heartbeat_telemetry'
+       'fn_commander_promo_payout_atomic', 'fn_commander_display_heartbeat_telemetry',
+       'fn_touch_updated_at', 'fn_commander_table_displays_touch_updated_at'
      )
      AND (p.prosecdef IS DISTINCT FROM false
           OR NOT ('search_path=pg_catalog, public' = ANY (COALESCE(p.proconfig, ARRAY[]::text[]))));
@@ -114,13 +123,26 @@ BEGIN
        'issue_manual_comp', 'redeem_comps', 'commander_adjust_member_balances',
        'commander_txn_award_comp', 'fn_commander_comp_totals',
        'fn_commander_comp_liability_aging', 'fn_commander_jackpot_ledger_mutate',
-       'fn_commander_promo_payout_atomic', 'fn_commander_display_heartbeat_telemetry'
+       'fn_commander_promo_payout_atomic', 'fn_commander_display_heartbeat_telemetry',
+       'fn_touch_updated_at', 'fn_commander_table_displays_touch_updated_at'
      )
      AND (has_function_privilege('anon', p.oid, 'EXECUTE')
           OR has_function_privilege('authenticated', p.oid, 'EXECUTE')
           OR NOT has_function_privilege('service_role', p.oid, 'EXECUTE'));
   IF v_bad_grants <> 0 THEN
     RAISE EXCEPTION 'Proof 1 failed: % functions violated Law 10.5 EXECUTE grants', v_bad_grants;
+  END IF;
+
+  SELECT count(*) INTO v_constraint_count
+    FROM pg_catalog.pg_constraint con
+    JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'public'
+     AND c.relname = 'commander_jackpot_ledger'
+     AND con.conname = 'uq_commander_jackpot_ledger_idempotency_key'
+     AND con.contype = 'u';
+  IF v_constraint_count <> 1 THEN
+    RAISE EXCEPTION 'Proof 1 failed: expected uq_commander_jackpot_ledger_idempotency_key UNIQUE constraint, found %', v_constraint_count;
   END IF;
 
   -- Direct runtime 42501 refusal checks as anon and authenticated on every RPC.
@@ -892,6 +914,185 @@ BEGIN
   IF v_after_cfg_updated_at IS NULL OR v_after_cfg_updated_at <= v_orig_updated_at THEN
     RAISE EXCEPTION 'Proof 15 failed: real config edit must strictly advance updated_at (orig=%, after=%)',
       v_orig_updated_at, v_after_cfg_updated_at;
+  END IF;
+
+  -- ==========================================================================
+  -- 16. Phase 5 Security Hardening: Cross-venue p_reported_tournament_id
+  --     rejected with 22023 in fn_commander_display_heartbeat_telemetry
+  -- ==========================================================================
+  INSERT INTO public.commander_tournaments (id, venue_id, name, buyin_amount, buyin_fee, rebuy_amount, addon_amount)
+  VALUES (v_other_tourney_id, v_other_venue_id, 'Other Venue Daily', 100.00, 20.00, 0, 0);
+
+  v_caught := false;
+  BEGIN
+    PERFORM public.fn_commander_display_heartbeat_telemetry(
+      v_venue_id, 'tv-proof-1', '{}'::jsonb, 'clock', v_other_tourney_id, v_now + interval '50 seconds'
+    );
+  EXCEPTION WHEN invalid_parameter_value THEN
+    IF SQLSTATE = '22023' THEN v_caught := true; END IF;
+  END;
+  IF NOT v_caught THEN
+    RAISE EXCEPTION 'Proof 16 failed: cross-venue p_reported_tournament_id must raise 22023';
+  END IF;
+
+  -- Same-venue tournament_id succeeds and updates reported_tournament_id without bumping updated_at.
+  v_res := public.fn_commander_display_heartbeat_telemetry(
+    v_venue_id, 'tv-proof-1', jsonb_build_object('clock_tick', true), 'clock', v_tourney_id, v_now + interval '51 seconds'
+  );
+  IF (v_res->>'found') IS DISTINCT FROM 'true'
+     OR (v_res->>'reported_screen') IS DISTINCT FROM 'clock'
+     OR (v_res->>'reported_tournament_id')::uuid IS DISTINCT FROM v_tourney_id
+     OR (v_res->>'updated_at')::timestamptz IS DISTINCT FROM v_after_cfg_updated_at THEN
+    RAISE EXCEPTION 'Proof 16 failed: same-venue reported_tournament_id heartbeat mismatch %', v_res;
+  END IF;
+
+  -- ==========================================================================
+  -- 17. Phase 5 Security Hardening: Cross-venue p_promotion_id rejected with
+  --     22023 in fn_commander_promo_payout_atomic
+  -- ==========================================================================
+  INSERT INTO public.commander_promotions (id, venue_id, name, promotion_type, prize_type, status)
+  VALUES (v_other_promo_id, v_other_venue_id, 'Other Club Promo', 'high_hand', 'cash', 'active');
+
+  INSERT INTO public.commander_high_hands
+    (id, venue_id, promotion_id, player_id, player_name, hand_rank, table_number, prize_amount, verified, verified_at, status, notes)
+  VALUES
+    (v_hh_sym_id, v_venue_id, v_promo_id, v_player_a, 'Alice Active', 'Four Kings', 4, 700.25, true, v_now + interval '1 minute', 'verified', 'Four Kings');
+
+  v_caught := false;
+  BEGIN
+    PERFORM public.fn_commander_promo_payout_atomic(
+      v_venue_id, 'high_hand', v_hh_sym_id, 'pay', 700.25, 'Alice Active', v_player_a, 4, v_other_promo_id,
+      v_staff_id, 'Proof Manager', 'Cross-venue promo pay', NULL,
+      'promo-payout:high-hand:' || v_hh_sym_id::text, 'high_hand', DATE '2026-12-13', 600,
+      NULL, v_now + interval '61 seconds', NULL
+    );
+  EXCEPTION WHEN invalid_parameter_value THEN
+    IF SQLSTATE = '22023' THEN v_caught := true; END IF;
+  END;
+  IF NOT v_caught THEN
+    RAISE EXCEPTION 'Proof 17 failed: cross-venue p_promotion_id must raise 22023';
+  END IF;
+
+  -- ==========================================================================
+  -- 18. Phase 5 Security Hardening: Jackpot payout retry with p_idempotency_key
+  --     returns replayed=true with ZERO double-debit; mismatch raises 23505
+  -- ==========================================================================
+  SELECT count(*) INTO v_ledger_count_before
+    FROM public.commander_jackpot_ledger
+   WHERE venue_id = v_venue_id
+     AND pool_key = 'primary_bbj';
+
+  v_res := public.fn_commander_jackpot_ledger_mutate(
+    v_venue_id, 'primary_bbj', 'payout', 10000, 'Idempotent Payout', 'Proof Manager',
+    NULL, 0, 'Alice Active', v_staff_id, 'promo-payout:pool-payout:42:idem-payout-1',
+    v_player_a, DATE '2026-12-13', 600, '[Source: pool-payout:42:idem-payout-1]', v_now + interval '70 seconds',
+    'bad_beat_jackpot', false, NULL, 'proof-payout-idem-key-1'
+  );
+  IF (v_res->>'replayed') IS DISTINCT FROM 'false'
+     OR (v_res->>'pool_balance_cents')::bigint IS DISTINCT FROM 15000
+     OR (v_res->>'cage_tx_id') IS NULL THEN
+    RAISE EXCEPTION 'Proof 18 failed: initial idempotent payout mismatch %', v_res;
+  END IF;
+
+  -- Retry exact same payout with same p_idempotency_key -> replayed=true, zero double-debit.
+  v_res2 := public.fn_commander_jackpot_ledger_mutate(
+    v_venue_id, 'primary_bbj', 'payout', 10000, 'Idempotent Payout Retry', 'Proof Manager',
+    NULL, 0, 'Alice Active', v_staff_id, 'promo-payout:pool-payout:42:idem-payout-1',
+    v_player_a, DATE '2026-12-13', 600, '[Source: pool-payout:42:idem-payout-1]', v_now + interval '71 seconds',
+    'bad_beat_jackpot', false, NULL, 'proof-payout-idem-key-1'
+  );
+  SELECT count(*) INTO v_ledger_count_after
+    FROM public.commander_jackpot_ledger
+   WHERE venue_id = v_venue_id
+     AND pool_key = 'primary_bbj';
+
+  IF (v_res2->>'replayed') IS DISTINCT FROM 'true'
+     OR (v_res2->'entry'->>'id') IS DISTINCT FROM (v_res->'entry'->>'id')
+     OR (v_res2->>'pool_balance_cents')::bigint IS DISTINCT FROM 15000
+     OR (v_res2->>'cage_tx_id') IS DISTINCT FROM (v_res->>'cage_tx_id')
+     OR v_ledger_count_after <> v_ledger_count_before + 1 THEN
+    RAISE EXCEPTION 'Proof 18 failed: payout retry double-debited or mismatched (res2=%, before=%, after=%)',
+      v_res2, v_ledger_count_before, v_ledger_count_after;
+  END IF;
+
+  -- Mismatched amount on same p_idempotency_key raises 23505 before touching pool balance.
+  v_caught := false;
+  BEGIN
+    PERFORM public.fn_commander_jackpot_ledger_mutate(
+      v_venue_id, 'primary_bbj', 'payout', 5000, 'Tampered payout retry', 'Proof Manager',
+      NULL, 0, 'Alice Active', v_staff_id, 'promo-payout:pool-payout:42:idem-payout-1',
+      v_player_a, DATE '2026-12-13', 600, NULL, v_now + interval '72 seconds',
+      'bad_beat_jackpot', false, NULL, 'proof-payout-idem-key-1'
+    );
+  EXCEPTION WHEN unique_violation THEN
+    IF SQLSTATE = '23505' THEN v_caught := true; END IF;
+  END;
+  IF NOT v_caught THEN
+    RAISE EXCEPTION 'Proof 18 failed: mismatched amount on same p_idempotency_key must raise 23505';
+  END IF;
+
+  -- Payout retry using ONLY p_cage_idempotency_key (p_idempotency_key => NULL) also replays with zero double-debit.
+  v_res2 := public.fn_commander_jackpot_ledger_mutate(
+    v_venue_id, 'primary_bbj', 'payout', 100000, 'BBJ Hit Cage-Key Retry', 'Manager',
+    'backup_bbj', 50000, 'Alice Active', v_staff_id, 'promo-payout:pool-payout:proof-1',
+    v_player_a, DATE '2026-12-13', 600, '[Source: pool-payout:proof-1]', v_now + interval '73 seconds',
+    'bad_beat_jackpot', false, NULL, NULL
+  );
+  SELECT count(*) INTO v_ledger_count_after
+    FROM public.commander_jackpot_ledger
+   WHERE venue_id = v_venue_id
+     AND pool_key = 'primary_bbj';
+  IF (v_res2->>'replayed') IS DISTINCT FROM 'true'
+     OR (v_res2->>'pool_balance_cents')::bigint IS DISTINCT FROM 15000
+     OR v_ledger_count_after <> v_ledger_count_before + 1 THEN
+    RAISE EXCEPTION 'Proof 18 failed: cage-key-only payout retry double-debited or mismatched (res2=%, before=%, after=%)',
+      v_res2, v_ledger_count_before, v_ledger_count_after;
+  END IF;
+
+  -- ==========================================================================
+  -- 19. Phase 5 Security Hardening: Symmetric high_hand void cascades to
+  --     linked promotion award, cage payout, and ungenerated W-2G
+  -- ==========================================================================
+  v_res := public.fn_commander_promo_payout_atomic(
+    v_venue_id, 'high_hand', v_hh_sym_id, 'pay', 700.25, 'Alice Active', v_player_a, 4, v_promo_id,
+    v_staff_id, 'Proof Manager', 'Four Kings [PAID $700.25]', '{"dual_custody":false}'::jsonb,
+    'promo-payout:high-hand:' || v_hh_sym_id::text, 'high_hand', DATE '2026-12-13', 600,
+    NULL, v_now + interval '80 seconds', v_promo_id
+  );
+  v_linked_award_id := (v_res->>'linked_award_id')::uuid;
+  IF v_linked_award_id IS NULL
+     OR (v_res->>'cage_tx_id') IS NULL
+     OR (v_res->>'tax_event_id') IS NULL THEN
+    RAISE EXCEPTION 'Proof 19 failed: setup high_hand pay with linked award mismatch %', v_res;
+  END IF;
+
+  v_res2 := public.fn_commander_promo_payout_atomic(
+    v_venue_id, 'high_hand', v_hh_sym_id, 'void', NULL, NULL, NULL, NULL, NULL,
+    v_staff_id, 'Proof Manager', 'Symmetric HH void', NULL,
+    'promo-payout:high-hand:' || v_hh_sym_id::text, NULL, NULL, 600,
+    NULL, v_now + interval '81 seconds', NULL
+  );
+
+  SELECT status, metadata->>'voided_via_high_hand'
+    INTO v_linked_award_status, v_linked_award_voided_via
+    FROM public.commander_promotion_awards
+   WHERE id = v_linked_award_id;
+  SELECT voided_at INTO v_voided_at
+    FROM public.commander_cash_transactions
+   WHERE id = (v_res->>'cage_tx_id')::uuid;
+  SELECT count(*) INTO v_tax_count
+    FROM public.commander_tax_events
+   WHERE id = (v_res->>'tax_event_id')::uuid;
+
+  IF (v_res2->'record'->>'status') IS DISTINCT FROM 'rejected'
+     OR (v_res2->>'linked_award_voided_count')::integer IS DISTINCT FROM 1
+     OR (v_res2->>'tax_voided_count')::integer IS DISTINCT FROM 1
+     OR v_linked_award_status IS DISTINCT FROM 'void'
+     OR v_linked_award_voided_via IS DISTINCT FROM v_hh_sym_id::text
+     OR v_voided_at IS NULL
+     OR v_tax_count <> 0 THEN
+    RAISE EXCEPTION 'Proof 19 failed: symmetric high_hand void cascade mismatch (res2=%, award_status=%, voided_via=%, voided_at=%, tax_count=%)',
+      v_res2, v_linked_award_status, v_linked_award_voided_via, v_voided_at, v_tax_count;
   END IF;
 
   RESET ROLE;
