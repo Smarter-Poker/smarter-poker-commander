@@ -423,6 +423,46 @@ export default function ShiftHandoff() {
     setTimeout(() => win.print(), 250);
   };
 
+  const handlePrintThermalZTape = async (h = null) => {
+    try {
+      const { buildCageZReportHtml, buildCageZReportThermalPayload, autoPrintReceipt } = await import('../../src/lib/commander/receiptTemplates');
+      const cage = h ? asObject(h.cage_snapshot) : liveCage;
+      const expected = asNumber(cage.expected_cash_drawer, 0);
+      const actual = h
+        ? (cage.cash_drawer_count != null ? Number(cage.cash_drawer_count) : expected)
+        : (hasCashCount ? parsedCashCount : expected);
+      const variance = h
+        ? (cage.cash_variance != null ? Number(cage.cash_variance) : actual - expected)
+        : (hasCashCount ? liveCashVariance : 0);
+      const summary = {
+        venueName: staff?.venue_name || 'Poker Room',
+        shiftLabel: h ? `Shift Handoff (${formatTime(h.handoff_time || h.created_at) || 'Saved'})` : 'Active Shift Handoff',
+        staffName: h?.outgoing_staff_name || staff?.display_name || staff?.name || 'Floor Staff',
+        chipBuyIns: asNumber(cage.total_buy_ins, 0),
+        chipCashOuts: asNumber(cage.total_cash_outs, 0),
+        expectedDrawer: expected,
+        actualDrawer: actual,
+        variance,
+        notes: h?.notes || notes || '',
+      };
+      const res = await autoPrintReceipt({
+        html: buildCageZReportHtml(summary),
+        thermalReceipts: [buildCageZReportThermalPayload(summary)],
+        title: 'Shift Cage Z-Tape',
+        role: 'cage',
+        receiptKind: 'z_tape',
+        auditActionType: 'z_tape',
+        openDrawer: false,
+      });
+      setToast({
+        type: res?.printed ? 'success' : 'error',
+        msg: res?.printed ? '80mm Cage Z-Tape Sent To Thermal Printer' : 'Could Not Print Cage Z-Tape',
+      });
+    } catch {
+      setToast({ type: 'error', msg: 'Could Not Print Cage Z-Tape' });
+    }
+  };
+
   const pendingHandoffs = handoffs.filter((h) => h.status === 'pending');
 
   const filteredHandoffs = handoffs
@@ -658,9 +698,20 @@ export default function ShiftHandoff() {
               <ShiftHardwareScanSummaryCard venueId={staff?.venue_id || ''} />
               {/* SH-P1-1: Cage Bankroll / Chip Drawer Count & Variance Snapshot */}
               <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-3">
-                <div className="flex items-center gap-2">
-                  <DollarSign size={16} className="text-[#F2F7FF]" />
-                  <span className="text-xs font-bold uppercase tracking-wider text-white">Cage Bankroll &amp; Drawer Snapshot</span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <DollarSign size={16} className="text-[#F2F7FF]" />
+                    <span className="text-xs font-bold uppercase tracking-wider text-white">Cage Bankroll &amp; Drawer Snapshot</span>
+                  </div>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    data-testid="shift-handoff-print-ztape-btn"
+                    onClick={() => handlePrintThermalZTape(null)}
+                    className="px-2.5 py-1 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
+                  >
+                    <Printer size={12} /> Print Cage Z-Tape
+                  </SatinButton>
                 </div>
 
                 {livePreview && (
@@ -918,7 +969,15 @@ export default function ShiftHandoff() {
 
                     {isExpanded && (
                       <div className="px-4 pb-4 border-t border-[#445E77] space-y-3">
-                        <div className="flex justify-end pt-3">
+                        <div className="flex flex-wrap justify-end gap-2 pt-3">
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => handlePrintThermalZTape(h)}
+                            className="px-3 py-1.5 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
+                          >
+                            <Printer size={13} /> Print Cage Z-Tape
+                          </SatinButton>
                           <SatinButton
                             variant="secondary"
                             size="sm"

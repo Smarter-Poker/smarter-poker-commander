@@ -5,11 +5,12 @@
  * when a persisted transaction ID is present, falling back cleanly to local tx data.
  */
 import { useState, useEffect, useRef } from 'react';
-import { Printer, Receipt, Loader2 } from 'lucide-react';
+import { Printer, Receipt, Loader2, Copy, Check } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
 import { cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
 import { FINANCIAL_RECEIPT_COPIES } from '../../../lib/commander/receiptCopyPolicy';
+import { resolveReceiptVerificationUrl } from '../../../lib/commander/receiptTemplates';
 import {
   getTxDisplayMeta,
   resolveTxType,
@@ -28,6 +29,7 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
   const [loading, setLoading] = useState(Boolean(transaction?.id));
   const [selectedCopies, setSelectedCopies] = useState(initialCopies);
   const [printing, setPrinting] = useState(false);
+  const [copiedMirror, setCopiedMirror] = useState(false);
   const printPending = useRef(false);
 
   useEffect(() => {
@@ -79,6 +81,25 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
   const paymentLabel = cashTxPaymentMethodLabel(merged.payment_method || 'cash');
   const timestamp = new Date(merged.created_at || merged.timestamp || Date.now()).toLocaleString();
   const receiptRef = merged.id ? String(merged.id).slice(0, 8).toUpperCase() : null;
+  const verifyUrl = resolveReceiptVerificationUrl(merged);
+
+  const handleCopyDigitalReceipt = async () => {
+    const text = verifyUrl || [
+      venueName,
+      meta.heading,
+      `Player: ${merged.player_name || 'Walk-Up'}`,
+      `Amount: ${formatCurrency(amount)} (${paymentLabel})`,
+      receiptRef ? `Receipt #: ${receiptRef}` : '',
+      timestamp,
+    ].filter(Boolean).join(' | ');
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setCopiedMirror(true);
+        setTimeout(() => setCopiedMirror(false), 2500);
+      }
+    } catch { /* clipboard unavailable */ }
+  };
 
   const handlePrint = async () => {
     if (loading || printPending.current || !selectedCopies.length) return;
@@ -211,7 +232,7 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
           </fieldset>
 
           {/* Actions */}
-          <div className="mt-4 flex gap-2">
+          <div className="mt-4 flex flex-wrap gap-2">
             <button
               type="button"
               onClick={handlePrint}
@@ -220,6 +241,16 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
             >
               <Printer className="w-4 h-4" aria-hidden="true" />
               {printing ? 'Sending To Printer' : 'Reprint Receipt'}
+            </button>
+            <button
+              type="button"
+              data-testid="copy-receipt-verify-link-btn"
+              onClick={handleCopyDigitalReceipt}
+              disabled={loading}
+              className="px-3.5 py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 active:bg-[#1B3753]"
+            >
+              {copiedMirror ? <Check className="w-4 h-4" aria-hidden="true" /> : <Copy className="w-4 h-4" aria-hidden="true" />}
+              {copiedMirror ? 'Copied' : (verifyUrl ? 'Copy Verification Link' : 'Copy Digital Receipt')}
             </button>
             <button
               type="button"

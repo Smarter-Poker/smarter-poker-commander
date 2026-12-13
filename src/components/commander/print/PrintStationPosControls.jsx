@@ -16,26 +16,35 @@ import Link from 'next/link';
 import {
   Printer, CheckCircle2, AlertTriangle, RefreshCw, Sliders, ShieldCheck,
   History, RotateCcw, HelpCircle, ChevronDown, ChevronUp, ExternalLink,
-  KeyRound, Trash2, Sparkles, Wifi,
+  KeyRound, Trash2, Sparkles, Wifi, Copy, Check, Cloud, Gauge,
 } from 'lucide-react';
 import { SatinButton, SatinChip } from '../shared/Satin';
 import { useConfirmAction } from '../shared/ConfirmModal';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData } from '../../../lib/commander/apiShape';
 import { resolveConfiguredReceiptCopies } from '../../../lib/commander/receiptCopyPolicy';
+import { buildCode128DataUrl } from '../../../lib/commander/code128Svg';
 import {
   TOURNAMENT_RECEIPT_TEMPLATES,
-  STANDARD_TOURNAMENT_RECEIPT,
+  getReceiptLabels,
   buildBuyinReceiptHtml,
   buildBuyinReceiptsHtml,
   buildSeatChangeCardsHtml,
   buildThermalReceiptsForJob,
   buildBuyinThermalPayload,
   buildSampleTournamentReceipt,
+  buildCalibrationCardHtml,
+  buildCalibrationThermalPayload,
   buildThermalPayloadFallbackHtml,
   autoPrintReceipt,
 } from '../../../lib/commander/receiptTemplates';
 import {
+  getTournamentReceiptTemplate,
+  setTournamentReceiptTemplate,
   getPosPrintSettings,
   setPosPrintSettings,
+  hydrateVenuePosPrintSettings,
+  saveVenuePosPrintSettings,
   isValidPrivateLanIpv4,
   getPrintHistory,
   clearPrintHistory,
@@ -44,6 +53,13 @@ import {
   getLanPrinterStatus,
   kickLanCashDrawer,
   getLocalPrintBridgeInfo,
+  getPaperRollStatus,
+  resetPaperRollCounter,
+  getDesktopPrintSpool,
+  retryDesktopPrintSpool,
+  dismissDesktopPrintSpool,
+  runLanNetworkDiagnostics,
+  buildSanitizedPrintDiagnostics,
   subscribePosPrintSettings,
 } from '../../../lib/commander/escposPrinter';
 
@@ -58,43 +74,66 @@ function compareSemver(a, b) {
   return 0;
 }
 
-function ThermalPaperPreview({ templateId, venueName }) {
+function ThermalPaperPreview({ templateId, venueName, venueLogoUrl, posSettings }) {
   const venue = (venueName || 'SMARTER.POKER CARD ROOM').toUpperCase();
+  const is58 = posSettings?.paperWidth === '58mm';
+  const labels = getReceiptLabels(posSettings?.receiptLang === 'es' ? 'es' : (posSettings?.receiptLang === 'en' ? 'en' : undefined));
+  const customDisclaimer = posSettings?.customDisclaimer || labels.disclaimer;
+  const customMedia = posSettings?.customMediaRelease || labels.mediaReleaseFor(venue);
+  const show1d = Boolean(posSettings?.show1dBarcode);
+  const barcodePreviewSrc = show1d ? buildCode128DataUrl(templateId === 'championship-mspt' ? '471' : '88', { barHeight: 28, moduleWidth: 1.5, quietModules: 6 }) : '';
+  const dualBadge = (posSettings?.receiptCopyCount?.tournament >= 2 || posSettings?.dualCopyTournament)
+    ? `${posSettings?.receiptCopyCount?.tournament || 2}x Copies`
+    : '';
+  const paperBoxClass = `rounded-lg border border-[#CBD5E1] bg-white text-black shadow-inner leading-snug select-none mx-auto transition-all ${
+    is58 ? 'max-w-[210px] px-2.5 py-2 text-[10px]' : 'w-full px-3.5 py-3 text-[11px]'
+  }`;
+  const logoBlock = venueLogoUrl ? (
+    <div className="flex justify-center mb-1.5">
+      <img src={venueLogoUrl} alt="" className="max-h-9 max-w-[110px] object-contain" />
+    </div>
+  ) : null;
 
   if (templateId === 'championship-mspt') {
     return (
       <div
-        className="rounded-lg border border-[#CBD5E1] bg-white text-black px-3.5 py-3 shadow-inner text-[11px] leading-snug select-none"
+        className={paperBoxClass}
         style={{ fontFamily: "'Times New Roman', Georgia, serif" }}
       >
+        {logoBlock}
         <div className="text-center font-bold text-[13px] tracking-wider">{venue}</div>
         <div className="text-center text-[9px] tracking-[0.2em] text-[#334155]">MILWAUKEE, WI</div>
         <div className="border-t-[3px] border-double border-black my-1.5" />
-        <div className="text-center font-bold text-[11px] tracking-wide">TOURNAMENT BUY-IN RECEIPT</div>
+        <div className="text-center font-bold text-[11px] tracking-wide">{labels.receiptTitle}</div>
         <div className="text-center font-bold text-[11px]">MSPT Main Event Championship</div>
         <div className="text-center text-[10px] mb-1.5">Day 1A Flight</div>
-        <div className="font-bold">Name: <span className="font-normal">DANIEL BEKAVAC JR</span></div>
+        <div className="font-bold">{labels.name}: <span className="font-normal">DANIEL BEKAVAC JR</span></div>
         <div className="pl-3 text-[10px]">964959</div>
-        <div><span className="font-bold">Entry Number:</span> 471</div>
-        <div><span className="font-bold">Tournament Date:</span> 05/01/2026</div>
+        <div><span className="font-bold">{labels.entryNumber}:</span> 471</div>
+        <div><span className="font-bold">{labels.tournamentDate}:</span> 05/01/2026</div>
         <div className="border-t border-black my-1.5" />
-        <div className="flex justify-end gap-2"><span>Buy In:</span><span className="w-16 text-right font-bold">$ 970.00</span></div>
-        <div className="flex justify-end gap-2"><span>Dealer Add On:</span><span className="w-16 text-right font-bold">$ 40.00</span></div>
-        <div className="flex justify-end gap-2"><span>House Fee:</span><span className="w-16 text-right font-bold">$ 100.00</span></div>
-        <div className="flex justify-end gap-2 font-bold text-[12px]"><span>Buy In Amount:</span><span className="w-16 text-right">$ 1,110.00</span></div>
-        <div className="flex justify-end gap-2"><span>Buy In Method:</span><span className="w-16 text-right font-bold">CHIPS</span></div>
+        <div className="flex justify-end gap-2"><span>{labels.buyIn}:</span><span className="w-16 text-right font-bold">$ 970.00</span></div>
+        <div className="flex justify-end gap-2"><span>{labels.dealerAddOn}:</span><span className="w-16 text-right font-bold">$ 40.00</span></div>
+        <div className="flex justify-end gap-2"><span>{labels.houseFee}:</span><span className="w-16 text-right font-bold">$ 100.00</span></div>
+        <div className="flex justify-end gap-2 font-bold text-[12px]"><span>{labels.buyInAmount}:</span><span className="w-16 text-right">$ 1,110.00</span></div>
+        <div className="flex justify-end gap-2"><span>{labels.buyInMethod}:</span><span className="w-16 text-right font-bold">CHIPS</span></div>
         <div className="border-y border-black my-2 py-1 px-2 flex justify-between font-bold text-[13px]">
-          <span>Alternate</span><span>162</span>
+          <span>{labels.alternate}</span><span>162</span>
         </div>
-        <div className="text-[10px]"><span className="font-bold">Received By:</span> 10921</div>
+        <div className="text-[10px]"><span className="font-bold">{labels.receivedBy}:</span> 10921</div>
         <div className="text-[10px]">May 1, 2026  5:11 pm</div>
         <div className="border-t border-black my-1.5" />
-        <div className="text-[8.5px] text-center text-[#334155]">
-          Player Consents To Allow Venue And Partners Use Of Event Photo/Video Likeness.
-        </div>
+        <div className="text-[8.5px] text-center text-[#334155] line-clamp-2">{customMedia}</div>
+        {barcodePreviewSrc && (
+          <div className="my-1.5 flex justify-center">
+            <img src={barcodePreviewSrc} alt="Code 128 Preview" className="h-7 max-w-full object-contain" />
+          </div>
+        )}
         <div className="border-b border-black h-3 mt-1.5" />
-        <div className="text-center text-[8.5px] uppercase tracking-wider mt-0.5">Floor / Player Initials</div>
-        <div className="text-center font-bold text-[10px] tracking-[0.18em] mt-1">CUSTOMER COPY</div>
+        <div className="text-center text-[8.5px] uppercase tracking-wider mt-0.5">{labels.initialsLine}</div>
+        <div className="text-center font-bold text-[10px] tracking-[0.18em] mt-1">
+          {labels.copies['CUSTOMER COPY']}{dualBadge ? ` (${dualBadge})` : ''}
+        </div>
       </div>
     );
   }
@@ -102,42 +141,51 @@ function ThermalPaperPreview({ templateId, venueName }) {
   if (templateId === 'modern-high-contrast') {
     return (
       <div
-        className="rounded-lg border border-[#CBD5E1] bg-white text-black px-3.5 py-3 shadow-inner text-[11px] leading-snug select-none"
+        className={paperBoxClass}
         style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
       >
+        {logoBlock}
         <div className="text-center font-black text-[13px] tracking-wide">{venue}</div>
         <div className="text-center text-[9px] tracking-[0.18em] text-[#334155] mb-1.5">MILWAUKEE, WI</div>
         <div className="border-y-[3px] border-black bg-[#F3F4F6] text-center font-black text-[10px] tracking-wider py-1 mb-1.5">
-          TOURNAMENT BUY-IN RECEIPT
+          {labels.receiptTitle}
         </div>
         <div className="text-center font-bold text-[11px]">MSPT $265 Milestone Satellite</div>
         <div className="text-center my-1">
           <span className="inline-block border-2 border-black bg-[#F3F4F6] px-2 py-0.5 text-[9px] font-black tracking-wide">
-            STARTING STACK: 20,000
+            {labels.startingStack.toUpperCase()}: 20,000
           </span>
         </div>
         <div className="grid grid-cols-2 gap-2.5 my-2 px-3">
           <div className="border-2 border-black text-center">
-            <div className="bg-[#E5E7EB] border-b border-black text-[9px] font-black tracking-widest py-0.5">TABLE</div>
+            <div className="bg-[#E5E7EB] border-b border-black text-[9px] font-black tracking-widest py-0.5">{labels.table.toUpperCase()}</div>
             <div className="text-[22px] font-black leading-tight py-1">51</div>
           </div>
           <div className="border-2 border-black text-center">
-            <div className="bg-[#E5E7EB] border-b border-black text-[9px] font-black tracking-widest py-0.5">SEAT</div>
+            <div className="bg-[#E5E7EB] border-b border-black text-[9px] font-black tracking-widest py-0.5">{labels.seat.toUpperCase()}</div>
             <div className="text-[22px] font-black leading-tight py-1">3</div>
           </div>
         </div>
         <div className="text-center font-black text-[12px]">DANIEL BEKAVAC JR</div>
-        <div className="text-center text-[9.5px] text-[#334155] mb-1.5">Member ID: 1039684 | Ticket # 88</div>
+        <div className="text-center text-[9.5px] text-[#334155] mb-1.5">{labels.memberId}: 1039684 | {labels.ticketNum} 88</div>
         <div className="border-t border-black pt-1 space-y-0.5 text-[10px]">
-          <div className="flex justify-between"><span>Buy In</span><span className="font-bold">$ 222.00</span></div>
-          <div className="flex justify-between"><span>Entry Fee</span><span className="font-bold">$ 33.00</span></div>
-          <div className="flex justify-between"><span>Dealer Add On</span><span className="font-bold">$ 10.00</span></div>
+          <div className="flex justify-between"><span>{labels.buyIn}</span><span className="font-bold">$ 222.00</span></div>
+          <div className="flex justify-between"><span>{labels.entryFee}</span><span className="font-bold">$ 33.00</span></div>
+          <div className="flex justify-between"><span>{labels.dealerAddOn}</span><span className="font-bold">$ 10.00</span></div>
         </div>
         <div className="border-y-2 border-black bg-[#F3F4F6] flex justify-between font-black text-[11px] py-1 px-1 my-1.5">
-          <span>TOTAL BUY IN</span><span>$ 265.00</span>
+          <span>{labels.totalBuyInAmount.toUpperCase()}</span><span>$ 265.00</span>
         </div>
-        <div className="text-[9.5px]"><span className="font-bold">Received By:</span> C Everson</div>
-        <div className="text-center font-bold text-[10px] tracking-[0.18em] mt-1.5">CUSTOMER COPY</div>
+        {barcodePreviewSrc && (
+          <div className="my-1.5 flex justify-center">
+            <img src={barcodePreviewSrc} alt="Code 128 Preview" className="h-7 max-w-full object-contain" />
+          </div>
+        )}
+        <div className="text-[9.5px]"><span className="font-bold">{labels.receivedBy}:</span> C Everson</div>
+        <div className="text-[8.5px] text-center text-[#334155] mt-1 line-clamp-2">{customDisclaimer}</div>
+        <div className="text-center font-bold text-[10px] tracking-[0.18em] mt-1.5">
+          {labels.copies['CUSTOMER COPY']}{dualBadge ? ` (${dualBadge})` : ''}
+        </div>
       </div>
     );
   }
@@ -145,40 +193,46 @@ function ThermalPaperPreview({ templateId, venueName }) {
   // Default: Classic Casino (Boxed) - Potawatomi / Wynn style
   return (
     <div
-      className="rounded-lg border border-[#CBD5E1] bg-white text-black px-3.5 py-3 shadow-inner text-[11px] leading-snug select-none"
+      className={paperBoxClass}
       style={{ fontFamily: "'Times New Roman', Georgia, serif" }}
     >
+      {logoBlock}
       <div className="text-center font-bold text-[13px] tracking-wider">{venue}</div>
       <div className="text-center text-[9px] tracking-[0.2em] text-[#334155]">MILWAUKEE, WI</div>
-      <div className="text-center font-bold text-[11px] mt-1.5">TOURNAMENT BUY-IN RECEIPT</div>
+      <div className="text-center font-bold text-[11px] mt-1.5">{labels.receiptTitle}</div>
       <div className="text-center font-bold text-[11px]">MSPT $265 Milestone Satellite</div>
-      <div className="text-[10px] mt-1"><span className="font-bold">Tournament Date:</span> 05/01/2026  8:00 pm</div>
-      <div className="text-[10.5px] font-bold mt-1">Name: <span className="font-normal">DANIEL BEKAVAC JR</span></div>
+      <div className="text-[10px] mt-1"><span className="font-bold">{labels.tournamentDate}:</span> 05/01/2026  8:00 pm</div>
+      <div className="text-[10.5px] font-bold mt-1">{labels.name}: <span className="font-normal">DANIEL BEKAVAC JR</span></div>
       <div className="pl-3 text-[10px] mb-1">1039684</div>
       <div className="border-t border-black my-1.5" />
-      <div className="flex justify-end gap-2"><span>Buy In:</span><span className="w-16 text-right font-bold">$ 222.00</span></div>
-      <div className="flex justify-end gap-2"><span>Entry Fee:</span><span className="w-16 text-right font-bold">$ 33.00</span></div>
-      <div className="flex justify-end gap-2"><span>Dealer Add On:</span><span className="w-16 text-right font-bold">$ 10.00</span></div>
-      <div className="flex justify-end gap-2 font-bold text-[12px]"><span>Total Buy In Amount:</span><span className="w-16 text-right">$ 265.00</span></div>
+      <div className="flex justify-end gap-2"><span>{labels.buyIn}:</span><span className="w-16 text-right font-bold">$ 222.00</span></div>
+      <div className="flex justify-end gap-2"><span>{labels.entryFee}:</span><span className="w-16 text-right font-bold">$ 33.00</span></div>
+      <div className="flex justify-end gap-2"><span>{labels.dealerAddOn}:</span><span className="w-16 text-right font-bold">$ 10.00</span></div>
+      <div className="flex justify-end gap-2 font-bold text-[12px]"><span>{labels.totalBuyInAmount}:</span><span className="w-16 text-right">$ 265.00</span></div>
       <div className="border-t border-black my-1.5" />
       <div className="grid grid-cols-2 gap-3 my-2 px-4">
         <div className="text-center">
-          <div className="font-bold text-[10.5px] mb-0.5">Table</div>
+          <div className="font-bold text-[10.5px] mb-0.5">{labels.table}</div>
           <div className="border-2 border-black text-[22px] font-bold leading-tight py-1">51</div>
         </div>
         <div className="text-center">
-          <div className="font-bold text-[10.5px] mb-0.5">Seat</div>
+          <div className="font-bold text-[10.5px] mb-0.5">{labels.seat}</div>
           <div className="border-2 border-black text-[22px] font-bold leading-tight py-1">3</div>
         </div>
       </div>
-      <div className="text-[10px]"><span className="font-bold">Received By:</span> C Everson</div>
+      <div className="text-[10px]"><span className="font-bold">{labels.receivedBy}:</span> C Everson</div>
       <div className="text-[10px]">May 1, 2026  9:24 pm</div>
       <div className="border-t border-black my-1.5" />
       <div className="text-center font-bold text-[14px]">88</div>
-      <div className="text-[8.5px] text-center text-[#334155] mt-0.5">
-        Management Reserves The Right To Modify, Suspend, Or Cancel This Promotion.
+      {barcodePreviewSrc && (
+        <div className="my-1.5 flex justify-center">
+          <img src={barcodePreviewSrc} alt="Code 128 Preview" className="h-7 max-w-full object-contain" />
+        </div>
+      )}
+      <div className="text-[8.5px] text-center text-[#334155] mt-0.5 line-clamp-2">{customDisclaimer}</div>
+      <div className="text-center font-bold text-[10px] tracking-[0.18em] mt-1">
+        {labels.copies['CUSTOMER COPY']}{dualBadge ? ` (${dualBadge})` : ''}
       </div>
-      <div className="text-center font-bold text-[10px] tracking-[0.18em] mt-1">CUSTOMER COPY</div>
     </div>
   );
 }
@@ -191,32 +245,74 @@ export default function PrintStationPosControls({
   onToast,
 }) {
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
+  const [selectedTemplate, setSelectedTemplate] = useState(() => getTournamentReceiptTemplate());
   const [posSettings, setPosSettingsState] = useState(() => getPosPrintSettings());
   const [roleDraft, setRoleDraft] = useState({ cage: '', tournament: '', floor: '' });
+  const [failoverDraft, setFailoverDraft] = useState('');
+  const [vlanDraft, setVlanDraft] = useState('');
+  const [disclaimerDraft, setDisclaimerDraft] = useState('');
+  const [mediaReleaseDraft, setMediaReleaseDraft] = useState('');
   const [printHistory, setPrintHistory] = useState([]);
   const [failedQueue, setFailedQueue] = useState([]);
+  const [desktopSpool, setDesktopSpool] = useState([]);
+  const [paperRoll, setPaperRoll] = useState(() => getPaperRollStatus());
   const [healthStatus, setHealthStatus] = useState(null);
+  const [netDiag, setNetDiag] = useState(null);
   const [healthBusy, setHealthBusy] = useState(false);
+  const [diagBusy, setDiagBusy] = useState(false);
+  const [spoolBusy, setSpoolBusy] = useState(false);
+  const [venueSaveBusy, setVenueSaveBusy] = useState(false);
+  const [cloudPrntUrl, setCloudPrntUrl] = useState('');
+  const [cloudPrntBusy, setCloudPrntBusy] = useState(false);
+  const [copiedReport, setCopiedReport] = useState(false);
   const [sampleBusyId, setSampleBusyId] = useState('');
   const [drawerBusy, setDrawerBusy] = useState(false);
   const [setupGuideOpen, setSetupGuideOpen] = useState(false);
   const [bridgeMeta, setBridgeMeta] = useState(() => getLocalPrintBridgeInfo());
   const [latestDesktopVersion, setLatestDesktopVersion] = useState('');
 
+  const refreshSpoolAndRoll = useCallback(async () => {
+    setPaperRoll(getPaperRollStatus(printerInfo?.host));
+    const sp = await getDesktopPrintSpool().catch(() => null);
+    if (sp?.items) setDesktopSpool(sp.items);
+  }, [printerInfo?.host]);
+
   useEffect(() => {
     const s = getPosPrintSettings();
+    setSelectedTemplate(getTournamentReceiptTemplate());
     setPosSettingsState(s);
     setRoleDraft({
       cage: s.rolePrinters?.cage || '',
       tournament: s.rolePrinters?.tournament || '',
       floor: s.rolePrinters?.floor || '',
     });
+    setFailoverDraft(s.failoverHost || '');
+    setDisclaimerDraft(s.customDisclaimer || '');
+    setMediaReleaseDraft(s.customMediaRelease || '');
     setPrintHistory(getPrintHistory());
     setFailedQueue(getFailedPrintQueue());
     setBridgeMeta(getLocalPrintBridgeInfo());
+    refreshSpoolAndRoll();
+
+    // Hydrate venue-level cloud POS defaults once on mount
+    commanderFetch('/api/commander/settings')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        const venuePos = apiData(json)?.pos_print_settings;
+        if (venuePos) {
+          const merged = hydrateVenuePosPrintSettings(venuePos);
+          setPosSettingsState(merged);
+          setSelectedTemplate(getTournamentReceiptTemplate());
+          setFailoverDraft(merged.failoverHost || '');
+          setDisclaimerDraft(merged.customDisclaimer || '');
+          setMediaReleaseDraft(merged.customMediaRelease || '');
+        }
+      })
+      .catch(() => {});
 
     const unsub = subscribePosPrintSettings((snapshot) => {
       if (!snapshot) return;
+      setSelectedTemplate(snapshot.templateId || getTournamentReceiptTemplate());
       setPosSettingsState(snapshot.settings);
       if (snapshot.settings?.rolePrinters) {
         setRoleDraft({
@@ -225,12 +321,167 @@ export default function PrintStationPosControls({
           floor: snapshot.settings.rolePrinters.floor || '',
         });
       }
+      setFailoverDraft(snapshot.settings?.failoverHost || '');
       setPrintHistory(snapshot.history || []);
       setFailedQueue(snapshot.failedQueue || []);
+      setPaperRoll(getPaperRollStatus(printerInfo?.host));
       setBridgeMeta(getLocalPrintBridgeInfo());
     });
     return () => { unsub(); };
-  }, []);
+  }, [printerInfo?.host, refreshSpoolAndRoll]);
+
+  const handleSelectStandardTemplate = (templateId) => {
+    const next = setTournamentReceiptTemplate(templateId);
+    setSelectedTemplate(next);
+    const meta = TOURNAMENT_RECEIPT_TEMPLATES.find((t) => t.id === next);
+    onToast?.({ type: 'success', text: `Standard Tournament Receipt Set To ${meta?.name || next}.` });
+  };
+
+  const handleSaveVenueStandard = async () => {
+    setVenueSaveBusy(true);
+    try {
+      const res = await saveVenuePosPrintSettings({
+        tournamentTemplate: selectedTemplate,
+        customDisclaimer: disclaimerDraft,
+        customMediaRelease: mediaReleaseDraft,
+        failoverHost: failoverDraft,
+      });
+      onToast?.({
+        type: res.ok ? 'success' : 'error',
+        text: res.ok
+          ? 'Venue Print Profile Synced To All Room Workstations.'
+          : (res.error || 'Could Not Save Venue Print Profile.'),
+      });
+    } finally {
+      setVenueSaveBusy(false);
+    }
+  };
+
+  const handlePrintCalibrationCard = async () => {
+    setSampleBusyId('calibration');
+    try {
+      const info = {
+        venueName,
+        venueLogoUrl,
+        printerHost: printerInfo?.host || '',
+        printerMac: printerInfo?.mac || '',
+        desktopVersion: bridgeMeta?.version || '',
+      };
+      const html = buildCalibrationCardHtml(info);
+      const thermal = buildCalibrationThermalPayload(info);
+      const res = await autoPrintReceipt({
+        html,
+        thermalReceipts: [thermal],
+        title: 'POS Calibration & Scanner Test Card',
+        auditActionType: 'calibration',
+        forceDirect: true,
+        disableDualCopy: true,
+      });
+      await refreshSpoolAndRoll();
+      setPrintHistory(getPrintHistory());
+      onToast?.({
+        type: res?.printed ? 'success' : 'error',
+        text: res?.printed
+          ? 'Calibration & Scanner Test Card Sent To Printer.'
+          : 'Could Not Print Calibration Card. Check Printer Connection.',
+      });
+    } finally {
+      setSampleBusyId('');
+    }
+  };
+
+  const handleCopyDiagnosticReport = async () => {
+    try {
+      const report = await buildSanitizedPrintDiagnostics({ includeLiveProbe: true, includeNetworkDiag: true });
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
+        setCopiedReport(true);
+        onToast?.({ type: 'success', text: 'Sanitized Printer Diagnostic Report Copied (Zero PII).' });
+        setTimeout(() => setCopiedReport(false), 2500);
+      }
+    } catch {
+      onToast?.({ type: 'error', text: 'Could Not Copy Printer Diagnostic Report.' });
+    }
+  };
+
+  const handleRunNetworkDiagnostics = async () => {
+    setDiagBusy(true);
+    try {
+      const res = await runLanNetworkDiagnostics(printerInfo?.host, printerInfo?.port || 9100);
+      setNetDiag(res);
+      if (!res?.ok) {
+        onToast?.({ type: 'error', text: res?.error || 'Network Diagnostics Require Club Commander Desktop v1.1.8+.' });
+      }
+    } finally {
+      setDiagBusy(false);
+    }
+  };
+
+  const handleRetryDesktopSpool = async (id) => {
+    setSpoolBusy(true);
+    try {
+      const res = await retryDesktopPrintSpool(id);
+      await refreshSpoolAndRoll();
+      onToast?.({
+        type: res?.succeeded > 0 ? 'success' : 'error',
+        text: res?.succeeded > 0
+          ? `Printed ${res.succeeded} Spooled Receipt(s) From Disk.`
+          : (res?.error || 'Printer Still Unreachable.'),
+      });
+    } finally {
+      setSpoolBusy(false);
+    }
+  };
+
+  const handleGenerateCloudPrntUrl = async () => {
+    setCloudPrntBusy(true);
+    try {
+      const res = await commanderFetch('/api/commander/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'rotate_cloudprnt_token' }),
+      });
+      const json = await res.json().catch(() => null);
+      const cpUrl = apiData(json)?.cloudprnt_url;
+      if (res.ok && cpUrl) {
+        setCloudPrntUrl(cpUrl);
+        updatePosSetting({ cloudPrntEnabled: true });
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(cpUrl).catch(() => {});
+        }
+        onToast?.({ type: 'success', text: 'Star CloudPRNT URL Generated And Copied.' });
+      } else {
+        onToast?.({ type: 'error', text: json?.error?.message || json?.error || 'Manager Permission Required For CloudPRNT Setup.' });
+      }
+    } finally {
+      setCloudPrntBusy(false);
+    }
+  };
+
+  const handleAddVlanPrinter = () => {
+    const ip = String(vlanDraft || '').trim();
+    if (!isValidPrivateLanIpv4(ip)) {
+      onToast?.({ type: 'error', text: 'Enter A Valid Local Network IPv4 Address (e.g. 10.20.30.80).' });
+      return;
+    }
+    const existing = Array.isArray(posSettings.savedVlanPrinters) ? posSettings.savedVlanPrinters : [];
+    const nextList = [...new Set([...existing, ip])].slice(0, 16);
+    updatePosSetting({ savedVlanPrinters: nextList }, `Saved VLAN Printer ${ip}.`);
+    setVlanDraft('');
+  };
+
+  const handleSaveFailoverAndLegal = () => {
+    const cleanFailover = String(failoverDraft || '').trim();
+    if (cleanFailover && !isValidPrivateLanIpv4(cleanFailover)) {
+      onToast?.({ type: 'error', text: 'Failover Backup Printer Must Be A Valid Local Network IPv4 Address.' });
+      return;
+    }
+    updatePosSetting({
+      failoverHost: cleanFailover,
+      customDisclaimer: disclaimerDraft,
+      customMediaRelease: mediaReleaseDraft,
+    }, 'Failover Printer And Legal Copy Saved.');
+  };
 
   useEffect(() => {
     setBridgeMeta(getLocalPrintBridgeInfo());
@@ -531,12 +782,88 @@ export default function PrintStationPosControls({
     : (!healthStatus.online || healthStatus.paperOut || healthStatus.coverOpen || healthStatus.cutterError)
       ? 'border-[#EF4444]/60 bg-[#EF4444]/15 text-[#FECACA]'
       : healthStatus.paperLow
-        ? 'border-[#1054AE]/60 bg-[#1054AE]/15 text-[#FDE68A]'
+        ? 'border-[#1054AE]/60 bg-[#1054AE]/15 text-[#86DAFF]'
         : 'border-[#1054AE]/60 bg-[#1054AE]/15 text-[#F2F7FF]';
 
   return (
     <div className="space-y-4">
       <ConfirmDialog />
+      {/* Desktop v1.1.8 Disk-Backed Print Spool Recovery Banner */}
+      {desktopSpool.length > 0 && (
+        <div
+          data-testid="desktop-print-spool-banner"
+          className="rounded-xl border border-[#2E74E8]/60 bg-[#0A1D37] p-4 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-[#E0F2FE]">
+              <AlertTriangle className="w-4 h-4 text-[#86DAFF]" />
+              <span>Desktop Disk Spool Waiting ({desktopSpool.length})</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <SatinButton
+                type="button"
+                variant="primary"
+                size="sm"
+                disabled={spoolBusy}
+                data-testid="retry-all-desktop-spool-btn"
+                onClick={() => handleRetryDesktopSpool()}
+              >
+                <RotateCcw className="w-3.5 h-3.5 mr-1 inline" />
+                {spoolBusy ? 'Retrying...' : 'Retry All Spooled'}
+              </SatinButton>
+              <SatinButton
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={async () => {
+                  await dismissDesktopPrintSpool('all');
+                  await refreshSpoolAndRoll();
+                }}
+              >
+                Clear Spool
+              </SatinButton>
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            {desktopSpool.slice(0, 5).map((job) => (
+              <div
+                key={job.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#1E3A5F] bg-[#040D18] px-3 py-2"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[#F2F7FF] truncate">{job.title}</div>
+                  <div className="text-[11px] text-[#BDD0E2]">
+                    {job.host}:{job.port} | Attempts: {job.attempts} | {job.lastError}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <SatinButton
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={spoolBusy}
+                    onClick={() => handleRetryDesktopSpool(job.id)}
+                  >
+                    Retry
+                  </SatinButton>
+                  <SatinButton
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={async () => {
+                      await dismissDesktopPrintSpool(job.id);
+                      await refreshSpoolAndRoll();
+                    }}
+                  >
+                    Dismiss
+                  </SatinButton>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Failed-Receipt Recovery Banner */}
       {failedQueue.length > 0 && (
         <div
@@ -600,28 +927,41 @@ export default function PrintStationPosControls({
               Casino Tournament Buy-In Receipt Templates
             </h2>
             <p className="text-xs text-[#BDD0E2] mt-0.5">
-              The Classic Casino Layout Is Standard Across Clubs. Other Layouts Are Available As Print Samples.
+              Choose Your Standard Production Layout Below And Preview Your Club Logo, Paper Width, Language, And Legal Copy In Real Time.
             </p>
           </div>
-          <SatinButton type="button" variant="secondary" size="sm" disabled={Boolean(sampleBusyId)} onClick={handlePrintAcceptancePack}>
-            Print Club-Branded Samples
-          </SatinButton>
-          <SatinButton
-            type="button"
-            variant="primary"
-            size="sm"
-            disabled={sampleBusyId !== ''}
-            data-testid="print-all-3-samples-btn"
-            onClick={handlePrintAll3Samples}
-          >
-            <Printer className="w-3.5 h-3.5 mr-1.5 inline" />
-            {sampleBusyId === 'all' ? 'Printing All 3...' : 'Print All 3 Samples'}
-          </SatinButton>
+          <div className="flex flex-wrap items-center gap-2">
+            <SatinButton
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={venueSaveBusy}
+              data-testid="save-venue-pos-profile-btn"
+              onClick={handleSaveVenueStandard}
+            >
+              <Cloud className="w-3.5 h-3.5 mr-1 inline" />
+              {venueSaveBusy ? 'Syncing...' : 'Save As Venue Standard'}
+            </SatinButton>
+            <SatinButton type="button" variant="secondary" size="sm" disabled={Boolean(sampleBusyId)} onClick={handlePrintAcceptancePack}>
+              Print Club-Branded Samples
+            </SatinButton>
+            <SatinButton
+              type="button"
+              variant="primary"
+              size="sm"
+              disabled={sampleBusyId !== ''}
+              data-testid="print-all-3-samples-btn"
+              onClick={handlePrintAll3Samples}
+            >
+              <Printer className="w-3.5 h-3.5 mr-1.5 inline" />
+              {sampleBusyId === 'all' ? 'Printing All 3...' : 'Print All 3 Samples'}
+            </SatinButton>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {TOURNAMENT_RECEIPT_TEMPLATES.map((tpl) => {
-            const isActive = STANDARD_TOURNAMENT_RECEIPT === tpl.id;
+            const isActive = selectedTemplate === tpl.id;
             return (
               <div
                 key={tpl.id}
@@ -649,12 +989,28 @@ export default function PrintStationPosControls({
                     )}
                   </div>
 
-                  <ThermalPaperPreview templateId={tpl.id} venueName={venueName} />
+                  <ThermalPaperPreview
+                    templateId={tpl.id}
+                    venueName={venueName}
+                    venueLogoUrl={venueLogoUrl}
+                    posSettings={posSettings}
+                  />
 
                   <p className="text-xs text-[#BDD0E2] leading-relaxed">{tpl.description}</p>
                 </div>
 
-                <div className="pt-1">
+                <div className="pt-1 flex flex-wrap items-center gap-2">
+                  {!isActive && (
+                    <SatinButton
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      data-testid={`select-template-${tpl.id}`}
+                      onClick={() => handleSelectStandardTemplate(tpl.id)}
+                    >
+                      Use As Standard
+                    </SatinButton>
+                  )}
                   <SatinButton
                     type="button"
                     variant="secondary"
@@ -673,7 +1029,7 @@ export default function PrintStationPosControls({
         </div>
       </section>
 
-      {/* 2. Live Star Printer Health & Companion Bridge Diagnostics */}
+      {/* 2. Live Star Printer Health, Paper-Roll Fuel Gauge & Diagnostics */}
       <section
         data-testid="star-health-diagnostics-card"
         aria-label="Star Printer Health And Diagnostics"
@@ -686,7 +1042,7 @@ export default function PrintStationPosControls({
               Star Printer Health And Diagnostics
             </h2>
             <p className="text-xs text-[#BDD0E2] mt-0.5">
-              Real-Time Star ASB Paper, Cover, And Cutter Check Without Printing A Slip.
+              Zero-Contention Star HTTP/ASB Paper, Cover, And Cutter Telemetry Plus Calibration Card And Support Export.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -702,7 +1058,7 @@ export default function PrintStationPosControls({
               data-testid="star-health-status-pill"
               className={`rounded-full border px-2.5 py-1 text-xs font-bold ${healthTone}`}
             >
-              {healthLabel}
+              {healthLabel}{healthStatus?.statusSource ? ` (${healthStatus.statusSource})` : ''}
             </span>
             <SatinButton
               type="button"
@@ -715,17 +1071,99 @@ export default function PrintStationPosControls({
               <RefreshCw className={`w-3.5 h-3.5 mr-1.5 inline ${healthBusy ? 'animate-spin' : ''}`} />
               {healthBusy ? 'Checking...' : 'Check Printer Health'}
             </SatinButton>
+            <SatinButton
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={sampleBusyId !== ''}
+              data-testid="print-calibration-card-btn"
+              onClick={handlePrintCalibrationCard}
+            >
+              <Printer className="w-3.5 h-3.5 mr-1 inline" />
+              {sampleBusyId === 'calibration' ? 'Printing...' : 'Print Calibration Card'}
+            </SatinButton>
+            <SatinButton
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={diagBusy}
+              data-testid="run-network-diag-btn"
+              onClick={handleRunNetworkDiagnostics}
+            >
+              <Wifi className="w-3.5 h-3.5 mr-1 inline" />
+              {diagBusy ? 'Testing...' : 'Firewall Check'}
+            </SatinButton>
+            <SatinButton
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="copy-print-diagnostics-btn"
+              onClick={handleCopyDiagnosticReport}
+            >
+              {copiedReport ? <Check className="w-3.5 h-3.5 mr-1 inline" /> : <Copy className="w-3.5 h-3.5 mr-1 inline" />}
+              {copiedReport ? 'Copied' : 'Copy Printer Diagnostic Report'}
+            </SatinButton>
           </div>
         </div>
 
+        {/* Software Paper-Roll Fuel Gauge */}
+        <div
+          data-testid="paper-roll-fuel-gauge"
+          className="rounded-lg border border-[#1E3554] bg-[#0E1D30] p-3 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex-1 min-w-[200px] space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-bold text-[#F2F7FF] inline-flex items-center gap-1.5">
+                <Gauge className="w-3.5 h-3.5 text-[#86DAFF]" />
+                Paper Roll Fuel Gauge
+              </span>
+              <span className={`font-bold ${paperRoll.lowWarning ? 'text-[#F87171]' : 'text-[#86DAFF]'}`}>
+                {paperRoll.remainingPct}% Remaining ({paperRoll.metersPrinted}m / {paperRoll.totalMeters}m)
+              </span>
+            </div>
+            <div className="h-2 w-full rounded-full bg-[#040D18] overflow-hidden border border-[#1E3554]">
+              <div
+                className={`h-full rounded-full transition-all ${paperRoll.lowWarning ? 'bg-[#EF4444]' : 'bg-[#2E74E8]'}`}
+                style={{ width: `${paperRoll.remainingPct}%` }}
+              />
+            </div>
+          </div>
+          <SatinButton
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-testid="reset-paper-roll-btn"
+            onClick={() => {
+              const next = resetPaperRollCounter(printerInfo?.host);
+              setPaperRoll(next);
+              onToast?.({ type: 'success', text: 'Paper Roll Fuel Gauge Reset To 100%.' });
+            }}
+          >
+            New Roll Loaded
+          </SatinButton>
+        </div>
+
+        {netDiag && (
+          <div
+            data-testid="network-diagnostics-output"
+            className="rounded-lg border border-[#1E3554] bg-[#08111E] px-3 py-2 text-xs text-[#BDD0E2] space-y-1"
+          >
+            <div className="font-bold text-[#F2F7FF]">
+              LAN Check ({netDiag.platform || 'workstation'}): UDP 22222 {netDiag.udpBroadcastOk ? 'OK' : 'Blocked'}
+              {netDiag.target ? ` | TCP 9100 ${netDiag.target.tcpReachable ? `OK (${netDiag.target.tcpLatencyMs}ms)` : 'Unreachable'}` : ''}
+            </div>
+            {netDiag.firewallHint && <div className="text-[#FECACA]">{netDiag.firewallHint}</div>}
+          </div>
+        )}
+
         {updateAvailable && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#1054AE]/50 bg-[#1054AE]/10 px-3 py-2 text-xs text-[#FDE68A]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#1054AE]/50 bg-[#1054AE]/10 px-3 py-2 text-xs text-[#86DAFF]">
             <span>
               Club Commander Desktop Version {latestDesktopVersion} Is Available (Running Version {bridgeMeta.version}).
             </span>
             <Link
               href="/commander/downloads"
-              className="font-bold underline text-[#F2F7FF] hover:text-[#FDE68A]"
+              className="font-bold underline text-[#F2F7FF] hover:text-[#86DAFF]"
             >
               Update Desktop App
             </Link>
@@ -919,6 +1357,222 @@ export default function PrintStationPosControls({
             ))}
           </div>
         </div>
+
+        {/* Paper Engineering: Cut Mode, Margin Trim, Buzzer & 1D Code 128 Barcode */}
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <div className="rounded-lg border border-[#1E3554] bg-[#0E1D30] p-3 space-y-2">
+            <div className="text-xs font-bold text-[#F2F7FF]">Paper Cut Mode</div>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { id: 'partial', label: 'Partial Cut' },
+                { id: 'full', label: 'Full Cut' },
+              ].map((opt) => (
+                <SatinChip
+                  key={opt.id}
+                  type="button"
+                  selected={posSettings.cutMode === opt.id}
+                  data-testid={`cut-mode-${opt.id}`}
+                  onClick={() => updatePosSetting({ cutMode: opt.id }, `Cut Mode Set To ${opt.label}.`)}
+                >
+                  {opt.label}
+                </SatinChip>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-[#1E3554] bg-[#0E1D30] p-3 space-y-2">
+            <div className="text-xs font-bold text-[#F2F7FF]">Paper Margin Trim</div>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { id: 'standard', label: 'Standard' },
+                { id: 'compact', label: 'Compact (-15%)' },
+              ].map((opt) => (
+                <SatinChip
+                  key={opt.id}
+                  type="button"
+                  selected={posSettings.marginTrim === opt.id}
+                  data-testid={`margin-trim-${opt.id}`}
+                  onClick={() => updatePosSetting({ marginTrim: opt.id }, `Margin Trim Set To ${opt.label}.`)}
+                >
+                  {opt.label}
+                </SatinChip>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-[#1E3554] bg-[#0E1D30] p-3 flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold text-[#F2F7FF]">Star Buzzer Alert</div>
+              <div className="text-[11px] text-[#BDD0E2]">Ring On Remote Slips</div>
+            </div>
+            <SatinButton
+              type="button"
+              variant={posSettings.buzzerOnQueue ? 'primary' : 'secondary'}
+              size="sm"
+              data-testid="toggle-star-buzzer"
+              aria-pressed={Boolean(posSettings.buzzerOnQueue)}
+              onClick={() => updatePosSetting(
+                { buzzerOnQueue: !posSettings.buzzerOnQueue },
+                `Star Buzzer ${!posSettings.buzzerOnQueue ? 'Enabled' : 'Disabled'}.`
+              )}
+            >
+              {posSettings.buzzerOnQueue ? 'On' : 'Off'}
+            </SatinButton>
+          </div>
+
+          <div className="rounded-lg border border-[#1E3554] bg-[#0E1D30] p-3 flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold text-[#F2F7FF]">1D Code 128 Barcode</div>
+              <div className="text-[11px] text-[#BDD0E2]">Legacy Laser Scanners</div>
+            </div>
+            <SatinButton
+              type="button"
+              variant={posSettings.show1dBarcode ? 'primary' : 'secondary'}
+              size="sm"
+              data-testid="toggle-1d-barcode"
+              aria-pressed={Boolean(posSettings.show1dBarcode)}
+              onClick={() => updatePosSetting(
+                { show1dBarcode: !posSettings.show1dBarcode },
+                `1D Code 128 Barcode ${!posSettings.show1dBarcode ? 'Enabled' : 'Disabled'}.`
+              )}
+            >
+              {posSettings.show1dBarcode ? 'On' : 'Off'}
+            </SatinButton>
+          </div>
+        </div>
+
+        {/* Automatic Failover Backup Printer, Custom Legal Copy & Multi-VLAN Registry */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div className="rounded-lg border border-[#1E3554] bg-[#0E1D30] p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-[#F2F7FF]">Failover Printer And Legal Copy</div>
+                <div className="text-[11px] text-[#BDD0E2]">Auto-Switch If Primary Fails, Plus Custom Room Disclaimer</div>
+              </div>
+              <SatinButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="save-failover-legal-btn"
+                onClick={handleSaveFailoverAndLegal}
+              >
+                Save
+              </SatinButton>
+            </div>
+            <div className="space-y-2">
+              <div>
+                <label htmlFor="failover-printer-ip" className="block text-[11px] font-semibold text-[#BDD0E2] mb-1">
+                  Secondary Failover Printer IP (Optional)
+                </label>
+                <input
+                  id="failover-printer-ip"
+                  type="text"
+                  inputMode="decimal"
+                  value={failoverDraft}
+                  onChange={(e) => setFailoverDraft(e.target.value)}
+                  placeholder="192.168.0.81"
+                  className="w-full rounded-lg border border-[#2A4560] bg-[#08111E] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label htmlFor="custom-legal-disclaimer" className="block text-[11px] font-semibold text-[#BDD0E2] mb-1">
+                  Custom Tournament Legal Disclaimer
+                </label>
+                <input
+                  id="custom-legal-disclaimer"
+                  type="text"
+                  maxLength={280}
+                  value={disclaimerDraft}
+                  onChange={(e) => setDisclaimerDraft(e.target.value)}
+                  placeholder="Management Reserves The Right To Modify Or Cancel This Event."
+                  className="w-full rounded-lg border border-[#2A4560] bg-[#08111E] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label htmlFor="custom-media-release" className="block text-[11px] font-semibold text-[#BDD0E2] mb-1">
+                  Custom Photo / Video Media Release
+                </label>
+                <input
+                  id="custom-media-release"
+                  type="text"
+                  maxLength={280}
+                  value={mediaReleaseDraft}
+                  onChange={(e) => setMediaReleaseDraft(e.target.value)}
+                  placeholder="Player Consents To Event Photography And Video Coverage."
+                  className="w-full rounded-lg border border-[#2A4560] bg-[#08111E] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-[#1E3554] bg-[#0E1D30] p-3 space-y-3">
+            <div>
+              <div className="text-xs font-bold text-[#F2F7FF]">Enterprise Multi-VLAN Printers</div>
+              <div className="text-[11px] text-[#BDD0E2]">Probe Static Printer IPs Across Routed Casino Subnets</div>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                inputMode="decimal"
+                aria-label="Add VLAN Printer IP"
+                value={vlanDraft}
+                onChange={(e) => setVlanDraft(e.target.value)}
+                placeholder="10.20.30.80"
+                className="flex-1 rounded-lg border border-[#2A4560] bg-[#08111E] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+              />
+              <SatinButton type="button" variant="secondary" size="sm" onClick={handleAddVlanPrinter}>
+                Add VLAN IP
+              </SatinButton>
+            </div>
+            {(posSettings.savedVlanPrinters || []).length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {posSettings.savedVlanPrinters.map((ip) => (
+                  <span
+                    key={ip}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#2A4560] bg-[#08111E] px-2.5 py-0.5 text-[11px] font-semibold text-[#F2F7FF]"
+                  >
+                    {ip}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${ip}`}
+                      className="text-[#BDD0E2] hover:text-white"
+                      onClick={() => updatePosSetting({
+                        savedVlanPrinters: posSettings.savedVlanPrinters.filter((x) => x !== ip),
+                      })}
+                    >
+                      x
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="pt-2 border-t border-[#1E3554] space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-[#F2F7FF]">Star CloudPRNT (iPad Zero-Relay)</div>
+                  <div className="text-[11px] text-[#BDD0E2]">Star Printer Pulls Queued iPad Slips Directly Over HTTPS</div>
+                </div>
+                <SatinButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={cloudPrntBusy}
+                  data-testid="generate-cloudprnt-url-btn"
+                  onClick={handleGenerateCloudPrntUrl}
+                >
+                  <Cloud className="w-3.5 h-3.5 mr-1 inline" />
+                  {cloudPrntBusy ? 'Generating...' : 'Generate CloudPRNT URL'}
+                </SatinButton>
+              </div>
+              {cloudPrntUrl && (
+                <div className="rounded-lg border border-[#1E3A5F] bg-[#08111E] p-2 text-[11px] font-mono text-[#86DAFF] break-all">
+                  {cloudPrntUrl}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
       </section>
 
       {/* 4. Local Print Audit History & 1-Click Reprint */}
@@ -1026,7 +1680,7 @@ export default function PrintStationPosControls({
 
         {setupGuideOpen && (
           <div className="mt-3 pt-3 border-t border-[#1E3554] space-y-2.5 text-xs text-[#BDD0E2] leading-relaxed">
-            <p className="rounded-lg border border-[#1054AE]/40 bg-[#1054AE]/10 px-3 py-2 text-[#FDE68A]">
+            <p className="rounded-lg border border-[#1054AE]/40 bg-[#1054AE]/10 px-3 py-2 text-[#86DAFF]">
               Note: The Rear USB-A Port On Star TSP100IIIW Is 5V iPad Charging Only And Does Not Carry Printer Data. Connect TSP100IIIW Over 2.4 GHz Router Wi-Fi Below.
             </p>
             <ol className="list-decimal list-inside space-y-1.5 text-[#F2F7FF]">

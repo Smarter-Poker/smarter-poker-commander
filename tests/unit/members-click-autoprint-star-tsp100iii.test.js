@@ -57,6 +57,18 @@ import {
   resetPrintDedupeCache,
   getLanPrinterStatus,
   kickLanCashDrawer,
+  decodeStarGraphicRasterStats,
+  ditherImageDataToMonoRows,
+  getPaperRollStatus,
+  recordPaperRollUsage,
+  resetPaperRollCounter,
+  getLocalReprintCount,
+  incrementLocalReprintCounter,
+  getOfflinePrintAuditQueue,
+  flushOfflinePrintAuditQueue,
+  recordServerPrintAudit,
+  buildSanitizedPrintDiagnostics,
+  hydrateVenuePosPrintSettings,
 } from '../../src/lib/commander/escposPrinter.js';
 import {
   TOURNAMENT_RECEIPT_TEMPLATES,
@@ -64,6 +76,13 @@ import {
   buildBuyinReceiptHtml,
   buildBuyinReceiptsHtml,
   buildBuyinThermalPayload,
+  buildActionReceiptsHtml,
+  buildVoidReceiptHtml,
+  buildVoidThermalPayload,
+  buildCageZReportHtml,
+  buildCageZReportThermalPayload,
+  buildCalibrationCardHtml,
+  buildCalibrationThermalPayload,
   buildSampleTournamentReceipt,
   buildThermalPayloadFallbackHtml,
   buildThermalReceiptsForJob,
@@ -71,6 +90,11 @@ import {
   printHtml,
   autoPrintReceipt,
 } from '../../src/lib/commander/receiptTemplates.js';
+import {
+  normalizeVenuePosPrintSettings,
+  validateVenuePosPrintSettings,
+  isStrictPrivateLanIpv4,
+} from '../../src/lib/commander/posSettingsSchema.js';
 import {
   buildThermalReceiptHtml,
   autoPrintThermalReceipt,
@@ -255,9 +279,11 @@ describe('Star TSP100III WebUSB recognition & Star Graphic Mode encoder', () => 
     expect(bytes[expectedHeader.length + 1]).toBe(0x48);
     expect(bytes[expectedHeader.length + 2]).toBe(0x00);
 
-    // Non-blank ink dots exist in the raster payload
-    const rasterBody = bytes.slice(expectedHeader.length, bytes.length - 7);
-    expect(rasterBody.some((b, idx) => (idx % 75) >= 3 && b !== 0)).toBe(true);
+    // Non-blank ink dots exist in the decoded Star raster stream (supports ESC * r Y blank skips)
+    const stats = decodeStarGraphicRasterStats(bytes);
+    expect(stats.rasterRowCommands).toBeGreaterThan(20);
+    expect(stats.totalDotRows).toBeGreaterThan(stats.rasterRowCommands);
+    expect(stats.skippedBlankRows).toBeGreaterThan(0);
 
     // Trailer: ESC FF EOT (partial cut) + ESC * r B (quit raster mode)
     const expectedTrailer = [0x1b, 0x0c, 0x04, 0x1b, 0x2a, 0x72, 0x42];
@@ -723,7 +749,10 @@ describe('Source contracts: Members framed-box click & Universal Auto-Print Stan
     expect(src).toContain('router.push(`/commander/members/${encodeURIComponent(m.id)}`)');
     expect(src).toContain('data-member-row={m.id}');
     expect(src).toContain('data-member-card={m.id}');
-    expect(src).toContain('onClick={() => openMemberProfile(m)}');
+    expect(src).toContain('onClick={(e) => openMemberProfile(m, e)}');
+    expect(src).toContain('prefetchMemberProfile');
+    expect(src).toContain('event.metaKey || event.ctrlKey || event.button === 1');
+    expect(src).toContain("event.key === 'ArrowDown' || event.key === 'ArrowUp'");
     // Table cells must not hijack clicks away from the member data page
     expect(src).not.toContain('router.push(`/commander/cashier?action=membership');
     expect(src).not.toContain('router.push(`/commander/comps?member=');
@@ -1406,5 +1435,417 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
     expect(read('pages/commander/time-billing.js')).toContain("role: 'cage'");
     expect(read('src/components/commander/comps/tabs/compsPrint.js')).toContain('openDrawer: false');
     expect(read('src/lib/commander/memberCardPrint.js')).toContain("role: 'cage'");
+  });
+});
+
+describe('Phase 7: Casino POS & Print Suite v2.0 Permanent Regression Suite', () => {
+  let origWindow;
+  let origNavDesc;
+  let origFetch;
+
+  beforeEach(async () => {
+    origWindow = globalThis.window;
+    origNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    origFetch = globalThis.fetch;
+    globalThis.window = { localStorage: createStorageMock() };
+    Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true, writable: true });
+    await disconnectThermalPrinter();
+    resetLocalPrintBridgeState();
+    resetPrintDedupeCache();
+  });
+
+  afterEach(async () => {
+    await disconnectThermalPrinter();
+    resetLocalPrintBridgeState();
+    resetPrintDedupeCache();
+    if (origWindow === undefined) delete globalThis.window;
+    else globalThis.window = origWindow;
+    if (origNavDesc) Object.defineProperty(globalThis, 'navigator', origNavDesc);
+    else delete globalThis.navigator;
+    globalThis.fetch = origFetch;
+  });
+
+  it('auto-inverts dark-background club logos and Atkinson-dithers into crisp 1-bit monochrome thermal rows', () => {
+    // 40x40 image: dark navy background (#0A1829) with a bright white circle logo in the center
+    const w = 40;
+    const h = 40;
+    const rgba = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        const idx = (y * w + x) * 4;
+        const dx = x - 20;
+        const dy = y - 20;
+        const isLogo = dx * dx + dy * dy <= 10 * 10;
+        rgba[idx] = isLogo ? 255 : 10;
+        rgba[idx + 1] = isLogo ? 255 : 24;
+        rgba[idx + 2] = isLogo ? 255 : 41;
+        rgba[idx + 3] = 255;
+      }
+    }
+
+    const rows = ditherImageDataToMonoRows(rgba, w, h, 72);
+    expect(rows.length).toBeGreaterThan(8);
+    let blackDots = 0;
+    let totalDots = 0;
+    for (const row of rows) {
+      expect(row.length).toBe(72);
+      for (let i = 0; i < row.length; i += 1) {
+        let b = row[i];
+        totalDots += 8;
+        while (b) {
+          blackDots += b & 1;
+          b >>= 1;
+        }
+      }
+    }
+    const inkRatio = blackDots / totalDots;
+    // Must NOT print a solid dark black rectangle! Dark background inverted to white paper, logo rendered as crisp ink.
+    expect(inkRatio).toBeGreaterThan(0.01);
+    expect(inkRatio).toBeLessThan(0.35);
+  });
+
+  it('supports Star Graphic full cut (ESC * r E 9), partial cut (13), compact margin trim, and ESC * r Y blank compression', () => {
+    const receipt = {
+      venueName: 'Grand Poker Club',
+      title: 'TOURNAMENT BUY-IN RECEIPT',
+      lines: [
+        { label: 'Player', value: 'DANA DEALER' },
+        { label: 'Buy-In', value: '$250.00' },
+      ],
+      total: '$250.00',
+      barcode1d: 'TKT-90881',
+      calibrationSwatches: true,
+      dualSignatures: ['PLAYER SIGNATURE', 'FLOOR SIGNATURE'],
+    };
+
+    const partialStd = buildStarGraphicReceipt({ ...receipt, cutMode: 'partial', marginTrim: 'standard' });
+    const fullCompact = buildStarGraphicReceipt({ ...receipt, cutMode: 'full', marginTrim: 'compact' });
+
+    // Partial cut header contains ESC * r E 13 NUL
+    expect(Array.from(partialStd.slice(14, 21))).toEqual([0x1b, 0x2a, 0x72, 0x45, 0x31, 0x33, 0x00]);
+    // Full cut header contains ESC * r E 9 NUL
+    expect(Array.from(fullCompact.slice(14, 20))).toEqual([0x1b, 0x2a, 0x72, 0x45, 0x39, 0x00]);
+
+    const stdStats = decodeStarGraphicRasterStats(partialStd);
+    const cmpStats = decodeStarGraphicRasterStats(fullCompact);
+    expect(stdStats.skippedBlankRows).toBeGreaterThan(0);
+    expect(stdStats.cutMode).toBe('partial');
+    expect(cmpStats.cutMode).toBe('full');
+    expect(cmpStats.totalDotRows).toBeLessThan(stdStats.totalDotRows);
+    expect(cmpStats.rasterRowCommands).toBeGreaterThan(40);
+  });
+
+  it('tracks 70m software paper-roll fuel gauge, triggers <=15% warning, and resets cleanly on New Roll Loaded', () => {
+    const start = getPaperRollStatus('192.168.0.80');
+    expect(start.remainingPct).toBe(100);
+    expect(start.lowWarning).toBe(false);
+
+    // Burn 88% of a 560,000-dot roll (~492,800 dots)
+    const afterBurn = recordPaperRollUsage('192.168.0.80', 492800);
+    expect(afterBurn.remainingPct).toBeLessThanOrEqual(15);
+    expect(afterBurn.lowWarning).toBe(true);
+
+    const reset = resetPaperRollCounter('192.168.0.80');
+    expect(reset.remainingPct).toBe(100);
+    expect(reset.lowWarning).toBe(false);
+    expect(reset.metersPrinted).toBe(0);
+  });
+
+  it('increments fraud-resistant monotonic reprint counters (#1, #2, #3) and stamps EN/ES banners', async () => {
+    const printedPayloads = [];
+    window.clubCommanderLanPrinter = {
+      discover: vi.fn(async () => ({ ok: true, printers: [] })),
+      probe: vi.fn(async (host, port = 9100) => ({
+        ok: true,
+        reachable: true,
+        printer: { host, port, name: 'Star TSP100III', protocol: 'star-graphic', isStarTsp100: true },
+      })),
+      printRaw: vi.fn(async (host, port, bytes) => {
+        printedPayloads.push(bytes);
+        return { ok: true, printed: true, bytesWritten: bytes.length, host, port };
+      }),
+    };
+    await connectLanPrinter({ host: '192.168.0.80', port: 9100 });
+
+    expect(getLocalReprintCount('tkt-101')).toBe(0);
+    expect(incrementLocalReprintCounter('tkt-101')).toBe(1);
+    expect(incrementLocalReprintCounter('tkt-101')).toBe(2);
+    expect(getLocalReprintCount('tkt-101')).toBe(2);
+
+    const r1 = await autoPrintReceipt({
+      thermalReceipts: [{ venueName: 'Club', title: 'BUY-IN', lines: ['Player: Sam'] }],
+      title: 'Buy-In',
+      dedupeKey: 'tkt-mono-1',
+      isReprint: true,
+      auditServer: false,
+    });
+    const r2 = await autoPrintReceipt({
+      thermalReceipts: [{ venueName: 'Club', title: 'BUY-IN', lines: ['Player: Sam'] }],
+      title: 'Buy-In',
+      dedupeKey: 'tkt-mono-1',
+      isReprint: true,
+      auditServer: false,
+    });
+    expect(r1.printed).toBe(true);
+    expect(r1.reprintNumber).toBe(1);
+    expect(r2.printed).toBe(true);
+    expect(r2.reprintNumber).toBe(2);
+  });
+
+  it('streams multi-copy LAN jobs over single-socket printRawBatch, fails over to secondary IP, and falls back to Desktop disk spool', async () => {
+    setPosPrintSettings({
+      failoverHost: '192.168.0.82',
+      buzzerOnQueue: true,
+    });
+
+    const batchCalls = [];
+    let failPrimary = false;
+    let failSecondary = false;
+    window.clubCommanderLanPrinter = {
+      discover: vi.fn(async () => ({ ok: true, printers: [] })),
+      probe: vi.fn(async (host, port = 9100) => ({
+        ok: true,
+        reachable: true,
+        printer: { host, port, name: 'Star TSP100III', protocol: 'star-graphic', isStarTsp100: true },
+      })),
+      printRawBatch: vi.fn(async (host, port, jobs, opts) => {
+        batchCalls.push({ host, port, count: jobs.length, opts });
+        if (host === '192.168.0.80' && failPrimary) {
+          return { ok: false, printed: false, error: 'ETIMEDOUT', spooled: false };
+        }
+        if (host === '192.168.0.82' && failSecondary) {
+          return { ok: false, printed: false, error: 'EHOSTUNREACH', spooled: Boolean(opts?.spoolOnFailure), spoolId: 'sp-77' };
+        }
+        return { ok: true, printed: true, count: jobs.length, bytesWritten: 4096, host, port };
+      }),
+      printRaw: vi.fn(async () => ({ ok: true, printed: true, bytesWritten: 1024 })),
+    };
+
+    await connectLanPrinter({ host: '192.168.0.80', port: 9100 });
+
+    // 1. Happy path: 2 slips streamed in ONE printRawBatch socket call with buzzer + openDrawerOnLast
+    const batchRes = await printReceiptsDirect(
+      [
+        { venueName: 'Club', title: 'BUY-IN', copyLabel: 'CUSTOMER COPY', lines: ['A'] },
+        { venueName: 'Club', title: 'BUY-IN', copyLabel: 'HOUSE COPY', lines: ['A'] },
+      ],
+      { isRemoteQueue: true, openDrawer: true, title: 'Batch Buy-In' }
+    );
+    expect(batchRes.printed).toBe(true);
+    expect(batchRes.batch).toBe(true);
+    expect(batchCalls).toHaveLength(1);
+    expect(batchCalls[0].host).toBe('192.168.0.80');
+    expect(batchCalls[0].count).toBe(2);
+    expect(batchCalls[0].opts.openDrawerOnLast).toBe(true);
+    expect(batchCalls[0].opts.buzzer).toBe(true);
+
+    // 2. Primary offline -> automatic failover to 192.168.0.82
+    failPrimary = true;
+    const failoverRes = await printReceiptsDirect(
+      [
+        { venueName: 'Club', title: 'BUY-IN', copyLabel: 'CUSTOMER COPY', lines: ['B'] },
+        { venueName: 'Club', title: 'BUY-IN', copyLabel: 'HOUSE COPY', lines: ['B'] },
+      ],
+      { title: 'Failover Buy-In' }
+    );
+    expect(failoverRes.printed).toBe(true);
+    expect(failoverRes.failoverUsed).toBe(true);
+    expect(failoverRes.failoverHost).toBe('192.168.0.82');
+
+    // 3. Both offline -> Desktop disk spool captures job for 1-click retry
+    failSecondary = true;
+    const spoolRes = await printReceiptsDirect(
+      [
+        { venueName: 'Club', title: 'BUY-IN', copyLabel: 'CUSTOMER COPY', lines: ['C'] },
+        { venueName: 'Club', title: 'BUY-IN', copyLabel: 'HOUSE COPY', lines: ['C'] },
+      ],
+      { title: 'Spool Buy-In' }
+    );
+    expect(spoolRes.printed).toBe(false);
+    expect(spoolRes.spooled).toBe(true);
+    expect(spoolRes.spoolId).toBe('sp-77');
+  });
+
+  it('buffers server print audits offline when network fails and flushes cleanly when back online', async () => {
+    const failingFetch = vi.fn(async () => { throw new Error('Offline'); });
+    const queued = await recordServerPrintAudit({
+      actionType: 'reprint',
+      receiptKey: 'buyin-offline-1',
+      title: 'Offline Reprint',
+      playerName: 'Player One',
+    }, failingFetch);
+    expect(queued.queuedOffline).toBe(true);
+    expect(getOfflinePrintAuditQueue()).toHaveLength(1);
+
+    const okFetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ success: true, data: { logged: true, reprint_number: 1 } }),
+    }));
+    const flushed = await flushOfflinePrintAuditQueue(okFetch);
+    expect(flushed.flushed).toBe(1);
+    expect(flushed.remaining).toBe(0);
+    expect(getOfflinePrintAuditQueue()).toHaveLength(0);
+  });
+
+  it('generates PII-free sanitized printer diagnostics report', async () => {
+    setPosPrintSettings({
+      failoverHost: '192.168.0.89',
+      savedVlanPrinters: ['192.168.0.80', '10.10.2.15'],
+      customDisclaimer: 'All tournament entries are final.',
+    });
+    const report = await buildSanitizedPrintDiagnostics({ includeLiveProbe: false, includeNetworkDiag: false });
+    const text = JSON.stringify(report);
+    expect(report.settings.failoverHost).toBe('192.168.0.89');
+    expect(report.settings.savedVlanPrintersCount).toBe(2);
+    expect(report.settings.hasCustomDisclaimer).toBe(true);
+    expect(text).not.toContain('player_name');
+    expect(text).not.toContain('phone');
+    expect(text).not.toContain('token');
+  });
+
+  it('renders branded Re-Entry, Add-On, Bounty, Chop/Deal, paired VOIDED, Cage Z-Tape, and Calibration Card (plain print law compliant)', () => {
+    const reentryHtml = buildActionReceiptsHtml([{
+      venue_name: 'Bellagio Cardroom',
+      venue_logo_url: 'https://example.com/club.png',
+      action_type: 'reentry',
+      reentry_number: 3,
+      tournament_name: 'Deepstack Classic',
+      player_name: 'Chris Chips',
+      amount: 300,
+      fee: 40,
+      chips: 25000,
+      table_number: 8,
+      seat_number: 2,
+    }]);
+    expect(reentryHtml).toContain('RE-ENTRY #3 RECEIPT');
+    expect(reentryHtml).toContain('https://example.com/club.png');
+    expect(reentryHtml).toContain('Player Signature');
+
+    const chopHtml = buildActionReceiptsHtml([{
+      venue_name: 'Bellagio Cardroom',
+      action_type: 'chop',
+      tournament_name: 'Main Event',
+      player_name: 'Final Two',
+      amount: 4500,
+    }]);
+    expect(chopHtml).toContain('CHOP / DEAL PAYOUT AGREEMENT');
+    expect(chopHtml).toContain('Tournament Director Signature');
+
+    const voidHtml = buildVoidReceiptHtml({
+      venueName: 'Bellagio Cardroom',
+      originalReceiptNumber: 'TX998877',
+      amount: 500,
+      playerName: 'Alex Player',
+      transactionType: 'buy_in',
+      staffName: 'Dana Cashier',
+    });
+    const voidThermal = buildVoidThermalPayload({
+      venueName: 'Bellagio Cardroom',
+      originalReceiptNumber: 'TX998877',
+      amount: 500,
+      playerName: 'Alex Player',
+    });
+    expect(voidHtml).toContain('*** VOIDED RECEIPT ***');
+    expect(voidHtml).toContain('TX998877');
+    expect(voidHtml).toContain('CASHIER SIGNATURE');
+    expect(voidHtml).toContain('SUPERVISOR SIGNATURE');
+    expect(voidThermal.dualSignatures).toEqual(['CASHIER SIGNATURE', 'SUPERVISOR SIGNATURE']);
+
+    const zTapeHtml = buildCageZReportHtml({
+      venueName: 'Bellagio Cardroom',
+      shiftLabel: '2026-12-13',
+      chipBuyIns: 12500,
+      chipCashOuts: 8200,
+      expectedDrawer: 4300,
+      actualDrawer: 4300,
+      variance: 0,
+    });
+    const zTapeThermal = buildCageZReportThermalPayload({
+      venueName: 'Bellagio Cardroom',
+      shiftLabel: '2026-12-13',
+      expectedDrawer: 4300,
+      actualDrawer: 4280,
+      variance: -20,
+    });
+    expect(zTapeHtml).toContain('CAGE Z-REPORT DROP TAPE');
+    expect(zTapeHtml).toContain('WRAP AROUND CASH DROP BUNDLE');
+    expect(zTapeThermal.total).toBe('-$ 20.00');
+
+    const calHtml = buildCalibrationCardHtml({
+      venueName: 'Bellagio Cardroom',
+      printerHost: '192.168.0.80',
+      printerMac: '00:1D:12:C9:4C:8E',
+      desktopVersion: '1.1.8',
+    });
+    const calThermal = buildCalibrationThermalPayload({
+      venueName: 'Bellagio Cardroom',
+      printerHost: '192.168.0.80',
+    });
+    expect(calHtml).toContain('POS CALIBRATION');
+    expect(calHtml).toContain('NORMAL');
+    expect(calHtml).toContain('X-DARK');
+    expect(calThermal.calibrationSwatches).toBe(true);
+    expect(calThermal.barcode1d).toBe('CMD-CAL-2026');
+
+    for (const doc of [reentryHtml, chopHtml, voidHtml, zTapeHtml, calHtml]) {
+      expect(doc).not.toMatch(/background\s*:\s*(#0|#1|#2|black|navy|linear-gradient)/i);
+      expect(doc).not.toContain('\u2014');
+    }
+  });
+
+  it('validates and normalizes venue-level POS settings schema cleanly', () => {
+    expect(isStrictPrivateLanIpv4('192.168.0.80')).toBe(true);
+    expect(isStrictPrivateLanIpv4('8.8.8.8')).toBe(false);
+    expect(validateVenuePosPrintSettings({
+      tournamentTemplate: 'championship-mspt',
+      paperWidth: '80mm',
+      density: 'dark',
+      cutMode: 'full',
+      marginTrim: 'compact',
+      failoverHost: '192.168.0.82',
+      savedVlanPrinters: ['192.168.0.80', '10.0.1.50'],
+      cloudPrntEnabled: true,
+    })).toBeNull();
+    expect(validateVenuePosPrintSettings({ failoverHost: '8.8.8.8' })).toContain('Failover Printer');
+    expect(validateVenuePosPrintSettings({ cutMode: 'laser' })).toContain('Cut Mode');
+
+    const normalized = normalizeVenuePosPrintSettings({
+      tournamentTemplate: 'unknown-tpl',
+      cutMode: 'full',
+      marginTrim: 'compact',
+      failoverHost: '8.8.8.8',
+      savedVlanPrinters: ['192.168.0.80', '8.8.8.8', '192.168.0.80'],
+      customDisclaimer: 'A'.repeat(400),
+    });
+    expect(normalized.tournamentTemplate).toBe('classic-casino');
+    expect(normalized.cutMode).toBe('full');
+    expect(normalized.failoverHost).toBe('');
+    expect(normalized.savedVlanPrinters).toEqual(['192.168.0.80']);
+    expect(normalized.customDisclaimer.length).toBe(280);
+
+    const hydrated = hydrateVenuePosPrintSettings(normalized);
+    expect(hydrated.cutMode).toBe('full');
+  });
+
+  it('wires all Phase 7 POS v2.0 controls, alerts, void slips, Z-tapes, and digital mirrors across Commander screens', () => {
+    expect(read('pages/commander/cashier.js')).toContain('PrinterHealthBanner');
+    expect(read('pages/commander/cashier.js')).toContain('open_drawer_no_sale');
+    expect(read('pages/commander/cashier.js')).toContain('buildVoidReceiptHtml');
+    expect(read('pages/commander/close-day.js')).toContain('printThermalZTape');
+    expect(read('pages/commander/close-day.js').split('\n').length).toBeLessThan(850);
+    expect(read('pages/commander/shift-handoff.js')).toContain('handlePrintThermalZTape');
+    expect(read('pages/commander/system-info.js')).toContain('SystemPrintFleetCard');
+    expect(read('pages/commander/members/[id].js')).toContain('MemberQuickReprintStrip');
+    expect(read('pages/commander/print-station.js')).toContain('PrinterHealthBanner');
+    expect(read('pages/commander/print-station.js')).toContain('isRemoteQueue: true');
+    expect(read('pages/commander/print-station.js')).toContain('buildCalibrationCardHtml');
+    expect(read('pages/commander/td/[tournamentId]/register.js')).toContain('PrinterHealthBanner');
+    expect(read('pages/commander/td/[tournamentId]/register.js')).toContain('td-copy-receipt-link-btn');
+    expect(read('src/components/commander/cashier/ThermalReceiptModal.jsx')).toContain('copy-receipt-verify-link-btn');
+    const posControls = read('src/components/commander/print/PrintStationPosControls.jsx');
+    expect(posControls).toContain('Save As Venue Standard');
+    expect(posControls).toContain('Print Calibration Card');
+    expect(posControls).toContain('New Roll Loaded');
+    expect(posControls).toContain('Star CloudPRNT');
   });
 });

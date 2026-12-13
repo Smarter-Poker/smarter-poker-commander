@@ -83,6 +83,7 @@ const LinkedPlayerAccountCard = dynamic(() => import('../../../src/components/co
 const PlayerAiInsightsCard = dynamic(() => import('../../../src/components/commander/members/PlayerAiInsightsCard'), { ssr: false });
 const MemberPlayRewards = dynamic(() => import('../../../src/components/commander/members/VenueRewards').then((m) => m.MemberPlayRewards), { ssr: false });
 const LoyaltyWalletPassCard = dynamic(() => import('../../../src/components/commander/members/LoyaltyWalletPassCard'), { ssr: false });
+const MemberQuickReprintStrip = dynamic(() => import('../../../src/components/commander/members/MemberQuickReprintStrip'), { ssr: false });
 const IdCaptureModal = dynamic(
   () => import('@smarter-poker/commander-shared/components/commander/members/IdCaptureModal'),
   { ssr: false },
@@ -1432,6 +1433,19 @@ function MemberProfileView({ id, staffSession }) {
                   )}
                 </div>
               )}
+
+              {/* Quick Thermal Print Strip (1-Tap Reprint Last Receipt / Seat Card / QR Card) */}
+              <div className="px-4 pt-4">
+                <MemberQuickReprintStrip
+                  member={m}
+                  venueName={venueName || 'Club Commander'}
+                  venueLogoUrl={venueReceiptLogo || ''}
+                  latestReceipt={receipts[0] || lastReceipt || transactions[0] || null}
+                  onPrintLastReceipt={receipts[0] || lastReceipt ? handlePrintTimeSlip : undefined}
+                  onPrintMemberQr={() => handlePrintCard()}
+                  onToast={setToast}
+                />
+              </div>
 
               {/* Member Summary Card */}
               <div className="p-4">

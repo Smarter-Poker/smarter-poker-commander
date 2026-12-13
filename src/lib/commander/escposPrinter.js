@@ -13,6 +13,11 @@
  */
 
 import { normalizeReceiptCopyCount, POS_PRINT_SETTINGS_KEY } from './receiptCopyPolicy';
+import {
+  normalizeVenuePosPrintSettings,
+  sanitizeSavedVlanPrinters,
+} from './posSettingsSchema';
+import { encodeCode128B } from './code128Svg';
 import QRCode from 'qrcode';
 
 export const SILENT_AUTOPRINT_KEY = 'commander_silent_autoprint';
@@ -24,10 +29,16 @@ export const LABEL_PRINTER_STORAGE_KEY = 'commander_desktop_label_printer';
 export const BROTHER_QL_LAN_STORAGE_KEY = 'commander_brother_ql_lan_config';
 export const RECEIPT_TEMPLATE_STORAGE_KEY = 'commander_tournament_receipt_template';
 export { POS_PRINT_SETTINGS_KEY };
+export const VENUE_POS_DEFAULTS_KEY = 'commander_venue_pos_print_defaults';
+export const PAPER_ROLL_STORAGE_KEY = 'commander_paper_roll_usage';
+export const REPRINT_COUNTER_STORAGE_KEY = 'commander_reprint_counters';
+export const OFFLINE_AUDIT_QUEUE_KEY = 'commander_offline_print_audit_queue';
 export const PRINT_HISTORY_STORAGE_KEY = 'commander_print_history';
 export const FAILED_PRINT_QUEUE_KEY = 'commander_failed_print_queue';
 export const PRINTER_SYNC_CHANNEL_NAME = 'commander_printer_sync';
 export const LOCAL_PRINT_BRIDGE_URL = 'http://127.0.0.1:18100';
+export const DEFAULT_PAPER_ROLL_METERS = 70; // Standard 80mm x 230ft (~70m) thermal roll
+export const DEFAULT_PAPER_ROLL_CAPACITY_DOTS = 560000; // 70,000mm * 8 dots/mm at 203 DPI
 export const VALID_TOURNAMENT_TEMPLATES = Object.freeze([
   'classic-casino',
   'championship-mspt',
@@ -37,6 +48,8 @@ export const DEFAULT_TOURNAMENT_TEMPLATE = 'classic-casino';
 const PRINT_DEDUPE_WINDOW_MS = 5000;
 const MAX_PRINT_HISTORY = 50;
 const MAX_FAILED_PRINT_QUEUE = 20;
+const MAX_OFFLINE_AUDIT_QUEUE = 50;
+const MAX_LOGO_CACHE_ENTRIES = 16;
 
 function getSafeLocalStorage() {
   if (typeof window === 'undefined') return null;
@@ -83,6 +96,15 @@ export const DEFAULT_POS_PRINT_SETTINGS = Object.freeze({
   dualCopyTournament: false,
   dualCopyCashier: false,
   cashDrawerKickCashier: false,
+  cutMode: 'partial',
+  marginTrim: 'standard',
+  buzzerOnQueue: false,
+  show1dBarcode: false,
+  customDisclaimer: '',
+  customMediaRelease: '',
+  failoverHost: '',
+  savedVlanPrinters: Object.freeze([]),
+  cloudPrntEnabled: false,
   rolePrinters: Object.freeze({
     cage: '',
     tournament: '',
@@ -153,8 +175,10 @@ let _localBridgeProbeFailedAt = 0;
 let _writeQueue = Promise.resolve();
 let _usbListenersBound = false;
 let _crossTabSyncBound = false;
+let _onlineAuditSyncBound = false;
 let _syncChannel = null;
 const _recentPrintDedupe = new Map();
+const _logoBitmapCache = new Map();
 const _listeners = new Set();
 const _settingsListeners = new Set();
 const _escposPayloads = new WeakMap();
@@ -230,8 +254,34 @@ function createLocalHttpPrintBridge(baseUrl = LOCAL_PRINT_BRIDGE_URL) {
         port,
         bytesBase64: bytesToBase64(bytes),
         ...(opts?.openDrawer ? { openDrawer: true } : {}),
+        ...(opts?.buzzer ? { buzzer: true } : {}),
+        ...(opts?.spoolOnFailure ? { spoolOnFailure: true } : {}),
+        ...(opts?.title ? { title: String(opts.title).slice(0, 120) } : {}),
       },
       12000
+    ),
+    printRawBatch: (host, port, payloads, opts) => requestJson(
+      '/print-raw-batch',
+      'POST',
+      {
+        host,
+        port,
+        payloadsBase64: (Array.isArray(payloads) ? payloads : []).map((b) => bytesToBase64(b)),
+        ...(opts?.openDrawerOnLast ? { openDrawerOnLast: true } : {}),
+        ...(opts?.buzzer ? { buzzer: true } : {}),
+        ...(opts?.spoolOnFailure ? { spoolOnFailure: true } : {}),
+        ...(opts?.title ? { title: String(opts.title).slice(0, 120) } : {}),
+      },
+      16000
+    ),
+    listSpool: () => requestJson('/spool', 'GET', undefined, 5000),
+    retrySpool: (id) => requestJson('/spool/retry', 'POST', id ? { id } : {}, 15000),
+    dismissSpool: (id) => requestJson('/spool/dismiss', 'POST', { id }, 5000),
+    networkDiagnostics: (host, port) => requestJson(
+      '/diagnostics/network',
+      'POST',
+      { ...(host ? { host } : {}), ...(port ? { port } : {}) },
+      8000
     ),
     listSystemPrinters: () => requestJson('/system-printers', 'GET', undefined, 5000),
     printSilent: (html, deviceName, options) => {
@@ -462,6 +512,9 @@ function bindCrossTabSyncListeners() {
         ev.key === PRINTER_INFO_KEY ||
         ev.key === RECEIPT_TEMPLATE_STORAGE_KEY ||
         ev.key === POS_PRINT_SETTINGS_KEY ||
+        ev.key === VENUE_POS_DEFAULTS_KEY ||
+        ev.key === PAPER_ROLL_STORAGE_KEY ||
+        ev.key === REPRINT_COUNTER_STORAGE_KEY ||
         ev.key === PRINT_HISTORY_STORAGE_KEY ||
         ev.key === FAILED_PRINT_QUEUE_KEY ||
         ev.key === SILENT_AUTOPRINT_KEY ||
@@ -521,37 +574,87 @@ function sanitizeRoleHost(value) {
   return isValidPrivateLanIpv4(raw) ? raw : '';
 }
 
+function sanitizeLegalText(value) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 280);
+}
+
+function readVenuePosDefaults() {
+  const ls = getSafeLocalStorage();
+  if (!ls) return null;
+  try {
+    const raw = ls.getItem(VENUE_POS_DEFAULTS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? normalizeVenuePosPrintSettings(parsed) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function getPosPrintSettings() {
-  const fallback = {
+  const venueDef = readVenuePosDefaults();
+  const base = {
     ...DEFAULT_POS_PRINT_SETTINGS,
-    rolePrinters: { ...DEFAULT_POS_PRINT_SETTINGS.rolePrinters },
+    savedVlanPrinters: [...(venueDef?.savedVlanPrinters || [])],
+    rolePrinters: {
+      ...DEFAULT_POS_PRINT_SETTINGS.rolePrinters,
+      ...(venueDef?.rolePrinters || {}),
+    },
+    ...(venueDef ? {
+      paperWidth: venueDef.paperWidth,
+      density: venueDef.density,
+      receiptLang: venueDef.receiptLang,
+      dualCopyTournament: venueDef.dualCopyTournament,
+      dualCopyCashier: venueDef.dualCopyCashier,
+      cashDrawerKickCashier: venueDef.cashDrawerKickCashier,
+      cutMode: venueDef.cutMode,
+      marginTrim: venueDef.marginTrim,
+      buzzerOnQueue: venueDef.buzzerOnQueue,
+      show1dBarcode: venueDef.show1dBarcode,
+      customDisclaimer: venueDef.customDisclaimer,
+      customMediaRelease: venueDef.customMediaRelease,
+      failoverHost: venueDef.failoverHost,
+      cloudPrntEnabled: venueDef.cloudPrntEnabled,
+    } : {}),
   };
   const ls = getSafeLocalStorage();
-  if (!ls) return fallback;
+  if (!ls) return base;
   try {
     const raw = ls.getItem(POS_PRINT_SETTINGS_KEY);
-    if (!raw) return fallback;
+    if (!raw) return base;
     const p = JSON.parse(raw);
-    if (!p || typeof p !== 'object') return fallback;
+    if (!p || typeof p !== 'object') return base;
     return {
-      paperWidth: p.paperWidth === '58mm' ? '58mm' : '80mm',
-      density: p.density === 'dark' || p.density === 'extra-dark' ? p.density : 'normal',
-      receiptLang: p.receiptLang === 'en' || p.receiptLang === 'es' ? p.receiptLang : 'auto',
+      paperWidth: p.paperWidth === '58mm' ? '58mm' : (p.paperWidth === '80mm' ? '80mm' : base.paperWidth),
+      density: p.density === 'dark' || p.density === 'extra-dark' || p.density === 'normal' ? p.density : base.density,
+      receiptLang: p.receiptLang === 'en' || p.receiptLang === 'es' || p.receiptLang === 'auto' ? p.receiptLang : base.receiptLang,
       receiptCopyCount: {
         tournament: normalizeReceiptCopyCount(p.receiptCopyCount?.tournament),
         cashier: normalizeReceiptCopyCount(p.receiptCopyCount?.cashier),
       },
-      dualCopyTournament: Boolean(p.dualCopyTournament),
-      dualCopyCashier: Boolean(p.dualCopyCashier),
-      cashDrawerKickCashier: Boolean(p.cashDrawerKickCashier),
+      dualCopyTournament: typeof p.dualCopyTournament === 'boolean' ? p.dualCopyTournament : base.dualCopyTournament,
+      dualCopyCashier: typeof p.dualCopyCashier === 'boolean' ? p.dualCopyCashier : base.dualCopyCashier,
+      cashDrawerKickCashier: typeof p.cashDrawerKickCashier === 'boolean' ? p.cashDrawerKickCashier : base.cashDrawerKickCashier,
+      cutMode: p.cutMode === 'full' ? 'full' : (p.cutMode === 'partial' ? 'partial' : base.cutMode),
+      marginTrim: p.marginTrim === 'compact' ? 'compact' : (p.marginTrim === 'standard' ? 'standard' : base.marginTrim),
+      buzzerOnQueue: typeof p.buzzerOnQueue === 'boolean' ? p.buzzerOnQueue : base.buzzerOnQueue,
+      show1dBarcode: typeof p.show1dBarcode === 'boolean' ? p.show1dBarcode : base.show1dBarcode,
+      customDisclaimer: typeof p.customDisclaimer === 'string' ? sanitizeLegalText(p.customDisclaimer) : base.customDisclaimer,
+      customMediaRelease: typeof p.customMediaRelease === 'string' ? sanitizeLegalText(p.customMediaRelease) : base.customMediaRelease,
+      failoverHost: typeof p.failoverHost === 'string' ? sanitizeRoleHost(p.failoverHost) : base.failoverHost,
+      savedVlanPrinters: Array.isArray(p.savedVlanPrinters)
+        ? sanitizeSavedVlanPrinters(p.savedVlanPrinters)
+        : base.savedVlanPrinters,
+      cloudPrntEnabled: typeof p.cloudPrntEnabled === 'boolean' ? p.cloudPrntEnabled : base.cloudPrntEnabled,
       rolePrinters: {
-        cage: sanitizeRoleHost(p.rolePrinters?.cage),
-        tournament: sanitizeRoleHost(p.rolePrinters?.tournament),
-        floor: sanitizeRoleHost(p.rolePrinters?.floor),
+        cage: p.rolePrinters && 'cage' in p.rolePrinters ? sanitizeRoleHost(p.rolePrinters.cage) : base.rolePrinters.cage,
+        tournament: p.rolePrinters && 'tournament' in p.rolePrinters ? sanitizeRoleHost(p.rolePrinters.tournament) : base.rolePrinters.tournament,
+        floor: p.rolePrinters && 'floor' in p.rolePrinters ? sanitizeRoleHost(p.rolePrinters.floor) : base.rolePrinters.floor,
       },
     };
   } catch {
-    return fallback;
+    return base;
   }
 }
 
@@ -583,6 +686,17 @@ export function setPosPrintSettings(patch = {}) {
     dualCopyTournament: typeof patch.dualCopyTournament === 'boolean' ? patch.dualCopyTournament : prev.dualCopyTournament,
     dualCopyCashier: typeof patch.dualCopyCashier === 'boolean' ? patch.dualCopyCashier : prev.dualCopyCashier,
     cashDrawerKickCashier: typeof patch.cashDrawerKickCashier === 'boolean' ? patch.cashDrawerKickCashier : prev.cashDrawerKickCashier,
+    cutMode: patch.cutMode === 'full' ? 'full' : (patch.cutMode === 'partial' ? 'partial' : prev.cutMode),
+    marginTrim: patch.marginTrim === 'compact' ? 'compact' : (patch.marginTrim === 'standard' ? 'standard' : prev.marginTrim),
+    buzzerOnQueue: typeof patch.buzzerOnQueue === 'boolean' ? patch.buzzerOnQueue : prev.buzzerOnQueue,
+    show1dBarcode: typeof patch.show1dBarcode === 'boolean' ? patch.show1dBarcode : prev.show1dBarcode,
+    customDisclaimer: 'customDisclaimer' in patch ? sanitizeLegalText(patch.customDisclaimer) : prev.customDisclaimer,
+    customMediaRelease: 'customMediaRelease' in patch ? sanitizeLegalText(patch.customMediaRelease) : prev.customMediaRelease,
+    failoverHost: 'failoverHost' in patch ? sanitizeRoleHost(patch.failoverHost) : prev.failoverHost,
+    savedVlanPrinters: Array.isArray(patch.savedVlanPrinters)
+      ? sanitizeSavedVlanPrinters(patch.savedVlanPrinters)
+      : prev.savedVlanPrinters,
+    cloudPrntEnabled: typeof patch.cloudPrntEnabled === 'boolean' ? patch.cloudPrntEnabled : prev.cloudPrntEnabled,
     rolePrinters: nextRoles,
   };
   const ls = getSafeLocalStorage();
@@ -594,6 +708,314 @@ export function setPosPrintSettings(patch = {}) {
   broadcastPrinterSync('settings');
   notifySettingsListeners();
   return next;
+}
+
+/**
+ * Hydrate venue-level POS defaults downloaded from `/api/commander/settings`
+ * so newly onboarded cage PCs inherit room settings automatically while still
+ * allowing local workstation overrides unless `overrideLocal: true` is passed.
+ */
+export function hydrateVenuePosPrintSettings(venuePosSettings, options = {}) {
+  if (!venuePosSettings || typeof venuePosSettings !== 'object') return getPosPrintSettings();
+  const normalized = normalizeVenuePosPrintSettings(venuePosSettings);
+  const ls = getSafeLocalStorage();
+  if (ls) {
+    try {
+      ls.setItem(VENUE_POS_DEFAULTS_KEY, JSON.stringify(normalized));
+      if (options.overrideLocal === true) {
+        ls.setItem(POS_PRINT_SETTINGS_KEY, JSON.stringify({
+          ...getPosPrintSettings(),
+          ...normalized,
+        }));
+      }
+      const existingTpl = ls.getItem(RECEIPT_TEMPLATE_STORAGE_KEY);
+      if (options.overrideLocal === true || !existingTpl) {
+        ls.setItem(RECEIPT_TEMPLATE_STORAGE_KEY, normalized.tournamentTemplate);
+      }
+    } catch { /* ignore */ }
+  }
+  broadcastPrinterSync('settings');
+  notifySettingsListeners();
+  return getPosPrintSettings();
+}
+
+async function resolveStaffFetcher(customFetcher) {
+  if (typeof customFetcher === 'function') return customFetcher;
+  try {
+    const mod = await import('./commanderFetch');
+    if (typeof mod?.commanderFetch === 'function') return mod.commanderFetch;
+  } catch { /* fall back to global fetch */ }
+  return typeof fetch === 'function' ? fetch : null;
+}
+
+/**
+ * Persist current or patched POS settings as the venue's shared cloud default in
+ * Supabase (`PUT /api/commander/settings`).
+ */
+export async function saveVenuePosPrintSettings(patch = {}, fetcher = null) {
+  const current = getPosPrintSettings();
+  const templateId = patch.tournamentTemplate || getTournamentReceiptTemplate();
+  const payload = normalizeVenuePosPrintSettings({
+    ...current,
+    ...patch,
+    tournamentTemplate: templateId,
+  });
+  const doFetch = await resolveStaffFetcher(fetcher);
+  if (!doFetch) return { ok: false, error: 'Fetch Unavailable.' };
+  try {
+    const res = await doFetch('/api/commander/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pos_print_settings: payload }),
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || json?.success === false) {
+      return { ok: false, error: json?.error?.message || json?.error || 'Could Not Save Venue Print Profile.' };
+    }
+    hydrateVenuePosPrintSettings(payload, { overrideLocal: true });
+    return { ok: true, settings: payload };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Network Error Saving Venue Print Profile.' };
+  }
+}
+
+/* ─── Software Paper-Roll Fuel Gauge (230 ft / 70 m Roll at 203 DPI) ──────── */
+
+function readPaperRollMap() {
+  const ls = getSafeLocalStorage();
+  if (!ls) return {};
+  try {
+    const raw = ls.getItem(PAPER_ROLL_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function resolveRollKey(hostArg) {
+  const saved = getSavedLanPrinter();
+  return String(hostArg || _connectedLan?.host || saved?.host || 'default').trim() || 'default';
+}
+
+export function getPaperRollStatus(hostArg) {
+  const key = resolveRollKey(hostArg);
+  const map = readPaperRollMap();
+  const entry = map[key] || { dotsPrinted: 0, capacityDots: DEFAULT_PAPER_ROLL_CAPACITY_DOTS, updatedAt: null };
+  const dotsPrinted = Math.max(0, Number(entry.dotsPrinted) || 0);
+  const capacityDots = Math.max(10000, Number(entry.capacityDots) || DEFAULT_PAPER_ROLL_CAPACITY_DOTS);
+  const metersPrinted = Number(((dotsPrinted / 8) / 1000).toFixed(2));
+  const totalMeters = Number(((capacityDots / 8) / 1000).toFixed(1));
+  const remainingPct = Math.max(0, Math.min(100, Math.round((1 - dotsPrinted / capacityDots) * 100)));
+  return {
+    host: key,
+    dotsPrinted,
+    capacityDots,
+    metersPrinted,
+    totalMeters,
+    remainingPct,
+    lowWarning: remainingPct <= 15,
+    updatedAt: entry.updatedAt || null,
+  };
+}
+
+export function recordPaperRollUsage(hostArg, dotRows) {
+  const rows = Math.max(0, Math.round(Number(dotRows) || 0));
+  if (rows <= 0) return getPaperRollStatus(hostArg);
+  const key = resolveRollKey(hostArg);
+  const map = readPaperRollMap();
+  const prev = map[key] || { dotsPrinted: 0, capacityDots: DEFAULT_PAPER_ROLL_CAPACITY_DOTS };
+  map[key] = {
+    dotsPrinted: (Number(prev.dotsPrinted) || 0) + rows,
+    capacityDots: Number(prev.capacityDots) || DEFAULT_PAPER_ROLL_CAPACITY_DOTS,
+    updatedAt: new Date().toISOString(),
+  };
+  const ls = getSafeLocalStorage();
+  if (ls) {
+    try { ls.setItem(PAPER_ROLL_STORAGE_KEY, JSON.stringify(map)); } catch { /* ignore */ }
+  }
+  broadcastPrinterSync('paper-roll');
+  notifySettingsListeners();
+  return getPaperRollStatus(key);
+}
+
+export function resetPaperRollCounter(hostArg, rollMeters = DEFAULT_PAPER_ROLL_METERS) {
+  const key = resolveRollKey(hostArg);
+  const map = readPaperRollMap();
+  const safeMeters = Math.max(10, Math.min(200, Number(rollMeters) || DEFAULT_PAPER_ROLL_METERS));
+  map[key] = {
+    dotsPrinted: 0,
+    capacityDots: Math.round(safeMeters * 1000 * 8),
+    updatedAt: new Date().toISOString(),
+  };
+  const ls = getSafeLocalStorage();
+  if (ls) {
+    try { ls.setItem(PAPER_ROLL_STORAGE_KEY, JSON.stringify(map)); } catch { /* ignore */ }
+  }
+  broadcastPrinterSync('paper-roll');
+  notifySettingsListeners();
+  return getPaperRollStatus(key);
+}
+
+/* ─── Monotonic Reprint Counter & Offline-First Server Audit Sync ────────── */
+
+function readReprintCounterMap() {
+  const ls = getSafeLocalStorage();
+  if (!ls) return {};
+  try {
+    const raw = ls.getItem(REPRINT_COUNTER_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function getLocalReprintCount(receiptKey) {
+  const key = String(receiptKey || '').trim();
+  if (!key) return 0;
+  return Math.max(0, Number(readReprintCounterMap()[key]) || 0);
+}
+
+export function incrementLocalReprintCounter(receiptKey, serverCount = null) {
+  const key = String(receiptKey || '').trim();
+  if (!key) return 1;
+  const map = readReprintCounterMap();
+  const localPrev = Math.max(0, Number(map[key]) || 0);
+  const next = Number.isInteger(serverCount) && serverCount > localPrev ? serverCount : (localPrev + 1);
+  map[key] = next;
+  // Bound stored map size to latest 200 receipt keys
+  const keys = Object.keys(map);
+  if (keys.length > 200) {
+    for (const oldKey of keys.slice(0, keys.length - 200)) delete map[oldKey];
+  }
+  const ls = getSafeLocalStorage();
+  if (ls) {
+    try { ls.setItem(REPRINT_COUNTER_STORAGE_KEY, JSON.stringify(map)); } catch { /* ignore */ }
+  }
+  broadcastPrinterSync('reprint-counter');
+  return next;
+}
+
+export function getOfflinePrintAuditQueue() {
+  const ls = getSafeLocalStorage();
+  if (!ls) return [];
+  try {
+    const raw = ls.getItem(OFFLINE_AUDIT_QUEUE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveOfflinePrintAuditQueue(list) {
+  const ls = getSafeLocalStorage();
+  if (!ls) return;
+  try {
+    ls.setItem(OFFLINE_AUDIT_QUEUE_KEY, JSON.stringify(list.slice(0, MAX_OFFLINE_AUDIT_QUEUE)));
+  } catch { /* ignore */ }
+}
+
+function bindOnlineAuditFlush() {
+  if (_onlineAuditSyncBound || typeof window === 'undefined') return;
+  _onlineAuditSyncBound = true;
+  try {
+    window.addEventListener('online', () => {
+      flushOfflinePrintAuditQueue().catch(() => {});
+    });
+  } catch { /* ignore */ }
+}
+
+/**
+ * Flush queued local-LAN print audit events to `/api/commander/print-jobs/audit`
+ * once internet connectivity returns after an ISP drop.
+ */
+export async function flushOfflinePrintAuditQueue(fetcher = null) {
+  const queue = getOfflinePrintAuditQueue();
+  if (queue.length === 0) return { flushed: 0, remaining: 0 };
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { flushed: 0, remaining: queue.length };
+  }
+  const doFetch = await resolveStaffFetcher(fetcher);
+  if (!doFetch) return { flushed: 0, remaining: queue.length };
+
+  const remaining = [];
+  let flushed = 0;
+  for (const item of queue) {
+    try {
+      const res = await doFetch('/api/commander/print-jobs/audit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(item),
+      });
+      if (res && res.ok) {
+        flushed += 1;
+      } else {
+        remaining.push(item);
+      }
+    } catch {
+      remaining.push(item);
+    }
+  }
+  saveOfflinePrintAuditQueue(remaining);
+  return { flushed, remaining: remaining.length };
+}
+
+/**
+ * Record a print, reprint, void slip, no-sale drawer kick, or Cage Z-Tape into
+ * the server-side tamper-evident audit ledger. Automatically queues locally for
+ * flush on reconnect if the room's ISP is temporarily down while local LAN stays up.
+ */
+export async function recordServerPrintAudit(entry = {}, fetcher = null) {
+  bindOnlineAuditFlush();
+  const payload = {
+    action_type: entry.actionType || (entry.isReprint ? 'reprint' : 'print'),
+    receipt_key: String(entry.receiptKey || entry.dedupeKey || `${entry.actionType || 'print'}:${Date.now()}`).slice(0, 120),
+    title: String(entry.title || 'Thermal Receipt').slice(0, 140),
+    player_name: entry.playerName ? String(entry.playerName).slice(0, 100) : '',
+    member_id: entry.memberId ? String(entry.memberId).slice(0, 80) : '',
+    amount: entry.amount ? String(entry.amount).slice(0, 40) : '',
+    printer_name: entry.printerName ? String(entry.printerName).slice(0, 100) : '',
+    transport: entry.transport ? String(entry.transport).slice(0, 40) : '',
+    failover_used: Boolean(entry.failoverUsed),
+    reason: entry.reason ? String(entry.reason).slice(0, 200) : '',
+    offline_queued_at: entry.offlineQueuedAt || new Date().toISOString(),
+  };
+  const doFetch = await resolveStaffFetcher(fetcher);
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+  if (!doFetch || isOffline) {
+    const next = [...getOfflinePrintAuditQueue(), payload].slice(-MAX_OFFLINE_AUDIT_QUEUE);
+    saveOfflinePrintAuditQueue(next);
+    return { ok: false, queuedOffline: true, reprintNumber: payload.action_type === 'reprint' ? getLocalReprintCount(payload.receipt_key) : 0 };
+  }
+
+  try {
+    const res = await doFetch('/api/commander/print-jobs/audit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json().catch(() => null);
+    if (!res || !res.ok || json?.success === false) {
+      const next = [...getOfflinePrintAuditQueue(), payload].slice(-MAX_OFFLINE_AUDIT_QUEUE);
+      saveOfflinePrintAuditQueue(next);
+      return { ok: false, queuedOffline: true, reprintNumber: 0 };
+    }
+    const serverReprintNum = Number(json?.data?.reprint_number) || 0;
+    if (payload.action_type === 'reprint' && serverReprintNum > 0) {
+      incrementLocalReprintCounter(payload.receipt_key, serverReprintNum);
+    }
+    return { ok: true, queuedOffline: false, reprintNumber: serverReprintNum };
+  } catch {
+    const next = [...getOfflinePrintAuditQueue(), payload].slice(-MAX_OFFLINE_AUDIT_QUEUE);
+    saveOfflinePrintAuditQueue(next);
+    return { ok: false, queuedOffline: true, reprintNumber: 0 };
+  }
 }
 
 export function resolveEffectiveReceiptLang(explicitLang) {
@@ -766,10 +1188,13 @@ export async function getLanPrinterStatus(hostArg, portArg = 9100) {
           ok: res.ok !== false,
           online: Boolean(res.online),
           statusSupported: Boolean(res.statusSupported),
+          statusSource: res.statusSource || (res.statusSupported ? 'tcp-star-asb' : 'tcp-only'),
           coverOpen: Boolean(res.coverOpen),
           paperOut: Boolean(res.paperOut),
           paperLow: Boolean(res.paperLow),
           cutterError: Boolean(res.cutterError),
+          drawerOpen: Boolean(res.drawerOpen),
+          rawHex: res.rawHex || '',
           host,
           port,
           error: res.error || '',
@@ -838,6 +1263,178 @@ export async function kickLanCashDrawer(hostArg, portArg = 9100) {
   } catch (err) {
     return { ok: false, kicked: false, host, port, error: err?.message || 'Cash Drawer Kick Failed.' };
   }
+}
+
+/**
+ * Query failed raw print jobs persisted inside Club Commander Desktop v1.1.8+
+ * disk-backed print spool (`GET /spool` or IPC `listSpool`).
+ */
+export async function getDesktopPrintSpool() {
+  if (!isDesktopLanPrintingAvailable()) await probeLocalPrintBridge();
+  const bridge = getDesktopLanBridge();
+  if (!bridge || typeof bridge.listSpool !== 'function') {
+    return { ok: false, supported: false, count: 0, items: [] };
+  }
+  try {
+    const res = await bridge.listSpool();
+    const items = Array.isArray(res?.items) ? res.items : [];
+    return { ok: res?.ok !== false, supported: true, count: Number(res?.count) || items.length, items };
+  } catch (err) {
+    return { ok: false, supported: true, count: 0, items: [], error: err?.message || 'Could Not Read Print Spool.' };
+  }
+}
+
+export async function retryDesktopPrintSpool(id) {
+  if (!isDesktopLanPrintingAvailable()) await probeLocalPrintBridge();
+  const bridge = getDesktopLanBridge();
+  if (!bridge || typeof bridge.retrySpool !== 'function') {
+    return { ok: false, retried: 0, succeeded: 0, failed: 0, remaining: 0, error: 'Desktop Disk Spool Requires Club Commander Desktop v1.1.8+.' };
+  }
+  try {
+    return await bridge.retrySpool(id);
+  } catch (err) {
+    return { ok: false, retried: 0, succeeded: 0, failed: 0, remaining: 0, error: err?.message || 'Retry Failed.' };
+  }
+}
+
+export async function dismissDesktopPrintSpool(id) {
+  if (!isDesktopLanPrintingAvailable()) await probeLocalPrintBridge();
+  const bridge = getDesktopLanBridge();
+  if (!bridge || typeof bridge.dismissSpool !== 'function') {
+    return { ok: false, removed: 0, remaining: 0 };
+  }
+  try {
+    return await bridge.dismissSpool(id);
+  } catch {
+    return { ok: false, removed: 0, remaining: 0 };
+  }
+}
+
+/**
+ * Run Windows/macOS local firewall & LAN reachability diagnostics via Club
+ * Commander Desktop v1.1.8+ (`POST /diagnostics/network`).
+ */
+export async function runLanNetworkDiagnostics(hostArg, portArg = 9100) {
+  if (!isDesktopLanPrintingAvailable()) await probeLocalPrintBridge();
+  const bridge = getDesktopLanBridge();
+  const saved = getSavedLanPrinter();
+  const host = String(hostArg || _connectedLan?.host || saved?.host || '').trim();
+  const port = Number(portArg || _connectedLan?.port || saved?.port || 9100) || 9100;
+  if (!bridge || typeof bridge.networkDiagnostics !== 'function') {
+    return {
+      ok: false,
+      supported: false,
+      error: 'Network Diagnostics Require Club Commander Desktop v1.1.8+.',
+    };
+  }
+  try {
+    const res = await bridge.networkDiagnostics(host || undefined, host ? port : undefined);
+    return { supported: true, ...(res && typeof res === 'object' ? res : { ok: false }) };
+  } catch (err) {
+    return { ok: false, supported: true, error: err?.message || 'Network Diagnostic Check Failed.' };
+  }
+}
+
+/**
+ * Build a clean, PII-free diagnostic JSON snapshot (no player names, phone numbers,
+ * dollar amounts, or secrets) for 1-click support troubleshooting.
+ */
+export async function buildSanitizedPrintDiagnostics(options = {}) {
+  const bridge = getLocalPrintBridgeInfo();
+  const printer = getConnectedPrinterInfo();
+  const settings = getPosPrintSettings();
+  const roll = getPaperRollStatus(printer?.host);
+  const failed = getFailedPrintQueue();
+  const history = getPrintHistory();
+  const offlineAudit = getOfflinePrintAuditQueue();
+  const [statusRes, spoolRes, netDiag] = await Promise.all([
+    options?.includeLiveProbe !== false && printer?.host
+      ? getLanPrinterStatus(printer.host, printer.port || 9100).catch(() => null)
+      : Promise.resolve(null),
+    options?.includeLiveProbe !== false
+      ? getDesktopPrintSpool().catch(() => null)
+      : Promise.resolve(null),
+    options?.includeNetworkDiag === true
+      ? runLanNetworkDiagnostics(printer?.host, printer?.port || 9100).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  return {
+    schema: 'commander-print-diagnostics-v2',
+    generatedAt: new Date().toISOString(),
+    online: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
+    userAgent: typeof navigator !== 'undefined' ? String(navigator.userAgent || '').slice(0, 180) : 'server',
+    bridge: {
+      available: Boolean(bridge?.available),
+      mode: bridge?.mode || 'none',
+      version: bridge?.version || '',
+      capabilities: bridge?.capabilities || null,
+    },
+    printer: {
+      connected: Boolean(printer?.connected),
+      name: printer?.name || null,
+      transport: printer?.transport || null,
+      protocol: printer?.protocol || null,
+      host: printer?.host || null,
+      port: printer?.port || null,
+      mac: printer?.mac || null,
+      firmware: printer?.firmware || null,
+    },
+    liveStatus: statusRes ? {
+      online: Boolean(statusRes.online),
+      statusSupported: Boolean(statusRes.statusSupported),
+      statusSource: statusRes.statusSource || null,
+      coverOpen: Boolean(statusRes.coverOpen),
+      paperOut: Boolean(statusRes.paperOut),
+      paperLow: Boolean(statusRes.paperLow),
+      cutterError: Boolean(statusRes.cutterError),
+      drawerOpen: Boolean(statusRes.drawerOpen),
+      error: statusRes.error || '',
+    } : null,
+    settings: {
+      templateId: getTournamentReceiptTemplate(),
+      silentAutoPrint: isSilentAutoPrintEnabled(),
+      paperWidth: settings.paperWidth,
+      density: settings.density,
+      receiptLang: settings.receiptLang,
+      cutMode: settings.cutMode,
+      marginTrim: settings.marginTrim,
+      dualCopyTournament: settings.dualCopyTournament,
+      dualCopyCashier: settings.dualCopyCashier,
+      cashDrawerKickCashier: settings.cashDrawerKickCashier,
+      buzzerOnQueue: settings.buzzerOnQueue,
+      show1dBarcode: settings.show1dBarcode,
+      hasCustomDisclaimer: Boolean(settings.customDisclaimer),
+      hasCustomMediaRelease: Boolean(settings.customMediaRelease),
+      failoverHost: settings.failoverHost || null,
+      savedVlanPrintersCount: (settings.savedVlanPrinters || []).length,
+      rolePrintersConfigured: {
+        cage: Boolean(settings.rolePrinters?.cage),
+        tournament: Boolean(settings.rolePrinters?.tournament),
+        floor: Boolean(settings.rolePrinters?.floor),
+      },
+      cloudPrntEnabled: Boolean(settings.cloudPrntEnabled),
+    },
+    paperRoll: {
+      remainingPct: roll.remainingPct,
+      metersPrinted: roll.metersPrinted,
+      totalMeters: roll.totalMeters,
+      lowWarning: roll.lowWarning,
+    },
+    queues: {
+      browserFailedCount: failed.length,
+      desktopSpoolCount: Number(spoolRes?.count) || 0,
+      offlineAuditPendingCount: offlineAudit.length,
+      recentHistoryCount: history.length,
+      recentErrors: failed.slice(0, 5).map((f) => ({
+        timestamp: f.timestamp,
+        role: f.role || '',
+        deliveryUnknown: Boolean(f.deliveryUnknown),
+        error: String(f.error || '').slice(0, 120),
+      })),
+    },
+    networkDiagnostics: netDiag || null,
+  };
 }
 
 /**
@@ -1352,12 +1949,27 @@ function normalizeReceipt(receipt) {
     disclaimer: String(r.disclaimer ?? '').trim(),
     signatureLine: Boolean(r.signatureLine),
     signatureCaption: String(r.signatureCaption ?? r.signature_caption ?? '').trim() || 'FLOOR / PLAYER INITIALS',
-    reprintBanner: String(r.reprintBanner ?? r.reprint_banner ?? '').trim() || '*** REPRINT ***',
+    dualSignatures: Array.isArray(r.dualSignatures)
+      ? r.dualSignatures.filter(Boolean).map((s) => String(s).trim()).slice(0, 2)
+      : [],
+    barcode1d: String(r.barcode1d ?? r.barcode_1d ?? '').trim(),
+    barcodeCaption: String(r.barcodeCaption ?? r.barcode_caption ?? '').trim(),
+    calibrationSwatches: Boolean(r.calibrationSwatches),
+    reprintNumber: Number.isInteger(Number(r.reprintNumber ?? r.reprint_number)) && Number(r.reprintNumber ?? r.reprint_number) > 0
+      ? Number(r.reprintNumber ?? r.reprint_number)
+      : 0,
+    reprintBanner: String(r.reprintBanner ?? r.reprint_banner ?? '').trim() || (
+      Number.isInteger(Number(r.reprintNumber ?? r.reprint_number)) && Number(r.reprintNumber ?? r.reprint_number) > 0
+        ? `*** REPRINT #${Number(r.reprintNumber ?? r.reprint_number)} ***`
+        : '*** REPRINT ***'
+    ),
     copyLabel,
     isReprint: Boolean(r.isReprint ?? r.is_reprint),
     templateId: VALID_TOURNAMENT_TEMPLATES.includes(r.templateId) ? r.templateId : '',
     paperWidth: r.paperWidth === '58mm' || r.paperWidth === '80mm' ? r.paperWidth : '',
     density: r.density === 'normal' || r.density === 'dark' || r.density === 'extra-dark' ? r.density : '',
+    cutMode: r.cutMode === 'full' || r.cutMode === 'partial' ? r.cutMode : '',
+    marginTrim: r.marginTrim === 'compact' || r.marginTrim === 'standard' ? r.marginTrim : '',
     footer,
   };
 }
@@ -1912,21 +2524,24 @@ function resolveRasterMetrics(r) {
   const settings = getPosPrintSettings();
   const paperWidth = r.paperWidth || settings.paperWidth || '80mm';
   const density = r.density || settings.density || 'normal';
+  const cutMode = r.cutMode || settings.cutMode || 'partial';
+  const marginTrim = r.marginTrim || settings.marginTrim || 'standard';
   const widthDots = paperWidth === '58mm' ? 384 : STAR_RASTER_WIDTH;
   const rowBytes = widthDots / 8;
   const lumThreshold = density === 'extra-dark' ? 205 : (density === 'dark' ? 185 : 160);
-  return { paperWidth, density, widthDots, rowBytes, lumThreshold };
+  return { paperWidth, density, cutMode, marginTrim, widthDots, rowBytes, lumThreshold };
 }
 
 function rasterizeReceiptWithCanvas(r) {
   if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
-  const { widthDots, rowBytes, lumThreshold, paperWidth } = resolveRasterMetrics(r);
+  const { widthDots, rowBytes, lumThreshold, paperWidth, marginTrim } = resolveRasterMetrics(r);
   const canvas = document.createElement('canvas');
   canvas.width = widthDots;
   const ctx = canvas.getContext ? canvas.getContext('2d') : null;
   if (!ctx || typeof ctx.getImageData !== 'function') return null;
 
   const isNarrow = paperWidth === '58mm';
+  const isCompact = marginTrim === 'compact';
   const PAD_X = isNarrow ? 10 : 16;
   const INNER_W = widthDots - PAD_X * 2;
   const tpl = r.templateId || '';
@@ -1944,7 +2559,7 @@ function rasterizeReceiptWithCanvas(r) {
   const sz = fontSz;
 
   const ops = [];
-  let y = 18;
+  let y = isCompact ? 8 : 18;
 
   const pushWrapped = (text, font, lineH, align = 'center', maxW = INNER_W) => {
     ctx.font = font;
@@ -2221,6 +2836,28 @@ function rasterizeReceiptWithCanvas(r) {
     }
   }
 
+  if (r.barcode1d) {
+    try {
+      const encoded128 = encodeCode128B(r.barcode1d);
+      const quietModules = 8;
+      const totalMod = encoded128.totalModules + quietModules * 2;
+      const modPx = Math.max(1, Math.min(3, Math.floor((INNER_W - 8) / totalMod)));
+      const drawW = encoded128.totalModules * modPx;
+      const startX = Math.floor((widthDots - drawW) / 2);
+      const barH = dim(62);
+      y += 6;
+      ops.push({ type: 'code128', widths: encoded128.widths, modPx, x: startX, y, height: barH });
+      y += barH + 6;
+      pushWrapped(r.barcodeCaption || r.barcode1d, `700 ${sz(16)}px monospace`, dim(20), 'center');
+    } catch { /* skip non-ASCII 1D barcode */ }
+  }
+
+  if (r.calibrationSwatches) {
+    y += 8;
+    ops.push({ type: 'calibration', y, widthDots, padX: PAD_X, innerW: INNER_W, isNarrow, fontFamily: FONT_SANS, fontSz });
+    y += dim(104);
+  }
+
   if (r.mediaRelease) {
     y += 6;
     ops.push({ type: 'rule', y, solid: true });
@@ -2233,8 +2870,15 @@ function rasterizeReceiptWithCanvas(r) {
     pushWrapped(r.disclaimer, `400 ${sz(16)}px ${bodyFamily}`, dim(20), 'center');
   }
 
-  if (r.signatureLine) {
-    y += 28;
+  if (r.dualSignatures && r.dualSignatures.length > 0) {
+    for (const sigCaption of r.dualSignatures) {
+      y += isCompact ? 22 : 30;
+      ops.push({ type: 'rule', y, solid: true });
+      y += 8;
+      pushWrapped(sigCaption.toUpperCase(), `600 ${sz(15)}px ${bodyFamily}`, dim(20), 'center');
+    }
+  } else if (r.signatureLine) {
+    y += isCompact ? 20 : 28;
     ops.push({ type: 'rule', y, solid: true });
     y += 8;
     pushWrapped(r.signatureCaption.toUpperCase(), `600 ${sz(15)}px ${bodyFamily}`, dim(20), 'center');
@@ -2260,7 +2904,7 @@ function rasterizeReceiptWithCanvas(r) {
     pushWrapped(r.copyLabel.toUpperCase(), `800 ${sz(20)}px ${bodyFamily}`, dim(26), 'center');
   }
 
-  y += 40;
+  y += isCompact ? 18 : 40;
   const height = Math.max(80, Math.min(y, 4096));
   canvas.height = height;
 
@@ -2373,6 +3017,59 @@ function rasterizeReceiptWithCanvas(r) {
         }
         ctx.textBaseline = 'top';
       });
+    } else if (op.type === 'code128') {
+      ctx.fillStyle = '#000000';
+      let bx = op.x;
+      for (let i = 0; i < op.widths.length; i += 1) {
+        const w = op.widths[i] * op.modPx;
+        if (i % 2 === 0) {
+          ctx.fillRect(bx, op.y, w, op.height);
+        }
+        bx += w;
+      }
+    } else if (op.type === 'calibration') {
+      // Alignment ruler ticks + 3 thermal ink swatches (Normal / Dark / Extra-Dark) + cutter guide
+      const startX = op.padX;
+      const rightX = op.widthDots - op.padX;
+      ctx.fillStyle = '#000000';
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(startX, op.y + 8);
+      ctx.lineTo(rightX, op.y + 8);
+      ctx.stroke();
+      const ticks = op.isNarrow ? 6 : 9;
+      for (let t = 0; t <= ticks; t += 1) {
+        const tx = Math.round(startX + (t * (rightX - startX)) / ticks);
+        ctx.beginPath();
+        ctx.moveTo(tx, op.y);
+        ctx.lineTo(tx, op.y + (t === 0 || t === ticks ? 18 : 12));
+        ctx.stroke();
+      }
+      const gap = 10;
+      const swW = Math.floor((op.innerW - gap * 2) / 3);
+      const swY = op.y + 24;
+      const swH = 38;
+      const labels = ['NORMAL', 'DARK', 'X-DARK'];
+      labels.forEach((lbl, idx) => {
+        const sx = startX + idx * (swW + gap);
+        ctx.lineWidth = 2;
+        ctx.strokeRect(sx, swY, swW, swH);
+        // Dot-pattern density swatch (25% / 55% / 100% fill)
+        const step = idx === 0 ? 4 : (idx === 1 ? 2 : 1);
+        for (let py = swY + 4; py < swY + swH - 4; py += step) {
+          for (let px = sx + 4; px < sx + swW - 4; px += step) {
+            ctx.fillRect(px, py, 1, 1);
+          }
+        }
+        ctx.font = `800 ${op.fontSz(14)}px ${op.fontFamily}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText(lbl, sx + swW / 2, swY + swH + 4, swW);
+      });
+      ctx.font = `700 ${op.fontSz(13)}px ${op.fontFamily}`;
+      ctx.textAlign = 'center';
+      ctx.fillText('--- CUTTER ALIGNMENT MARK ---', op.widthDots / 2, swY + swH + 22, op.innerW);
     } else if (op.type === 'qr') {
       const { matrix, modPx, x, y: qy } = op;
       ctx.fillStyle = '#000000';
@@ -2421,7 +3118,8 @@ function rasterizeReceiptWithCanvas(r) {
 }
 
 function rasterizeReceiptPureJs(r) {
-  const { widthDots, rowBytes, paperWidth } = resolveRasterMetrics(r);
+  const { widthDots, rowBytes, paperWidth, marginTrim } = resolveRasterMetrics(r);
+  const isCompact = marginTrim === 'compact';
   const maxCols = paperWidth === '58mm' ? 24 : 36;
   const textLines = [];
   if (r.isReprint) textLines.push({ text: r.reprintBanner, scale: 2, center: true, inverted: true });
@@ -2523,7 +3221,7 @@ function rasterizeReceiptPureJs(r) {
     for (let i = 0; i < n; i++) rows.push(new Uint8Array(rowBytes));
   };
 
-  pushBlank(12);
+  pushBlank(isCompact ? 4 : 12);
   for (const entry of textLines) {
     if (entry.qrMatrix) {
       const m = entry.qrMatrix;
@@ -2559,7 +3257,7 @@ function rasterizeReceiptPureJs(r) {
         ruleRow[x >> 3] |= 0x80 >> (x & 7);
       }
       rows.push(ruleRow, ruleRow);
-      pushBlank(8);
+      pushBlank(isCompact ? 4 : 8);
       continue;
     }
     const scale = entry.scale || 2;
@@ -2608,10 +3306,80 @@ function rasterizeReceiptPureJs(r) {
       for (let x = 12; x < widthDots - 12; x++) padBar[x >> 3] |= 0x80 >> (x & 7);
       rows.push(padBar, padBar, padBar, padBar);
     }
-    pushBlank(6);
+    pushBlank(isCompact ? 3 : 6);
   }
-  pushBlank(24);
+  pushBlank(isCompact ? 8 : 24);
   return { rows, rowBytes };
+}
+
+function isAllZeroRow(row) {
+  if (!row) return true;
+  for (let i = 0; i < row.length; i += 1) {
+    if (row[i] !== 0) return false;
+  }
+  return true;
+}
+
+/**
+ * Inspect a Star Graphic Mode raster byte buffer to compute total dot rows,
+ * blank rows compressed via `ESC * r Y <n> NUL`, and selected cut mode.
+ */
+export function decodeStarGraphicRasterStats(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  let totalDotRows = 0;
+  let skippedBlankRows = 0;
+  let rasterRowCommands = 0;
+  let cutMode = 'partial';
+  for (let i = 0; i < u8.length; i += 1) {
+    if (u8[i] === ESC && u8[i + 1] === 0x2a && u8[i + 2] === 0x72) {
+      const cmd = u8[i + 3];
+      if (cmd === 0x45) {
+        // ESC * r E <digits> NUL: 9 = full cut, 13 = partial cut
+        let j = i + 4;
+        let digits = '';
+        while (j < u8.length && u8[j] !== 0x00) {
+          digits += String.fromCharCode(u8[j]);
+          j += 1;
+        }
+        if (digits === '9') cutMode = 'full';
+        i = j;
+        continue;
+      }
+      if (cmd === 0x59) {
+        // ESC * r Y <decimal> NUL (Star Graphic Mode blank-row vertical skip)
+        let j = i + 4;
+        let digits = '';
+        while (j < u8.length && u8[j] !== 0x00) {
+          digits += String.fromCharCode(u8[j]);
+          j += 1;
+        }
+        const n = Number.parseInt(digits, 10) || 0;
+        if (n > 0) {
+          totalDotRows += n;
+          skippedBlankRows += n;
+        }
+        i = j;
+        continue;
+      }
+      if (cmd === 0x50) {
+        let j = i + 4;
+        while (j < u8.length && u8[j] !== 0x00) j += 1;
+        i = j;
+        continue;
+      }
+      i += 3;
+      continue;
+    }
+    if (u8[i] === 0x62 && i + 2 < u8.length) {
+      const len = u8[i + 1] | (u8[i + 2] << 8);
+      if (i + 3 + len <= u8.length) {
+        totalDotRows += 1;
+        rasterRowCommands += 1;
+        i += 2 + len;
+      }
+    }
+  }
+  return { totalDotRows, skippedBlankRows, rasterRowCommands, cutMode };
 }
 
 /**
@@ -2619,43 +3387,87 @@ function rasterizeReceiptPureJs(r) {
  * for the Star Micronics TSP100III / TSP143III (576 dots / 72 bytes for 80mm,
  * or 384 dots / 48 bytes for 58mm).
  *
+ * Optimizations:
+ *  - Compresses interior blank bands (>= 3 consecutive all-zero rows) using the
+ *    official Star Graphic Mode vertical move (`ESC * r Y <n> NUL`), cutting Wi-Fi
+ *    payloads significantly while preserving row-0 `0x62` framing.
+ *  - Supports both Partial Cut (`ESC * r E 13 NUL`, default) and Full Cut
+ *    (`ESC * r E 9 NUL`) via `receipt.cutMode` or POS print settings.
+ *
  * @param {object} receipt
  * @returns {Uint8Array}
  */
 export function buildStarGraphicReceipt(receipt = {}, logoRows = []) {
   const r = normalizeReceipt(receipt);
+  const { cutMode } = resolveRasterMetrics(r);
   const rendered = rasterizeReceiptWithCanvas(r) || rasterizeReceiptPureJs(r);
   const { rowBytes } = rendered;
   const rows = [...logoRows, ...rendered.rows];
+
+  const eotCutSeq = cutMode === 'full'
+    ? [ESC, 0x2a, 0x72, 0x45, 0x39, 0x00]       // ESC * r E 9 NUL (EOT full cut)
+    : [ESC, 0x2a, 0x72, 0x45, 0x31, 0x33, 0x00]; // ESC * r E 13 NUL (EOT partial cut)
 
   const header = [
     ESC, 0x2a, 0x72, 0x52,                   // ESC * r R (Initialize raster mode)
     ESC, 0x2a, 0x72, 0x41,                   // ESC * r A (Enter raster mode)
     ESC, 0x2a, 0x72, 0x50, 0x30, 0x00,       // ESC * r P 0 NUL (Continuous length)
-    ESC, 0x2a, 0x72, 0x45, 0x31, 0x33, 0x00, // ESC * r E 13 NUL (EOT partial cut)
+    ...eotCutSeq,
   ];
   const trailer = [
-    ESC, 0x0c, 0x04,                         // ESC FF EOT (Execute EOT partial cut)
+    ESC, 0x0c, 0x04,                         // ESC FF EOT (Execute EOT cut)
     ESC, 0x2a, 0x72, 0x42,                   // ESC * r B (Quit raster mode)
   ];
 
+  const chunks = [new Uint8Array(header)];
+  let totalLen = header.length + trailer.length;
   const rowStride = 3 + rowBytes;
-  const totalLen = header.length + rows.length * rowStride + trailer.length;
-  const out = new Uint8Array(totalLen);
-  let offset = 0;
 
-  out.set(header, offset);
-  offset += header.length;
+  let i = 0;
+  while (i < rows.length) {
+    // Always emit row 0 as an explicit 'b' raster command (preserves Star raster
+    // sync and logo-first contract); compress interior blank runs of >= 3 rows
+    // with Star's native vertical move `ESC * r Y <decimal> NUL`.
+    if (i > 0 && isAllZeroRow(rows[i])) {
+      let blankRun = 1;
+      while (i + blankRun < rows.length && isAllZeroRow(rows[i + blankRun])) {
+        blankRun += 1;
+      }
+      if (blankRun >= 3) {
+        const digits = String(blankRun);
+        const moveCmd = new Uint8Array(5 + digits.length);
+        moveCmd[0] = ESC;
+        moveCmd[1] = 0x2a;
+        moveCmd[2] = 0x72;
+        moveCmd[3] = 0x59; // 'Y'
+        for (let d = 0; d < digits.length; d += 1) {
+          moveCmd[4 + d] = digits.charCodeAt(d);
+        }
+        moveCmd[4 + digits.length] = 0x00;
+        chunks.push(moveCmd);
+        totalLen += moveCmd.length;
+        i += blankRun;
+        continue;
+      }
+    }
 
-  for (let i = 0; i < rows.length; i++) {
-    out[offset++] = 0x62; // 'b' transfer raster data w/ auto line feed
-    out[offset++] = rowBytes & 0xff;
-    out[offset++] = (rowBytes >> 8) & 0xff;
-    out.set(rows[i], offset);
-    offset += rowBytes;
+    const rowBuf = new Uint8Array(rowStride);
+    rowBuf[0] = 0x62; // 'b' transfer raster data w/ auto line feed
+    rowBuf[1] = rowBytes & 0xff;
+    rowBuf[2] = (rowBytes >> 8) & 0xff;
+    rowBuf.set(rows[i], 3);
+    chunks.push(rowBuf);
+    totalLen += rowStride;
+    i += 1;
   }
 
-  out.set(trailer, offset);
+  chunks.push(new Uint8Array(trailer));
+  const out = new Uint8Array(totalLen);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
   return out;
 }
 
@@ -2930,8 +3742,12 @@ export async function discoverLanPrinters(options = {}) {
     const extraSubnets = Array.isArray(options?.extraSubnets)
       ? options.extraSubnets.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 4)
       : [];
+    const savedHosts = Array.isArray(options?.savedHosts)
+      ? sanitizeSavedVlanPrinters(options.savedHosts)
+      : sanitizeSavedVlanPrinters(getPosPrintSettings().savedVlanPrinters);
     const payload = {
       ...(extraSubnets.length > 0 ? { extraSubnets } : {}),
+      ...(savedHosts.length > 0 ? { savedHosts } : {}),
       ...(options?.fastStarOnly ? { fastStarOnly: true } : {}),
     };
     const res = Object.keys(payload).length > 0
@@ -3330,13 +4146,44 @@ export async function connectThermalPrinter(options = {}) {
 /* ─── Direct Print Execution (Star Graphic Mode + ESC/POS) ──────────────── */
 
 async function writeBytesToConnectedPrinter(bytes, options = {}) {
+  const settings = getPosPrintSettings();
   const openDrawer = Boolean(options?.openDrawer);
-  const roleHost = options?.role ? sanitizeRoleHost(getPosPrintSettings().rolePrinters?.[options.role]) : '';
+  const buzzer = Boolean(options?.buzzer || (options?.isRemoteQueue && settings.buzzerOnQueue));
+  const title = options?.title ? String(options.title).slice(0, 120) : '';
+  const roleHost = options?.role ? sanitizeRoleHost(settings.rolePrinters?.[options.role]) : '';
+  const failoverHost = sanitizeRoleHost(settings.failoverHost);
   const bridge = getDesktopLanBridge();
+
+  const tryFailoverLan = async (primaryHost, primaryErr) => {
+    if (!bridge || !failoverHost || failoverHost === primaryHost) return null;
+    const foRes = await bridge.printRaw(failoverHost, 9100, bytes, {
+      openDrawer,
+      buzzer,
+      spoolOnFailure: true,
+      title,
+    });
+    if (foRes && foRes.ok && foRes.printed) {
+      return {
+        bytesWritten: Number(foRes.bytesWritten) || bytes.length,
+        transport: 'lan',
+        host: failoverHost,
+        port: 9100,
+        failoverUsed: true,
+        failoverHost,
+        primaryError: primaryErr || '',
+      };
+    }
+    return { failedFailover: foRes };
+  };
 
   // Multi-desk role printer override (e.g., dedicated Cage or Tournament Desk Star printer)
   if (roleHost && bridge) {
-    const res = await bridge.printRaw(roleHost, 9100, bytes, { openDrawer });
+    const res = await bridge.printRaw(roleHost, 9100, bytes, {
+      openDrawer,
+      buzzer,
+      spoolOnFailure: !failoverHost || failoverHost === roleHost,
+      title,
+    });
     if (res?.ok && res?.printed) {
       return {
         bytesWritten: Number(res.bytesWritten) || bytes.length,
@@ -3345,14 +4192,26 @@ async function writeBytesToConnectedPrinter(bytes, options = {}) {
         port: 9100,
       };
     }
-    throw new Error(res?.error || `Desk Printer Print Failed (${roleHost}:9100).`);
+    const fo = await tryFailoverLan(roleHost, res?.error);
+    if (fo && !fo.failedFailover) return fo;
+    const err = new Error(res?.error || `Desk Printer Print Failed (${roleHost}:9100).`);
+    if (res?.spooled || fo?.failedFailover?.spooled) {
+      err.spooled = true;
+      err.spoolId = res?.spoolId || fo?.failedFailover?.spoolId || '';
+    }
+    throw err;
   }
 
   if (_connectedLan && _connectedLan.host) {
     if (!bridge) {
       throw new Error('Desktop LAN Printer Bridge Unavailable.');
     }
-    const res = await bridge.printRaw(_connectedLan.host, _connectedLan.port, bytes, { openDrawer });
+    const res = await bridge.printRaw(_connectedLan.host, _connectedLan.port, bytes, {
+      openDrawer,
+      buzzer,
+      spoolOnFailure: !failoverHost || failoverHost === _connectedLan.host,
+      title,
+    });
     if (res && res.ok && res.printed) {
       return {
         bytesWritten: Number(res.bytesWritten) || bytes.length,
@@ -3371,7 +4230,12 @@ async function writeBytesToConnectedPrinter(bytes, options = {}) {
         : null;
       if (relocatedStar && relocatedStar.host) {
         activateLanPrinter(relocatedStar);
-        const retryRes = await bridge.printRaw(relocatedStar.host, relocatedStar.port || 9100, bytes, { openDrawer });
+        const retryRes = await bridge.printRaw(relocatedStar.host, relocatedStar.port || 9100, bytes, {
+          openDrawer,
+          buzzer,
+          spoolOnFailure: !failoverHost,
+          title,
+        });
         if (retryRes && retryRes.ok && retryRes.printed) {
           return {
             bytesWritten: Number(retryRes.bytesWritten) || bytes.length,
@@ -3384,7 +4248,15 @@ async function writeBytesToConnectedPrinter(bytes, options = {}) {
       }
     }
 
-    throw new Error(res?.error || `LAN Print Failed (${_connectedLan.host}:${_connectedLan.port}).`);
+    const fo = await tryFailoverLan(_connectedLan.host, res?.error);
+    if (fo && !fo.failedFailover) return fo;
+
+    const err = new Error(res?.error || `LAN Print Failed (${_connectedLan.host}:${_connectedLan.port}).`);
+    if (res?.spooled || fo?.failedFailover?.spooled) {
+      err.spooled = true;
+      err.spoolId = res?.spoolId || fo?.failedFailover?.spoolId || '';
+    }
+    throw err;
   }
 
   if (_connectedUsb && _connectedUsb.device && _connectedUsb.device.opened) {
@@ -3427,10 +4299,133 @@ async function writeBytesToConnectedPrinter(bytes, options = {}) {
  * @param {Uint8Array|object} receipt
  * @param {object} [options]
  */
-// Decode once before encoding so both thermal protocols print the same masthead.
-async function loadReceiptLogo(url, rowBytes) {
+/**
+ * Clear the in-memory pre-dithered 1-bit club logo bitmap cache.
+ */
+export function clearReceiptLogoCache() {
+  _logoBitmapCache.clear();
+}
+
+/**
+ * Pure 1-bit thermal logo processor:
+ *  1. Auto-crops transparent/white outer padding so club logos print bold and centered.
+ *  2. Detects dark-background logos (>70% opaque dark border pixels) and inverts them
+ *     onto clean white thermal paper so dark PNGs never print as a solid black box.
+ *  3. Applies crisp Atkinson 1-bit error-diffusion dithering (6/8 kernel) tuned for
+ *     203 DPI Star TSP100III thermal heads.
+ */
+export function ditherImageDataToMonoRows(rgba, srcWidth, srcHeight, rowBytes, options = {}) {
+  const widthDots = rowBytes * 8;
+  const threshold = Number.isFinite(options.threshold) ? options.threshold : 148;
+  if (!rgba || srcWidth <= 0 || srcHeight <= 0 || widthDots <= 0) return [];
+
+  // 1. Inspect opaque perimeter to detect dark-background badges
+  let borderSamples = 0;
+  let darkBorderSamples = 0;
+  for (let y = 0; y < srcHeight; y += 1) {
+    for (let x = 0; x < srcWidth; x += 1) {
+      if (y !== 0 && y !== srcHeight - 1 && x !== 0 && x !== srcWidth - 1) continue;
+      const p = (y * srcWidth + x) * 4;
+      const a = rgba[p + 3];
+      if (a < 24) continue;
+      borderSamples += 1;
+      const lum = rgba[p] * 0.299 + rgba[p + 1] * 0.587 + rgba[p + 2] * 0.114;
+      if (lum < 58) darkBorderSamples += 1;
+    }
+  }
+  const invertDarkBg = options.autoInvertDarkBg !== false
+    && borderSamples >= 8
+    && (darkBorderSamples / borderSamples) >= 0.7;
+
+  // Composite onto white (inverting dark-background badges cleanly) into float luminance buffer
+  const gray = new Float32Array(srcWidth * srcHeight);
+  let minX = srcWidth;
+  let minY = srcHeight;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < srcHeight; y += 1) {
+    for (let x = 0; x < srcWidth; x += 1) {
+      const p = (y * srcWidth + x) * 4;
+      const a = rgba[p + 3] / 255;
+      let lum = rgba[p] * 0.299 + rgba[p + 1] * 0.587 + rgba[p + 2] * 0.114;
+      if (invertDarkBg) lum = 255 - lum;
+      const composited = lum * a + 255 * (1 - a);
+      gray[y * srcWidth + x] = composited;
+      if (composited < 244) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) return [];
+
+  // 2. Auto-crop to bounding box and scale cleanly to fit thermal masthead bounds
+  const cropW = maxX - minX + 1;
+  const cropH = maxY - minY + 1;
+  const maxDrawW = Math.round(widthDots * 0.62);
+  const maxDrawH = Number.isFinite(options.maxHeight) ? options.maxHeight : 124;
+  const scale = Math.min(maxDrawW / cropW, maxDrawH / cropH, 1.5);
+  const outW = Math.max(1, Math.min(widthDots, Math.round(cropW * scale)));
+  const outH = Math.max(1, Math.min(maxDrawH, Math.round(cropH * scale)));
+  const padLeft = Math.floor((widthDots - outW) / 2);
+  const padBottom = Number.isFinite(options.padBottom) ? options.padBottom : 10;
+
+  const work = new Float32Array(outW * outH);
+  for (let y = 0; y < outH; y += 1) {
+    const sy = Math.min(cropH - 1, Math.floor((y + 0.5) / scale));
+    for (let x = 0; x < outW; x += 1) {
+      const sx = Math.min(cropW - 1, Math.floor((x + 0.5) / scale));
+      work[y * outW + x] = gray[(minY + sy) * srcWidth + (minX + sx)];
+    }
+  }
+
+  // 3. Atkinson 1-bit error diffusion (distributes 6/8 of quantization error to 6 neighbors)
+  const rows = [];
+  for (let y = 0; y < outH; y += 1) {
+    const row = new Uint8Array(rowBytes);
+    for (let x = 0; x < outW; x += 1) {
+      const idx = y * outW + x;
+      const oldVal = work[idx];
+      const isBlack = oldVal < threshold;
+      const newVal = isBlack ? 0 : 255;
+      if (isBlack) {
+        const dx = padLeft + x;
+        row[dx >> 3] |= 0x80 >> (dx & 7);
+      }
+      const err = (oldVal - newVal) / 8;
+      if (x + 1 < outW) work[idx + 1] += err;
+      if (x + 2 < outW) work[idx + 2] += err;
+      if (y + 1 < outH) {
+        const nextRow = idx + outW;
+        if (x - 1 >= 0) work[nextRow - 1] += err;
+        work[nextRow] += err;
+        if (x + 1 < outW) work[nextRow + 1] += err;
+      }
+      if (y + 2 < outH) work[idx + outW * 2] += err;
+    }
+    rows.push(row);
+  }
+  for (let b = 0; b < padBottom; b += 1) {
+    rows.push(new Uint8Array(rowBytes));
+  }
+  return rows;
+}
+
+// Decode + Atkinson-dither + cache once per URL/width/density so repeat prints
+// skip image fetches and canvas dithering entirely.
+async function loadReceiptLogo(url, rowBytes, density = 'normal') {
   if (!url || typeof Image === 'undefined' || typeof document === 'undefined') return [];
   if (!/^(https?:\/\/|\/(?!\/)|data:image\/)/i.test(url)) return [];
+
+  const cacheKey = `${url}|${rowBytes}|${density}`;
+  if (_logoBitmapCache.has(cacheKey)) {
+    const cached = _logoBitmapCache.get(cacheKey);
+    _logoBitmapCache.delete(cacheKey);
+    _logoBitmapCache.set(cacheKey, cached);
+    return cached;
+  }
 
   const image = new Image();
   image.crossOrigin = 'anonymous';
@@ -3446,29 +4441,23 @@ async function loadReceiptLogo(url, rowBytes) {
         timeout = setTimeout(reject, 2000);
       }),
     ]);
-    const width = rowBytes * 8;
-    const scale = Math.min(width * 0.55 / image.naturalWidth, 120 / image.naturalHeight);
-    const logoWidth = Math.max(1, Math.round(image.naturalWidth * scale));
-    const height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const natW = Math.max(1, Math.min(1024, image.naturalWidth || 1));
+    const natH = Math.max(1, Math.min(1024, image.naturalHeight || 1));
     const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height + 12;
+    canvas.width = natW;
+    canvas.height = natH;
     const ctx = canvas.getContext('2d');
     if (!ctx) return [];
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, width, canvas.height);
-    ctx.drawImage(image, Math.floor((width - logoWidth) / 2), 0, logoWidth, height);
-    const { data } = ctx.getImageData(0, 0, width, canvas.height);
-    return Array.from({ length: canvas.height }, (_, y) => {
-      const row = new Uint8Array(rowBytes);
-      for (let x = 0; x < width; x++) {
-        const offset = (y * width + x) * 4;
-        if (data[offset] * 0.299 + data[offset + 1] * 0.587 + data[offset + 2] * 0.114 < 190) {
-          row[x >> 3] |= 0x80 >> (x & 7);
-        }
-      }
-      return row;
-    });
+    ctx.drawImage(image, 0, 0, natW, natH);
+    const { data } = ctx.getImageData(0, 0, natW, natH);
+    const threshold = density === 'extra-dark' ? 172 : (density === 'dark' ? 158 : 144);
+    const rows = ditherImageDataToMonoRows(data, natW, natH, rowBytes, { threshold });
+    if (_logoBitmapCache.size >= MAX_LOGO_CACHE_ENTRIES) {
+      const oldestKey = _logoBitmapCache.keys().next().value;
+      _logoBitmapCache.delete(oldestKey);
+    }
+    _logoBitmapCache.set(cacheKey, rows);
+    return rows;
   } catch {
     return [];
   } finally {
@@ -3476,6 +4465,23 @@ async function loadReceiptLogo(url, rowBytes) {
     image.onload = null;
     image.onerror = null;
   }
+}
+
+function encodeReceiptForTarget(receipt, info, isReprint, logoRows) {
+  const original = receipt instanceof Uint8Array
+    ? _escposPayloads.get(receipt)
+    : receipt;
+  const payload = normalizeReceipt(original);
+  const { paperWidth } = resolveRasterMetrics(payload);
+
+  if (info.protocol === 'star-graphic') {
+    const obj = original || (receipt instanceof Uint8Array ? extractFallbackReceiptFromEscPos(receipt) : {});
+    return buildStarGraphicReceipt({ ...obj, paperWidth, isReprint }, logoRows);
+  }
+  if (receipt instanceof Uint8Array && !logoRows.length) {
+    return receipt;
+  }
+  return buildEscPosReceipt(isReprint ? { ...payload, isReprint: true } : payload, logoRows);
 }
 
 export async function printEscPosReceipt(receipt, options = {}) {
@@ -3509,33 +4515,35 @@ export async function printEscPosReceipt(receipt, options = {}) {
         protocol: 'escpos',
         transport: _connectedLan ? 'lan' : (_connectedUsb ? 'usb' : 'serial'),
       });
-  let bytes;
   const original = receipt instanceof Uint8Array
     ? _escposPayloads.get(receipt)
     : receipt;
   const payload = normalizeReceipt(original);
-  const { paperWidth, rowBytes } = resolveRasterMetrics(payload);
-  const logoRows = await loadReceiptLogo(payload.venueLogoUrl, rowBytes);
-
-  if (info.protocol === 'star-graphic') {
-    const obj = original || (receipt instanceof Uint8Array ? extractFallbackReceiptFromEscPos(receipt) : {});
-    bytes = buildStarGraphicReceipt({ ...obj, paperWidth, isReprint }, logoRows);
-  } else if (receipt instanceof Uint8Array && !logoRows.length) {
-    bytes = receipt;
-  } else {
-    bytes = buildEscPosReceipt(isReprint ? { ...payload, isReprint: true } : payload, logoRows);
-  }
+  const { rowBytes, density } = resolveRasterMetrics(payload);
+  const logoRows = await loadReceiptLogo(payload.venueLogoUrl, rowBytes, density);
+  const bytes = encodeReceiptForTarget(receipt, info, isReprint, logoRows);
 
   // Serialize writes so multi-copy tournament receipts never interleave transfers
   const runWrite = _writeQueue.then(() => writeBytesToConnectedPrinter(bytes, {
     openDrawer: Boolean(options?.openDrawer),
+    buzzer: Boolean(options?.buzzer),
+    isRemoteQueue: Boolean(options?.isRemoteQueue),
+    title: options?.title || payload.title || 'Thermal Receipt',
     role: options?.role || '',
   }));
   _writeQueue = runWrite.catch(() => {});
 
   try {
     const written = await runWrite;
-    const effectivePrinter = written.dhcpAutoHealed && _connectedInfo ? _connectedInfo : info;
+    const effectivePrinter = written.failoverUsed
+      ? normalizeLanPrinterInfo({ host: written.failoverHost, port: 9100, isStarTsp100: true, protocol: 'star-graphic', name: `Failover Printer (${written.failoverHost})` }, written.failoverHost, 9100)
+      : (written.dhcpAutoHealed && _connectedInfo ? _connectedInfo : info);
+    if (effectivePrinter.protocol === 'star-graphic') {
+      const stats = decodeStarGraphicRasterStats(bytes);
+      recordPaperRollUsage(written.host || effectivePrinter.host, stats.totalDotRows || 640);
+    } else {
+      recordPaperRollUsage(written.host || effectivePrinter.host, 560);
+    }
     return {
       printed: true,
       fallback: false,
@@ -3544,6 +4552,8 @@ export async function printEscPosReceipt(receipt, options = {}) {
       protocol: effectivePrinter.protocol,
       printer: effectivePrinter,
       dhcpAutoHealed: Boolean(written.dhcpAutoHealed),
+      failoverUsed: Boolean(written.failoverUsed),
+      failoverHost: written.failoverHost || '',
     };
   } catch (err) {
     if (dedupeKey) clearPrintDedupeKey(dedupeKey);
@@ -3558,14 +4568,21 @@ export async function printEscPosReceipt(receipt, options = {}) {
       printed: false,
       fallback: true,
       deliveryUnknown: true,
+      spooled: Boolean(err?.spooled),
+      spoolId: err?.spoolId || '',
       error: err?.message || 'Thermal Printer Write Failed.',
     };
   }
 }
 
 /**
- * Print an array of structured receipts sequentially directly to the connected
- * Star TSP100III or ESC/POS thermal printer (one partial cut per receipt copy).
+ * Print an array of structured receipts directly to the connected Star TSP100III
+ * or ESC/POS thermal printer (one cut per receipt copy).
+ *
+ * Uses Club Commander Desktop v1.1.8+ single-socket batch TCP 9100 streaming
+ * (`printRawBatch`) when printing 2+ slips to a LAN printer so table breaks and
+ * dual-copy bursts avoid N-1 TCP handshakes, with automatic failover printer and
+ * disk-spool recovery.
  *
  * @param {Array<object>} receipts
  * @param {object} [options]
@@ -3585,7 +4602,8 @@ export async function printReceiptsDirect(receipts, options = {}) {
     };
   }
 
-  const roleHost = options?.role ? sanitizeRoleHost(getPosPrintSettings().rolePrinters?.[options.role]) : '';
+  const settings = getPosPrintSettings();
+  const roleHost = options?.role ? sanitizeRoleHost(settings.rolePrinters?.[options.role]) : '';
   if (roleHost && !getDesktopLanBridge()) {
     await probeLocalPrintBridge();
   }
@@ -3597,6 +4615,94 @@ export async function printReceiptsDirect(receipts, options = {}) {
     return { printed: false, fallback: true };
   }
 
+  // Fast-path: Single-socket batch TCP 9100 via Desktop v1.1.8+ for 2..20 LAN slips
+  const bridge = getDesktopLanBridge();
+  const targetLanHost = roleHost || (_connectedLan?.host || '');
+  const targetLanPort = roleHost ? 9100 : (_connectedLan?.port || 9100);
+  if (
+    list.length >= 2 &&
+    list.length <= 20 &&
+    targetLanHost &&
+    bridge &&
+    typeof bridge.printRawBatch === 'function'
+  ) {
+    const info = roleHost
+      ? normalizeLanPrinterInfo({ host: roleHost, port: 9100, isStarTsp100: true, protocol: 'star-graphic' }, roleHost, 9100)
+      : (_connectedInfo || normalizeLanPrinterInfo({ host: targetLanHost, port: targetLanPort, protocol: 'star-graphic', isStarTsp100: true }, targetLanHost, targetLanPort));
+    const encodedList = [];
+    let totalDotRows = 0;
+    for (const item of list) {
+      const norm = normalizeReceipt(item);
+      const { rowBytes, density } = resolveRasterMetrics(norm);
+      const logoRows = await loadReceiptLogo(norm.venueLogoUrl, rowBytes, density);
+      const encoded = encodeReceiptForTarget(item, info, Boolean(options?.isReprint || item?.isReprint), logoRows);
+      encodedList.push(encoded);
+      totalDotRows += info.protocol === 'star-graphic'
+        ? (decodeStarGraphicRasterStats(encoded).totalDotRows || 640)
+        : 560;
+    }
+
+    const failoverHost = sanitizeRoleHost(settings.failoverHost);
+    const buzzer = Boolean(options?.buzzer || (options?.isRemoteQueue && settings.buzzerOnQueue));
+    const batchOpts = {
+      openDrawerOnLast: Boolean(options?.openDrawer),
+      buzzer,
+      spoolOnFailure: !failoverHost || failoverHost === targetLanHost,
+      title: options?.title || `Batch (${list.length} Slips)`,
+    };
+
+    const runBatch = _writeQueue.then(async () => {
+      const res = await bridge.printRawBatch(targetLanHost, targetLanPort, encodedList, batchOpts);
+      if (res && res.ok && res.printed) {
+        return { ok: true, res, host: targetLanHost, failoverUsed: false, failoverHost: '' };
+      }
+      if (failoverHost && failoverHost !== targetLanHost) {
+        const foRes = await bridge.printRawBatch(failoverHost, 9100, encodedList, {
+          ...batchOpts,
+          spoolOnFailure: true,
+        });
+        if (foRes && foRes.ok && foRes.printed) {
+          return { ok: true, res: foRes, host: failoverHost, failoverUsed: true, failoverHost };
+        }
+        return { ok: false, res: foRes || res };
+      }
+      return { ok: false, res };
+    });
+    _writeQueue = runBatch.catch(() => {});
+
+    const outcome = await runBatch;
+    if (outcome.ok) {
+      recordPaperRollUsage(outcome.host, totalDotRows);
+      const effectivePrinter = outcome.failoverUsed
+        ? normalizeLanPrinterInfo({ host: outcome.failoverHost, port: 9100, isStarTsp100: true, protocol: 'star-graphic', name: `Failover Printer (${outcome.failoverHost})` }, outcome.failoverHost, 9100)
+        : info;
+      return {
+        printed: true,
+        fallback: false,
+        batch: true,
+        count: list.length,
+        bytesWritten: Number(outcome.res.bytesWritten) || encodedList.reduce((s, b) => s + b.length, 0),
+        printer: effectivePrinter,
+        protocol: effectivePrinter.protocol,
+        transport: 'lan',
+        failoverUsed: outcome.failoverUsed,
+        failoverHost: outcome.failoverHost,
+      };
+    }
+
+    if (options?.dedupeKey) clearPrintDedupeKey(options.dedupeKey);
+    return {
+      printed: false,
+      fallback: true,
+      deliveryUnknown: true,
+      count: 0,
+      bytesWritten: 0,
+      spooled: Boolean(outcome.res?.spooled),
+      spoolId: outcome.res?.spoolId || '',
+      error: outcome.res?.error || 'Batch LAN Print Failed.',
+    };
+  }
+
   let totalBytes = 0;
   let lastResult = null;
   for (let idx = 0; idx < list.length; idx++) {
@@ -3605,6 +4711,9 @@ export async function printReceiptsDirect(receipts, options = {}) {
     const res = await printEscPosReceipt(item, {
       isReprint: Boolean(options?.isReprint || item?.isReprint),
       role: options?.role || '',
+      title: options?.title || item?.title || '',
+      buzzer: Boolean(options?.buzzer && isLast),
+      isRemoteQueue: Boolean(options?.isRemoteQueue && isLast),
       // Fire cash drawer kick pulse once at the end of the final receipt copy
       openDrawer: Boolean(options?.openDrawer && isLast),
     });
@@ -3625,5 +4734,7 @@ export async function printReceiptsDirect(receipts, options = {}) {
     protocol: lastResult?.protocol,
     transport: lastResult?.transport,
     dhcpAutoHealed: Boolean(lastResult?.dhcpAutoHealed),
+    failoverUsed: Boolean(lastResult?.failoverUsed),
+    failoverHost: lastResult?.failoverHost || '',
   };
 }
