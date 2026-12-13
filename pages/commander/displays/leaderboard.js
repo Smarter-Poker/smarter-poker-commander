@@ -30,6 +30,7 @@ import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { SatinChip, SatinButton } from '../../../src/components/commander/shared/Satin';
+import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 
 const TvTakeoverOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
@@ -544,10 +545,7 @@ export default function LeaderboardDisplay() {
   });
 
   const goFS = () => {
-    try {
-      const p = document.documentElement?.requestFullscreen?.();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch { /* ignore */ }
+    requestElementFullscreen(document.documentElement);
   };
 
   const board = boards[activeIdx] || boards[0];

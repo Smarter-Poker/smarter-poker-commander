@@ -136,28 +136,49 @@ export async function startCardCamera({ streamRef, videoRef, handleScanResult })
     });
   }
   streamRef.current = stream;
-  if (videoRef.current) {
-    videoRef.current.srcObject = stream;
-    await videoRef.current.play();
-  }
+
+  // Wait briefly for the conditionally-rendered <video> element to mount if needed
+  const attachVideo = async () => {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      if (!streamRef.current) return false;
+      if (videoRef.current) {
+        if (videoRef.current.srcObject !== streamRef.current) {
+          videoRef.current.srcObject = streamRef.current;
+        }
+        await videoRef.current.play().catch(() => {});
+        return true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    return false;
+  };
 
   // Install lazy zxing-wasm fallback so camera QR scanning works on iPad/iPhone Safari & Firefox too
-  const [{ ensureQrFallbackInstalled }, { decodeQrFromSource }] = await Promise.all([
-    import('../../../lib/commander/registerQrFallback'),
-    import('../../../lib/commander/qrDecode'),
+  const [[, { ensureQrFallbackInstalled }, { decodeQrFromSource }]] = await Promise.all([
+    Promise.all([
+      attachVideo(),
+      import('../../../lib/commander/registerQrFallback'),
+      import('../../../lib/commander/qrDecode'),
+    ]),
   ]);
   await ensureQrFallbackInstalled();
 
   const scanLoop = async () => {
-    if (!streamRef.current || !videoRef.current) return;
-    try {
-      const decoded = await decodeQrFromSource(videoRef.current);
-      if (decoded?.ok && decoded.value) {
-        handleScanResult(decoded.value);
-        return;
-      }
-    } catch { /* keep scanning */ }
+    if (!streamRef.current) return;
+    if (videoRef.current && videoRef.current.srcObject !== streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      videoRef.current.play().catch(() => {});
+    }
+    if (videoRef.current && videoRef.current.readyState >= 2) {
+      try {
+        const decoded = await decodeQrFromSource(videoRef.current);
+        if (decoded?.ok && decoded.value) {
+          handleScanResult(decoded.value);
+          return;
+        }
+      } catch { /* keep scanning */ }
+    }
     if (streamRef.current) setTimeout(scanLoop, 140);
   };
-  setTimeout(scanLoop, 300);
+  setTimeout(scanLoop, 180);
 }

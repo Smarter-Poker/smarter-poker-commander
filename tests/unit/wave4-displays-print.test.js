@@ -145,7 +145,7 @@ describe('Wave 4A — P0 Bug Fixes Across All 8 TV Displays', () => {
   it('displays/waitlist.js wires High Hand banner, Bad Beat Jackpot, Scan-To-Join QR, fullscreen, and error UI', () => {
     const src = read('pages/commander/displays/waitlist.js');
     expect(src).toContain('/api/commander/high-hands?venue_id=${vid}');
-    expect(src).toContain('requestFullscreen');
+    expect(src).toMatch(/request(?:Element)?Fullscreen/);
     expect(src).toContain('Scan To Join');
     expect(src).toContain('fetchError');
     expect(src).toContain('estWaitMin');

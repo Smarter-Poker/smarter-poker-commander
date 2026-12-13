@@ -8,8 +8,11 @@ import { triggerTvAudioAlert } from '../../../lib/commander/tvAudio';
 
 // Room TVs read this strip from across the room, so the default is the TV size
 // (28 px text at 1920x1080, see .cmd-tv-floor-strip). size="compact" keeps the
-// original 14 px row for staff surfaces.
-export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = null }) {
+// original 14 px row for staff surfaces. When showPoweredBy is true (Waiting List
+// and Tournament Clock TVs), the strip renders as a single locked bottom frame
+// with Dealer Rotation / Table Breaks on the left and "Powered By Smarter.Poker"
+// aligned all the way to the right on the exact same row, with nothing beneath it.
+export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = null, showPoweredBy = false }) {
   const [status, setStatus] = useState(null);
   const refresh = useRef(null);
   const seenBreaksRef = useRef(null);
@@ -58,19 +61,47 @@ export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = 
   useCommanderSync(venueId, () => refresh.current?.(), { entities: ['dealers', 'tables', 'games'] });
   useTvRealtime(venueId, () => refresh.current?.(), { events: ['dealer_rotation'], enabled: Boolean(venueId && size !== 'compact') });
 
-  if (!venueId || status?.venueId !== venueId) return null;
-  const rotations = asArray(status.data?.dealer_rotation_tables);
-  const breaks = asArray(status.data?.table_breaks);
-  if (status.data && !rotations.length && !breaks.length) return null;
+  const hasStatusForVenue = Boolean(venueId && status?.venueId === venueId);
+  const rotations = hasStatusForVenue ? asArray(status.data?.dealer_rotation_tables) : [];
+  const breaks = hasStatusForVenue ? asArray(status.data?.table_breaks) : [];
+  const hasFloorContent = hasStatusForVenue && (!status.data || rotations.length > 0 || breaks.length > 0);
+
+  if (!hasFloorContent && !showPoweredBy) return null;
+
   const tv = size !== 'compact';
   const iconSize = tv ? 34 : 18;
-  return (
-    <aside aria-label="Dealer Rotation And Table Breaks" data-size={tv ? 'tv' : 'compact'}
-      className={tv ? 'cmd-tv-floor-strip shrink-0 border-t border-[#445E77] bg-[#0A1829] flex flex-wrap items-center font-semibold text-[#F2F7FF]'
-        : 'shrink-0 border-t border-[#445E77] bg-[#0A1829] px-4 py-2 flex flex-wrap items-center gap-x-6 gap-y-1 text-sm font-semibold text-[#F2F7FF]'}>
+  const floorItems = hasFloorContent ? (
+    <aside
+      aria-label="Dealer Rotation And Table Breaks"
+      data-size={tv ? 'tv' : 'compact'}
+      className={showPoweredBy
+        ? (tv
+          ? 'cmd-tv-floor-strip cmd-tv-floor-strip--inline flex flex-wrap items-center font-semibold text-[#F2F7FF]'
+          : 'flex flex-wrap items-center gap-x-6 gap-y-1 text-sm font-semibold text-[#F2F7FF]')
+        : (tv
+          ? 'cmd-tv-floor-strip shrink-0 border-t border-[#445E77] bg-[#0A1829] flex flex-wrap items-center font-semibold text-[#F2F7FF]'
+          : 'shrink-0 border-t border-[#445E77] bg-[#0A1829] px-4 py-2 flex flex-wrap items-center gap-x-6 gap-y-1 text-sm font-semibold text-[#F2F7FF]')}
+    >
       {!status.data && <span className="text-[#BDD0E2]">Floor Status Unavailable</span>}
       {rotations.length > 0 && <span className="inline-flex items-center gap-2"><Repeat2 size={iconSize} className="shrink-0 text-[#F2F7FF]" aria-hidden="true" /> Dealer Rotation · {rotations.map(n => `T${n}`).join(', ')}</span>}
       {breaks.length > 0 && <span className="inline-flex items-center gap-2"><Coffee size={iconSize} className="shrink-0 text-[#F2F7FF]" aria-hidden="true" /> Table Break · {breaks.map(n => `T${n}`).join(', ')}</span>}
     </aside>
+  ) : null;
+
+  if (!showPoweredBy) return floorItems;
+
+  return (
+    <div
+      data-tv-bottom-bar="1"
+      className="cmd-tv-bottom-bar shrink-0 border-t border-[#445E77] bg-[#0A1829] flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-[#F2F7FF]"
+    >
+      {floorItems}
+      <span
+        data-tv-powered-by="1"
+        className="cmd-tv-powered-by ml-auto shrink-0 text-right font-semibold tracking-wider text-[#BDD0E2] whitespace-nowrap"
+      >
+        Powered By Smarter.Poker
+      </span>
+    </div>
   );
 }

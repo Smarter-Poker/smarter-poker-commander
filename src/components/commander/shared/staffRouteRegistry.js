@@ -136,6 +136,7 @@ export const SATIN_DIALOG_IDS = {
   'schedule-shift-form': 'pages/commander/schedule.js',
   'schedule-broadcast': 'pages/commander/schedule.js',
   'cashier-seat-and-tournament': 'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx',
+  'tablet-seat-scan-modal': 'src/components/commander/tablets/TabletSeatScanModal.jsx',
 };
 
 /**

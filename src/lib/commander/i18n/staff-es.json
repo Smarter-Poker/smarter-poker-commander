@@ -13925,5 +13925,9 @@
   "No Delivery Channel Succeeded. Verify Contact Details Or Linked Account": "Ningún Canal De Entrega Tuvo Éxito. Verifique Los Datos De Contacto O La Cuenta Vinculada",
   "${{1}} Comp Was Credited, But All Message Channels Failed ({{2}}). Notify The Player Directly": "Se Acreditó ${{1}} En Comps, Pero Fallaron Todos Los Canales De Mensaje ({{2}}). Notifique Al Jugador Directamente",
   "${{1}} Comp Was Credited, But All Message Channels Failed. Notify The Player Directly": "Se Acreditó ${{1}} En Comps, Pero Fallaron Todos Los Canales De Mensaje. Notifique Al Jugador Directamente",
-  "{{1}} ({{2}} Delivered, {{3}} Failed{{4}}": "{{1}} ({{2}} Entregados, {{3}} Fallidos{{4}}"
+  "{{1}} ({{2}} Delivered, {{3}} Failed{{4}}": "{{1}} ({{2}} Entregados, {{3}} Fallidos{{4}}",
+  "Loaded {{1}} For Comps": "Se Cargó {{1}} Para Comps",
+  "Member Card Not Found": "Tarjeta De Miembro No Encontrada",
+  "Could Not Verify Member Card": "No Se Pudo Verificar La Tarjeta Del Miembro",
+  "Loaded {{1}} For Time Session": "Se Cargó {{1}} Para Sesión De Tiempo"
 }

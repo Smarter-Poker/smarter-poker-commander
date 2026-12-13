@@ -42,3 +42,169 @@ test.describe('Commander PIN gate (server-side)', () => {
     expect([400, 401, 422]).toContain(res.status());
   });
 });
+
+async function setupStaffFixture(
+  page: import('@playwright/test').Page,
+  baseURL: string | undefined,
+  opts: { role?: string; cachedGate?: 'on' | 'off' | null; serverGateEnabled?: boolean } = {},
+) {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
+  const { role = 'owner', cachedGate = 'off', serverGateEnabled = false } = opts;
+
+  await page.context().routeWebSocket('**/*', (socket) => socket.close());
+  await page.addInitScript(({ role: r, cachedGate: g }) => {
+    const now = Date.now();
+    localStorage.setItem('commander_staff', JSON.stringify({
+      id: 'pin-flash-fixture',
+      role: r,
+      venue_id: 990001,
+      venue_name: 'Club JAQK QA',
+      display_name: 'QA Owner',
+      auth_type: 'pin',
+      pin_verified: true,
+      sig: 'local-fixture-sig',
+      session_ts: now,
+      expires_at: new Date(now + 864e5).toISOString(),
+    }));
+    localStorage.setItem('commander_subscription', JSON.stringify({
+      venue_id: 990001,
+      tier: 'club',
+      status: 'active',
+      created_at: new Date(now).toISOString(),
+    }));
+    localStorage.setItem('commander_venue', JSON.stringify({
+      id: 990001,
+      name: 'Club JAQK QA',
+      timezone: 'America/Chicago',
+    }));
+    if (g === null) localStorage.removeItem('commander_security_gate');
+    else localStorage.setItem('commander_security_gate', g);
+
+    // Observe every DOM insertion from document start so even a single-frame
+    // flash of `.cmd-pin-gate-overlay` is caught deterministically.
+    (window as unknown as { __pinGateFlashCount: number }).__pinGateFlashCount = 0;
+    const recordIfGate = (node: Node) => {
+      if (!(node instanceof Element)) return;
+      if (node.matches('.cmd-pin-gate-overlay') || node.querySelector('.cmd-pin-gate-overlay')) {
+        (window as unknown as { __pinGateFlashCount: number }).__pinGateFlashCount += 1;
+      }
+    };
+    const observer = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        for (const added of Array.from(m.addedNodes)) recordIfGate(added);
+      }
+    });
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+    if (document.querySelector('.cmd-pin-gate-overlay')) {
+      (window as unknown as { __pinGateFlashCount: number }).__pinGateFlashCount += 1;
+    }
+  }, { role, cachedGate });
+
+  await page.route('**/*', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const headers = {
+      'access-control-allow-origin': origin,
+      'access-control-allow-headers': '*',
+      'access-control-allow-methods': 'GET, POST, PUT, OPTIONS',
+    };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (url.pathname.startsWith('/api/')) {
+      const apiPath = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+      if (apiPath === '/settings') {
+        return route.fulfill({
+          headers,
+          json: {
+            success: true,
+            data: {
+              venue_id: 990001,
+              room_open: true,
+              security_gate_enabled: serverGateEnabled,
+              venue_profile: { id: 990001, name: 'Club JAQK QA', timezone: 'America/Chicago' },
+            },
+          },
+        });
+      }
+      if (apiPath === '/tables') return route.fulfill({ headers, json: { success: true, data: { tables: [] } } });
+      if (apiPath === '/staff') return route.fulfill({ headers, json: { success: true, data: { staff: [] } } });
+      return route.fulfill({ headers, json: { success: true, data: {} } });
+    }
+    if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
+    if (url.origin !== origin) return route.abort('blockedbyclient');
+    return route.continue();
+  });
+}
+
+test.describe('Commander PIN gate — zero flash when Security Gate is off', () => {
+  test('SSR HTML never contains the PIN gate overlay on Commander pages', async ({ request }) => {
+    for (const route of ['/commander/dashboard', '/commander/tables', '/commander/settings', '/commander/reports']) {
+      const res = await request.get(route);
+      expect(res.status(), route).toBe(200);
+      const html = await res.text();
+      expect(html, `${route} SSR HTML must not render cmd-pin-gate-overlay element`).not.toContain('class="cmd-pin-gate-overlay"');
+      expect(html, `${route} SSR HTML must not render Access Restricted`).not.toContain('Access Restricted');
+      expect(html, `${route} SSR HTML must not render Enter An Authorized PIN`).not.toContain('Enter An Authorized PIN');
+    }
+  });
+
+  test('navigating across Commander pages with Security Gate off never inserts the PIN gate overlay', async ({ page, baseURL }) => {
+    await setupStaffFixture(page, baseURL, { role: 'owner', cachedGate: 'off', serverGateEnabled: false });
+    for (const route of [
+      '/commander/dashboard',
+      '/commander/tables',
+      '/commander/settings',
+      '/commander/reports',
+      '/commander/staff',
+      '/commander/close-day',
+    ]) {
+      await page.goto(route, { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('.cmd-sd-header').first(), `${route}: page rendered`).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('.cmd-pin-gate-overlay'), `${route}: no overlay visible`).toHaveCount(0);
+      const flashes = await page.evaluate(() => (window as unknown as { __pinGateFlashCount: number }).__pinGateFlashCount);
+      expect(flashes, `${route}: PIN gate overlay must NEVER flash in DOM when Security Gate is off`).toBe(0);
+    }
+
+    // Also verify client-side SPA transitions (CommanderLayout unmount/remount without full reload)
+    for (const spaRoute of ['/commander/dashboard', '/commander/settings', '/commander/reports', '/commander/tables']) {
+      await page.evaluate(async (dest) => {
+        const w = window as unknown as { next?: { router?: { push: (u: string) => Promise<boolean> } } };
+        if (w.next?.router?.push) await w.next.router.push(dest);
+      }, spaRoute);
+      await page.waitForURL((u) => u.pathname === spaRoute, { timeout: 10_000 });
+      await expect(page.locator('.cmd-sd-header').first(), `SPA ${spaRoute}: page rendered`).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('.cmd-pin-gate-overlay'), `SPA ${spaRoute}: no overlay`).toHaveCount(0);
+    }
+    const spaFlashes = await page.evaluate(() => (window as unknown as { __pinGateFlashCount: number }).__pinGateFlashCount);
+    expect(spaFlashes, 'Client-side SPA navigation must NEVER flash PIN gate overlay when Security Gate is off').toBe(0);
+  });
+
+  test('uncached device going directly to a sensitive route with server security_gate_enabled=false never flashes PIN gate', async ({ page, baseURL }) => {
+    await setupStaffFixture(page, baseURL, { role: 'owner', cachedGate: null, serverGateEnabled: false });
+    await page.goto('/commander/settings', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.cmd-sd-header').first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.cmd-pin-gate-overlay')).toHaveCount(0);
+    const flashes = await page.evaluate(() => (window as unknown as { __pinGateFlashCount: number }).__pinGateFlashCount);
+    expect(flashes, 'Uncached sensitive page with security_gate_enabled=false must never flash PIN gate').toBe(0);
+    const cached = await page.evaluate(() => localStorage.getItem('commander_security_gate'));
+    expect(cached).toBe('off');
+  });
+
+  test('Security Gate ON still blocks sensitive pages while non-sensitive pages never flash', async ({ page, baseURL }) => {
+    await setupStaffFixture(page, baseURL, { role: 'owner', cachedGate: 'on', serverGateEnabled: true });
+    await page.goto('/commander/tables', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.cmd-sd-header').first()).toBeVisible({ timeout: 15_000 });
+    const tableFlashes = await page.evaluate(() => (window as unknown as { __pinGateFlashCount: number }).__pinGateFlashCount);
+    expect(tableFlashes, 'Non-sensitive page must never flash PIN gate even when Security Gate is ON').toBe(0);
+
+    await page.goto('/commander/settings', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.cmd-pin-gate-overlay')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.cmd-pin-gate-title')).toHaveText('Access Restricted');
+  });
+
+  test('unauthorized role stays blocked on sensitive pages even when Security Gate is off', async ({ page, baseURL }) => {
+    await setupStaffFixture(page, baseURL, { role: 'dealer', cachedGate: 'off', serverGateEnabled: false });
+    await page.goto('/commander/settings', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.cmd-pin-gate-overlay')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.cmd-pin-gate-title')).toHaveText('Access Restricted');
+  });
+});

@@ -68,6 +68,23 @@ const StaffLanguageBridge = dynamic(
   () => import('../src/components/commander/shared/StaffLanguageBridge'),
   { ssr: false }
 );
+
+// Real-time TV viewport auto-fit + Fire TV / browser fullscreen controller.
+// Dynamically loaded (ssr: false) ONLY on full-screen wall TV display routes so
+// staff routes pay zero First-Load JS cost.
+const TvViewportFitController = dynamic(
+  () => import('../src/components/commander/displays/TvViewportFitController'),
+  { ssr: false }
+);
+
+export function isTvViewportRoute(pathname, query = {}) {
+  if (!isDisplayOrTvRoute(pathname) || isOutputOnlyScreen(pathname, query)) return false;
+  if (pathname.endsWith('/[tableNumber]')) return false;
+  if (pathname === '/commander/displays/announcements' && String(query?.manage || '') === '1') {
+    return false;
+  }
+  return true;
+}
 const STAFF_LANGUAGE_EXCLUDED_ROUTES = new Set([
   '/commander/kiosk',
   '/commander/lobby',
@@ -177,6 +194,7 @@ export default function CommanderApp({ Component, pageProps }) {
   const showPublicHeader = shouldShowPublicHeader(router.pathname, router.query);
   const outputOnly = isOutputOnlyScreen(router.pathname, router.query);
   const usePublicStage = isPublicScreen && !outputOnly;
+  const useTvViewportStage = isTvViewportRoute(router.pathname, router.query);
   const staffWorkspace = router.pathname === '/commander/waitlist/desk' || (
     router.pathname.startsWith('/commander/') && !needsAppHeader && !isPublicScreen
   );
@@ -229,7 +247,18 @@ export default function CommanderApp({ Component, pageProps }) {
               image header comes from here (no entry = no header). */}
           {needsAppHeader && <CommanderImageHeader />}
           {showPublicHeader && <GlobalHeader publicScreen />}
-          <Component {...pageProps} />
+          {useTvViewportStage ? (
+            <>
+              <div data-tv-stage-viewport={showPublicHeader ? 'below-header' : 'active'}>
+                <div data-tv-stage-canvas="native">
+                  <Component {...pageProps} />
+                </div>
+              </div>
+              <TvViewportFitController query={router.query} />
+            </>
+          ) : (
+            <Component {...pageProps} />
+          )}
           {shouldMountPowerHost(router.pathname) && <CommanderPowerHost />}
           {shouldMountVenuePush(router.pathname) && <VenuePushBridge />}
           {shouldMountStaffLanguage(router.pathname) && <StaffLanguageBridge />}
