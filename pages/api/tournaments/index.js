@@ -6,7 +6,7 @@ import { filterBatchQuery } from '../../../src/lib/commander/testDataFilter';
  * GET /api/commander/tournaments - List tournaments
  * POST /api/commander/tournaments - Create tournament
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { captureException } from '../../../src/lib/commander/errorMonitoring';
 import { guardWriteStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
@@ -17,7 +17,11 @@ import { logAction } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { structureRejection, normalizeStructure } from '../../../src/lib/commander/structureValidation';
-import { computePayoutPreset } from '../../../src/lib/commander/tournamentAnalytics';
+import {
+  computePayoutPreset,
+  normalizeShotClockConfig,
+  buildShotClockSettingsPatch
+} from '../../../src/lib/commander/tournamentAnalytics';
 // One copy of the payload shape rules. This file and its twin each carried a
 // byte-identical private version, imported by nothing and free to drift - so a
 // rule tightened on create would simply not apply on update.
@@ -408,6 +412,14 @@ async function createTournament(req, res, staff) {
       : Math.max(1, Number(total_days) || 1);
 
     const baseSettings = (settings && typeof settings === 'object' && !Array.isArray(settings)) ? { ...settings } : {};
+    if (
+      baseSettings.shot_clock !== undefined
+      || baseSettings.shot_clock_enabled !== undefined
+      || baseSettings.shot_clock_seconds !== undefined
+      || baseSettings.shot_clock_time_banks !== undefined
+    ) {
+      Object.assign(baseSettings, buildShotClockSettingsPatch(normalizeShotClockConfig(baseSettings)));
+    }
     if (bag_and_tag_level !== undefined && bag_and_tag_level !== null && bag_and_tag_level !== '') {
       const parsedBagLevel = Number(bag_and_tag_level);
       if (Number.isFinite(parsedBagLevel) && parsedBagLevel > 0) {
@@ -485,6 +497,79 @@ async function createTournament(req, res, staff) {
       settings: baseSettings,
       created_by: staff.role === 'owner' ? null : staff.id
     };
+
+    // Recurring Weekly Schedule Batch Creation (repeat_weeks 2..12)
+    const rawRepeatWeeks = req.body?.repeat_weeks;
+    const hasRepeatWeeks = rawRepeatWeeks !== undefined && rawRepeatWeeks !== null && rawRepeatWeeks !== '';
+    const repeatWeeks = hasRepeatWeeks ? Number(rawRepeatWeeks) : 1;
+    if (hasRepeatWeeks && repeatWeeks > 1) {
+      if (!Number.isInteger(repeatWeeks) || repeatWeeks < 2 || repeatWeeks > 12) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'repeat_weeks Must Be An Integer Between 2 And 12' }
+        });
+      }
+      const baseStartMs = Date.parse(scheduled_start);
+      if (!Number.isFinite(baseStartMs)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Invalid Scheduled Start Timestamp' }
+        });
+      }
+      const regOpensMs = registration_opens ? Date.parse(registration_opens) : NaN;
+      const resumeMs = resume_time ? Date.parse(resume_time) : NaN;
+      const skipDatesSet = new Set(
+        (Array.isArray(req.body?.skip_dates) ? req.body.skip_dates : [])
+          .map((d) => String(d || '').trim().slice(0, 10))
+          .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+      );
+      const batchGroupId = schedule_group_id || randomUUID();
+      const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+      const rowsToInsert = [];
+      for (let weekIdx = 0; weekIdx < repeatWeeks; weekIdx += 1) {
+        const offsetMs = weekIdx * WEEK_MS;
+        const startIso = new Date(baseStartMs + offsetMs).toISOString();
+        const dateKey = startIso.slice(0, 10);
+        if (skipDatesSet.has(dateKey)) continue;
+        rowsToInsert.push({
+          ...insertRow,
+          scheduled_start: startIso,
+          ...(Number.isFinite(regOpensMs) ? { registration_opens: new Date(regOpensMs + offsetMs).toISOString() } : {}),
+          ...(Number.isFinite(resumeMs) ? { resume_time: new Date(resumeMs + offsetMs).toISOString() } : {}),
+          schedule_group_id: batchGroupId,
+          settings: { ...baseSettings },
+        });
+      }
+      if (rowsToInsert.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'All Recurring Schedule Dates Were Skipped' }
+        });
+      }
+      const { data: createdRows, error: batchError } = await getSupabase()
+        .from('commander_tournaments')
+        .insert(rowsToInsert)
+        .select();
+      if (batchError) throw batchError;
+      const created = Array.isArray(createdRows) ? createdRows : [];
+      await logAction({ action: 'create_tournament', category: 'tournament' }, {
+        venueId: venue_id,
+        staffId: staff.id,
+        targetId: created[0]?.id,
+        targetType: 'commander_tournaments',
+        targetName: String(name).trim(),
+        metadata: { schedule_group_id: batchGroupId, recurring_count: created.length, repeat_weeks: repeatWeeks },
+        req
+      });
+      return res.status(201).json({
+        success: true,
+        data: {
+          tournament: created[0] || null,
+          tournaments: created,
+          schedule_group_id: batchGroupId,
+        }
+      });
+    }
 
     // The setup review keeps this UUID across retries. The primary key makes
     // an interrupted submit or a double-click a single event creation.

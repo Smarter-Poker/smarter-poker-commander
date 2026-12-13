@@ -40,6 +40,11 @@ import {
 } from '../../src/components/commander/streaming/streamOverlayUtils';
 import { broadcastTvSignal } from '../../src/lib/commander/tvRealtime';
 
+const TournamentOverlayFeedPanel = dynamic(
+  () => import('../../src/components/commander/streaming/TournamentOverlayFeedPanel'),
+  { ssr: false }
+);
+
 const StreamOverlayUrlGenerator = dynamic(
   () => import('../../src/components/commander/streaming/StreamOverlayUrlGenerator'),
   { ssr: false }
@@ -127,6 +132,7 @@ export default function StreamingPage() {
   const [overlayBg, setOverlayBg] = useState('transparent');
   const [overlayPosition, setOverlayPosition] = useState('bottom');
   const [overlayCopied, setOverlayCopied] = useState(false);
+  const [overlayMetaFlags, setOverlayMetaFlags] = useState({ showVariant: true, showFlight: true, showMixedGame: true, showLimits: true, showMysteryBounties: true, showLiveClock: true });
 
   const [toast, setToast] = useState(null);
   useEffect(() => {
@@ -387,15 +393,19 @@ export default function StreamingPage() {
     [streams, selectedTableId]
   );
 
-  const tournamentOverlayPath = useMemo(
-    () => buildTournamentStreamOverlayPath({
+  const tournamentOverlayPath = useMemo(() => {
+    const base = buildTournamentStreamOverlayPath({
       tournamentId: overlayTournamentId,
       venueId,
       bg: overlayBg,
       position: overlayPosition,
-    }) || STREAM_OVERLAY_ROUTE,
-    [overlayTournamentId, venueId, overlayBg, overlayPosition]
-  );
+    }) || STREAM_OVERLAY_ROUTE;
+    const [routePath, existingQs = ''] = base.split('?');
+    const params = new URLSearchParams(existingQs);
+    [['variant', 'showVariant'], ['flight', 'showFlight'], ['mixed', 'showMixedGame'], ['limits', 'showLimits'], ['mystery', 'showMysteryBounties'], ['clock', 'showLiveClock']]
+      .forEach(([q, k]) => params.set(q, overlayMetaFlags[k] ? '1' : '0'));
+    return `${routePath}?${params.toString()}`;
+  }, [overlayTournamentId, venueId, overlayBg, overlayPosition, overlayMetaFlags]);
   const tournamentOverlayFullUrl = `${origin || 'https://commander.smarter.poker'}${tournamentOverlayPath}`;
 
   function handleCopyTournamentOverlayUrl() {
@@ -562,6 +572,15 @@ export default function StreamingPage() {
             tournamentOverlayFullUrl={tournamentOverlayFullUrl}
             overlayCopied={overlayCopied}
             onCopyUrl={handleCopyTournamentOverlayUrl}
+          />
+
+          <TournamentOverlayFeedPanel
+            tournaments={tournaments}
+            overlayTournamentId={overlayTournamentId}
+            overlayBg={overlayBg}
+            overlayPosition={overlayPosition}
+            overlayMetaFlags={overlayMetaFlags}
+            onToggleFlag={(key) => setOverlayMetaFlags((prev) => ({ ...prev, [key]: !prev[key] }))}
           />
 
           <ObsBridgePanel

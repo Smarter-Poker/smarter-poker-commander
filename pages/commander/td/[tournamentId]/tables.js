@@ -26,6 +26,7 @@ import DirectorSeatingRecovery from '../../../../src/components/commander/tourna
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../../src/lib/commander/apiShape';
 import { calculateOverlayRadar, pickNextAlternateToSeat } from '../../../../src/lib/commander/tournamentMath';
+import { computeTableBreakingOrder } from '../../../../src/lib/commander/tournamentAnalytics';
 import { floorOperationKey, finishFloorOperation } from '../../../../src/lib/commander/floorOperationKey';
 import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 
@@ -124,6 +125,7 @@ export default function TDTablesMap() {
   const [seatDrawResults, setSeatDrawResults] = useState(null);
   // ── Balance Tables (balance-suggest -> review sheet -> balance-execute) ──
   const [balanceSuggestion, setBalanceSuggestion] = useState(null);
+  const [balanceMeta, setBalanceMeta] = useState(null);
   const [balanceLoading, setBalanceLoading] = useState(false);
   const [balanceExecuting, setBalanceExecuting] = useState(false);
   const [balanceFailures, setBalanceFailures] = useState([]);
@@ -159,18 +161,20 @@ export default function TDTablesMap() {
     try {
       const headers = { };
       const fetchOpts = signal ? { headers, signal } : { headers };
-      const [floorRes, breakRes] = await Promise.all([
+      const [floorRes, breakRes, balanceSuggestRes] = await Promise.all([
         commanderFetch(
           `/api/commander/tournaments/${tournamentId}/floor-view?include=tournament,stats,alerts,tables,entries`,
           fetchOpts
         ),
-        commanderFetch(`/api/commander/tournaments/${tournamentId}/auto-break`, fetchOpts).catch(() => null)
+        commanderFetch(`/api/commander/tournaments/${tournamentId}/auto-break`, fetchOpts).catch(() => null),
+        commanderFetch(`/api/commander/tournaments/${tournamentId}/balance-suggest`, fetchOpts).catch(() => null)
       ]);
       const json = await readJson(floorRes);
       if (!current()) return false;
       if (apiFailed(floorRes, json) || !json?.success || !confirmFloor(apiData(json))) {
         if ([401, 403, 404].includes(floorRes.status)) { forgetFloor(); setFloor(null); }
         setBreakPlan(null);
+        setBalanceMeta(null);
         setLoadError(apiError(floorRes, json, 'Table Map'));
         return false;
       } else {
@@ -179,8 +183,10 @@ export default function TDTablesMap() {
         setLoadError(null);
       }
       const breakJson = breakRes?.ok ? await readJson(breakRes) : null;
+      const balanceSuggestJson = balanceSuggestRes?.ok ? await readJson(balanceSuggestRes) : null;
       if (!current()) return false;
       setBreakPlan(breakJson?.success ? { tournamentId, data: apiData(breakJson) } : null);
+      setBalanceMeta(balanceSuggestJson?.success ? apiData(balanceSuggestJson) : null);
       return true;
     } catch (err) {
       if (current() && err?.name !== 'AbortError') {
@@ -476,6 +482,7 @@ export default function TDTablesMap() {
         return;
       }
       const data = apiData(json);
+      setBalanceMeta(data);
       const moves = asArray(data.moves);
       if (moves.length === 0) {
         setToast({ type: 'success', text: data.message || 'Tables Are Balanced.' });
@@ -869,6 +876,37 @@ export default function TDTablesMap() {
     });
   };
 
+  // Full Redraw at scheduled redraw thresholds (e.g. 27 / 18 / 9 players)
+  const handleFullRedraw = (playersCount = null) => {
+    const remaining = playersCount || floor?.stats?.players_remaining || 0;
+    setConfirmAction({
+      type: 'seat_draw',
+      message: `Execute Full Seat Redraw (${remaining} Players Remaining)?`,
+      detail: 'Reassigns All Active Players Across Open Tables Using Cryptographic Shuffle.',
+      color: '#1054AE',
+      onConfirm: async () => {
+        setActionLoading('seat_draw');
+        try {
+          const res = await safety.write(`/api/commander/tournaments/${tournamentId}/seat-draw`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ redraw_all: true })
+          });
+          const json = await res.json().catch(() => null);
+          if (res.ok && json?.success) {
+            setSeatDrawResults(apiData(json));
+            setToast({ type: 'success', text: 'Full Seat Redraw Complete.' });
+            await fetchFloor();
+            broadcastChange('tournaments');
+          } else {
+            setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Full Redraw Failed.') });
+          }
+        } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Full Redraw Failed. Check Console.' }); }
+        finally { setActionLoading(null); }
+      }
+    });
+  };
+
   // Random seat draw for all unseated registered players
   const handleSeatDraw = () => {
     const count = floor?.stats?.players_registered || 0;
@@ -1036,6 +1074,27 @@ export default function TDTablesMap() {
   const breakOrder = Array.isArray(floor?.tournament?.settings?.break_order)
     ? floor.tournament.settings.break_order.map(Number).filter(Number.isFinite)
     : [];
+  const rawRedrawAlert = balanceSuggestion?.redraw_alert || balanceMeta?.redraw_alert || null;
+  const activeRedrawAlert = rawRedrawAlert && (rawRedrawAlert.triggered !== false) ? rawRedrawAlert : null;
+  const deterministicBreakQueue = (() => {
+    const apiOrder = asArray(
+      balanceSuggestion?.breaking_order
+      || balanceSuggestion?.table_breaking_order
+      || balanceMeta?.breaking_order
+      || balanceMeta?.table_breaking_order
+    );
+    if (apiOrder.length > 0) {
+      return apiOrder.map((item) => (typeof item === 'object' ? Number(item.table_number ?? item.number) : Number(item))).filter((n) => Number.isFinite(n) && n > 0);
+    }
+    const computed = computeTableBreakingOrder(tables).map((t) => t.table_number);
+    if (breakOrder.length > 0) {
+      const validSet = new Set(computed);
+      const manualActive = breakOrder.filter((tn) => validSet.has(tn));
+      const rest = computed.filter((tn) => !manualActive.includes(tn));
+      return [...manualActive, ...rest];
+    }
+    return computed;
+  })();
   const canRedrawFinalTable = tables.length >= 2 &&
     (floor?.stats?.players_remaining || 0) > 0 &&
     (floor?.stats?.players_remaining || 0) <= 10 &&
@@ -1164,6 +1223,34 @@ export default function TDTablesMap() {
           </div>
         )}
 
+        {/* Scheduled Redraw Alert Banner + 1-Click Full Redraw CTA */}
+        {activeRedrawAlert && (
+          <div className="mx-4 mt-3 p-4 bg-[#1054AE]/20 border-2 border-[#1054AE] rounded-2xl flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-start gap-3 min-w-0">
+              <Shuffle className="w-6 h-6 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-white">
+                  {activeRedrawAlert.message || `Scheduled Redraw Triggered (${activeRedrawAlert.players_remaining || floor?.stats?.players_remaining || 0} Players Remaining)`}
+                </h3>
+                <p className="text-xs text-[#A9BDD1] mt-0.5">
+                  TDA 2024 Redraw Threshold Reached. Execute A Full Random Seat Redraw Across Active Tables.
+                </p>
+              </div>
+            </div>
+            <SatinButton
+              variant="primary"
+              type="button"
+              onClick={() => handleFullRedraw(activeRedrawAlert.players_remaining)}
+              disabled={actionLoading === 'seat_draw'}
+              className="min-h-[44px] px-4 rounded-xl text-white text-sm font-bold flex items-center gap-2 flex-shrink-0 disabled:opacity-50"
+            >
+              {actionLoading === 'seat_draw'
+                ? <><Loader2 className="w-4 h-4 animate-spin" /> Redrawing…</>
+                : <><Shuffle className="w-4 h-4" /> Full Redraw</>}
+            </SatinButton>
+          </div>
+        )}
+
         {/* Auto-Break Alert */}
         {autoBreak?.should_break && (
           <div className="mx-4 mt-3 p-4 bg-[#1054AE]/10 border-2 border-[#1054AE]/40 rounded-2xl">
@@ -1280,16 +1367,27 @@ export default function TDTablesMap() {
           </div>
         )}
 
-        {/* Break Order Queue Strip */}
-        {breakOrder.length > 0 && (
-          <div className="mx-4 mt-3 px-3.5 py-2.5 rounded-xl bg-[#0A1829] border border-[#445E77] flex items-center gap-2 flex-wrap">
+        {/* Deterministic Table-Breaking Order Queue Strip */}
+        {deterministicBreakQueue.length > 0 && (
+          <div className="mx-4 mt-3 px-3.5 py-2.5 rounded-xl bg-[#0A1829] border border-[#1E3A5F] flex items-center gap-2 flex-wrap">
             <ListOrdered className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
-            <span className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Break Order:</span>
-            {breakOrder.map((tn, idx) => (
-              <span key={tn} className="px-2 py-0.5 rounded-md bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold font-mono">
-                {idx + 1}. T{tn}
-              </span>
-            ))}
+            <span className="text-xs font-bold text-[#9FB3C8] uppercase tracking-wider">Next To Break:</span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {deterministicBreakQueue.map((tn, idx) => (
+                <span key={tn} className="inline-flex items-center gap-1.5">
+                  <span className={`px-2 py-0.5 rounded-md text-xs font-bold font-mono ${
+                    idx === 0
+                      ? 'bg-[#1054AE] text-white'
+                      : 'bg-[#0D192E] border border-[#1E3A5F] text-[#F2F7FF]'
+                  }`}>
+                    Table {tn}
+                  </span>
+                  {idx < deterministicBreakQueue.length - 1 && (
+                    <span className="text-xs text-[#9FB3C8]">→</span>
+                  )}
+                </span>
+              ))}
+            </div>
           </div>
         )}
 

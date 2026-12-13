@@ -28,7 +28,7 @@ import {
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { readActiveReceiptVenueBrand } from '../../src/lib/commander/receiptVenueBrand';
 import { getPrintJobRole, isExpiredPrintClaim, PREPARED_PRINT_COPY } from '../../src/lib/commander/printDeliveryReview';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -277,6 +277,162 @@ export function buildW2GReceiptHtml(data = {}) {
   return wrapThermalDoc('IRS Form W-2G Receipt', body);
 }
 
+export function buildTournamentSeatAddOnReceiptHtml(data = {}) {
+  const venueName = data.venue_name || data.venueName || 'Poker Room';
+  const tournamentName = data.tournament_name || data.tournamentName || 'Tournament';
+  const playerName = data.player_name || data.playerName || 'Player';
+  const tableNum = data.table_number ?? '--';
+  const seatNum = data.seat_number ?? '--';
+  const startingChips = Number(data.starting_chips || 0);
+  const buyinAmt = Number(data.buyin_amount || 0);
+  const feeAmt = Number(data.buyin_fee || 0);
+  const dealerAddOnCost = Number(data.dealer_addon_cost || 0);
+  const dealerAddOnChips = Number(data.dealer_addon_chips || 0);
+  const totalPaid = buyinAmt + feeAmt + dealerAddOnCost;
+  const totalChips = startingChips + dealerAddOnChips;
+  const flightLabel = data.flight_label || '';
+  const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
+  const copies = Array.isArray(data.copies) && data.copies.length > 0 ? data.copies : ["Player's Copy", "Dealer's Copy"];
+
+  const body = copies.map((copyLabel) => `<div class="slip">
+    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url)}
+    <div class="venue">${escapeHtml(venueName)}</div>
+    <div class="title">Tournament Seat &amp; Dealer Add-On</div>
+    <div class="c b" style="font-size:14px;margin-bottom:1mm;">${escapeHtml(tournamentName)}</div>
+    ${flightLabel ? `<div class="c" style="font-size:12px;margin-bottom:2mm;">${escapeHtml(flightLabel)}</div>` : ''}
+    <div class="big-name">${escapeHtml(playerName)}</div>
+    <div class="boxes">
+      <div class="box"><div class="box-lbl">Table</div><div class="box-val">${escapeHtml(tableNum)}</div></div>
+      <div class="box"><div class="box-lbl">Seat</div><div class="box-val">${escapeHtml(seatNum)}</div></div>
+    </div>
+    <div class="divider"></div>
+    <div class="row"><span>Buy-In:</span><span class="b">$${escapeHtml(buyinAmt.toLocaleString())}</span></div>
+    ${feeAmt > 0 ? `<div class="row"><span>Entry Fee:</span><span class="b">$${escapeHtml(feeAmt.toLocaleString())}</span></div>` : ''}
+    ${dealerAddOnCost > 0 || dealerAddOnChips > 0
+      ? `<div class="row"><span>Dealer Add-On:</span><span class="b">$${escapeHtml(dealerAddOnCost.toLocaleString())} (+${escapeHtml(dealerAddOnChips.toLocaleString())} Chips)</span></div>`
+      : ''}
+    <div class="solid"></div>
+    <div class="row" style="font-size:14px;"><span class="b">Total Paid:</span><span class="b">$${escapeHtml(totalPaid.toLocaleString())}</span></div>
+    ${totalChips > 0 ? `<div class="row"><span class="b">Total Starting Stack:</span><span class="b">${escapeHtml(totalChips.toLocaleString())} Chips</span></div>` : ''}
+    <div class="divider"></div>
+    <div class="row"><span>Issued:</span><span>${escapeHtml(stamp.toLocaleDateString('en-US'))} ${escapeHtml(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</span></div>
+    <div class="foot b">${escapeHtml(copyLabel)}</div>
+  </div>`).join('\n');
+
+  return wrapThermalDoc('Tournament Seat & Dealer Add-On Receipt', body);
+}
+
+export function buildBagAndTagLabelHtml(data = {}) {
+  const venueName = data.venue_name || data.venueName || 'Poker Room';
+  const tournamentName = data.tournament_name || data.tournamentName || 'Multi-Day Tournament';
+  const playerName = data.player_name || data.playerName || 'Player';
+  const flightLabel = data.flight_label || 'Day 1A';
+  const exactChips = Number(data.exact_chips ?? data.current_chips ?? 0);
+  const day2Table = data.day2_table ?? data.table_number ?? 'TBD';
+  const day2Seat = data.day2_seat ?? data.seat_number ?? 'TBD';
+  const resumeInfo = data.resume_time || '';
+  const bagNumber = data.bag_number || '';
+  const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
+
+  const body = `<div class="slip">
+    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url)}
+    <div class="venue">${escapeHtml(venueName)}</div>
+    <div class="title">Bag &amp; Tag Chip-Bag Label</div>
+    <div class="c b" style="font-size:13px;margin-bottom:1mm;">${escapeHtml(tournamentName)}</div>
+    <div class="c b" style="font-size:12px;margin-bottom:2mm;">Flight: ${escapeHtml(flightLabel)}${bagNumber ? ` · Bag #${escapeHtml(bagNumber)}` : ''}</div>
+    <div class="big-name">${escapeHtml(playerName)}</div>
+    <div class="solid"></div>
+    <div class="c" style="font-size:11px;font-weight:bold;text-transform:uppercase;">Exact Bagged Chip Count</div>
+    <div class="c b" style="font-size:26px;margin:1mm 0 2mm;font-family:monospace;">${escapeHtml(exactChips.toLocaleString())}</div>
+    <div class="boxes">
+      <div class="box"><div class="box-lbl">Day 2 Table</div><div class="box-val">${escapeHtml(day2Table)}</div></div>
+      <div class="box"><div class="box-lbl">Day 2 Seat</div><div class="box-val">${escapeHtml(day2Seat)}</div></div>
+    </div>
+    ${resumeInfo ? `<div class="row"><span>Resume:</span><span class="b">${escapeHtml(resumeInfo)}</span></div>` : ''}
+    <div class="divider"></div>
+    <div class="sig-lbl">Player Verification Signature</div>
+    <div class="sig-line"></div>
+    <div class="sig-lbl">Dealer / Floor Verification Signature</div>
+    <div class="sig-line"></div>
+    <div class="foot">Bagged ${escapeHtml(stamp.toLocaleDateString('en-US'))} ${escapeHtml(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</div>
+    <div class="foot">Seal Inside Chip Bag · Valid Photo ID Required For Day 2</div>
+  </div>`;
+
+  return wrapThermalDoc('Bag & Tag Chip-Bag Label', body);
+}
+
+export function buildBountyReentryVoucherHtml(data = {}) {
+  const venueName = data.venue_name || data.venueName || 'Poker Room';
+  const tournamentName = data.tournament_name || data.tournamentName || 'Tournament';
+  const playerName = data.player_name || data.playerName || 'Player';
+  const voucherKind = String(data.voucher_type || 'bounty').toLowerCase();
+  const titleLabel = voucherKind === 'reentry'
+    ? 'Tournament Re-Entry Voucher'
+    : (voucherKind === 'mystery_bounty' ? 'Mystery Bounty Pull Ticket' : 'Bounty Knockout Voucher');
+  const amount = Number(data.amount || 0);
+  const count = Math.max(1, Number(data.quantity || 1));
+  const tableNum = data.table_number ?? '--';
+  const seatNum = data.seat_number ?? '--';
+  const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
+
+  const body = `<div class="slip">
+    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url)}
+    <div class="venue">${escapeHtml(venueName)}</div>
+    <div class="title">${escapeHtml(titleLabel)}</div>
+    <div class="c b" style="font-size:13px;margin-bottom:2mm;">${escapeHtml(tournamentName)}</div>
+    <div class="big-name">${escapeHtml(playerName)}</div>
+    <div class="divider"></div>
+    <div class="row"><span>Table / Seat:</span><span class="b">Table ${escapeHtml(tableNum)} · Seat ${escapeHtml(seatNum)}</span></div>
+    <div class="row"><span>Quantity:</span><span class="b">${escapeHtml(count)} × Voucher</span></div>
+    ${amount > 0 ? `<div class="row" style="font-size:15px;"><span class="b">Voucher Value:</span><span class="b">$${escapeHtml(amount.toLocaleString())}</span></div>` : ''}
+    <div class="solid"></div>
+    <div class="sig-lbl">Floor / Cashier Authorization</div>
+    <div class="sig-line"></div>
+    <div class="foot">Issued ${escapeHtml(stamp.toLocaleDateString('en-US'))} ${escapeHtml(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</div>
+    <div class="foot">Redeem At Tournament Cage Or Draw Stage</div>
+  </div>`;
+
+  return wrapThermalDoc(titleLabel, body);
+}
+
+export function buildPayoutComplianceSlipHtml(data = {}) {
+  const venueName = data.venue_name || data.venueName || 'Poker Room';
+  const tournamentName = data.tournament_name || data.tournamentName || 'Tournament';
+  const playerName = data.player_name || data.playerName || 'Player';
+  const finishPosition = data.finish_position ? `#${data.finish_position}` : '--';
+  const grossPayout = Number(data.gross_payout ?? data.payout_amount ?? 0);
+  const totalBuyin = Number(data.buyin_amount ?? data.wager ?? 0);
+  const netProfit = Math.max(0, grossPayout - totalBuyin);
+  const w2gRequired = netProfit > 5000;
+  const withheld = Number(data.federal_withheld || 0);
+  const netDisbursement = Math.max(0, grossPayout - withheld);
+  const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
+
+  const body = `<div class="slip">
+    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url)}
+    <div class="venue">${escapeHtml(venueName)}</div>
+    <div class="title">Tournament Payout &amp; Tax Slip</div>
+    <div class="c b" style="font-size:13px;margin-bottom:1mm;">${escapeHtml(tournamentName)}</div>
+    <div class="big-name">${escapeHtml(playerName)}</div>
+    <div class="row"><span>Finish Position:</span><span class="b">${escapeHtml(finishPosition)}</span></div>
+    <div class="divider"></div>
+    <div class="row"><span>Gross Payout:</span><span class="b">$${escapeHtml(grossPayout.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))}</span></div>
+    <div class="row"><span>Less Buy-In(s):</span><span>$${escapeHtml(totalBuyin.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))}</span></div>
+    <div class="row"><span class="b">Net Profit:</span><span class="b">$${escapeHtml(netProfit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))}</span></div>
+    ${withheld > 0 ? `<div class="row"><span>Federal Withheld:</span><span class="b">$${escapeHtml(withheld.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))}</span></div>` : ''}
+    <div class="solid"></div>
+    <div class="row" style="font-size:15px;"><span class="b">Cage Disbursement:</span><span class="b">$${escapeHtml(netDisbursement.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))}</span></div>
+    ${w2gRequired ? `<div style="border:2px solid #000;padding:2mm;margin:3mm 0;text-align:center;font-weight:900;font-size:12px;">IRS FORM W-2G REQUIRED<br/>NET PROFIT EXCEEDS $5,000<br/>VERIFY PHOTO ID &amp; SSN/TIN</div>` : `<div class="c" style="font-size:11px;margin:2mm 0;">Below $5,000 W-2G Threshold</div>`}
+    <div class="sig-lbl">Winner Signature</div>
+    <div class="sig-line"></div>
+    <div class="sig-lbl">Cage / Tournament Director Signature</div>
+    <div class="sig-line"></div>
+    <div class="foot">Issued ${escapeHtml(stamp.toLocaleDateString('en-US'))} ${escapeHtml(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</div>
+  </div>`;
+
+  return wrapThermalDoc('Tournament Payout & W-2G Compliance Slip', body);
+}
+
 function playNewJobChime() {
   playToneSequence([
     { freq: 659.25, delay: 0, duration: 0.12, type: 'triangle', gain: 0.12 },
@@ -381,6 +537,10 @@ function buildHtmlForAnyJob(job) {
   if (firstKind === 'cash_seat') return buildCashSeatReceiptHtml(receipts[0]);
   if (firstKind === 'member_card') return buildMemberCardBatchHtml(receipts);
   if (firstKind === 'w2g') return buildW2GReceiptHtml(receipts[0]);
+  if (firstKind === 'tournament_seat_addon') return buildTournamentSeatAddOnReceiptHtml(receipts[0]);
+  if (firstKind === 'bag_and_tag') return buildBagAndTagLabelHtml(receipts[0]);
+  if (firstKind === 'bounty_reentry_voucher') return buildBountyReentryVoucherHtml(receipts[0]);
+  if (firstKind === 'payout_w2g_slip') return buildPayoutComplianceSlipHtml(receipts[0]);
   if (firstKind === 'test_slip') return buildTestReceiptHtml(receipts[0]);
   if (firstKind === 'cashier_receipt') {
     const copies = job.source === 'reprint' ? receipts.map((receipt) => ({ ...receipt, isReprint: true })) : receipts;
@@ -437,10 +597,14 @@ export default function PrintStation() {
   const [lanScanNote, setLanScanNote] = useState('');
 
   // Quick-Print Table Captain Suite modals
-  const [quickModal, setQuickModal] = useState(null); // 'cash_seat' | 'member_card' | 'w2g'
+  const [quickModal, setQuickModal] = useState(null); // 'cash_seat' | 'member_card' | 'w2g' | 'tournament_seat_addon' | 'bag_and_tag' | 'bounty_reentry_voucher' | 'payout_w2g_slip'
   // Escape closes the open quick-print dialog (QA wave 2 A18).
   useEscapeToClose([[quickModal, () => setQuickModal(null)]]);
   const [cashForm, setCashForm] = useState({ player_name: '', game_type: 'NLH', stakes: '$1/$2', table_number: '1', seat_number: '1', from_table: '', buyin_amount: '' });
+  const [seatAddonForm, setSeatAddonForm] = useState({ tournament_name: 'Main Event', flight_label: 'Day 1A', player_name: '', table_number: '1', seat_number: '1', buyin_amount: '300', buyin_fee: '40', dealer_addon_cost: '20', dealer_addon_chips: '5000', starting_chips: '25000' });
+  const [bagTagForm, setBagTagForm] = useState({ tournament_name: 'Championship Main Event', flight_label: 'Day 1A', player_name: '', exact_chips: '145000', day2_table: '4', day2_seat: '7', bag_number: '', resume_time: 'Sunday 12:00 PM' });
+  const [voucherForm, setVoucherForm] = useState({ tournament_name: 'Bounty Hunter', voucher_type: 'bounty', player_name: '', table_number: '2', seat_number: '5', amount: '100', quantity: '1' });
+  const [payoutSlipForm, setPayoutSlipForm] = useState({ tournament_name: 'Main Event', player_name: '', finish_position: '1', gross_payout: '6500', buyin_amount: '500', federal_withheld: '0' });
   const [membersList, setMembersList] = useState([]);
   const [memberSearch, setMemberSearch] = useState('');
   const [taxEvents, setTaxEvents] = useState([]);
@@ -1503,6 +1667,73 @@ export default function PrintStation() {
     }
   };
 
+  const handlePrintTournamentThermalSlip = async (slipKind, e) => {
+    e?.preventDefault?.();
+    const shared = {
+      venue_name: venueName || 'Poker Room',
+      venue_logo_url: receiptBrand?.venueId === venueId ? receiptBrand.logoUrl : '',
+    };
+    let html = '';
+    let title = 'Tournament Thermal Slip';
+    let playerName = '';
+    let role = 'tournament';
+    let openDrawer = false;
+
+    if (slipKind === 'tournament_seat_addon') {
+      if (!seatAddonForm.player_name.trim()) {
+        setToast({ type: 'error', text: 'Player Name Is Required.' });
+        return;
+      }
+      playerName = seatAddonForm.player_name.trim();
+      title = 'Tournament Seat & Dealer Add-On Receipt';
+      html = buildTournamentSeatAddOnReceiptHtml({ ...shared, ...seatAddonForm });
+    } else if (slipKind === 'bag_and_tag') {
+      if (!bagTagForm.player_name.trim()) {
+        setToast({ type: 'error', text: 'Player Name Is Required.' });
+        return;
+      }
+      playerName = bagTagForm.player_name.trim();
+      title = 'Bag & Tag Chip-Bag Label';
+      html = buildBagAndTagLabelHtml({ ...shared, ...bagTagForm });
+    } else if (slipKind === 'bounty_reentry_voucher') {
+      if (!voucherForm.player_name.trim()) {
+        setToast({ type: 'error', text: 'Player Name Is Required.' });
+        return;
+      }
+      playerName = voucherForm.player_name.trim();
+      title = 'Bounty / Re-Entry Voucher';
+      html = buildBountyReentryVoucherHtml({ ...shared, ...voucherForm });
+    } else if (slipKind === 'payout_w2g_slip') {
+      if (!payoutSlipForm.player_name.trim()) {
+        setToast({ type: 'error', text: 'Player Name Is Required.' });
+        return;
+      }
+      playerName = payoutSlipForm.player_name.trim();
+      title = 'Tournament Payout & W-2G Compliance Slip';
+      role = 'cage';
+      html = buildPayoutComplianceSlipHtml({ ...shared, ...payoutSlipForm });
+    } else {
+      return;
+    }
+
+    const res = await autoPrintReceipt({
+      html,
+      title,
+      role,
+      receiptKind: slipKind,
+      playerName,
+      openDrawer,
+      disableDualCopy: true,
+    });
+    if (!res.printed) {
+      setPopupBlocked(true);
+      setToast({ type: 'error', text: 'Print Blocked. Check Browser Permissions And Try Again.' });
+    } else {
+      setQuickModal(null);
+      setToast({ type: 'success', text: `${title} Sent To 80mm Thermal Printer For ${playerName}.` });
+    }
+  };
+
   const manualRefresh = () => { setRefreshing(true); fetchJobs(); };
 
   /* ─── Station Config ───────────────────────────────────────── */
@@ -1872,6 +2103,41 @@ export default function PrintStation() {
                 >
                   <FileText className="w-4 h-4 shrink-0" /> IRS Form W-2G
                 </SatinButton>
+              </div>
+              <div className="mt-3 pt-3 border-t border-[#445E77]/60">
+                <p className="text-xs font-bold text-[#A9BDD1] uppercase tracking-wider mb-2">
+                  Tournament 80mm Thermal Slip Templates (Preview &amp; Print)
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <SatinButton variant="secondary"
+                    data-testid="quick-print-seat-addon-btn"
+                    onClick={() => setQuickModal('tournament_seat_addon')}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <Printer className="w-4 h-4 shrink-0" /> Seat + Dealer Add-On
+                  </SatinButton>
+                  <SatinButton variant="secondary"
+                    data-testid="quick-print-bag-tag-btn"
+                    onClick={() => setQuickModal('bag_and_tag')}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <Layers className="w-4 h-4 shrink-0" /> Bag &amp; Tag Label
+                  </SatinButton>
+                  <SatinButton variant="secondary"
+                    data-testid="quick-print-bounty-voucher-btn"
+                    onClick={() => setQuickModal('bounty_reentry_voucher')}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <CreditCard className="w-4 h-4 shrink-0" /> Bounty / Re-Entry
+                  </SatinButton>
+                  <SatinButton variant="secondary"
+                    data-testid="quick-print-payout-w2g-btn"
+                    onClick={() => setQuickModal('payout_w2g_slip')}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <FileText className="w-4 h-4 shrink-0" /> Payout &amp; W-2G Slip
+                  </SatinButton>
+                </div>
               </div>
             </div>
 
@@ -2488,6 +2754,310 @@ export default function PrintStation() {
             </div>
           </div>
         )}
+
+        <SatinDialog
+          id="print-station-tournament-slip"
+          open={['tournament_seat_addon', 'bag_and_tag', 'bounty_reentry_voucher', 'payout_w2g_slip'].includes(quickModal)}
+          onClose={() => setQuickModal(null)}
+          className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto"
+        >
+        {quickModal === 'tournament_seat_addon' && (
+            <form onSubmit={(e) => handlePrintTournamentThermalSlip('tournament_seat_addon', e)} className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-white">Tournament Seat + Dealer Add-On Receipt (80mm)</h2>
+                <button type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="text-[#A9BDD1]"><X className="w-5 h-5" /></button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Player Name</label>
+                    <input type="text" value={seatAddonForm.player_name} onChange={(e) => setSeatAddonForm((f) => ({ ...f, player_name: e.target.value }))} placeholder="Player Name" className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Tournament</label>
+                      <input type="text" value={seatAddonForm.tournament_name} onChange={(e) => setSeatAddonForm((f) => ({ ...f, tournament_name: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Flight</label>
+                      <input type="text" value={seatAddonForm.flight_label} onChange={(e) => setSeatAddonForm((f) => ({ ...f, flight_label: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Table #</label>
+                      <input type="text" value={seatAddonForm.table_number} onChange={(e) => setSeatAddonForm((f) => ({ ...f, table_number: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Seat #</label>
+                      <input type="text" value={seatAddonForm.seat_number} onChange={(e) => setSeatAddonForm((f) => ({ ...f, seat_number: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Buy-In ($)</label>
+                      <input type="number" value={seatAddonForm.buyin_amount} onChange={(e) => setSeatAddonForm((f) => ({ ...f, buyin_amount: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Entry Fee ($)</label>
+                      <input type="number" value={seatAddonForm.buyin_fee} onChange={(e) => setSeatAddonForm((f) => ({ ...f, buyin_fee: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Start Chips</label>
+                      <input type="number" value={seatAddonForm.starting_chips} onChange={(e) => setSeatAddonForm((f) => ({ ...f, starting_chips: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Add-On ($)</label>
+                      <input type="number" value={seatAddonForm.dealer_addon_cost} onChange={(e) => setSeatAddonForm((f) => ({ ...f, dealer_addon_cost: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Add-On Chips</label>
+                      <input type="number" value={seatAddonForm.dealer_addon_chips} onChange={(e) => setSeatAddonForm((f) => ({ ...f, dealer_addon_chips: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                </div>
+                <div className="bg-white text-black rounded-xl p-4 font-sans text-xs space-y-2 border-2 border-[#445E77]">
+                  <p className="text-center font-black uppercase text-sm">{venueName || 'Poker Room'}</p>
+                  <p className="text-center font-extrabold uppercase border-y-2 border-black py-1">Tournament Seat &amp; Dealer Add-On</p>
+                  <p className="text-center font-bold">{seatAddonForm.tournament_name}{seatAddonForm.flight_label ? ` · ${seatAddonForm.flight_label}` : ''}</p>
+                  <p className="text-center font-black text-base uppercase">{seatAddonForm.player_name || 'PLAYER NAME'}</p>
+                  <div className="grid grid-cols-2 gap-3 px-4">
+                    <div className="border-2 border-black text-center py-1"><div className="text-[10px] font-bold uppercase">Table</div><div className="text-xl font-black">{seatAddonForm.table_number || '--'}</div></div>
+                    <div className="border-2 border-black text-center py-1"><div className="text-[10px] font-bold uppercase">Seat</div><div className="text-xl font-black">{seatAddonForm.seat_number || '--'}</div></div>
+                  </div>
+                  <div className="border-t border-dashed border-black pt-1.5 space-y-1">
+                    <div className="flex justify-between"><span>Buy-In + Fee:</span><span className="font-bold">${(Number(seatAddonForm.buyin_amount || 0) + Number(seatAddonForm.buyin_fee || 0)).toLocaleString()}</span></div>
+                    <div className="flex justify-between"><span>Dealer Add-On:</span><span className="font-bold">${Number(seatAddonForm.dealer_addon_cost || 0).toLocaleString()} (+{Number(seatAddonForm.dealer_addon_chips || 0).toLocaleString()})</span></div>
+                    <div className="flex justify-between font-black border-t border-black pt-1"><span>Total Paid:</span><span>${(Number(seatAddonForm.buyin_amount || 0) + Number(seatAddonForm.buyin_fee || 0) + Number(seatAddonForm.dealer_addon_cost || 0)).toLocaleString()}</span></div>
+                    <div className="flex justify-between font-bold"><span>Total Stack:</span><span>{(Number(seatAddonForm.starting_chips || 0) + Number(seatAddonForm.dealer_addon_chips || 0)).toLocaleString()} Chips</span></div>
+                  </div>
+                </div>
+              </div>
+              <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+                Print 80mm Tournament Seat + Dealer Add-On Receipt
+              </SatinButton>
+            </form>
+        )}
+
+        {quickModal === 'bag_and_tag' && (
+            <form onSubmit={(e) => handlePrintTournamentThermalSlip('bag_and_tag', e)} className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-white">Bag &amp; Tag Chip-Bag Label (80mm)</h2>
+                <button type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="text-[#A9BDD1]"><X className="w-5 h-5" /></button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Player Name</label>
+                    <input type="text" value={bagTagForm.player_name} onChange={(e) => setBagTagForm((f) => ({ ...f, player_name: e.target.value }))} placeholder="Player Name" className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Tournament</label>
+                      <input type="text" value={bagTagForm.tournament_name} onChange={(e) => setBagTagForm((f) => ({ ...f, tournament_name: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Flight</label>
+                      <input type="text" value={bagTagForm.flight_label} onChange={(e) => setBagTagForm((f) => ({ ...f, flight_label: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Exact Chips</label>
+                      <input type="number" value={bagTagForm.exact_chips} onChange={(e) => setBagTagForm((f) => ({ ...f, exact_chips: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Bag # (Optional)</label>
+                      <input type="text" value={bagTagForm.bag_number} onChange={(e) => setBagTagForm((f) => ({ ...f, bag_number: e.target.value }))} placeholder="104" className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Day 2 Table</label>
+                      <input type="text" value={bagTagForm.day2_table} onChange={(e) => setBagTagForm((f) => ({ ...f, day2_table: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Day 2 Seat</label>
+                      <input type="text" value={bagTagForm.day2_seat} onChange={(e) => setBagTagForm((f) => ({ ...f, day2_seat: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Day 2 Resume Time</label>
+                    <input type="text" value={bagTagForm.resume_time} onChange={(e) => setBagTagForm((f) => ({ ...f, resume_time: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                  </div>
+                </div>
+                <div className="bg-white text-black rounded-xl p-4 font-sans text-xs space-y-2 border-2 border-[#445E77]">
+                  <p className="text-center font-black uppercase text-sm">{venueName || 'Poker Room'}</p>
+                  <p className="text-center font-extrabold uppercase border-y-2 border-black py-1">Bag &amp; Tag Chip-Bag Label</p>
+                  <p className="text-center font-bold">{bagTagForm.tournament_name} · {bagTagForm.flight_label}</p>
+                  <p className="text-center font-black text-base uppercase">{bagTagForm.player_name || 'PLAYER NAME'}</p>
+                  <div className="border-y border-black py-1.5 text-center">
+                    <div className="text-[10px] font-bold uppercase">Exact Bagged Chips</div>
+                    <div className="text-2xl font-mono font-black">{Number(bagTagForm.exact_chips || 0).toLocaleString()}</div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 px-4">
+                    <div className="border-2 border-black text-center py-1"><div className="text-[10px] font-bold uppercase">Day 2 Table</div><div className="text-lg font-black">{bagTagForm.day2_table || 'TBD'}</div></div>
+                    <div className="border-2 border-black text-center py-1"><div className="text-[10px] font-bold uppercase">Day 2 Seat</div><div className="text-lg font-black">{bagTagForm.day2_seat || 'TBD'}</div></div>
+                  </div>
+                  <div className="pt-2 space-y-3">
+                    <div className="border-b border-black pt-3 text-[10px] font-bold uppercase">Player Verification Signature</div>
+                    <div className="border-b border-black pt-3 text-[10px] font-bold uppercase">Dealer / Floor Verification Signature</div>
+                  </div>
+                </div>
+              </div>
+              <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+                Print 80mm Bag &amp; Tag Chip-Bag Label
+              </SatinButton>
+            </form>
+        )}
+
+        {quickModal === 'bounty_reentry_voucher' && (
+            <form onSubmit={(e) => handlePrintTournamentThermalSlip('bounty_reentry_voucher', e)} className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-white">Bounty / Re-Entry Voucher (80mm)</h2>
+                <button type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="text-[#A9BDD1]"><X className="w-5 h-5" /></button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Voucher Type</label>
+                    <select value={voucherForm.voucher_type} onChange={(e) => setVoucherForm((f) => ({ ...f, voucher_type: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white">
+                      <option value="bounty">Bounty Knockout Voucher</option>
+                      <option value="mystery_bounty">Mystery Bounty Pull Ticket</option>
+                      <option value="reentry">Tournament Re-Entry Voucher</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Player Name</label>
+                    <input type="text" value={voucherForm.player_name} onChange={(e) => setVoucherForm((f) => ({ ...f, player_name: e.target.value }))} placeholder="Player Name" className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Tournament</label>
+                    <input type="text" value={voucherForm.tournament_name} onChange={(e) => setVoucherForm((f) => ({ ...f, tournament_name: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Table #</label>
+                      <input type="text" value={voucherForm.table_number} onChange={(e) => setVoucherForm((f) => ({ ...f, table_number: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Seat #</label>
+                      <input type="text" value={voucherForm.seat_number} onChange={(e) => setVoucherForm((f) => ({ ...f, seat_number: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Value ($)</label>
+                      <input type="number" value={voucherForm.amount} onChange={(e) => setVoucherForm((f) => ({ ...f, amount: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Quantity</label>
+                      <input type="number" min="1" value={voucherForm.quantity} onChange={(e) => setVoucherForm((f) => ({ ...f, quantity: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                </div>
+                <div className="bg-white text-black rounded-xl p-4 font-sans text-xs space-y-2 border-2 border-[#445E77]">
+                  <p className="text-center font-black uppercase text-sm">{venueName || 'Poker Room'}</p>
+                  <p className="text-center font-extrabold uppercase border-y-2 border-black py-1">
+                    {voucherForm.voucher_type === 'reentry' ? 'Tournament Re-Entry Voucher' : voucherForm.voucher_type === 'mystery_bounty' ? 'Mystery Bounty Pull Ticket' : 'Bounty Knockout Voucher'}
+                  </p>
+                  <p className="text-center font-bold">{voucherForm.tournament_name}</p>
+                  <p className="text-center font-black text-base uppercase">{voucherForm.player_name || 'PLAYER NAME'}</p>
+                  <div className="border-t border-dashed border-black pt-2 space-y-1">
+                    <div className="flex justify-between"><span>Table / Seat:</span><span className="font-bold">Table {voucherForm.table_number || '--'} · Seat {voucherForm.seat_number || '--'}</span></div>
+                    <div className="flex justify-between"><span>Quantity:</span><span className="font-bold">{Number(voucherForm.quantity || 1)} × Voucher</span></div>
+                    {Number(voucherForm.amount || 0) > 0 && (
+                      <div className="flex justify-between font-black text-sm"><span>Voucher Value:</span><span>${Number(voucherForm.amount || 0).toLocaleString()}</span></div>
+                    )}
+                  </div>
+                  <div className="border-b border-black pt-5 text-[10px] font-bold uppercase">Floor / Cashier Authorization</div>
+                </div>
+              </div>
+              <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+                Print 80mm Bounty / Re-Entry Voucher
+              </SatinButton>
+            </form>
+        )}
+
+        {quickModal === 'payout_w2g_slip' && (() => {
+          const grossVal = Number(payoutSlipForm.gross_payout || 0);
+          const buyinVal = Number(payoutSlipForm.buyin_amount || 0);
+          const withheldVal = Number(payoutSlipForm.federal_withheld || 0);
+          const netVal = Math.max(0, grossVal - buyinVal);
+          const w2gFlag = netVal > 5000;
+          return (
+              <form onSubmit={(e) => handlePrintTournamentThermalSlip('payout_w2g_slip', e)} className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base font-bold text-white">Payout &amp; IRS W-2G Compliance Slip (80mm)</h2>
+                  <button type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="text-[#A9BDD1]"><X className="w-5 h-5" /></button>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2.5">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Winner Name</label>
+                      <input type="text" value={payoutSlipForm.player_name} onChange={(e) => setPayoutSlipForm((f) => ({ ...f, player_name: e.target.value }))} placeholder="Winner Name" className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="col-span-2">
+                        <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Tournament</label>
+                        <input type="text" value={payoutSlipForm.tournament_name} onChange={(e) => setPayoutSlipForm((f) => ({ ...f, tournament_name: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Place</label>
+                        <input type="number" min="1" value={payoutSlipForm.finish_position} onChange={(e) => setPayoutSlipForm((f) => ({ ...f, finish_position: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Gross ($)</label>
+                        <input type="number" value={payoutSlipForm.gross_payout} onChange={(e) => setPayoutSlipForm((f) => ({ ...f, gross_payout: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Buy-In ($)</label>
+                        <input type="number" value={payoutSlipForm.buyin_amount} onChange={(e) => setPayoutSlipForm((f) => ({ ...f, buyin_amount: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Withheld ($)</label>
+                        <input type="number" value={payoutSlipForm.federal_withheld} onChange={(e) => setPayoutSlipForm((f) => ({ ...f, federal_withheld: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                      </div>
+                    </div>
+                    {w2gFlag && (
+                      <div className="rounded-xl bg-[#EF4444]/15 border border-[#EF4444] p-3 text-xs font-bold text-[#F2F7FF]">
+                        Auto-Flagged: Net Profit (${netVal.toLocaleString()}) Exceeds $5,000 IRS Form W-2G Threshold.
+                      </div>
+                    )}
+                  </div>
+                  <div className="bg-white text-black rounded-xl p-4 font-sans text-xs space-y-2 border-2 border-[#445E77]">
+                    <p className="text-center font-black uppercase text-sm">{venueName || 'Poker Room'}</p>
+                    <p className="text-center font-extrabold uppercase border-y-2 border-black py-1">Tournament Payout &amp; Tax Slip</p>
+                    <p className="text-center font-bold">{payoutSlipForm.tournament_name} · #{payoutSlipForm.finish_position || '--'}</p>
+                    <p className="text-center font-black text-base uppercase">{payoutSlipForm.player_name || 'WINNER NAME'}</p>
+                    <div className="border-t border-dashed border-black pt-1.5 space-y-1">
+                      <div className="flex justify-between"><span>Gross Payout:</span><span className="font-bold">${grossVal.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
+                      <div className="flex justify-between"><span>Less Buy-In:</span><span>${buyinVal.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
+                      <div className="flex justify-between font-bold"><span>Net Profit:</span><span>${netVal.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
+                      <div className="flex justify-between font-black border-t border-black pt-1 text-sm"><span>Disbursement:</span><span>${Math.max(0, grossVal - withheldVal).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
+                    </div>
+                    {w2gFlag ? (
+                      <div className="border-2 border-black p-1.5 text-center font-black text-[11px] uppercase">
+                        IRS Form W-2G Required · Net &gt; $5,000
+                      </div>
+                    ) : (
+                      <p className="text-center text-[10px]">Below $5,000 W-2G Reporting Threshold</p>
+                    )}
+                    <div className="border-b border-black pt-3 text-[10px] font-bold uppercase">Winner Signature</div>
+                    <div className="border-b border-black pt-3 text-[10px] font-bold uppercase">Cage / Director Signature</div>
+                  </div>
+                </div>
+                <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+                  Print 80mm Payout &amp; W-2G Compliance Slip
+                </SatinButton>
+              </form>
+          );
+        })()}
+        </SatinDialog>
 
         {quickModal === 'w2g' && (
           <div role="dialog" aria-modal="true" className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" onClick={() => setQuickModal(null)}>
