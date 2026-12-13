@@ -425,8 +425,9 @@ export default function TournamentStreamOverlay() {
   const tournament = overlayData?.tournament || {};
   const currentBlind = overlayData?.currentBlind || null;
   const isRunning = Boolean(overlayData?.clock?.isRunning);
-  const isPaused = Boolean(overlayData?.clock?.isPaused);
-  const onBreak = Boolean(currentBlind?.isBreak || tournament.status === 'break');
+  const isPaused = Boolean(overlayData?.clock?.isPaused || tournament.status === 'paused');
+  const onBreak = Boolean(currentBlind?.isBreak || overlayData?.clock?.onBreak || tournament.status === 'break');
+  const pauseReason = isPaused && !onBreak ? (overlayData?.clock?.pauseReason || null) : null;
   const handForHand = Boolean(overlayData?.handForHand);
 
   const totalEntries = asNumber(tournament.current_entries, 0);
@@ -735,7 +736,7 @@ export default function TournamentStreamOverlay() {
                     {isPaused && !onBreak && (
                       <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#1054AE]/50 text-[11px] font-bold uppercase tracking-wider text-[#F2F7FF] inline-flex items-center gap-1">
                         <PauseCircle className="w-3 h-3" />
-                        Clock Paused
+                        {pauseReason ? `Clock Paused · ${pauseReason}` : 'Clock Paused'}
                       </span>
                     )}
                     {loadError && (

@@ -246,10 +246,13 @@ export default function TournamentPublic() {
           : null;
         setClock({
           current_level: cb.level || ct.current_level || null,
-          is_break: Boolean(cb.isBreak),
+          is_break: Boolean(cb.isBreak || ck.onBreak),
           break_label: cb.label || null,
+          break_ends_at: ck.breakEndsAt || null,
           time_remaining: adjustedRemaining,
           is_running: Boolean(ck.isRunning),
+          is_paused: Boolean(ck.isPaused || ct.status === 'paused'),
+          pause_reason: (ck.isPaused || ct.status === 'paused') ? (ck.pauseReason || null) : null,
           blinds: cb.smallBlind != null || cb.bigBlind != null ? {
             small_blind: cb.smallBlind,
             big_blind: cb.bigBlind,
@@ -530,9 +533,12 @@ export default function TournamentPublic() {
           <div className="mx-4 mt-4 bg-[#0A1829] border border-[#445E77] rounded-2xl p-5 text-center">
             <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mb-1">
               {(t.status === 'break' || clock.is_break) ? (clock.break_label || 'Break') : `Level ${clock.current_level || '?'}`}
-              {t.status === 'paused' ? ' · Paused' : ''}
+              {(t.status === 'paused' || clock.is_paused) && !clock.is_break ? ' · Paused' : ''}
               {t.status === 'hand_for_hand' ? ' · Hand-For-Hand' : ''}
             </p>
+            {(t.status === 'paused' || clock.is_paused) && !clock.is_break && clock.pause_reason && (
+              <p className="text-xs font-semibold text-[#F2F7FF] mb-1.5">{clock.pause_reason}</p>
+            )}
             <p className="text-5xl font-mono font-bold text-white mb-2">
               {formatTime(clock.time_remaining)}
             </p>

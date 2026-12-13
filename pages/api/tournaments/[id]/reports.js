@@ -21,6 +21,7 @@ import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commande
 
 import { isTournamentDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
+import { computeTotalPausedMs } from './clock';
 
 const TOURNAMENT_CORRECTION_ACTIONS = ['ticket_correction', 'seat_correction', 'correct_chip_count'];
 
@@ -362,7 +363,7 @@ async function activityReport(req, res, tournamentId, staff) {
         // so the venue can be checked before any player name is returned.
         const { data: tournament, error: tournamentErr } = await getSupabase()
             .from('commander_tournaments')
-            .select('id, venue_id, settings')
+            .select('id, venue_id, status, settings')
             .eq('id', tournamentId)
             .maybeSingle();
 
@@ -446,10 +447,8 @@ async function activityReport(req, res, tournamentId, staff) {
 
         const clockState = tournament?.settings?.clock_state || {};
         const pauseHistory = Array.isArray(clockState.pause_history) ? clockState.pause_history : [];
-        const basePausedMs = Number(clockState.pausedDuration) || 0;
-        const activePauseMs = clockState.pausedAt && clockState.isRunning === false
-            ? Math.max(0, Date.now() - new Date(clockState.pausedAt).getTime())
-            : 0;
+        const isPausedNow = tournament.status === 'paused';
+        const totalPausedMs = computeTotalPausedMs(clockState, isPausedNow, Date.now());
 
         return res.status(200).json({
             success: true,
@@ -457,8 +456,8 @@ async function activityReport(req, res, tournamentId, staff) {
                 activities,
                 total_events: activities.length,
                 pause_history: pauseHistory,
-                total_paused_ms: Math.round(basePausedMs + activePauseMs),
-                current_pause_reason: typeof clockState.pause_reason === 'string' && clockState.pause_reason.trim()
+                total_paused_ms: totalPausedMs,
+                current_pause_reason: isPausedNow && typeof clockState.pause_reason === 'string' && clockState.pause_reason.trim()
                     ? clockState.pause_reason.trim()
                     : null,
             }

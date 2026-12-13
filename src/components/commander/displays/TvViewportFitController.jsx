@@ -27,6 +27,11 @@ import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { Maximize2, RefreshCw, Activity, X, RotateCw, Tv } from 'lucide-react';
 import { getSyncedServerNowMs } from '../../../lib/commander/tvClockSync';
 import {
+  AUDIO_LOCK_EVENT,
+  armRoomAudio,
+  getAudioUnlockState,
+} from '../../../lib/commander/announcementVoices';
+import {
   TV_REMOTE_FONT_SCALES,
   applyTvStageFitToElements,
   classifyTvRemoteKey,
@@ -152,6 +157,7 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
   const audioTestTimerRef = useRef(null);
   const mountedAtRef = useRef(Date.now());
   const lastAudioTestNonceRef = useRef(null);
+  const lastAudioTestPlayedAtRef = useRef(0);
   const printingRef = useRef(false);
   const fullscreenLockedRef = useRef(false);
   const wasFullscreenRef = useRef(false);
@@ -186,12 +192,16 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
       ? window.__commanderTvTelemetry
       : {};
     const wakeState = html.dataset.tvWakeLock || keepAwakeRef.current?.getState?.()?.mode || prev.wake_lock || 'pending';
+    const voiceLockState = getAudioUnlockState();
+    const effectiveAudioUnlocked = voiceLockState === 'locked'
+      ? false
+      : Boolean(audioUnlockedRef.current || prev.audio_unlocked === true || voiceLockState === 'armed');
     const next = {
       ...prev,
       is_fullscreen: isFullscreenActive(document, window),
       wake_lock: wakeState,
       is_fire_tv: isTvBrowserUserAgent(window.navigator?.userAgent || ''),
-      audio_unlocked: audioUnlockedRef.current,
+      audio_unlocked: effectiveAudioUnlocked,
       rotation_deg: deviceMetaRef.current.rotationDeg,
       overscan_pct: deviceMetaRef.current.overscanPct,
       text_scale: Math.round((TV_REMOTE_FONT_SCALES[remoteScaleIdxRef.current] || 1) * 100),
@@ -352,14 +362,33 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
 
   const performAudioUnlock = useCallback(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
-    if (audioUnlockedRef.current) return;
-    const ok = unlockTvAudio(window);
+    if (audioUnlockedRef.current && getAudioUnlockState() === 'armed') return;
+    const ok = unlockTvAudio(window) || armRoomAudio();
+    try { armRoomAudio(); } catch { /* ignore */ }
     if (ok) {
       audioUnlockedRef.current = true;
       setAudioUnlocked(true);
       document.documentElement.dataset.tvAudioUnlocked = '1';
       publishTelemetry({ audio_unlocked: true });
     }
+  }, [publishTelemetry]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onLockChange = (event) => {
+      const nextState = event?.detail?.state || getAudioUnlockState();
+      if (nextState === 'armed') {
+        audioUnlockedRef.current = true;
+        setAudioUnlocked(true);
+        publishTelemetry({ audio_unlocked: true });
+      } else if (nextState === 'locked') {
+        audioUnlockedRef.current = false;
+        setAudioUnlocked(false);
+        publishTelemetry({ audio_unlocked: false });
+      }
+    };
+    window.addEventListener(AUDIO_LOCK_EVENT, onLockChange);
+    return () => window.removeEventListener(AUDIO_LOCK_EVENT, onLockChange);
   }, [publishTelemetry]);
 
   const scheduleSettledFit = useCallback(() => {
@@ -498,15 +527,20 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
         setCalibrationBanner(null);
       }
 
-      // Handle remote Audio Chime Test nonce (fires once per new nonce).
+      // Handle remote Audio Chime Test nonce (fires once per new nonce, with 3s cross-channel dedupe).
       const audioNonce = Number(cfg.audio_test_nonce || 0);
       if (Number.isFinite(audioNonce) && audioNonce > 0) {
         if (lastAudioTestNonceRef.current === null && audioNonce <= mountedAtRef.current) {
           lastAudioTestNonceRef.current = audioNonce;
         } else if (lastAudioTestNonceRef.current !== audioNonce) {
           lastAudioTestNonceRef.current = audioNonce;
-          try { unlockTvAudio(); } catch { /* ignore */ }
-          try { playUrgentFloorCall(); } catch { /* ignore */ }
+          const nowPlayMs = Date.now();
+          if (nowPlayMs - lastAudioTestPlayedAtRef.current >= 3000) {
+            lastAudioTestPlayedAtRef.current = nowPlayMs;
+            try { unlockTvAudio(); } catch { /* ignore */ }
+            try { armRoomAudio(); } catch { /* ignore */ }
+            try { playUrgentFloorCall({ force: true }); } catch { /* ignore */ }
+          }
           setAudioTestBanner({ deviceName: nextMeta.deviceName || nextMeta.deviceId || 'Wall TV', ts: audioNonce });
           if (audioTestTimerRef.current) clearTimeout(audioTestTimerRef.current);
           audioTestTimerRef.current = setTimeout(() => {
@@ -602,8 +636,13 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
       const nonce = Number(payload.ts || Date.now());
       if (lastAudioTestNonceRef.current === nonce) return;
       lastAudioTestNonceRef.current = nonce;
-      try { unlockTvAudio(); } catch { /* ignore */ }
-      try { playUrgentFloorCall(); } catch { /* ignore */ }
+      const nowPlayMs = Date.now();
+      if (nowPlayMs - lastAudioTestPlayedAtRef.current >= 3000) {
+        lastAudioTestPlayedAtRef.current = nowPlayMs;
+        try { unlockTvAudio(); } catch { /* ignore */ }
+        try { armRoomAudio(); } catch { /* ignore */ }
+        try { playUrgentFloorCall({ force: true }); } catch { /* ignore */ }
+      }
       setAudioTestBanner({ deviceName: payload.device_name || deviceMetaRef.current.deviceName || myId || 'Wall TV', ts: nonce });
       if (audioTestTimerRef.current) clearTimeout(audioTestTimerRef.current);
       audioTestTimerRef.current = setTimeout(() => {
