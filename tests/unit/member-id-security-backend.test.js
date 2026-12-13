@@ -205,6 +205,9 @@ beforeEach(() => {
   logAuditMock.mockClear();
   logActionMock.mockClear();
   origFetch = globalThis.fetch;
+  // No enrollment fixture may contact a real provider. The delivery case
+  // installs its own in-memory email and SMS capture for payload assertions.
+  globalThis.fetch = vi.fn(async () => { throw new Error('External delivery disabled in member ID tests'); });
   vi.stubEnv('SUPABASE_JWT_SECRET', 'id-security-suite-jwt-secret');
   vi.stubEnv('RESEND_API_KEY', 're_test_id_security');
 });

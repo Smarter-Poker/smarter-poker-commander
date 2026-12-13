@@ -15,6 +15,7 @@
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
+const ChestStage = dynamic(() => import('../../../src/components/commander/td/ChestStage'), { ssr: false });
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 import { Lock, Trophy, Users, UtensilsCrossed, CheckCircle2, Loader2, Printer, Bell, AlertTriangle, Hand, QrCode, Wifi, WifiOff } from 'lucide-react';
@@ -1902,6 +1903,7 @@ export default function TabletDisplay() {
 
     return (
         <>
+      {isTournamentTable && clockData?.tournament?.tournament_type === 'mystery_bounty' && <ChestStage key={tournamentId} id={tournamentId} />}
             <Head>
                 <title>Table {tableNum} | {venueName || 'Tablet'}</title>
                 <meta name="viewport" content="width=device-width, initial-scale=1" />

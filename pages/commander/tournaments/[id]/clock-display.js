@@ -21,6 +21,7 @@ import FloorStatusStrip from '../../../../src/components/commander/displays/Floo
  */
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
+const ChestStage = dynamic(() => import('../../../../src/components/commander/td/ChestStage'), { ssr: false });
 // Three physical pixels/module survive the clock stage compositor at short Fire TV viewports.
 const ClockQr = dynamic(() => import('../../../../src/components/commander/displays/WaitlistQr'), { ssr: false });
 import { useRouter } from 'next/router';
@@ -1633,6 +1634,7 @@ export default function ClockDisplay() {
 
   return (
     <>
+      {!previewParam && t.tournament_type === 'mystery_bounty' && <ChestStage key={id} id={id} />}
       <SEOHead title="Commander - Clock Display" description="Club Commander Poker Room Management Tool." noindex={true} />
 
       <InlineStyle css={`

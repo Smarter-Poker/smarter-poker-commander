@@ -1,3 +1,7 @@
+import dynamic from 'next/dynamic';
+const ChestStage = dynamic(() => import('../../../../src/components/commander/td/ChestStage'), { ssr: false });
+import { floorAnnouncement } from '../../../../src/lib/commander/floorAnnouncement';
+import { DirectorNav } from '../../../../src/components/commander/td/DirectorUI';
 /**
  * Tournament Director - Clock & Broadcast
  * /commander/td/[tournamentId]/clock
@@ -110,24 +114,6 @@ function findNextColorUpLocal(structure, currentIndex, remainingSeconds) {
   return null;
 }
 
-function buildLevelAnnouncement(row, displayLevel) {
-  if (!row) return '';
-  if (row.is_break) {
-    const dur = Number(row.duration ?? row.duration_minutes ?? 0);
-    return `Attention Players, Break Has Started. ${row.label || 'Scheduled Break'}${dur > 0 ? `, ${dur} Minutes` : ''}.`;
-  }
-  const sb = Number(row.small_blind || 0);
-  const bb = Number(row.big_blind || 0);
-  const ante = Number(row.ante || 0);
-  if (ante > 0 && bb > 0 && ante === bb) {
-    return `Level ${displayLevel}, Blinds ${sb.toLocaleString()} And ${bb.toLocaleString()} With A ${ante.toLocaleString()} Big Blind Ante.`;
-  }
-  if (ante > 0) {
-    return `Level ${displayLevel}, Blinds ${sb.toLocaleString()} And ${bb.toLocaleString()} With A ${ante.toLocaleString()} Ante.`;
-  }
-  return `Level ${displayLevel}, Blinds ${sb.toLocaleString()} And ${bb.toLocaleString()}.`;
-}
-
 const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
   typeof err === 'string' ? err : err?.message || fallback;
 
@@ -146,13 +132,6 @@ function parseTimeInputToSeconds(raw) {
   if (!Number.isFinite(minsOnly) || minsOnly < 0) return null;
   return Math.round(minsOnly * 60);
 }
-
-const NAV_ITEMS = [
-  { key: 'control', path: '' }, { key: 'tables', path: '/tables' },
-  { key: 'players', path: '/players' }, { key: 'payouts', path: '/payouts' },
-  { key: 'reports', path: '/reports' }, { key: 'clock', path: '/clock' },
-];
-const NAV_ICONS = { control: Trophy, tables: LayoutGrid, players: Users, payouts: DollarSign, reports: FileText, clock: Monitor };
 
 function formatClock(seconds) {
   const s = Number(seconds);
@@ -627,11 +606,11 @@ export default function TDClock() {
         for (let i = 0; i <= currentIdx && i < structure.length; i++) {
           if (!structure[i]?.is_break) displayNum += 1;
         }
-        const msg = buildLevelAnnouncement(row, displayNum || 1);
+        const msg = floorAnnouncement(row, displayNum || 1, null, row?.ante > 0 && Number(row.ante) === Number(row.big_blind));
         if (msg) {
           announceCustom(msg, {
             force: true,
-            clipKey: row?.is_break ? 'break_started' : 'level_up',
+            preferClip:false, disablePreRecorded:true,
             voiceId: announcerVoiceRef.current,
           });
         }
@@ -640,9 +619,9 @@ export default function TDClock() {
 
     if (manualBreakNow && !lastManualBreakRef.current) {
       if (paEnabledRef.current) {
-        announceCustom('Attention Players, Tournament Break Has Started.', {
-          force: true,
-          clipKey: 'break_started',
+        const minutes = floor?.clock?.clock_state?.break_minutes || floor?.tournament?.settings?.clock_state?.break_minutes;
+        if (minutes) announceCustom(floorAnnouncement(null, null, minutes), {
+          force: true, preferClip:false, disablePreRecorded:true,
           voiceId: announcerVoiceRef.current,
         });
       }
@@ -1296,6 +1275,7 @@ export default function TDClock() {
 
   return (
     <CommanderLayout title="Commander - Clock" backHref={`/commander/td/${tournamentId}`}>
+      {tournament.tournament_type === 'mystery_bounty' && <ChestStage key={tournamentId} id={tournamentId} />}
       <SEOHead
         title="Commander - Clock"
         description="Club Commander Poker Room Management Tool."
@@ -1989,22 +1969,7 @@ export default function TDClock() {
 
         {/* Bottom Nav (hidden in fullscreen) */}
         {!isFullscreen && (
-          <nav className="fixed bottom-0 left-0 right-0 bg-[#0A1829] border-t border-[#445E77] z-40">
-            <div className="flex items-center justify-around h-16 max-w-2xl mx-auto">
-              {NAV_ITEMS.map(item => {
-                const Icon = NAV_ICONS[item.key];
-                const isActive = item.key === 'clock';
-                return (
-                  <button key={item.key} onClick={() => navigateTo(item.path)}
-                    className={`flex flex-col items-center justify-center gap-0.5 w-16 h-14 rounded-lg ${isActive ? 'text-[#F2F7FF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'
-                      }`}>
-                    <Icon className="w-5 h-5" />
-                    <span className="text-[10px] font-medium capitalize">{item.key}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </nav>
+          <DirectorNav id={tournamentId} active="clock" footer />
         )}
       </div>
     

@@ -40,7 +40,7 @@ import {
   getActiveMixedGame,
   getMilestoneAnnouncement
 } from '../../../../src/lib/commander/tournamentAnalytics';
-import { summarizeMysteryBountyPool } from '../../../../src/lib/commander/mysteryBounty';
+import { publicMysteryCounts } from '../../../../src/lib/commander/mysteryBounty';
 import { sanitizePauseReason } from '../../../../src/lib/commander/announcementVoices';
 
 /**
@@ -799,6 +799,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           venue_name: venueDisplayBrand(tournament.poker_venues, tournament.venue_id).name,
             venue_logo_url: venueDisplayBrand(tournament.poker_venues, tournament.venue_id).logo_url,
           name: tournament.name,
+          tournament_type: tournament.tournament_type,
           status: tournament.status,
           current_level: currentLevel,
           current_entries: tournament.current_entries,
@@ -895,13 +896,8 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
             settings.game_variant || tournament.variant || 'nlh',
             Math.max(0, (displayLevelNumber(blindStructure, currentLevel) || 1) - 1)
           ),
-          mystery_bounty_summary: (settings.mystery_bounty?.tiers?.length || settings.mystery_bounty_envelopes?.length)
-            ? summarizeMysteryBountyPool(
-              settings.mystery_bounty?.tiers?.length
-                ? settings.mystery_bounty
-                : { tiers: settings.mystery_bounty_envelopes, draws: settings.mystery_bounty_draws || [] }
-            )
-            : null,
+          mystery_bounty_summary: publicMysteryCounts(settings.mystery_bounty?.tiers?.length
+            ? settings.mystery_bounty.tiers : settings.mystery_bounty_envelopes),
           milestone_cue: getMilestoneAnnouncement({
             currentRow: currentBlind,
             nextRow: nextBlind,
@@ -1791,7 +1787,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
     ) {
       // checkAndExecuteAutoBreak internally checks if re-entry period is over.
       // If it is and a table can break, it executes the break and returns receipt data.
-      autoBreakResult = await checkAndExecuteAutoBreak(tournamentId, updated);
+      autoBreakResult = await checkAndExecuteAutoBreak(tournamentId, updated, getSupabase());
     }
 
     // Non-blocking social feed milestone auto-publish on final_table / end

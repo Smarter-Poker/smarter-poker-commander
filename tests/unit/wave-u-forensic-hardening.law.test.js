@@ -447,51 +447,15 @@ describe('Wave U — Behavioral Verification Of Hard-Coded Root-Cause Fixes', ()
     expect(inserted).toBe(false);
   });
 
-  it('LAW U.8: mystery-bounty enforces atomic SQL CAS on updated_at and returns 409 CONFLICT on concurrent draw', async () => {
-    const eqCalls = [];
+  it('LAW U.8: mystery-bounty passes the expected version to the SQL lock and rejects forged draws', async () => {
+    const id = '00000000-0000-4000-a000-000000000010';
+    const updated_at = '2026-12-02T20:00:00.000Z';
+    const rpc = vi.fn(async () => ({error:{code:'P0001',message:'Refresh Before Saving'}}));
     const fakeSupabase = {
-      from(table) {
-        if (table === 'commander_tournaments') {
-          return {
-            select: () => ({
-              eq: () => ({
-                maybeSingle: async () => ({
-                  data: {
-                    id: 'trn-1',
-                    venue_id: 10,
-                    name: 'Mystery Event',
-                    updated_at: '2026-12-02T20:00:00.000Z',
-                    settings: {
-                      mystery_bounty: {
-                        enabled: true,
-                        tiers: [{ id: 't1', label: '$5,000 Top', amount: 5000, total_count: 1 }],
-                        draws: [],
-                      },
-                    },
-                  },
-                  error: null,
-                }),
-              }),
-            }),
-            update: () => {
-              const chain = {
-                eq(col, val) {
-                  eqCalls.push([col, val]);
-                  return chain;
-                },
-                select: () => ({
-                  // Simulate 0 rows matched because another TD updated the row first
-                  maybeSingle: async () => ({ data: null, error: null }),
-                }),
-              };
-              return chain;
-            },
-          };
-        }
-        return {};
-      },
+      from: () => ({select: () => ({eq: () => ({maybeSingle: async () =>
+        ({data:{id,venue_id:10,updated_at,tournament_type:'mystery_bounty',settings:{}}})
+      })})}),rpc
     };
-
     vi.doMock('../../src/lib/supabaseServerClient', () => ({ createClient: () => fakeSupabase }));
     vi.doMock('../../src/lib/commander/auth', () => ({
       guardStaff: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }),
@@ -503,14 +467,19 @@ describe('Wave U — Behavioral Verification Of Hard-Coded Root-Cause Fixes', ()
     const { default: handler } = await import('../../pages/api/tournaments/[id]/mystery-bounty.js');
     const req = {
       method: 'POST',
-      query: { id: 'trn-1' },
+      query: {id},
       headers: { 'if-match': '"2026-12-02T20:00:00.000Z"' },
       body: { action: 'draw', winner_name: 'Alice' },
     };
     const res = createMockRes();
     await handler(req, res);
 
-    expect(eqCalls).toContainEqual(['updated_at', '2026-12-02T20:00:00.000Z']);
+    expect(rpc).not.toHaveBeenCalled();
+    const stale = createMockRes();
+    await handler({...req,body:{action:'configure',tiers:[{amount:100,total_count:3}]}},stale);
+    expect(rpc).toHaveBeenCalledWith('commander_chest_action',expect.objectContaining({p_version:updated_at}));
+    expect(stale.statusCode).toBe(409);
+    expect(stale.body.error.code).toBe('CONFLICT');
     expect(res.statusCode).toBe(409);
     expect(res.body?.error?.code).toBe('CONFLICT');
   });

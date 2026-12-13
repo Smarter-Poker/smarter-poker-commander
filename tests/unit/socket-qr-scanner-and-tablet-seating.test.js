@@ -297,7 +297,7 @@ describe('3. Full-Suite Operational QR Wiring Contracts', () => {
     expect(read('pages/commander/members.js')).toContain('event?.defaultPrevented');
     expect(read('src/components/commander/cashier/CashierSecondaryModals.jsx')).toContain('e.currentTarget?.value');
     expect(read('pages/commander/dealer/[tableNumber].js')).toContain('e.currentTarget?.value');
-    expect(read('pages/commander/td/[tournamentId]/register.js')).toContain('e.currentTarget?.value');
+    expect(read('pages/commander/cashier/[tournamentId]/register.js')).toContain('e.currentTarget?.value');
     expect(read('pages/commander/kiosk.js')).toContain('handleScanCheckIn(e.currentTarget.value)');
     expect(read('vendor/commander-shared/src/components/commander/members/ScanMemberModal.jsx')).toContain('e.currentTarget?.value');
 
@@ -911,7 +911,8 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
     expect(read('pages/commander/cashier.js')).toContain('user_id: member.user_id || null');
     expect(read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx')).toContain('cashier-rapid-reg-toggle');
     expect(read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx')).toContain('entry?.entry_id || entry?.id');
-    expect(read('src/components/commander/td/TdQrActionBar.jsx')).toContain('td-rapid-reg-toggle');
+    expect(read('src/components/commander/td/TdQrActionBar.jsx')).not.toContain('td-rapid-reg-toggle');
+    expect(read('src/components/commander/td/TdQrActionBar.jsx')).not.toContain('/register');
     expect(read('src/components/commander/td/TdQrActionBar.jsx')).toContain('entry?.entry_id || entry?.id');
     expect(read('pages/api/dealer/player-scan-in.js')).toContain('ALREADY_SEATED_OTHER_TABLE');
     expect(read('pages/api/dealer/player-scan-in.js')).toContain('beginPromoIdempotency');

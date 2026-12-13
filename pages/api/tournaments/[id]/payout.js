@@ -419,7 +419,7 @@ export function calculateSatellitePayouts(pool, seatValue, seatsAwarded) {
  */
 export function bountyPortionPerEntry(tournament) {
   const type = tournamentType(tournament);
-  if (type !== 'bounty' && type !== 'pko') return 0;
+  if (type !== 'bounty' && type !== 'pko' && type !== 'mystery_bounty') return 0;
 
   const settings = tournamentSettings(tournament);
   if (settings.bounty && settings.bounty.on_top === true) return 0;
@@ -466,6 +466,7 @@ export function pkoSplit(bountyValue) {
  * Returns null when the tournament pays no bounties.
  */
 export function bountyAwardFor(tournament, bustedBountyValue) {
+  if (tournamentType(tournament) === 'mystery_bounty') return null;
   const type = tournamentType(tournament);
   if (type === 'pko') {
     const head = Math.max(0, Number(bustedBountyValue) || 0);

@@ -53,6 +53,23 @@ describe('GET /api/tournaments/[id]/clock?include=chips', () => {
     expect(res.body.data.chips.players[0]).toMatchObject({ table_number: 1, seat_number: 4, chips: 52000 });
   });
 
+  it('publishes counts without exposing the draw history or prize inventory on the clock', async () => {
+    const event = harness.db.tables.commander_tournaments[0];
+    event.tournament_type = 'mystery_bounty';
+    const tiers = [{ amount: 250, total_count: 4, drawn_count: 1, label: 'Private tier' }];
+    const draws = [{ winner_name: 'Patricia Longname', drawn_by: 'private-staff', winner_entry_id: 'private-id' }];
+    for (const settings of [{ mystery_bounty: { tiers, draws } },
+      { mystery_bounty_envelopes: tiers, mystery_bounty_draws: draws }]) {
+      event.settings = settings;
+      const res = await get();
+      expect(res.statusCode).toBe(200);
+      expect(res.body.data.meta.mystery_bounty_summary).toEqual({
+        total_envelopes: 4, drawn_envelopes: 1, remaining_envelopes: 3
+      });
+      expect(JSON.stringify(res.body)).not.toMatch(/Longname|private-staff|private-id|Private tier/);
+    }
+  });
+
   it('restricted: staff of another room get aliases', async () => {
     const res = await get(await staffHeader(TD_B));
     expect(res.statusCode).toBe(200);

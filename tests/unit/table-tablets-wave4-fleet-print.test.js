@@ -4,7 +4,7 @@
  * - Printable All-Tables Pairing QR Wall Sheet (FleetPairingQrSheetModal.jsx)
  * - Fleet Telemetry Badges & Quick Power Actions (table-tablets.js & TabletFleetPanels.jsx)
  * - Move Slip Print, Runner Queue & Mark Absent / Blinded-Off (TableTabletModals.jsx & table-tablets.js)
- * - Cage & TD Auto-Print Seat Tickets (CashierSeatAndTournamentModal.jsx & td/[tournamentId]/register.js)
+ * - Cage & TD Auto-Print Seat Tickets (CashierSeatAndTournamentModal.jsx & cashier/[tournamentId]/register.js)
  * - TD Tables & TD Players Visibility + Batch Verify (td/[tournamentId]/tables.js & players.js)
  * - #SMARTERDESIGN Palette, Zero Em-Dash, Title Case & Satin Primitive Invariants
  */
@@ -486,8 +486,8 @@ describe('4. Cage & TD Auto-Print Seat Tickets & TD Tables / Players Enhancement
     expect(src).not.toMatch(/<SatinChip[^>]*\bactive=/);
   });
 
-  it('td/[tournamentId]/register.js wires formatSeatAssignmentSlip, inline Print Seat Ticket SatinButton, auto_print_seat_ticket, and keeps e.currentTarget?.value', () => {
-    const src = read('pages/commander/td/[tournamentId]/register.js');
+  it('cashier/[tournamentId]/register.js wires formatSeatAssignmentSlip, inline Print Seat Ticket SatinButton, auto_print_seat_ticket, and keeps e.currentTarget?.value', () => {
+    const src = read('pages/commander/cashier/[tournamentId]/register.js');
     expect(src).toContain('formatSeatAssignmentSlip');
     expect(src).toContain('Print Seat Ticket');
     expect(src).toContain('extractTabletOps(payload)?.auto_print_seat_ticket === true');
@@ -524,7 +524,7 @@ describe('5. #SMARTERDESIGN Palette, Zero Em-Dash & Satin Guardrails Across All 
     'src/components/commander/tablets/TableTabletModals.jsx',
     'src/components/commander/tablets/FleetPairingQrSheetModal.jsx',
     'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx',
-    'pages/commander/td/[tournamentId]/register.js',
+    'pages/commander/cashier/[tournamentId]/register.js',
     'pages/commander/td/[tournamentId]/tables.js',
     'pages/commander/td/[tournamentId]/players.js',
     'src/lib/commander/receiptTemplates.js',

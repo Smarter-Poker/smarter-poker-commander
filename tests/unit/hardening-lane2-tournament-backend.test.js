@@ -501,7 +501,7 @@ afterEach(() => {
 });
 
 describe('1. player-scan-in.js concurrency guards, 23505->409, late_reg gates, already_registered, and auditActor FK safety', () => {
-  it('emits already_registered: true for Case A (seated) and Case B (unseated), and false ONLY for Case D (walk-up)', async () => {
+  it('emits already_registered: true for Case A (seated) and Case B (unseated), and denies Case D (walk-up)', async () => {
     seedLane2Room();
     const floorHeaders = await staffHeader(FLOOR_STAFF);
 
@@ -525,15 +525,14 @@ describe('1. player-scan-in.js concurrency guards, 23505->409, late_reg gates, a
     expect(caseB.body.data.action).toBe('seated_and_verified');
     expect(caseB.body.data.already_registered).toBe(true);
 
-    // Case D: Walkup Wendy not registered -> already_registered: false
+    // Case D: Walkup Wendy not registered -> cage only
     const caseD = await call(playerScanIn, {
       method: 'POST',
       headers: floorHeaders,
       body: { qr_code: 'CMD-301-WENDY', table_number: 3 },
     });
-    expect(caseD.statusCode).toBe(200);
-    expect(caseD.body.data.action).toBe('registered_and_seated');
-    expect(caseD.body.data.already_registered).toBe(false);
+    expect(caseD.statusCode).toBe(403);
+    expect(caseD.body.error.code).toBe('CAGE_REQUIRED');
   });
 
   it('Case A & Case B return 409 ENTRY_STATE_CHANGED (no TypeError, no resurrection) when concurrently eliminated before UPDATE', async () => {
@@ -598,8 +597,8 @@ describe('1. player-scan-in.js concurrency guards, 23505->409, late_reg gates, a
       headers: floorHeaders,
       body: { qr_code: 'CMD-301-WENDY', table_number: 3 },
     });
-    expect(nullStructRes.statusCode).toBe(409);
-    expect(nullStructRes.body.error.code).toBe('REGISTRATION_CLOSED');
+    expect(nullStructRes.statusCode).toBe(403);
+    expect(nullStructRes.body.error.code).toBe('CAGE_REQUIRED');
 
     // late_reg_open === false rejects walk-up even inside level window
     tourn.current_level = 0;
@@ -609,8 +608,8 @@ describe('1. player-scan-in.js concurrency guards, 23505->409, late_reg gates, a
       headers: floorHeaders,
       body: { qr_code: 'CMD-301-WENDY', table_number: 3 },
     });
-    expect(flagClosedRes.statusCode).toBe(409);
-    expect(flagClosedRes.body.error.code).toBe('REGISTRATION_CLOSED');
+    expect(flagClosedRes.statusCode).toBe(403);
+    expect(flagClosedRes.body.error.code).toBe('CAGE_REQUIRED');
   });
 
   it('guards cash 1-tap move against concurrently ended sessions (409) and maps cash insert 23505 to 409 SEAT_OCCUPIED with time rollback', async () => {
@@ -1115,7 +1114,7 @@ describe('5. Audit Actor FK Safety, register.js late_reg_open & unregister broad
     const regBlocked = await call(registerHandler, {
       method: 'POST',
       query: { id: TOURN_UUID },
-      headers: floorHeaders,
+      headers: await staffHeader(CASHIER_STAFF),
       body: { player_name: 'Late Larry', payment_method: 'cash' },
     });
     expect(regBlocked.statusCode).toBe(400);

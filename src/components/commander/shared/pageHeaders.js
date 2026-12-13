@@ -104,7 +104,7 @@ export const PAGE_HEADERS = {
   '/commander/td/[tournamentId]/dealers': { title: 'Dealer Rotation', art: 'commander-dealer-rotation', toolSeal: 'dealer-rotation', parent: 'Tournament Director' },
   '/commander/td/[tournamentId]/payouts': { title: 'Payouts', art: 'training-rake-solutions', toolSeal: 'reports-revenue', parent: 'Tournament Director' },
   '/commander/td/[tournamentId]/players': { title: 'Players', art: 'training-multiway-preflop', toolSeal: 'members', parent: 'Tournament Director' },
-  '/commander/td/[tournamentId]/register': { title: 'Register Player', art: 'preflop-tutorial', parent: 'Tournament Director' },
+  '/commander/cashier/[tournamentId]/register': { title: 'Register Player', art: 'preflop-tutorial', parent: 'Cage' },
   '/commander/td/[tournamentId]/reports': { title: 'Reports', art: 'training-icm-simulator', toolSeal: 'reports', parent: 'Tournament Director' },
   '/commander/td/[tournamentId]/results': { title: 'Final Results', art: 'pnm-series', parent: 'Tournament Director' },
   '/commander/td/[tournamentId]/tables': { title: 'Tables', art: 'training-final-table-sim', toolSeal: 'tables', parent: 'Tournament Director' },

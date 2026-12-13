@@ -1,3 +1,4 @@
+import { DirectorNav } from '../../../../src/components/commander/td/DirectorUI';
 import { readActiveReceiptVenueBrand } from '../../../../src/lib/commander/receiptVenueBrand';
 /**
  * Tournament Director - Final Results / End Of Event
@@ -28,6 +29,7 @@ import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import CagePayoutsCard from '../../../../src/components/commander/tournaments/CagePayoutsCard';
 import { isEntryPaid, entryPayoutStatus } from '../../../../src/lib/commander/payoutPayments';
+import { tournamentCageRows } from '../../../../src/lib/commander/tournamentCageRows';
 import { assessW2G, entryTotalInvested, W2G_NET_THRESHOLD } from '../../../../src/lib/commander/taxEvents';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../../src/lib/commander/apiShape';
@@ -37,20 +39,6 @@ import {
     autoPrintReceipt,
 } from '../../../../src/lib/commander/receiptTemplates';
 import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
-
-const NAV_ITEMS = [
-    { key: 'control', label: 'Control', path: '' },
-    { key: 'tables', label: 'Tables', path: '/tables' },
-    { key: 'players', label: 'Players', path: '/players' },
-    { key: 'payouts', label: 'Payouts', path: '/payouts' },
-    { key: 'reports', label: 'Reports', path: '/reports' },
-    { key: 'clock', label: 'Clock', path: '/clock' },
-];
-
-const NAV_ICONS = {
-    control: Trophy, tables: LayoutGrid, players: Users,
-    payouts: DollarSign, reports: FileText, clock: Monitor
-};
 
 const ACTIVE_STATUSES = ['seated', 'active', 'bagged'];
 
@@ -335,7 +323,10 @@ export default function TDResults() {
         return [...finished, ...projected].sort((a, b) => a.position - b.position);
     }, [liveEntries, payoutData, dealTable, wonSeatAt, tournament]);
 
-    const w2gRows = useMemo(() => standings
+    const cageRows = useMemo(() => tournament?.tournament_type === 'mystery_bounty'
+        ? tournamentCageRows(tournament, liveEntries)
+        : standings.filter(row => Number(row.amount) > 0), [standings, tournament, liveEntries]);
+    const w2gRows = useMemo(() => cageRows
         .map(r => ({ row: r, assessment: assessW2G({ grossPayout: r.amount, totalInvested: r.invested }) }))
         .filter(x => x.assessment.reportable)
         .sort((a, b) => b.assessment.net - a.assessment.net)
@@ -347,7 +338,7 @@ export default function TDResults() {
             gross: assessment.gross,
             buy_in: assessment.buy_in,
             net: assessment.net
-        })), [standings]);
+        })), [cageRows]);
 
     const bountyStandings = useMemo(() => {
         if (!(Number(payoutData?.bounty_pool) > 0)) return [];
@@ -367,11 +358,6 @@ export default function TDResults() {
     const totalPaid = standings.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
     const isCompleted = tournament?.status === 'completed';
     const hasProjected = standings.some(r => r.projected);
-
-    const cageRows = useMemo(
-        () => standings.filter(r => Number(r.amount) > 0),
-        [standings]
-    );
 
     // ── Finalize ──────────────────────────────────────────────────────────
     const finalize = async () => {
@@ -1187,21 +1173,7 @@ export default function TDResults() {
                     </div>
                 </nav>
                 ) : (
-                <nav className="fixed bottom-0 left-0 right-0 bg-[#0A1829] border-t border-[#445E77] z-40 no-print">
-                    <div className="flex items-center justify-around h-16 max-w-2xl mx-auto">
-                        {NAV_ITEMS.map(item => {
-                            const Icon = NAV_ICONS[item.key];
-                            const isActive = item.key === 'reports';
-                            return (
-                                <button key={item.key} onClick={() => navigateTo(item.path)}
-                                    className={`flex flex-col items-center justify-center gap-0.5 w-14 h-14 rounded-lg ${isActive ? 'text-[#F2F7FF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'}`}>
-                                    <Icon className="w-5 h-5" />
-                                    <span className="text-xs font-medium">{item.label}</span>
-                                </button>
-                            );
-                        })}
-                    </div>
-                </nav>
+                <DirectorNav id={tournamentId} active="results" footer />
                 )}
             </div>
         </CommanderLayout>

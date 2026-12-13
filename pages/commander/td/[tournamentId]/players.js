@@ -594,104 +594,6 @@ export default function TDPlayers() {
     finally { setActionLoading(null); }
   };
 
-  // One-tap re-entry directly from an eliminated player row
-  const performQuickReentry = async (player) => {
-    if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
-    setActionLoading('reentry');
-    try {
-      const attempt = await registrationAttempt(tournamentId, player.user_id || player.player_name.trim().toLowerCase(), player.entry_id);
-      const res = await safety.write(`/api/commander/tournaments/${tournamentId}/register`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          player_id: player.user_id || null,
-          player_name: player.player_name,
-          is_reentry: true, registration_id: attempt.id,
-          reentry_of: player.entry_id
-        })
-      });
-      const json = await res.json().catch(() => null);
-      if (res.ok && json?.success) {
-        const d = apiData(json);
-        const seat = d.seat_assignment;
-        const entry = d.entry || {};
-        let staffMeta = {};
-        let venueMeta = {};
-        try { staffMeta = JSON.parse(localStorage.getItem('commander_staff') || '{}') || {}; } catch { /* ignore */ }
-        try { venueMeta = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; } catch { /* ignore */ }
-        const recNum = ticketNumber(entry.id);
-        const resolvedVenueName = staffMeta.venue_name || venueMeta.name || floor?.tournament?.venue_name || floor?.venue?.name || club?.name || 'Poker Room';
-        const reentryReceipt = {
-          venue_name: receiptClubName || resolvedVenueName,
-          venueName: receiptClubName || resolvedVenueName,
-          venue_logo_url: receiptClubLogo || venueMeta.logo_url || staffMeta.venue_logo_url || '',
-          venue_city: staffMeta.venue_city || venueMeta.city || '',
-          venue_state: staffMeta.venue_state || venueMeta.state || '',
-          tournament_name: floor?.tournament?.name || 'Tournament',
-          flight_name: floor?.tournament?.flight_label || floor?.tournament?.flight_name || '',
-          scheduled_start: floor?.tournament?.scheduled_start || null,
-          starting_chips: floor?.tournament?.starting_chips || 0,
-          player_name: player.player_name || 'Player',
-          player_id: player.member_number || player.user_id || '',
-          buyin_amount: floor?.tournament?.buyin_amount || 0,
-          buyin_fee: floor?.tournament?.buyin_fee || 0,
-          dealer_addon: floor?.tournament?.dealer_addon || floor?.tournament?.staff_bonus || 0,
-          buyin_method: 'CASH',
-          table_number: seat?.table_number ?? entry.table_number ?? '',
-          seat_number: seat?.seat_number ?? entry.seat_number ?? '',
-          is_alternate: Boolean(d.is_alternate),
-          alternate_number: entry.queue_position ?? d.alternate_number ?? '',
-          entry_number: recNum,
-          staff_name: staffMeta.name || staffMeta.display_name || '',
-          receipt_num: recNum,
-          timestamp: new Date().toISOString()
-        };
-        const cfg = floor?.tournament?.settings?.receipts || { player: true, dealer: true, cage: true };
-        const copyLabels = resolveConfiguredReceiptCopies('tournament', [
-          ...(cfg.player !== false ? ['CUSTOMER COPY'] : []),
-          ...(cfg.dealer !== false ? ['DEALER COPY'] : []),
-          ...(cfg.cage !== false ? ['CASINO COPY'] : []),
-        ]);
-        if (copyLabels.length > 0) {
-          const receipts = copyLabels.map(copyLabel => ({ ...reentryReceipt, copyLabel }));
-          const html = buildBuyinReceiptsHtml(receipts, {
-            title: `Re-Entry Receipt, ${player.player_name}`,
-            copies: ['CUSTOMER COPY']
-          });
-          const thermalReceipts = buildThermalReceiptsForJob({ job_type: 'buyin', payload: { receipts } });
-          autoPrintReceipt({
-            html,
-            thermalReceipts,
-            title: `Re-Entry Receipt, ${player.player_name}`,
-            role: 'tournament',
-            receiptKind: 'buyin',
-            disableDualCopy: true,
-            playerName: player.player_name || '',
-            dedupeKey: entry.id ? `reentry:${entry.id}` : '',
-          }).catch(() => {});
-        }
-        setToast({
-          type: 'success',
-          text: d.is_alternate
-            ? `${player.player_name} Re-Entered On The Alternates List.`
-            : seat?.table_number && seat?.seat_number
-              ? `${player.player_name} Re-Entered At Table ${seat.table_number} Seat ${seat.seat_number}.`
-              : `${player.player_name} Re-Entered.`
-        });
-        setSelectedPlayer(null);
-        await fetchFloor();
-        broadcastChange('tournaments');
-      } else {
-        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Re-Entry Failed.') });
-      }
-    } catch (err) {
-      console.warn(err);
-      setToast({ type: 'error', text: 'Re-Entry Failed. Check Console.' });
-    } finally {
-      setActionLoading(null);
-    }
-  };
-
   // Reprint / queue thermal seat ticket for an active seated player
   const performPrintSeatCard = async (player) => {
     setActionLoading('print-seat');
@@ -1037,7 +939,7 @@ export default function TDPlayers() {
         {/* Header */}
         <PageBar
           title="Players"
-          summary="Everyone Entered In This Tournament With Their Table, Seat, Chips And Status. Search By Name Or Filter By Status, Then Tap A Player To Move Them, Assign A Seat, Update Chips, Rebuy, Add On, Eliminate Or Re-Enter."
+          summary="Everyone Entered In This Tournament With Their Table, Seat, Chips And Status. Search By Name Or Filter By Status, Then Tap A Player To Move Them, Assign A Seat, Update Chips, Rebuy, Add On, Or Eliminate."
           status={`${floor?.tournament?.name || 'Tournament'} · ${liveSeatedCount} Active${pendingVerifyCount > 0 ? `, ${pendingVerifyCount} Pending Verify` : ''}${baggedCount > 0 ? `, ${baggedCount} Bagged` : ''}, ${allPlayers.length} Total`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         />
@@ -1150,8 +1052,8 @@ export default function TDPlayers() {
         <div className={styles.quick}>
           <PhotoKey art="players" title="In Play" value={liveSeatedCount} pressed={filter === 'active'} onClick={() => setFilter(filter === 'active' ? 'all' : 'active')} />
           <PhotoKey art="commander-waitlist-desk" title="Alternates" value={alternateCount} pressed={filter === 'alternate'} onClick={() => setFilter(filter === 'alternate' ? 'all' : 'alternate')} />
-          <PhotoKey art="commander-chip-counts" title="Add Player" detail="Entry & Re-Entry" onClick={() => navigateTo('/register')} />
-          <PhotoKey art="cashier" title="Print Receipt" detail="Find A Ticket" onClick={() => setTask({mode:'print'})} />
+          <PhotoKey art="training-multi-table" title="Seat Assignment" detail="Find A Player" onClick={() => setTask({mode:'move'})} />
+          <PhotoKey art="receipts" title="Print Receipt" detail="Find A Ticket" onClick={() => setTask({mode:'print'})} />
         </div>
         {/* Search */}
         <div className="min-w-0">
@@ -1423,11 +1325,6 @@ export default function TDPlayers() {
                 )}
                 {selectedPlayer.status === 'eliminated' && (
                   <>
-                    <ActionBtn icon={RotateCcw} label="Quick Re-Enter Now" color="#F2F7FF"
-                      loading={actionLoading === 'reentry'}
-                      onClick={() => performQuickReentry(selectedPlayer)} />
-                    <ActionBtn icon={UserPlus} label="Re-Enter With Payment Options" color="#F2F7FF"
-                      onClick={() => navigateTo(`/register?reentry=${selectedPlayer.entry_id}`)} />
                     <ActionBtn icon={Undo2} label="Undo Elimination" color="#F2F7FF"
                       loading={actionLoading === 'restore'}
                       onClick={() => performRestore(selectedPlayer)} />

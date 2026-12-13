@@ -643,7 +643,7 @@ describe('4. Source Contracts — Zero Tiny Popups, Cross-Browser Camera QR & Ca
       'pages/commander/table-tablets.js',
       'pages/commander/displays/tables.js',
       'pages/commander/kiosk.js',
-      'pages/commander/td/[tournamentId]/register.js',
+      'pages/commander/cashier/[tournamentId]/register.js',
     ]) {
       const src = read(file);
       expect(src, `${file} must install zxing-wasm QR fallback`).toContain('registerQrFallback');
@@ -660,7 +660,7 @@ describe('4. Source Contracts — Zero Tiny Popups, Cross-Browser Camera QR & Ca
       'pages/commander/members.js',
       'pages/commander/cashier.js',
       'pages/commander/dealer/[tableNumber].js',
-      'pages/commander/td/[tournamentId]/register.js',
+      'pages/commander/cashier/[tournamentId]/register.js',
     ]) {
       expect(read(file), `${file} must listen for HARDWARE_SCAN_EVENT`).toContain('HARDWARE_SCAN_EVENT');
     }

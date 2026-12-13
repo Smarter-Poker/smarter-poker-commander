@@ -7,6 +7,7 @@
  * Auto-Stories: Creates "Just registered" story
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
+import { denyUnlessRole, CASHIER_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import {
@@ -61,6 +62,7 @@ export default async function handler(req, res) {
     const { id } = req.query;
 
     if (req.method === 'POST') {
+      if (denyUnlessRole(res, _staff, CASHIER_ROLES, 'Cage Registration')) return;
       return handleRegister(req, res, id, _staff);
     } else if (req.method === 'DELETE') {
       return handleUnregister(req, res, id, _staff);

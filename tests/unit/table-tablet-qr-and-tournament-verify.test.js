@@ -690,32 +690,23 @@ describe('3. POST /api/dealer/player-scan-in (Tournament & Cash)', () => {
     expect(caseC.statusCode).toBe(409);
     expect(caseC.body.error.code).toBe('ALREADY_SEATED_OTHER_TABLE');
 
-    // Case D: Walk-up not yet registered (Wendy) -> device refused 403 STAFF_REQUIRED_FOR_REGISTRATION;
-    // staff session registers + seats + verifies active!
+    // Case D: Walk-up not yet registered (Wendy) -> device refused 403 CAGE_REQUIRED;
+    // a staff session also has to refer a walk-up to the cage.
     const caseDDevice = await call(playerScanIn, {
       method: 'POST',
       headers: { 'x-device-credential': tokT3 },
       body: { qr_code: 'CMD-101-WENDY', table_number: 3, seat_number: 4 },
     });
     expect(caseDDevice.statusCode).toBe(403);
-    expect(caseDDevice.body.error.code).toBe('STAFF_REQUIRED_FOR_REGISTRATION');
+    expect(caseDDevice.body.error.code).toBe('CAGE_REQUIRED');
 
     const caseD = await call(playerScanIn, {
       method: 'POST',
       headers: await staffHeader(DEALER_A),
       body: { qr_code: 'CMD-101-WENDY', table_number: 3, seat_number: 4 },
     });
-    expect(caseD.statusCode).toBe(200);
-    expect(caseD.body.data).toMatchObject({
-      mode: 'tournament',
-      action: 'registered_and_seated',
-      status: 'active',
-      verified: true,
-      table_number: 3,
-      seat_number: 4,
-      current_chips: 25000,
-      cage_settlement_pending: true,
-    });
+    expect(caseD.statusCode).toBe(403);
+    expect(caseD.body.error.code).toBe('CAGE_REQUIRED');
 
     // Unlinked tournament table -> 409 TOURNAMENT_NOT_LINKED
     const unlinked = await call(playerScanIn, {
@@ -1371,7 +1362,7 @@ describe('7. Adversarial Security Hardening Regressions (Findings 1-8, 9.2, 9.3)
     expect(bagRes.statusCode).toBe(409);
     expect(bagRes.body.error.code).toBe('BAGGED_REQUIRES_DAY_RESUME');
 
-    // Eliminated player on Case D -> 409 REENTRY_USE_REGISTER_FLOW (preserves finish_position / freezeout)
+    // Eliminated player on Case D -> 403 CAGE_REQUIRED (preserves finish_position / freezeout)
     db.tables.commander_tournament_entries.at(-1).status = 'eliminated';
     db.tables.commander_tournament_entries.at(-1).finish_position = 12;
     const elimRes = await call(playerScanIn, {
@@ -1379,10 +1370,10 @@ describe('7. Adversarial Security Hardening Regressions (Findings 1-8, 9.2, 9.3)
       headers: dealerHeaders,
       body: { qr_code: 'CMD-101-WENDY', table_number: 3 },
     });
-    expect(elimRes.statusCode).toBe(409);
-    expect(elimRes.body.error.code).toBe('REENTRY_USE_REGISTER_FLOW');
+    expect(elimRes.statusCode).toBe(403);
+    expect(elimRes.body.error.code).toBe('CAGE_REQUIRED');
 
-    // Daily spending limit exceeded on Case D (Cash Carter buyin+fee = 180 > daily_limit 100) -> 403 LIMIT_EXCEEDED
+    // Daily spending limit exceeded on Case D (Cash Carter buyin+fee = 180 > daily_limit 100) -> 403 CAGE_REQUIRED
     db.tables.commander_spending_limits.push({
       id: 'lim-carter',
       player_id: USER_CASH_UUID,
@@ -1394,17 +1385,17 @@ describe('7. Adversarial Security Hardening Regressions (Findings 1-8, 9.2, 9.3)
       body: { qr_code: 'CMD-101-CARTER', table_number: 3 },
     });
     expect(limitRes.statusCode).toBe(403);
-    expect(limitRes.body.error.code).toBe('LIMIT_EXCEEDED');
+    expect(limitRes.body.error.code).toBe('CAGE_REQUIRED');
 
-    // Spending limit DB failure -> fail-closed 503
+    // Spending limit DB failure -> still cage only
     db.failTables.commander_spending_limits = true;
     const failLimRes = await call(playerScanIn, {
       method: 'POST',
       headers: dealerHeaders,
       body: { qr_code: 'CMD-101-CARTER', table_number: 3 },
     });
-    expect(failLimRes.statusCode).toBe(503);
-    expect(failLimRes.body.error.code).toBe('GATE_CHECK_FAILED');
+    expect(failLimRes.statusCode).toBe(403);
+    expect(failLimRes.body.error.code).toBe('CAGE_REQUIRED');
   });
 
   it('Finding 4: session-action tournament_chip_update enforces staff-only & table-staff RBAC, live tournament & entry, chip_corrections history, and audit log', async () => {

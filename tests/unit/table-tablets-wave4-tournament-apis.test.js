@@ -1311,7 +1311,7 @@ describe('5. POST /api/dealer/player-scan-in (Per-Venue Free-Roll Walk-Up Opt-In
       body: { qr_code: 'CMD-101-WENDY', table_number: 3 },
     });
     expect(paidRes.statusCode).toBe(403);
-    expect(paidRes.body.error.code).toBe('STAFF_REQUIRED_FOR_REGISTRATION');
+    expect(paidRes.body.error.code).toBe('CAGE_REQUIRED');
 
     // Fee-only ($0 buyin + $10 fee) is STILL a paid event -> refused 403!
     const freeroll = db.tables.commander_tournaments.find((t) => t.id === FREEROLL_UUID);
@@ -1323,7 +1323,7 @@ describe('5. POST /api/dealer/player-scan-in (Per-Venue Free-Roll Walk-Up Opt-In
       body: { qr_code: 'CMD-101-WENDY', table_number: 7 },
     });
     expect(feeOnlyRes.statusCode).toBe(403);
-    expect(feeOnlyRes.body.error.code).toBe('STAFF_REQUIRED_FOR_REGISTRATION');
+    expect(feeOnlyRes.body.error.code).toBe('CAGE_REQUIRED');
 
     // Bounty-only ($0 buyin + $0 fee + $25 bounty) is STILL a paid event -> refused 403!
     freeroll.buyin_fee = 0;
@@ -1334,21 +1334,21 @@ describe('5. POST /api/dealer/player-scan-in (Per-Venue Free-Roll Walk-Up Opt-In
       body: { qr_code: 'CMD-101-WENDY', table_number: 7 },
     });
     expect(bountyOnlyRes.statusCode).toBe(403);
-    expect(bountyOnlyRes.body.error.code).toBe('STAFF_REQUIRED_FOR_REGISTRATION');
+    expect(bountyOnlyRes.body.error.code).toBe('CAGE_REQUIRED');
   });
 
-  it('refuses $0 freeroll device walk-up when venue opted out (403) or settings fail (503), and allows when explicitly opted in while preserving reentry/capacity/self-exclusion guards', async () => {
+  it('rejects walk-up registration even for opted-in freerolls and during settings outages', async () => {
     const db = seedWave4Room();
     const tokT7 = mintTablet(VENUE_A, 7, 1);
 
-    // 1. Default opt-out -> 403 STAFF_REQUIRED_FOR_REGISTRATION
+    // 1. Default opt-out -> 403 CAGE_REQUIRED
     const optOut = await call(playerScanIn, {
       method: 'POST',
       headers: { 'x-device-credential': tokT7 },
       body: { qr_code: 'CMD-101-WENDY', table_number: 7 },
     });
     expect(optOut.statusCode).toBe(403);
-    expect(optOut.body.error.code).toBe('STAFF_REQUIRED_FOR_REGISTRATION');
+    expect(optOut.body.error.code).toBe('CAGE_REQUIRED');
 
     // 2. Settings lookup DB error -> fail closed 503
     db.failTables.commander_venue_settings = true;
@@ -1360,35 +1360,17 @@ describe('5. POST /api/dealer/player-scan-in (Per-Venue Free-Roll Walk-Up Opt-In
     expect(errRes.statusCode).toBe(503);
     delete db.failTables.commander_venue_settings;
 
-    // 3. Enable opt-in -> paired device registers Wendy into $0 freeroll cleanly
+    // 3. Enable opt-in -> the device still cannot register a player
     db.tables.commander_venue_settings[0].desk_customization.tablet_ops.allow_freeroll_tablet_walkup_reg = true;
     const okRes = await call(playerScanIn, {
       method: 'POST',
       headers: { 'x-device-credential': tokT7 },
       body: { qr_code: 'CMD-101-WENDY', table_number: 7, seat_number: 2 },
     });
-    expect(okRes.statusCode).toBe(200);
-    expect(okRes.body.data).toMatchObject({
-      mode: 'tournament',
-      action: 'registered_and_seated',
-      tournament_id: FREEROLL_UUID,
-      table_number: 7,
-      seat_number: 2,
-      cage_settlement_pending: false,
-      verified: true,
-    });
-    const created = db.tables.commander_tournament_entries.find(
-      (e) => e.tournament_id === FREEROLL_UUID && e.player_name === 'Walkup Wendy'
-    );
-    expect(created.registration_method).toBe('walk_in');
-    expect(created.metadata.registered_via).toBe('tablet_freeroll_qr');
-    const walkupAudit = db.tables.commander_audit_logs.find(
-      (l) => l.action === 'tournament_player_walkup_registered' && l.target_id === String(created.id)
-    );
-    expect(walkupAudit.actor_type).toBe('api');
-    expect(walkupAudit.metadata.registration_method).toBe('tablet_freeroll_qr');
+    expect(okRes.statusCode).toBe(403);
+    expect(okRes.body.error.code).toBe('CAGE_REQUIRED');
 
-    // 4. Previously eliminated player -> still blocked with 409 REENTRY_USE_REGISTER_FLOW
+    // 4. Previously eliminated player -> still blocked with 403 CAGE_REQUIRED
     db.tables.commander_tournament_entries.push({
       id: '22222222-2222-4222-8222-222222222299',
       tournament_id: FREEROLL_UUID,
@@ -1402,8 +1384,8 @@ describe('5. POST /api/dealer/player-scan-in (Per-Venue Free-Roll Walk-Up Opt-In
       headers: { 'x-device-credential': tokT7 },
       body: { qr_code: 'CMD-101-BEN', table_number: 7 },
     });
-    expect(reentryBlocked.statusCode).toBe(409);
-    expect(reentryBlocked.body.error.code).toBe('REENTRY_USE_REGISTER_FLOW');
+    expect(reentryBlocked.statusCode).toBe(403);
+    expect(reentryBlocked.body.error.code).toBe('CAGE_REQUIRED');
 
     // 5. Self-excluded member -> still blocked 403
     const exclBlocked = await call(playerScanIn, {

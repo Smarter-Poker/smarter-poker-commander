@@ -3,11 +3,10 @@
  *
  * Dynamically loaded (ssr: false) on /commander/td/[tournamentId] so scanning any
  * player QR card on the TD Control Center immediately pulls up their entry with
- * 1-tap Register, Re-Entry, Rebuy, Add-On, Eliminate, or Thermal Seat Card Print.
+ * 1-tap Rebuy, Add-On, Eliminate, or Thermal Seat Card Print.
  */
 import useClubBranding from '../../../lib/commander/useClubBranding';
 import { useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/router';
 import {
   CheckCircle2, ExternalLink, Loader2, PlusCircle, Printer, QrCode, RefreshCw,
   Skull, Trophy, X,
@@ -30,14 +29,11 @@ export default function TdQrActionBar({
   onRefresh,
 }) {
   const { clubName: receiptClubName, logoUrl: receiptClubLogo } = useClubBranding();
-  const router = useRouter();
   const [scannedMember, setScannedMember] = useState(null);
   const [entry, setEntry] = useState(null);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
-  const [rapidReg, setRapidReg] = useState(false);
-  const [rapidRegCount, setRapidRegCount] = useState(0);
   const mountedRef = useRef(true);
   const inFlightRef = useRef(false);
   const scanCtrlRef = useRef(null);
@@ -134,7 +130,7 @@ export default function TdQrActionBar({
     };
   }, [tournamentId, venueId]);
 
-  if (!scannedMember && !errorMsg && !busy && !rapidReg) return null;
+  if (!scannedMember && !errorMsg && !busy) return null;
 
   const fullName = scannedMember
     ? `${scannedMember.first_name || ''} ${scannedMember.last_name || ''}`.trim() || 'Member'
@@ -152,24 +148,9 @@ export default function TdQrActionBar({
     setStatusMsg('');
     try {
       const entryId = entry?.entry_id || entry?.id || null;
-      const linkedUserId =
-        scannedMember.user_id && String(scannedMember.user_id) !== String(scannedMember.id || '')
-          ? scannedMember.user_id
-          : null;
       let url = '';
       let body = {};
-      if (kind === 'register' || kind === 'reentry') {
-        url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/register`;
-        body = {
-          ...(scannedMember.qr_code ? { qr_code: scannedMember.qr_code } : {}),
-          ...(linkedUserId ? { player_id: linkedUserId } : {}),
-          ...(scannedMember.id ? { member_id: scannedMember.id } : {}),
-          player_name: fullName,
-          ...(scannedMember.phone ? { player_phone: scannedMember.phone } : {}),
-          ...(kind === 'reentry' && entryId ? { reentry_of: entryId, is_reentry: true } : {}),
-          payment_method: 'cash',
-        };
-      } else if (kind === 'rebuy' && entryId) {
+      if (kind === 'rebuy' && entryId) {
         url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/entries/${encodeURIComponent(entryId)}/rebuy`;
         body = { idempotency_key: makeIdemKey('td_rebuy', entryId) };
       } else if (kind === 'addon' && entryId) {
@@ -198,20 +179,11 @@ export default function TdQrActionBar({
       if (d.entry) setEntry(d.entry);
       else if (kind === 'eliminate') setEntry((prev) => prev ? { ...prev, status: 'eliminated' } : prev);
       const labels = {
-        register: `Registered ${fullName}`,
-        reentry: `Re-Entered ${fullName}`,
         rebuy: `Rebuy Recorded For ${fullName}`,
         addon: `Add-On Recorded For ${fullName}`,
         eliminate: `Eliminated ${fullName}`,
       };
       setStatusMsg(labels[kind] || 'Updated');
-      if (kind === 'register' || kind === 'reentry') {
-        if (rapidReg) {
-          setRapidRegCount((c) => c + 1);
-          setScannedMember(null);
-          setEntry(null);
-        }
-      }
       onRefresh?.();
     } catch {
       if (!mountedRef.current) return;
@@ -293,25 +265,16 @@ export default function TdQrActionBar({
               <p className="text-sm font-bold text-[#F2F7FF] truncate">
                 {busy && !scannedMember
                   ? 'Looking Up Tournament Player...'
-                  : (fullName || (rapidReg ? 'Rapid Reg Ready - Scan Next Card' : 'Scanner Notice'))}
+                  : (fullName || 'Scanner Notice')}
               </p>
-              <SatinChip
-                selected={rapidReg}
-                onClick={() => setRapidReg((prev) => !prev)}
-                data-testid="td-rapid-reg-toggle"
-              >
-                {rapidReg
-                  ? `Rapid Reg: On${rapidRegCount > 0 ? ` (${rapidRegCount})` : ''}`
-                  : 'Rapid Reg'}
-              </SatinChip>
             </div>
             <p className="text-xs text-[#BDD0E2] mt-0.5">
               {isActive
                 ? `Active Entry · ${entry.table_number ? `Table ${entry.table_number} Seat ${entry.seat_number || '-'}` : 'Unassigned Seat'}`
                 : isEliminated
-                  ? 'Eliminated Entry - Ready For Re-Entry'
+                  ? 'Eliminated Entry - Re-Entry At Cage Only'
                   : scannedMember
-                    ? 'Not Yet Registered In This Tournament'
+                    ? 'Registration At Cage Only'
                     : ''}
             </p>
             {errorMsg && <p className="text-xs font-semibold text-[#EF4444] mt-1">{errorMsg}</p>}
@@ -323,17 +286,6 @@ export default function TdQrActionBar({
 
             {scannedMember && (
               <div className="flex flex-wrap gap-2 mt-2.5">
-                {!entry && (
-                  <SatinButton type="button" variant="primary" size="sm" disabled={busy} onClick={() => runAction('register')}>
-                    {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trophy className="w-3.5 h-3.5 mr-1 inline" />}
-                    Register Player
-                  </SatinButton>
-                )}
-                {isEliminated && (
-                  <SatinButton type="button" variant="primary" size="sm" disabled={busy} onClick={() => runAction('reentry')}>
-                    <RefreshCw className="w-3.5 h-3.5 mr-1 inline" /> Confirm Re-Entry
-                  </SatinButton>
-                )}
                 {isActive && (
                   <>
                     <SatinButton type="button" variant="primary" size="sm" disabled={busy} onClick={() => runAction('rebuy')}>
@@ -350,14 +302,6 @@ export default function TdQrActionBar({
                     </SatinButton>
                   </>
                 )}
-                <SatinButton
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => router.push(`/commander/td/${encodeURIComponent(tournamentId)}/register?member_id=${encodeURIComponent(scannedMember.id)}`)}
-                >
-                  <ExternalLink className="w-3.5 h-3.5 mr-1 inline" /> Registration Desk
-                </SatinButton>
               </div>
             )}
           </div>

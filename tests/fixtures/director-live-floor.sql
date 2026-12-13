@@ -1,0 +1,140 @@
+create role anon;
+create role authenticated;
+create role service_role bypassrls;
+create table public.commander_tournaments(id uuid primary key,venue_id integer,name text,tournament_type text,status text,
+  current_level integer default 0,blind_structure jsonb,settings jsonb,updated_at timestamptz,bounty_amount integer,buyin_amount integer,buyin_fee integer default 20,rebuy_amount integer);
+create table public.commander_tournament_entries(id uuid primary key default gen_random_uuid(),tournament_id uuid,player_name text,
+  table_number int,seat_number int,current_chips int,status text,rebuy_count int default 0,payout_status text,paid_at timestamptz,
+  eliminated_by uuid references public.commander_tournament_entries(id),bounty_winnings numeric default 0,metadata jsonb);
+create unique index seats on commander_tournament_entries(tournament_id,table_number,seat_number) where status in ('seated','active','registered');
+create table public.commander_tables(venue_id int,tournament_id uuid,table_number int,max_seats int,mode text,table_purpose text,game_type text,
+  stakes text,status text,assigned_at timestamptz,assigned_by uuid);
+create table public.poker_venues(id int,name text,logo_url text);
+create table public.commander_print_jobs(id uuid primary key default gen_random_uuid(),venue_id integer,tournament_id uuid,job_type text,status text,
+  title text,payload jsonb,receipt_count integer,source text,table_number int);
+create table public.commander_cash_transactions(venue_id int,tournament_id uuid,type text,amount numeric,notes text,voided_at timestamptz);
+grant all on all tables in schema public to service_role;
+\ir ../../supabase/migrations/20261213195930_commander_director_live_floor.sql
+insert into public.poker_venues values(7,'Fixture Room',null);
+insert into public.commander_tournaments(id,venue_id,name,tournament_type,status,bounty_amount,buyin_amount,settings,updated_at)
+  values('00000000-0000-4000-8000-000000000111',7,'Sunday','mystery_bounty','running',25,100,'{"mystery_bounty":{"enabled":true}}','2026-01-01');
+insert into public.commander_tables(venue_id,tournament_id,table_number,max_seats,mode)
+  select 7,id,n,case when n=1 then 5 else 4 end,'tournament' from commander_tournaments cross join generate_series(1,2) n;
+insert into public.commander_tournament_entries(tournament_id,player_name,table_number,seat_number,status,current_chips)
+  select id,'P'||n,1+(n-1)/3,1+(n-1)%3,'active',10000 from commander_tournaments cross join generate_series(1,6) n;
+insert into public.commander_cash_transactions(venue_id,tournament_id,type,amount,notes)
+  select 7,tournament_id,'buy_in',120,'Tournament: Sunday (ID: '||id::text||')' from commander_tournament_entries;
+alter table commander_print_jobs owner to service_role;
+set role service_role;
+do $$
+declare event uuid:='00000000-0000-4000-8000-000000000111'; w uuid; draw uuid; first_pick jsonb; sealed jsonb; result jsonb;
+  config jsonb:='{"enabled":true,"tiers":[{"id":"a","amount":10,"total_count":1},{"id":"b","amount":20,"total_count":1},{"id":"c","amount":30,"total_count":1}]}';
+begin
+  assert not has_function_privilege('anon','commander_consolidate_tables(uuid,int,int)','execute');
+  assert not has_table_privilege('authenticated','commander_chest_draws','select');
+  assert commander_consolidate_tables(event,7) is null;
+  select id into w from commander_tournament_entries where player_name='P1';
+  assert (select not (settings ? 'mystery_bounty') from commander_tournaments);
+  update commander_tournaments set settings=jsonb_build_object('mystery_bounty',config);
+  assert (select not (settings ? 'mystery_bounty') from commander_tournaments);
+  update commander_tournament_entries set status='eliminated',eliminated_by=w where player_name='P3';
+  assert not exists(select from commander_chest_draws);
+  update commander_tournament_entries set status='active',eliminated_by=null where player_name='P3';
+  perform commander_chest_action(event,7,null,'configure','TD',null,config,'2026-01-01');
+  update commander_tournaments set settings='{"mystery_bounty":{"tiers":[]},"theme":"navy"}';
+  assert (select settings->'mystery_bounty'=config and settings->>'theme'='navy' from commander_tournaments);
+  begin
+    update commander_tournaments set tournament_type='bounty';
+    update commander_tournaments set tournament_type='mystery_bounty';
+    raise exception 'registered event converted' using errcode='23514';
+  exception when raise_exception then assert sqlerrm like 'Choose mystery%'; end;
+  update commander_tournaments set status='registration';
+  update commander_tournament_entries set status='eliminated',eliminated_by=w where player_name='P3';
+  assert not exists(select from commander_chest_draws);
+  update commander_tournament_entries set status='active',eliminated_by=null where player_name='P3';
+  update commander_tournaments set status='running';
+  perform commander_chest_action(event,7,null,'configure','TD',null,config||'{"active_from_level":2}',(select updated_at from commander_tournaments));
+  update commander_tournament_entries set status='eliminated',eliminated_by=w where player_name='P3';
+  assert not exists(select from commander_chest_draws);
+  update commander_tournament_entries set status='active',eliminated_by=null where player_name='P3';
+  update commander_tournaments set current_level=1;
+  begin
+    update commander_tournament_entries set status='eliminated',eliminated_by=w where player_name='P5';
+    raise exception 'foreign seat accepted' using errcode='23514';
+  exception when raise_exception then assert sqlerrm like 'Select the winning%'; end;
+  begin
+    perform commander_chest_action(event,7,null,'configure','TD',null,config,'2025-01-01');
+    raise exception 'stale configuration accepted' using errcode='23514';
+  exception when raise_exception then assert sqlerrm like 'Refresh%'; end;
+  update commander_tournament_entries set status='eliminated',eliminated_by=w,seat_number=null,table_number=null where player_name='P2';
+  select id into strict draw from commander_chest_draws;
+  begin
+    update commander_tournament_entries set paid_at=now() where id=w;
+    raise exception 'premature cash out' using errcode='23514';
+  exception when raise_exception then assert sqlerrm like 'Finish pending%'; end;
+  update commander_tournament_entries set metadata='{"payment_pending_at_cage":true}' where player_name='P3';
+  update commander_cash_transactions set voided_at=now() where notes in
+    (select 'Tournament: Sunday (ID: '||id::text||')' from commander_tournament_entries where player_name in ('P4','P5','P6'));
+  insert into commander_cash_transactions(venue_id,tournament_id,type,amount,notes)
+    select 7,tournament_id,'buy_in',120,'Tournament Add-on: Sunday (ID: '||id::text||')' from commander_tournament_entries where player_name='P4';
+  begin
+    perform commander_chest_action(event,7,draw,'open','TD');
+    raise exception 'pending or voided funds were counted' using errcode='23514';
+  exception when raise_exception then assert sqlerrm like 'Prize pool exceeds%'; end;
+  update commander_cash_transactions set voided_at=null;
+  update commander_tournament_entries set metadata=null where player_name='P3';
+  update commander_tournaments set bounty_amount=1;
+  begin
+    perform commander_chest_action(event,7,draw,'open','TD');
+    raise exception 'overspent' using errcode='23514';
+  exception when raise_exception then assert sqlerrm like 'Prize pool exceeds%'; end;
+  update commander_tournaments set bounty_amount=25;
+  perform commander_chest_action(event,7,draw,'open','TD');
+  select choices into sealed from commander_chest_draws where id=draw;
+  assert jsonb_array_length(sealed)=3 and sealed @> '[0,1,2]';
+  perform commander_chest_action(event,7,draw,'open','TD');
+  assert (select choices=sealed from commander_chest_draws where id=draw);
+  begin
+    alter table commander_print_jobs add constraint printer_down check(false);
+    perform commander_chest_action(event,7,draw,'pick','TD',3);
+    raise exception 'printer fault ignored';
+  exception when check_violation then null; end;
+  assert (select bounty_winnings=0 from commander_tournament_entries where id=w);
+  assert (select picked is null from commander_chest_draws where id=draw);
+  first_pick:=commander_chest_action(event,7,draw,'pick','TD',3);
+  assert (commander_chest_action(event,7,draw,'pick','TD',3)->>'replayed')::boolean;
+  assert (select bounty_winnings=(first_pick#>>'{draw,amount_usd}')::numeric from commander_tournament_entries where id=w);
+  assert (select count(*)=1 from commander_print_jobs where job_type='custom' and payload#>>'{receipts,0,title}'='MYSTERY BOUNTY');
+  assert (select choices->2=first_pick#>'{draw,amount_usd}' from commander_chest_draws where id=draw);
+  assert commander_consolidate_tables(event,8) is null;
+  result:=commander_consolidate_tables(event,7,1);
+  assert result->>'break_table'='2' and result->>'players_moved'='3';
+  assert (select count(distinct seat_number)=5 from commander_tournament_entries where table_number=1);
+  assert (select count(*)=1 from commander_print_jobs where receipt_count=3);
+  assert commander_consolidate_tables(event,7) is null;
+end $$;
+-- The next request carries stale settings and must not refill any envelope.
+select set_config('commander.chest_write','',true);
+update commander_tournaments set settings='{"clock_state":{"on_break":true}}';
+do $$
+declare event uuid:='00000000-0000-4000-8000-000000000111'; w uuid; draw uuid; n integer;
+begin
+  select id into w from commander_tournament_entries where player_name='P1';
+  for n in 3..4 loop
+    update commander_chest_draws set revealed_at=now()-interval '1 minute';
+    update commander_tournament_entries set status='eliminated',eliminated_by=w,seat_number=null,table_number=null where player_name='P'||n;
+    select id into strict draw from commander_chest_draws where picked is null;
+    if n=4 then
+      update commander_tournament_entries set status='eliminated',eliminated_by=w where player_name='P6';
+      assert (select count(*)=1 from commander_chest_draws where picked is null);
+    end if;
+    perform commander_chest_action(event,7,draw,'open','TD');
+    assert (select jsonb_array_length(choices)=5-n from commander_chest_draws where id=draw);
+    perform commander_chest_action(event,7,draw,'pick','TD',3);
+  end loop;
+  update commander_tournament_entries set status='eliminated',eliminated_by=w,seat_number=null,table_number=null where player_name='P5';
+  assert (select count(*)=3 from commander_chest_draws);
+  update commander_tournament_entries set paid_at=now() where id=w;
+  assert (select bounty_winnings=60 from commander_tournament_entries where id=w);
+  assert (select count(*)=3 from commander_print_jobs where job_type='custom');
+end $$;

@@ -69,7 +69,7 @@ describe('tournament settings tabs fit a phone', () => {
 
 describe('a TD registration carries the venue member it was made for', () => {
   it('the register screen sends member_id and phone so the server exclusion check runs', () => {
-    const page = read('pages/commander/td/[tournamentId]/register.js');
+    const page = read('pages/commander/cashier/[tournamentId]/register.js');
     expect(page).toContain('member_id: memberId');
     expect(page).toContain('m._from_waitlist');
     expect(page).toContain('memberId && e.member_id === memberId');
@@ -86,7 +86,7 @@ describe('a TD registration carries the venue member it was made for', () => {
 
 describe('the TD register screen takes a walk-in', () => {
   it('offers a walk-in registration when the search finds no member', () => {
-    const page = read('pages/commander/td/[tournamentId]/register.js');
+    const page = read('pages/commander/cashier/[tournamentId]/register.js');
     expect(page).toMatch(/data-walk-in-register/);
     expect(page).toMatch(/setSelectedPlayer\(\{ id: null, member_id: null, player_name: walkInName/);
   });

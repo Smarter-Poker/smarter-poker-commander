@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 const scratch = process.env.TMPDIR || process.env.RUNNER_TEMP;
 assert.ok(scratch, 'Set TMPDIR to a task-owned directory');
 const bin = process.env.PG_BIN || '/usr/lib/postgresql/17/bin';
-for (const name of ['tournament-schedule', 'test-batch-retirement']) {
+for (const name of ['tournament-schedule', 'test-batch-retirement', 'director-live-floor']) {
   const fixturePath = resolve('tests/fixtures', name + '.sql');
   const fixture = readFileSync(fixturePath, 'utf8').replace(/^\\ir (.+)$/gm,
     (_, path) => readFileSync(resolve(dirname(fixturePath), path), 'utf8'));

@@ -281,8 +281,11 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
 
   // ── Expected out ─────────────────────────────────────────────────────────
   const expectedPayouts = money(live.reduce((s, e) => s + (Number(e.payout_amount) || 0), 0));
+  const mysteryAtCage = tournament.tournament_type === 'mystery_bounty';
+  const cageOwed = entry => money((Number(entry.payout_amount) || 0) +
+    (mysteryAtCage ? entryBountyWinnings(entry) : 0));
   const expectedBountyWinnings = money(
-    hasBounties(tournament) ? live.reduce((s, e) => s + entryBountyWinnings(e), 0) : 0
+    (hasBounties(tournament) || mysteryAtCage) ? live.reduce((s, e) => s + entryBountyWinnings(e), 0) : 0
   );
   // 2026-08-22: bounty money is handed over AT THE TABLE from the dealer's
   // rack the moment a knockout happens, not from the cage drawer at the end,
@@ -301,8 +304,10 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   // reopen it (a venue that pays bounties from the cage instead of the table):
   //   .agent/audits/2026-08-22-bounty-cash-is-not-a-drawer-variance.md
   // Please read that before proposing a bounty ledger again.
-  const expectedOutTotal = money(expectedPayouts);
+  // Only mystery draws are credited to the entry and paid with the prize at
+  // the cage. Ordinary bounty and PKO awards still leave the dealer's rack.
   const expectedOutIncludingBounties = money(expectedPayouts + expectedBountyWinnings);
+  const expectedOutTotal = mysteryAtCage ? expectedOutIncludingBounties : expectedPayouts;
 
   // ── Variance ─────────────────────────────────────────────────────────────
   // Sign convention, stated once: variance = ACTUAL - EXPECTED.
@@ -365,7 +370,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   const outByEntryId = new Map();
   const payoutEntriesByName = new Map();
   for (const entry of live) {
-    if (!(Number(entry.payout_amount) > 0)) continue;
+    if (!(cageOwed(entry) > 0)) continue;
     for (const key of entryNameKeys(entry)) {
       if (!payoutEntriesByName.has(key)) payoutEntriesByName.set(key, new Set());
       payoutEntriesByName.get(key).add(String(entry.id));
@@ -386,7 +391,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
     if (entryById.has(id)) outByEntryId.set(id, (outByEntryId.get(id) || 0) + t.amount);
   }
   for (const e of live) {
-    const owed = Number(e.payout_amount) || 0;
+    const owed = cageOwed(e);
     if (owed <= 0 || !isPaidOut(e)) continue;
     const paid = outByEntryId.get(String(e.id)) || 0;
     if (paid + VARIANCE_EPSILON < owed) {
@@ -423,7 +428,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
       `Recorded Payouts Of ${expectedPayouts.toLocaleString()} Exceed The Prize Pool Of ${prizePool.toLocaleString()}.`,
       { expected: prizePool, actual: expectedPayouts, difference: money(expectedPayouts - prizePool) });
   }
-  if (hasBounties(tournament) && expectedBountyWinnings > bountyPool + VARIANCE_EPSILON) {
+  if ((hasBounties(tournament) || mysteryAtCage) && expectedBountyWinnings > bountyPool + VARIANCE_EPSILON) {
     add('BOUNTY_WINNINGS_EXCEED_POOL', 'error',
       `Recorded Bounty Winnings Of ${expectedBountyWinnings.toLocaleString()} Exceed The Bounty Pool Of ${bountyPool.toLocaleString()}.`,
       { expected: bountyPool, actual: expectedBountyWinnings, difference: money(expectedBountyWinnings - bountyPool) });
@@ -432,7 +437,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   // ── Unpaid In-The-Money finishers ────────────────────────────────────────
   const unpaidItm = live
     .filter(e => {
-      const inMoney = (Number(e.payout_amount) || 0) > 0 ||
+      const inMoney = cageOwed(e) > 0 ||
         (paidPlaces > 0 && Number(e.finish_position) > 0 && Number(e.finish_position) <= paidPlaces);
       return inMoney && !isPaidOut(e);
     })
@@ -465,7 +470,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   // Net of that entry's own buy-in, per the IRS poker tournament rule. The cage
   // needs this BEFORE the player walks out of the building.
   const w2gCandidates = live
-    .map(e => ({ entry: e, assessment: assessEntryW2G(tournament, e) }))
+    .map(e => ({ entry: e, assessment: assessEntryW2G(tournament, e, cageOwed(e)) }))
     .filter(x => x.assessment.reportable)
     .sort((a, b) => b.assessment.net - a.assessment.net)
     .map(({ entry, assessment }) => ({
@@ -555,12 +560,9 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
       expected_out: {
         payouts: expectedPayouts,
         bounty_winnings: expectedBountyWinnings,
-        // The drawer total deliberately EXCLUDES bounty winnings: that cash
-        // leaves the dealer's rack at the table, not the cage, so it never
-        // produces a cash_out row and must not make the drawer look short.
         total: expectedOutTotal,
         total_including_bounties: expectedOutIncludingBounties,
-        bounty_paid_at_table: expectedBountyWinnings > 0
+        bounty_paid_at_table: !mysteryAtCage && expectedBountyWinnings > 0
       },
       actual_out: actualOut,
       variance: {

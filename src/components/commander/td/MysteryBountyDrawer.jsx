@@ -15,7 +15,7 @@ const DEFAULT_TIERS = [
   { label: 'Standard Bounty', amount: 250, total_count: 10, is_top_prize: false },
 ];
 
-export default function MysteryBountyDrawer({ tournamentId, tournament, entries = [] }) {
+export default function MysteryBountyDrawer({ tournamentId, tournament, entries = [], enabled }) {
   const [pool, setPool] = useState(null);
   const [updatedAt, setUpdatedAt] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -24,16 +24,12 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
 
   // Configure form
   const [editTiers, setEditTiers] = useState(DEFAULT_TIERS);
-  const [winnerName, setWinnerName] = useState('');
-  const [eliminatedName, setEliminatedName] = useState('');
-  const [selectedTierId, setSelectedTierId] = useState('');
-  const [lastDraw, setLastDraw] = useState(null);
+  const [level, setLevel] = useState(1);
 
-  // Live Chip-Count Audit & Color-Up state
   const [nextMinDenom, setNextMinDenom] = useState(500);
 
   const loadPool = useCallback(async () => {
-    if (!tournamentId) return;
+    if (!enabled || !tournamentId) return;
     setLoading(true);
     try {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/mystery-bounty`);
@@ -41,6 +37,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
       if (res.ok && json?.success) {
         const d = apiData(json);
         setPool(d.mystery_bounty || null);
+        setLevel(d.mystery_bounty?.active_from_level || 1);
         setUpdatedAt(d.updated_at || null);
         if (d.mystery_bounty?.tiers?.length > 0) {
           setEditTiers(
@@ -58,7 +55,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
     } finally {
       setLoading(false);
     }
-  }, [tournamentId]);
+  }, [tournamentId, enabled]);
 
   useEffect(() => {
     loadPool();
@@ -75,7 +72,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
           action: 'configure',
           enabled: true,
           tiers: editTiers,
-          preserve_draws: true,
+          active_from_level: level,
         },
       },
       {
@@ -96,48 +93,6 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
     setNotice({ type: 'success', text: 'Mystery Bounty Envelope Pool Saved' });
   };
 
-  const handleDrawEnvelope = async (e) => {
-    e.preventDefault();
-    if (!winnerName.trim()) return;
-    setSaving(true);
-    setNotice(null);
-    const res = await resilientWrite(
-      `/api/commander/tournaments/${tournamentId}/mystery-bounty`,
-      {
-        method: 'POST',
-        body: {
-          action: 'draw',
-          winner_name: winnerName.trim(),
-          eliminated_player_name: eliminatedName.trim() || undefined,
-          tier_id: selectedTierId || undefined,
-        },
-      },
-      {
-        actionType: 'mystery_bounty_draw',
-        label: `Draw Mystery Bounty For ${winnerName.trim()}`,
-        expectedUpdatedAt: updatedAt,
-        allowOfflineQueue: false,
-      }
-    );
-    setSaving(false);
-    if (!res.ok) {
-      setNotice({ type: 'error', text: res.error || 'Could Not Draw Envelope' });
-      return;
-    }
-    const d = apiData(res.data);
-    setPool(d.mystery_bounty);
-    setUpdatedAt(d.updated_at || null);
-    setLastDraw(d.draw || null);
-    setWinnerName('');
-    setEliminatedName('');
-    setSelectedTierId('');
-    setNotice({
-      type: 'success',
-      text: `${d.draw?.winner_name} Pulled $${Number(d.draw?.amount_usd || 0).toLocaleString()} (${d.draw?.label})!`,
-    });
-  };
-
-  // Compute live chip-count audit from entries
   const activeEntries = Array.isArray(entries)
     ? entries.filter((e) => ['active', 'playing', 'seated', 'bagged', 'registered'].includes(e?.status))
     : [];
@@ -172,7 +127,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
         </div>
       )}
 
-      {/* Mystery Bounty Envelope Pool & Atomic Draw */}
+      {enabled && (
       <section className="rounded-2xl bg-[#0A1829] border border-[#445E77] p-5 space-y-4">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2.5">
@@ -196,68 +151,22 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
           )}
         </div>
 
-        {lastDraw && (
-          <div className="rounded-xl bg-[#0C55C0]/25 border border-[#1054AE] p-4 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <Sparkles className="w-6 h-6 text-[#F2F7FF]" aria-hidden="true" />
-              <div>
-                <div className="text-xs uppercase font-bold tracking-wider text-[#F2F7FF]">Latest Reveal</div>
-                <div className="text-lg font-extrabold text-white">
-                  {lastDraw.winner_name} - ${Number(lastDraw.amount_usd || 0).toLocaleString()} ({lastDraw.label})
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
         {loading ? (
           <div className="text-xs text-[#BDD0E2] flex items-center gap-2">
             <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Loading Mystery Bounty Pool...
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {/* Draw Form */}
-            <form onSubmit={handleDrawEnvelope} className="rounded-xl bg-[#040D18] border border-[#2A4560] p-4 space-y-3">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">Execute Live Envelope Draw</h4>
-              <input
-                type="text"
-                value={winnerName}
-                onChange={(e) => setWinnerName(e.target.value)}
-                placeholder="Bounty Winner Name *"
-                className="w-full px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-sm text-white placeholder-[#7F97B0]"
-              />
-              <input
-                type="text"
-                value={eliminatedName}
-                onChange={(e) => setEliminatedName(e.target.value)}
-                placeholder="Eliminated Player (Optional)"
-                className="w-full px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-sm text-white placeholder-[#7F97B0]"
-              />
-              <select
-                value={selectedTierId}
-                onChange={(e) => setSelectedTierId(e.target.value)}
-                aria-label="Envelope Selection Mode"
-                className="w-full px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-sm text-white"
-              >
-                <option value="">Random Cryptographic Draw From Remaining Pool</option>
-                {(pool?.tiers || [])
-                  .filter((t) => t.remaining_count > 0)
-                  .map((t) => (
-                    <option key={t.id} value={t.id}>
-                      Manual Stage Pull: ${t.amount.toLocaleString()} ({t.remaining_count} Left)
-                    </option>
-                  ))}
-              </select>
-              <button
-                type="submit"
-                disabled={saving || !winnerName.trim() || !pool?.remaining_envelopes}
-                className="w-full py-2.5 rounded-xl bg-[#0C55C0] hover:bg-[#1054AE] text-white text-sm font-bold disabled:opacity-50"
-              >
-                {saving ? 'Drawing...' : 'Draw & Reveal Mystery Bounty'}
-              </button>
-            </form>
-
+            <div className="space-y-3">
+              <h4 className="font-bold">Prize Inventory</h4>
+              <p>{pool?.remaining_envelopes || 0} Remaining · ${(pool?.remaining_pool_usd || 0).toLocaleString()}</p>
+              <p>Record The Knockout At The Dealer Tablet, Then Open Pick A Chest In Control Center.</p>
+              <label>First Eligible Level <input type="number" min="1" className="w-20" value={level}
+                onChange={e=>setLevel(Number(e.target.value))} disabled={!!pool?.drawn_envelopes} /></label>
+              {pool?.draws?.map(d => <p key={d.id}>{d.winner_name} · Chest {d.chest} · ${d.amount_usd}</p>)}
+            </div>
             {/* Configure Tiers */}
+            <fieldset disabled={!!pool?.drawn_envelopes}>
             <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">Envelope Distribution</h4>
@@ -324,10 +233,12 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
                 Save Envelope Pool
               </button>
             </div>
+            </fieldset>
           </div>
         )}
       </section>
 
+      )}
       {/* Live Chip-Count Reconciliation & Color-Up Calculator */}
       <section className="rounded-2xl bg-[#0A1829] border border-[#445E77] p-5 space-y-3">
         <div className="flex items-center justify-between gap-3 flex-wrap">

@@ -30,7 +30,7 @@ import { applyKnockoutBounty, hasBounties } from '../../../../src/lib/commander/
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
-import { isWithinConfiguredRegistrationWindow } from '../../../../src/lib/parseBlindStructure';
+import { isWithinConfiguredRegistrationWindow, displayPlayLevelNumber } from '../../../../src/lib/parseBlindStructure';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
@@ -298,6 +298,14 @@ export default async function handler(req, res) {
         killerEntry = killerById || killerBySeat;
       }
 
+      if (tournament.tournament_type === 'mystery_bounty' &&
+          displayPlayLevelNumber(tournament.blind_structure, tournament.current_level || 0) >=
+            Number(tournament.settings?.mystery_bounty?.active_from_level || 1) &&
+          (!killerEntry || !entry.table_number || killerEntry.table_number !== entry.table_number)) {
+        return res.status(409).json({success:false,error:{
+          code:'WINNER_REQUIRED',message:'Use The Dealer Tablet To Select The Winning Player At This Table'
+        }});
+      }
       const resolvedEliminatorEntryId = killerEntry?.id || null;
 
       // Count remaining players to determine finish position (this entry
@@ -851,7 +859,7 @@ export default async function handler(req, res) {
       }
 
       const autoBreakResult = freshTournament?.status !== 'completed'
-        ? await checkAndExecuteAutoBreak(tournamentId, freshTournament || tournament)
+        ? await checkAndExecuteAutoBreak(tournamentId, freshTournament || tournament, getSupabase(), entry.table_number)
         : null;
 
       if (autoBreakResult && autoBreakResult.executed !== false) {

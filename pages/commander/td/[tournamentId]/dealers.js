@@ -1,3 +1,4 @@
+import { DirectorNav } from '../../../../src/components/commander/td/DirectorUI';
 /**
  * Tournament Director - Dealer Rotation
  * /commander/td/[tournamentId]/dealers
@@ -38,15 +39,6 @@ function normalise(d) {
     alerts: { ...alerts, over_limit: asArray(alerts.over_limit), on_break: !!alerts.on_break },
   };
 }
-
-const NAV_ITEMS = [
-  { key: 'control', icon: Trophy, label: 'Control', path: '' },
-  { key: 'tables', icon: LayoutGrid, label: 'Tables', path: '/tables' },
-  { key: 'players', icon: Users, label: 'Players', path: '/players' },
-  { key: 'payouts', icon: DollarSign, label: 'Payouts', path: '/payouts' },
-  { key: 'reports', icon: FileText, label: 'Reports', path: '/reports' },
-  { key: 'clock', icon: Monitor, label: 'Clock', path: '/clock' },
-];
 
 const PUSH_INTERVALS = [15, 20, 30, 45, 60];
 
@@ -466,20 +458,7 @@ export default function TDDealers() {
         )}
 
         {/* ===== BOTTOM NAV BAR ===== */}
-        <nav className="fixed bottom-0 left-0 right-0 bg-[#0A1829] border-t border-[#445E77] z-40">
-          <div className="flex items-center justify-around h-16 max-w-2xl mx-auto">
-            {NAV_ITEMS.map(item => {
-              const Icon = item.icon;
-              return (
-                <button key={item.key} onClick={() => navigateTo(item.path)}
-                  className="flex flex-col items-center justify-center gap-0.5 w-16 h-14 rounded-lg text-[#BDD0E2] active:text-[#F2F7FF]">
-                  <Icon className="w-5 h-5" />
-                  <span className="text-xs font-medium">{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </nav>
+        <DirectorNav id={tournamentId} active="dealers" footer />
       </div>
     </CommanderLayout>
   );

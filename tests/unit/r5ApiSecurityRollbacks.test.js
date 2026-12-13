@@ -749,8 +749,8 @@ describe('3. High-risk role-escalation gaps locked down (403 for dealer/security
       method: 'POST',
       query: { id: 'trn-1' },
       body: { waitlist_ids: ['wl-1'] },
-      deniedRoles: ['dealer', 'security', 'brush'],
-      allowedRole: 'floor',
+      deniedRoles: ['dealer', 'security', 'brush', 'floor'],
+      allowedRole: 'cashier',
       expectNotForbidden: true,
     },
     {

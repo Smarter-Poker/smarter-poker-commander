@@ -836,7 +836,7 @@ test.describe('Table Tablets Wave 4 Workflows & Two-Device Concurrency', () => {
       const tabletPage = await tabletContext.newPage();
 
       await Promise.all([
-        cagePage.goto(`${baseURL}/commander/td/${TOURNAMENT_ID}/register`),
+        cagePage.goto(`${baseURL}/commander/cashier/${TOURNAMENT_ID}/register`),
         tabletPage.goto(`${baseURL}/commander/tablet/4`),
       ]);
       await expect(tabletPage.getByText(/Wave 4 Championship/i).first()).toBeVisible({ timeout: 25_000 });

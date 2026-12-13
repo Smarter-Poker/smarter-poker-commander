@@ -15,6 +15,7 @@
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
+const ChestStage = dynamic(() => import('../../../src/components/commander/td/ChestStage'), { ssr: false });
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, ShieldOff, Timer, Plus, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Users, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand, Radio, Wifi, WifiOff, MessageSquare, Delete, Printer } from 'lucide-react';
@@ -397,6 +398,7 @@ export default function DealerTablet() {
               tournament_id: tbl.tournament_id,
               name: tData?.tournament?.name || tbl.tournament?.name || 'Tournament',
               status: tData?.tournament?.status || tbl.tournament?.status || null,
+              tournament_type: tData?.tournament?.tournament_type,
               bounty_amount: Number(tData?.tournament?.bounty_amount || 0),
               allows_rebuys: tData?.tournament?.allows_rebuys !== false,
               allows_addon: tData?.tournament?.allows_addon !== false,
@@ -2953,6 +2955,7 @@ export default function DealerTablet() {
 
   return (
     <>
+      {!isPreview && activeTournamentId && tournamentMode?.tournament_type === 'mystery_bounty' && <ChestStage key={activeTournamentId} id={activeTournamentId} />}
       <SEOHead
         title={`Dealer Tablet - Table ${tableNumber || ''} | Club Commander`}
         description="Club Commander Dealer Tablet Console For Live Cash And Tournament Table Management."
@@ -4530,7 +4533,8 @@ export default function DealerTablet() {
           const pEntryId = p.entry_id || p.id || '';
           const busy = tdBusy !== '' || verifyingEntryId === pEntryId || runnerBusyKey !== '';
           const pRunner = activeRunnerForPlayer(p);
-          const isBountyTournament = Number(tournamentMode?.bounty_amount || 0) > 0;
+          const mystery = tournamentMode?.tournament_type === 'mystery_bounty';
+          const isBountyTournament = mystery || Number(tournamentMode?.bounty_amount || 0) > 0;
           const otherLiveSeats = displayPlayers
             .filter((pl) => String(pl.entry_id || pl.id || '') !== String(pEntryId) && pl.status !== 'eliminated')
             .sort((a, b) => (Number(a.seat_number) || 0) - (Number(b.seat_number) || 0));
@@ -4570,7 +4574,7 @@ export default function DealerTablet() {
                     <div className="p-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]">
                       <p className="text-sm font-extrabold text-[#F2F7FF]">Eliminated By Which Seat?</p>
                       <p className="text-xs text-[#FCA5A5] mt-0.5">
-                        Bounty: ${Number(tournamentMode?.bounty_amount || 0).toLocaleString()} · Select Eliminating Seat For {p.player_name}
+                        {mystery ? 'Mystery Bounty' : 'Bounty: $' + Number(tournamentMode?.bounty_amount || 0).toLocaleString()} · Select Eliminating Seat For {p.player_name}
                       </p>
                     </div>
                     <div className="space-y-1.5 max-h-60 overflow-y-auto">
@@ -4591,11 +4595,11 @@ export default function DealerTablet() {
                             className="w-full py-3 px-3 rounded-xl text-left flex items-center justify-between text-sm font-bold"
                           >
                             <span>Seat {killer.seat_number} · {killer.player_name}</span>
-                            <span className="text-xs text-[#BDD0E2]">Award Bounty</span>
+                            <span className="text-xs text-[#BDD0E2]">{mystery ? 'Select Winner' : 'Award Bounty'}</span>
                           </SatinButton>
                         );
                       })}
-                      <SatinButton
+                      {!mystery && <SatinButton
                         variant="secondary"
                         disabled={busy}
                         onClick={() => {
@@ -4605,7 +4609,7 @@ export default function DealerTablet() {
                         className="w-full py-3 rounded-xl text-sm font-bold"
                       >
                         Unknown / Split
-                      </SatinButton>
+                      </SatinButton>}
                     </div>
                     <SatinButton
                       variant="secondary"

@@ -997,8 +997,8 @@ export default function CashierSeatAndTournamentModal({
               {tournaments.map((t) => {
                 const totalBuyIn = (Number(t.buyin_amount) || 0) + (Number(t.buyin_fee) || 0);
                 const regHref = selectedPlayer?.id
-                  ? `/commander/td/${encodeURIComponent(t.id)}/register?member_id=${encodeURIComponent(selectedPlayer.id)}`
-                  : `/commander/td/${encodeURIComponent(t.id)}/register`;
+                  ? `/commander/cashier/${encodeURIComponent(t.id)}/register?member_id=${encodeURIComponent(selectedPlayer.id)}`
+                  : `/commander/cashier/${encodeURIComponent(t.id)}/register`;
                 const existingEntry = playerEntryByTournament[t.id] || null;
                 const entryStatus = String(existingEntry?.status || '').toLowerCase();
                 const isEliminated = entryStatus === 'eliminated';

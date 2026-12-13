@@ -1,7 +1,7 @@
 /**
  * Tournament Director - Unified Selector
  * Lists all active/scheduled tournaments with live mini-clock, quick play/pause,
- * and one-tap launch into TD Controls, Registration, TV Clock Display, and Settings.
+ * and one-tap launch into TD Controls, TV Clock Display, and Settings.
  * Route: /commander/tournament-controls
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -347,7 +347,8 @@ export default function TournamentDirector() {
                                 <div className={styles.events}>
                                     {displayList.map(event => (
                                         <SatinButton className={styles.event} key={event.id}
-                                            pressed={event.id === t.id} onClick={() => select(event.id)}>
+                                            pressed={event.id === t.id} onPointerEnter={() => select(event.id)} onFocus={() => select(event.id)}
+                                            onClick={() => router.push(`/commander/td/${event.id}`)}>
                                             <span><b>{event.name || 'Tournament'}</b><small>{when(event)}</small>
                                                 <span className={styles.badge}>{status(event)}</span></span>
                                             <span>{event.players_remaining ?? event.current_entries ?? 0} / {event.current_entries ?? 0}</span>
@@ -384,7 +385,6 @@ export default function TournamentDirector() {
                                         <Clock size={19} />Open Control Center
                                     </SatinButton>
                                     <div className={styles.two}>
-                                        <SatinButton onClick={() => router.push(`/commander/td/${t.id}/register`)}><UserPlus size={17} />Entries &amp; Tickets</SatinButton>
                                         <SatinButton onClick={() => router.push(`/commander/td/${t.id}/players`)}><Users size={17} />Players</SatinButton>
                                         <SatinButton onClick={() => router.push(`/commander/td/${t.id}/tables`)}><LayoutGrid size={17} />Tables &amp; Seats</SatinButton>
                                         <SatinButton onClick={() => router.push(`/commander/tournaments/${t.id}/settings`)}><Settings size={17} />Settings</SatinButton>

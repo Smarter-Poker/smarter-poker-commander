@@ -579,9 +579,9 @@ describe('2. Tournament POST -> DELETE -> POST Zero Net Comp & Non-Staff Steerin
       headers: { authorization: 'Bearer self-token' },
       body: { player_name: 'Self Player', member_id: 'mem-victim' },
     });
-    expect(res.statusCode).toBe(201);
-    expect(res.body.data.entry.total_invested).toBe(200);
-    expect(res.body.data.comp_awarded).toBeUndefined();
+    expect(res.statusCode).toBe(403);
+    expect(res.body.error.code).toBe('CAGE_REQUIRED');
+    expect(db.tables.commander_tournament_entries.some(e => e.player_name === 'Self Player')).toBe(false);
     expect(db.tables.commander_members.find((m) => m.id === 'mem-victim').comp_balance).toBe(10);
     expect(db.tables.commander_members.find((m) => m.id === 'mem-self').comp_balance).toBe(10);
     expect(db.tables.commander_member_comp_log).toHaveLength(0);

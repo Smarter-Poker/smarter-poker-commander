@@ -1049,7 +1049,8 @@ export default function TournamentSettings() {
                 : tab.key === 'config' ? money(buyinAmount) + ' Buy-In' : payoutSumOk ? 'Prize Distribution' : 'Review Total'} />
           ))}
         </div>
-        {/* Saved Venue Templates toolbar */}
+        <details className={styles.options}>
+          <summary>Venue Templates</summary>
         <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-2 flex items-center gap-2 flex-wrap">
           <SatinButton variant="secondary" type="button" onClick={openTemplatePicker}
             className="px-3 py-2 rounded-lg text-xs font-semibold border border-[#445E77] text-[#F2F7FF] active:bg-[#1B3753]">
@@ -1123,32 +1124,13 @@ export default function TournamentSettings() {
           )}
         </div>
 
+        </details>
         {/* Content */}
         <SatinPanel className={styles.editor}>
 
           {/* ===== BLIND STRUCTURE TAB ===== */}
           {activeTab === 'structure' && (
             <div className="p-4 space-y-4">
-
-              {/* Stats bar */}
-              <div className="grid grid-cols-4 gap-2">
-                <div className="bg-[#0A1829] rounded-xl p-3 text-center border border-[#445E77]">
-                  <p className="text-lg font-bold text-white">{levelCount}</p>
-                  <p className="text-xs text-[#BDD0E2]">Levels</p>
-                </div>
-                <div className="bg-[#0A1829] rounded-xl p-3 text-center border border-[#445E77]">
-                  <p className="text-lg font-bold text-white">{breakCount}</p>
-                  <p className="text-xs text-[#BDD0E2]">Breaks</p>
-                </div>
-                <div className="bg-[#0A1829] rounded-xl p-3 text-center border border-[#445E77]">
-                  <p className="text-lg font-bold text-white">{totalMinutes}m</p>
-                  <p className="text-xs text-[#BDD0E2]">Total</p>
-                </div>
-                <div className="bg-[#0A1829] rounded-xl p-3 text-center border border-[#445E77]">
-                  <p className="text-lg font-bold text-white">{totalHours}h</p>
-                  <p className="text-xs text-[#BDD0E2]">Hours</p>
-                </div>
-              </div>
 
               {/* Validation panel */}
               {structureErrorList.length > 0 && (
@@ -1214,7 +1196,8 @@ export default function TournamentSettings() {
                 </div>
               )}
 
-              {/* Built-in Templates + Auto Break Helper */}
+              <details className={styles.options}>
+                <summary>Presets, Breaks &amp; Chip Inventory</summary>
               <div className="space-y-3">
                 <div>
                   <p className="text-xs text-[#BDD0E2] mb-2 uppercase tracking-wider">Quick Structure Presets</p>
@@ -1288,6 +1271,7 @@ export default function TournamentSettings() {
                 </div>
               </div>
 
+              </details>
               {/* Visual Blind Structure Editor (Structure Analytics Bar + Apply BBA + +5 Auto-Extend + Duration Scaler + Color-Up Tags) */}
               <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3">
                 <BlindStructureEditor

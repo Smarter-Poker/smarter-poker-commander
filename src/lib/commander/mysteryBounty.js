@@ -58,6 +58,13 @@ export function normalizeEnvelopeTiers(rawTiers = []) {
   return tiers;
 }
 
+// Keep player and staff identifiers, history and prize inventory off the public clock.
+export function publicMysteryCounts(tiers) {
+  if (!Array.isArray(tiers) || !tiers.length) return null;
+  const { total_envelopes, drawn_envelopes, remaining_envelopes } = summarizeMysteryBountyPool({ tiers });
+  return { total_envelopes, drawn_envelopes, remaining_envelopes };
+}
+
 export function summarizeMysteryBountyPool(config = {}) {
   const tiers = normalizeEnvelopeTiers(config.tiers || []);
   const draws = Array.isArray(config.draws) ? config.draws : [];

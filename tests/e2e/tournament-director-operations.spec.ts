@@ -110,7 +110,7 @@ for (const viewport of [{width:393,height:430},{width:768,height:620}]) {
 
 test('double activation registers one walk-in ticket', async ({page,context,baseURL}) => {
   const state = await room(context,baseURL);
-  await page.goto(`${base}/register`);
+  await page.goto(`/commander/cashier/${event.id}/register`);
   await page.getByPlaceholder(/Scan Member Card Or Search/).fill('Alex Floor');
   await page.getByRole('button',{name:/Register "Alex Floor" As A Walk-In/}).click();
   const button = page.getByRole('button',{name:'Register Player',exact:true});
@@ -139,7 +139,7 @@ test('the event, archive filter and search survive a Director round trip', async
 
 test('a lost registration response reuses the ticket after reload', async ({page,context,baseURL}) => {
   const state = await room(context,baseURL,'running',true);
-  await page.goto(`${base}/register`);
+  await page.goto(`/commander/cashier/${event.id}/register`);
   async function submit() {
     await page.getByPlaceholder(/Scan Member Card Or Search/).fill('Alex Floor');
     await page.getByRole('button',{name:/Register "Alex Floor" As A Walk-In/}).click();
@@ -371,4 +371,49 @@ test('table seat markers have distinct positions at desktop and mobile widths', 
     })).toBe(true);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
+});
+
+test('one tap opens the selected control center with no floor registration', async ({page,context,baseURL}) => {
+  await room(context,baseURL);
+  await page.goto('/commander/tournament-controls');
+  await page.locator('[data-tour="td-list"]').getByRole('button',{name:/Floor Rehearsal/}).click();
+  await expect(page).toHaveURL(new RegExp(base+'$'));
+  await expect(page.getByRole('button',{name:/Announce Blinds/})).toBeVisible();
+  await expect(page.getByRole('button',{name:/^(Registration|Add Player|Entries & Tickets)/})).toHaveCount(0);
+});
+
+test('a dealer knockout opens a read-only wall display, reveals all amounts and restores the clock', async ({page,context,baseURL}) => {
+  await room(context,baseURL);
+  const clock = await context.newPage();
+  let stage:any = null;
+  const writes:string[] = [];
+  await context.route('**/api/commander/tournaments/td-fixture/**',async route=>{
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (path.endsWith('/floor-view')) return route.fulfill({json:{success:true,data:{
+      tournament:{...event,tournament_type:'mystery_bounty',blind_structure:[{small_blind:150,big_blind:300,ante:300,duration:15}]},
+      stats:{total_entries:10,players_remaining:9},alerts:{},tables:[],entries:[],clock:{current_level:0,clock_state:{}}
+    }}});
+    if (!path.endsWith('/mystery-bounty')) return route.fallback();
+    if (req.method()==='POST') {
+      const {action,draw_id,pick} = req.postDataJSON();
+      expect(draw_id).toBe('knockout');
+      writes.push(action);
+      if (action==='open') stage={id:draw_id,seat:4,table:1,ttl:180000};
+      if (action==='pick') stage={...stage,picked:pick,amounts:[25,100,50],ttl:12000};
+    }
+    return route.fulfill({json:{success:true,data:{stage,remaining:3,queue:[{id:'knockout',table:1,seat:4,winner:'Sue',loser:'Bob'}]}}});
+  });
+  await Promise.all([page.goto(base),clock.goto('/commander/tournaments/td-fixture/clock-display')]);
+  await page.getByRole('button',{name:'Pick A Chest'}).click();
+  await expect(clock.getByRole('button',{name:'Chest 2'})).toBeDisabled();
+  await page.getByRole('button',{name:'Chest 2'}).click();
+  for(const device of [page,clock]){
+    await expect(device.getByText('You Won $100')).toBeVisible();
+    await expect(device.getByRole('button',{name:'Chest 1'})).toContainText('$25');
+    await expect(device.getByRole('button',{name:'Chest 3'})).toContainText('$50');
+  }
+  stage = null;
+  await expect(clock.getByRole('button',{name:'Chest 2'})).toHaveCount(0);
+  expect(writes).toEqual(['open','pick']);
 });

@@ -1023,7 +1023,7 @@ export default function TabletSeatScanModal({
         <div className="py-8 text-center">
           <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF] mx-auto mb-2" />
           <p className="text-sm font-semibold text-[#BDD0E2]">
-            {isTournament ? 'Verifying Card & Registering Player...' : 'Verifying Card & Seating Player...'}
+            {isTournament ? 'Verifying Tournament Seat...' : 'Verifying Card & Seating Player...'}
           </p>
         </div>
       )}

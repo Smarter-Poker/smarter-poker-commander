@@ -52,7 +52,7 @@ const TD_PAGES = [
   'pages/commander/td/[tournamentId]/index.js',
   'pages/commander/td/[tournamentId]/clock.js',
   'pages/commander/td/[tournamentId]/players.js',
-  'pages/commander/td/[tournamentId]/register.js',
+  'pages/commander/cashier/[tournamentId]/register.js',
   'pages/commander/td/[tournamentId]/tables.js',
   'pages/commander/td/[tournamentId]/chips.js',
   'pages/commander/td/[tournamentId]/color-up.js',
@@ -732,7 +732,7 @@ describe('Wave F.5 — All 11 TD Pages & Tournament Screens Architectural Laws',
     expect(tdIndex).toContain('announceCustom');
 
     // TD Register
-    const tdRegister = read('pages/commander/td/[tournamentId]/register.js');
+    const tdRegister = read('pages/commander/cashier/[tournamentId]/register.js');
     expect(tdRegister).toContain('/api/commander/members/scan');
     expect(tdRegister).toContain('isLateRegClosed');
 

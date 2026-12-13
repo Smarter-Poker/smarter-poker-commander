@@ -92,6 +92,31 @@ describe('tournament payout and pay routes answer the roles of their screens', (
     });
   }
 
+  it('holds unresolved chests and pays a finished mystery prize and bounty together only once', async () => {
+    harness.db.tables.commander_tournaments[0].tournament_type = 'mystery_bounty';
+    Object.assign(entry('e-2'), { status: 'eliminated', bounty_winnings: 50 });
+    harness.db.tables.commander_chest_draws = [{ id: 'd', tournament_id: 't-1', winner: 'e-2', picked: null }];
+    expect((await payPrize(CASHIER)).statusCode).toBe(409);
+    harness.db.tables.commander_chest_draws[0].picked = 2;
+    expect((await payPrize(CASHIER, { amount: 500 })).statusCode).toBe(409);
+    expect(cash()).toHaveLength(0);
+    expect((await payPrize(CASHIER)).statusCode).toBe(200);
+    expect((await payPrize(CASHIER)).statusCode).toBe(409);
+    expect(cash()).toHaveLength(1);
+    expect(cash()[0].amount).toBe(550);
+  });
+
+  it('settles a mystery bounty without a ladder prize only after the winner finishes', async () => {
+    harness.db.tables.commander_tournaments[0].tournament_type = 'mystery_bounty';
+    harness.db.tables.commander_chest_draws = [];
+    Object.assign(entry('e-2'), { status: 'active', payout_amount: 0, bounty_winnings: 50 });
+    expect((await payPrize(CASHIER)).statusCode).toBe(409);
+    expect(cash()).toHaveLength(0);
+    entry('e-2').status = 'eliminated';
+    expect((await payPrize(CASHIER)).statusCode).toBe(200);
+    expect(cash()[0].amount).toBe(50);
+  });
+
   it('restricted: a dealer session cannot void a prize payment', async () => {
     await payPrize(CASHIER);
     expect(cash()).toHaveLength(1);

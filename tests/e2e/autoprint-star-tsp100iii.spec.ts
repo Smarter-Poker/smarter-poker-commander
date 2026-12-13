@@ -353,7 +353,7 @@ test('Tournament Registration auto-prints tournament buy-in receipts immediately
   });
 
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto(`/commander/td/${TOURNAMENT_ID}/register`);
+  await page.goto(`/commander/cashier/${TOURNAMENT_ID}/register`);
 
   await page.getByPlaceholder(/Scan Member Card/i).fill('Chris AutoPrint');
   await page.getByRole('button', { name: /Register "Chris AutoPrint" As A Walk-In/i }).click();
@@ -435,7 +435,7 @@ for (const copyCount of [1, 2, 3]) {
     });
 
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto(`/commander/td/${TOURNAMENT_ID}/register`);
+    await page.goto(`/commander/cashier/${TOURNAMENT_ID}/register`);
 
     await page.getByPlaceholder(/Scan Member Card/i).fill('Chris FallbackPrint');
     await page.getByRole('button', { name: /Register "Chris FallbackPrint" As A Walk-In/i }).click();
@@ -1181,7 +1181,7 @@ test('Director reprints one verified original ticket on the browser printer with
     if(u.origin!==origin) return route.fulfill({status:204,body:''});
     return route.continue();
   });
-  await page.goto('/commander/td/'+id+'/register');
+  await page.goto('/commander/cashier/'+id+'/register');
   await page.getByRole('button',{name:'Print Receipt',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'Print Receipt'});
   await dialog.getByRole('button',{name:/Chris Receipt/}).click();

@@ -220,7 +220,21 @@ export default function TableTabletModals({
                                     )
                                 );
                                 const iconSize = 16;
-                                const actions = isTournMenu ? [
+                                const picking = isTournMenu && showPlayerMenu.pickWinner;
+                                const winners = picking ? (menuTable.seats || []).filter(seat => seat.entry_id && seat.entry_id !== entryId &&
+                                    ['active','seated'].includes(seat.status)) : [];
+                                const actions = picking ? winners.map(winner => ({
+                                    label: `Winner · Seat ${winner.seat_number} · ${winner.player_name}`,
+                                    icon: React.createElement(Trophy, {size:iconSize}),
+                                    action: () => requestConfirm({
+                                        title: `Bust ${pName}?`, message: `Award The Mystery Draw To ${winner.player_name}?`,
+                                        confirmLabel: 'Confirm Knockout', danger:true,
+                                        onConfirm: () => bustTournamentPlayer(tournId, entryId, pName, {
+                                            expected_seat:{table:showPlayerMenu.tableNumber,seat:showPlayerMenu.number},
+                                            eliminated_by_entry_id:winner.entry_id,eliminated_by_seat:winner.seat_number
+                                        }),
+                                    }),
+                                })) : isTournMenu ? [
                                     { label: 'Move Player (This Table)', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#F2F7FF', action: () => { setMovingPlayer({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber }); setShowPlayerMenu(null); setToast({ type: 'success', text: 'Tap An Empty Seat To Move ' + pName }); } },
                                     { label: 'Move To Another Table', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#F2F7FF', action: () => { setCrossTableMoveFor({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber, fromTable: showPlayerMenu.tableNumber, fromSeat: showPlayerMenu.number, isTourn: true, entryId, tournId }); setShowPlayerMenu(null); } },
                                     {
@@ -228,6 +242,10 @@ export default function TableTabletModals({
                                         icon: React.createElement(Skull, { size: iconSize }),
                                         color: '#EF4444',
                                         action: () => {
+                                            if (menuTable?._tournamentData?.tournament_type === 'mystery_bounty') {
+                                                setShowPlayerMenu({...showPlayerMenu, pickWinner:true});
+                                                return;
+                                            }
                                             const menuSnapshot = showPlayerMenu;
                                             setShowPlayerMenu(null);
                                             requestConfirm({
@@ -367,6 +385,7 @@ export default function TableTabletModals({
                                                 <span>{taken.absent_marked ? 'Blinded Off (Marked Absent)' : 'Mark Absent / Blinded-Off'}</span>
                                             </SatinButton>
                                         )}
+                                        {picking && <p>{winners.length ? 'Select The Winning Player' : 'No Eligible Winner At This Table'}</p>}
                                         {actions.map((btn, i) => (
                                             <button
                                                 key={i}
