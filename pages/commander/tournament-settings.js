@@ -4,6 +4,7 @@
  * UI: Dark industrial sci-fi gaming theme, no emojis, Inter font
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { clockPresetOptions } from '../../src/lib/commander/clockPresetOptions';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -95,7 +96,7 @@ export default function TournamentSettingsPage() {
     const [viewingStructure, setViewingStructure] = useState(null);
     const [creating, setCreating] = useState(false);
     const [createSuccess, setCreateSuccess] = useState(null);
-    const [clockPresets, setClockPresets] = useState([]);
+    const [clockPresets, setClockPresets] = useState(() => clockPresetOptions());
     const [selectedPreset, setSelectedPreset] = useState('');
     const [screens, setScreens] = useState([]);
     const [screensError, setScreensError] = useState('');
@@ -235,9 +236,10 @@ export default function TournamentSettingsPage() {
             const json = await readJson(res);
             if (!apiFailed(res, json)) {
                 const list = Array.isArray(json?.data) ? json.data : asArray(apiData(json).presets);
-                setClockPresets(list);
+                const choices = clockPresetOptions(list);
+                setClockPresets(choices);
                 setPresetError('');
-                const def = list.find(p => p.is_default);
+                const def = choices.find(p => p.is_default);
                 if (def) setSelectedPreset(def.id);
             } else setPresetError('Clock Presets Could Not Be Loaded.');
         } catch (err) {
@@ -1196,7 +1198,6 @@ export default function TournamentSettingsPage() {
                     <details className="cmd-panel p-4 space-y-3">
                         <summary className="cursor-pointer font-semibold">Clock Options</summary>
                     {/* Clock Display Preset Selector */}
-                    {clockPresets.length > 0 && (
                         <div className="cmd-panel p-4">
                             <div className="flex items-center justify-between gap-3 flex-wrap">
                                 <div className="flex items-center gap-3">
@@ -1213,14 +1214,12 @@ export default function TournamentSettingsPage() {
                                     onChange={e => setSelectedPreset(e.target.value)}
                                     className="bg-[#0D192E] border-2 border-[#1E3A5F] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-[#1054AE] min-w-[200px]"
                                 >
-                                    <option value="">No Preset (Default Theme)</option>
                                     {clockPresets.map(p => (
                                         <option key={p.id} value={p.id}>{p.name}{p.is_default ? ' (Default)' : ''}</option>
                                     ))}
                                 </select>
                             </div>
                         </div>
-                    )}
 
                     {/* Shot Clock Setting */}
                     <div className="cmd-panel p-4">
@@ -1411,7 +1410,6 @@ export default function TournamentSettingsPage() {
                             <label className="block text-sm">Clock Preset
                                 <select id="event-preset" className="block w-full p-2 bg-[#132A42] rounded" value={launchForm.clock_preset_id}
                                     onChange={e => setLaunchForm(f => ({ ...f, clock_preset_id: e.target.value }))}>
-                                    <option value="">Default Theme</option>
                                     {clockPresets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                                 </select>
                             </label>

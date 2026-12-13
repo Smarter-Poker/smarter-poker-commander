@@ -121,6 +121,10 @@ test('browse 50-template library by tour, open simulator and reverse structure b
 
     await page.goto('/commander/tournament-settings', { waitUntil: 'domcontentloaded' });
     await expect(page.getByText(/Industry Template Library \(50 Of 50\)/)).toBeVisible();
+    const clockOptions = page.locator('details').filter({has:page.getByText('Clock Options',{exact:true})});
+    await clockOptions.locator('summary').first().click();
+    await expect(clockOptions.getByRole('combobox').first()).toHaveValue('');
+    await expect(clockOptions.locator('select option:checked').first()).toHaveText('Tournament Clock (Default)');
     await page.getByRole('button', { name: /WSOP/i }).first().click();
     await expect(page.getByRole('heading', { name: 'WSOP $10K Main Event Championship' })).toBeVisible();
     await page.getByRole('button', { name: 'Customize' }).first().click();
