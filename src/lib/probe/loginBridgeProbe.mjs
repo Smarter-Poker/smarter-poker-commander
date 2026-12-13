@@ -104,20 +104,29 @@ export function formatLoginBridgeReport({ results, hub, commander, check_latenci
   return lines.join('\n');
 }
 
+function isPlainJsonObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 /**
  * Critical API 5xx Canary Checks.
  *
- * Probes high-impact Commander auth and cage endpoints for HTTP 5xx or
+ * Probes high-impact Commander auth, cage, and audit endpoints for HTTP 5xx or
  * malformed-JSON regressions without mutating production data or spending any
  * venue PIN lockout budget. Safe in both production and PROBE_LOCAL=1 builds:
  *   - POST /api/commander/staff/verify-pin returns HTTP 200 { success: true,
  *     data: { valid: false } } immediately for non-alphanumeric venue_id before
  *     touching Supabase or rate-limit counters.
- *   - POST /api/commander/cashier/prepaid and PUT /api/commander/members/<uuid>
- *     return HTTP 401/403 JSON in guardStaff before touching Supabase.
+ *   - POST /api/commander/cashier/prepaid, PUT /api/commander/members/<uuid>,
+ *     GET /api/commander/staff/pin-lockouts, and
+ *     GET /api/commander/reports/card-time-adjustments return HTTP 401/403 JSON
+ *     in guardStaff before touching Supabase.
+ *   - HTTP 429 Too Many Requests on unauthenticated rate-limited canary hits is
+ *     recorded as warnOnly so rate-limit bursts never cascade into a false
+ *     outage or block signedInLeg().
  *
  * Never throws on transport or timeout failures; returns { ok, results,
- * failures, check_latencies_ms }.
+ * failures, warnings, check_latencies_ms }.
  */
 export async function runCriticalApiCanaryChecks({
   commander = DEFAULTS.commander,
@@ -127,8 +136,24 @@ export async function runCriticalApiCanaryChecks({
 } = {}) {
   const baseUrl = String(commander || DEFAULTS.commander).replace(/\/+$/, '');
   const timeout = Number(timeoutMs || DEFAULTS.timeoutMs);
-  const fetcher = typeof fetchImpl === 'function' ? fetchImpl : fetch;
+  const fetcher = typeof fetchImpl === 'function' ? fetchImpl : (...args) => globalThis.fetch(...args);
   const reqId = requestId ? String(requestId).slice(0, 128) : '';
+
+  const evaluateAuthRefusal = ({ status, json }) => {
+    if (status >= 500) {
+      return { ok: false, warnOnly: false, detail: `HTTP ${status} server error` };
+    }
+    if (status === 429) {
+      return { ok: false, warnOnly: true, detail: 'HTTP 429 Too Many Requests (rate limited, warning only)' };
+    }
+    if (status !== 401 && status !== 403) {
+      return { ok: false, warnOnly: false, detail: `expected 401 or 403, got status=${status}` };
+    }
+    if (!isPlainJsonObject(json)) {
+      return { ok: false, warnOnly: false, detail: `status=${status} malformed non-object JSON body` };
+    }
+    return { ok: true, warnOnly: false, detail: `status=${status}` };
+  };
 
   const checks = [
     {
@@ -138,20 +163,23 @@ export async function runCriticalApiCanaryChecks({
       method: 'POST',
       body: JSON.stringify({ venue_id: 'canary invalid!@#', pin_code: '0000' }),
       evaluate: ({ status, json }) => {
-        const hasValidJson = json !== null && typeof json === 'object';
         if (status >= 500) {
-          return { ok: false, detail: `HTTP ${status} server error` };
+          return { ok: false, warnOnly: false, detail: `HTTP ${status} server error` };
+        }
+        if (status === 429) {
+          return { ok: false, warnOnly: true, detail: 'HTTP 429 Too Many Requests (rate limited, warning only)' };
         }
         if (status !== 200) {
-          return { ok: false, detail: `expected 200, got status=${status}` };
+          return { ok: false, warnOnly: false, detail: `expected 200, got status=${status}` };
         }
-        if (!hasValidJson || json.success !== true || json.data?.valid !== false) {
+        if (!isPlainJsonObject(json) || json.success !== true || json.data?.valid !== false) {
           return {
             ok: false,
+            warnOnly: false,
             detail: `status=200 malformed or unexpected JSON (success=${String(json?.success)} valid=${String(json?.data?.valid)})`,
           };
         }
-        return { ok: true, detail: 'status=200 valid=false' };
+        return { ok: true, warnOnly: false, detail: 'status=200 valid=false' };
       },
     },
     {
@@ -160,19 +188,7 @@ export async function runCriticalApiCanaryChecks({
       url: `${baseUrl}/api/commander/cashier/prepaid`,
       method: 'POST',
       body: '{}',
-      evaluate: ({ status, json }) => {
-        const hasValidJson = json !== null && typeof json === 'object';
-        if (status >= 500) {
-          return { ok: false, detail: `HTTP ${status} server error` };
-        }
-        if (status !== 401 && status !== 403) {
-          return { ok: false, detail: `expected 401 or 403, got status=${status}` };
-        }
-        if (!hasValidJson) {
-          return { ok: false, detail: `status=${status} malformed non-JSON body` };
-        }
-        return { ok: true, detail: `status=${status}` };
-      },
+      evaluate: evaluateAuthRefusal,
     },
     {
       code: 'commander_canary_member_update',
@@ -180,19 +196,21 @@ export async function runCriticalApiCanaryChecks({
       url: `${baseUrl}/api/commander/members/00000000-0000-0000-0000-000000000000`,
       method: 'PUT',
       body: '{}',
-      evaluate: ({ status, json }) => {
-        const hasValidJson = json !== null && typeof json === 'object';
-        if (status >= 500) {
-          return { ok: false, detail: `HTTP ${status} server error` };
-        }
-        if (status !== 401 && status !== 403) {
-          return { ok: false, detail: `expected 401 or 403, got status=${status}` };
-        }
-        if (!hasValidJson) {
-          return { ok: false, detail: `status=${status} malformed non-JSON body` };
-        }
-        return { ok: true, detail: `status=${status}` };
-      },
+      evaluate: evaluateAuthRefusal,
+    },
+    {
+      code: 'commander_canary_pin_lockouts',
+      name: 'critical API canary: staff/pin-lockouts GET enforces auth (401/403 JSON, no 5xx)',
+      url: `${baseUrl}/api/commander/staff/pin-lockouts`,
+      method: 'GET',
+      evaluate: evaluateAuthRefusal,
+    },
+    {
+      code: 'commander_canary_card_time_adjustments',
+      name: 'critical API canary: reports/card-time-adjustments GET enforces auth (401/403 JSON, no 5xx)',
+      url: `${baseUrl}/api/commander/reports/card-time-adjustments`,
+      method: 'GET',
+      evaluate: evaluateAuthRefusal,
     },
   ];
 
@@ -203,16 +221,22 @@ export async function runCriticalApiCanaryChecks({
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), timeout);
     const started = Date.now();
-    const headers = { 'content-type': 'application/json' };
+    const headers = {};
+    if (check.body !== undefined) {
+      headers['content-type'] = 'application/json';
+    }
     if (reqId) headers['x-request-id'] = reqId;
+    const init = {
+      method: check.method,
+      redirect: 'manual',
+      headers,
+      signal: ctl.signal,
+    };
+    if (check.body !== undefined) {
+      init.body = check.body;
+    }
     try {
-      const res = await fetcher(check.url, {
-        method: check.method,
-        redirect: 'manual',
-        headers,
-        body: check.body,
-        signal: ctl.signal,
-      });
+      const res = await fetcher(check.url, init);
       let json = null;
       if (typeof res?.text === 'function') {
         const text = await res.text();
@@ -237,7 +261,7 @@ export async function runCriticalApiCanaryChecks({
         name: check.name,
         ok: verdict.ok,
         detail: verdict.detail,
-        warnOnly: false,
+        warnOnly: Boolean(verdict.warnOnly),
         code: check.code,
         duration_ms: durationMs,
       });
@@ -259,11 +283,13 @@ export async function runCriticalApiCanaryChecks({
     }
   }
 
-  const failed = results.filter((row) => !row.ok);
+  const failed = results.filter((row) => !row.ok && !row.warnOnly);
+  const warnings = results.filter((row) => !row.ok && row.warnOnly);
   return {
     ok: failed.length === 0,
     results,
     failures: failed,
+    warnings,
     check_latencies_ms: checkLatenciesMs,
   };
 }
@@ -300,6 +326,7 @@ export async function runLoginBridgeProbe(opts = {}) {
   const HEALTH_HEADERS = opts.healthHeaders && typeof opts.healthHeaders === 'object' ? { ...opts.healthHeaders } : {};
   const REQUEST_ID = opts.requestId ? String(opts.requestId).slice(0, 128) : '';
   const log = typeof opts.log === 'function' ? opts.log : (line) => console.log(line);
+  const fetcher = typeof opts.fetchImpl === 'function' ? opts.fetchImpl : (...args) => globalThis.fetch(...args);
 
   const results = [];
   const checkLatenciesMs = {};
@@ -336,7 +363,7 @@ export async function runLoginBridgeProbe(opts = {}) {
       headers['x-request-id'] = REQUEST_ID;
     }
     try {
-      const res = await fetch(url, { redirect: 'manual', ...init, headers, signal: ctl.signal });
+      const res = await fetcher(url, { redirect: 'manual', ...init, headers, signal: ctl.signal });
       const text = await res.text();
       let json = null;
       try { json = JSON.parse(text); } catch { /* not json */ }
@@ -504,13 +531,13 @@ export async function runLoginBridgeProbe(opts = {}) {
     //    no production data mutated and zero venue PIN lockout budget spent).
     const canaryReport = await runCriticalApiCanaryChecks({
       commander: CMD,
-      fetchImpl: typeof opts.fetchImpl === 'function' ? opts.fetchImpl : fetch,
+      fetchImpl: fetcher,
       timeoutMs: TIMEOUT_MS,
       requestId: REQUEST_ID,
     });
     for (const row of canaryReport.results) {
       record(row.leg, row.name, row.ok, row.detail, {
-        warnOnly: false,
+        warnOnly: Boolean(row.warnOnly),
         code: row.code,
         durationMs: row.duration_ms,
       });
@@ -652,7 +679,7 @@ export async function runLoginBridgeProbe(opts = {}) {
     const crossVenue = await http(`${CMD}/api/commander/tables/venue/${foreignVenueId}`, { headers: staffHeaders });
     record(leg, 'cross-venue tables read is blocked with 403', crossVenue.status === 403, `status=${crossVenue.status}`, { code: 'commander_tenant_isolation', durationMs: crossVenue.durationMs });
 
-    // Core Poker-Room Read-API Heartbeat (parallel GET across 6 floor-ops endpoints)
+    // Core Poker-Room Read-API Heartbeat (parallel GET across 10 floor-ops, cage, and audit endpoints)
     const venueId = staff.venue_id;
     const heartbeatStarted = Date.now();
     const heartbeatTargets = [
@@ -662,18 +689,22 @@ export async function runLoginBridgeProbe(opts = {}) {
       { label: 'tournaments', url: `${CMD}/api/commander/tournaments?venue_id=${venueId}` },
       { label: 'members', url: `${CMD}/api/commander/members?venue_id=${venueId}&limit=1` },
       { label: 'dealers', url: `${CMD}/api/commander/dealers?venue_id=${venueId}` },
+      { label: 'pin-lockouts', url: `${CMD}/api/commander/staff/pin-lockouts` },
+      { label: 'card-time-adjustments', url: `${CMD}/api/commander/reports/card-time-adjustments?venue_id=${venueId}&date=today` },
+      { label: 'time-billing-sessions', url: `${CMD}/api/commander/time-billing/sessions?venue_id=${venueId}&limit=1` },
+      { label: 'cashier-daily', url: `${CMD}/api/commander/cashier?venue_id=${venueId}&date=today&report=daily` },
     ];
     const heartbeatResponses = await Promise.all(
       heartbeatTargets.map(async (t) => {
         const res = await http(t.url, { headers: staffHeaders });
-        const pass = res.status === 200 && res.json !== null && res.json?.success !== false;
+        const pass = res.status === 200 && isPlainJsonObject(res.json) && res.json.success !== false;
         return { ...t, status: res.status, pass };
       })
     );
     const failedHeartbeat = heartbeatResponses.filter((r) => !r.pass);
     record(
       leg,
-      'core room read-API heartbeat (6 floor-ops routes return 200)',
+      `core room read-API heartbeat (${heartbeatTargets.length} floor-ops, cage, and audit routes return 200)`,
       failedHeartbeat.length === 0,
       failedHeartbeat.length
         ? `failed: ${failedHeartbeat.map((r) => `${r.label}=${r.status}`).join(', ')}`

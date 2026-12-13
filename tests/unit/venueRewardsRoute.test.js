@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { promiseLike } from './helpers/memoryDb';
 
 const mock = vi.hoisted(() => ({
   manager: vi.fn(), staff: vi.fn(), rpc: vi.fn(), from: vi.fn(),
@@ -26,7 +27,7 @@ beforeEach(() => {
   mock.staff.mockResolvedValue(staff);
   mock.manager.mockResolvedValue(staff);
   for (const f of ['from', 'select', 'eq', 'insert', 'update']) mock[f].mockReturnValue(mock);
-  mock.maybeSingle.mockResolvedValue({ data: null, error: null });
+  mock.maybeSingle.mockImplementation(() => promiseLike({ data: null, error: null }));
 });
 
 describe('venue rewards requests', () => {
@@ -47,7 +48,7 @@ describe('venue rewards requests', () => {
     const denied = await request('GET', { query: { venue_id: '42', member_id: member } });
     expect(denied.status).toHaveBeenCalledWith(403);
     expect(mock.rpc).not.toHaveBeenCalled();
-    mock.rpc.mockResolvedValue({ data: null, error: null });
+    mock.rpc.mockImplementation(() => promiseLike({ data: null, error: null }));
     const absent = await request('GET', { query: { member_id: member } });
     expect(absent.status).toHaveBeenCalledWith(404);
     expect(mock.rpc).toHaveBeenCalledWith('commander_member_play_rewards', { p_venue: 41, p_member: member });
@@ -70,7 +71,7 @@ describe('venue rewards requests', () => {
       vip_label: 'Diamond',
       vip_points: 4000,
     });
-    mock.maybeSingle.mockResolvedValue({ data: { ...customTemplate, revision, venue_id: 41 } });
+    mock.maybeSingle.mockImplementation(() => promiseLike({ data: { ...customTemplate, revision, venue_id: 41 } }));
     const res = await request('PUT', { body: { ...customTemplate, expected_revision: null, venue_id: 700 } });
     expect(res.status).toHaveBeenCalledWith(200);
     expect(mock.insert).toHaveBeenCalledWith({ ...customTemplate, venue_id: 41, revision: expect.any(String) });

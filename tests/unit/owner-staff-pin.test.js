@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import { promiseLike } from './helpers/memoryDb';
 
 const f = vi.hoisted(() => ({
   guardUser: vi.fn(), verifyManagerSession: vi.fn(), verifyPinSession: vi.fn(),
@@ -40,8 +41,8 @@ beforeEach(() => {
   f.verifyManagerSession.mockImplementation(async (_req, venue) => venue && venue !== 3709
     ? { error: { status: 403 } } : { staff: { id: 'owner-staff', role: 'owner', venue_id: 3709 } });
   f.createClient.mockReturnValue({ from, rpc: f.rpc });
-  f.rpc.mockResolvedValue({ data: false });
-  f.query.mockImplementation(async table => ({ data: {
+  f.rpc.mockImplementation(() => promiseLike({ data: false }));
+  f.query.mockImplementation(table => promiseLike({ data: {
     commander_staff: { id: 'owner-staff' },
     commander_subscriptions: { owner_id: 'owner' },
     poker_venues: { name: 'Fixture Club' },
@@ -64,7 +65,7 @@ it('requires the same authenticated owner and a verified Admin PIN before doing 
 
 it('won’t apply a submitted PIN if the selected club or subscription owner has changed', async () => {
   expect((await call('POST', { venueId: 1996, pin: '8526' })).code).toBe(403);
-  f.query.mockImplementation(async table => ({ data: table === 'commander_staff' ? { id: 'owner-staff' } : { owner_id: 'new-owner' } }));
+  f.query.mockImplementation(table => promiseLike({ data: table === 'commander_staff' ? { id: 'owner-staff' } : { owner_id: 'new-owner' } }));
   expect((await call('POST', { venueId: 3709, pin: '8526' })).code).toBe(403);
   expect(f.writes).toHaveLength(0);
 });
@@ -85,7 +86,7 @@ it('uses the existing hashing trigger path with atomic empty-PIN predicates and 
 });
 
 it('refuses a concurrent enrollment winner without overwriting it or minting a success audit', async () => {
-  f.query.mockImplementation(async (table, conditions) => ({ data: table === 'commander_subscriptions'
+  f.query.mockImplementation((table, conditions) => promiseLike({ data: table === 'commander_subscriptions'
     ? { owner_id: 'owner' } : 'pin_hash' in conditions ? null : { id: 'owner-staff' } }));
   expect((await call('POST', { venueId: 3709, pin: '8526' })).code).toBe(409);
   expect(f.logAction).not.toHaveBeenCalled();
@@ -93,7 +94,7 @@ it('refuses a concurrent enrollment winner without overwriting it or minting a s
 
 it('rejects invalid and duplicate PINs without attempting writes', async () => {
   expect((await call('POST', { venueId: 3709, pin: '10000' })).code).toBe(400);
-  f.rpc.mockResolvedValue({ data: true });
+  f.rpc.mockImplementation(() => promiseLike({ data: true }));
   expect((await call('POST', { venueId: 3709, pin: '8526' })).code).toBe(409);
   expect(f.writes).toHaveLength(0);
 });
