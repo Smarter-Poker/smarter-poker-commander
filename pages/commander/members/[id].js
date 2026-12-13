@@ -2003,7 +2003,15 @@ function MemberProfileView({ id, staffSession }) {
                       }}
                     />
 
-                    <MemberPlayRewards key={m.id} venueId={venueId} memberId={m.id} />
+                    <MemberPlayRewards
+                      key={m.id}
+                      venueId={venueId}
+                      memberId={m.id}
+                      onChanged={() => {
+                        fetchMember();
+                        setLoyaltySyncSeq((n) => n + 1);
+                      }}
+                    />
 
                     <LoyaltyWalletPassCard
                       key={`${m.id}-${loyaltySyncSeq}`}
@@ -2279,11 +2287,16 @@ function MemberProfileView({ id, staffSession }) {
                 <MemberCard
                   member={{
                     ...m,
-                    membership_tier: m.earned_tier_label
-                      ? (m.membership_tier && m.membership_tier !== 'standard'
-                        ? `${formatTier(m.membership_tier)} · ${m.earned_tier_label}`
-                        : m.earned_tier_label)
-                      : (m.membership_tier || formatTier(m.membership_tier)),
+                    membership_tier: (() => {
+                      const earnedLbl = String(m.earned_tier_label || '').trim();
+                      if (!earnedLbl) return m.membership_tier || formatTier(m.membership_tier);
+                      const baseRaw = String(m.membership_tier || '').trim().toLowerCase();
+                      const baseFmt = formatTier(m.membership_tier);
+                      if (!baseRaw || baseRaw === 'standard' || baseRaw === 'none' || baseFmt.toUpperCase() === earnedLbl.toUpperCase()) {
+                        return earnedLbl;
+                      }
+                      return `${baseFmt} · ${earnedLbl}`;
+                    })(),
                   }}
                   venueName={venueName}
                   onPrint={() => handlePrintCard()}

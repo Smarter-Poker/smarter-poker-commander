@@ -139,6 +139,13 @@ export default function RewardProgramCustomizer({
   function setTierCount(count) {
     if (disabled) return;
     const next = { ...active, tier_count: count };
+    if (count >= 4) {
+      const platPts = Number(next.platinum_points) || 250;
+      const curVip = Number(next.vip_points) || 0;
+      if (curVip <= platPts) {
+        next.vip_points = Math.min(1000000000, Math.max(500, platPts * 2));
+      }
+    }
     if (count === 5) {
       const vipPts = Number(next.vip_points) || 500;
       const curT5 = Number(next.tier5_points) || 0;
@@ -149,10 +156,11 @@ export default function RewardProgramCustomizer({
     onChange(next);
   }
 
-  // Preview a mid-progression member card (Tier 2 or Tier 3) so owners immediately
-  // see how their custom names, colors, and perks appear to players.
-  const previewTierField = activeTierFields[Math.min(2, activeTierFields.length - 1)] || activeTierFields[1];
-  const previewNextField = activeTierFields[Math.min(3, activeTierFields.length - 1)];
+  // Preview a mid-progression member card (Tier 2 in 3-tier mode, Tier 3 in 4-5 tier mode)
+  // so owners always see a realistic active tier + progress bar toward the next tier.
+  const previewIdx = activeTierFields.length <= 3 ? 1 : 2;
+  const previewTierField = activeTierFields[Math.min(previewIdx, activeTierFields.length - 1)] || activeTierFields[1];
+  const previewNextField = activeTierFields[Math.min(previewIdx + 1, activeTierFields.length - 1)];
   const hasPreviewNext = previewNextField && previewNextField.tier !== previewTierField.tier;
   const previewPoints = previewTierField?.pointsKey ? Number(active[previewTierField.pointsKey] || 100) : 100;
   const previewNextPoints = hasPreviewNext && previewNextField?.pointsKey
@@ -160,6 +168,9 @@ export default function RewardProgramCustomizer({
     : previewPoints;
   const previewRemaining = Math.max(0, previewNextPoints - previewPoints);
   const previewHoursLeft = computeHoursRequired(previewRemaining, active.points_per_hour, active.promo_multiplier);
+  const previewProgressPct = hasPreviewNext && previewNextPoints > 0
+    ? Math.max(15, Math.min(92, Math.round((previewPoints / previewNextPoints) * 100)))
+    : 100;
   const previewAccent = normalizeSdColor(
     active[previewTierField?.colorKey] || DEFAULT_TIER_COLORS[previewTierField?.colorKey],
     '#1054AE'
@@ -346,7 +357,7 @@ export default function RewardProgramCustomizer({
               className={fieldStyle}
               min={1}
               max={10}
-              step={0.25}
+              step={0.01}
               disabled={disabled}
               value={active.promo_multiplier ?? 1}
               onChange={(e) => updateField('promo_multiplier', e.target.value)}
@@ -450,7 +461,7 @@ export default function RewardProgramCustomizer({
                         className={fieldStyle}
                         min={1}
                         max={10}
-                        step={0.1}
+                        step={0.01}
                         disabled={disabled}
                         value={active[field.compMultKey] ?? 1}
                         onChange={(e) => updateField(field.compMultKey, e.target.value)}
@@ -541,7 +552,7 @@ export default function RewardProgramCustomizer({
                   </span>
                 </div>
                 <div className="h-2 rounded-full bg-[#040D18] overflow-hidden">
-                  <div className="h-full rounded-full" style={{ width: '58%', backgroundColor: previewAccent }} />
+                  <div className="h-full rounded-full" style={{ width: `${previewProgressPct}%`, backgroundColor: previewAccent }} />
                 </div>
               </div>
             )}

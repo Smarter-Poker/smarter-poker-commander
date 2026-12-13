@@ -80,6 +80,7 @@ export default function PlayerCheckIn() {
   const [timeBalance, setTimeBalance] = useState(0);
   const [compBalance, setCompBalance] = useState(0);
   const [playRewards, setPlayRewards] = useState(null);
+  const [dismissedMilestoneId, setDismissedMilestoneId] = useState(null);
   const [mobilePassQr, setMobilePassQr] = useState(null);
   const [activeSession, setActiveSession] = useState(null);
   const [venue, setVenue] = useState(null);
@@ -334,7 +335,7 @@ export default function PlayerCheckIn() {
             <div className="flex items-center gap-2 mt-0.5 flex-wrap">
               <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: tierColor }} />
               <span className="text-sm font-medium" style={{ color: tierColor }}>{tierLabel} Member</span>
-              {playRewards?.enabled && (
+              {playRewards?.configured !== false && playRewards?.enabled && (
                 <span className="text-xs font-semibold text-[#F2F7FF]">
                   · {playRewards.tier_label || playRewards.tier} Rewards ({Math.floor(playRewards.points || 0).toLocaleString()} Pts)
                 </span>
@@ -376,27 +377,38 @@ export default function PlayerCheckIn() {
         </div>
 
         {/* Tier-Up Milestone Celebration Banner */}
-        {playRewards?.configured && playRewards?.enabled && playRewards?.recent_tier_up && (
+        {playRewards?.configured && playRewards?.enabled && playRewards?.recent_tier_up && dismissedMilestoneId !== playRewards.recent_tier_up.id && (
           <div
             role="status"
             data-testid="checkin-tier-up-banner"
             className="rounded-2xl p-4 mb-3 border border-[#1054AE] bg-[#1054AE]/20"
           >
-            <div className="flex items-start gap-3">
-              <Sparkles className="w-6 h-6 text-[#F2F7FF] shrink-0 mt-0.5" aria-hidden="true" />
-              <div className="min-w-0">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#BDD0E2]">
-                  {playRewards.program_name || 'Earned Venue Rewards'} Milestone
-                </p>
-                <p className="text-base font-bold text-white mt-0.5">
-                  Congratulations! You Reached {playRewards.recent_tier_up.new_tier_label || playRewards.tier_label}
-                </p>
-                {playRewards.tier_perk && (
-                  <p className="text-xs text-[#DCE8F5] mt-1">
-                    Unlocked Perk: {playRewards.tier_perk}
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <Sparkles className="w-6 h-6 text-[#F2F7FF] shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#BDD0E2]">
+                    {playRewards.program_name || 'Earned Venue Rewards'} Milestone
                   </p>
-                )}
+                  <p className="text-base font-bold text-white mt-0.5">
+                    Congratulations! You Reached {playRewards.recent_tier_up.new_tier_label || playRewards.tier_label}
+                  </p>
+                  {playRewards.tier_perk && (
+                    <p className="text-xs text-[#DCE8F5] mt-1">
+                      Unlocked Perk: {playRewards.tier_perk}
+                    </p>
+                  )}
+                </div>
               </div>
+              <SatinButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setDismissedMilestoneId(playRewards.recent_tier_up.id)}
+                className="text-xs px-2.5 py-1 shrink-0"
+              >
+                Dismiss
+              </SatinButton>
             </div>
           </div>
         )}
@@ -448,6 +460,15 @@ export default function PlayerCheckIn() {
               ctx.fillStyle = '#9FB3C8';
               ctx.font = '500 14px monospace';
               ctx.fillText(`Tier: ${String(member?.membership_tier || 'Standard').toUpperCase()}`, 36, 128);
+              if (playRewards?.configured !== false && playRewards?.enabled && playRewards?.tier_label) {
+                ctx.fillStyle = '#F2F7FF';
+                ctx.fillText(
+                  `Rewards: ${String(playRewards.tier_label).toUpperCase()} (${Math.floor(playRewards.points || 0).toLocaleString()} PTS)`.slice(0, 36),
+                  36,
+                  154
+                );
+                ctx.fillStyle = '#9FB3C8';
+              }
               ctx.fillText('Show At Front Desk, Cage, Or Table Tablet', 36, 355);
               // Draw static card QR for saved offline photo pass so saved image remains usable
               const staticCode = typeof code === 'string' && code ? code : qrPayload;

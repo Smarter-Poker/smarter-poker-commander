@@ -109,7 +109,7 @@ export default async function handler(req, res) {
     let floorTier = null;
     if (body.floor_tier !== undefined && body.floor_tier !== null && String(body.floor_tier).trim() !== '') {
       const candidate = String(body.floor_tier).trim();
-      if (!ALL_REWARD_TIERS.includes(candidate)) {
+      if (!ALL_REWARD_TIERS.includes(candidate) || candidate === 'Standard') {
         return res.status(400).json({ success: false, error: 'Select A Valid Status Match Tier' });
       }
       floorTier = candidate;

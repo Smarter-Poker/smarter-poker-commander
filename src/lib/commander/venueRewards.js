@@ -433,11 +433,15 @@ export function buildRewardRulesPayload(draft) {
     if (field.colorKey && merged[field.colorKey] !== undefined) {
       payload[field.colorKey] = normalizeSdColor(merged[field.colorKey], DEFAULT_TIER_COLORS[field.colorKey]);
     }
-    if (field.compMultKey && merged[field.compMultKey] !== undefined && merged[field.compMultKey] !== '') {
-      payload[field.compMultKey] = Number(merged[field.compMultKey]);
+    if (field.compMultKey && merged[field.compMultKey] !== undefined) {
+      payload[field.compMultKey] = (merged[field.compMultKey] === '' || merged[field.compMultKey] === null)
+        ? 1
+        : Number(merged[field.compMultKey]);
     }
-    if (field.seatDiscKey && merged[field.seatDiscKey] !== undefined && merged[field.seatDiscKey] !== '') {
-      payload[field.seatDiscKey] = Number(merged[field.seatDiscKey]);
+    if (field.seatDiscKey && merged[field.seatDiscKey] !== undefined) {
+      payload[field.seatDiscKey] = (merged[field.seatDiscKey] === '' || merged[field.seatDiscKey] === null)
+        ? 0
+        : Number(merged[field.seatDiscKey]);
     }
     if (field.priorityKey && merged[field.priorityKey] !== undefined) {
       payload[field.priorityKey] = Boolean(merged[field.priorityKey]);
@@ -446,11 +450,15 @@ export function buildRewardRulesPayload(draft) {
   if (merged.reset_cadence !== undefined) {
     payload.reset_cadence = String(merged.reset_cadence || 'lifetime').trim().toLowerCase();
   }
-  if (merged.points_per_tournament !== undefined && merged.points_per_tournament !== '') {
-    payload.points_per_tournament = Number(merged.points_per_tournament);
+  if (merged.points_per_tournament !== undefined) {
+    payload.points_per_tournament = (merged.points_per_tournament === '' || merged.points_per_tournament === null)
+      ? 0
+      : Number(merged.points_per_tournament);
   }
-  if (merged.promo_multiplier !== undefined && merged.promo_multiplier !== '') {
-    payload.promo_multiplier = Number(merged.promo_multiplier);
+  if (merged.promo_multiplier !== undefined) {
+    payload.promo_multiplier = (merged.promo_multiplier === '' || merged.promo_multiplier === null)
+      ? 1
+      : Number(merged.promo_multiplier);
   }
   if (merged.promo_multiplier_label !== undefined) {
     payload.promo_multiplier_label = String(merged.promo_multiplier_label ?? '').trim();
@@ -523,7 +531,7 @@ export function validateMembershipPlansSetup(raw) {
   if (raw.paidMembershipsEnabled !== undefined && typeof raw.paidMembershipsEnabled !== 'boolean') {
     return 'Invalid Paid Memberships Selection';
   }
-  if (raw.prices !== undefined && raw.prices !== null) {
+  if (raw.paidMembershipsEnabled !== false && raw.prices !== undefined && raw.prices !== null) {
     if (typeof raw.prices !== 'object' || Array.isArray(raw.prices)) return 'Invalid Membership Plan Prices';
     for (const period of STANDARD_MEMBERSHIP_PERIODS) {
       const val = raw.prices[period];
@@ -550,8 +558,6 @@ export function parseRewardRules(input) {
     if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > max) return null;
     rules[key] = value;
   }
-  if (rules.gold_points >= rules.platinum_points || rules.platinum_points >= rules.vip_points) return null;
-
   let effectiveTierCount = 4;
   if (input.tier_count !== undefined) {
     if (typeof input.tier_count !== 'number' || !Number.isSafeInteger(input.tier_count)
@@ -559,6 +565,9 @@ export function parseRewardRules(input) {
     rules.tier_count = input.tier_count;
     effectiveTierCount = input.tier_count;
   }
+
+  if (rules.gold_points >= rules.platinum_points) return null;
+  if (effectiveTierCount >= 4 && rules.platinum_points >= rules.vip_points) return null;
 
   if (input.tier5_points !== undefined) {
     if (typeof input.tier5_points !== 'number' || !Number.isSafeInteger(input.tier5_points)

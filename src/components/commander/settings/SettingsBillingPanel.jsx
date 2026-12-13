@@ -19,6 +19,7 @@ function gameCode(value) {
 
 export default function SettingsBillingPanel({
   venueId,
+  venueName = '',
   settings,
   controlsDisabled,
   canManageSettings,
@@ -38,7 +39,7 @@ export default function SettingsBillingPanel({
 
   return (
     <>
-      {venueId && <VenueRewardRules key={venueId} venueId={venueId} />}
+      {venueId && <VenueRewardRules key={venueId} venueId={venueId} venueName={venueName} />}
 
       {/* Membership Plans & Public Listing Controls */}
       <section className="cmd-panel scroll-mt-40">
@@ -59,7 +60,12 @@ export default function SettingsBillingPanel({
                 <SatinChip
                   key={opt.label}
                   selected={(settings.paid_memberships_enabled !== false) === opt.val}
-                  onClick={() => handleChange('paid_memberships_enabled', opt.val)}
+                  onClick={() => {
+                    handleChange('paid_memberships_enabled', opt.val);
+                    if (opt.val === false && settings.publish_membership_plans === true) {
+                      handleChange('publish_membership_plans', false);
+                    }
+                  }}
                   disabled={controlsDisabled}
                   aria-pressed={(settings.paid_memberships_enabled !== false) === opt.val}
                   className="min-h-[44px] px-4 text-sm font-medium"
@@ -72,7 +78,11 @@ export default function SettingsBillingPanel({
           <div className="p-4 flex items-center justify-between gap-4">
             <div>
               <p className="font-medium text-white">Publish Plans On Public Venue Page</p>
-              <p className="text-sm text-[#BDD0E2]">Opt-In Display Of Active Plan Prices And Perks On Poker Near Me</p>
+              <p className="text-sm text-[#BDD0E2]">
+                {settings.paid_memberships_enabled === false
+                  ? 'Enable Paid Access Memberships Above To Publish Plans Publicly'
+                  : 'Opt-In Display Of Active Plan Prices And Perks On Poker Near Me'}
+              </p>
             </div>
             <div className="flex gap-1.5">
               {[
@@ -81,10 +91,10 @@ export default function SettingsBillingPanel({
               ].map((opt) => (
                 <SatinChip
                   key={opt.label}
-                  selected={(settings.publish_membership_plans === true) === opt.val}
+                  selected={(settings.paid_memberships_enabled !== false && settings.publish_membership_plans === true) === opt.val}
                   onClick={() => handleChange('publish_membership_plans', opt.val)}
-                  disabled={controlsDisabled}
-                  aria-pressed={(settings.publish_membership_plans === true) === opt.val}
+                  disabled={controlsDisabled || settings.paid_memberships_enabled === false}
+                  aria-pressed={(settings.paid_memberships_enabled !== false && settings.publish_membership_plans === true) === opt.val}
                   className="min-h-[44px] px-4 text-sm font-medium"
                 >
                   {opt.label}

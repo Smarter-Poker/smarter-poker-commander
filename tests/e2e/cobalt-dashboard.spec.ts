@@ -2571,7 +2571,7 @@ test('Membership Plans hides Earned Venue Rewards until configured and excludes 
   configured = true;
   await page.reload();
   await expect(page.getByRole('region', { name: 'Earned Venue Rewards' }).getByRole('list', { name: 'Rewards Tier Ladder' }).getByRole('listitem'))
-    .toHaveText(['StandardStarting Tier', 'Gold100 Points', 'Platinum250 Points', 'VIP500 Points']);
+    .toHaveText(['StandardStarting Tier', 'Gold100 Points~10 Hrs Play', 'Platinum250 Points~25 Hrs Play', 'VIP500 Points~50 Hrs Play']);
 });
 
 test('the Promotions & Displays artwork shows all four screens on the card and tool panel', async ({ page, dashboard }) => {

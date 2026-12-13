@@ -169,7 +169,7 @@ export default function MemberImport() {
   // Import progress & results
   const [importing, setImporting] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [results, setResults] = useState({ imported: 0, updated: 0, skipped: 0, errors: [] });
+  const [results, setResults] = useState({ imported: 0, updated: 0, skipped: 0, reward_points_imported: 0, errors: [] });
 
   // Auth guard
   useEffect(() => {
@@ -355,6 +355,7 @@ export default function MemberImport() {
     let imported = 0;
     let updated = 0;
     let skipped = invalidRows.length;
+    let rewardPointsImported = 0;
     const allErrors = [...invalidRows];
 
     const totalChunks = Math.ceil(validRows.length / BATCH_SIZE);
@@ -393,6 +394,7 @@ export default function MemberImport() {
           imported += Number(payload.imported || 0);
           updated += Number(payload.updated || 0);
           skipped += Number(payload.skipped || 0);
+          rewardPointsImported += Number(payload.reward_points_imported || 0);
           const chunkErrs = asArray(payload.errors);
           for (const e of chunkErrs) {
             allErrors.push({ ...e, row: sourceRows[e.row - 1] });
@@ -416,7 +418,7 @@ export default function MemberImport() {
       setProgress(Math.round(((c + 1) / totalChunks) * 100));
     }
 
-    setResults({ imported, updated, skipped, errors: allErrors });
+    setResults({ imported, updated, skipped, reward_points_imported: rewardPointsImported, errors: allErrors });
     setImporting(false);
     setStep(5);
     if (imported > 0 || updated > 0) broadcastChange('members');
@@ -464,7 +466,7 @@ export default function MemberImport() {
     setDryRunData(null);
     setDryRunError('');
     setProgress(0);
-    setResults({ imported: 0, updated: 0, skipped: 0, errors: [] });
+    setResults({ imported: 0, updated: 0, skipped: 0, reward_points_imported: 0, errors: [] });
   };
 
   const previewRows = validRows.slice(0, 5);
@@ -599,7 +601,7 @@ export default function MemberImport() {
                     </div>
                     <p className="text-sm text-white">CSV With Headers. Required: First Name, Last Name</p>
                     <p className="text-xs text-[#BDD0E2]">
-                      Optional: Phone, Email, Member Number, Tier, Status, DOB, Time Balance, Comp Balance, Address, Notes
+                      Optional: Phone, Email, Member Number, Tier, Status, DOB, Time Balance, Comp Balance, Starting Reward Points, Address, Notes
                     </p>
                   </div>
                 </>
@@ -805,6 +807,13 @@ export default function MemberImport() {
                           {row.membership_tier && <span className="text-[11px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">{row.membership_tier}</span>}
                           {row.membership_status && <span className="text-[11px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">{row.membership_status}</span>}
                           {row.date_of_birth && <span className="text-[11px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">DOB: {row.date_of_birth}</span>}
+                          {row.starting_reward_points != null && String(row.starting_reward_points).trim() !== '' && (
+                            <span className="text-[11px] font-semibold text-[#F2F7FF] bg-[#1054AE]/25 border border-[#1054AE]/40 px-2 py-0.5 rounded">
+                              {Number.isFinite(Number(row.starting_reward_points))
+                                ? `+${Number(row.starting_reward_points).toLocaleString()} Reward Pts`
+                                : `Reward Pts: ${row.starting_reward_points}`}
+                            </span>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -868,6 +877,12 @@ export default function MemberImport() {
                       <p className="text-[11px] text-[#BDD0E2]">Errors</p>
                     </div>
                   </div>
+
+                  {results.reward_points_imported > 0 && (
+                    <p className="text-xs font-semibold text-[#F2F7FF] bg-[#1054AE]/15 border border-[#1054AE]/40 rounded-xl px-3 py-2">
+                      {results.reward_points_imported.toLocaleString()} Starting Reward Point {results.reward_points_imported === 1 ? 'Balance' : 'Balances'} Imported
+                    </p>
+                  )}
 
                   {results.errors.length > 0 && (
                     <div className="space-y-2 text-left">

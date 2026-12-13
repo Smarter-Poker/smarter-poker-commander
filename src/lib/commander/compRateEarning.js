@@ -15,6 +15,18 @@ import { resolveEffectiveMemberPerks } from './rewardTierEvents';
 
 const empty = Object.freeze({ error: null, hourly: null, session: null });
 
+function isStoredMemberTierActive(member) {
+  if (!member || typeof member !== 'object' || !member.membership_tier) return false;
+  if (member.membership_active === false) return false;
+  const status = String(member.membership_status ?? '').trim().toLowerCase();
+  if (status && status !== 'active') return false;
+  if (member.membership_expires) {
+    const expMs = Date.parse(member.membership_expires);
+    if (Number.isFinite(expMs) && expMs <= Date.now()) return false;
+  }
+  return true;
+}
+
 /**
  * What the room's rates pay for `minutes` of play on `session`.
  * { error, hourly, session }: hourly/session are compRateRules results or
@@ -111,7 +123,21 @@ export async function seatRateComps(client, session, minutes, { tableMeta = null
     .limit(200);
   if (ratesErr) return { ...empty, error: ratesErr };
   const rows = Array.isArray(rates) ? rates : [];
-  if (rows.length === 0) return empty;
+  if (rows.length === 0) {
+    if (!session.member_id) return empty;
+    // Rooms that rely on Auto Rake-Back (auto_comp_rate) with zero custom
+    // commander_comp_rates rows still apply the member's earned/paid tier multiplier.
+    try {
+      const perks = await resolveEffectiveMemberPerks(client, {
+        venueId: session.venue_id,
+        memberId: session.member_id,
+      });
+      if (perks.comp_multiplier > 1) {
+        return { ...empty, tierCompMultiplier: perks.comp_multiplier };
+      }
+    } catch { /* non-fatal: fall back to 1x auto rake-back */ }
+    return empty;
+  }
 
   let gameType = tableMeta?.game_type || null;
   let stakes = tableMeta?.stakes || null;
@@ -149,7 +175,12 @@ export async function seatRateComps(client, session, minutes, { tableMeta = null
     }
     const { data: member, error: memberErr } = await memberQuery.maybeSingle();
     if (memberErr) return { ...empty, error: memberErr };
-    if (member?.membership_tier) memberTier = member.membership_tier;
+    if (isStoredMemberTierActive(member)) {
+      memberTier = member.membership_tier;
+    } else if (member && member.membership_tier) {
+      // Do not carry an expired/inactive stored membership_tier into VIP multipliers.
+      memberTier = null;
+    }
 
     // Resolve structured comp multiplier from active Earned Venue Rewards tier
     // or active, unexpired paid membership plan (non-stacking: takes the highest multiplier).
@@ -164,7 +195,7 @@ export async function seatRateComps(client, session, minutes, { tableMeta = null
         tierCompMultiplier = perks.comp_multiplier;
       }
       const earned = perks.earned_rewards;
-      if (String(memberTier || '').toLowerCase() !== 'vip' && earned && earned.enabled !== false) {
+      if (String(memberTier || '').toLowerCase() !== 'vip' && earned && earned.configured !== false && earned.enabled !== false) {
         const earnedTierKey = String(earned.tier || '').toLowerCase();
         if (earnedTierKey === 'vip' || earnedTierKey === 'tier5') {
           memberTier = 'vip';
@@ -182,23 +213,11 @@ export async function seatRateComps(client, session, minutes, { tableMeta = null
     endedAt: session.ended_at || null,
     timeZone,
     memberTier,
+    tierCompMultiplier,
   };
-  let hourly = hourlyRateComp(rows, ctx);
-  if (hourly && tierCompMultiplier > 1) {
-    const rateMult = Number(hourly.multiplier) || 1;
-    if (tierCompMultiplier > rateMult && Number(hourly.amount) > 0) {
-      const upgradedAmount = Math.round((Number(hourly.amount) / rateMult) * tierCompMultiplier * 100) / 100;
-      hourly = {
-        ...hourly,
-        amount: upgradedAmount,
-        multiplier: tierCompMultiplier,
-        reason: `${hourly.reason} · ${tierCompMultiplier}x Tier`,
-      };
-    }
-  }
   return {
     error: null,
-    hourly,
+    hourly: hourlyRateComp(rows, ctx),
     session: sessionRateComp(rows, ctx),
     ...(tierCompMultiplier > 1 ? { tierCompMultiplier } : {}),
   };
@@ -284,7 +303,7 @@ export async function awardTournamentEntryComp(
   if (candidateMemberId) {
     const { data: byId, error: byIdErr } = await client
       .from('commander_members')
-      .select('id, venue_id, membership_tier, membership_status')
+      .select('id, venue_id, membership_tier, membership_status, membership_active, membership_expires, notes')
       .eq('id', candidateMemberId)
       .eq('venue_id', tournament.venue_id)
       .maybeSingle();
@@ -298,7 +317,7 @@ export async function awardTournamentEntryComp(
   if (!member && candidatePlayerId) {
     const { data: byUser, error: byUserErr } = await client
       .from('commander_members')
-      .select('id, venue_id, membership_tier, membership_status')
+      .select('id, venue_id, membership_tier, membership_status, membership_active, membership_expires, notes')
       .eq('venue_id', tournament.venue_id)
       .eq('user_id', candidatePlayerId)
       .limit(1)
@@ -316,24 +335,27 @@ export async function awardTournamentEntryComp(
   const mStatus = String(member.membership_status || 'active').toLowerCase();
   if (mStatus === 'banned' || mStatus === 'suspended') return noAward;
 
-  let memberTier = member.membership_tier || null;
-  if (String(memberTier || '').toLowerCase() !== 'vip' && typeof client.rpc === 'function') {
-    try {
-      const { data: rewardRow, error: rewardErr } = await client.rpc('commander_member_play_rewards', {
-        p_venue: tournament.venue_id,
-        p_member: member.id,
-      });
-      if (rewardErr) {
-        console.warn('[compRateEarning] tournament play rewards tier lookup failed:', rewardErr.message || rewardErr);
-      } else {
-        const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
-        const earnedTierKey = String(earned?.tier || '').toLowerCase();
-        if (earned && earned.enabled !== false && (earnedTierKey === 'vip' || earnedTierKey === 'tier5')) {
-          memberTier = 'vip';
-        }
-      }
-    } catch { /* non-fatal: keep stored tier if rewards RPC is unavailable */ }
-  }
+  let memberTier = isStoredMemberTierActive(member) ? member.membership_tier : null;
+  let tierCompMultiplier = 1;
+  try {
+    const perks = await resolveEffectiveMemberPerks(client, {
+      venueId: tournament.venue_id,
+      memberId: member.id,
+      member,
+    });
+    if (perks.comp_multiplier > 1) {
+      tierCompMultiplier = perks.comp_multiplier;
+    }
+    const earned = perks.earned_rewards;
+    const earnedTierKey = String(earned?.tier || '').toLowerCase();
+    if (
+      String(memberTier || '').toLowerCase() !== 'vip'
+      && earned && earned.configured !== false && earned.enabled !== false
+      && (earnedTierKey === 'vip' || earnedTierKey === 'tier5')
+    ) {
+      memberTier = 'vip';
+    }
+  } catch { /* non-fatal: keep stored tier if perks lookup is unavailable */ }
 
   const { timeZone } = await fetchVenueBusinessContext(client, tournament.venue_id);
   const result = tournamentRateComp(rows, {
@@ -341,6 +363,7 @@ export async function awardTournamentEntryComp(
     startedAt: entry.registered_at || new Date().toISOString(),
     timeZone,
     memberTier,
+    tierCompMultiplier,
   });
   if (!result || !(result.amount > 0)) return noAward;
 

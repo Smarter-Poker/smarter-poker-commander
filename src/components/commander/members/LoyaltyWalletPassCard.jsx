@@ -447,6 +447,23 @@ export default function LoyaltyWalletPassCard({
                 </div>
               </div>
 
+              {walletPass.venueRewardsTier && (
+                <div
+                  data-testid="wallet-pass-venue-rewards-row"
+                  className="rounded-lg bg-[#040D18]/60 border border-[#445E77]/60 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                >
+                  <span className="text-[#BDD0E2] truncate">
+                    {walletPass.venueRewardsProgram || 'Earned Venue Rewards'}
+                  </span>
+                  <span className="font-bold text-[#F2F7FF] whitespace-nowrap">
+                    {walletPass.venueRewardsTier}
+                    {walletPass.venueRewardsPoints != null
+                      ? ` · ${Number(walletPass.venueRewardsPoints).toLocaleString('en-US')} Pts`
+                      : ''}
+                  </span>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#BDD0E2]">
                 <span className="inline-flex items-center gap-1 text-[#F2F7FF] font-semibold">
                   <ShieldCheck className="w-3.5 h-3.5" />

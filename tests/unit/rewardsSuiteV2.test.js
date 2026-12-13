@@ -13,14 +13,16 @@ import {
   parseRewardRules,
   validateMembershipPlansSetup,
 } from '../../src/lib/commander/venueRewards';
-import { isActivePaidMembership, resolveEffectiveMemberPerks } from '../../src/lib/commander/rewardTierEvents';
+import { isActivePaidMembership, resolveEffectiveMemberPerks, syncMemberTierMilestone } from '../../src/lib/commander/rewardTierEvents';
 import { registrationFieldError } from '../../pages/api/create-subscription';
 import { buildDigitalWalletPass } from '../../pages/api/members/loyalty-sync';
 import {
+  autoPrintMemberCard,
   buildMemberCardPrintHtml,
   buildMemberCardThermalPayload,
 } from '../../src/lib/commander/memberCardPrint';
-import { chooseSeatAward } from '../../src/lib/commander/compRateEarning';
+import { chooseSeatAward, seatRateComps } from '../../src/lib/commander/compRateEarning';
+import { hourlyRateComp, sessionRateComp, tournamentRateComp } from '../../src/lib/commander/compRateRules';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -361,5 +363,220 @@ describe('Rewards & Membership Plans Enhancement Suite v2 — API Route Security
     expect(regSrc).toContain('data-register-paid-plans-choice="no"');
     expect(regSrc).toContain('data-register-paid-plans-choice="yes"');
     expect(regSrc).toContain('membershipPlansSetup');
+  });
+
+  it('forensic regression locks: HTML5 step bounds for all 5 templates, 3-tier save, cleared optionals, non-stacking comp rates, auto_comp_rate perks, demoted milestone suppression, and Print Station earned tier', async () => {
+    // 1. Every pre-made template numeric field MUST satisfy RewardProgramCustomizer.jsx HTML5 step/min/max bounds
+    //    (prevents native form validation from silently blocking Save Rewards Rules, e.g. 1.25 with step=0.1).
+    const customizerSrc = read('src/components/commander/members/RewardProgramCustomizer.jsx');
+    expect(customizerSrc).toContain('step={0.01}');
+    expect(customizerSrc).not.toContain('step={0.1}');
+    const isStepAligned = (val, min, max, step) => {
+      if (!Number.isFinite(val) || val < min || val > max) return false;
+      const steps = (val - min) / step;
+      return Math.abs(Math.round(steps) - steps) < 1e-9;
+    };
+    for (const tpl of REWARD_TEMPLATES) {
+      const r = tpl.rules;
+      expect(isStepAligned(r.points_per_hour, 1, 10000, 1)).toBe(true);
+      expect(isStepAligned(r.max_session_hours, 1, 72, 1)).toBe(true);
+      expect(isStepAligned(r.promo_multiplier ?? 1, 1, 10, 0.01)).toBe(true);
+      for (const mk of ['gold_comp_multiplier', 'platinum_comp_multiplier', 'vip_comp_multiplier', 'tier5_comp_multiplier']) {
+        if (r[mk] !== undefined) {
+          expect(isStepAligned(r[mk], 1, 10, 0.01)).toBe(true);
+        }
+      }
+      for (const dk of ['gold_seat_discount_pct', 'platinum_seat_discount_pct', 'vip_seat_discount_pct', 'tier5_seat_discount_pct']) {
+        if (r[dk] !== undefined) {
+          expect(isStepAligned(r[dk], 0, 100, 1)).toBe(true);
+        }
+      }
+    }
+
+    // 2. 3-tier program must NOT deadlock when platinum_points >= hidden vip_points,
+    //    while 4-tier mode still strictly requires platinum_points < vip_points.
+    const threeTier = parseRewardRules({
+      ...DEFAULT_REWARD_RULES,
+      tier_count: 3,
+      gold_points: 200,
+      platinum_points: 600,
+      vip_points: 500,
+    });
+    expect(threeTier).not.toBeNull();
+    expect(threeTier.tier_count).toBe(3);
+    expect(parseRewardRules({
+      ...DEFAULT_REWARD_RULES,
+      tier_count: 4,
+      gold_points: 200,
+      platinum_points: 600,
+      vip_points: 500,
+    })).toBeNull();
+
+    // 3. Clearing optional numeric inputs resets to neutral defaults (0 / 1) instead of silently preserving stale DB values.
+    const clearedPayload = buildRewardRulesPayload({
+      ...DEFAULT_REWARD_RULES,
+      points_per_tournament: '',
+      promo_multiplier: '',
+      gold_comp_multiplier: '',
+      gold_seat_discount_pct: '',
+    });
+    expect(clearedPayload.points_per_tournament).toBe(0);
+    expect(clearedPayload.promo_multiplier).toBe(1);
+    expect(clearedPayload.gold_comp_multiplier).toBe(1);
+    expect(clearedPayload.gold_seat_discount_pct).toBe(0);
+
+    // Disabled paid memberships skips stale price validation.
+    expect(validateMembershipPlansSetup({ paidMembershipsEnabled: false, prices: { monthly: -99 } })).toBeNull();
+
+    // 4. Comp Rate + Tier Comp Multiplier MUST be strictly non-stacking and preserve multiplier { value, label } shape.
+    const rate = {
+      id: 'rate-1',
+      name: 'Standard Hourly',
+      rate_type: 'hourly',
+      comp_value: 2,
+      per_unit: 1,
+      weekday_multiplier: 1,
+      weekend_multiplier: 1.5,
+      vip_multiplier: 1.5,
+      happy_hour_multiplier: 1,
+      is_active: true,
+    };
+    const weekendCtx = {
+      minutes: 120,
+      startedAt: '2026-12-12T18:00:00Z', // Saturday
+      timeZone: 'America/Chicago',
+      memberTier: 'standard',
+      tierCompMultiplier: 2,
+    };
+    const hourlyRes = hourlyRateComp([rate], weekendCtx);
+    // 2 hrs * $2/hr * max(1.5 weekend, 2.0 tier) = $8.00 (NEVER $12.00 double-stacked!)
+    expect(hourlyRes.amount).toBe(8);
+    expect(hourlyRes.multiplier).toEqual({ value: 2, label: 'Tier' });
+
+    // When Weekend multiplier (2.5x) > Tier multiplier (2.0x), Weekend wins cleanly.
+    const weekendWins = hourlyRateComp([{ ...rate, weekend_multiplier: 2.5 }], weekendCtx);
+    expect(weekendWins.amount).toBe(10);
+    expect(weekendWins.multiplier).toEqual({ value: 2.5, label: 'Weekend' });
+
+    // Session and Tournament rates also apply tierCompMultiplier without stacking.
+    const sessionRes = sessionRateComp(
+      [{ ...rate, rate_type: 'session', comp_value: 10, weekend_multiplier: 1.5 }],
+      weekendCtx
+    );
+    expect(sessionRes.amount).toBe(20);
+    expect(sessionRes.multiplier).toEqual({ value: 2, label: 'Tier' });
+
+    const tourneyRes = tournamentRateComp(
+      [{ ...rate, rate_type: 'tournament', comp_value: 5, weekend_multiplier: 1.5 }],
+      { gameType: 'nlh', startedAt: weekendCtx.startedAt, timeZone: 'America/Chicago', tierCompMultiplier: 2 }
+    );
+    expect(tourneyRes.amount).toBe(10);
+    expect(tourneyRes.multiplier).toEqual({ value: 2, label: 'Tier' });
+
+    // 5. Auto-Comp-Rate rooms (zero commander_comp_rates rows) still resolve tierCompMultiplier in seatRateComps.
+    const autoOnlyDb = {
+      from: (table) => {
+        const b = {
+          select: () => b,
+          eq: () => b,
+          in: () => b,
+          limit: () => b,
+          maybeSingle: async () => {
+            if (table === 'commander_venue_settings') return { data: { automation_paused: false }, error: null };
+            return { data: null, error: null };
+          },
+          then: (resolve) => Promise.resolve({ data: [], error: null }).then(resolve),
+        };
+        return b;
+      },
+      rpc: vi.fn(async (name) => {
+        if (name === 'commander_member_play_rewards') {
+          return {
+            data: { configured: true, enabled: true, tier: 'VIP', tier_label: 'VIP', comp_multiplier: 1.75 },
+            error: null,
+          };
+        }
+        return { data: null, error: null };
+      }),
+    };
+    const autoRateComps = await seatRateComps(
+      autoOnlyDb,
+      { id: 'sess-1', venue_id: 41, member_id: '10000000-0000-4000-8000-000000000001', started_at: '2026-12-12T18:00:00Z' },
+      120
+    );
+    expect(autoRateComps.tierCompMultiplier).toBe(1.75);
+    expect(chooseSeatAward(autoRateComps, 2, 120).amount).toBe(7);
+
+    // 6. Demoted / Standard members must NEVER see stale unacknowledged tier-up banners;
+    //    active higher tiers filter strictly by current new_tier.
+    const readEqCalls = [];
+    const milestoneDb = {
+      from: () => {
+        const b = {
+          upsert: vi.fn(async () => ({ error: null })),
+          select: () => b,
+          eq: (col, val) => { readEqCalls.push([col, val]); return b; },
+          is: () => b,
+          gte: () => b,
+          order: () => b,
+          limit: async () => ({ data: [{ id: 'ev-gold', new_tier: 'Gold' }], error: null }),
+        };
+        return b;
+      },
+    };
+    const stdBanner = await syncMemberTierMilestone(milestoneDb, {
+      venueId: 41,
+      memberId: '10000000-0000-4000-8000-000000000001',
+      earned: { configured: true, enabled: true, tier: 'Standard', tier_label: 'Standard', points: 0, cadence_bucket: '2026' },
+    });
+    expect(stdBanner).toBeNull();
+    expect(readEqCalls).toHaveLength(0);
+
+    const goldBanner = await syncMemberTierMilestone(milestoneDb, {
+      venueId: 41,
+      memberId: '10000000-0000-4000-8000-000000000001',
+      earned: { configured: true, enabled: true, tier: 'Gold', tier_label: 'Gold', points: 120, cadence_bucket: '2026' },
+    });
+    expect(goldBanner?.id).toBe('ev-gold');
+    expect(readEqCalls).toContainEqual(['new_tier', 'Gold']);
+
+    // 7. autoPrintMemberCard forwards resolved earned_tier_label to Print Station queueFn.
+    let queuedPayload = null;
+    const printRes = await autoPrintMemberCard(
+      {
+        first_name: 'Alex',
+        last_name: 'Rivera',
+        member_number: 'CLUB-1001',
+        membership_tier: 'monthly',
+        earned_tier_label: 'Legend',
+        qr_code: 'CMD-41-ABCDEF12',
+      },
+      {
+        mode: 'print_station',
+        venueName: 'River Card Club',
+        queueFn: async (job) => { queuedPayload = job; return true; },
+      }
+    );
+    expect(printRes.printed).toBe(true);
+    expect(printRes.method).toBe('print_station');
+    expect(queuedPayload.membership_tier).toBe('MONTHLY · LEGEND');
+
+    // 8. Connected source-wiring guards across billing, waitlist, kiosk, modals, settings, and check-in.
+    expect(read('pages/api/time-billing/sessions/[id]/stop.js')).toContain('seat_fee_discount_pct >= 100');
+    expect(read('pages/api/close-day.js')).toContain('seat_fee_discount_pct >= 100');
+    expect(read('pages/api/waitlist/index.js')).toContain("r.status === 'waiting' && Number(r.position) >= normNextPos");
+    expect(read('pages/api/waitlist/index.js')).toContain(".eq('user_id', effectivePlayerId.trim())");
+    expect(read('pages/api/checkin/self.js')).toContain('!isRestricted');
+    expect(read('src/components/commander/kiosk/KioskAccountPanel.jsx')).toContain('data-stat={statKey}');
+    expect(read('styles/commander-player-kiosk.css')).toContain('[data-stat="visit"]');
+    expect(read('src/components/commander/members/VenueRewardsModals.jsx')).toContain('rulesKey');
+    expect(read('src/components/commander/members/VenueRewardsModals.jsx')).toContain('afterprint');
+    expect(read('src/components/commander/members/VenueRewardsModals.jsx')).toContain('requiresManagerPin');
+    expect(read('pages/commander/membership-plans.js')).toContain('paid-memberships-disabled-banner');
+    expect(read('pages/commander/membership-plans.js')).toContain('Price History');
+    expect(read('pages/commander/kiosk.js')).toContain('data-kiosk-mode="renew_guide"');
+    expect(read('src/components/commander/settings/SettingsBillingPanel.jsx')).toContain('venueName={venueName}');
+    expect(read('pages/commander/settings.js')).toContain('venueName={venueProfile?.name');
+    expect(read('src/components/commander/members/LoyaltyWalletPassCard.jsx')).toContain('wallet-pass-venue-rewards-row');
   });
 });

@@ -493,11 +493,13 @@ export default async function handler(req, res) {
         } else {
           const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
           if (earned && typeof earned === 'object') {
-            const recentTierUp = await syncMemberTierMilestone(getSupabase(), {
-              venueId: member.venue_id,
-              memberId: member.id,
-              earned,
-            });
+            const recentTierUp = !isRestricted
+              ? await syncMemberTierMilestone(getSupabase(), {
+                  venueId: member.venue_id,
+                  memberId: member.id,
+                  earned,
+                })
+              : null;
             data.play_rewards = {
               configured: earned.configured !== false,
               enabled: earned.enabled !== false,

@@ -175,16 +175,12 @@ export default async function handler(req, res) {
         return res.status(404).json({ success: false, error: 'Member Card Not Recognized' });
       }
     } else {
-      const auth = req.headers.authorization || req.headers.Authorization;
-      if (typeof auth !== 'string' || !/^Bearer\s+\S/i.test(auth)) {
+      const user = await getUser(req, res);
+      if (!user?.id) {
         return res.status(401).json({
           success: false,
           error: 'Scan Your Club Member Card QR Code Or Sign In To Check Your Rewards',
         });
-      }
-      const user = await getUser(req, res);
-      if (!user?.id) {
-        return res.status(401).json({ success: false, error: 'Sign In Required To Look Up Your Linked Rewards' });
       }
       const { data: rows, error: userErr } = await db
         .from('commander_members')

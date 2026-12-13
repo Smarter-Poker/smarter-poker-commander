@@ -2160,6 +2160,7 @@ export default function CommanderSettingsPage() {
   {currentTab.id === 'billing' && (
     <SettingsBillingPanel
       venueId={venueId}
+      venueName={venueProfile?.name || ''}
       settings={settings}
       controlsDisabled={controlsDisabled}
       canManageSettings={canManageSettings}

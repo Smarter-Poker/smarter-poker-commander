@@ -13,7 +13,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { Printer, Search, Loader2, Users, AlertTriangle, CheckCircle2, Smartphone, ScanLine } from 'lucide-react';
 import useDebounce from '../../../hooks/useDebounce';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
+import { apiData, apiError, asArray, readJson } from '../../../lib/commander/apiShape';
 import { qrImageUrl } from '../../../lib/commander/qrSymbol';
 import { resolveEffectiveCardTheme } from '../../../lib/commander/memberCardPrint';
 import {
@@ -109,7 +109,7 @@ export default function PrintMemberCardModal({
     const needsPhoto = selectedMember.effective_photo_url === undefined && selectedMember.photo_url === undefined;
     const needsEarned = selectedMember.earned_tier_label === undefined;
     if (!needsQr && !needsPhoto && !needsEarned) return;
-    if (hydratedIdsRef.current.has(selectedMember.id) && !needsQr) return;
+    if (hydratedIdsRef.current.has(selectedMember.id) && !needsQr && !needsEarned) return;
     hydratedIdsRef.current.add(selectedMember.id);
 
     let cancelled = false;
@@ -219,7 +219,7 @@ export default function PrintMemberCardModal({
       const json = await readJson(res);
       const url = json?.data?.pass_url;
       if (!res.ok || !url) {
-        onNotify?.({ type: 'error', text: json?.error || 'Could Not Generate Digital Member Pass' });
+        onNotify?.({ type: 'error', text: apiError(json, 'Could Not Generate Digital Member Pass') });
         return;
       }
       if (navigator?.clipboard?.writeText) {

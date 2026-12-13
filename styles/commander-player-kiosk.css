@@ -183,6 +183,10 @@
 .kiosk-stats>:nth-child(2) {--metric-art:url('/images/commander/kiosk/hours-reference.webp')}
 .kiosk-stats>:nth-child(3) {--metric-art:url('/images/commander/kiosk/points-reference.webp')}
 .kiosk-stats>:nth-child(4) {--metric-art:url('/images/commander/kiosk/calendar-reference.webp')}
+.kiosk-stats>[data-stat="time"] {--metric-art:url('/images/commander/kiosk/hourglass-reference.webp')}
+.kiosk-stats>[data-stat="hours"],.kiosk-stats>[data-stat="visits"] {--metric-art:url('/images/commander/kiosk/hours-reference.webp')}
+.kiosk-stats>[data-stat="points"] {--metric-art:url('/images/commander/kiosk/points-reference.webp')}
+.kiosk-stats>[data-stat="visit"] {--metric-art:url('/images/commander/kiosk/calendar-reference.webp')}
 [data-player-kiosk][lang="en"] .kiosk-stage .kiosk-flow h2.reference-title {
   background:var(--title-art) center/contain no-repeat;mix-blend-mode:lighten;
   color:transparent!important;text-shadow:none;height:clamp(42px,6vw,70px);font-size:1px!important;
@@ -358,6 +362,10 @@
 .kiosk-stats>:nth-child(2) {--tile-art:url('/images/commander/kiosk/metric-hours.webp')}
 .kiosk-stats>:nth-child(3) {--tile-art:url('/images/commander/kiosk/metric-points.webp')}
 .kiosk-stats>:nth-child(4) {--tile-art:url('/images/commander/kiosk/metric-visit.webp')}
+.kiosk-stats>[data-stat="time"] {--tile-art:url('/images/commander/kiosk/metric-time.webp')}
+.kiosk-stats>[data-stat="hours"],.kiosk-stats>[data-stat="visits"] {--tile-art:url('/images/commander/kiosk/metric-hours.webp')}
+.kiosk-stats>[data-stat="points"] {--tile-art:url('/images/commander/kiosk/metric-points.webp')}
+.kiosk-stats>[data-stat="visit"] {--tile-art:url('/images/commander/kiosk/metric-visit.webp')}
 @media(min-width:701px){
  [data-player-kiosk][data-kiosk-mode] .kiosk-stage .kiosk-header {height:23px;min-height:23px;line-height:23px;margin:0;flex:none}
  [data-player-kiosk][data-kiosk-mode] .kiosk-stage .kiosk-header .kiosk-back {position:absolute;top:-4px;left:-8px;min-height:36px;padding:0}

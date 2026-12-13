@@ -42,27 +42,26 @@ export async function syncMemberTierMilestone(db, { venueId, memberId, earned } 
   if (earned.configured !== true || earned.enabled !== true) return null;
 
   const rank = tierRank(earned.tier);
+  if (rank <= 1) return null;
   const bucket = String(earned.cadence_bucket || 'lifetime');
   try {
-    if (rank > 1) {
-      const prevTier = TIER_BY_RANK[rank - 1] || 'Standard';
-      const { error: upsertErr } = await db
-        .from('commander_reward_tier_events')
-        .upsert(
-          {
-            venue_id: Number(venueId),
-            member_id: memberId,
-            previous_tier: prevTier,
-            new_tier: earned.tier,
-            new_tier_label: String(earned.tier_label || earned.tier),
-            points_at_event: Math.max(0, Math.round(Number(earned.points) || 0)),
-            cadence_bucket: bucket,
-          },
-          { onConflict: 'venue_id,member_id,new_tier,cadence_bucket', ignoreDuplicates: true }
-        );
-      if (upsertErr) {
-        console.warn('[rewardTierEvents] upsert warning:', upsertErr.message || upsertErr);
-      }
+    const prevTier = TIER_BY_RANK[rank - 1] || 'Standard';
+    const { error: upsertErr } = await db
+      .from('commander_reward_tier_events')
+      .upsert(
+        {
+          venue_id: Number(venueId),
+          member_id: memberId,
+          previous_tier: prevTier,
+          new_tier: earned.tier,
+          new_tier_label: String(earned.tier_label || earned.tier),
+          points_at_event: Math.max(0, Math.round(Number(earned.points) || 0)),
+          cadence_bucket: bucket,
+        },
+        { onConflict: 'venue_id,member_id,new_tier,cadence_bucket', ignoreDuplicates: true }
+      );
+    if (upsertErr) {
+      console.warn('[rewardTierEvents] upsert warning:', upsertErr.message || upsertErr);
     }
 
     const cutoffIso = new Date(Date.now() - RECENT_MILESTONE_MS).toISOString();
@@ -71,6 +70,7 @@ export async function syncMemberTierMilestone(db, { venueId, memberId, earned } 
       .select('id, previous_tier, new_tier, new_tier_label, points_at_event, cadence_bucket, acknowledged_at, created_at')
       .eq('venue_id', Number(venueId))
       .eq('member_id', memberId)
+      .eq('new_tier', earned.tier)
       .eq('cadence_bucket', bucket)
       .is('acknowledged_at', null)
       .gte('created_at', cutoffIso)

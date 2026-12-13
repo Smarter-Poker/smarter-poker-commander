@@ -345,6 +345,15 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'Invalid Numeric Plan Value' });
       }
 
+      let priceChangePolicy;
+      if (body.price_change_policy !== undefined && body.price_change_policy !== null && String(body.price_change_policy).trim() !== '') {
+        const candidatePolicy = String(body.price_change_policy).trim().toLowerCase();
+        if (!PRICE_CHANGE_POLICIES.includes(candidatePolicy)) {
+          return res.status(400).json({ success: false, error: 'Invalid Price Change Policy' });
+        }
+        priceChangePolicy = candidatePolicy;
+      }
+
       const { color } = body;
       let operationId;
       try {
@@ -374,6 +383,7 @@ export default async function handler(req, res) {
         custom_perks: sanitizeCustomPerks(body.custom_perks),
         max_members: maxMembers.value ?? null,
         is_active: body.is_active !== false,
+        ...(priceChangePolicy !== undefined ? { price_change_policy: priceChangePolicy } : {}),
       };
       const replay = () => replayCreate(getSupabase(), 'commander_membership_plans', operationId, venue_id, expected, 'plan', res);
       if (operationId && await replay()) return;

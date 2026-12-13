@@ -52,14 +52,21 @@ function printHtmlViaHiddenIframe(html) {
   doc.open();
   doc.write(html);
   doc.close();
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+  };
   setTimeout(() => {
     try {
+      iframe.contentWindow?.addEventListener?.('afterprint', cleanup, { once: true });
       iframe.contentWindow?.focus();
       iframe.contentWindow?.print();
+    } catch {
+      cleanup();
     } finally {
-      setTimeout(() => {
-        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-      }, 1500);
+      setTimeout(cleanup, 60000);
     }
   }, 150);
 }
@@ -206,6 +213,7 @@ export function RewardsPosterDialog({ open, onClose, venueId, venueName = '', ru
             <p className="text-xs text-[#BDD0E2]">
               {merged.points_per_hour} Points Per Hour
               {Number(merged.points_per_tournament || 0) > 0 ? ` · +${merged.points_per_tournament} Pts Per Tournament` : ''}
+              {Number(merged.promo_multiplier || 1) > 1 ? ` · ${Number(merged.promo_multiplier)}x ${merged.promo_multiplier_label || 'Bonus'}` : ''}
               {` · ${CADENCE_LABELS[merged.reset_cadence] || 'Lifetime Points'}`}
             </p>
           </div>
@@ -213,6 +221,11 @@ export function RewardsPosterDialog({ open, onClose, venueId, venueName = '', ru
           <div className="space-y-2">
             {activeFields.map((f, idx) => {
               const color = normalizeSdColor(merged[f.colorKey] || DEFAULT_TIER_COLORS[f.colorKey], '#1054AE');
+              const hrs = f.pointsKey ? computeHoursRequired(merged[f.pointsKey], merged.points_per_hour, merged.promo_multiplier) : null;
+              const autoPerks = [];
+              if (f.compMultKey && Number(merged[f.compMultKey] || 1) > 1) autoPerks.push(`${Number(merged[f.compMultKey])}x Comps`);
+              if (f.seatDiscKey && Number(merged[f.seatDiscKey] || 0) > 0) autoPerks.push(`${Number(merged[f.seatDiscKey])}% Seat Discount`);
+              if (f.priorityKey && merged[f.priorityKey]) autoPerks.push('Priority Waitlist');
               return (
                 <div
                   key={f.tier}
@@ -222,9 +235,14 @@ export function RewardsPosterDialog({ open, onClose, venueId, venueName = '', ru
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-white">{merged[f.labelKey] || f.defaultLabel}</p>
                     {merged[f.perkKey] && <p className="text-xs text-[#BDD0E2]">{merged[f.perkKey]}</p>}
+                    {autoPerks.length > 0 && (
+                      <p className="text-[11px] font-semibold text-[#9FB3C8] mt-0.5">{autoPerks.join(' · ')}</p>
+                    )}
                   </div>
                   <span className="text-xs font-bold text-[#F2F7FF] whitespace-nowrap">
-                    {idx === 0 ? 'Starting Tier' : `${Number(merged[f.pointsKey] || 0).toLocaleString()} Pts`}
+                    {idx === 0
+                      ? 'Starting Tier'
+                      : `${Number(merged[f.pointsKey] || 0).toLocaleString()} Pts${hrs !== null ? ` (~${hrs}h)` : ''}`}
                   </span>
                 </div>
               );
@@ -284,9 +302,13 @@ export function RewardsImpactPreviewDialog({ open, onClose, venueId, candidateRu
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [summary, setSummary] = useState(null);
+  const rulesKey = useMemo(
+    () => (candidateRules ? JSON.stringify(candidateRules) : ''),
+    [candidateRules]
+  );
 
   useEffect(() => {
-    if (!open || !venueId || !candidateRules) return;
+    if (!open || !venueId || !rulesKey) return;
     let cancelled = false;
     (async () => {
       setLoading(true);
@@ -295,15 +317,15 @@ export function RewardsImpactPreviewDialog({ open, onClose, venueId, candidateRu
         const res = await commanderFetch(`/api/commander/memberships/rewards-analytics?venue_id=${encodeURIComponent(venueId)}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ preview_rules: candidateRules }),
+          body: JSON.stringify({ preview_rules: JSON.parse(rulesKey) }),
         });
         const json = await res.json().catch(() => ({}));
         if (cancelled) return;
         if (!res.ok || !json.success) {
-          setError(typeof json.error === 'string' ? json.error : 'Could Not Preview Member Impact');
+          setError(apiError(json, 'Could Not Preview Member Impact'));
           return;
         }
-        setSummary(json.data || null);
+        setSummary(apiData(json) || null);
       } catch {
         if (!cancelled) setError('Network Error Previewing Member Impact');
       } finally {
@@ -311,7 +333,7 @@ export function RewardsImpactPreviewDialog({ open, onClose, venueId, candidateRu
       }
     })();
     return () => { cancelled = true; };
-  }, [open, venueId, candidateRules]);
+  }, [open, venueId, rulesKey]);
 
   if (!open) return null;
 
@@ -407,7 +429,16 @@ export function RewardsImpactPreviewDialog({ open, onClose, venueId, candidateRu
   );
 }
 
-export function MemberRewardAdjustmentDialog({ open, onClose, venueId, memberId, tierCount = 4, onSaved }) {
+export function MemberRewardAdjustmentDialog({
+  open,
+  onClose,
+  venueId,
+  memberId,
+  tierCount = 4,
+  requiresManagerPin = false,
+  tierLabels = null,
+  onSaved,
+}) {
   const [pointsDelta, setPointsDelta] = useState('');
   const [floorTier, setFloorTier] = useState('');
   const [floorDays, setFloorDays] = useState('90');
@@ -415,6 +446,17 @@ export function MemberRewardAdjustmentDialog({ open, onClose, venueId, memberId,
   const [pin, setPin] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!open) {
+      setPointsDelta('');
+      setFloorTier('');
+      setFloorDays('90');
+      setReason('');
+      setPin('');
+      setError('');
+    }
+  }, [open]);
 
   if (!open) return null;
 
@@ -432,6 +474,10 @@ export function MemberRewardAdjustmentDialog({ open, onClose, venueId, memberId,
     const pts = pointsDelta === '' ? 0 : parseInt(pointsDelta, 10);
     if (Number.isNaN(pts) || (pts === 0 && !floorTier)) {
       setError('Enter Bonus Points Or Choose A Status Match Tier');
+      return;
+    }
+    if (requiresManagerPin && !pin.trim()) {
+      setError('A Manager Or Owner PIN Is Required To Apply Rewards Adjustments');
       return;
     }
 
@@ -539,19 +585,21 @@ export function MemberRewardAdjustmentDialog({ open, onClose, venueId, memberId,
             >
               <option value="">None</option>
               {availableTiers.map((t) => (
-                <option key={t} value={t}>{t === 'Tier5' ? 'Tier 5 (Elite)' : t}</option>
+                <option key={t} value={t}>
+                  {(tierLabels && tierLabels[t]) || (t === 'Tier5' ? 'Tier 5 (Elite)' : t)}
+                </option>
               ))}
             </select>
           </label>
           <label className="block text-xs text-[#BDD0E2]">
-            Match Duration (Days)
+            Match Duration (Days, Blank = Permanent)
             <input
               type="number"
               min={1}
               max={1825}
               step={1}
               disabled={submitting || !floorTier}
-              placeholder="90"
+              placeholder="90 (Blank = Permanent)"
               value={floorDays}
               onChange={(e) => setFloorDays(e.target.value)}
               className="mt-1 w-full rounded-md border border-[#445E77] bg-[#0A1829] px-3 py-2 text-sm text-white disabled:opacity-50"
@@ -575,15 +623,19 @@ export function MemberRewardAdjustmentDialog({ open, onClose, venueId, memberId,
 
         <label className="block text-xs text-[#BDD0E2]">
           <span className="inline-flex items-center gap-1">
-            <Lock className="w-3.5 h-3.5" aria-hidden="true" /> Manager PIN Override (Optional If Already Manager)
+            <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+            {requiresManagerPin
+              ? 'Manager PIN Override (Required)'
+              : 'Manager PIN Override (Optional If Already Manager)'}
           </span>
           <input
             type="password"
             inputMode="numeric"
             autoComplete="off"
+            required={requiresManagerPin}
             maxLength={8}
             disabled={submitting}
-            placeholder="Enter Manager PIN If Needed"
+            placeholder={requiresManagerPin ? 'Enter Manager PIN' : 'Enter Manager PIN If Needed'}
             value={pin}
             onChange={(e) => setPin(e.target.value)}
             className="mt-1 w-full rounded-md border border-[#445E77] bg-[#0A1829] px-3 py-2 text-sm text-white"

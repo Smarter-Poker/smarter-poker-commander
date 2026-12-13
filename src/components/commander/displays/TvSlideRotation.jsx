@@ -99,11 +99,13 @@ export function TvRewardsLadderSlide({ ladder, compact = false }) {
 
   if (!ladder || !Array.isArray(ladder.tiers) || ladder.tiers.length === 0) return null;
 
-  const gridCols = ladder.tiers.length >= 5
-    ? 'grid-cols-2 lg:grid-cols-5'
-    : ladder.tiers.length === 3
-      ? 'grid-cols-1 sm:grid-cols-3'
-      : 'grid-cols-2 lg:grid-cols-4';
+  const gridCols = compact
+    ? 'grid-cols-2'
+    : ladder.tiers.length >= 5
+      ? 'grid-cols-2 lg:grid-cols-5'
+      : ladder.tiers.length === 3
+        ? 'grid-cols-1 sm:grid-cols-3'
+        : 'grid-cols-2 lg:grid-cols-4';
 
   return (
     <div
@@ -170,7 +172,7 @@ export function TvRewardsLadderSlide({ ladder, compact = false }) {
               </p>
             </div>
             {tier.perk && (
-              <p className={`${compact ? 'text-xs mt-1.5' : 'text-sm mt-2'} text-[#DCE8F5] leading-snug line-clamp-2`}>
+              <p className={`${compact ? 'text-xs mt-1.5' : 'text-lg mt-2'} text-[#DCE8F5] leading-snug line-clamp-2`}>
                 {tier.perk}
               </p>
             )}
@@ -194,8 +196,8 @@ export function TvRewardsLadderSlide({ ladder, compact = false }) {
             </svg>
           </div>
           <div className="text-left">
-            <p className="text-lg font-bold text-[#FFFFFF]">Scan To Check Your Points &amp; Tier</p>
-            <p className="text-sm text-[#BDD0E2]">Use Your Club Member Card QR Anytime</p>
+            <p className="text-xl font-bold text-[#FFFFFF]">Scan To Check Your Points &amp; Tier</p>
+            <p className="text-lg text-[#BDD0E2]">Use Your Club Member Card QR Anytime</p>
           </div>
         </div>
       )}

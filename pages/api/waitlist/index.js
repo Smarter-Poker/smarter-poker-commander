@@ -372,9 +372,34 @@ export default async function handler(req, res) {
       }
 
       // Check whether this member qualifies for Priority Waitlist (Earned Rewards tier or active unexpired paid plan).
+      // resolveMemberUserId returns member: null when player_id is supplied directly, so resolve commander_members here too.
       let priorityWaitlist = false;
       let prioritySource = null;
-      const memberForPerks = resolvedMember?.member || null;
+      let memberForPerks = resolvedMember?.member || null;
+      const memberUuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!memberForPerks?.id && (member_id || effectivePlayerId)) {
+        try {
+          if (typeof member_id === 'string' && memberUuidRe.test(member_id.trim())) {
+            const { data: mRow } = await getSupabase()
+              .from('commander_members')
+              .select('id, venue_id, membership_tier, membership_status, membership_active, membership_expires, notes')
+              .eq('id', member_id.trim())
+              .eq('venue_id', venue_id)
+              .maybeSingle();
+            if (mRow?.id) memberForPerks = mRow;
+          }
+          if (!memberForPerks?.id && typeof effectivePlayerId === 'string' && memberUuidRe.test(effectivePlayerId.trim())) {
+            const { data: mRow } = await getSupabase()
+              .from('commander_members')
+              .select('id, venue_id, membership_tier, membership_status, membership_active, membership_expires, notes')
+              .eq('venue_id', venue_id)
+              .eq('user_id', effectivePlayerId.trim())
+              .limit(1)
+              .maybeSingle();
+            if (mRow?.id) memberForPerks = mRow;
+          }
+        } catch { /* non-fatal: fall back to standard FIFO */ }
+      }
       if (memberForPerks?.id) {
         try {
           const perks = await resolveEffectiveMemberPerks(getSupabase(), {
@@ -415,7 +440,7 @@ export default async function handler(req, res) {
               if (firstRegular && Number.isFinite(Number(firstRegular.position))) {
                 normNextPos = Number(firstRegular.position);
                 rowsToShiftDown = sameGame
-                  .filter((r) => Number(r.position) >= normNextPos && r.id)
+                  .filter((r) => r.status === 'waiting' && Number(r.position) >= normNextPos && r.id)
                   .sort((a, b) => Number(b.position) - Number(a.position));
               }
             }
@@ -438,19 +463,6 @@ export default async function handler(req, res) {
       const finalNotes = priorityWaitlist
         ? (sanitizedNotes ? `[PRIORITY] ${sanitizedNotes}` : '[PRIORITY]')
         : (sanitizedNotes || null);
-
-      if (rowsToShiftDown.length > 0) {
-        for (const row of rowsToShiftDown) {
-          const { error: shiftErr } = await getSupabase()
-            .from('commander_waitlist')
-            .update({ position: (Number(row.position) || 0) + 1 })
-            .eq('id', row.id)
-            .eq('venue_id', venue_id);
-          if (shiftErr) {
-            console.warn('[waitlist] priority shift warning:', shiftErr.message || shiftErr);
-          }
-        }
-      }
 
       const insertPayload = {
         ...(clientId ? { id: clientId } : {}),
@@ -500,6 +512,23 @@ export default async function handler(req, res) {
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Join Waitlist' }
         });
+      }
+
+      // Shift displaced waiting rows ONLY after insert succeeds so failed/rejected
+      // inserts never leave orphaned gaps and 'called' players are never moved.
+      if (rowsToShiftDown.length > 0) {
+        for (const row of rowsToShiftDown) {
+          if (String(row.id) === String(entry.id)) continue;
+          const { error: shiftErr } = await getSupabase()
+            .from('commander_waitlist')
+            .update({ position: (Number(row.position) || 0) + 1 })
+            .eq('id', row.id)
+            .eq('venue_id', venue_id)
+            .eq('status', 'waiting');
+          if (shiftErr) {
+            console.warn('[waitlist] priority shift warning:', shiftErr.message || shiftErr);
+          }
+        }
       }
 
       // Award XP for joining waitlist (5 XP) - non-blocking

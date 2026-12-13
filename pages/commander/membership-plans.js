@@ -10,7 +10,7 @@
  * - Manager/owner-gated writes with clean error surfacing and LoadError recovery
  * NO EMOJIS (per /no-emoji-commander)
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useFormExitGuard, useFormViewport } from '@smarter-poker/commander-shared/hooks/useFormExitGuard';
 import { useRouter } from 'next/router';
@@ -183,14 +183,21 @@ function printRenewalCounterTent({ venueName, planName, fullUrl, qrMatrix }) {
   doc.open();
   doc.write(html);
   doc.close();
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+  };
   setTimeout(() => {
     try {
+      iframe.contentWindow?.addEventListener?.('afterprint', cleanup, { once: true });
       iframe.contentWindow?.focus();
       iframe.contentWindow?.print();
+    } catch {
+      cleanup();
     } finally {
-      setTimeout(() => {
-        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-      }, 1500);
+      setTimeout(cleanup, 60000);
     }
   }, 150);
 }
@@ -257,6 +264,11 @@ export default function MembershipPlansPage() {
   const [qrReminderDays, setQrReminderDays] = useState('5');
   const [copiedPortal, setCopiedPortal] = useState(false);
   const [rewardsActive, setRewardsActive] = useState(false);
+  const copyTimerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
 
   const initialEdit = useRef(null);
   const initialRevision = useRef(null);
@@ -611,10 +623,21 @@ export default function MembershipPlansPage() {
         return;
       }
       const savedCfg = asObject(apiData(json).config);
-      setAutoRenewConfigs((prev) => ({
-        ...prev,
-        [pid]: { ...asObject(prev[pid]), ...savedCfg },
-      }));
+      setAutoRenewConfigs((prev) => {
+        const nextConfigs = {
+          ...prev,
+          [pid]: { ...asObject(prev[pid]), ...savedCfg },
+        };
+        const enabledPlans = plans.filter((p) => nextConfigs[String(p.id)]?.auto_renew_enabled);
+        setAutoRenewSummary((prevSum) => ({
+          ...prevSum,
+          total_plans: plans.length,
+          enabled_plans: enabledPlans.length,
+          active_members: plans.reduce((sum, p) => sum + Number(p.active_member_count || 0), 0),
+          covered_members: enabledPlans.reduce((sum, p) => sum + Number(p.active_member_count || 0), 0),
+        }));
+        return nextConfigs;
+      });
       setSuccess(nextEnabled ? 'Auto-Renew Enabled For Plan' : 'Auto-Renew Disabled For Plan');
       broadcastChange('settings');
     } catch {
@@ -627,12 +650,20 @@ export default function MembershipPlansPage() {
   const handleCopyRenewalLink = (path) => {
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
     const fullUrl = `${origin}${path}`;
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(fullUrl).catch(() => {});
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      setActionError('Clipboard Access Is Unavailable In This Browser');
+      return;
     }
-    setCopiedPortal(true);
-    setSuccess('Self-Renewal Portal Link Copied');
-    setTimeout(() => setCopiedPortal(false), 2500);
+    navigator.clipboard.writeText(fullUrl)
+      .then(() => {
+        setCopiedPortal(true);
+        setSuccess('Self-Renewal Portal Link Copied');
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setCopiedPortal(false), 2500);
+      })
+      .catch(() => {
+        setActionError('Could Not Copy Self-Renewal Link');
+      });
   };
 
   const handleToggleVenueSetting = async (key, nextValue, okMessage) => {
@@ -674,7 +705,10 @@ export default function MembershipPlansPage() {
   const activeRenewalFullUrl = typeof window !== 'undefined'
     ? `${window.location.origin}${activeRenewalPath}`
     : `https://commander.smarter.poker${activeRenewalPath}`;
-  const qrMatrix = buildSelfRenewalQrCells(activeRenewalFullUrl);
+  const qrMatrix = useMemo(
+    () => buildSelfRenewalQrCells(activeRenewalFullUrl),
+    [activeRenewalFullUrl]
+  );
 
   return (
     <CommanderLayout title="Membership Plans" backHref="/commander/dashboard">
@@ -748,8 +782,31 @@ export default function MembershipPlansPage() {
             </span>
           </div>
         )}
+        {!loading && !loadError && !paidMembershipsEnabled && plans.length > 0 && (
+          <div
+            role="status"
+            data-testid="paid-memberships-disabled-banner"
+            className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#445E77] bg-[#071420] px-4 py-3 text-xs"
+          >
+            <div>
+              <p className="text-sm font-bold text-white">Paid Memberships Are Turned Off For This Room</p>
+              <p className="text-[#BDD0E2]">
+                Existing Plan Records Are Preserved Below, But Paid Access Sales And Public Plan Listings Are Paused.
+              </p>
+            </div>
+            <SatinButton
+              type="button"
+              variant="primary"
+              size="sm"
+              disabled={updatingVenuePref}
+              onClick={() => handleToggleVenueSetting('paid_memberships_enabled', true, 'Paid Membership Plans Enabled')}
+            >
+              Enable Paid Membership Plans
+            </SatinButton>
+          </div>
+        )}
         {success && <div className="mp-toast ok" role="status">{success}</div>}
-        {actionError && !editingId && !showCreateModal && (
+        {actionError && !editingId && !showCreateModal && !showAutoRenewModal && (
           <div className="mp-toast err" role="alert">{actionError}</div>
         )}
 
@@ -839,6 +896,29 @@ export default function MembershipPlansPage() {
                           </span>
                         ))}
                       </div>
+                      {Array.isArray(plan.price_history) && plan.price_history.length > 0 && (
+                        <details className="mt-2 text-xs text-[#9FB3C8]">
+                          <summary className="cursor-pointer font-semibold text-[#BDD0E2] hover:text-white">
+                            Price History ({plan.price_history.length} {plan.price_history.length === 1 ? 'Change' : 'Changes'})
+                          </summary>
+                          <ul className="mt-1.5 space-y-1 pl-3 border-l border-[#35506B]">
+                            {plan.price_history.slice(0, 5).map((entry, idx) => (
+                              <li key={`${plan.id}-ph-${idx}`} className="flex flex-wrap gap-x-2">
+                                <span className="font-semibold text-[#F2F7FF]">
+                                  {entry.previous_price != null ? formatPriceDisplay(entry.previous_price) : 'Unset'} → {entry.new_price != null ? formatPriceDisplay(entry.new_price) : 'Unset'}
+                                </span>
+                                <span>
+                                  ({entry.policy === 'grandfather_existing' ? 'Grandfathered Existing' : 'Apply At Next Renewal'})
+                                </span>
+                                {entry.changed_by && <span>· {entry.changed_by}</span>}
+                                {entry.changed_at && (
+                                  <span>· {new Date(entry.changed_at).toLocaleDateString()}</span>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
                     </div>
 
                     {!editing && (
@@ -937,7 +1017,7 @@ export default function MembershipPlansPage() {
                           <span>Comp Multiplier (X)</span>
                           <input
                             type="number"
-                            step="0.1"
+                            step="0.01"
                             min="0"
                             max="100"
                             value={editForm.comp_multiplier}
@@ -1139,7 +1219,7 @@ export default function MembershipPlansPage() {
                   <span>Comp Multiplier (X)</span>
                   <input
                     type="number"
-                    step="0.1"
+                    step="0.01"
                     min="0"
                     value={createForm.comp_multiplier}
                     onChange={(e) => setCreateForm((f) => ({ ...f, comp_multiplier: e.target.value }))}

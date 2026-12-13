@@ -31,6 +31,8 @@ predicate=$(sed -n '1s/^-- @live-proof: //p' "$migration")
   end if;
 end \$\$;"
 "${psql[@]}" -c "
+  alter table public.poker_venues
+    add column if not exists timezone text default 'America/Chicago';
   alter table public.commander_members
     add column if not exists user_id uuid,
     add column if not exists first_name text,
@@ -39,7 +41,8 @@ end \$\$;"
     add column if not exists membership_status text default 'active';
   create table if not exists public.commander_tournaments (
     id uuid primary key,
-    venue_id bigint not null
+    venue_id bigint not null,
+    status text default 'scheduled'
   );
   create table if not exists public.commander_tournament_entries (
     id uuid primary key,

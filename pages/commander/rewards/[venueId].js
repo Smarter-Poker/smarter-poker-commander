@@ -7,14 +7,14 @@
  * their Club Member Card QR code or their signed-in Smarter.Poker session.
  * Never exposes member PII or accepts phone/member-number enumeration.
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
 import { Award, Loader2, QrCode, Search, Sparkles } from 'lucide-react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { SatinButton, SatinPanel } from '../../../src/components/commander/shared/Satin';
 import { getToken } from '../../../src/lib/commander/clientAuth';
-import { apiData } from '../../../src/lib/commander/apiShape';
+import { apiData, apiError } from '../../../src/lib/commander/apiShape';
 
 const CADENCE_LABELS = {
   lifetime: 'Lifetime Points',
@@ -38,32 +38,44 @@ export default function PublicVenueRewardsPage() {
   const [lookupError, setLookupError] = useState('');
   const [memberResult, setMemberResult] = useState(null);
 
+  const loadVenueRewards = useCallback(async (signal) => {
+    if (!venueId) return;
+    setLoading(true);
+    setError('');
+    setVenue(null);
+    setLadder(null);
+    setEnabled(false);
+    setMemberResult(null);
+    setLookupError('');
+    try {
+      const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
+      const res = await fetch(`/api/commander/memberships/public-rewards?venue_id=${encodeURIComponent(String(venueId))}`, fetchOpts);
+      const json = await res.json().catch(() => ({}));
+      if (signal?.aborted) return;
+      if (!res.ok || !json.success) {
+        setError(apiError(json, 'Could Not Load Venue Rewards'));
+        return;
+      }
+      const d = apiData(json);
+      setVenue(d.venue || null);
+      setEnabled(Boolean(d.enabled && d.ladder));
+      setLadder(d.ladder || null);
+    } catch (err) {
+      if (err?.name !== 'AbortError' && !signal?.aborted) {
+        setError('Network Error Loading Venue Rewards');
+      }
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, [venueId]);
+
   useEffect(() => {
     if (!router.isReady || !venueId) return;
-    let cancelled = false;
-    (async () => {
-      setLoading(true);
-      setError('');
-      try {
-        const res = await fetch(`/api/commander/memberships/public-rewards?venue_id=${encodeURIComponent(String(venueId))}`);
-        const json = await res.json().catch(() => ({}));
-        if (cancelled) return;
-        if (!res.ok || !json.success) {
-          setError(typeof json.error === 'string' ? json.error : 'Could Not Load Venue Rewards');
-          return;
-        }
-        const d = apiData(json);
-        setVenue(d.venue || null);
-        setEnabled(Boolean(d.enabled && d.ladder));
-        setLadder(d.ladder || null);
-      } catch {
-        if (!cancelled) setError('Network Error Loading Venue Rewards');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [router.isReady, venueId]);
+    setCardCode('');
+    const controller = new AbortController();
+    loadVenueRewards(controller.signal);
+    return () => controller.abort();
+  }, [router.isReady, venueId, loadVenueRewards]);
 
   const handleLookup = async (e, useSessionOnly = false) => {
     if (e) e.preventDefault();
@@ -72,10 +84,18 @@ export default function PublicVenueRewardsPage() {
     setLookupError('');
     try {
       const headers = { 'Content-Type': 'application/json' };
-      const token = getToken();
+      let token = getToken();
+      if (!token && useSessionOnly) {
+        try {
+          const { supabase } = await import('../../../src/lib/supabase');
+          const { data: sessionData } = await supabase.auth.getSession();
+          token = sessionData?.session?.access_token || null;
+        } catch { /* rely on same-origin session cookies if present */ }
+      }
       if (token) headers.Authorization = `Bearer ${token}`;
       const res = await fetch('/api/commander/memberships/public-rewards', {
         method: 'POST',
+        credentials: 'same-origin',
         headers,
         body: JSON.stringify({
           venue_id: venueId,
@@ -84,7 +104,7 @@ export default function PublicVenueRewardsPage() {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
-        setLookupError(typeof json.error === 'string' ? json.error : 'Could Not Look Up Member Rewards');
+        setLookupError(apiError(json, 'Could Not Look Up Member Rewards'));
         setMemberResult(null);
         return;
       }
@@ -134,9 +154,14 @@ export default function PublicVenueRewardsPage() {
         ) : error ? (
           <SatinPanel className="p-6 text-center space-y-3">
             <p role="alert" className="text-sm font-semibold text-[#FCA5A5]">{error}</p>
-            <Link href="/commander/my-promos" className="text-xs text-[#F2F7FF] underline">
-              Open My Promos &amp; Comps
-            </Link>
+            <div className="flex items-center justify-center gap-3">
+              <SatinButton type="button" variant="primary" size="sm" onClick={() => loadVenueRewards()}>
+                Retry
+              </SatinButton>
+              <Link href="/commander/my-promos" className="text-xs text-[#F2F7FF] underline">
+                Open My Promos &amp; Comps
+              </Link>
+            </div>
           </SatinPanel>
         ) : !enabled || !ladder ? (
           <SatinPanel className="p-6 text-center space-y-2">
@@ -260,7 +285,8 @@ export default function PublicVenueRewardsPage() {
                       <div className="flex justify-between text-xs text-[#BDD0E2]">
                         <span>Progress To {rewards.next_tier_label}</span>
                         <span>
-                          {Number(rewards.points_to_next || 0).toLocaleString()} Pts (~{Number(rewards.hours_to_next || 0)} Hrs Left)
+                          {Number(rewards.points_to_next || 0).toLocaleString()} Pts
+                          {Number(rewards.hours_to_next || 0) > 0 ? ` (~${Number(rewards.hours_to_next)} Hrs Left)` : ''}
                         </span>
                       </div>
                       <div className="h-2.5 rounded-full bg-[#040D18] overflow-hidden border border-[#2A4560]">

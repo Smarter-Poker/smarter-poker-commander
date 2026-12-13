@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { titleCase } from '../../../lib/commander/formatters';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiError } from '../../../lib/commander/apiShape';
 import { classifySeatTimeState } from '../../../lib/commander/timeAlertEngine';
 import { KioskIcon } from './KioskChrome';
 import { SatinButton } from '../shared/Satin';
@@ -32,14 +33,14 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab
   const alive = useRef(true);
   const request = async (action, fields) => {
     const response = await commanderFetch('/api/commander/kiosk/account', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader }, body: JSON.stringify({ venue_id: venueId, qr_code: cardToken, action, ...(fields ? { profile: fields } : {}) }) });
-    const json = await response.json();
-    if (!response.ok || !json.success) throw new Error(typeof json.error === 'string' ? json.error : 'Could Not Open Your Account');
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok || !json.success) throw new Error(apiError(json, 'Could Not Open Your Account'));
     return json.data;
   };
   useEffect(() => {
     alive.current = true;
     let cancelled = false;
-    setBusy(true); setError(''); setData(null);
+    setBusy(true); setError(''); setData(null); setHistorySection('Recent Visits');
     request('read').then(result => {
       if (cancelled) return;
       setData(result);
@@ -88,13 +89,18 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab
   transactions.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   const rewardsHidden = data?.rewards?.configured === false || data?.rewards?.enabled === false;
   const rewardsActive = Boolean(data?.rewards && !rewardsHidden);
+  useEffect(() => {
+    if (rewardsHidden && historySection === 'Rewards') {
+      setHistorySection('Recent Visits');
+    }
+  }, [rewardsHidden, historySection]);
   const overviewStats = [
-    ['Prepaid Time Remaining', duration(member?.time_balance_minutes)],
-    ['Hours Played', number(data?.rewards?.hours ?? member?.total_hours_played) + ' Hr'],
+    ['time', 'Prepaid Time Remaining', duration(member?.time_balance_minutes)],
+    ['hours', 'Hours Played', number(data?.rewards?.hours ?? member?.total_hours_played) + ' Hr'],
     ...(!rewardsHidden
-      ? [['Reward Points', data?.rewards ? number(data.rewards.points) : 'Unavailable']]
-      : []),
-    ['Last Visit', member?.last_visit ? new Date(member.last_visit).toLocaleDateString(undefined, { dateStyle: 'medium' }) : 'Not Recorded'],
+      ? [['points', 'Reward Points', data?.rewards ? number(data.rewards.points) : 'Unavailable']]
+      : [['visits', 'Total Visits', number(member?.total_visits)]]),
+    ['visit', 'Last Visit', member?.last_visit ? new Date(member.last_visit).toLocaleDateString(undefined, { dateStyle: 'medium' }) : 'Not Recorded'],
   ];
   const visitRecordTabs = rewardsHidden
     ? ['Recent Visits', 'Table Sessions', 'Summary']
@@ -109,7 +115,7 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab
     {member && <>
       {tab === 'Overview' && <div className="kiosk-identity"><p>{member.first_name} {member.last_name} · {member.member_number}</p>
       <p>{member.membership_active ? 'Membership Active' : member.membership_payment_required ? 'Membership Payment Required' : `Membership ${titleCase(String(member.membership_status || 'inactive').replace(/_/g, ' '))}`}{member.membership_expires ? ` · Expires ${date(member.membership_expires)}` : ''}</p></div>}
-      {tab === 'Overview' && <div className="kiosk-stats">{overviewStats.map(([label, value]) => <div key={label} className="kiosk-readout"><span>{label}</span><strong>{value}</strong></div>)}</div>}
+      {tab === 'Overview' && <div className="kiosk-stats">{overviewStats.map(([statKey, label, value]) => <div key={statKey} data-stat={statKey} className="kiosk-readout"><span>{label}</span><strong>{value}</strong></div>)}</div>}
       {tab === 'Overview' && <div className="kiosk-tabs" role="tablist" aria-label="Account Sections">{TABS.map(label => <button key={label} type="button" role="tab" aria-selected={tab === label} aria-pressed={tab === label} id={`kiosk-tab-${label.replace(/ /g, '-')}`} aria-controls="kiosk-account-section" onClick={() => { setTab(label); setNotice(''); }}>{label}</button>)}</div>}
       <section role="tabpanel" id="kiosk-account-section" aria-label={tab}>
         {tab === 'Overview' && <>

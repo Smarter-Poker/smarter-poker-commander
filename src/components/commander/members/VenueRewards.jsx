@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { AlertTriangle, Award, Copy, Printer, Sparkles, TrendingUp, Users } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData, apiError } from '../../../lib/commander/apiShape';
+import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import {
   buildRewardRulesFromTemplate,
   getActiveRewardTierFields,
@@ -32,11 +34,12 @@ const buttonStyle = 'sd-button';
 
 async function loadRewards(path, options) {
   const res = await commanderFetch(path, options);
-  const json = await res.json();
-  if (!res.ok || !json?.success || !json.data) {
-    throw new Error(typeof json?.error === 'string' ? json.error : 'Could Not Verify Venue Rewards');
+  const json = await res.json().catch(() => ({}));
+  const payload = apiData(json);
+  if (!res.ok || !json?.success || !payload) {
+    throw new Error(apiError(json, 'Could Not Verify Venue Rewards'));
   }
-  return json.data;
+  return payload;
 }
 
 function useRewardResource(path) {
@@ -82,6 +85,11 @@ export function VenueRewardRules({
   const [showPoster, setShowPoster] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [copiedLookup, setCopiedLookup] = useState(false);
+  const copyTimerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
 
   const configured = isRewardsConfigured(data);
   const activeOnPlans = Boolean(configured && data?.rules?.enabled);
@@ -163,6 +171,7 @@ export function VenueRewardRules({
       setSettingUp(false);
       setShowPreview(false);
       setFeedback({ message: 'Rewards Rules Saved' });
+      broadcastChange('settings');
     } catch (err) {
       setFeedback({ message: err.message || 'Could Not Save Rewards Rules', error: true });
     } finally {
@@ -178,14 +187,25 @@ export function VenueRewardRules({
   function handleCopyLookupLink() {
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
     const url = `${origin}/commander/rewards/${encodeURIComponent(String(venueId))}`;
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(url).catch(() => {});
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      setFeedback({ message: 'Clipboard Access Is Unavailable In This Browser', error: true });
+      return;
     }
-    setCopiedLookup(true);
-    setTimeout(() => setCopiedLookup(false), 2500);
+    navigator.clipboard.writeText(url)
+      .then(() => {
+        setCopiedLookup(true);
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setCopiedLookup(false), 2500);
+      })
+      .catch(() => {
+        setFeedback({ message: 'Could Not Copy Member Lookup Link', error: true });
+      });
   }
 
-  const candidateValidated = draft ? parseRewardRules(buildRewardRulesPayload(draft)) : null;
+  const candidateValidated = useMemo(
+    () => (draft ? parseRewardRules(buildRewardRulesPayload(draft)) : null),
+    [draft]
+  );
   const headingTitle = active?.program_name && configured
     ? active.program_name
     : 'Earned Venue Rewards';
@@ -407,11 +427,12 @@ function TierProgress({ points, remaining, nextTier, accentColor }) {
   );
 }
 
-export function MemberPlayRewards({ venueId, memberId }) {
+export function MemberPlayRewards({ venueId, memberId, onChanged = null }) {
   const path = `/api/commander/memberships/rewards?venue_id=${encodeURIComponent(venueId)}&member_id=${encodeURIComponent(memberId)}`;
   const { data, error, read } = useRewardResource(path);
   const [showAdjustModal, setShowAdjustModal] = useState(false);
   const [dismissingEvent, setDismissingEvent] = useState(false);
+  const [actionError, setActionError] = useState('');
 
   // Stay hidden on member profiles when the venue has never set up Earned Rewards.
   if (data && data.configured === false) return null;
@@ -419,17 +440,31 @@ export function MemberPlayRewards({ venueId, memberId }) {
   const displayTier = data?.tier_label || data?.tier || 'Standard';
   const displayNextTier = data?.next_tier_label || data?.next_tier || null;
   const title = data?.program_name || 'Earned Venue Rewards';
+  const tierLabelFor = (tierKey) => (
+    (data?.tier_labels && data.tier_labels[tierKey])
+    || (tierKey === 'Tier5' ? 'Tier 5 (Elite)' : tierKey)
+  );
 
   async function handleDismissMilestone(eventId) {
     if (!eventId || dismissingEvent) return;
     setDismissingEvent(true);
+    setActionError('');
     try {
-      await commanderFetch(`/api/commander/memberships/rewards?venue_id=${encodeURIComponent(venueId)}`, {
+      const res = await commanderFetch(`/api/commander/memberships/rewards?venue_id=${encodeURIComponent(venueId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'acknowledge_tier_event', event_id: eventId }),
       });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        setActionError(apiError(json, 'Could Not Dismiss Tier Milestone'));
+        return;
+      }
       await read();
+      broadcastChange('members');
+      if (typeof onChanged === 'function') onChanged();
+    } catch {
+      setActionError('Network Error Dismissing Tier Milestone');
     } finally {
       setDismissingEvent(false);
     }
@@ -476,6 +511,10 @@ export function MemberPlayRewards({ venueId, memberId }) {
         </div>
       )}
 
+      {actionError && (
+        <p role="alert" className="text-xs font-semibold text-[#FCA5A5]">{actionError}</p>
+      )}
+
       {error ? (
         <div role="alert" className="space-x-2">
           <span>{error}</span>
@@ -508,7 +547,7 @@ export function MemberPlayRewards({ venueId, memberId }) {
               )}
               {data.status_match_tier && (
                 <p className="text-xs font-semibold text-[#F2F7FF]">
-                  Active VIP Status Match Floor: {data.status_match_tier}
+                  Active VIP Status Match Floor: {tierLabelFor(data.status_match_tier)}
                 </p>
               )}
               <div className="flex flex-wrap gap-1.5 pt-0.5">
@@ -553,7 +592,7 @@ export function MemberPlayRewards({ venueId, memberId }) {
                 {data.recent_adjustments.slice(0, 4).map((adj) => (
                   <li key={adj.id} className="flex flex-wrap justify-between gap-2">
                     <span>
-                      {adj.floor_tier ? `Status Match: ${adj.floor_tier}` : `${adj.points_delta >= 0 ? '+' : ''}${Number(adj.points_delta).toLocaleString()} Pts`}
+                      {adj.floor_tier ? `Status Match: ${tierLabelFor(adj.floor_tier)}` : `${adj.points_delta >= 0 ? '+' : ''}${Number(adj.points_delta).toLocaleString()} Pts`}
                       {adj.reason ? ` · ${adj.reason}` : ''}
                     </span>
                     <span className="text-[#9FB3C8]">{adj.created_by_name || 'Staff'}</span>
@@ -572,7 +611,13 @@ export function MemberPlayRewards({ venueId, memberId }) {
           venueId={venueId}
           memberId={memberId}
           tierCount={data?.tier_count || 4}
-          onSaved={() => read()}
+          requiresManagerPin={Boolean(data?.requires_manager_pin)}
+          tierLabels={data?.tier_labels || null}
+          onSaved={() => {
+            read();
+            broadcastChange('members');
+            if (typeof onChanged === 'function') onChanged();
+          }}
         />
       )}
     </section>

@@ -14,6 +14,7 @@ declare
   reward jsonb;
   summary jsonb;
   t_id uuid := '40000000-0000-4000-8000-000000000001';
+  t_cancelled_id uuid := '40000000-0000-4000-8000-000000000002';
 begin
   -- Verify strict service_role-only privileges on new tables & RPCs.
   if has_table_privilege('anon', 'public.commander_reward_point_adjustments', 'SELECT') or
@@ -22,6 +23,9 @@ begin
      has_table_privilege('anon', 'public.commander_reward_tier_events', 'SELECT') or
      has_table_privilege('authenticated', 'public.commander_reward_tier_events', 'SELECT') or
      not has_table_privilege('service_role', 'public.commander_reward_tier_events', 'INSERT') or
+     has_function_privilege('anon', 'public.commander_member_play_rewards_eval(bigint,uuid,jsonb)', 'EXECUTE') or
+     has_function_privilege('authenticated', 'public.commander_member_play_rewards_eval(bigint,uuid,jsonb)', 'EXECUTE') or
+     not has_function_privilege('service_role', 'public.commander_member_play_rewards_eval(bigint,uuid,jsonb)', 'EXECUTE') or
      has_function_privilege('anon', 'public.commander_venue_rewards_summary(bigint,jsonb)', 'EXECUTE') or
      has_function_privilege('authenticated', 'public.commander_venue_rewards_summary(bigint,jsonb)', 'EXECUTE') or
      not has_function_privilege('service_role', 'public.commander_venue_rewards_summary(bigint,jsonb)', 'EXECUTE') then
@@ -71,13 +75,14 @@ begin
       publish_on_public_page = true
   where venue_id = 1;
 
-  -- Add 2 completed tournament entries (1 cancelled must be ignored).
-  insert into public.commander_tournaments(id, venue_id) values (t_id, 1);
+  -- Add 2 completed tournament entries (1 cancelled entry + 1 entry in a cancelled tournament must both be ignored).
+  insert into public.commander_tournaments(id, venue_id, status) values (t_id, 1, 'completed'), (t_cancelled_id, 1, 'cancelled');
   insert into public.commander_tournament_entries(id, tournament_id, player_id, status, registered_at, created_at)
   values
     ('50000000-0000-4000-8000-000000000001', t_id, member_v1, 'registered', '2026-01-05 12:00+00', '2026-01-05 12:00+00'),
     ('50000000-0000-4000-8000-000000000002', t_id, member_v1, 'eliminated', '2026-01-06 12:00+00', '2026-01-06 12:00+00'),
-    ('50000000-0000-4000-8000-000000000003', t_id, member_v1, 'cancelled', '2026-01-07 12:00+00', '2026-01-07 12:00+00');
+    ('50000000-0000-4000-8000-000000000003', t_id, member_v1, 'cancelled', '2026-01-07 12:00+00', '2026-01-07 12:00+00'),
+    ('50000000-0000-4000-8000-000000000004', t_cancelled_id, member_v1, 'registered', '2026-01-08 12:00+00', '2026-01-08 12:00+00');
 
   -- Add CSV starting points (+40) and manager bonus (+10) -> +50 bonus points.
   insert into public.commander_reward_point_adjustments(venue_id, member_id, points_delta, source, reason)
@@ -144,16 +149,32 @@ begin
     raise exception 'Venue summary or preview impact failed: %', summary;
   end if;
 
-  -- Test 3-tier mode (clamps status match floor and hides VIP/Tier5).
-  update public.commander_venue_reward_rules set tier_count = 3 where venue_id = 1;
+  -- Previewing a reset_cadence switch from lifetime -> monthly must accurately report member_v1 downgrading.
+  summary := public.commander_venue_rewards_summary(
+    1,
+    jsonb_build_object('enabled', true, 'reset_cadence', 'monthly')
+  );
+  if (summary->'preview'->>'downgrades_count')::integer <> 1 then
+    raise exception 'Dry-run preview failed to reflect reset_cadence downgrade: %', summary;
+  end if;
+
+  -- Test 3-tier mode allows Tier 3 (platinum_points) >= hidden vip_points without DB constraint deadlock.
+  update public.commander_venue_reward_rules set tier_count = 3, platinum_points = 600, vip_points = 500 where venue_id = 1;
   reward := public.commander_member_play_rewards(1, member_v1);
   if (reward->>'tier') <> 'Platinum' or (reward->>'next_tier') is not null or (reward->>'tier_count')::integer <> 3 then
     raise exception '3-tier mode failed: %', reward;
   end if;
 
-  -- Test monthly reset cadence: Jan 2026 sessions do not count in current month (Dec 2026),
+  -- 4-tier mode still enforces vip_points > platinum_points.
+  begin
+    update public.commander_venue_reward_rules set tier_count = 4, platinum_points = 600, vip_points = 500 where venue_id = 1;
+    raise exception 'Unordered vip_points in 4-tier mode was accepted';
+  exception when check_violation then null;
+  end;
+
+  -- Restore valid 4-tier thresholds and test monthly reset cadence: Jan 2026 sessions do not count in current month,
   -- while just-inserted bonus adjustments in current month DO count (40 + 10 + 10 = 60).
-  update public.commander_venue_reward_rules set tier_count = 4, reset_cadence = 'monthly' where venue_id = 1;
+  update public.commander_venue_reward_rules set tier_count = 4, platinum_points = 250, vip_points = 500, reset_cadence = 'monthly' where venue_id = 1;
   reward := public.commander_member_play_rewards(1, member_v1);
   if (reward->>'play_points')::integer <> 0
      or (reward->>'tournament_points')::integer <> 0
@@ -161,6 +182,26 @@ begin
      or (reward->>'reset_cadence') <> 'monthly' then
     raise exception 'Monthly reset cadence failed: %', reward;
   end if;
+
+  -- Disabled -> Enabled dry-run preview must still evaluate bonus_points and status_match_tier cleanly.
+  update public.commander_venue_reward_rules set enabled = false, reset_cadence = 'lifetime' where venue_id = 1;
+  summary := public.commander_venue_rewards_summary(
+    1,
+    jsonb_build_object('enabled', true, 'tier_count', 5, 'tier5_points', 800)
+  );
+  if (summary->'preview'->>'upgrades_count')::integer <> 2
+     or (summary->'preview'->'distribution'->>'Tier5')::integer <> 1 then
+    raise exception 'Disabled -> Enabled preview dropped bonus or status match: %', summary;
+  end if;
+
+  -- Self-excluded and suspended patrons must never appear in almost_next_tier retention alerts.
+  update public.commander_venue_reward_rules set enabled = true, tier_count = 5, tier5_points = 800 where venue_id = 1;
+  update public.commander_members set membership_status = 'suspended' where id = member_v1;
+  summary := public.commander_venue_rewards_summary(1, null);
+  if jsonb_array_length(summary->'almost_next_tier') <> 0 then
+    raise exception 'Suspended patron leaked into almost_next_tier: %', summary;
+  end if;
+  update public.commander_members set membership_status = 'active' where id = member_v1;
 
   -- Test deduplicated tier-up events unique constraint.
   insert into public.commander_reward_tier_events(venue_id, member_id, previous_tier, new_tier, new_tier_label, points_at_event, cadence_bucket)

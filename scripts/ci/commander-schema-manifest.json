@@ -2869,6 +2869,18 @@
       ],
       "sourceMigration": "20261211190000_commander_rewards_session_cap_and_expired_play.sql"
     },
+    "commander_member_play_rewards_eval": {
+      "args": [
+        "p_venue",
+        "p_member",
+        "p_override"
+      ],
+      "requiredArgs": [
+        "p_venue",
+        "p_member"
+      ],
+      "returns": "jsonb"
+    },
     "commander_merge_day2_stacks": {
       "params": [
         "p_tournament_id",
@@ -3397,5 +3409,5 @@
       ]
     }
   },
-  "rpcCount": 90
+  "rpcCount": 91
 }

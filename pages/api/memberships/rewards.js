@@ -91,11 +91,33 @@ export default async function handler(req, res) {
         }
       } catch { /* non-fatal if table or mock omits adjustments */ }
 
+      let tierLabels = null;
+      try {
+        const ruleQuery = db
+          .from(RULES_TABLE)
+          .select('standard_label, gold_label, platinum_label, vip_label, tier5_label')
+          .eq('venue_id', Number(venue_id));
+        if (typeof ruleQuery.maybeSingle === 'function') {
+          const { data: ruleRow } = await ruleQuery.maybeSingle();
+          if (ruleRow && typeof ruleRow === 'object') {
+            tierLabels = {
+              Standard: ruleRow.standard_label || 'Standard',
+              Gold: ruleRow.gold_label || 'Gold',
+              Platinum: ruleRow.platinum_label || 'Platinum',
+              VIP: ruleRow.vip_label || 'VIP',
+              Tier5: ruleRow.tier5_label || 'Tier 5 (Elite)',
+            };
+          }
+        }
+      } catch { /* non-fatal if mock omits rule lookup */ }
+
       return sendSuccess(res, {
         ...data,
         ...(recentTierUp ? { recent_tier_up: recentTierUp } : {}),
         ...(recentAdjustments.length > 0 ? { recent_adjustments: recentAdjustments } : {}),
-        can_adjust: hasRole(staff, MANAGER_ROLES),
+        ...(tierLabels ? { tier_labels: tierLabels } : {}),
+        can_adjust: hasRole(staff, CASHIER_VIEW_ROLES),
+        requires_manager_pin: !hasRole(staff, MANAGER_ROLES),
       });
     }
 

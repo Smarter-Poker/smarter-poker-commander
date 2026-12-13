@@ -447,6 +447,17 @@ export default function RegisterPage() {
           return false;
         }
       }
+      if (paidMembershipsEnabled) {
+        for (const period of ['daily', 'weekly', 'monthly', 'yearly']) {
+          const rawVal = String(planPrices[period] ?? '').trim();
+          if (rawVal === '') continue;
+          const n = Number(rawVal);
+          if (!Number.isFinite(n) || n < 0 || n > 1000000) {
+            setError('Membership Plan Prices Must Be Between 0 And 1,000,000');
+            return false;
+          }
+        }
+      }
     }
 
     if (stepNum === 3 && !agreedToTerms) {
@@ -634,15 +645,17 @@ export default function RegisterPage() {
           rewardsSetup: wantRewards
             ? { wantRewards: true, rules: buildRewardRulesPayload({ ...rewardsDraft, enabled: true }) }
             : { wantRewards: false },
-          membershipPlansSetup: {
-            paidMembershipsEnabled,
-            prices: {
-              daily: Number(planPrices.daily),
-              weekly: Number(planPrices.weekly),
-              monthly: Number(planPrices.monthly),
-              yearly: Number(planPrices.yearly),
-            },
-          },
+          membershipPlansSetup: paidMembershipsEnabled
+            ? {
+                paidMembershipsEnabled: true,
+                prices: {
+                  daily: String(planPrices.daily ?? '').trim() === '' ? null : Number(planPrices.daily),
+                  weekly: String(planPrices.weekly ?? '').trim() === '' ? null : Number(planPrices.weekly),
+                  monthly: String(planPrices.monthly ?? '').trim() === '' ? null : Number(planPrices.monthly),
+                  yearly: String(planPrices.yearly ?? '').trim() === '' ? null : Number(planPrices.yearly),
+                },
+              }
+            : { paidMembershipsEnabled: false },
         }),
         signal: abortController.signal,
       });
@@ -1609,6 +1622,14 @@ export default function RegisterPage() {
                       {wantRewards
                         ? `${rewardsDraft.program_name || 'Earned Venue Rewards'} (Enabled)`
                         : 'Hidden Until Set Up In Settings'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-[#9FB3C8]">Paid Memberships</span>
+                    <span className="text-[#F2F7FF] text-right">
+                      {paidMembershipsEnabled
+                        ? `Enabled ($${String(planPrices.daily ?? '').trim() || DEFAULT_MEMBERSHIP_PLAN_PRICES.daily} / $${String(planPrices.weekly ?? '').trim() || DEFAULT_MEMBERSHIP_PLAN_PRICES.weekly} / $${String(planPrices.monthly ?? '').trim() || DEFAULT_MEMBERSHIP_PLAN_PRICES.monthly} / $${String(planPrices.yearly ?? '').trim() || DEFAULT_MEMBERSHIP_PLAN_PRICES.yearly})`
+                        : 'Off (Free Room Access)'}
                     </span>
                   </div>
                 </div>

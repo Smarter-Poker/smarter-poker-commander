@@ -92,6 +92,8 @@ vi.mock('../../src/lib/commander/staffAudit', () => ({
 
 import adjustmentsHandler from '../../pages/api/memberships/reward-adjustments';
 import analyticsHandler from '../../pages/api/memberships/rewards-analytics';
+import rewardsHandler from '../../pages/api/memberships/rewards';
+import membershipPlansHandler from '../../pages/api/membership-plans';
 import publicRewardsHandler from '../../pages/api/memberships/public-rewards';
 import publicOfferingsHandler from '../../pages/api/public/venue-offerings';
 
@@ -170,6 +172,81 @@ describe('Rewards Suite v2 — Live API Route Handlers', () => {
     expect(state.inserts.some((i) => i.table === 'commander_reward_point_adjustments' && i.payload.floor_tier === 'VIP')).toBe(true);
     expect(state.auditCalls).toHaveLength(1);
     expect(state.auditCalls[0].action).toBe('rewards_status_match');
+
+    // 'Standard' is never a valid status-match floor tier.
+    const stdFloorRes = makeRes();
+    await adjustmentsHandler(
+      {
+        method: 'POST',
+        headers: { 'x-staff-override': JSON.stringify({ sig: 'verified' }) },
+        query: {},
+        body: { venue_id: 41, member_id: MEMBER_ID, points_delta: 0, floor_tier: 'Standard', reason: 'Invalid Base Match' },
+      },
+      stdFloorRes
+    );
+    expect(stdFloorRes.statusCode).toBe(400);
+  });
+
+  it('memberships/rewards: enables PIN-override adjustment trigger for cashier/floor and marks requires_manager_pin accurately', async () => {
+    state.rpcHandler = async (name) => {
+      if (name === 'commander_member_play_rewards') {
+        return { data: { configured: true, enabled: true, tier: 'Gold', tier_label: 'Shark', points: 150, tier_count: 5 }, error: null };
+      }
+      return { data: null, error: null };
+    };
+    state.tables.commander_reward_point_adjustments = { data: [], error: null };
+    state.tables.commander_reward_tier_events = { data: [], error: null };
+    state.tables.commander_venue_reward_rules = {
+      data: { standard_label: 'Player', gold_label: 'Shark', platinum_label: 'Crusher', vip_label: 'Legend', tier5_label: 'Founder' },
+      error: null,
+    };
+
+    state.staff = { id: '22222222-2222-4222-8222-222222222222', venue_id: 41, role: 'cashier', display_name: 'Casey Cashier' };
+    const cashierRes = makeRes();
+    await rewardsHandler({ method: 'GET', headers: {}, query: { venue_id: '41', member_id: MEMBER_ID } }, cashierRes);
+    expect(cashierRes.statusCode).toBe(200);
+    expect(cashierRes.body.data.can_adjust).toBe(true);
+    expect(cashierRes.body.data.requires_manager_pin).toBe(true);
+    expect(cashierRes.body.data.tier_labels.Tier5).toBe('Founder');
+
+    state.staff = { id: '11111111-1111-4111-8111-111111111111', venue_id: 41, role: 'owner', display_name: 'Otis Owner' };
+    const ownerRes = makeRes();
+    await rewardsHandler({ method: 'GET', headers: {}, query: { venue_id: '41', member_id: MEMBER_ID } }, ownerRes);
+    expect(ownerRes.statusCode).toBe(200);
+    expect(ownerRes.body.data.can_adjust).toBe(true);
+    expect(ownerRes.body.data.requires_manager_pin).toBe(false);
+  });
+
+  it('membership-plans POST: validates and persists price_change_policy', async () => {
+    state.tables.commander_membership_plans = (ctx) => {
+      if (ctx.op === 'insert') return { data: { id: 'plan-new', ...ctx.payload }, error: null };
+      return { data: null, error: null };
+    };
+
+    const badPolicyRes = makeRes();
+    await membershipPlansHandler(
+      {
+        method: 'POST',
+        headers: {},
+        query: { venue_id: '41' },
+        body: { tier: 'founders', name: 'Founders Pass', price_monthly: 99, price_change_policy: 'bogus_policy' },
+      },
+      badPolicyRes
+    );
+    expect(badPolicyRes.statusCode).toBe(400);
+
+    const okPolicyRes = makeRes();
+    await membershipPlansHandler(
+      {
+        method: 'POST',
+        headers: {},
+        query: { venue_id: '41' },
+        body: { tier: 'founders', name: 'Founders Pass', price_monthly: 99, price_change_policy: 'grandfather_existing' },
+      },
+      okPolicyRes
+    );
+    expect(okPolicyRes.statusCode).toBe(201);
+    expect(okPolicyRes.body.data.plan.price_change_policy).toBe('grandfather_existing');
   });
 
   it('rewards-analytics: enforces role guard on GET (blocks dealer/security), serves live tier summary, and validates dry-run preview rules on POST', async () => {
@@ -257,6 +334,14 @@ describe('Rewards Suite v2 — Live API Route Handlers', () => {
     expect(cardRes.statusCode).toBe(200);
     expect(cardRes.body.data.member_first_name).toBe('Alex');
     expect(cardRes.body.data.rewards.tier_label).toBe('Pro');
+
+    // Cookie-authenticated player session (without Bearer Authorization header) succeeds via getUser().
+    state.authedUser = { id: '99999999-9999-4999-8999-999999999999' };
+    const cookieRes = makeRes();
+    await publicRewardsHandler({ method: 'POST', headers: {}, query: {}, body: { venue_id: 41 } }, cookieRes);
+    expect(cookieRes.statusCode).toBe(200);
+    expect(cookieRes.body.data.member_first_name).toBe('Alex');
+    expect(cookieRes.body.data.rewards.tier_label).toBe('Pro');
   });
 
   it('public/venue-offerings: strictly opt-in and zero-PII', async () => {
