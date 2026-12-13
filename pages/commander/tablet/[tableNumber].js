@@ -1736,6 +1736,7 @@ export default function TabletDisplay() {
 
             const receiptConfig = {
                 venueName: venueName || 'Club Commander',
+                venueLogoUrl: data?.venue_logo_url,
                 title: seatObj ? 'TABLE SEAT SLIP' : 'TABLE ROSTER SLIP',
                 lines,
                 footer: ['Club Commander Table Display'],
@@ -1760,7 +1761,10 @@ export default function TabletDisplay() {
             if (printRes.printed) {
                 setToastMsg({ type: 'success', text: seatObj ? `Seat ${seatObj.number} Slip Printed` : `Table ${tableNum} Seat Slip Printed` });
             } else {
-                const { openPrintReport } = await import('../../../src/lib/commander/reportExport');
+                const [{ openPrintReport }, { receiptLogoHtml }] = await Promise.all([
+                    import('../../../src/lib/commander/reportExport'),
+                    import('../../../src/lib/commander/receiptTemplates'),
+                ]);
                 const safeVenue = escapeHtml(receiptConfig.venueName);
                 const safeTitle = escapeHtml(receiptConfig.title);
                 const rowsHtml = lines
@@ -1776,7 +1780,7 @@ export default function TabletDisplay() {
                             rows: lines.map((l) => [l.label, l.value]),
                         },
                     ],
-                    html: `<div style="max-width:340px;margin:0 auto;font-family:monospace;"><h2 style="text-align:center;margin:0 0 8px;">${safeVenue}</h2><p style="text-align:center;font-weight:700;margin:0 0 12px;">${safeTitle}</p><table style="width:100%;border-collapse:collapse;font-size:13px;">${rowsHtml}</table></div>`,
+                    html: `<div style="max-width:340px;margin:0 auto;font-family:monospace;">${receiptLogoHtml(receiptConfig.venueLogoUrl)}<h2 style="text-align:center;margin:0 0 8px;">${safeVenue}</h2><p style="text-align:center;font-weight:700;margin:0 0 12px;">${safeTitle}</p><table style="width:100%;border-collapse:collapse;font-size:13px;">${rowsHtml}</table></div>`,
                 });
                 setToastMsg({ type: 'success', text: 'Seat Slip Print Preview Opened' });
             }

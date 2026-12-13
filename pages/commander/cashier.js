@@ -1938,6 +1938,7 @@ export default function Cashier() {
         {receiptPreviewTx && (
           <ThermalReceiptModal
             transaction={receiptPreviewTx}
+            venueLogoUrl={receiptBrand?.venueId === venueId ? receiptBrand.logoUrl : undefined}
             onClose={() => setReceiptPreviewTx(null)}
             onPrintBlocked={() => setMessage({ type: 'error', text: 'Pop-Up Blocked, Allow Pop-Ups To Print' })}
           />

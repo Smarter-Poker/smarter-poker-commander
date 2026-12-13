@@ -215,6 +215,7 @@ export function buildW2GReceiptHtml(data = {}) {
   const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
 
   const body = `<div class="slip">
+    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url)}
     <div class="venue">${escapeHtml(payerName)}</div>
     <div class="title">IRS Form W-2G Tax Receipt${taxYear ? ` (${escapeHtml(taxYear)})` : ''}</div>
     <div class="row"><span>Winner:</span><span class="b">${escapeHtml(winnerName)}</span></div>
@@ -1118,6 +1119,7 @@ export default function PrintStation() {
     }
     const data = {
       venue_name: venueName || 'Poker Room',
+      venue_logo_url: receiptBrand?.venueId === venueId ? receiptBrand.logoUrl : '',
       ...cashForm,
     };
     const html = buildCashSeatReceiptHtml(data);
@@ -1202,6 +1204,7 @@ export default function PrintStation() {
     const data = {
       ...ev,
       payer_name: venueName || 'Poker Room',
+      venue_logo_url: receiptBrand?.venueId === venueId ? receiptBrand.logoUrl : '',
       winner_name: ev.player_name || 'Player',
     };
     const html = buildW2GReceiptHtml(data);
