@@ -882,7 +882,7 @@ export default function PrintStation() {
         return false;
       }
       setPopupBlocked(true);
-      await act(job.id, 'requeue', { error: 'Popup Blocked On The Print Station' });
+      await act(job.id, 'requeue', { error: 'Popup Blocked On The Print Station', no_copies_sent: true });
       setToast({ type: 'error', text: 'Popup Blocked. The Job Was Put Back In The Queue.' });
       await fetchJobs();
       return false;
@@ -1610,7 +1610,7 @@ export default function PrintStation() {
           )}
           <SatinButton variant="secondary"
             onClick={() => runAction(job, 'reprint')}
-            disabled={busyId === `${job.id}-reprint` || (job.status === 'printing' && Boolean(job.error))}
+            disabled={busyId === `${job.id}-reprint` || job.status === 'printing'}
             className="flex-1 min-w-[100px] min-h-[44px] rounded-xl text-[#F2F7FF] text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
           >
             <RotateCcw className="w-4 h-4" /> Reprint

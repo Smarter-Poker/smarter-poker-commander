@@ -138,7 +138,7 @@ export default async function handler(req, res) {
         return res.status(409).json({ success: false, error: 'This Copy Cannot Be Recovered.' });
       }
       // A stable child key makes repeated requests, including across stations, safe.
-      const hex = createHash('sha256').update(`print-recovery:${id}:${index}`).digest('hex');
+      const hex = createHash('sha256').update(`print-recovery:${job.id}:${index}`).digest('hex');
       const childId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
       const { error: saveError } = await getSupabase().from('commander_print_jobs').insert({
         id: childId,
@@ -162,7 +162,9 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, data: { job: child } });
     }
 
-    if (review && job.status === 'printing' && (action === 'requeue' || action === 'reprint')) {
+    if (job.status === 'printing' && (
+      action === 'reprint' || (action === 'requeue' && (review || job.error || req.body?.no_copies_sent !== true))
+    )) {
       return res.status(409).json({ success: false, error: 'Review The Missing Copies Before Reprinting The Job.' });
     }
 
@@ -224,7 +226,7 @@ export default async function handler(req, res) {
     let updates = {};
     let expectedStatuses = null;
     if (action === 'claim') {
-      updates = { status: 'printing', claimed_at: new Date().toISOString() };
+      updates = { status: 'printing', claimed_at: new Date().toISOString(), error: null };
       expectedStatuses = ['queued'];
     } else if (action === 'printed') {
       updates = { status: 'printed', printed_at: new Date().toISOString(), printed_by: staff.id || null };
@@ -235,10 +237,11 @@ export default async function handler(req, res) {
     } else if (action === 'review') {
       if (review && job.status === 'printing') return res.status(200).json({ success: true, data: { job } });
       const snapshot = makePrintDeliveryReview(req.body?.copies, req.body?.sent, req.body?.uncertain, req.body?.role);
-      if (req.body?.copies !== undefined && !snapshot) {
-        return res.status(400).json({ success: false, error: 'Invalid Print Delivery Review.' });
-      }
-      updates = { error: 'Printer Delivery Needs Review. Check For Copies Before Reprinting.' };
+      updates = {
+        error: snapshot || req.body?.copies === undefined
+          ? 'Printer Delivery Needs Review. Check For Copies Before Reprinting.'
+          : 'Printer Delivery Needs Review. This Batch Could Not Be Saved For Copy Recovery.',
+      };
       if (snapshot) updates.payload = { ...job.payload, print_delivery_review: snapshot };
       expectedStatuses = ['printing'];
     } else if (action === 'requeue') {
