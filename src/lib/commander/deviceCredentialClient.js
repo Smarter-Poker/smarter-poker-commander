@@ -10,6 +10,8 @@
  * (verify-pin answers with a signed session, which is used for this one call
  * and not kept).
  */
+import { getStaffSession } from './clientAuth';
+
 export const DEVICE_CREDENTIAL_HEADER = 'x-device-credential';
 const STORAGE_KEY = 'commander_device_credentials_v1';
 const TV_STORAGE_KEY = 'commander_tv_credential_v1';
@@ -230,15 +232,18 @@ function withDeviceCredentialHeader(headers, value) {
 }
 
 /**
- * Lazy-loaded by commanderFetch ONLY on TV display routes when no staff session
- * exists. Attaches the stored TV device credential and clears it if revoked.
+ * Lazy-loaded by commanderFetch ONLY on TV display routes. When no staff
+ * session exists, attaches the stored TV device credential and clears it if revoked.
  */
 export async function fetchWithTvCredential(url, opts, send) {
+  if (typeof window === 'undefined' || !isTvDisplayPathname(window.location?.pathname || '') || getStaffSession()) {
+    return send(url, opts);
+  }
   let effectiveOpts = opts || {};
   let attachedToken = '';
   let attachedDeviceId = '';
 
-  if (typeof window !== 'undefined' && !hasDeviceCredentialHeader(effectiveOpts.headers)) {
+  if (!hasDeviceCredentialHeader(effectiveOpts.headers)) {
     let queryDeviceId = null;
     try { queryDeviceId = new URLSearchParams(window.location?.search || '').get('device_id'); } catch { queryDeviceId = null; }
     const tvCred = getTvCredential(queryDeviceId) || getTvCredential(null);

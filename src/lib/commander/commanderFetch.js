@@ -13,19 +13,18 @@
 import {
   commanderFetch as sharedCommanderFetch,
 } from '@smarter-poker/commander-shared/lib/commander/commanderFetch';
-import { getStaffSession } from './clientAuth';
 
 export * from '@smarter-poker/commander-shared/lib/commander/commanderFetch';
 
-const TV_DISPLAY_ROUTE_RE = /^\/commander\/(?:displays\/.+|tournaments\/[^/]+\/(?:clock|seating|structure)-display)(?:\/|$)/;
-
 export async function commanderFetch(url, opts = {}) {
-  if (typeof window !== 'undefined' && TV_DISPLAY_ROUTE_RE.test(window.location?.pathname || '') && !getStaffSession()) {
-    // Loaded only on TV display routes without a staff session: zero staff First-Load cost.
+  const isBrowser = typeof window !== 'undefined';
+  const p = isBrowser ? window.location?.pathname : '';
+  if (p && (p.startsWith('/commander/displays/') || p.includes('-display'))) {
+    // Loaded only on TV display routes: keeps staff First-Load JS minimal.
     return (await import('./deviceCredentialClient')).fetchWithTvCredential(url, opts, sharedCommanderFetch);
   }
   const response = await sharedCommanderFetch(url, opts);
-  if (response.status !== 403 || typeof window === 'undefined') return response;
+  if (response.status !== 403 || !isBrowser) return response;
   // Loaded only on a 403: the retry is not part of any screen's first load.
   return (await import('./secondFactorRetry')).stepUpAfterRefusal(url, opts, response, sharedCommanderFetch);
 }
