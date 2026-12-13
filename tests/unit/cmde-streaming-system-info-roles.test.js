@@ -97,6 +97,23 @@ describe('streaming routes answer the Streaming screen roles only', () => {
   });
 });
 
+it('counts the entire fleet and older outstanding print jobs at the selected venue', async () => {
+  db.tables.commander_floor_calls = [{ venue_id: 12, status: 'pending' }, { venue_id: 12, status: 'resolved' }];
+  db.tables.commander_table_displays = Array.from({ length: 105 }, (_, id) => ({
+    id, venue_id: 12, last_heartbeat: id < 100 ? new Date().toISOString() : null,
+  }));
+  db.tables.commander_print_jobs = [
+    ...Array.from({ length: 60 }, (_, id) => ({ id, venue_id: 12, status: 'printed', created_at: '2026-12-12' })),
+    { id: 61, venue_id: 12, status: 'queued', created_at: '2026-12-11' },
+    { id: 62, venue_id: 99, status: 'queued', created_at: '2026-12-11' },
+  ];
+  const res = await call(systemInfo, { method: 'GET', headers: await as(ROLES.manager) });
+  expect(res.body.data.displays).toMatchObject({ total: 105, online: 100, offline: 5 });
+  expect(res.body.data.print_queue.pending).toBe(1);
+  expect(res.body.data.displays.devices.filter(device => !device.online)).toHaveLength(5);
+  expect(res.body.data.health.floor_calls.detail).toBe('1 Open Floor Calls');
+});
+
 describe('GET /api/system-info answers owner and manager only', () => {
   for (const role of ['dualrate', 'floor', 'brush', 'cashier', 'dealer', 'security']) {
     it(`restricted: a ${role} session is refused and is sent no system log`, async () => {
