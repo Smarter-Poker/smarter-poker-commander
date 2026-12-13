@@ -43,7 +43,7 @@ const FIELD_OPTIONS = [
   { key: 'member_number', label: 'Member Number' },
   { key: 'membership_tier', label: 'Membership Tier' },
   { key: 'membership_expires', label: 'Membership Expires' },
-  { key: 'membership_status', label: 'Membership Status' },
+  { key: 'membership_status', label: 'Account Status' },
   { key: 'date_of_birth', label: 'Date Of Birth (DOB)' },
   { key: 'time_balance_minutes', label: 'Time Balance (Minutes)' },
   { key: 'comp_balance', label: 'Comp Balance ($)' },
@@ -247,7 +247,7 @@ export default function MemberImport() {
   const downloadSampleCSV = () => {
     const headers = [
       'First Name', 'Last Name', 'Phone', 'Email', 'Member Number',
-      'Membership Tier', 'Membership Expires', 'Membership Status', 'DOB', 'Time Balance', 'Comp Balance',
+      'Membership Tier', 'Membership Expires', 'Account Status', 'DOB', 'Time Balance', 'Comp Balance',
       'Address', 'City', 'State', 'ZIP', 'Notes',
     ];
     const sample1 = [
@@ -801,7 +801,7 @@ export default function MemberImport() {
                           {row.phone && <span className="text-[11px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">{row.phone}</span>}
                           {row.email && <span className="text-[11px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">{row.email}</span>}
                           {row.membership_tier && <span className="text-[11px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">{row.membership_tier}</span>}
-                          {row.membership_status && <span className="text-[11px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">{row.membership_status}</span>}
+                          {row.membership_status && <span className="text-[11px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">Account Status: {row.membership_status}</span>}
                           {row.date_of_birth && <span className="text-[11px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">DOB: {row.date_of_birth}</span>}
                         </div>
                       </div>

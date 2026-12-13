@@ -1,3 +1,4 @@
+import { membershipPlanStatus } from '../../src/lib/commander/memberDefaults';
 import dynamic from 'next/dynamic';
 /**
  * Club Commander - Members Page
@@ -150,7 +151,7 @@ function readSavedBaudRate() {
 }
 
 function formatTierLabel(tier) {
-  if (!tier) return '--';
+  if (!tier) return 'No Plan';
   const key = String(tier).toLowerCase();
   return TIER_LABELS[key] || key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
@@ -290,8 +291,9 @@ export default function MembersPage() {
     if (term) params.set('search', term);
 
     // Quick chip filters
-    if (quickFilter === 'active') params.set('status', 'active');
-    else if (quickFilter === 'expiring_soon') params.set('expiring_soon', 'true');
+    if (quickFilter === 'active') {
+      params.set('status', 'active');
+    } else if (quickFilter === 'expiring_soon') params.set('expiring_soon', 'true');
     else if (quickFilter === 'expired') params.set('expired', 'true');
     else if (quickFilter === 'suspended_banned') params.set('status', 'suspended_banned');
     else if (quickFilter === 'vip') params.set('vip', 'true');
@@ -301,6 +303,7 @@ export default function MembersPage() {
 
     // Explicit dropdown overrides
     if (statusFilter) params.set('status', statusFilter);
+    if (params.get('status') === 'active') params.set('current_plan', 'true');
     if (tierFilter) params.set('tier', tierFilter);
     if (linkedFilter === 'linked' || linkedFilter === 'unlinked') params.set('linked', linkedFilter);
 
@@ -1091,7 +1094,7 @@ export default function MembersPage() {
 
       const headers = [
         'Member Number', 'First Name', 'Last Name', 'Phone', 'Email',
-        'Tier', 'Status', 'Membership Expires', 'Time Balance (Minutes)',
+        'Tier', 'Account Status', 'Membership Expires', 'Time Balance (Minutes)',
         'Comp Balance', 'Total Visits', 'DOB', 'Notes',
       ];
       const lines = [headers.map(escapeCsvCell).join(',')];
@@ -1480,7 +1483,8 @@ export default function MembersPage() {
                           const expiresStr = expiresDate
                             ? expiresDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
                             : '--';
-                          const statusColor = STATUS_COLORS[m.membership_status] || '#9FB3C8';
+                          const planStatus = membershipPlanStatus(m);
+                          const statusColor = STATUS_COLORS[planStatus] || '#9FB3C8';
                           const tierColor = TIER_COLORS[m.membership_tier] || '#BDD0E2';
                           const isBannedOrSuspended = m.membership_status === 'banned' || m.membership_status === 'suspended';
 
@@ -1538,12 +1542,14 @@ export default function MembersPage() {
                                   >
                                     {formatTierLabel(m.membership_tier)}
                                   </span>
-                                  <span
-                                    className="text-xs px-1.5 py-0.5 rounded-full font-medium"
-                                    style={{ backgroundColor: statusColor === '#1054AE' ? '#1054AE' : `${statusColor}20`, color: statusColor === '#1054AE' ? '#FFFFFF' : statusColor }}
-                                  >
-                                    {formatStatusLabel(m.membership_status)}
-                                  </span>
+                                  {planStatus && (
+                                    <span
+                                      className="text-xs px-1.5 py-0.5 rounded-full font-medium"
+                                      style={{ backgroundColor: statusColor === '#1054AE' ? '#1054AE' : `${statusColor}20`, color: statusColor === '#1054AE' ? '#FFFFFF' : statusColor }}
+                                    >
+                                      {formatStatusLabel(planStatus)}
+                                    </span>
+                                  )}
                                 </div>
                               </td>
                               {/* Expires */}
@@ -1606,7 +1612,8 @@ export default function MembersPage() {
                       const expiresStr = expiresDate
                         ? expiresDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
                         : '--';
-                      const statusColor = STATUS_COLORS[m.membership_status] || '#9FB3C8';
+                      const planStatus = membershipPlanStatus(m);
+                      const statusColor = STATUS_COLORS[planStatus] || '#9FB3C8';
                       const tierColor = TIER_COLORS[m.membership_tier] || '#BDD0E2';
 
                       return (
@@ -1642,12 +1649,14 @@ export default function MembersPage() {
                                   >
                                     {formatTierLabel(m.membership_tier)}
                                   </span>
-                                  <span
-                                    className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
-                                    style={{ backgroundColor: statusColor === '#1054AE' ? '#1054AE' : `${statusColor}20`, color: statusColor === '#1054AE' ? '#FFFFFF' : statusColor }}
-                                  >
-                                    {formatStatusLabel(m.membership_status)}
-                                  </span>
+                                  {planStatus && (
+                                    <span
+                                      className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
+                                      style={{ backgroundColor: statusColor === '#1054AE' ? '#1054AE' : `${statusColor}20`, color: statusColor === '#1054AE' ? '#FFFFFF' : statusColor }}
+                                    >
+                                      {formatStatusLabel(planStatus)}
+                                    </span>
+                                  )}
                                   <span
                                     data-testid="member-link-badge"
                                     className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${

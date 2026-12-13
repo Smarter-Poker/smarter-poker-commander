@@ -3,6 +3,7 @@
  * GET: List members for a venue (with search, status/tier/quick filters, sort, pagination)
  * POST: Create a new member (preserves supplied member_number or auto-generates PREFIX-NNNNN + qr_code)
  */
+import { filterCurrentPlans } from '../../../src/lib/commander/memberDefaults';
 import crypto from 'crypto';
 import { createRequestId, replayCreate } from '../../../src/lib/commander/createRequest';
 import { filterBatchQuery } from '../../../src/lib/commander/testDataFilter';
@@ -152,7 +153,11 @@ async function handleList(req, res, staff) {
     .order('id', { ascending: true });
   query = filterBatchQuery(query, 'test_batch', req.query.test_data);
 
-  if (status === 'suspended_banned') {
+  const nowIso = new Date().toISOString();
+  const expiringSoon = String(expiring_soon) === 'true';
+  if (expiringSoon || (status === 'active' && req.query.current_plan === 'true')) {
+    query = filterCurrentPlans(query, nowIso, expiringSoon);
+  } else if (status === 'suspended_banned') {
     query = query.in('membership_status', ['suspended', 'banned']);
   } else if (status) {
     query = query.eq('membership_status', status);
@@ -166,13 +171,9 @@ async function handleList(req, res, staff) {
     query = query.in('membership_tier', ['yearly', 'vip']);
   }
 
-  const nowIso = new Date().toISOString();
-  if (String(expiring_soon) === 'true') {
+  if (expiringSoon) {
     const sevenDaysIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-    query = query
-      .eq('membership_status', 'active')
-      .gte('membership_expires', nowIso)
-      .lte('membership_expires', sevenDaysIso);
+    query = query.lte('membership_expires', sevenDaysIso);
   }
 
   if (String(expired) === 'true') {
