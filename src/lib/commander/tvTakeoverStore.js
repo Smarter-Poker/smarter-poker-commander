@@ -38,12 +38,15 @@ async function refreshVenue(key) {
     const displaySlides = asArray(d.display_slides).length > 0
       ? asArray(d.display_slides)
       : asArray(d.sponsor_slides);
+    const rawBilingual = String(d.bilingual_tv_mode || 'off').trim().toLowerCase();
+    const bilingualTvMode = ['off', 'rotate', 'dual'].includes(rawBilingual) ? rawBilingual : 'off';
 
     entry.state = {
       activeTakeover,
       activeEmergency,
       reloadNonce,
       displaySlides,
+      bilingualTvMode,
       loaded: true,
     };
     notify(entry);
@@ -86,6 +89,7 @@ export function subscribeTvTakeoverStore(venueId, listener) {
         activeEmergency: null,
         reloadNonce: null,
         displaySlides: [],
+        bilingualTvMode: 'off',
         loaded: false,
       },
     };

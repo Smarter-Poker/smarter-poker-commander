@@ -125,9 +125,11 @@ export default async function handler(req, res) {
 
           const telemetry = sanitizeTvTelemetry({
               app_version: body.app_version,
+              build_sha: body.build_sha,
               viewport: body.viewport,
               orientation: body.orientation,
               screen: body.screen,
+              rendered_screen: body.rendered_screen,
               is_fullscreen: body.is_fullscreen,
               wake_lock: body.wake_lock,
               stage_scale: body.stage_scale,
@@ -137,24 +139,31 @@ export default async function handler(req, res) {
               audio_unlocked: body.audio_unlocked,
           }, now);
 
+          const { data: currentRow, error: readErr } = await getSupabase()
+              .from('commander_table_displays')
+              .select('id, config')
+              .eq('device_id', deviceId)
+              .eq('venue_id', venue_id)
+              .maybeSingle();
+          if (readErr) {
+              console.warn('Heartbeat config read error:', readErr.message);
+              return res.status(500).json({ success: false, error: 'Failed To Record Heartbeat' });
+          }
+          if (!currentRow) {
+              return res.status(404).json({ success: false, error: 'Device Not Registered' });
+          }
+
+          const baseCfg = currentRow.config && typeof currentRow.config === 'object' && !Array.isArray(currentRow.config)
+              ? currentRow.config
+              : {};
+          const reloadRequestedAt = typeof baseCfg.reload_requested_at === 'string' && baseCfg.reload_requested_at.trim()
+              ? baseCfg.reload_requested_at.trim()
+              : (Number.isFinite(Number(baseCfg.force_reload_nonce)) && Number(baseCfg.force_reload_nonce) > 0
+                  ? new Date(Number(baseCfg.force_reload_nonce)).toISOString()
+                  : null);
+
           let configPatch = {};
           if (telemetry) {
-              const { data: currentRow, error: readErr } = await getSupabase()
-                  .from('commander_table_displays')
-                  .select('config')
-                  .eq('device_id', deviceId)
-                  .eq('venue_id', venue_id)
-                  .maybeSingle();
-              if (readErr) {
-                  console.warn('Heartbeat config read error:', readErr.message);
-                  return res.status(500).json({ success: false, error: 'Failed To Record Heartbeat' });
-              }
-              if (!currentRow) {
-                  return res.status(404).json({ success: false, error: 'Device Not Registered' });
-              }
-              const baseCfg = currentRow.config && typeof currentRow.config === 'object' && !Array.isArray(currentRow.config)
-                  ? currentRow.config
-                  : {};
               const nextCfg = { ...baseCfg, telemetry };
               if (JSON.stringify(nextCfg).length <= 4000) {
                   configPatch = { config: nextCfg };
@@ -186,7 +195,11 @@ export default async function handler(req, res) {
               return res.status(404).json({ success: false, error: 'Device Not Registered' });
           }
 
-          return res.status(200).json({ success: true, timestamp: now });
+          return res.status(200).json({
+              success: true,
+              timestamp: now,
+              reload_requested_at: reloadRequestedAt,
+          });
 
       } catch (err) {
           try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

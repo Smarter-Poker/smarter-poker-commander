@@ -32,6 +32,7 @@ import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverla
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
 import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { playUrgentFloorCall } from '../../../src/lib/commander/soundEngine';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
@@ -159,6 +160,8 @@ export default function AnnouncementsDisplay() {
   const [toast, setToast] = useState(null);
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'announcements' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
+  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
+  const tr = bilingual.tr;
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
   const deviceConfigRef = useRef(deviceConfig);
   deviceConfigRef.current = deviceConfig;
@@ -524,19 +527,24 @@ export default function AnnouncementsDisplay() {
             {showPreviewControls && <DisplayPreviewBackButton />}
             <Megaphone size={26} style={{ color: '#F2F7FF' }} />
             <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase', margin: 0, color: '#F2F7FF' }}>
-              Announcements
+              {tr('Announcements')}
             </h1>
+            {bilingual.badgeLabel && (
+              <span data-tv-bilingual-badge={bilingual.mode} style={{ padding: '4px 10px', borderRadius: 20, background: '#132A42', border: '1px solid #445E77', fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>
+                {bilingual.badgeLabel}
+              </span>
+            )}
             {roomOpen !== null && <span style={{
               padding: '4px 14px', borderRadius: 20, fontSize: 18, fontWeight: 700, letterSpacing: 1,
               background: roomOpen ? 'rgba(16, 84, 174,0.2)' : 'rgba(239,68,68,0.2)',
               color: roomOpen ? '#F2F7FF' : '#FF9C9C',
               border: `1px solid ${roomOpen ? 'rgba(16, 84, 174,0.35)' : 'rgba(239,68,68,0.35)'}`,
             }}>
-              {roomOpen ? 'ROOM OPEN' : 'ROOM CLOSED'}
+              {tr(roomOpen ? 'ROOM OPEN' : 'ROOM CLOSED')}
             </span>}
             {announcements.length > 0 && (
               <span style={{ padding: '4px 12px', borderRadius: 20, background: '#132A42', fontSize: 18, fontWeight: 700, color: '#F2F7FF' }}>
-                {announcements.length} Active
+                {tr(`${announcements.length} Active`)}
               </span>
             )}
           </div>
@@ -584,7 +592,7 @@ export default function AnnouncementsDisplay() {
                 <div style={{ textAlign: 'center' }}>
                   <Megaphone size={64} style={{ color: '#2A4560', marginBottom: 16 }} />
                   <p style={{ fontSize: 30, fontWeight: 800, color: '#BDD0E2', margin: '0 0 8px' }}>
-                    {feedState === 'ready' ? 'No Active Announcements' : feedState === 'loading' ? 'Loading Announcements' : 'Waiting For The Live Feed'}
+                    {tr(feedState === 'ready' ? 'No Active Announcements' : feedState === 'loading' ? 'Loading Announcements' : 'Waiting For The Live Feed')}
                   </p>
                   {!isTvOnly && (
                     <>
@@ -640,7 +648,7 @@ export default function AnnouncementsDisplay() {
                                 textTransform: 'uppercase', padding: '3px 10px', borderRadius: 8,
                                 background: cfg.bg, border: `1px solid ${cfg.border}`,
                               }}>
-                                {cfg.label}
+                                {tr(cfg.label)}
                               </span>
                             )}
                             {a.title && (
@@ -654,7 +662,7 @@ export default function AnnouncementsDisplay() {
                                 fontSize: 18, fontWeight: 700, color: '#F2F7FF',
                                 background: 'rgba(16, 84, 174, 0.12)', padding: '2px 10px', borderRadius: 8,
                               }}>
-                                <Clock size={16} /> {expiryLabel}
+                                <Clock size={16} /> {tr(expiryLabel)}
                               </span>
                             )}
                           </div>
@@ -843,12 +851,12 @@ export default function AnnouncementsDisplay() {
 
         {/* Bottom bar */}
         <div className="cmd-device-band" style={{ borderTop: '1px solid #2A4560', padding: '10px 32px', backgroundColor: '#0A1829', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-          <p style={{ fontSize: 18, color: '#BDD0E2', margin: 0 }}>See The Front Desk For Assistance</p>
-          <p style={{ fontSize: 18, color: '#9FB3C8', letterSpacing: 1.5, margin: 0 }}>Powered By Smarter.Poker</p>
+          <p style={{ fontSize: 18, color: '#BDD0E2', margin: 0 }}>{tr('See The Front Desk For Assistance')}</p>
+          <p style={{ fontSize: 18, color: '#9FB3C8', letterSpacing: 1.5, margin: 0 }}>{tr('Powered By Smarter.Poker')}</p>
         </div>
       </div>
       </TvOrientationFrame>
-      <TvStaleNote label={staleLabel} />
+      <TvStaleNote label={tr(staleLabel)} />
       <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
       <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
       <TvEmergencyOverlay venueId={venueId} />

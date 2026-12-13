@@ -27,6 +27,7 @@ import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverla
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
@@ -114,6 +115,8 @@ export default function DealerRotationDisplay() {
   const wakeLockRef = useRef(null);
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'dealers' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
+  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
+  const tr = bilingual.tr;
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
   const lastPushDueRef = useRef(null);
 
@@ -270,9 +273,14 @@ export default function DealerRotationDisplay() {
         <div className="cmd-tv-header-stack bg-[#132A42] px-4 sm:px-8 py-4 flex flex-wrap gap-3 items-center justify-between flex-shrink-0">
           <div className="flex flex-wrap items-center gap-2 sm:gap-6">
             {isPreview && <DisplayPreviewBackButton />}
-            <h1 className="text-3xl font-black tracking-wide text-[#F2F7FF]">DEALER ROTATION</h1>
+            <h1 className="text-3xl font-black tracking-wide text-[#F2F7FF]">{tr('DEALER ROTATION')}</h1>
+            {bilingual.badgeLabel && (
+              <span data-tv-bilingual-badge={bilingual.mode} className="text-lg font-extrabold px-2.5 py-0.5 rounded-full bg-[#040D18]/60 border border-[#445E77] text-[#F2F7FF]">
+                {bilingual.badgeLabel}
+              </span>
+            )}
             <span className="text-lg font-bold text-[#BDD0E2]">
-              <strong className="text-[#F2F7FF]">{onDutyCount}</strong> Dealers On Duty
+              <strong className="text-[#F2F7FF]">{onDutyCount}</strong> {tr('Dealers On Duty')}
             </span>
           </div>
           <div className="flex items-center gap-4 text-right text-[#F2F7FF]">
@@ -299,8 +307,8 @@ export default function DealerRotationDisplay() {
               {minutesUntilNextPush !== null && (
                 <p className="text-lg font-extrabold">
                   {minutesUntilNextPush === 0
-                    ? 'PUSH DUE NOW'
-                    : `Next Push In ${minutesUntilNextPush} Min`}
+                    ? tr('PUSH DUE NOW')
+                    : tr(`Next Push In ${minutesUntilNextPush} Min`)}
                 </p>
               )}
             </div>
@@ -316,8 +324,8 @@ export default function DealerRotationDisplay() {
 
         {(onDeck.length > 0 || pushSlots.length > 0) && (
           <div className="cmd-device-band bg-[#0A1829] border-b border-[#445E77]/60 px-4 sm:px-8 py-3 flex items-center gap-3 overflow-x-auto flex-shrink-0" aria-label="Dealer Push String">
-            <span className="text-lg font-extrabold text-[#F2F7FF] shrink-0">Push String</span>
-            {onDeck[0] && <span className="px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-lg font-bold whitespace-nowrap">On Deck: {onDeck[0].name}</span>}
+            <span className="text-lg font-extrabold text-[#F2F7FF] shrink-0">{tr('Push String')}</span>
+            {onDeck[0] && <span className="px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-lg font-bold whitespace-nowrap">{tr('On Deck')}: {onDeck[0].name}</span>}
             {pushSlots.map(slot => (
               <span key={slot.table_id} className="inline-flex items-center gap-2 shrink-0">
                 <ArrowRight className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
@@ -340,7 +348,7 @@ export default function DealerRotationDisplay() {
               {/* LEFT: Currently Dealing */}
               <div className="md:flex-1 cmd-tv-panel m-3 p-4 sm:p-6 md:overflow-y-auto">
                 <h2 className="text-lg font-bold text-[#DCE8F5] uppercase tracking-[0.2em] mb-4 flex items-center gap-2">
-                  <Clock className="w-5 h-5 text-[#F2F7FF]" /> At Tables ({dealing.length})
+                  <Clock className="w-5 h-5 text-[#F2F7FF]" /> {tr('At Tables')} ({dealing.length})
                 </h2>
                 <div className="cmd-tv-dealer-grid grid grid-cols-1 md:grid-cols-2 cmd-tv-landscape-cols-2 gap-4">
                   {dealing.map(d => {
@@ -374,7 +382,7 @@ export default function DealerRotationDisplay() {
                         <div className="text-right shrink-0">
                           {isOverdue ? (
                             <span className="inline-block px-3 py-1 rounded-lg bg-[#EF4444] text-white text-lg font-black tracking-wide">
-                              PUSH DUE
+                              {tr('PUSH DUE')}
                             </span>
                           ) : (
                             <p className={`text-2xl font-mono font-black ${isWarning ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
@@ -389,7 +397,7 @@ export default function DealerRotationDisplay() {
                     );
                   })}
                   {dealing.length === 0 && (
-                    <p className="text-2xl text-[#9FB3C8] font-bold col-span-2 text-center py-12">No Dealers At Tables</p>
+                    <p className="text-2xl text-[#9FB3C8] font-bold col-span-2 text-center py-12">{tr('No Dealers At Tables')}</p>
                   )}
                 </div>
               </div>
@@ -399,10 +407,10 @@ export default function DealerRotationDisplay() {
                 {/* On Break */}
                 <div className="mb-8">
                   <h2 className="text-lg font-bold text-[#DCE8F5] uppercase tracking-[0.2em] mb-3 flex items-center gap-2">
-                    <Coffee className="w-5 h-5 text-[#F2F7FF]" /> On Break ({onBreak.length})
+                    <Coffee className="w-5 h-5 text-[#F2F7FF]" /> {tr('On Break')} ({onBreak.length})
                   </h2>
                   {onBreak.length === 0 ? (
-                    <p className="text-[#DCE8F5] text-lg">No Dealers On Break</p>
+                    <p className="text-[#DCE8F5] text-lg">{tr('No Dealers On Break')}</p>
                   ) : (
                     <div className="space-y-2.5">
                       {onBreak.map(d => {
@@ -430,10 +438,10 @@ export default function DealerRotationDisplay() {
                 {/* Standby */}
                 <div>
                   <h2 className="text-lg font-bold text-[#DCE8F5] uppercase tracking-[0.2em] mb-3 flex items-center gap-2">
-                    <Users className="w-5 h-5 text-[#F2F7FF]" /> Standby ({standby.length})
+                    <Users className="w-5 h-5 text-[#F2F7FF]" /> {tr('Standby')} ({standby.length})
                   </h2>
                   {standby.length === 0 ? (
-                    <p className="text-[#DCE8F5] text-lg">No Dealers On Standby</p>
+                    <p className="text-[#DCE8F5] text-lg">{tr('No Dealers On Standby')}</p>
                   ) : (
                     <div className="space-y-2">
                       {standby.map((d, idx) => (
@@ -444,7 +452,7 @@ export default function DealerRotationDisplay() {
                           </div>
                           {idx === 0 && (
                             <span className="text-lg font-bold px-2 py-0.5 rounded-full bg-[#1054AE]/20 text-[#F2F7FF] shrink-0">
-                              Next Up
+                              {tr('Next Up')}
                             </span>
                           )}
                         </div>
@@ -471,12 +479,12 @@ export default function DealerRotationDisplay() {
 
         {/* Footer */}
         <div className="border-t border-white/10 px-8 py-2 flex items-center justify-between flex-shrink-0">
-          <p className="text-lg text-[#BDD0E2]">Rotation Schedule Managed From Floor Manager Tablet</p>
-          <p className="text-[#9FB3C8] text-lg tracking-wider">Powered By Smarter.Poker</p>
+          <p className="text-lg text-[#BDD0E2]">{tr('Rotation Schedule Managed From Floor Manager Tablet')}</p>
+          <p className="text-[#9FB3C8] text-lg tracking-wider">{tr('Powered By Smarter.Poker')}</p>
         </div>
       </div>
       </TvOrientationFrame>
-      <TvStaleNote label={staleLabel} />
+      <TvStaleNote label={tr(staleLabel)} />
       <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
       <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
       <TvEmergencyOverlay venueId={venueId} />
