@@ -336,7 +336,6 @@ export default function ClockDisplay() {
   const [isPublicMode, setIsPublicMode] = useState(false);
   const [canDirectClock, setCanDirectClock] = useState(false);
   const [actionError, setActionError] = useState(null);
-  const [isOffline, setIsOffline] = useState(false);
 
   const resolvedVenueId = venueId || router.query.venue_id || router.query.venue || null;
   const roomBrand = useVenueDisplayBrand(resolvedVenueId);
@@ -470,21 +469,6 @@ export default function ClockDisplay() {
         delete window.__commanderTvTelemetry.voice_pa_enabled;
         delete window.__commanderTvTelemetry.announcer_voice;
       }
-    };
-  }, []);
-
-  // Track browser offline state so the TV continues an accurate Local Epoch Clock countdown
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-    const syncOnline = () => {
-      setIsOffline(typeof navigator !== 'undefined' && navigator.onLine === false);
-    };
-    syncOnline();
-    window.addEventListener('online', syncOnline);
-    window.addEventListener('offline', syncOnline);
-    return () => {
-      window.removeEventListener('online', syncOnline);
-      window.removeEventListener('offline', syncOnline);
     };
   }, []);
 
@@ -1089,7 +1073,7 @@ export default function ClockDisplay() {
     let cancelled = false;
     const status = data?.clock?.clock_state?.status;
     isRunningRef.current = status === 'running';
-    if ((!loadError || isOffline) && status === 'running') {
+    if (!loadError && status === 'running') {
       const scheduleNext = () => {
         if (cancelled || !isRunningRef.current) return;
         const anchor = clockAnchorRef.current;
@@ -1550,7 +1534,7 @@ export default function ClockDisplay() {
     ? Math.max(0, Math.floor((manualBreakEndsMs - effectiveNowMs) / 1000))
     : null;
   const liveSeconds = manualBreakSeconds ?? seconds ?? clockState.remaining_seconds ?? 0;
-  const displaySeconds = loadError && !isOffline && lastConfirmed ? lastConfirmed.seconds : liveSeconds;
+  const displaySeconds = loadError && lastConfirmed ? lastConfirmed.seconds : liveSeconds;
   const isH4H = Boolean(alerts.hand_for_hand) || t.status === 'hand_for_hand';
   const blindStructure = parseBlinds(t.blind_structure);
   const currentLevelIdx = clock.current_level || 0;
@@ -1675,7 +1659,6 @@ export default function ClockDisplay() {
     || shotClockCfg.enabled
     || mixedGameInfo
     || mysteryTopRemaining > 0
-    || isOffline
   );
 
   return (
@@ -1993,7 +1976,7 @@ export default function ClockDisplay() {
           />
         </div>
 
-        {/* ===== EVENT META STRIP (VARIANT / FLIGHT / MIXED ROTATION / STATIC TABLE-TABLET SHOT CLOCK / MYSTERY BOUNTY / OFFLINE EPOCH) ===== */}
+        {/* ===== EVENT META STRIP (VARIANT / FLIGHT / MIXED ROTATION / STATIC TABLE-TABLET SHOT CLOCK / MYSTERY BOUNTY) ===== */}
         {showMetaStrip && (
           <div style={{
             display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 14,
@@ -2011,23 +1994,6 @@ export default function ClockDisplay() {
             )}
             {mysteryTopRemaining > 0 && (
               <span>· Top Mystery Bounty Remaining: {formatTournamentCurrency(mysteryTopRemaining, clockCurrency)}</span>
-            )}
-            {isOffline && (
-              <span
-                data-testid="clock-local-epoch-pill"
-                style={{
-                  padding: '2px 10px',
-                  borderRadius: 999,
-                  background: '#182C44',
-                  border: '1px solid #445E77',
-                  color: '#A9BDD1',
-                  fontSize: 12,
-                  fontWeight: 800,
-                  letterSpacing: '0.05em',
-                }}
-              >
-                Local Epoch Clock
-              </span>
             )}
           </div>
         )}

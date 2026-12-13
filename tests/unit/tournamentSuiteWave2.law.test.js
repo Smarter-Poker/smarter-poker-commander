@@ -190,7 +190,10 @@ describe('Wave 2 End-to-End Wiring Verification', () => {
     expect(readSrc('src/components/commander/tablets/TabletFleetPanels.jsx')).toContain('normalizeShotClockConfig');
     expect(readSrc('pages/commander/dealer/[tableNumber].js')).toContain('normalizeShotClockConfig');
     expect(readSrc('pages/commander/tournaments/[id]/structure-display.js')).toContain('qrSvg');
-    expect(readSrc('pages/commander/tournaments/[id]/clock-display.js')).toContain('mystery_bounty_reveal');
+    const clockDisplaySrc = readSrc('pages/commander/tournaments/[id]/clock-display.js');
+    expect(clockDisplaySrc).toContain('mystery_bounty_reveal');
+    expect(clockDisplaySrc).toContain('const displaySeconds = loadError && lastConfirmed ? lastConfirmed.seconds : liveSeconds;');
+    expect(clockDisplaySrc).not.toContain('loadError && !isOffline');
     expect(readSrc('pages/commander/tournaments/[id]/public.js')).toContain('Seat Card');
     expect(readSrc('pages/commander/print-station.js')).toContain('W-2G');
     expect(readSrc('pages/commander/streaming.js')).toContain('TournamentOverlayFeedPanel');
