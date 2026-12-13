@@ -964,20 +964,57 @@ export async function autoPrintEnrollmentDocs({
 
   if (typeof navigator !== 'undefined' && (receiptThermal || qrCardThermal)) {
     try {
-      const { isSilentAutoPrintEnabled, printReceiptsDirect } = await import('./escposPrinter');
-      if (isSilentAutoPrintEnabled()) {
+      const escposMod = await import('./escposPrinter');
+      const safeOpt = (fnName, ...args) => {
+        try {
+          if (Object.prototype.hasOwnProperty.call(escposMod, fnName) && typeof escposMod[fnName] === 'function') {
+            return escposMod[fnName](...args);
+          }
+        } catch { /* ignore in partial mocks */ }
+        return undefined;
+      };
+      if (escposMod.isSilentAutoPrintEnabled()) {
+        const posSettings = safeOpt('getPosPrintSettings');
+        const shouldOpenDrawer = Boolean(posSettings?.cashDrawerKickCashier);
         if (receiptThermal) {
-          const r1 = await printReceiptsDirect([receiptThermal]);
+          const r1 = await escposMod.printReceiptsDirect([receiptThermal], {
+            role: 'cage',
+            openDrawer: shouldOpenDrawer,
+          });
           if (r1?.printed) {
             directReceiptPrinted = true;
             directMeta = r1;
+            safeOpt('recordPrintAudit', {
+              kind: 'cashier',
+              title: receiptThermal.title || 'Payment Receipt',
+              playerName: memberName,
+              amount: receiptThermal.total || '',
+              printerName: r1.printer?.name || 'Star TSP100III',
+              host: r1.printer?.host || '',
+              transport: r1.transport || 'lan',
+              ok: true,
+              receiptPayload: receiptThermal,
+            });
           }
         }
         if (qrCardThermal && (!receiptThermal || directReceiptPrinted)) {
-          const r2 = await printReceiptsDirect([qrCardThermal]);
+          const r2 = await escposMod.printReceiptsDirect([qrCardThermal], {
+            role: 'cage',
+            openDrawer: false,
+          });
           if (r2?.printed) {
             directQrPrinted = true;
             directMeta = r2;
+            safeOpt('recordPrintAudit', {
+              kind: 'member_card',
+              title: 'Member Club Card',
+              playerName: memberName,
+              printerName: r2.printer?.name || 'Star TSP100III',
+              host: r2.printer?.host || '',
+              transport: r2.transport || 'lan',
+              ok: true,
+              receiptPayload: qrCardThermal,
+            });
           }
         }
       }

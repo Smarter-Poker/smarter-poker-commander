@@ -838,6 +838,7 @@
       "created_by": "string | null",
       "entry_type": "string",
       "id": "string",
+      "idempotency_key": "string | null",
       "notes": "string | null",
       "pool_key": "string",
       "venue_id": "number"
@@ -3074,9 +3075,10 @@
         "p_expiry_days",
         "p_warning_days",
         "p_now",
-        "p_member_limit"
+        "p_member_limit",
+        "p_member_offset"
       ],
-      "sourceMigration": "20261213014636_commander_promo_comp_atomic_rpcs.sql"
+      "sourceMigration": "20261213064537_commander_phase5_atomic_rpcs_hardening.sql"
     },
     "fn_commander_comp_totals": {
       "params": [
@@ -3091,6 +3093,17 @@
         "p_value",
         "p_venue_id"
       ]
+    },
+    "fn_commander_display_heartbeat_telemetry": {
+      "params": [
+        "p_venue_id",
+        "p_device_id",
+        "p_telemetry",
+        "p_reported_screen",
+        "p_reported_tournament_id",
+        "p_now"
+      ],
+      "sourceMigration": "20261213064537_commander_phase5_atomic_rpcs_hardening.sql"
     },
     "fn_commander_jackpot_ledger_mutate": {
       "params": [
@@ -3109,9 +3122,13 @@
         "p_tax_event_date",
         "p_tax_threshold",
         "p_tax_notes",
-        "p_now"
+        "p_now",
+        "p_tax_event_type",
+        "p_auto_drain_backup",
+        "p_target_pool_key",
+        "p_idempotency_key"
       ],
-      "sourceMigration": "20261213014636_commander_promo_comp_atomic_rpcs.sql"
+      "sourceMigration": "20261213064537_commander_phase5_atomic_rpcs_hardening.sql"
     },
     "fn_commander_open_day": {
       "params": [
@@ -3141,9 +3158,10 @@
         "p_tax_event_date",
         "p_tax_threshold",
         "p_print_payload",
-        "p_now"
+        "p_now",
+        "p_linked_promotion_id"
       ],
-      "sourceMigration": "20261213014636_commander_promo_comp_atomic_rpcs.sql"
+      "sourceMigration": "20261213064537_commander_phase5_atomic_rpcs_hardening.sql"
     },
     "fn_commander_record_tournament_payouts": {
       "params": [
@@ -3319,5 +3337,5 @@
       "sourceMigration": "20261213110100_commander_waitlist_reorder.sql"
     }
   },
-  "rpcCount": 88
+  "rpcCount": 89
 }

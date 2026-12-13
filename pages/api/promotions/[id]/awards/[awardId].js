@@ -11,6 +11,7 @@ import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { recomputePromotionTotals } from '../../../../../src/lib/commander/promotionTotals';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 import { canDo } from '../../../../../src/lib/commander/promotionRoles';
+import { createSignedReceiptVerification } from '../../../../../src/lib/commander/receiptVerification';
 import {
   beginPromoIdempotency,
   refuseIneligiblePromoPlayer,
@@ -129,10 +130,14 @@ async function updateAward(req, res, promotionId, awardId, staff) {
     let w2gEvent = null;
     let w2gReportable = false;
     let printJobId = null;
+    let verificationToken = null;
+    let verificationUrl = null;
     let winnerReceipt = null;
     let roomAlert = null;
     let taxVoidedCount = 0;
     let cageTxId = null;
+    let linkedHighHandId = null;
+    let linkedHighHandVoided = false;
 
     if (action === 'approve') {
       if (award.status !== 'pending') {
@@ -196,8 +201,10 @@ async function updateAward(req, res, promotionId, awardId, staff) {
       }
 
       const resolvedPlayerId = eligibilityVerdict?.resolved_user_id
-        || await resolveMemberUserId(getSupabase(), award.venue_id, existingMeta.member_id || body.member_id || null, award.player_id || null);
-      const awardAmount = Number(award.prize_value || 0);
+        || await resolveMemberUserId(getSupabase(), award.venue_id, existingMeta.member_id || body.member_id || null, award.player_id || null)
+        || award.player_id
+        || null;
+      const awardAmount = Math.round(((Number(award.prize_value || 0)) + Number.EPSILON) * 100) / 100;
       const awardTaxType = award.award_type === 'high_hand'
         ? 'high_hand'
         : (award.award_type === 'bad_beat' ? 'bad_beat_jackpot' : 'promotion');
@@ -207,6 +214,15 @@ async function updateAward(req, res, promotionId, awardId, staff) {
         paidAt: nowIso,
       });
       w2gReportable = Boolean(taxCtx.reportable);
+
+      const signedReceipt = createSignedReceiptVerification({
+        kind: 'award',
+        id: award.id,
+        venueId: award.venue_id,
+        amount: awardAmount,
+      });
+      verificationToken = signedReceipt?.token || null;
+      verificationUrl = signedReceipt?.url || null;
 
       const printPayload = buildPromoPayoutSlipPayload({
         kind: award.award_type || 'promotion',
@@ -219,6 +235,17 @@ async function updateAward(req, res, promotionId, awardId, staff) {
         w2gRequired: w2gReportable,
         referenceId: `AW-${String(award.id).slice(0, 8)}`,
       });
+      if (printPayload && signedReceipt) {
+        if (Array.isArray(printPayload.receipts) && printPayload.receipts[0]) {
+          printPayload.receipts[0].verification_token = signedReceipt.token;
+          printPayload.receipts[0].verification_url = signedReceipt.url;
+        }
+        printPayload.meta = {
+          ...(printPayload.meta || {}),
+          verification_token: signedReceipt.token,
+          verification_url: signedReceipt.url,
+        };
+      }
 
       const { data: rpcData, error } = await getSupabase().rpc('fn_commander_promo_payout_atomic', {
         p_venue_id: Number(award.venue_id),
@@ -240,6 +267,7 @@ async function updateAward(req, res, promotionId, awardId, staff) {
         p_tax_threshold: taxCtx.threshold,
         p_print_payload: printPayload,
         p_now: nowIso,
+        p_linked_promotion_id: null,
       });
 
       if (error) {
@@ -308,7 +336,7 @@ async function updateAward(req, res, promotionId, awardId, staff) {
       [winnerReceipt, roomAlert] = await Promise.all([
         sendWinnerDigitalReceipt(getSupabase(), {
           venueId: award.venue_id,
-          playerId: award.player_id || null,
+          playerId: resolvedPlayerId || award.player_id || null,
           memberId: existingMeta.member_id || body.member_id || null,
           winnerName: award.player_name || 'Winner',
           kind: award.award_type || 'promotion',
@@ -352,6 +380,7 @@ async function updateAward(req, res, promotionId, awardId, staff) {
         p_tax_threshold: 600,
         p_print_payload: null,
         p_now: nowIso,
+        p_linked_promotion_id: null,
       });
       if (error) {
         await idem.fail();
@@ -378,6 +407,8 @@ async function updateAward(req, res, promotionId, awardId, staff) {
       }
       cageTxId = rpcData?.cage_tx_id || null;
       taxVoidedCount = Number(rpcData?.tax_voided_count) || 0;
+      linkedHighHandId = rpcData?.linked_high_hand_id || null;
+      linkedHighHandVoided = Boolean(rpcData?.linked_high_hand_voided);
     }
 
     // Counters come from the award rows: the database trigger also adds on
@@ -391,8 +422,12 @@ async function updateAward(req, res, promotionId, awardId, staff) {
       w2g_event: w2gEvent,
       w2g_reportable: w2gReportable,
       print_job_id: printJobId,
+      verification_token: verificationToken,
+      verification_url: verificationUrl,
       cage_tx_id: cageTxId,
       tax_voided_count: taxVoidedCount,
+      linked_high_hand_id: linkedHighHandId,
+      linked_high_hand_voided: linkedHighHandVoided,
       winner_receipt: winnerReceipt,
       room_alert: roomAlert,
       data: {
@@ -401,8 +436,12 @@ async function updateAward(req, res, promotionId, awardId, staff) {
         w2g_event: w2gEvent,
         w2g_reportable: w2gReportable,
         print_job_id: printJobId,
+        verification_token: verificationToken,
+        verification_url: verificationUrl,
         cage_tx_id: cageTxId,
         tax_voided_count: taxVoidedCount,
+        linked_high_hand_id: linkedHighHandId,
+        linked_high_hand_voided: linkedHighHandVoided,
         winner_receipt: winnerReceipt,
         room_alert: roomAlert,
       },

@@ -51,8 +51,16 @@ export default function ThemeModeToggle({
     const onStorage = (e) => {
       if (!e || e.key === null || e.key === THEME_STORAGE_KEY) refresh();
     };
+    const onFocus = () => refresh();
+    const onVisibilityChange = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') refresh();
+    };
     window.addEventListener(THEME_CHANGE_EVENT, onThemeEvent);
     window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', onFocus);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
 
     let bc = null;
     try {
@@ -65,6 +73,10 @@ export default function ThemeModeToggle({
     return () => {
       window.removeEventListener(THEME_CHANGE_EVENT, onThemeEvent);
       window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', onFocus);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
       try { bc?.close(); } catch { /* ignore */ }
     };
   }, []);

@@ -182,19 +182,31 @@ describe.each([['standard', heartbeat], ['device', heartbeatById]])('%s TV crede
     expect(removed.body.credential_renewal).toBeUndefined();
   });
   it('rechecks revocation after the registered heartbeat write before renewing', async () => {
+    let revokedDuringWrite = false;
+    const revokeNow = () => {
+      if (revokedDuringWrite) return;
+      revokedDuringWrite = true;
+      harness.db.tables.commander_venue_settings.push({ venue_id: 12, desk_customization: { tc_config: { device_credential_version: 1 } } });
+    };
     const from = harness.db.client.from;
     harness.db.client.from = name => {
       const builder = from(name);
       if (name === 'commander_table_displays') {
         const update = builder.update;
         builder.update = payload => {
-          harness.db.tables.commander_venue_settings.push({ venue_id: 12, desk_customization: { tc_config: { device_credential_version: 1 } } });
+          revokeNow();
           return update(payload);
         };
       }
       return builder;
     };
+    const rpc = harness.db.client.rpc;
+    harness.db.client.rpc = (fn, args) => {
+      if (fn === 'fn_commander_display_heartbeat_telemetry') revokeNow();
+      return rpc(fn, args);
+    };
     const res = await ping(tokenFor());
+    expect(revokedDuringWrite).toBe(true);
     expect(res.statusCode).toBe(200);
     expect(res.body.credential_renewal).toBeUndefined();
   });

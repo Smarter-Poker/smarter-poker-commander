@@ -357,7 +357,7 @@ export default function MembersPage() {
   const openMemberProfile = useCallback((m) => {
     if (!m?.id) return;
     if (typeof window !== 'undefined' && window.getSelection?.()?.toString().trim()) return;
-    router.push(`/commander/members/${m.id}`);
+    router.push(`/commander/members/${encodeURIComponent(m.id)}`);
   }, [router]);
 
   // Open MemberDetailPanel with fresh full record (ensures DOB / ID / Notes are present)
