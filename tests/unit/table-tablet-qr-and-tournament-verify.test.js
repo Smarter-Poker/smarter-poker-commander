@@ -1751,6 +1751,31 @@ describe('7. Adversarial Security Hardening Regressions (Findings 1-8, 9.2, 9.3)
     expect(res503.body.error.code).toBe('SESSION_CHECK_UNAVAILABLE');
   });
 
+  it('preserves earlier table preferences when another table requests a seat change at venue capacity', async () => {
+    const db = seedFullRoom();
+    const settings = db.tables.commander_venue_settings[0];
+    const rows = Array.from({ length: 200 }, (_, i) => ({
+      id: String(i), status: 'waiting', from_table: i + 2, player_name: 'Player ' + i,
+    }));
+    settings.desk_customization.tc_config = { table_changes: rows };
+    const add = async name => call(seatChange, {
+      method: 'POST',
+      headers: await staffHeader(DEALER_A),
+      body: { from_table: 1, player_name: name, request_kind: 'table_change' },
+    });
+    const refused = await add('Late Player');
+    expect(refused.statusCode).toBe(409);
+    expect(refused.body.code).toBe('TABLE_CHANGE_BOARD_FULL');
+    expect(settings.desk_customization.tc_config.table_changes).toEqual(rows);
+    rows[30].status = 'cancelled';
+    expect((await add('Late Player')).statusCode).toBe(201);
+    const stored = db.tables.commander_venue_settings[0].desk_customization.tc_config.table_changes;
+    expect(stored).toHaveLength(200);
+    expect(stored[0].id).toBe('0');
+    expect(stored.some(r => r.id === '30')).toBe(false);
+    expect(stored.at(-1).player_name).toBe('Late Player');
+  });
+
   it('Finding 9.3: seat-change blocks fabricated players on device (409), deduplicates (from_table, from_seat, request_kind), and caps active requests per table at 12 (429)', async () => {
     const db = seedFullRoom();
     const tokT1 = mintTablet(VENUE_A, 1, 1);
