@@ -143,8 +143,8 @@ test.describe('Member Profile Smarter.Poker Player Account Link/Unlink', () => {
     const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
     if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin)) throw Error('Members tests require a local application');
     const profiles = [
-      { id: HORSE_A, username: 'lucky_ace', display_name: 'Lucky Ace', full_name: 'Alice Horse', avatar_url: null },
-      { id: HORSE_B, username: 'taken_pro', display_name: 'Taken Pro', full_name: 'Bob Taken', avatar_url: null },
+      { id: HORSE_A, username: 'lucky_ace', display_name: 'Lucky Ace', full_name: 'Alice Horse', display_full_name: 'Alice Horse', birth_month_year: 'Feb 1983', avatar_url: null },
+      { id: HORSE_B, username: 'taken_pro', display_name: 'Taken Pro', full_name: 'Bob Taken', display_full_name: 'Bob Taken', birth_month_year: 'Aug 1979', avatar_url: null },
     ];
     let currentUserId: string | null = null;
     const putPayloads: Array<{ user_id: string | null }> = [];
@@ -230,7 +230,8 @@ test.describe('Member Profile Smarter.Poker Player Account Link/Unlink', () => {
     await card.getByRole('button', { name: 'Link Player Account' }).click();
     await card.getByLabel('Search Smarter.Poker Player Accounts').fill('lucky');
 
-    await expect(card.getByText('Lucky Ace')).toBeVisible();
+    await expect(card.getByText('Alice Horse')).toBeVisible();
+    await expect(card.getByText('Born Feb 1983')).toBeVisible();
     await expect(card.getByText('Linked To Other Member')).toBeVisible();
 
     await card.getByRole('button', { name: 'Link Account' }).click();
@@ -238,7 +239,7 @@ test.describe('Member Profile Smarter.Poker Player Account Link/Unlink', () => {
     expect(putPayloads[0]).toEqual({ user_id: HORSE_A });
 
     await expect(card.getByText('Linked', { exact: true })).toBeVisible();
-    await expect(card.getByText('@lucky_ace', { exact: false })).toBeVisible();
+    await expect(card.getByText('Born Feb 1983')).toBeVisible();
     expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 
     await card.getByRole('button', { name: 'Unlink' }).click();

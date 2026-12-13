@@ -27,12 +27,27 @@ async function startDesk(page: Page, baseURL: string | undefined) {
       const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
       const plan = { id: 'local-plan', name: 'Weekly Membership', tier: 'weekly', price_weekly: 20, updated_at: '2026-12-01T00:00:00Z' };
       let data: unknown = {};
-      if (path === '/membership-plans' || path === '/members') {
+      if (path === '/membership-plans' || path === '/members' || path === '/members/enroll') {
         if (req.method() === 'GET') data = path === '/members' ? { members: [], total: 0 } : { plans: [plan] };
         else {
           writes.push({ method: req.method(), key: req.headers()['idempotency-key'], body: req.postDataJSON() });
           await new Promise<void>(resolve => pending.push(resolve));
-          data = path === '/members' ? { member: { id: 'local-created', first_name: 'Sample', last_name: 'Person' } } : { plan };
+          if (path === '/members/enroll') {
+            data = {
+              member: { id: 'local-created', first_name: 'Sample', last_name: 'Person', member_number: 'FIX-00001', qr_code: 'CMD-990001-1', membership_tier: 'weekly' },
+              transaction: { id: 'tx-local-1', venue_id: 990001, type: 'membership', amount: 20, payment_method: 'cash', created_at: new Date().toISOString() },
+              plan_name: 'Weekly Membership',
+              expires_at: new Date(Date.now() + 7 * 864e5).toISOString(),
+              amount_due: 20,
+              amount_collected: 20,
+              change_due: 0,
+              cashier_name: 'Fixture',
+              venue_name: 'Fixture Room',
+              account_link: { status: 'invite_sent', email_sent: true },
+            };
+          } else {
+            data = path === '/members' ? { member: { id: 'local-created', first_name: 'Sample', last_name: 'Person' } } : { plan };
+          }
         }
       }
       return route.fulfill({ headers, json: { success: true, data } });
@@ -69,19 +84,25 @@ test('Add Member protects drafts and sends one request from a short phone viewpo
   await discard;
   await expect(modal.getByPlaceholder('John', { exact: true })).toHaveValue('Sample');
   await modal.getByRole('button', { name: 'Next' }).click();
+  await modal.locator('input[type="email"]').fill('sample.person@example.com');
+  await modal.locator('input[type="tel"]').fill('(555) 123-4567');
   const notes = modal.getByPlaceholder('Optional Notes About This Member...');
   await notes.fill('Sample note');
   await expect(notes).toBeFocused();
   await expect(modal.getByRole('button', { name: 'Next' })).toBeInViewport();
   await modal.getByRole('button', { name: 'Next' }).click();
+  await modal.getByTestId('membership-plan-option-weekly').click();
   await modal.getByRole('button', { name: 'Next' }).click();
-  const save = modal.getByRole('button', { name: 'Create Member' });
+  await modal.getByLabel('Employee PIN').fill('4321');
+  const save = modal.getByRole('button', { name: /Confirm Payment & Create Account/i });
   await save.evaluate(el => { (el as HTMLButtonElement).click(); (el as HTMLButtonElement).click(); });
-  await expect(modal.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+  await expect(modal.getByRole('button', { name: 'Processing Payment...' })).toBeDisabled();
   await expect(modal.getByLabel('Close Add Member')).toBeDisabled();
   await expect.poll(() => desk.writes.length).toBe(1);
-  expect(desk.writes[0].key).toMatch(/^[\da-f-]{36}$/);
+  expect(desk.writes[0].key).toMatch(/^membership_[\da-f-]{36}$/);
   desk.release();
+  await expect(modal.getByTestId('enrollment-complete-panel')).toBeVisible();
+  await modal.getByRole('button', { name: 'Done' }).click();
   await expect(modal).toHaveCount(0);
 });
 

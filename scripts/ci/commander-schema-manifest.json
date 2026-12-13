@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 118,
+  "tableCount": 121,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -2481,6 +2481,35 @@
       "updated_at": "string | null",
       "voluntary_straddle": "boolean | null",
       "wait_for_big_blind": "boolean"
+    },
+    "commander_member_invites": {
+      "id": "string",
+      "venue_id": "number",
+      "member_id": "string",
+      "email": "string",
+      "token_hash": "string",
+      "invited_by_staff_id": "string | null",
+      "created_at": "string",
+      "expires_at": "string",
+      "claimed_at": "string | null",
+      "claimed_by_user_id": "string | null"
+    },
+    "page_followers": {
+      "id": "number",
+      "user_id": "string | null",
+      "page_type": "string",
+      "page_id": "string",
+      "followed_at": "string | null"
+    },
+    "social_page_followers": {
+      "id": "string",
+      "page_id": "string | null",
+      "user_id": "string | null",
+      "role": "string | null",
+      "notifications_enabled": "boolean | null",
+      "created_at": "string | null",
+      "status": "string",
+      "updated_at": "string | null"
     }
   },
   "rpcs": {
@@ -3119,7 +3148,22 @@
         "p_user_id",
         "p_pin_hash"
       ]
+    },
+    "commander_enroll_member_with_payment": {
+      "params": [
+        "p_venue",
+        "p_member",
+        "p_plan",
+        "p_price",
+        "p_method",
+        "p_actor",
+        "p_actor_name",
+        "p_operation",
+        "p_day",
+        "p_timezone"
+      ],
+      "sourceMigration": "20261213013913_commander_member_enrollment_and_invites.sql"
     }
   },
-  "rpcCount": 77
+  "rpcCount": 78
 }
