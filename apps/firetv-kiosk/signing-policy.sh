@@ -1,16 +1,28 @@
 #!/usr/bin/env bash
 # Sourced by build-apk.sh. No key or credential value is emitted.
 validate_signing_inputs() {
-  local resolved destination public_root path
-  resolved="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$OUT_APK")"
-  # mv replaces the final pathname, including an existing outbound symlink.
-  destination="$(python3 -c 'import os,sys; p=sys.argv[1]; print(os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p)))' "$OUT_APK")"
-  public_root="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$REPO_ROOT/public")"
   if [[ "$DEVELOPER_BUILD" -eq 1 ]]; then
-    for path in "$resolved" "$destination"; do
-      case "$path" in "$public_root"|"$public_root"/*)
-        echo "Developer APK output must be outside public/." >&2; return 1;; esac
-    done
+    local is_public
+    # mv replaces the final pathname, including an existing outbound symlink.
+    # samefile also catches aliases on case-insensitive filesystems.
+    is_public="$(python3 - "$OUT_APK" "$REPO_ROOT/public" <<'PYTHON'
+import sys
+from pathlib import Path
+
+target, public = map(Path, sys.argv[1:])
+public = public.resolve()
+destinations = (target.resolve(), target.parent.resolve() / target.name)
+for destination in destinations:
+    for path in (destination, *destination.parents):
+        if path == public or (public.exists() and path.exists() and path.samefile(public)):
+            print("yes")
+            sys.exit()
+print("no")
+PYTHON
+)" || return 1
+    if [[ "$is_public" != "no" ]]; then
+      echo "Developer APK output must be outside public/." >&2; return 1
+    fi
   fi
   if [[ "$DEVELOPER_BUILD" -eq 0 || -n "${COMMANDER_APK_KEYSTORE:-}" ]]; then
     if [[ ! -f "${COMMANDER_APK_KEYSTORE:-}" || -z "${COMMANDER_APK_KEYSTORE_PASS:-}" || -z "${COMMANDER_APK_KEY_ALIAS:-}" ]]; then
