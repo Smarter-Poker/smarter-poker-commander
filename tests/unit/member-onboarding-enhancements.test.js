@@ -53,6 +53,7 @@ const {
   smsInviteTransport,
   buildMemberInviteSmsBody,
   sendMemberInviteSms,
+  reserveMemberInviteSms,
 } = await import('../../src/lib/commander/memberInviteSms.js');
 const { default: createSubscriptionHandler } = await import('../../pages/api/create-subscription.js');
 const { default: cardHandler } = await import('../../pages/api/members/card.js');
@@ -557,6 +558,17 @@ describe('3. SMS Invite Link Delivery & Guardrails', () => {
       const logged=warning.mock.calls.flat().join(' ');
       expect(logged).not.toContain('7083870199');expect(logged).not.toContain('secret-tok');
     } finally {warning.mockRestore();}
+  });
+  it('an unconfirmed preparation refusal retains its original unknown ownership', async () => {
+    const db=setupEnhancementsDb();
+    const reservation=await reserveMemberInviteSms({supabase:db.client,venueId:VENUE_ID,memberId:'member-preparation',phone:'7083870199'});
+    expect(reservation.ok).toBe(true);
+    const original=JSON.stringify(db.tables.commander_notifications[0]);
+    db.failTables.commander_notifications=true;
+    const fetchImpl=vi.fn();
+    expect(await sendMemberInviteSms({...inviteArgs(db),reservation,phone:'bad',fetchImpl})).toMatchObject({sent:false,reason:'sms_notice_unconfirmed'});
+    expect(JSON.stringify(db.tables.commander_notifications[0])).toBe(original);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
   it('never overwrites an early delivered callback and shows actual template-variable rejection', async () => {
     const db=setupEnhancementsDb();let finish;

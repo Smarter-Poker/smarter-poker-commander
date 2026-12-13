@@ -380,7 +380,10 @@ export default async function handler(req, res) {
           }),
     ]);
 
-    if (!hasDeliverableSms) await failMemberInviteSmsPreparation(sb,smsReservation,smsRes.reason || 'SMS Was Not Requested');
+    if (!hasDeliverableSms) {
+      const prepared=await failMemberInviteSmsPreparation(sb,smsReservation,smsRes.reason || 'SMS Was Not Requested');
+      if (!prepared.confirmed) smsRes.reason='sms_notice_unconfirmed';
+    }
     const mode = (emailRes.sent || smsRes.sent) ? 'invite_sent' : 'invite_created';
 
     await recordStaffAction({

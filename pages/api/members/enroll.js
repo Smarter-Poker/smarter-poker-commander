@@ -688,7 +688,10 @@ export default async function handler(req, res) {
                   reason: shouldSendSms ? 'missing_phone' : 'skipped_by_staff',
                 }),
           ]);
-          if (!shouldSendSms || !trimmedPhone) await failMemberInviteSmsPreparation(sb,smsReservation,smsRes.reason || 'SMS Was Not Requested');
+          if (!shouldSendSms || !trimmedPhone) {
+            const prepared=await failMemberInviteSmsPreparation(sb,smsReservation,smsRes.reason || 'SMS Was Not Requested');
+            if (!prepared.confirmed) smsRes.reason='sms_notice_unconfirmed';
+          }
           accountLink = {
             status: (emailRes.sent || smsRes.sent) ? 'invite_sent' : 'invite_created',
             email_sent: Boolean(emailRes.sent),

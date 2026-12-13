@@ -115,9 +115,12 @@ export async function reserveMemberInviteSms({supabase,venueId,memberId,phone,us
   } catch {return {ok:false,reason:'sms_notice_unconfirmed'};}
 }
 export async function failMemberInviteSmsPreparation(supabase,reservation,reason) {
-  if (!reservation?.ok) return;
-  await supabase.from('commander_notifications').update({status:'failed',metadata:{...reservation.metadata,sms_unknown:false,sms_outcome:'failed',error:reason}})
-    .eq('id',reservation.id).eq('status','pending').eq('metadata->>attempt',reservation.attempt).is('metadata->>prelude_event_id',null);
+  if (!reservation?.ok) return {confirmed:true};
+  try {
+    const result=await supabase.from('commander_notifications').update({status:'failed',metadata:{...reservation.metadata,sms_unknown:false,sms_outcome:'failed',error:reason}})
+      .eq('id',reservation.id).eq('status','pending').eq('metadata->>attempt',reservation.attempt).is('metadata->>prelude_event_id',null).select('id').maybeSingle();
+    return {confirmed:!result.error && Boolean(result.data)};
+  } catch {return {confirmed:false};}
 }
 
 /**
@@ -139,7 +142,9 @@ export async function sendMemberInviteSms({
   reservation = null,
 } = {}) {
   let providerStarted=false;
+  let outcome;
   try {
+    outcome=await (async()=>{
   const e164 = formatInviteSmsPhoneE164(phone);
   if (!e164) {
     return { sent: false, reason: 'invalid_phone' };
@@ -273,11 +278,13 @@ export async function sendMemberInviteSms({
     if (['sent','delivered'].includes(saved.status)) return {sent:true,id:saved.metadata?.message_sid || result.messageId || null,transport};
     return {sent:false,...(result.suppressed ? {suppressed:true} : {}),
       reason:saved.metadata?.sms_unknown ? 'sms_outcome_unknown' : result.suppressed ? 'sms_suppressed' : saved.metadata?.error || 'sms_send_failed',transport};
+    })();
   } catch {
-    return {sent:false,reason:reservation?.ok ? 'sms_outcome_unknown' : 'sms_notice_unconfirmed',transport:'prelude'};
-  } finally {
-    if (!providerStarted && reservation?.ok) {
-      try {await failMemberInviteSmsPreparation(supabase,reservation,'SMS Was Not Dispatched');} catch { /* Original notice remains unresolved; no blind resend. */ }
-    }
+    outcome={sent:false,reason:reservation?.ok ? 'sms_outcome_unknown' : 'sms_notice_unconfirmed',transport:'prelude'};
   }
+  if (!providerStarted && reservation?.ok) {
+    const prepared=await failMemberInviteSmsPreparation(supabase,reservation,'SMS Was Not Dispatched');
+    if (!prepared.confirmed) return {sent:false,reason:'sms_notice_unconfirmed',transport:'prelude'};
+  }
+  return outcome;
 }
