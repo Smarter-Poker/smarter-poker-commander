@@ -28,6 +28,8 @@ import {
 } from '../../../src/lib/commander/tableConcierge';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 import { deviceCredentialFetch, getDeviceCredential, pairDevice } from '../../../src/lib/commander/deviceCredentialClient';
+import { createGuardedTabletFetch } from '../../../src/lib/commander/tabletDeviceHooks';
+import { subscribeTableSync } from '../../../src/lib/commander/tabletBroadcastClient';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
@@ -70,8 +72,15 @@ function getTimeColor(seconds, status) {
   if (seconds === null || seconds === undefined) return '#2A4560';
   if (seconds <= 0) return '#EF4444';
   if (seconds <= 300) return '#EF4444';
-  if (seconds <= 900) return '#1054AE';
+  if (seconds <= 900) return '#FCA5A5';
   return '#1054AE';
+}
+
+function formatChipsCompact(chips) {
+  const n = Number(chips);
+  if (!Number.isFinite(n) || n <= 0) return '--';
+  if (n >= 1000) return `${(n / 1000).toFixed(n % 1000 === 0 ? 0 : 1)}K`;
+  return n.toLocaleString();
 }
 
 function formatDealerTime(startedAt, nowMs) {
@@ -93,6 +102,17 @@ function extractErr(json, fallback) {
 }
 
 export default function PlayerTableDisplay() {
+  // Clear any short-TTL staff session created by a kiosk PIN handoff as soon
+  // as the browser returns to the player-facing table display.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (window.sessionStorage.getItem('commander_kiosk_pin_handoff') === '1') {
+        window.localStorage.removeItem('commander_staff');
+        window.sessionStorage.removeItem('commander_kiosk_pin_handoff');
+      }
+    } catch { /* ignore unavailable storage */ }
+  }, []);
   useEffect(() => { busEmit.sessionStart('commander-player-tableNumber'); }, []);
   const router = useRouter();
   // Both spellings are in use on room links; accept either.
@@ -170,7 +190,8 @@ export default function PlayerTableDisplay() {
       const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
       // A paired tablet proves its room and table with its device credential;
       // an unpaired one gets the minimized view.
-      const res = await deviceCredentialFetch(vid, tableNumber)(`/api/commander/dealer/tablet-data?table=${tableNumber}${venueParam}`, fetchOpts);
+      const guardedFetch = createGuardedTabletFetch({ venueId: vid, tableNumber });
+      const res = await guardedFetch(`/api/commander/dealer/tablet-data?table=${tableNumber}${venueParam}`, fetchOpts);
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
         setFetchError(extractErr(json, 'Connection Issue - Retrying...'));
@@ -215,24 +236,28 @@ export default function PlayerTableDisplay() {
     if (!router.isReady || !tableNumber) return;
     const ctrl = new AbortController();
     fetchData(ctrl.signal);
-    const poll = setInterval(() => fetchData(ctrl.signal), 15000);
+    const poll = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchData(ctrl.signal);
+    }, 15000);
     return () => {
       ctrl.abort();
       clearInterval(poll);
     };
   }, [router.isReady, tableNumber, fetchData]);
 
-  // Monotonic 1s UI clock (no state mutation of player objects)
+  // Monotonic 1s UI clock (pauses when tab is hidden; no state mutation of player objects)
   useEffect(() => {
     setNowMs(Date.now());
     const ticker = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setNow(new Date());
       setNowMs(Date.now());
     }, 1000);
     return () => clearInterval(ticker);
   }, [setNow]);
 
-  useCommanderSync(effectiveVenueId || '', () => fetchData(), { entities: ['tables', 'dealers', 'high_hands'] });
+  useCommanderSync(effectiveVenueId || '', () => fetchData(), { entities: ['tables', 'dealers', 'high_hands', 'tournaments'] });
 
   // Supabase Realtime with debounced refetch
   const refetchTimer = useRef(null);
@@ -291,9 +316,15 @@ export default function PlayerTableDisplay() {
     }
 
     connectChannel();
+    const unsubBroadcast = effectiveVenueId
+      ? subscribeTableSync(supabase, effectiveVenueId, tableNumber, () => scheduleRefetch())
+      : null;
     return () => {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (refetchTimer.current) clearTimeout(refetchTimer.current);
+      if (typeof unsubBroadcast === 'function') {
+        try { unsubBroadcast(); } catch { /* ignore */ }
+      }
       if (currentChannel) {
         try { supabase.removeChannel(currentChannel); } catch { /* ignore */ }
       }
@@ -478,13 +509,36 @@ export default function PlayerTableDisplay() {
       const res = await fetch('/api/commander/staff/verify-pin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin_code: pinValue, venue_id: effectiveVenueId })
+        body: JSON.stringify({
+          pin_code: pinValue,
+          venue_id: effectiveVenueId,
+          purpose: 'override',
+        })
       });
       const json = await res.json().catch(() => ({}));
-      const staffObj = apiData(json).staff;
+      const payload = apiData(json);
+      const staffObj = payload.staff || payload.session || null;
       if (res.ok && json.success && staffObj) {
         // Any staff PIN entered on this tablet pairs it with its table.
         await pairDevice({ venueId: effectiveVenueId, tableNumber: Number(tableNumber), staffSession: staffObj });
+        if (typeof window !== 'undefined') {
+          try {
+            const persistedStaff = {
+              ...staffObj,
+              auth_type: staffObj.auth_type || 'pin',
+              pin_verified: true,
+              ...(payload.permissions ? { permissions: payload.permissions } : {}),
+            };
+            window.localStorage.setItem('commander_staff', JSON.stringify(persistedStaff));
+            window.sessionStorage.setItem('commander_kiosk_pin_handoff', '1');
+            if (payload.venue && typeof payload.venue === 'object') {
+              window.localStorage.setItem('commander_venue', JSON.stringify(payload.venue));
+            }
+            if (staffObj.venue_id !== undefined && staffObj.venue_id !== null) {
+              window.localStorage.setItem('commander_active_venue_id', String(staffObj.venue_id));
+            }
+          } catch { /* ignore unavailable storage */ }
+        }
         setPinModalOpen(false);
         setPinValue('');
         router.push(`/commander/dealer/${tableNumber}`);
@@ -507,9 +561,13 @@ export default function PlayerTableDisplay() {
 
   const maxSeats = table?.max_seats || 9;
   const seatPositions = getSeatPositions(maxSeats);
+  const isTournamentTable = table?.mode === 'tournament' || players.some((p) => Boolean(p?.is_tournament_player));
+  const isTournamentSeat = (p) => Boolean(p?.is_tournament_player || table?.mode === 'tournament');
+  const isPendingVerificationSeat = (p) => Boolean(isTournamentSeat(p) && (p?.pending_verification === true || p?.verified === false));
 
   // Immutable sorted player list for bottom bar (NEVER mutate React state array!)
   const sortedPlayers = [...players].sort((a, b) => {
+    if (isTournamentTable) return (Number(a.seat_number) || 0) - (Number(b.seat_number) || 0);
     if (isTexas) return (getLiveRemaining(a) ?? Infinity) - (getLiveRemaining(b) ?? Infinity);
     return new Date(a.started_at || 0).getTime() - new Date(b.started_at || 0).getTime();
   });
@@ -679,12 +737,16 @@ export default function PlayerTableDisplay() {
             {seatPositions.map(pos => {
               const player = players.find(p => p.seat_number === pos.seat);
               const t = getLiveRemaining(player);
+              const isTournPlayer = isTournamentSeat(player);
+              const isPendingVerify = isPendingVerificationSeat(player);
               const pStatus = player?.status || player?.session_status || 'active';
-              const isPaused = pStatus === 'paused';
-              const isMealBreak = pStatus === 'meal_break';
-              const color = isTexas ? getTimeColor(t, pStatus) : '#1054AE';
-              const isExpired = isTexas && !isPaused && !isMealBreak && t !== null && t <= 0;
-              const isCritical = isTexas && !isPaused && !isMealBreak && t !== null && t <= 300 && t > 0;
+              const isPaused = !isTournPlayer && pStatus === 'paused';
+              const isMealBreak = !isTournPlayer && pStatus === 'meal_break';
+              const color = isTournPlayer
+                ? (isPendingVerify ? '#FCA5A5' : '#1054AE')
+                : (isTexas ? getTimeColor(t, pStatus) : '#1054AE');
+              const isExpired = !isTournPlayer && isTexas && !isPaused && !isMealBreak && t !== null && t <= 0;
+              const isCritical = !isTournPlayer && isTexas && !isPaused && !isMealBreak && t !== null && t <= 300 && t > 0;
               const missedBlinds = Number(player?.missed_blinds) || 0;
 
               return (
@@ -707,9 +769,11 @@ export default function PlayerTableDisplay() {
                         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedPlayer(player); } }}
                       >
                         <span className="text-sm font-mono font-bold tabular-nums" style={{ color }}>
-                          {isTexas
-                            ? (isExpired ? 'OUT' : formatCountdown(t))
-                            : formatElapsed(player.started_at, nowMs || Date.now())}
+                          {isTournPlayer
+                            ? formatChipsCompact(player.current_chips)
+                            : isTexas
+                              ? (isExpired ? 'OUT' : formatCountdown(t))
+                              : formatElapsed(player.started_at, nowMs || Date.now())}
                         </span>
 
                         {isCritical && (
@@ -717,7 +781,7 @@ export default function PlayerTableDisplay() {
                             style={{ borderColor: color, animation: 'ring-pulse 1.5s ease-out infinite' }} />
                         )}
 
-                        {missedBlinds > 0 && (
+                        {!isTournPlayer && missedBlinds > 0 && (
                           <span className="absolute -top-1.5 -right-1.5 px-1.5 py-0.5 rounded-full bg-[#EF4444] text-white text-[10px] font-extrabold border border-[#040D18]">
                             MB {missedBlinds}
                           </span>
@@ -729,11 +793,25 @@ export default function PlayerTableDisplay() {
                       </span>
                       <div className="flex items-center gap-1 mt-0.5">
                         <span className="text-[10px] text-[#BDD0E2]/70">S{pos.seat}</span>
-                        {isPaused && (
-                          <span className="px-1.5 py-0.2 rounded bg-[#1054AE]/20 text-[#F2F7FF] text-[10px] font-bold">Paused</span>
-                        )}
-                        {isMealBreak && (
-                          <span className="px-1.5 py-0.2 rounded bg-[#1054AE]/20 text-[#F2F7FF] text-[10px] font-bold">Meal</span>
+                        {isTournPlayer ? (
+                          <span
+                            className="px-1.5 py-0.2 rounded text-[10px] font-bold"
+                            style={{
+                              backgroundColor: isPendingVerify ? 'rgba(239,68,68,0.18)' : 'rgba(16,84,174,0.2)',
+                              color: isPendingVerify ? '#FCA5A5' : '#F2F7FF',
+                            }}
+                          >
+                            {isPendingVerify ? 'Pending Verification' : 'Active'}
+                          </span>
+                        ) : (
+                          <>
+                            {isPaused && (
+                              <span className="px-1.5 py-0.2 rounded bg-[#1054AE]/20 text-[#F2F7FF] text-[10px] font-bold">Paused</span>
+                            )}
+                            {isMealBreak && (
+                              <span className="px-1.5 py-0.2 rounded bg-[#1054AE]/20 text-[#F2F7FF] text-[10px] font-bold">Meal</span>
+                            )}
+                          </>
                         )}
                       </div>
                     </>
@@ -897,13 +975,17 @@ export default function PlayerTableDisplay() {
             <div className="flex flex-wrap gap-2.5 justify-center">
               {sortedPlayers.map(p => {
                 const t = getLiveRemaining(p);
+                const isTournPlayer = isTournamentSeat(p);
+                const isPendingVerify = isPendingVerificationSeat(p);
                 const pStatus = p.status || p.session_status || 'active';
-                const isPaused = pStatus === 'paused' || pStatus === 'meal_break';
-                const color = isTexas ? getTimeColor(t, pStatus) : '#1054AE';
-                const isExpired = isTexas && !isPaused && t !== null && t <= 0;
+                const isPaused = !isTournPlayer && (pStatus === 'paused' || pStatus === 'meal_break');
+                const color = isTournPlayer
+                  ? (isPendingVerify ? '#FCA5A5' : '#1054AE')
+                  : (isTexas ? getTimeColor(t, pStatus) : '#1054AE');
+                const isExpired = !isTournPlayer && isTexas && !isPaused && t !== null && t <= 0;
                 return (
                   <button
-                    key={p.session_id || p.seat_number}
+                    key={p.entry_id || p.session_id || p.seat_number}
                     type="button"
                     onClick={(e) => { e.stopPropagation(); setSelectedPlayer(p); }}
                     className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl cursor-pointer ${isExpired ? 'expired-pulse' : ''}`}
@@ -911,12 +993,25 @@ export default function PlayerTableDisplay() {
                   >
                     <span className="text-xs text-[#BDD0E2]">S{p.seat_number}</span>
                     <span className="text-sm font-semibold text-white">{p.player_name?.split(' ')[0]}</span>
-                    {pStatus === 'paused' && <Pause className="w-3.5 h-3.5 text-[#F2F7FF]" />}
-                    {pStatus === 'meal_break' && <UtensilsCrossed className="w-3.5 h-3.5 text-[#F2F7FF]" />}
+                    {!isTournPlayer && pStatus === 'paused' && <Pause className="w-3.5 h-3.5 text-[#F2F7FF]" />}
+                    {!isTournPlayer && pStatus === 'meal_break' && <UtensilsCrossed className="w-3.5 h-3.5 text-[#F2F7FF]" />}
+                    {isTournPlayer && (
+                      <span
+                        className="text-[10px] font-bold px-1.5 py-0.5 rounded"
+                        style={{
+                          backgroundColor: isPendingVerify ? 'rgba(239,68,68,0.18)' : 'rgba(16,84,174,0.2)',
+                          color: isPendingVerify ? '#FCA5A5' : '#F2F7FF',
+                        }}
+                      >
+                        {isPendingVerify ? 'Pending Verification' : 'Active'}
+                      </span>
+                    )}
                     <span className="text-base font-mono font-bold tabular-nums" style={{ color }}>
-                      {isTexas
-                        ? (isExpired ? 'EXPIRED' : formatCountdown(t))
-                        : formatElapsed(p.started_at, nowMs || Date.now())}
+                      {isTournPlayer
+                        ? (Number(p.current_chips) > 0 ? Number(p.current_chips).toLocaleString() : '--')
+                        : isTexas
+                          ? (isExpired ? 'EXPIRED' : formatCountdown(t))
+                          : formatElapsed(p.started_at, nowMs || Date.now())}
                     </span>
                   </button>
                 );
@@ -929,8 +1024,12 @@ export default function PlayerTableDisplay() {
       {/* Read-Only Player Info Modal (with Quick Seat Service Request, NO unguarded Remove Player!) */}
       {selectedPlayer && (() => {
         const t = getLiveRemaining(selectedPlayer);
+        const isTournPlayer = isTournamentSeat(selectedPlayer);
+        const isPendingVerify = isPendingVerificationSeat(selectedPlayer);
         const pStatus = selectedPlayer.status || selectedPlayer.session_status || 'active';
-        const color = isTexas ? getTimeColor(t, pStatus) : '#1054AE';
+        const color = isTournPlayer
+          ? (isPendingVerify ? '#FCA5A5' : '#1054AE')
+          : (isTexas ? getTimeColor(t, pStatus) : '#1054AE');
         return (
           <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-5"
             onClick={() => setSelectedPlayer(null)}>
@@ -942,7 +1041,17 @@ export default function PlayerTableDisplay() {
                   S{selectedPlayer.seat_number}
                 </div>
                 <h3 className="text-lg font-bold text-white">{selectedPlayer.player_name}</h3>
-                {pStatus !== 'active' && (
+                {isTournPlayer ? (
+                  <span
+                    className="inline-block mt-1 px-2.5 py-0.5 rounded-full text-xs font-bold"
+                    style={{
+                      background: isPendingVerify ? 'rgba(239,68,68,0.18)' : 'rgba(16,84,174,0.2)',
+                      color: isPendingVerify ? '#FCA5A5' : '#F2F7FF',
+                    }}
+                  >
+                    {isPendingVerify ? 'Pending Verification' : 'Active'}
+                  </span>
+                ) : pStatus !== 'active' && (
                   <span className="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-[#1054AE]/15 text-[#F2F7FF] text-xs font-bold">
                     {pStatus === 'meal_break' ? 'On Meal Break' : 'Timer Paused'}
                   </span>
@@ -950,9 +1059,15 @@ export default function PlayerTableDisplay() {
               </div>
 
               <div className="rounded-xl p-4 text-center border" style={{ background: `${color}10`, borderColor: `${color}40` }}>
-                <p className="text-xs text-[#BDD0E2] mb-1">{isTexas ? 'Time Remaining' : 'Playing For'}</p>
+                <p className="text-xs text-[#BDD0E2] mb-1">
+                  {isTournPlayer ? 'Chip Stack' : isTexas ? 'Time Remaining' : 'Playing For'}
+                </p>
                 <p className="text-3xl font-mono font-bold tabular-nums" style={{ color }}>
-                  {isTexas ? formatCountdown(t) : formatElapsed(selectedPlayer.started_at, nowMs || Date.now())}
+                  {isTournPlayer
+                    ? (Number(selectedPlayer.current_chips) > 0 ? Number(selectedPlayer.current_chips).toLocaleString() : '--')
+                    : isTexas
+                      ? formatCountdown(t)
+                      : formatElapsed(selectedPlayer.started_at, nowMs || Date.now())}
                 </p>
               </div>
 

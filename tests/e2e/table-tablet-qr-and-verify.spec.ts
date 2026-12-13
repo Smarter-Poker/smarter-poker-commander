@@ -1,0 +1,798 @@
+import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+
+// Table Tablets QR Scan-In, Cage-To-Tablet Auto-Seating, Dealer One-Tap Verify,
+// Fleet 1-Second Tick Stability & Cross-Table Move E2E Suite (2026-12-13)
+//
+// Covers the complete end-to-end table tablet & tournament verification workflow:
+//   1. Cage Registration -> Tournament Table Tablet Auto-Add -> Dealer One-Tap Verify
+//      on BOTH /commander/tablet/4 and /commander/dealer/4
+//   2. Dealer Scans Player QR on Tournament Table (/commander/tablet/4) -> Registered,
+//      Seated & Active with starting chips
+//   3. Dealer Scans Player QR on Cash Table (/commander/tablet/2) -> Seated & Active
+//      cash session
+//   4. Table Tablets Fleet (/commander/table-tablets) 1-second tick stability on
+//      TableDirectiveModal, unverified player Verify action, and cross-table move
+//      sending expected_seat: { table, seat }
+//   5. TD Players & TD Tables Pending Verify indicators and one-tap Verify Seat
+
+test.use({ serviceWorkers: 'block', video: 'off' });
+
+const VENUE = 990042;
+const TOURNAMENT_ID = '44444444-4444-4444-8444-444444444404';
+const ENTRY_CAGE_ID = '55555555-5555-4555-8555-555555555503';
+const ENTRY_SCAN_ID = '55555555-5555-4555-8555-555555555505';
+const TABLE_4_ID = '11111111-1111-4111-8111-111111111104';
+const TABLE_5_ID = '11111111-1111-4111-8111-111111111105';
+const TABLE_2_ID = '11111111-1111-4111-8111-111111111102';
+const CASH_GAME_2_ID = '22222222-2222-4222-8222-222222222202';
+
+type MockTournamentPlayer = {
+  id: string;
+  entry_id: string;
+  tournament_id: string;
+  user_id: string | null;
+  player_name: string;
+  table_number: number;
+  seat_number: number;
+  current_chips: number;
+  is_tournament_player: boolean;
+  status: string;
+  verified: boolean;
+  verified_at: string | null;
+  pending_verification: boolean;
+  metadata: { verified_at: string | null };
+};
+
+type MockCashPlayer = {
+  id: string;
+  session_id: string;
+  player_name: string;
+  member_id: string;
+  member_number: string;
+  seat_number: number;
+  status: string;
+  session_status: string;
+  time_remaining: number;
+  time_balance_minutes: number;
+  membership_status: string;
+  membership_tier: string;
+};
+
+function makeCagePlayer(verified = false): MockTournamentPlayer {
+  const verifiedAt = verified ? new Date().toISOString() : null;
+  return {
+    id: ENTRY_CAGE_ID,
+    entry_id: ENTRY_CAGE_ID,
+    tournament_id: TOURNAMENT_ID,
+    user_id: null,
+    player_name: 'Dana Cage',
+    table_number: 4,
+    seat_number: 3,
+    current_chips: 25000,
+    is_tournament_player: true,
+    status: verified ? 'active' : 'seated',
+    verified,
+    verified_at: verifiedAt,
+    pending_verification: !verified,
+    metadata: { verified_at: verifiedAt },
+  };
+}
+
+async function setupTabletRoom(context: BrowserContext, baseURL: string | undefined) {
+  const origin = new URL(baseURL!).origin;
+  if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin)) {
+    throw new Error('Synthetic tablet QR & verify fixtures require a local server.');
+  }
+
+  const now = new Date().toISOString();
+  const tournament = {
+    id: TOURNAMENT_ID,
+    venue_id: VENUE,
+    name: 'Evening Deepstack',
+    status: 'running',
+    buyin_amount: 150,
+    buyin_fee: 30,
+    starting_chips: 25000,
+    current_level: 0,
+    blind_structure: [
+      { level: 1, small_blind: 100, big_blind: 200, ante: 200, duration: 20 },
+      { level: 2, small_blind: 200, big_blind: 400, ante: 400, duration: 20 },
+    ],
+    settings: { clock_preset_id: 'navy' },
+  };
+
+  const state = {
+    t4Players: [makeCagePlayer(false)] as MockTournamentPlayer[],
+    t5Players: [] as MockTournamentPlayer[],
+    t2Players: [] as MockCashPlayer[],
+    verifyCalls: [] as Array<{ entryId: string; body: Record<string, unknown> }>,
+    scanInCalls: [] as Array<Record<string, unknown>>,
+    moveCalls: [] as Array<Record<string, unknown>>,
+  };
+
+  await context.routeWebSocket('**/*', (ws) => ws.close());
+  await context.addInitScript(({ targetOrigin, venueId }) => {
+    if (location.origin !== targetOrigin) return;
+    const exp = new Date(Date.now() + 864e5).toISOString();
+    const venue = { id: venueId, name: 'Commander Verify Club', timezone: 'America/Chicago' };
+    localStorage.setItem('commander_venue', JSON.stringify(venue));
+    localStorage.setItem(
+      'commander_staff',
+      JSON.stringify({
+        id: 'verify-floor-lead',
+        user_id: 'verify-floor-lead',
+        role: 'owner',
+        venue_id: venueId,
+        venue_name: venue.name,
+        display_name: 'Floor Lead',
+        auth_type: 'pin',
+        pin_verified: true,
+        sig: 'synthetic-tablet-verify',
+        session_ts: Date.now(),
+        expires_at: exp,
+      })
+    );
+    localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: venueId, status: 'active', tier: 'enterprise' }));
+    localStorage.setItem('commander_td_auto_print_ticket', 'false');
+    localStorage.setItem(
+      'commander_device_credentials_v1',
+      JSON.stringify({
+        [`${venueId}:4`]: { token: 'tok-table-4-live', expires_at: exp },
+        [`${venueId}:5`]: { token: 'tok-table-5-live', expires_at: exp },
+        [`${venueId}:2`]: { token: 'tok-table-2-live', expires_at: exp },
+      })
+    );
+    localStorage.setItem(
+      'commander_device_token',
+      JSON.stringify({ token: 'tok-table-4-live', venue_id: venueId, table_number: 4, kind: 'tablet' })
+    );
+  }, { targetOrigin: origin, venueId: VENUE });
+
+  await context.route('**/*', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const headers = {
+      'access-control-allow-origin': origin,
+      'access-control-allow-headers': '*',
+      'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+    };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (url.origin !== origin) return route.fulfill({ headers, json: {} });
+    if (!url.pathname.startsWith('/api/')) return route.continue();
+
+    const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+    const method = req.method();
+    const ok = (data: unknown, status = 200) =>
+      route.fulfill({
+        status,
+        headers,
+        json: {
+          success: true,
+          data,
+          ...(data && typeof data === 'object' && !Array.isArray(data) ? data : {}),
+        },
+      });
+
+    // POST /api/commander/tournaments/{tid}/entries/{eid}/verify
+    const verifyMatch = path.match(/^\/tournaments\/([^/]+)\/entries\/([^/]+)\/verify$/);
+    if (method === 'POST' && verifyMatch) {
+      const entryId = decodeURIComponent(verifyMatch[2]);
+      const body = (req.postDataJSON() || {}) as Record<string, unknown>;
+      state.verifyCalls.push({ entryId, body });
+
+      const stamp = new Date().toISOString();
+      const target = [...state.t4Players, ...state.t5Players].find((p) => p.entry_id === entryId);
+      if (target) {
+        target.status = 'active';
+        target.verified = true;
+        target.verified_at = stamp;
+        target.pending_verification = false;
+        target.metadata = { verified_at: stamp };
+      }
+      return ok({
+        entry: target || { id: entryId, entry_id: entryId, status: 'active' },
+        verified: true,
+        status: 'active',
+        verified_at: stamp,
+        pending_verification: false,
+      });
+    }
+
+    // POST /api/commander/dealer/player-scan-in
+    if (method === 'POST' && path === '/dealer/player-scan-in') {
+      const body = (req.postDataJSON() || {}) as Record<string, unknown>;
+      state.scanInCalls.push(body);
+      const tNum = Number(body.table_number);
+      const sNum = Number(body.seat_number) || (tNum === 4 ? 5 : 1);
+      const stamp = new Date().toISOString();
+
+      if (tNum === 4) {
+        const scanned: MockTournamentPlayer = {
+          id: ENTRY_SCAN_ID,
+          entry_id: ENTRY_SCAN_ID,
+          tournament_id: TOURNAMENT_ID,
+          user_id: null,
+          player_name: 'Morgan Scan',
+          table_number: 4,
+          seat_number: sNum,
+          current_chips: 25000,
+          is_tournament_player: true,
+          status: 'active',
+          verified: true,
+          verified_at: stamp,
+          pending_verification: false,
+          metadata: { verified_at: stamp },
+        };
+        state.t4Players = [...state.t4Players.filter((p) => p.seat_number !== sNum), scanned];
+        return ok({
+          mode: 'tournament',
+          entry: scanned,
+          player_name: scanned.player_name,
+          table_number: 4,
+          seat_number: sNum,
+          current_chips: 25000,
+          starting_chips: 25000,
+          status: 'active',
+          verified: true,
+          verified_at: stamp,
+          pending_verification: false,
+        });
+      }
+
+      const cashPlayer: MockCashPlayer = {
+        id: 'sess-cash-scan-1',
+        session_id: 'sess-cash-scan-1',
+        player_name: 'Taylor Cash',
+        member_id: 'mem-cash-1',
+        member_number: 'M2001',
+        seat_number: sNum,
+        status: 'active',
+        session_status: 'active',
+        time_remaining: 7200,
+        time_balance_minutes: 120,
+        membership_status: 'active',
+        membership_tier: 'gold',
+      };
+      state.t2Players = [...state.t2Players.filter((p) => p.seat_number !== sNum), cashPlayer];
+      return ok({
+        mode: 'cash',
+        session: cashPlayer,
+        session_id: cashPlayer.session_id,
+        player_name: cashPlayer.player_name,
+        table_number: tNum || 2,
+        seat_number: sNum,
+        time_remaining: 7200,
+        time_balance_minutes: 120,
+        status: 'active',
+      });
+    }
+
+    // Optional member scan lookup before seating
+    if (method === 'POST' && path === '/members/scan') {
+      const body = (req.postDataJSON() || {}) as Record<string, unknown>;
+      const code = String(body.qr_code || '');
+      const isTourn = /TOURN/i.test(code);
+      return ok({
+        member: {
+          id: isTourn ? 'mem-tourn-5' : 'mem-cash-1',
+          first_name: isTourn ? 'Morgan' : 'Taylor',
+          last_name: isTourn ? 'Scan' : 'Cash',
+          player_name: isTourn ? 'Morgan Scan' : 'Taylor Cash',
+          member_number: isTourn ? 'M4005' : 'M2001',
+          qr_code: code || 'CMD-TEST-QR',
+          membership_status: 'active',
+          membership_tier: 'gold',
+          time_balance_minutes: 120,
+        },
+        membership_active: true,
+        time_balance_minutes: 120,
+      });
+    }
+
+    // POST /api/commander/tournaments/{tid}/move-player
+    if (method === 'POST' && path === `/tournaments/${TOURNAMENT_ID}/move-player`) {
+      const body = (req.postDataJSON() || {}) as Record<string, unknown>;
+      state.moveCalls.push(body);
+      const entryId = String(body.entry_id || '');
+      const toTable = Number(body.to_table);
+      const toSeat = Number(body.to_seat);
+      const idx = state.t4Players.findIndex((p) => p.entry_id === entryId);
+      let fromTable = 4;
+      let fromSeat = 3;
+      if (idx >= 0) {
+        const [moved] = state.t4Players.splice(idx, 1);
+        fromTable = moved.table_number;
+        fromSeat = moved.seat_number;
+        moved.table_number = toTable;
+        moved.seat_number = toSeat;
+        if (toTable === 5) state.t5Players.push(moved);
+        else state.t4Players.push(moved);
+      }
+      return ok({
+        move: { from_table: fromTable, from_seat: fromSeat, to_table: toTable, to_seat: toSeat },
+      });
+    }
+
+    // GET /api/commander/dealer/tablet-data
+    if (method === 'GET' && path === '/dealer/tablet-data') {
+      const tNum = Number(url.searchParams.get('table') || '4');
+      if (tNum === 2) {
+        return ok({
+          venue_name: 'Commander Verify Club',
+          access: 'device',
+          paired: true,
+          table: {
+            id: TABLE_2_ID,
+            venue_id: VENUE,
+            table_number: 2,
+            table_name: 'Table 2',
+            max_seats: 9,
+            status: 'in_use',
+            mode: 'cash',
+            table_purpose: 'cash',
+            game_type: 'NLH',
+            stakes: '1/3',
+          },
+          game: { id: CASH_GAME_2_ID, game_type: 'NLH', stakes: '1/3', status: 'running', max_players: 9 },
+          players: state.t2Players,
+          seats: state.t2Players,
+          sessions: state.t2Players,
+          dealer: { id: 'd-2', name: 'Jordan Dealer', started_at: now },
+          promotions: [],
+          announcements: [],
+          high_hand: null,
+          waitlist_count: 0,
+          ping_requested_at: null,
+          active_directives: [],
+        });
+      }
+
+      const players = tNum === 5 ? state.t5Players : state.t4Players;
+      return ok({
+        venue_name: 'Commander Verify Club',
+        access: 'device',
+        paired: true,
+        table: {
+          id: tNum === 5 ? TABLE_5_ID : TABLE_4_ID,
+          venue_id: VENUE,
+          table_number: tNum,
+          table_name: `Table ${tNum}`,
+          max_seats: 9,
+          status: 'in_use',
+          mode: 'tournament',
+          table_purpose: 'tournament',
+          tournament_id: TOURNAMENT_ID,
+          game_type: 'NLH',
+        },
+        tournament,
+        players,
+        seats: players,
+        dealer: { id: 'd-1', name: 'Casey Dealer', started_at: now },
+        promotions: [],
+        announcements: [],
+        high_hand: null,
+        waitlist_count: 0,
+        ping_requested_at: null,
+        active_directives: [],
+      });
+    }
+
+    // GET /api/commander/tables/by-number
+    if (method === 'GET' && path === '/tables/by-number') {
+      const tNum = Number(url.searchParams.get('tableNumber') || '4');
+      if (tNum === 2) {
+        return ok({
+          id: TABLE_2_ID,
+          venue_id: VENUE,
+          table_number: 2,
+          table_name: 'Table 2',
+          max_seats: 9,
+          status: 'in_use',
+          mode: 'cash',
+          table_purpose: 'cash',
+          game_type: 'NLH',
+          stakes: '1/3',
+          hands_dealt: 8,
+        });
+      }
+      return ok({
+        id: TABLE_4_ID,
+        venue_id: VENUE,
+        table_number: tNum,
+        table_name: `Table ${tNum}`,
+        max_seats: 9,
+        status: 'in_use',
+        mode: 'tournament',
+        table_purpose: 'tournament',
+        tournament_id: TOURNAMENT_ID,
+        tournament,
+        game_type: 'NLH',
+        hands_dealt: 14,
+      });
+    }
+
+    // GET /api/commander/tables
+    if (method === 'GET' && path === '/tables') {
+      const cashGame = {
+        id: CASH_GAME_2_ID,
+        venue_id: VENUE,
+        table_id: TABLE_2_ID,
+        game_type: 'NLH',
+        stakes: '1/3',
+        status: 'running',
+        current_players: state.t2Players.length,
+        max_players: 9,
+      };
+      return ok({
+        tables: [
+          {
+            id: TABLE_4_ID,
+            venue_id: VENUE,
+            table_number: 4,
+            table_name: 'Table 4',
+            max_seats: 9,
+            status: 'in_use',
+            mode: 'tournament',
+            table_purpose: 'tournament',
+            tournament_id: TOURNAMENT_ID,
+            tournament,
+            game_type: 'NLH',
+          },
+          {
+            id: TABLE_5_ID,
+            venue_id: VENUE,
+            table_number: 5,
+            table_name: 'Table 5',
+            max_seats: 9,
+            status: 'in_use',
+            mode: 'tournament',
+            table_purpose: 'tournament',
+            tournament_id: TOURNAMENT_ID,
+            tournament,
+            game_type: 'NLH',
+          },
+          {
+            id: TABLE_2_ID,
+            venue_id: VENUE,
+            table_number: 2,
+            table_name: 'Table 2',
+            max_seats: 9,
+            status: 'in_use',
+            mode: 'cash',
+            table_purpose: 'cash',
+            game_type: 'NLH',
+            stakes: '1/3',
+            commander_games: [cashGame],
+          },
+        ],
+        games: [cashGame],
+      });
+    }
+
+    // GET /api/commander/tournaments/{tid}/floor-view
+    if (method === 'GET' && path === `/tournaments/${TOURNAMENT_ID}/floor-view`) {
+      const entries = [...state.t4Players, ...state.t5Players];
+      return ok({
+        server_now_ms: Date.now(),
+        tournament,
+        clock: {
+          current_level: 0,
+          display_level: 1,
+          current_blinds: { small_blind: 100, big_blind: 200, ante: 200, is_break: false },
+          next_blinds: { small_blind: 200, big_blind: 400, ante: 400 },
+          clock_state: { status: 'running', remaining_seconds: 900 },
+        },
+        stats: {
+          total_entries: entries.length,
+          players_remaining: entries.length,
+          average_stack: 25000,
+          late_reg_open: true,
+        },
+        alerts: {},
+        tables: [
+          {
+            table_number: 4,
+            max_seats: 9,
+            player_count: state.t4Players.length,
+            available_seats: 9 - state.t4Players.length,
+            color: 'green',
+            players: state.t4Players,
+          },
+          {
+            table_number: 5,
+            max_seats: 9,
+            player_count: state.t5Players.length,
+            available_seats: 9 - state.t5Players.length,
+            color: 'green',
+            players: state.t5Players,
+          },
+        ],
+        entries,
+        entries_page: {
+          offset: 0,
+          returned: entries.length,
+          total: entries.length,
+          has_more: false,
+          next_offset: null,
+        },
+        alternates: [],
+        eliminated: [],
+      });
+    }
+
+    if (method === 'GET' && path === `/tournaments/${TOURNAMENT_ID}/clock`) {
+      return ok({
+        tournament,
+        currentBlind: { level: 1, smallBlind: 100, bigBlind: 200, ante: 200, isBreak: false },
+        clock: { timeRemaining: 900, isRunning: true, isPaused: false },
+      });
+    }
+    if (method === 'GET' && path === `/tournaments/${TOURNAMENT_ID}/hand-for-hand`) {
+      return ok({ active: false, completed_tables: [] });
+    }
+    if (method === 'GET' && path === `/tournaments/${TOURNAMENT_ID}/auto-break`) {
+      return ok({ should_break: false });
+    }
+    if (method === 'GET' && path === '/dealer/current') {
+      return ok({ dealer: { id: 'd-1', name: 'Casey Dealer', started_at: now } });
+    }
+    if (method === 'GET' && path === '/dealer/sessions') {
+      return route.fulfill({ headers, json: { success: true, data: state.t2Players } });
+    }
+    if (method === 'GET' && path === '/dealer/sessions-batch') {
+      return ok({ '2': state.t2Players });
+    }
+    if (method === 'GET' && path === '/dealers/rotations') {
+      return ok({ rotations: [] });
+    }
+    if (method === 'GET' && path === '/displays/status') {
+      return route.fulfill({ headers, json: { success: true, data: [] } });
+    }
+    if (method === 'GET' && path === '/floor/directives') {
+      return ok({ active: [], recent: [] });
+    }
+    if (method === 'GET' && path === '/player/table-concierge') {
+      return ok({ requests: [], pending_count: 0 });
+    }
+    if (method === 'GET' && path === '/settings') {
+      return ok({ venue_id: VENUE, security_gate_enabled: false, venue_profile: { id: VENUE, name: 'Commander Verify Club' } });
+    }
+
+    return ok({});
+  });
+
+  return state;
+}
+
+async function clickTabletSeat(page: Page, seatNumber: number) {
+  const explicit = page
+    .locator(
+      `[data-seat="${seatNumber}"], [data-testid="tablet-seat-${seatNumber}"], [aria-label*="Seat ${seatNumber}"]`
+    )
+    .first();
+  if (await explicit.isVisible({ timeout: 2000 }).catch(() => false)) {
+    await explicit.click();
+    return;
+  }
+  const badge = page
+    .locator('.ca-seat')
+    .filter({ has: page.locator('.ca-seat__avatar', { hasText: new RegExp(`^${seatNumber}$`) }) })
+    .first();
+  await expect(badge, `Seat ${seatNumber} badge should be visible`).toBeVisible({ timeout: 20_000 });
+  await badge.click();
+}
+
+async function submitQrScanInModal(page: Page, qrCode: string) {
+  const input = page
+    .locator('input[placeholder*="QR" i], input[placeholder*="Member" i], input[placeholder*="Card" i], input[placeholder*="Code" i]')
+    .last();
+  await expect(input, 'QR scan modal input should be visible').toBeVisible({ timeout: 15_000 });
+  await input.fill(qrCode);
+
+  const submitBtn = page
+    .getByRole('button', {
+      name: /^(?:Seat|Seat Player|Seat & Verify|Seat & Register|Scan In|Scan & Seat|Register & Seat|Register & Activate|Register|Confirm|Lookup|Check In|Submit)$/i,
+    })
+    .last();
+  if (await submitBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
+    await submitBtn.click();
+  } else {
+    await input.press('Enter');
+  }
+
+  // If the modal runs a 2-step lookup -> confirm seat preview, tap the confirm CTA too
+  const confirmSeatBtn = page.getByRole('button', { name: /Seat At S\d+|Confirm Seat|Seat & Register/i }).first();
+  if (await confirmSeatBtn.isVisible({ timeout: 1200 }).catch(() => false)) {
+    await confirmSeatBtn.click();
+  }
+}
+
+test.describe('Table Tablets QR Scan-In & Tournament Dealer Verification', () => {
+  test('1. Cage registration auto-adds to tournament table tablet and dealer verifies in one tap on /tablet/4 and /dealer/4', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const state = await setupTabletRoom(context, baseURL);
+    await page.setViewportSize({ width: 1024, height: 768 });
+
+    // A. /commander/tablet/4
+    await page.goto('/commander/tablet/4');
+    await expect(page.getByText(/Dana Cage/i).first()).toBeVisible({ timeout: 25_000 });
+    await expect(page.getByText(/Pending Verify/i).first()).toBeVisible({ timeout: 10_000 });
+
+    let tabletVerifyBtn = page.getByRole('button', { name: /\bVerify\b/i }).first();
+    if (!(await tabletVerifyBtn.isVisible({ timeout: 2000 }).catch(() => false))) {
+      await page.getByText(/Dana Cage/i).first().click();
+      tabletVerifyBtn = page.getByRole('button', { name: /\bVerify\b/i }).first();
+    }
+    await expect(tabletVerifyBtn, 'Verify button should be visible on /commander/tablet/4').toBeVisible({ timeout: 10_000 });
+    await tabletVerifyBtn.click();
+
+    await expect.poll(() => state.verifyCalls.length, { timeout: 10_000 }).toBe(1);
+    expect(state.verifyCalls[0].entryId).toBe(ENTRY_CAGE_ID);
+    expect(state.verifyCalls[0].body).toMatchObject({ table_number: 4, seat_number: 3 });
+    await expect(page.getByText(/Pending Verify/i)).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByText(/Dana Cage/i).first()).toBeVisible();
+
+    // B. Reset player to unverified and verify identical one-tap flow on /commander/dealer/4
+    state.t4Players = [makeCagePlayer(false)];
+    state.verifyCalls = [];
+
+    await page.goto('/commander/dealer/4');
+    await expect(page.getByText(/Dana Cage/i).first()).toBeVisible({ timeout: 25_000 });
+    await expect(page.getByText(/Pending Verify/i).first()).toBeVisible({ timeout: 10_000 });
+
+    let dealerVerifyBtn = page.getByRole('button', { name: /\bVerify\b/i }).first();
+    if (!(await dealerVerifyBtn.isVisible({ timeout: 2000 }).catch(() => false))) {
+      await page.getByRole('button', { name: /Seat 3 - Dana Cage/i }).first().click();
+      dealerVerifyBtn = page.getByRole('button', { name: /\bVerify\b/i }).first();
+    }
+    await expect(dealerVerifyBtn, 'Verify button should be visible on /commander/dealer/4').toBeVisible({ timeout: 10_000 });
+    await dealerVerifyBtn.click();
+
+    await expect.poll(() => state.verifyCalls.length, { timeout: 10_000 }).toBe(1);
+    expect(state.verifyCalls[0].entryId).toBe(ENTRY_CAGE_ID);
+    expect(state.verifyCalls[0].body).toMatchObject({ table_number: 4, seat_number: 3 });
+    await expect(page.getByText(/Pending Verify/i)).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByText(/Dana Cage/i).first()).toBeVisible();
+  });
+
+  test('2. Dealer scans player QR on tournament table /tablet/4 -> registered, seated & active with starting chips', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const state = await setupTabletRoom(context, baseURL);
+    // Start with Dana already verified so we assert Morgan Scan has no Pending Verify badge
+    state.t4Players = [makeCagePlayer(true)];
+    await page.setViewportSize({ width: 1024, height: 768 });
+
+    await page.goto('/commander/tablet/4');
+    await expect(page.getByText(/Evening Deepstack/i).first()).toBeVisible({ timeout: 25_000 });
+
+    await clickTabletSeat(page, 5);
+    await submitQrScanInModal(page, 'CMD-TOURN-QR-005');
+
+    await expect.poll(() => state.scanInCalls.length, { timeout: 10_000 }).toBe(1);
+    expect(state.scanInCalls[0]).toMatchObject({
+      qr_code: 'CMD-TOURN-QR-005',
+      table_number: 4,
+      seat_number: 5,
+    });
+
+    await expect(page.getByText(/Morgan Scan/i).first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/25,000|25K/i).first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/Pending Verify/i)).toHaveCount(0);
+  });
+
+  test('3. Dealer scans player QR on cash table /tablet/2 -> seated with active cash session', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const state = await setupTabletRoom(context, baseURL);
+    await page.setViewportSize({ width: 1024, height: 768 });
+
+    await page.goto('/commander/tablet/2');
+    await expect(page.getByText(/Table 2/i).first()).toBeVisible({ timeout: 25_000 });
+
+    await clickTabletSeat(page, 1);
+    await submitQrScanInModal(page, 'CMD-CASH-QR-001');
+
+    await expect.poll(() => state.scanInCalls.length, { timeout: 10_000 }).toBe(1);
+    expect(state.scanInCalls[0]).toMatchObject({
+      qr_code: 'CMD-CASH-QR-001',
+      table_number: 2,
+      seat_number: 1,
+    });
+
+    await expect(page.getByText(/Taylor Cash/i).first()).toBeVisible({ timeout: 10_000 });
+    // Active cash session countdown (2:00:00 / 1:59:xx) renders on the seat badge
+    await expect(page.getByText(/\b[12]:\d{2}:\d{2}\b/).first()).toBeVisible({ timeout: 10_000 });
+  });
+
+  test('4. Table Tablets fleet survives 1-second ticks in TableDirectiveModal, exposes Verify action, and sends expected_seat on cross-table move', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const state = await setupTabletRoom(context, baseURL);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    await page.goto('/commander/table-tablets');
+    await expect(page.getByRole('button', { name: /Send Directive/i }).first()).toBeVisible({ timeout: 25_000 });
+
+    // 1. Open TableDirectiveModal, type a message, wait 2.2s (2+ full 1-second ticks), verify input is NOT wiped
+    await page.getByRole('button', { name: /Send Directive/i }).first().click();
+    const directiveInput = page.locator('#directive-message-input');
+    await expect(directiveInput).toBeVisible({ timeout: 10_000 });
+    const typedText = 'Hold Table 4 Seat 3 For Cage Arrival';
+    await directiveInput.fill(typedText);
+    await page.waitForTimeout(2200);
+    await expect(directiveInput).toHaveValue(typedText);
+    await page.getByRole('button', { name: /Close Directive Modal|Cancel/i }).first().click();
+    await expect(directiveInput).toBeHidden({ timeout: 5_000 });
+
+    // 2. Open Table 4 fullscreen -> wait for lazy-loaded FullscreenTableChrome -> click unverified player Dana Cage -> verify Verify action exists
+    await page.getByText(/Table 4/i).first().click();
+    await expect(page.getByRole('button', { name: /Close Fullscreen/i })).toBeVisible({ timeout: 10_000 });
+    const danaSeats = page.locator('.ca-seat').filter({ hasText: /Dana Cage/i });
+    await expect(danaSeats).toHaveCount(2, { timeout: 10_000 });
+    await danaSeats.last().getByText(/Dana Cage/i).click();
+
+    await expect(page.getByRole('button', { name: /\bVerify\b/i }).first()).toBeVisible({ timeout: 10_000 });
+
+    // 3. Cross-table move from Table 4 Seat 3 -> Table 5 Seat 2 must send expected_seat: { table: 4, seat: 3 }
+    await page.getByRole('button', { name: /Move To Another Table/i }).click();
+    const table5Picker = page
+      .locator('div')
+      .filter({ has: page.getByText(/^Table 5$/) })
+      .filter({ has: page.getByRole('button', { name: /^S2$/ }) })
+      .last();
+    await expect(table5Picker).toBeVisible({ timeout: 10_000 });
+    await table5Picker.getByRole('button', { name: /^S2$/ }).click();
+
+    await expect.poll(() => state.moveCalls.length, { timeout: 10_000 }).toBe(1);
+    expect(state.moveCalls[0]).toMatchObject({
+      entry_id: ENTRY_CAGE_ID,
+      to_table: 5,
+      to_seat: 2,
+      expected_seat: { table: 4, seat: 3 },
+    });
+  });
+
+  test('5. TD Tables & TD Players display Pending Verify indicators and support one-tap Verify Seat', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const state = await setupTabletRoom(context, baseURL);
+    await page.setViewportSize({ width: 1024, height: 768 });
+
+    // A. TD Tables card & Table Detail Modal show Pending Verify count and pill
+    await page.goto(`/commander/td/${TOURNAMENT_ID}/tables`);
+    await expect(page.getByText(/1 Pending Verify/i).first()).toBeVisible({ timeout: 25_000 });
+    await page.getByRole('button', { name: /Table.*4/i }).first().click();
+    await expect(page.getByText(/Dana Cage/i).first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/Pending Verify/i).first()).toBeVisible({ timeout: 10_000 });
+
+    // B. TD Players keeps unverified seated player in Active tab with Pending Verify pill and Verify Seat action
+    await page.goto(`/commander/td/${TOURNAMENT_ID}/players`);
+    await page.getByRole('button', { name: /^Active$/i }).click();
+    const playerRow = page.getByRole('button', { name: /Dana Cage/i }).first();
+    await expect(playerRow).toBeVisible({ timeout: 25_000 });
+    await expect(playerRow.getByText(/Pending Verify/i)).toBeVisible();
+
+    await playerRow.click();
+    const verifySeatBtn = page.getByRole('button', { name: /^Verify Seat$/i });
+    await expect(verifySeatBtn).toBeVisible({ timeout: 10_000 });
+    await verifySeatBtn.click();
+
+    await expect.poll(() => state.verifyCalls.length, { timeout: 10_000 }).toBe(1);
+    expect(state.verifyCalls[0].entryId).toBe(ENTRY_CAGE_ID);
+    expect(state.verifyCalls[0].body).toMatchObject({ table_number: 4, seat_number: 3 });
+    await expect(page.getByRole('button', { name: /Dana Cage/i }).first().getByText(/^Verified$/)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/Pending Verify/i)).toHaveCount(0);
+  });
+});
