@@ -480,7 +480,13 @@ test('reference clock shows the approved sample with ten readable payout places'
   });
   expect(textFits,'The full five-character countdown must fit inside its panel').toBe(true);
   await expect(page.getByRole('heading',{name:'Next Level',exact:true})).toBeVisible();
-  await expect(page.getByText('Registration Open',{exact:true})).toBeVisible();
+  const registration=page.getByText('Registration Open',{exact:true});
+  await expect(registration).toHaveCSS('background-image',/rgb\(3, 81, 240\).*rgb\(1, 38, 168\)/);
+  const board=page.locator('[data-clock-board="premium"]');
+  await expect(board.getByRole('heading',{name:'Payouts',exact:true}))
+    .toHaveCSS('background-image',/rgb\(1, 67, 185\).*rgb\(0, 36, 105\)/);
+  await expect(page.getByRole('region',{name:'Top 10 Chip Leaders'}).getByRole('heading'))
+    .toHaveCSS('background-image',/rgb\(1, 67, 185\).*rgb\(0, 36, 105\)/);
   const payouts=page.getByLabel('Payout List',{exact:true});
   const tenth=payouts.getByText('10th',{exact:true}).first();
   await expect(tenth).toBeVisible();
@@ -514,7 +520,11 @@ test('Displays colors persist through the existing preset API and are used by th
   expect(state.presetTheme.background).toBe('#2A0A0A');
   expect(state.presetTheme.accent).toBe('#EF4444');
   expect(writes.filter(p=>p==='/clock-presets')).toHaveLength(1);
+  await expect(editor.getByRole('heading',{name:'Payouts',exact:true}))
+    .toHaveCSS('background-image',/rgb\(239, 68, 68\)/);
   for (const clock of openClocks) {
+    await expect(clock.getByRole('heading',{name:'Payouts',exact:true}))
+      .toHaveCSS('background-image',/rgb\(239, 68, 68\)/);
     await expect.poll(()=>clock.locator('[data-clock-section="timer"]').evaluate(el=>getComputedStyle(el).getPropertyValue('--clock-bg').trim()),{timeout:2000}).toBe('#2A0A0A');
     await clock.close();
   }

@@ -259,7 +259,10 @@ describe('TV fullscreen & viewport fit source contracts', () => {
     expect(clock).not.toContain('>Powered By Smarter.Poker</div>');
 
     const waitlist = read('pages/commander/displays/waitlist.js');
-    expect(waitlist).toMatch(/<footer[^>]*>[\s\S]*<FloorStatusStrip[^>]*showPoweredBy=\{true\}[\s\S]*<WaitlistQr[\s\S]*<\/FloorStatusStrip>\s*<\/footer>/);
+    expect(waitlist).toMatch(/<header[^>]*>[\s\S]*data-tv-powered-by="1"[\s\S]*<WaitlistQr[\s\S]*<\/header>/);
+    const waitlistFooter = waitlist.slice(waitlist.indexOf('<footer aria-label="Player Display Footer"'));
+    expect(waitlistFooter).toMatch(/<FloorStatusStrip[^>]*inline[\s\S]*<WaitlistAnnouncementTicker/);
+    expect(waitlistFooter).not.toMatch(/<WaitlistQr|data-tv-powered-by/);
 
     const floorStrip = read('src/components/commander/displays/FloorStatusStrip.jsx');
     expect(floorStrip).toContain('data-tv-bottom-bar="1"');
