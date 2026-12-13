@@ -13915,5 +13915,9 @@
   "Loaded {{1}} For Comps": "Se Cargó {{1}} Para Comps",
   "Member Card Not Found": "Tarjeta De Miembro No Encontrada",
   "Could Not Verify Member Card": "No Se Pudo Verificar La Tarjeta Del Miembro",
-  "Loaded {{1}} For Time Session": "Se Cargó {{1}} Para Sesión De Tiempo"
+  "Loaded {{1}} For Time Session": "Se Cargó {{1}} Para Sesión De Tiempo",
+  "Auto-Comps & Promo Automation Paused": "Comps Automaticos Y Automatizacion De Promociones En Pausa",
+  "Auto-Comps & Promo Automation Resumed": "Comps Automaticos Y Automatizacion De Promociones Reanudados",
+  "Modified By Another Manager. Reload To Avoid Overwriting": "Modificado Por Otro Gerente. Recargue Para Evitar Sobrescribir",
+  "Pause Auto-Comps & Promo Automation": "Pausar Comps Automaticos Y Automatizacion De Promociones"
 }

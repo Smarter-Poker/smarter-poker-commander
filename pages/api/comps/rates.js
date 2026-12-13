@@ -18,6 +18,12 @@ import {
   validateHappyHourWindows,
 } from '../../../src/lib/commander/compRateRules';
 import { unitLabelForRateType } from '../../../src/lib/commander/compRules';
+import {
+  readExpectedUpdatedAt,
+  timestampsMatch,
+  nextUpdatedAt,
+  sendConcurrentModification,
+} from '../../../src/lib/commander/optimisticConcurrency';
 
 let _supabase = null;
 function getSupabase() {
@@ -352,6 +358,10 @@ async function updateRate(req, res, staff) {
     }
 
     const b = req.body || {};
+    const expectedUpdatedAt = readExpectedUpdatedAt(b, req.headers);
+    if (expectedUpdatedAt && !timestampsMatch(existing.updated_at, expectedUpdatedAt)) {
+      return sendConcurrentModification(res, existing.updated_at || null);
+    }
     const fieldError = compRateFieldError(b);
     if (fieldError) return res.status(400).json({ success: false, error: fieldError });
     const updates = {};
@@ -398,6 +408,8 @@ async function updateRate(req, res, staff) {
       return res.status(400).json({ success: false, error: 'No Valid Fields Provided To Update' });
     }
 
+    updates.updated_at = nextUpdatedAt(existing.updated_at);
+
     if (updates.is_default === true) {
       noteWrite(await getSupabase()
         .from('commander_comp_rates')
@@ -407,16 +419,23 @@ async function updateRate(req, res, staff) {
         .neq('id', rateId), 'comps/rates:commander_comp_rates.update');
     }
 
-    const { data: updated, error } = await getSupabase()
+    let updateQuery = getSupabase()
       .from('commander_comp_rates')
       .update(updates)
       .eq('id', rateId)
-      .eq('venue_id', venueId)
+      .eq('venue_id', venueId);
+    if (expectedUpdatedAt) {
+      updateQuery = updateQuery.eq('updated_at', existing.updated_at);
+    }
+    const { data: updated, error } = await updateQuery
       .select()
       .maybeSingle();
 
     if (error) throw error;
-    if (!updated) return res.status(404).json({ success: false, error: 'Comp Rate Not Found' });
+    if (!updated) {
+      if (expectedUpdatedAt) return sendConcurrentModification(res, null);
+      return res.status(404).json({ success: false, error: 'Comp Rate Not Found' });
+    }
 
     return res.status(200).json({ success: true, data: { rate: updated }, rate: updated });
   } catch (error) {

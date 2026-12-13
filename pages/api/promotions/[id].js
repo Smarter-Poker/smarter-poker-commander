@@ -13,6 +13,12 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizePromotionFields } from '../../../src/lib/commander/promotionFields';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { canDo } from '../../../src/lib/commander/promotionRoles';
+import {
+  readExpectedUpdatedAt,
+  timestampsMatch,
+  nextUpdatedAt,
+  sendConcurrentModification,
+} from '../../../src/lib/commander/optimisticConcurrency';
 
 let _supabase = null;
 function getSupabase() {
@@ -114,7 +120,7 @@ async function updatePromotion(req, res, id, staff) {
   try {
     const { data: existing, error: existErr } = await getSupabase()
       .from('commander_promotions')
-      .select('id, venue_id, status, is_active')
+      .select('id, venue_id, status, is_active, updated_at')
       .eq('id', id)
       .maybeSingle();
 
@@ -133,6 +139,10 @@ async function updatePromotion(req, res, id, staff) {
     }
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const expectedUpdatedAt = readExpectedUpdatedAt(body, req.headers);
+    if (expectedUpdatedAt && !timestampsMatch(existing.updated_at, expectedUpdatedAt)) {
+      return sendConcurrentModification(res, existing.updated_at || null);
+    }
     const updates = {};
     const allowedFields = [
       'name', 'description', 'promotion_type', 'prize_type', 'prize_value',
@@ -174,12 +184,17 @@ async function updatePromotion(req, res, id, staff) {
       finalUpdates.status = finalUpdates.is_active ? 'active' : 'paused';
     }
 
-    finalUpdates.updated_at = new Date().toISOString();
+    finalUpdates.updated_at = nextUpdatedAt(existing.updated_at);
 
-    const { data: promotion, error } = await getSupabase()
+    let updateQuery = getSupabase()
       .from('commander_promotions')
       .update(finalUpdates)
       .eq('id', id)
+      .eq('venue_id', existing.venue_id);
+    if (expectedUpdatedAt) {
+      updateQuery = updateQuery.eq('updated_at', existing.updated_at);
+    }
+    const { data: promotion, error } = await updateQuery
       .select(`
         *,
         poker_venues:venue_id (id, name)
@@ -187,6 +202,9 @@ async function updatePromotion(req, res, id, staff) {
       .maybeSingle();
 
     if (error) throw error;
+    if (!promotion && expectedUpdatedAt) {
+      return sendConcurrentModification(res, null);
+    }
 
     return res.status(200).json({
       success: true,

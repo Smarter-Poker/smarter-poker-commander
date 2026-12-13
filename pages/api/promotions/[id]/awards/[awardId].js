@@ -9,8 +9,6 @@ import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { recomputePromotionTotals } from '../../../../../src/lib/commander/promotionTotals';
-import { recordAwardCagePayout } from '../../../../../src/lib/commander/cageTags';
-import { noteWrite } from '../../../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 import { canDo } from '../../../../../src/lib/commander/promotionRoles';
 import {
@@ -18,8 +16,9 @@ import {
   refuseIneligiblePromoPlayer,
   enforcePromoDualCustody,
   draftPromoW2gTaxEvent,
-  voidPromoW2gTaxEvents,
-  enqueuePromoPayoutSlip,
+  buildPromoPayoutSlipPayload,
+  resolveMemberUserId,
+  resolvePromoTaxContext,
   sendWinnerDigitalReceipt,
   sendOptedInBigWinRoomAlerts,
 } from '../../../../../src/lib/commander/promotionCompliance';
@@ -126,6 +125,15 @@ async function updateAward(req, res, promotionId, awardId, staff) {
       eligibilityVerdict = eligibility.verdict;
     }
 
+    let updatedAward = null;
+    let w2gEvent = null;
+    let w2gReportable = false;
+    let printJobId = null;
+    let winnerReceipt = null;
+    let roomAlert = null;
+    let taxVoidedCount = 0;
+    let cageTxId = null;
+
     if (action === 'approve') {
       if (award.status !== 'pending') {
         await idem.fail();
@@ -134,6 +142,22 @@ async function updateAward(req, res, promotionId, awardId, staff) {
       updates.status = 'approved';
       updates.approved_by = staff.id || null;
       updates.approved_at = nowIso;
+      if (notes) {
+        updates.notes = notes;
+      }
+      const { data: approvedRow, error } = await getSupabase()
+        .from('commander_promotion_awards')
+        .update(updates)
+        .eq('id', awardId)
+        .eq('venue_id', award.venue_id)
+        .select(`
+          *,
+          profiles:player_id (id, display_name, avatar_url),
+          commander_staff:approved_by (id, display_name)
+        `)
+        .maybeSingle();
+      if (error) throw error;
+      updatedAward = approvedRow;
     } else if (action === 'pay') {
       if (!['approved', 'pending'].includes(award.status)) {
         await idem.fail();
@@ -153,113 +177,189 @@ async function updateAward(req, res, promotionId, awardId, staff) {
       if (dualCustodyApprover) {
         updates.metadata = { ...updates.metadata, dual_custody: dualCustodyApprover };
       }
-      updates.status = 'paid';
-      updates.paid_at = nowIso;
-      if (!award.approved_at) {
-        updates.approved_by = staff.id || null;
-        updates.approved_at = nowIso;
+
+      // High hand and bad beat awards are recorded at their primary payout routes;
+      // non-cash promotions do not disburse cash from the cage.
+      let shouldRecordCage = !['high_hand', 'bad_beat'].includes(award.award_type);
+      if (shouldRecordCage) {
+        const { data: promoRow, error: promoErr } = await getSupabase()
+          .from('commander_promotions')
+          .select('name, prize_type')
+          .eq('id', award.promotion_id || promotionId)
+          .maybeSingle();
+        if (promoErr) {
+          console.error('[awards] promotion lookup for cage payout failed:', promoErr.message || promoErr);
+          shouldRecordCage = false;
+        } else if (promoRow && promoRow.prize_type && promoRow.prize_type !== 'cash') {
+          shouldRecordCage = false;
+        }
       }
-    } else if (action === 'void') {
-      if (award.status === 'void') {
-        await idem.fail();
-        return res.status(400).json({ success: false, error: 'Award Already Voided' });
-      }
-      updates.status = 'void';
-    }
 
-    if (notes) {
-      updates.notes = notes;
-    }
-
-    let updateQuery = getSupabase()
-      .from('commander_promotion_awards')
-      .update(updates)
-      .eq('id', awardId)
-      .eq('venue_id', award.venue_id);
-    if (action === 'pay') {
-      updateQuery = updateQuery.in('status', ['approved', 'pending']);
-    }
-    const { data: updatedAward, error } = await updateQuery
-      .select(`
-        *,
-        profiles:player_id (id, display_name, avatar_url),
-        commander_staff:approved_by (id, display_name)
-      `)
-      .maybeSingle();
-
-    if (error) throw error;
-    if (!updatedAward && action === 'pay') {
-      await idem.fail();
-      return res.status(409).json({ success: false, error: 'Award Already Paid Or Updated' });
-    }
-
-    let w2gDraft = { event: null, reportable: false };
-    let printJob = null;
-    let winnerReceipt = null;
-    let roomAlert = null;
-
-    if (action === 'pay') {
-      await recordAwardCagePayout(getSupabase(), { ...award, staffId: staff.id || null });
-      w2gDraft = await draftPromoW2gTaxEvent(getSupabase(), {
+      const resolvedPlayerId = eligibilityVerdict?.resolved_user_id
+        || await resolveMemberUserId(getSupabase(), award.venue_id, existingMeta.member_id || body.member_id || null, award.player_id || null);
+      const awardAmount = Number(award.prize_value || 0);
+      const awardTaxType = award.award_type === 'high_hand'
+        ? 'high_hand'
+        : (award.award_type === 'bad_beat' ? 'bad_beat_jackpot' : 'promotion');
+      const taxCtx = await resolvePromoTaxContext(getSupabase(), {
         venueId: award.venue_id,
-        eventType: award.award_type === 'high_hand' ? 'high_hand' : (award.award_type === 'bad_beat' ? 'bad_beat_jackpot' : 'promotion'),
-        amount: award.prize_value,
-        playerId: award.player_id || null,
-        memberId: existingMeta.member_id || body.member_id || null,
-        playerName: award.player_name || 'Winner',
-        sourceKey: `award:${award.id}`,
-        description: award.prize_description || 'Promotion Award',
+        amount: awardAmount,
         paidAt: nowIso,
       });
-      [printJob, winnerReceipt, roomAlert] = await Promise.all([
-        enqueuePromoPayoutSlip(getSupabase(), {
+      w2gReportable = Boolean(taxCtx.reportable);
+
+      const printPayload = buildPromoPayoutSlipPayload({
+        kind: award.award_type || 'promotion',
+        winnerName: award.player_name || 'Winner',
+        amount: awardAmount,
+        promotionName: award.prize_description || 'Promotion Award',
+        paidAt: nowIso,
+        paidBy: staff.display_name || staff.name || 'Manager',
+        dualCustodyApprover,
+        w2gRequired: w2gReportable,
+        referenceId: `AW-${String(award.id).slice(0, 8)}`,
+      });
+
+      const { data: rpcData, error } = await getSupabase().rpc('fn_commander_promo_payout_atomic', {
+        p_venue_id: Number(award.venue_id),
+        p_source_kind: 'award',
+        p_record_id: award.id,
+        p_action: 'pay',
+        p_prize_amount: awardAmount,
+        p_player_name: award.player_name || 'Winner',
+        p_player_id: resolvedPlayerId || null,
+        p_table_number: null,
+        p_promotion_id: award.promotion_id || promotionId,
+        p_staff_id: staff.id || null,
+        p_staff_name: staff.display_name || staff.name || null,
+        p_notes: notes || null,
+        p_metadata: updates.metadata,
+        p_cage_idempotency_key: shouldRecordCage ? `promo-payout:award:${award.id}` : null,
+        p_tax_event_type: awardTaxType,
+        p_tax_event_date: taxCtx.eventDate,
+        p_tax_threshold: taxCtx.threshold,
+        p_print_payload: printPayload,
+        p_now: nowIso,
+      });
+
+      if (error) {
+        await idem.fail();
+        const errCode = String(error.code || '');
+        if (errCode === 'P0002') {
+          return res.status(404).json({ success: false, error: 'Award Not Found' });
+        }
+        if (errCode === 'P0001') {
+          return res.status(409).json({ success: false, error: 'Award Already Paid Or Updated' });
+        }
+        if (errCode === '22023') {
+          return res.status(400).json({ success: false, error: error.message || 'Invalid Award Payout' });
+        }
+        throw error;
+      }
+
+      updatedAward = rpcData?.record || null;
+      if (!updatedAward) {
+        await idem.fail();
+        return res.status(409).json({ success: false, error: 'Award Already Paid Or Updated' });
+      }
+      cageTxId = rpcData?.cage_tx_id || null;
+      printJobId = rpcData?.print_job_id || null;
+
+      if (rpcData?.tax_event_id) {
+        const { data: taxRow, error: taxRowErr } = await getSupabase()
+          .from('commander_tax_events')
+          .select('*')
+          .eq('id', rpcData.tax_event_id)
+          .maybeSingle();
+        if (taxRowErr) {
+          console.warn('[awards/awardId] tax_event readback warning:', taxRowErr.message || taxRowErr);
+        }
+        w2gEvent = taxRow || {
+          id: rpcData.tax_event_id,
+          venue_id: Number(award.venue_id),
+          player_id: resolvedPlayerId,
+          event_type: awardTaxType,
+          event_date: taxCtx.eventDate,
+          gross_amount: awardAmount,
+          w2g_generated: false,
+        };
+      } else if (!resolvedPlayerId && w2gReportable) {
+        const walkInDraft = await draftPromoW2gTaxEvent(getSupabase(), {
           venueId: award.venue_id,
-          kind: award.award_type || 'promotion',
-          winnerName: award.player_name || 'Winner',
-          amount: award.prize_value,
-          promotionName: award.prize_description || 'Promotion Award',
+          eventType: awardTaxType,
+          amount: awardAmount,
+          playerId: null,
+          memberId: existingMeta.member_id || body.member_id || null,
+          playerName: award.player_name || 'Winner',
+          sourceKey: `award:${award.id}`,
+          description: award.prize_description || 'Promotion Award',
           paidAt: nowIso,
-          paidBy: staff.display_name || staff.name || 'Manager',
-          paidById: staff.id || null,
-          dualCustodyApprover,
-          w2gRequired: Boolean(w2gDraft.reportable),
-          referenceId: `AW-${String(award.id).slice(0, 8)}`,
-        }),
+        });
+        w2gEvent = walkInDraft.event;
+      }
+
+      [winnerReceipt, roomAlert] = await Promise.all([
         sendWinnerDigitalReceipt(getSupabase(), {
           venueId: award.venue_id,
           playerId: award.player_id || null,
           memberId: existingMeta.member_id || body.member_id || null,
           winnerName: award.player_name || 'Winner',
           kind: award.award_type || 'promotion',
-          amount: award.prize_value,
+          amount: awardAmount,
           promotionName: award.prize_description || 'Promotion Award',
           referenceId: String(award.id),
           paidAt: nowIso,
         }),
         sendOptedInBigWinRoomAlerts(getSupabase(), {
           venueId: award.venue_id,
-          winnerUserId: eligibilityVerdict?.resolved_user_id || award.player_id || null,
+          winnerUserId: resolvedPlayerId || award.player_id || null,
           winnerName: award.player_name || '',
           kind: award.award_type || 'promotion',
-          amount: award.prize_value,
+          amount: awardAmount,
           promotionName: award.prize_description || 'Promotion Award',
           referenceId: String(award.id),
         }),
       ]);
-    } else if (action === 'void' && award.status === 'paid') {
-      // Voiding a paid award voids its cage payout row too, so the drawer
-      // expects the prize money back (it was not paid after all), and cleans
-      // up any matching auto-drafted W-2G tax event.
-      noteWrite(await getSupabase()
-        .from('commander_cash_transactions')
-        .update({ voided_at: nowIso, voided_by: staff.id || null, void_reason: 'Promotion Award Voided' })
-        .eq('venue_id', award.venue_id)
-        .eq('idempotency_key', `promo-payout:award:${award.id}`)
-        .is('voided_at', null), 'awards:void-cage-payout', { venueId: award.venue_id });
-      await voidPromoW2gTaxEvents(getSupabase(), {
-        venueId: award.venue_id,
-        sourceKey: `award:${award.id}`,
+    } else if (action === 'void') {
+      if (award.status === 'void') {
+        await idem.fail();
+        return res.status(400).json({ success: false, error: 'Award Already Voided' });
+      }
+      const { data: rpcData, error } = await getSupabase().rpc('fn_commander_promo_payout_atomic', {
+        p_venue_id: Number(award.venue_id),
+        p_source_kind: 'award',
+        p_record_id: award.id,
+        p_action: 'void',
+        p_prize_amount: null,
+        p_player_name: award.player_name || null,
+        p_player_id: award.player_id || null,
+        p_table_number: null,
+        p_promotion_id: award.promotion_id || promotionId,
+        p_staff_id: staff.id || null,
+        p_staff_name: staff.display_name || staff.name || null,
+        p_notes: notes || null,
+        p_metadata: updates.metadata,
+        p_cage_idempotency_key: `promo-payout:award:${award.id}`,
+        p_tax_event_type: null,
+        p_tax_event_date: null,
+        p_tax_threshold: 600,
+        p_print_payload: null,
+        p_now: nowIso,
       });
+      if (error) {
+        await idem.fail();
+        const errCode = String(error.code || '');
+        if (errCode === 'P0002') {
+          return res.status(404).json({ success: false, error: 'Award Not Found' });
+        }
+        if (errCode === 'P0001') {
+          return res.status(400).json({ success: false, error: 'Award Already Voided' });
+        }
+        throw error;
+      }
+      updatedAward = rpcData?.record || null;
+      cageTxId = rpcData?.cage_tx_id || null;
+      taxVoidedCount = Number(rpcData?.tax_voided_count) || 0;
     }
 
     // Counters come from the award rows: the database trigger also adds on
@@ -270,17 +370,21 @@ async function updateAward(req, res, promotionId, awardId, staff) {
       success: true,
       award: updatedAward,
       dual_custody: dualCustodyApprover,
-      w2g_event: w2gDraft.event,
-      w2g_reportable: Boolean(w2gDraft.reportable),
-      print_job_id: printJob?.id || null,
+      w2g_event: w2gEvent,
+      w2g_reportable: w2gReportable,
+      print_job_id: printJobId,
+      cage_tx_id: cageTxId,
+      tax_voided_count: taxVoidedCount,
       winner_receipt: winnerReceipt,
       room_alert: roomAlert,
       data: {
         award: updatedAward,
         dual_custody: dualCustodyApprover,
-        w2g_event: w2gDraft.event,
-        w2g_reportable: Boolean(w2gDraft.reportable),
-        print_job_id: printJob?.id || null,
+        w2g_event: w2gEvent,
+        w2g_reportable: w2gReportable,
+        print_job_id: printJobId,
+        cage_tx_id: cageTxId,
+        tax_voided_count: taxVoidedCount,
         winner_receipt: winnerReceipt,
         room_alert: roomAlert,
       },

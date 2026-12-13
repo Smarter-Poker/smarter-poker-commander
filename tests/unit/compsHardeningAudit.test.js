@@ -820,31 +820,27 @@ describe('5. Comp Expiry Truncation 503, All-Fail 500, Atomic Policy & GET RBAC'
     expect(res.body.data.errors[0].error).toContain('db lock timeout');
   });
 
-  it('fails closed with HTTP 503 and ZERO debits when readAllPages reports truncation', async () => {
-    // Trigger membersRes truncation (> 50,000 rows simulated via mock page stream returning 1000 rows per call)
-    const origFrom = db.client.from;
-    let pageCounter = 0;
-    db.client.from = (table) => {
-      if (table === 'commander_members') {
-        const b = origFrom(table);
-        b.then = (ok, bad) => {
-          pageCounter += 1;
-          const base = (pageCounter - 1) * 1000;
-          const rows = Array.from({ length: 1000 }, (_, i) => ({
-            id: `m-${String(base + i).padStart(7, '0')}`,
-            venue_id: VENUE_ID,
-            first_name: 'Member',
-            last_name: String(base + i),
-            comp_balance: 25,
-            last_visit: '2025-01-01T00:00:00.000Z',
-            created_at: '2024-01-01T00:00:00.000Z',
-          }));
-          return Promise.resolve({ data: rows, error: null }).then(ok, bad);
-        };
-        return b;
-      }
-      return origFrom(table);
-    };
+  it('fails closed with HTTP 503 and ZERO debits when fn_commander_comp_liability_aging reports truncation', async () => {
+    db.rpcHandlers.fn_commander_comp_liability_aging = () => ({
+      data: {
+        policy: { comp_expiry_days: 90, comp_expiry_warning_days: 14 },
+        total_liability: 25000,
+        active_member_count: 1000,
+        expiring_soon_count: 0,
+        expiring_soon_amount: 0,
+        eligible_expiry_count: 1000,
+        eligible_expiry_amount: 25000,
+        aging_buckets: { under_30: 0, days_30_89: 0, days_90_179: 0, days_180_plus: 25000 },
+        expiring_soon_members: [],
+        eligible_members: [],
+        truncated: true,
+        truncated_members: true,
+        truncated_logs: false,
+        member_limit: 500,
+        source: 'rpc',
+      },
+      error: null,
+    });
 
     const rpcSpy = vi.fn(() => ({ data: { replayed: false }, error: null }));
     db.rpcHandlers.commander_txn_award_comp = rpcSpy;
@@ -859,7 +855,6 @@ describe('5. Comp Expiry Truncation 503, All-Fail 500, Atomic Policy & GET RBAC'
     expect(expRes.body.code).toBe('EXPIRY_DATA_TRUNCATED');
     expect(rpcSpy).not.toHaveBeenCalled();
 
-    pageCounter = 0;
     const getRes = await call(expiryHandler, {
       method: 'GET',
       headers: await staffHeader(OWNER),
@@ -873,7 +868,6 @@ describe('5. Comp Expiry Truncation 503, All-Fail 500, Atomic Policy & GET RBAC'
       row.desk_customization = { ...(row.desk_customization || {}), [a.p_path[0]]: a.p_value };
       return { data: { ok: true, updated_at: new Date().toISOString() }, error: null };
     };
-    pageCounter = 0;
     const putRes = await call(expiryHandler, {
       method: 'PUT',
       headers: await staffHeader(OWNER),

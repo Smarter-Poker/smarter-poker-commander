@@ -15,13 +15,12 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import {
   readDedicatedRows,
-  insertDedicatedRow,
   toCents,
   fromCents,
   toVenueIdInt,
 } from '../../../src/lib/commander/dedicatedLedgerAdapter';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
+import { DESK_VERSION_COLUMNS, setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
 import {
   readPromoComplianceSettings,
   beginPromoIdempotency,
@@ -29,8 +28,9 @@ import {
   enforcePromoDualCustody,
   draftPromoW2gTaxEvent,
   enqueuePromoPayoutSlip,
+  resolveMemberUserId,
+  resolvePromoTaxContext,
 } from '../../../src/lib/commander/promotionCompliance';
-import { recordPromoPayout } from '../../../src/lib/commander/cageTags';
 
 const VALID_POOLS = ['primary_bbj', 'backup_bbj', 'high_hand_pool', 'splash_pot_pool'];
 const VALID_ENTRY_TYPES = ['drop', 'seed', 'payout', 'transfer'];
@@ -296,6 +296,7 @@ export default async function handler(req, res) {
       }
 
       let dualCustodyApprover = null;
+      let resolvedWinnerUserId = null;
       if (entry_type === 'payout') {
         const eligibility = await refuseIneligiblePromoPlayer(supabase, res, {
           venueId: venue_id,
@@ -306,6 +307,9 @@ export default async function handler(req, res) {
           await idem.fail();
           return;
         }
+        resolvedWinnerUserId = eligibility.verdict?.resolved_user_id
+          || await resolveMemberUserId(supabase, venue_id, member_id || null, player_id || null);
+
         const dual = await enforcePromoDualCustody(supabase, req, res, {
           venueId: venue_id,
           amount: parsedAmount,
@@ -319,61 +323,146 @@ export default async function handler(req, res) {
         dualCustodyApprover = dual.approver;
       }
 
-      const nextPools = { ...currentPools };
-      if (entry_type === 'drop' || entry_type === 'seed') {
-        nextPools[pool] = roundMoney(sourceBalance + parsedAmount);
-      } else if (entry_type === 'payout') {
-        nextPools[pool] = roundMoney(sourceBalance - parsedAmount);
-      } else if (entry_type === 'transfer') {
-        nextPools[pool] = roundMoney(sourceBalance - parsedAmount);
-        nextPools[resolvedTargetPool] = roundMoney(
-          (Number(nextPools[resolvedTargetPool]) || 0) + parsedAmount
-        );
-      }
+      const nowIso = new Date().toISOString();
+      const actor = staff.display_name || staff.name || staff.email || 'Manager';
+      const cleanNote = typeof note === 'string' ? note.trim().slice(0, 300) : '';
+      const venueInt = toVenueIdInt(venue_id);
+      const amountCents = toCents(parsedAmount);
+      const winnerLabel = String(winner_name || POOL_LABELS[pool] || 'Jackpot Winner').trim();
 
-      // Backup BBJ Auto-Seed on reserve pool payout when backup_jackpot_map[pool] is configured
-      let backupAutoSeed = null;
+      let backupPoolKey = null;
+      let seedAmountCents = 0;
+      let cageIdemKey = null;
+      let taxCtx = { eventDate: null, threshold: 600, reportable: false };
+      let taxNotes = null;
+
       if (entry_type === 'payout') {
         const mappedBackup = complianceSettings.backup_jackpot_map[pool] || null;
         if (mappedBackup && VALID_POOLS.includes(mappedBackup) && mappedBackup !== pool) {
-          const backupAvail = roundMoney(Number(nextPools[mappedBackup]) || 0);
+          backupPoolKey = mappedBackup;
+          const backupAvail = roundMoney(Number(currentPools[mappedBackup]) || 0);
           const effectiveSeedInput = auto_seed_amount !== undefined && auto_seed_amount !== null && auto_seed_amount !== ''
             ? auto_seed_amount
             : seed_amount;
           const requestedSeed = effectiveSeedInput !== undefined && effectiveSeedInput !== null && effectiveSeedInput !== ''
             ? roundMoney(Math.max(0, Number(effectiveSeedInput) || 0))
-            : (nextPools[pool] === 0 ? backupAvail : 0);
-          const transferAmount = roundMoney(Math.min(requestedSeed, backupAvail));
-          if (transferAmount > 0) {
-            nextPools[mappedBackup] = roundMoney(backupAvail - transferAmount);
-            nextPools[pool] = roundMoney(nextPools[pool] + transferAmount);
-            backupAutoSeed = {
-              seeded: true,
-              backup_pool: mappedBackup,
-              main_pool: pool,
-              transfer_amount: transferAmount,
-              backup_balance_after: nextPools[mappedBackup],
-              main_balance_after: nextPools[pool],
-            };
-          }
+            : (roundMoney(sourceBalance - parsedAmount) <= 0 ? backupAvail : 0);
+          seedAmountCents = toCents(requestedSeed);
         }
+        const cageKeyRef = idem.requestId || crypto.randomUUID();
+        cageIdemKey = `promo-payout:pool-payout:${cageKeyRef}`;
+        taxCtx = await resolvePromoTaxContext(supabase, {
+          venueId: venue_id,
+          amount: parsedAmount,
+          paidAt: nowIso,
+        });
+        taxNotes = [
+          winnerLabel ? `[Player: ${winnerLabel}]` : '',
+          `[Source: pool-payout:${cageKeyRef}]`,
+          cleanNote || `${POOL_LABELS[pool] || pool} Payout`,
+        ].filter(Boolean).join(' ');
       }
 
-      const baseMs = Date.now();
-      const nowIso = new Date(baseMs).toISOString();
-      const autoSeedAt = new Date(baseMs + 1).toISOString();
-      const actor = staff.display_name || staff.name || staff.email || 'Manager';
-      const cleanNote = typeof note === 'string' ? note.trim().slice(0, 300) : '';
+      // Single locked PostgreSQL RPC eliminates read-then-insert balance races
+      // and executes payout + backup auto-seed + cage + W-2G in 1 DB transaction.
+      const rpcEntryType = entry_type === 'seed'
+        ? 'seed_in'
+        : entry_type === 'transfer'
+          ? 'adjustment'
+          : entry_type;
+      const rpcAmountCents = entry_type === 'transfer' ? -amountCents : amountCents;
+      const rpcNotes = entry_type === 'transfer'
+        ? (cleanNote || `Transfer To ${POOL_LABELS[resolvedTargetPool] || resolvedTargetPool}`)
+        : (cleanNote || null);
+
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('fn_commander_jackpot_ledger_mutate', {
+        p_venue_id: venueInt,
+        p_pool_key: pool,
+        p_entry_type: rpcEntryType,
+        p_amount_cents: rpcAmountCents,
+        p_notes: rpcNotes,
+        p_created_by: actor,
+        p_backup_pool_key: backupPoolKey,
+        p_seed_amount_cents: seedAmountCents,
+        p_cage_player_name: entry_type === 'payout' ? winnerLabel : null,
+        p_cage_processed_by: entry_type === 'payout' ? (staff.id || null) : null,
+        p_cage_idempotency_key: cageIdemKey,
+        p_tax_player_id: entry_type === 'payout' ? (resolvedWinnerUserId || null) : null,
+        p_tax_event_date: entry_type === 'payout' ? taxCtx.eventDate : null,
+        p_tax_threshold: entry_type === 'payout' ? taxCtx.threshold : 600,
+        p_tax_notes: entry_type === 'payout' ? taxNotes : null,
+        p_now: nowIso,
+      });
+
+      if (rpcErr) {
+        await idem.fail();
+        const errCode = String(rpcErr.code || '');
+        if (errCode === 'P0001') {
+          return res.status(400).json({ success: false, error: 'Insufficient Pool Balance' });
+        }
+        if (errCode === '22023') {
+          return res.status(400).json({ success: false, error: rpcErr.message || 'Invalid Jackpot Ledger Mutation' });
+        }
+        throw rpcErr;
+      }
+
+      if (!rpcData || !rpcData.entry) {
+        await idem.fail();
+        return res.status(500).json({ success: false, error: 'Failed To Save Jackpot Pool Ledger' });
+      }
+
+      let transferTargetData = null;
+      if (entry_type === 'transfer' && resolvedTargetPool) {
+        const { data: targetData, error: targetErr } = await supabase.rpc('fn_commander_jackpot_ledger_mutate', {
+          p_venue_id: venueInt,
+          p_pool_key: resolvedTargetPool,
+          p_entry_type: 'seed_in',
+          p_amount_cents: amountCents,
+          p_notes: cleanNote || `Transfer From ${POOL_LABELS[pool] || pool}`,
+          p_created_by: actor,
+          p_backup_pool_key: null,
+          p_seed_amount_cents: 0,
+          p_cage_player_name: null,
+          p_cage_processed_by: null,
+          p_cage_idempotency_key: null,
+          p_tax_player_id: null,
+          p_tax_event_date: null,
+          p_tax_threshold: 600,
+          p_tax_notes: null,
+          p_now: nowIso,
+        });
+        if (targetErr) {
+          await idem.fail();
+          throw targetErr;
+        }
+        transferTargetData = targetData;
+      }
+
+      const nextPools = { ...currentPools };
+      nextPools[pool] = roundMoney(fromCents(rpcData.pool_balance_cents));
+      const rawSeed = rpcData.backup_auto_seed || null;
+      if (rawSeed?.backup_pool_key && rpcData.backup_balance_cents !== null && rpcData.backup_balance_cents !== undefined) {
+        nextPools[rawSeed.backup_pool_key] = roundMoney(fromCents(rpcData.backup_balance_cents));
+      }
+      if (entry_type === 'transfer' && resolvedTargetPool && transferTargetData) {
+        nextPools[resolvedTargetPool] = roundMoney(fromCents(transferTargetData.pool_balance_cents));
+      }
+
+      const backupAutoSeed = rawSeed
+        ? {
+          ...rawSeed,
+          backup_pool: rawSeed.backup_pool_key || backupPoolKey,
+          main_pool: rawSeed.main_pool_key || pool,
+        }
+        : null;
 
       const entry = {
-        id: crypto.randomUUID(),
-        at: nowIso,
+        id: String(rpcData.entry.id),
+        at: rpcData.entry.created_at || nowIso,
         pool,
         entry_type,
         amount: parsedAmount,
-        balance_after: entry_type === 'payout' && backupAutoSeed
-          ? roundMoney(sourceBalance - parsedAmount)
-          : nextPools[pool],
+        balance_after: roundMoney(fromCents(rpcData.entry.balance_after_cents)),
         actor,
         note: cleanNote,
         target_pool: resolvedTargetPool,
@@ -381,140 +470,88 @@ export default async function handler(req, res) {
       };
 
       const extraMirrorEntries = [];
-      let backupOutEntryId = null;
-      let backupInEntryId = null;
-      if (backupAutoSeed) {
-        backupOutEntryId = crypto.randomUUID();
-        backupInEntryId = crypto.randomUUID();
-        extraMirrorEntries.push({
-          id: backupInEntryId,
-          at: autoSeedAt,
-          pool,
-          entry_type: 'seed_in',
-          amount: backupAutoSeed.transfer_amount,
-          balance_after: backupAutoSeed.main_balance_after,
-          actor,
-          note: `Auto-Seeded From ${POOL_LABELS[backupAutoSeed.backup_pool] || backupAutoSeed.backup_pool}`,
-          target_pool: null,
-        });
-        extraMirrorEntries.push({
-          id: backupOutEntryId,
-          at: autoSeedAt,
-          pool: backupAutoSeed.backup_pool,
-          entry_type: 'transfer_out',
-          amount: backupAutoSeed.transfer_amount,
-          balance_after: backupAutoSeed.backup_balance_after,
-          actor,
-          note: `Auto-Seed Transfer Out To ${POOL_LABELS[pool] || pool}`,
-          target_pool: pool,
-        });
+      if (backupAutoSeed?.seeded) {
+        if (backupAutoSeed.seed_in_entry_id && backupAutoSeed.transfer_amount > 0) {
+          extraMirrorEntries.push({
+            id: String(backupAutoSeed.seed_in_entry_id),
+            at: nowIso,
+            pool,
+            entry_type: 'seed_in',
+            amount: backupAutoSeed.transfer_amount,
+            balance_after: backupAutoSeed.main_balance_after,
+            actor,
+            note: `Auto-Seeded From ${POOL_LABELS[backupAutoSeed.backup_pool] || backupAutoSeed.backup_pool}`,
+            target_pool: null,
+          });
+        }
+        if (backupAutoSeed.transfer_out_entry_id && backupAutoSeed.transfer_amount > 0) {
+          extraMirrorEntries.push({
+            id: String(backupAutoSeed.transfer_out_entry_id),
+            at: nowIso,
+            pool: backupAutoSeed.backup_pool,
+            entry_type: 'transfer_out',
+            amount: backupAutoSeed.transfer_amount,
+            balance_after: backupAutoSeed.backup_balance_after,
+            actor,
+            note: `Auto-Seed Transfer Out To ${POOL_LABELS[pool] || pool}`,
+            target_pool: pool,
+          });
+        }
       }
 
       const nextEntries = [...extraMirrorEntries, entry, ...currentEntries].slice(0, MAX_LEDGER_ENTRIES);
       const totalPromoFunds = computeTotalPromoFunds(nextPools);
 
-      // 2026-12-10 (lane CMD-C): the pool balances are only written onto the
-      // value that was read. Two entries saved at the same moment both started
-      // from the same balance, and the later write (and its ledger row, which
-      // carries balance_after) erased the earlier one: a payout or a drop
-      // vanished from the pool. This write now happens FIRST and matches no row
-      // when the value has moved, so the request that lost the race writes
-      // nothing at all, the ledger row included.
-      // Since lane CMD-RPC: one patch of tc_config.jackpot_pools under the row
-      // lock (fn_commander_desk_patch), onto the version that was read.
-      const saved = await patchDeskKeyIfUnchanged(supabase, {
+      // Keep the desk_customization JSONB mirror in sync after the atomic SQL commit.
+      const mirrorSave = await setDeskKey(supabase, {
         venueId: venue_id,
-        readRow: settingsRow || null,
         path: ['tc_config', 'jackpot_pools'],
         value: { ...nextPools, entries: nextEntries },
         updatedBy: staff.id || null,
       });
-      if (saved.conflict) {
-        await idem.fail();
-        return res.status(409).json(DESK_CONFLICT_BODY);
-      }
-      const upsertErr = saved.error || null;
-
-      if (upsertErr) {
-        await idem.fail();
-        console.warn('Jackpot ledger upsert error:', upsertErr);
-        return res.status(500).json({ success: false, error: 'Failed To Save Jackpot Pool Ledger' });
+      if (mirrorSave.error) {
+        console.warn('Jackpot ledger mirror sync warning:', mirrorSave.error.message || mirrorSave.error);
       }
 
-      // Dual-write append-only entry to dedicated SQL jackpot ledger when installed
-      const dedicatedInsert = await insertDedicatedRow(supabase, 'jackpot_ledger', {
-        id: entry.id,
-        venue_id: toVenueIdInt(venue_id),
-        pool_key: pool,
-        entry_type,
-        amount_cents: toCents(parsedAmount),
-        balance_after_cents: toCents(entry.balance_after),
-        notes: cleanNote || null,
-        created_by: actor,
-        created_at: nowIso,
-      });
-      if (entry_type === 'transfer' && resolvedTargetPool && dedicatedInsert.available) {
-        await insertDedicatedRow(supabase, 'jackpot_ledger', {
-          id: crypto.randomUUID(),
-          venue_id: toVenueIdInt(venue_id),
-          pool_key: resolvedTargetPool,
-          entry_type: 'transfer_in',
-          amount_cents: toCents(parsedAmount),
-          balance_after_cents: toCents(nextPools[resolvedTargetPool]),
-          notes: cleanNote || `Transfer From ${pool}`,
-          created_by: actor,
-          created_at: nowIso,
-        });
-      }
-      if (backupAutoSeed && dedicatedInsert.available) {
-        await insertDedicatedRow(supabase, 'jackpot_ledger', {
-          id: backupOutEntryId,
-          venue_id: toVenueIdInt(venue_id),
-          pool_key: backupAutoSeed.backup_pool,
-          entry_type: 'transfer_out',
-          amount_cents: toCents(backupAutoSeed.transfer_amount),
-          balance_after_cents: toCents(backupAutoSeed.backup_balance_after),
-          notes: `Auto-Seed Transfer Out To ${POOL_LABELS[pool] || pool}`,
-          created_by: actor,
-          created_at: autoSeedAt,
-        });
-        await insertDedicatedRow(supabase, 'jackpot_ledger', {
-          id: backupInEntryId,
-          venue_id: toVenueIdInt(venue_id),
-          pool_key: pool,
-          entry_type: 'seed_in',
-          amount_cents: toCents(backupAutoSeed.transfer_amount),
-          balance_after_cents: toCents(backupAutoSeed.main_balance_after),
-          notes: `Auto-Seeded From ${POOL_LABELS[backupAutoSeed.backup_pool] || backupAutoSeed.backup_pool}`,
-          created_by: actor,
-          created_at: autoSeedAt,
-        });
-      }
-
-      let w2gDraft = { event: null, reportable: false };
+      let w2gEvent = null;
       let printJob = null;
-      let cagePayout = { recorded: false, duplicate: false };
+      const cageRecorded = entry_type === 'payout' ? Boolean(rpcData.cage_recorded) : false;
+
       if (entry_type === 'payout') {
-        const winnerLabel = String(winner_name || POOL_LABELS[pool] || 'Jackpot Winner').trim();
-        cagePayout = await recordPromoPayout(supabase, {
-          venueId: venue_id,
-          amount: parsedAmount,
-          playerName: winnerLabel,
-          label: POOL_LABELS[pool] || pool,
-          sourceKey: `pool-payout:${entry.id}`,
-          staffId: staff.id || null,
-        });
-        w2gDraft = await draftPromoW2gTaxEvent(supabase, {
-          venueId: venue_id,
-          eventType: pool === 'high_hand_pool' ? 'high_hand' : 'bad_beat_jackpot',
-          amount: parsedAmount,
-          playerId: player_id || null,
-          memberId: member_id || null,
-          playerName: winnerLabel,
-          sourceKey: `pool-payout:${entry.id}`,
-          description: cleanNote || `${POOL_LABELS[pool] || pool} Payout`,
-          paidAt: nowIso,
-        });
+        if (rpcData.tax_event_id) {
+          const { data: taxRow, error: taxRowErr } = await supabase
+            .from('commander_tax_events')
+            .select('*')
+            .eq('id', rpcData.tax_event_id)
+            .maybeSingle();
+          if (taxRowErr) {
+            console.warn('[jackpot-ledger] tax_event readback warning:', taxRowErr.message || taxRowErr);
+          }
+          w2gEvent = taxRow || {
+            id: rpcData.tax_event_id,
+            venue_id: venueInt,
+            player_id: resolvedWinnerUserId,
+            event_type: 'jackpot',
+            event_date: taxCtx.eventDate,
+            gross_amount: parsedAmount,
+            w2g_generated: false,
+            notes: taxNotes,
+          };
+        } else if (!resolvedWinnerUserId && taxCtx.reportable) {
+          const walkInDraft = await draftPromoW2gTaxEvent(supabase, {
+            venueId: venue_id,
+            eventType: pool === 'high_hand_pool' ? 'high_hand' : 'bad_beat_jackpot',
+            amount: parsedAmount,
+            playerId: null,
+            memberId: member_id || null,
+            playerName: winnerLabel,
+            sourceKey: `pool-payout:${entry.id}`,
+            description: cleanNote || `${POOL_LABELS[pool] || pool} Payout`,
+            paidAt: nowIso,
+          });
+          w2gEvent = walkInDraft.event;
+        }
+
         printJob = await enqueuePromoPayoutSlip(supabase, {
           venueId: venue_id,
           kind: pool === 'high_hand_pool' ? 'high_hand' : 'bad_beat',
@@ -526,7 +563,7 @@ export default async function handler(req, res) {
           paidBy: actor,
           paidById: staff.id || null,
           dualCustodyApprover,
-          w2gRequired: Boolean(w2gDraft.reportable),
+          w2gRequired: Boolean(taxCtx.reportable),
           referenceId: entry.id,
         });
       }
@@ -564,9 +601,6 @@ export default async function handler(req, res) {
         console.warn('Jackpot ledger activity log warning:', logErr?.message || logErr);
       }
 
-      const cageRecorded = entry_type === 'payout'
-        ? Boolean(cagePayout?.recorded || cagePayout?.duplicate)
-        : false;
       const responsePayload = {
         success: true,
         ...(entry_type === 'payout' ? { cage_recorded: cageRecorded } : {}),
@@ -577,8 +611,9 @@ export default async function handler(req, res) {
           ...(extraMirrorEntries.length > 0 ? { auto_seed_entries: extraMirrorEntries } : {}),
           backup_auto_seed: backupAutoSeed,
           dual_custody: dualCustodyApprover,
-          w2g_event: w2gDraft.event,
+          w2g_event: w2gEvent,
           print_job_id: printJob?.id || null,
+          cage_tx_id: rpcData.cage_tx_id || null,
           ...(entry_type === 'payout' ? { cage_recorded: cageRecorded } : {}),
         },
       };
