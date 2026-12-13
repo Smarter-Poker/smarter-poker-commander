@@ -579,5 +579,13 @@ describe('Rewards & Membership Plans Enhancement Suite v2 — API Route Security
     expect(read('src/components/commander/settings/SettingsBillingPanel.jsx')).toContain('venueName={venueName}');
     expect(read('pages/commander/settings.js')).toContain('venueName={venueProfile?.name');
     expect(read('src/components/commander/members/LoyaltyWalletPassCard.jsx')).toContain('wallet-pass-venue-rewards-row');
+
+    // 9. Rules-of-Hooks guard: candidateValidated useMemo MUST execute BEFORE early hideUntilConfigured return
+    //    (prevents React Error #310 crash on /commander/membership-plans when rewards load asynchronously).
+    const venueRewardsSrc = read('src/components/commander/members/VenueRewards.jsx');
+    const memoIdx = venueRewardsSrc.indexOf('const candidateValidated = useMemo(');
+    const hideReturnIdx = venueRewardsSrc.indexOf('if (hideUntilConfigured)');
+    expect(memoIdx).toBeGreaterThan(-1);
+    expect(hideReturnIdx).toBeGreaterThan(memoIdx);
   });
 });

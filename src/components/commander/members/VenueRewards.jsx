@@ -94,6 +94,10 @@ export function VenueRewardRules({
   const configured = isRewardsConfigured(data);
   const activeOnPlans = Boolean(configured && data?.rules?.enabled);
   const active = draft || data?.rules;
+  const candidateValidated = useMemo(
+    () => (draft ? parseRewardRules(buildRewardRulesPayload(draft)) : null),
+    [draft]
+  );
 
   useEffect(() => {
     if (typeof onStatusChange === 'function') {
@@ -202,10 +206,6 @@ export function VenueRewardRules({
       });
   }
 
-  const candidateValidated = useMemo(
-    () => (draft ? parseRewardRules(buildRewardRulesPayload(draft)) : null),
-    [draft]
-  );
   const headingTitle = active?.program_name && configured
     ? active.program_name
     : 'Earned Venue Rewards';
