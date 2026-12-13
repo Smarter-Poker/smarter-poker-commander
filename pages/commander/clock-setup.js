@@ -3,6 +3,7 @@ import useVenueDisplayBrand from '../../src/hooks/useVenueDisplayBrand';
 import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../src/lib/commander/clockDisplayDefaults';
 import TournamentClockBoard, { ClockThemePreview, ClockDisplayHeader, clockThemeStyle } from '../../src/components/commander/displays/TournamentClockBoard';
 import ClockDisplayThemes from '../../src/components/commander/displays/ClockDisplayThemes';
+import ui from '../../styles/ClockGallery.module.css';
 import board from '../../styles/TournamentClockBoard.module.css';
 import Link from 'next/link';
 import { useState, useEffect, useCallback, useRef } from 'react';
@@ -11,7 +12,7 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import {
-    ArrowLeft, Save, Loader2, Plus, Trash2, Volume2, VolumeX, RotateCcw,
+    ArrowLeft, ChevronRight, Loader2, Plus, Trash2, Volume2, VolumeX,
     MonitorPlay, ExternalLink, Palette, Image as ImageIcon, Layers, SlidersHorizontal,
 } from 'lucide-react';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
@@ -82,7 +83,7 @@ const STARTER_THEMES = [
 
 const TABS = [
     ['Colors', Palette], ['Brand', ImageIcon], ['Chips', Layers],
-    ['Audio', Volume2], ['Display', SlidersHorizontal],
+    ['Audio', Volume2],
 ];
 
 const CLOCKS_URL = '/commander/displays?filter=clock';
@@ -139,7 +140,9 @@ function playTestSound(pack) {
 export function ClockPresetStudio({ staff, canEdit }) {
     const { requestConfirm, ConfirmDialog } = useConfirmAction();
     const [saved, setSaved] = useState(false);
-    const [choice, setChoice] = useState('');
+    const [choice, setChoice] = useState('Royal Blue');
+    const [openColor, setOpenColor] = useState(null);
+    const sampleRef = useRef(null);
     const [previewing, setPreviewing] = useState(false);
     const [sampleScene, setSampleScene] = useState('level');
     const [tab, setTab] = useState('Colors');
@@ -240,7 +243,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
 
     const selected = saved
         ? presets.find(p => p.id === choice) || presets.find(p => p.is_default) || presets[0]
-        : STARTER_THEMES.find(p => p.name === choice) || STARTER_THEMES[0];
+        : STARTER_THEMES.find(p => p.name === choice) || STARTER_THEMES[2];
     const busy = saving || Boolean(settingDefaultId) || loading || Boolean(loadError);
 
     const loadDraft = preset => {
@@ -267,6 +270,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
 
     const startEditing = preset => {
         setTab('Colors');
+        setOpenColor(null);
         setPreviewing(false);
         setToast(null);
         loadDraft(preset);
@@ -393,160 +397,71 @@ export function ClockPresetStudio({ staff, canEdit }) {
         window.open(`/commander/tournaments/${encodeURIComponent(previewTournamentId)}/clock-display?${params}`, '_blank', 'noopener');
     };
 
+    useEffect(() => {
+        if (previewing) sampleRef.current?.scrollIntoView?.({ block: 'nearest' });
+    }, [previewing]);
+
     const sample = (editing || selected) && (
-        <div className="min-w-0 space-y-3" data-tour="cs-preview">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-semibold">Sample Preview</h3>
-                <div role="group" aria-label="Sample Scene" className="flex gap-2">
-                    <SatinButton size="sm" pressed={sampleScene === 'level'} onClick={() => setSampleScene('level')}>Blind Level</SatinButton>
-                    <SatinButton size="sm" pressed={sampleScene === 'break'} onClick={() => setSampleScene('break')}>Break</SatinButton>
-                </div>
+        <div className={ui.preview} data-tour="cs-preview" ref={sampleRef}>
+            <div className={ui.board}>
+                <SampleClock scene={sampleScene} theme={editing ? formTheme : selected.theme}
+                    displayOptions={editing ? formDisplay : selected.display_options || DEFAULT_DISPLAY_OPTIONS}
+                    venueName={previewBrand.name || staff?.venue_name || 'Club Commander'} venueLogo={previewBrand.logo_url}
+                    venueFallbackLogo={previewBrand.custom_logo_url} />
             </div>
-            <SampleClock scene={sampleScene} theme={editing ? formTheme : selected.theme}
-                displayOptions={editing ? formDisplay : selected.display_options || DEFAULT_DISPLAY_OPTIONS}
-                venueName={previewBrand.name || staff?.venue_name || 'Club Commander'} venueLogo={previewBrand.logo_url}
-                venueFallbackLogo={previewBrand.custom_logo_url} />
-            <p className="text-xs text-[#BDD0E2]">Sample Data Only. {editing?.id && 'Saving Updates Every Clock Using This Preset.'}</p>
+            <div role="group" aria-label="Sample Scene" className={ui.segment}>
+                <SatinButton pressed={sampleScene === 'level'} onClick={() => setSampleScene('level')}>Blind Level</SatinButton>
+                <SatinButton pressed={sampleScene === 'break'} onClick={() => setSampleScene('break')}>Break</SatinButton>
+            </div>
         </div>
     );
 
     return (
-        <section id="clock-templates" ref={studio} aria-label="Clock Presets" className="scroll-mt-24 space-y-4">
+        <section id="clock-templates" ref={studio} aria-label="Clock Presets" className={ui.studio}>
             {loadError && <LoadError message={loadError} onRetry={() => fetchPresets()} />}
             {toast && <p className="font-semibold" role={toast.type === 'error' ? 'alert' : 'status'}>{toast.text}</p>}
             {editing ? (
-                <SatinPanel as="section" aria-label="Preset Editor" className="p-3 sm:p-5 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3" data-tour="cs-save">
-                        <SatinButton onClick={leaveEditor} disabled={saving}><ArrowLeft size={16} /> Gallery</SatinButton>
-                        <div className="flex flex-wrap gap-2">
-                            <SatinButton onClick={() => loadDraft(editing)} disabled={!dirty || saving}><RotateCcw size={16} /> Reset</SatinButton>
-                            <SatinButton variant="primary" onClick={handleSave}
-                                disabled={!canEdit || busy || !formName.trim() || (editing.id && !dirty)}>
-                                {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />} Save Preset
-                            </SatinButton>
-                        </div>
+                <section aria-label="Preset Editor" className={ui.frame} data-dark-surface="">
+                    <div className={ui.nameRow}>
+                        <label htmlFor="clock-preset-name">Preset Name</label>
+                        <SatinButton size="sm" onClick={leaveEditor} disabled={saving}><ArrowLeft size={16} /> Gallery</SatinButton>
                     </div>
-                    <fieldset disabled={saving || !canEdit} className="flex flex-wrap items-end gap-3 min-w-0">
-                        <label className="flex-1 min-w-0 text-sm font-semibold">Preset Name
-                            <input type="text" value={formName} maxLength={80} onChange={e => setFormName(e.target.value)}
-                                placeholder="Friday Night" style={inputStyle} />
-                        </label>
-                        <label className="flex items-center gap-2 text-sm py-2">
-                            <input type="checkbox" checked={formDefault} onChange={e => setFormDefault(e.target.checked)} />
-                            Set As Default Preset
-                        </label>
-                    </fieldset>
-                    <div className="grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(360px,1fr)] items-start">
-                        <div className="min-w-0 xl:sticky xl:top-24">{sample}</div>
-                        <fieldset className="min-w-0 space-y-4" disabled={saving || !canEdit}>
-                            <div className="flex flex-wrap gap-2" role="group" aria-label="Preset Settings">
-                                {TABS.map(([name, Icon]) => (
-                                    <SatinButton key={name} size="sm" pressed={tab === name} onClick={() => setTab(name)}>
-                                        <Icon size={15} /> {name}
-                                    </SatinButton>
-                                ))}
-                            </div>
+                    <input id="clock-preset-name" className={ui.name} type="text" value={formName}
+                        maxLength={80} disabled={saving || !canEdit} onChange={e => setFormName(e.target.value)}
+                        placeholder="Friday Night" />
+                    {sample}
+                    <fieldset className={ui.settings} disabled={saving || !canEdit}>
+                        <div className={ui.tabs} role="group" aria-label="Preset Settings">
+                            {TABS.map(([name, Icon]) => (
+                                <SatinButton key={name} pressed={tab === name} onClick={() => setTab(name)}>
+                                    <Icon size={21} /> {name}
+                                </SatinButton>
+                            ))}
+                        </div>
+                        <div className={ui.detail}>
                             {tab === 'Colors' && (
-                                <div className="min-w-0" data-tour="cs-colors">
-                                    <p style={sectionTitle}>Theme Colors</p>
-                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 14 }}>
-                                        {[
-                                            { key: 'background', label: 'Background' },
-                                            { key: 'text', label: 'Clock Text' },
-                                            { key: 'accent', label: 'Accent And Level Info' },
-                                            { key: 'blinds', label: 'Blinds Text' },
-                                        ].map(({ key, label }) => (
-                                            <div key={key}>
-                                                <p style={{ fontSize: 13, fontWeight: 600, margin: '0 0 2px', color: '#fff' }}>{label}</p>
-                                                <SdSwatchPicker
-                                                    label={label}
-                                                    value={formTheme[key]}
-                                                    onChange={hex => setFormTheme({ ...formTheme, [key]: hex })}
-                                                />
-                                            </div>
-                                        ))}
-                                    </div>
-
-                                    <p style={{ ...sectionTitle, marginTop: 16 }}>Quick Themes</p>
-                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                                        {STARTER_THEMES.map(st => (
-                                            <SatinChip
-                                                key={st.name}
-                                                selected={formTheme.background === st.theme.background && formTheme.accent === st.theme.accent}
-                                                onClick={() => setFormTheme({ ...formTheme, ...st.theme })}
-                                                style={{ padding: '6px 12px', fontSize: 12 }}
-                                            >
-                                                <span
-                                                    aria-hidden="true"
-                                                    data-dark-surface=""
-                                                    style={{
-                                                        width: 12,
-                                                        height: 12,
-                                                        borderRadius: '50%',
-                                                        background: st.theme.background,
-                                                        border: `2px solid ${st.theme.accent}`,
-                                                        flexShrink: 0,
-                                                    }}
-                                                />
-                                                {st.name}
-                                            </SatinChip>
-                                        ))}
-                                    </div>
+                                <div className={ui.colors} data-tour="cs-colors">
+                                    {[
+                                        { key: 'background', label: 'Background' },
+                                        { key: 'text', label: 'Clock Text' },
+                                        { key: 'accent', label: 'Accent And Level Info' },
+                                        { key: 'blinds', label: 'Blinds Text' },
+                                    ].map(({ key, label }) => (
+                                        <div key={key}>
+                                            <SatinButton className={ui.colorRow} aria-expanded={openColor === key}
+                                                onClick={() => setOpenColor(openColor === key ? null : key)}>
+                                                <span className={ui.swatch} style={{ backgroundColor: formTheme[key] }} />
+                                                {label}
+                                                <ChevronRight size={22} strokeWidth={3} />
+                                            </SatinButton>
+                                            {openColor === key && <div className={ui.picker}>
+                                                <SdSwatchPicker label={label} value={formTheme[key]}
+                                                    onChange={hex => setFormTheme({ ...formTheme, [key]: hex })} />
+                                            </div>}
+                                        </div>
+                                    ))}
                                 </div>
                             )}
-                            {tab === 'Display' && <>
-                                <div className="min-w-0" data-tour="cs-options">
-                                    <p style={sectionTitle}>Display Options</p>
-                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                                        {[
-                                            { key: 'show_prize_pool', label: 'Prize Pool' },
-                                            { key: 'show_payouts', label: 'Payout Bar' },
-                                            { key: 'show_icm', label: 'ICM Values' },
-                                            { key: 'show_chip_chop', label: 'Chip Chop' },
-                                            { key: 'show_chip_colors', label: 'Chip Colors' },
-                                            { key: 'show_next_round', label: 'Next Round' },
-                                            { key: 'show_schedule_preview', label: 'Blind Schedule (Next 5)' },
-                                            { key: 'show_seating', label: 'Seating Chart' },
-                                        ].map(({ key, label }) => (
-                                            <label key={key} style={{
-                                                display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 8,
-                                                background: formDisplay[key] ? 'rgba(16, 84, 174,0.12)' : 'rgba(255,255,255,0.03)',
-                                                border: `1px solid ${formDisplay[key] ? 'rgba(16, 84, 174,0.35)' : 'rgba(255,255,255,0.08)'}`,
-                                                cursor: 'pointer', transition: 'all 0.2s'
-                                            }}>
-                                                <input type="checkbox" checked={Boolean(formDisplay[key])} onChange={e => setFormDisplay({ ...formDisplay, [key]: e.target.checked })} style={{ accentColor: '#1054AE' }} />
-                                                <span style={{ fontSize: 12, fontWeight: 500 }}>{label}</span>
-                                            </label>
-                                        ))}
-                                    </div>
-                                </div>
-
-                                {/* Screen Cycling */}
-                                <div className="min-w-0">
-                                    <p style={sectionTitle}>Screen Cycling</p>
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, cursor: 'pointer' }}>
-                                        <input type="checkbox" checked={Boolean(formDisplay.screen_cycle_enabled)} onChange={e => setFormDisplay({ ...formDisplay, screen_cycle_enabled: e.target.checked })} style={{ accentColor: '#1054AE' }} />
-                                        <span style={{ fontSize: 13, fontWeight: 500 }}>Auto-Rotate Between Display Screens</span>
-                                    </label>
-                                    {formDisplay.screen_cycle_enabled && (
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                            <label style={{ fontSize: 12, color: '#9FB3C8' }}>Cycle Every</label>
-                                            <input
-                                                aria-label="Cycle Every" type="number" min="5" max="120" value={formDisplay.screen_cycle_interval}
-                                                onChange={e => setFormDisplay({ ...formDisplay, screen_cycle_interval: parseInt(e.target.value, 10) || 15 })}
-                                                style={{ ...inputStyle, width: 80 }}
-                                            />
-                                            <label style={{ fontSize: 12, color: '#9FB3C8' }}>Seconds</label>
-                                        </div>
-                                    )}
-                                    <p style={{ ...sectionTitle, marginTop: 16 }}>Display Protection</p>
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
-                                        <input type="checkbox" checked={Boolean(formDisplay.burn_in_prevention)} onChange={e => setFormDisplay({ ...formDisplay, burn_in_prevention: e.target.checked })} style={{ accentColor: '#1054AE' }} />
-                                        <MonitorPlay size={14} color={formDisplay.burn_in_prevention ? '#1054AE' : '#9FB3C8'} />
-                                        Burn-In Prevention (Subtle Pixel Shift For OLED/Plasma TVs)
-                                    </label>
-                                </div>
-                            </>}
                             {tab === 'Audio' && (
                                 <div className="min-w-0">
                                     <p style={sectionTitle}>Sound Alerts</p>
@@ -695,11 +610,108 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                     <input id="clock-background" type="text" value={formDisplay.background_image_url || ''} onChange={e => setFormDisplay({ ...formDisplay, background_image_url: e.target.value })} placeholder="https://your-venue.com/background.jpg" style={inputStyle} />
                                 </div>
                             )}
-                        </fieldset>
+                        </div>
+                    </fieldset>
+                    {editing.id && <p className="text-sm mt-3">Saving Updates Every Clock Using This Preset.</p>}
+                    <div className={ui.actions} data-tour="cs-save">
+                        <SatinButton onClick={() => loadDraft(editing)} disabled={!dirty || saving}>Reset</SatinButton>
+                        <SatinButton variant="primary" onClick={handleSave}
+                            disabled={!canEdit || busy || !formName.trim() || (editing.id && !dirty)}>
+                            {saving && <Loader2 size={16} className="animate-spin" />} Save Preset
+                        </SatinButton>
                     </div>
-                </SatinPanel>
+                    <p className={ui.note}>Sample Data Only.</p>
+                    <fieldset className="min-w-0" disabled={saving || !canEdit}>
+                        <label className="flex items-center gap-2 text-sm py-2">
+                            <input type="checkbox" checked={formDefault} onChange={e => setFormDefault(e.target.checked)} />
+                            Set As Default Preset
+                        </label>
+                        <details className={ui.more}>
+                            <summary><SlidersHorizontal size={16} /> Display Options</summary>
+                            <div className="space-y-4">
+                                <div className="min-w-0" data-tour="cs-options">
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                                        {[
+                                            { key: 'show_prize_pool', label: 'Prize Pool' },
+                                            { key: 'show_payouts', label: 'Payout Bar' },
+                                            { key: 'show_icm', label: 'ICM Values' },
+                                            { key: 'show_chip_chop', label: 'Chip Chop' },
+                                            { key: 'show_chip_colors', label: 'Chip Colors' },
+                                            { key: 'show_next_round', label: 'Next Round' },
+                                            { key: 'show_schedule_preview', label: 'Blind Schedule (Next 5)' },
+                                            { key: 'show_seating', label: 'Seating Chart' },
+                                        ].map(({ key, label }) => (
+                                            <label key={key} style={{
+                                                display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 8,
+                                                background: formDisplay[key] ? 'rgba(16, 84, 174,0.12)' : 'rgba(255,255,255,0.03)',
+                                                border: `1px solid ${formDisplay[key] ? 'rgba(16, 84, 174,0.35)' : 'rgba(255,255,255,0.08)'}`,
+                                                cursor: 'pointer', transition: 'all 0.2s'
+                                            }}>
+                                                <input type="checkbox" checked={Boolean(formDisplay[key])} onChange={e => setFormDisplay({ ...formDisplay, [key]: e.target.checked })} style={{ accentColor: '#1054AE' }} />
+                                                <span style={{ fontSize: 12, fontWeight: 500 }}>{label}</span>
+                                            </label>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                {/* Screen Cycling */}
+                                <div className="min-w-0">
+                                    <p style={sectionTitle}>Screen Cycling</p>
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, cursor: 'pointer' }}>
+                                        <input type="checkbox" checked={Boolean(formDisplay.screen_cycle_enabled)} onChange={e => setFormDisplay({ ...formDisplay, screen_cycle_enabled: e.target.checked })} style={{ accentColor: '#1054AE' }} />
+                                        <span style={{ fontSize: 13, fontWeight: 500 }}>Auto-Rotate Between Display Screens</span>
+                                    </label>
+                                    {formDisplay.screen_cycle_enabled && (
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                            <label style={{ fontSize: 12, color: '#9FB3C8' }}>Cycle Every</label>
+                                            <input
+                                                aria-label="Cycle Every" type="number" min="5" max="120" value={formDisplay.screen_cycle_interval}
+                                                onChange={e => setFormDisplay({ ...formDisplay, screen_cycle_interval: parseInt(e.target.value, 10) || 15 })}
+                                                style={{ ...inputStyle, width: 80 }}
+                                            />
+                                            <label style={{ fontSize: 12, color: '#9FB3C8' }}>Seconds</label>
+                                        </div>
+                                    )}
+                                    <p style={{ ...sectionTitle, marginTop: 16 }}>Display Protection</p>
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+                                        <input type="checkbox" checked={Boolean(formDisplay.burn_in_prevention)} onChange={e => setFormDisplay({ ...formDisplay, burn_in_prevention: e.target.checked })} style={{ accentColor: '#1054AE' }} />
+                                        <MonitorPlay size={14} color={formDisplay.burn_in_prevention ? '#1054AE' : '#9FB3C8'} />
+                                        Burn-In Prevention (Subtle Pixel Shift For OLED/Plasma TVs)
+                                    </label>
+                                </div>
+                            </div>
+                        </details>
+                        <details className={ui.more}>
+                            <summary><Palette size={16} /> Quick Themes</summary>
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                {STARTER_THEMES.map(st => (
+                                    <SatinChip
+                                        key={st.name}
+                                        selected={formTheme.background === st.theme.background && formTheme.accent === st.theme.accent}
+                                        onClick={() => setFormTheme({ ...formTheme, ...st.theme })}
+                                        style={{ padding: '6px 12px', fontSize: 12 }}
+                                    >
+                                        <span
+                                            aria-hidden="true"
+                                            data-dark-surface=""
+                                            style={{
+                                                width: 12,
+                                                height: 12,
+                                                borderRadius: '50%',
+                                                background: st.theme.background,
+                                                border: `2px solid ${st.theme.accent}`,
+                                                flexShrink: 0,
+                                            }}
+                                        />
+                                        {st.name}
+                                    </SatinChip>
+                                ))}
+                            </div>
+                        </details>
+                    </fieldset>
+                </section>
             ) : (
-                <SatinPanel as="section" aria-label="Preset Gallery" className="p-3 sm:p-5">
+                <section aria-label="Preset Gallery" className={ui.frame} data-dark-surface="">
                     <ClockDisplayThemes starters={STARTER_THEMES} presets={presets} saved={saved}
                         selected={selected} canEdit={canEdit} busy={busy} previewing={previewing}
                         onGroup={next => { setSaved(next); setPreviewing(false); }}
@@ -707,9 +719,11 @@ export function ClockPresetStudio({ staff, canEdit }) {
                         onNew={() => startEditing()} onCustomize={() => startEditing(selected)}
                         onDuplicate={() => startEditing({ ...selected, id: undefined, name: `${selected.name.slice(0, 73)} (Copy)`, is_default: false })}
                         onPreview={() => setPreviewing(current => !current)}
-                        onDefault={() => handleSetDefault(selected)} onDelete={() => handleDelete(selected)} />
-                    {previewing && selected && <div className="mt-4 max-w-3xl mx-auto">{sample}</div>}
-                </SatinPanel>
+                        onDefault={() => handleSetDefault(selected)} onDelete={() => handleDelete(selected)}>
+                        {previewing && selected && sample}
+                    </ClockDisplayThemes>
+                    {previewing && selected && <p className={ui.note}>Sample Data Only.</p>}
+                </section>
             )}
             <SatinPanel as="section" aria-label="Clock Preview" className="p-4">
                 <h2 className="font-semibold mb-2">Preview Tournament Clock</h2>
