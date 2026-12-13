@@ -54,22 +54,34 @@ async function resolveManagerStaff(req, terminalStaff) {
   return { staff: verified.staff, overrideUsed: true };
 }
 
-async function loadVenueAgingReport(supabase, venueId, { memberLimit = 100 } = {}) {
+const EXPIRY_PAGE_SIZE = 500;
+const EXPIRY_MAX_PAGES = 20;
+
+async function readVenueCompExpiryPolicy(supabase, venueId) {
   const { data: settingsRow, error: settingsErr } = await supabase
     .from('commander_venue_settings')
     .select('desk_customization')
     .eq('venue_id', venueId)
     .maybeSingle();
   if (settingsErr) throw settingsErr;
+  return readCompExpiryPolicy(settingsRow?.desk_customization);
+}
 
-  const policy = readCompExpiryPolicy(settingsRow?.desk_customization);
+async function loadVenueAgingReport(
+  supabase,
+  venueId,
+  { memberLimit = 100, memberOffset = 0, nowIso = null, policy: preloadedPolicy = null } = {}
+) {
+  const policy = preloadedPolicy || await readVenueCompExpiryPolicy(supabase, venueId);
+  const stamp = nowIso || new Date().toISOString();
 
   const { data: rpcData, error: rpcErr } = await supabase.rpc('fn_commander_comp_liability_aging', {
     p_venue_id: Number(venueId),
     p_expiry_days: policy.comp_expiry_days,
     p_warning_days: policy.comp_expiry_warning_days,
-    p_now: new Date().toISOString(),
+    p_now: stamp,
     p_member_limit: memberLimit,
+    p_member_offset: memberOffset,
   });
   if (rpcErr) throw rpcErr;
   if (!rpcData || typeof rpcData !== 'object') {
@@ -81,10 +93,77 @@ async function loadVenueAgingReport(supabase, venueId, { memberLimit = 100 } = {
     policy: rpcData.policy || policy,
     expiring_soon_members: Array.isArray(rpcData.expiring_soon_members) ? rpcData.expiring_soon_members : [],
     eligible_members: Array.isArray(rpcData.eligible_members) ? rpcData.eligible_members : [],
+    member_offset: Number.isInteger(Number(rpcData.member_offset)) ? Number(rpcData.member_offset) : memberOffset,
+    member_limit: Number.isInteger(Number(rpcData.member_limit)) ? Number(rpcData.member_limit) : memberLimit,
+    truncated_expiring_roster: Boolean(rpcData.truncated_expiring_roster),
+    truncated_eligible_roster: Boolean(rpcData.truncated_eligible_roster),
     truncated: Boolean(rpcData.truncated || rpcData.truncated_members || rpcData.truncated_logs),
     truncated_members: Boolean(rpcData.truncated_members),
     truncated_logs: Boolean(rpcData.truncated_logs),
   };
+}
+
+/**
+ * Paginate `fn_commander_comp_liability_aging` across offsets (500/page, bounded
+ * at 20 pages = 10,000 members) so rooms with >500 expiring or eligible members
+ * never stall. Still fails closed (`truncated: true`) if logs exceed scan cap,
+ * if a legacy/unpaginatable truncation flag is returned, or if more rows remain
+ * past the 10,000-member safety bound.
+ */
+async function loadPaginatedAgingRoster(supabase, venueId, rosterKind) {
+  const policy = await readVenueCompExpiryPolicy(supabase, venueId);
+  const nowIso = new Date().toISOString();
+  const collected = [];
+  const seenIds = new Set();
+  let firstReport = null;
+
+  for (let page = 0; page < EXPIRY_MAX_PAGES; page += 1) {
+    const offset = page * EXPIRY_PAGE_SIZE;
+    const pageReport = await loadVenueAgingReport(supabase, venueId, {
+      memberLimit: EXPIRY_PAGE_SIZE,
+      memberOffset: offset,
+      nowIso,
+      policy,
+    });
+    if (!firstReport) firstReport = pageReport;
+
+    if (pageReport.truncated_logs) {
+      return { ...firstReport, truncated: true };
+    }
+
+    const batch = rosterKind === 'expiring_soon'
+      ? pageReport.expiring_soon_members
+      : pageReport.eligible_members;
+    for (const member of batch) {
+      if (!member || member.id === undefined || member.id === null) continue;
+      const key = String(member.id);
+      if (seenIds.has(key)) continue;
+      seenIds.add(key);
+      collected.push(member);
+    }
+
+    const hasMoreThisRoster = rosterKind === 'expiring_soon'
+      ? pageReport.truncated_expiring_roster
+      : pageReport.truncated_eligible_roster;
+    const hasRosterFlags = pageReport.truncated_expiring_roster || pageReport.truncated_eligible_roster;
+
+    if (!hasMoreThisRoster) {
+      if (page === 0 && (pageReport.truncated || pageReport.truncated_members) && !hasRosterFlags) {
+        return { ...firstReport, truncated: true };
+      }
+      return {
+        ...firstReport,
+        [rosterKind === 'expiring_soon' ? 'expiring_soon_members' : 'eligible_members']: collected,
+        truncated: false,
+      };
+    }
+
+    if (batch.length === 0 || page === EXPIRY_MAX_PAGES - 1) {
+      return { ...firstReport, truncated: true };
+    }
+  }
+
+  return { ...firstReport, truncated: true };
 }
 
 // Auth: comp.expiry OWNER OR MANAGER (GET/PUT/POST; PUT/POST support PIN override)
@@ -106,7 +185,12 @@ export default async function handler(req, res) {
 
     const requestedVenueId = req.method === 'GET' ? req.query?.venue_id : (req.body?.venue_id ?? req.query?.venue_id);
     if (requestedVenueId !== undefined && requestedVenueId !== null && requestedVenueId !== '') {
-      if (denyCrossVenue(res, staff, { venue_id: requestedVenueId }, 'Venue')) return;
+      const reqVenueStr = String(requestedVenueId).trim();
+      const reqVenueInt = parseInt(reqVenueStr, 10);
+      if (!Number.isInteger(reqVenueInt) || reqVenueInt <= 0 || String(reqVenueInt) !== reqVenueStr) {
+        return res.status(400).json({ success: false, error: 'Valid Venue ID Is Required' });
+      }
+      if (denyCrossVenue(res, staff, { venue_id: reqVenueInt }, 'Venue')) return;
     }
     const venueId = (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null)
       ? staff.venue_id
@@ -115,12 +199,17 @@ export default async function handler(req, res) {
     if (!venueId) {
       return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
     }
+    const rawVenueStr = String(venueId).trim();
+    const venueInt = parseInt(rawVenueStr, 10);
+    if (!Number.isInteger(venueInt) || venueInt <= 0 || String(venueInt) !== rawVenueStr) {
+      return res.status(400).json({ success: false, error: 'Valid Venue ID Is Required' });
+    }
 
     const supabase = getSupabase();
 
     if (req.method === 'GET') {
       if (denyUnless(res, staff, 'comp.expiry')) return;
-      const report = await loadVenueAgingReport(supabase, venueId, { memberLimit: 100 });
+      const report = await loadVenueAgingReport(supabase, venueInt, { memberLimit: 100 });
       if (report.truncated) {
         return res.status(503).json({
           success: false,
@@ -146,16 +235,16 @@ export default async function handler(req, res) {
     if (denyUnless(res, effectiveStaff, 'comp.expiry')) return;
 
     if (req.method === 'PUT') {
-      return handleUpdatePolicy(req, res, supabase, venueId, effectiveStaff);
+      return handleUpdatePolicy(req, res, supabase, venueInt, effectiveStaff);
     }
 
     if (req.method === 'POST') {
       const action = String(req.body?.action || '').trim().toLowerCase();
       if (action === 'send_warnings') {
-        return handleSendWarnings(req, res, supabase, venueId, effectiveStaff);
+        return handleSendWarnings(req, res, supabase, venueInt, effectiveStaff);
       }
       if (action === 'expire_inactive') {
-        return handleExpireInactive(req, res, supabase, venueId, effectiveStaff, resolved.overrideUsed);
+        return handleExpireInactive(req, res, supabase, venueInt, effectiveStaff, resolved.overrideUsed);
       }
       return res.status(400).json({
         success: false,
@@ -163,6 +252,12 @@ export default async function handler(req, res) {
       });
     }
   } catch (err) {
+    if (String(err?.code || '') === '22023') {
+      if (!res.headersSent) {
+        return res.status(400).json({ success: false, error: err?.message || 'Invalid Comp Expiry Request' });
+      }
+      return;
+    }
     try { reportApiError(err, req); } catch (_e) { console.warn('[App] Handled exception:', _e?.message || _e); }
     console.warn('[comps/expiry] Error:', err?.message || err);
     if (!res.headersSent) {
@@ -256,7 +351,7 @@ async function handleUpdatePolicy(req, res, supabase, venueId, staff) {
 }
 
 async function handleSendWarnings(req, res, supabase, venueId, staff) {
-  const report = await loadVenueAgingReport(supabase, venueId, { memberLimit: 500 });
+  const report = await loadPaginatedAgingRoster(supabase, venueId, 'expiring_soon');
   if (report.truncated) {
     return res.status(503).json({
       success: false,
@@ -425,7 +520,7 @@ async function handleSendWarnings(req, res, supabase, venueId, staff) {
 }
 
 async function handleExpireInactive(req, res, supabase, venueId, staff, overrideUsed) {
-  const report = await loadVenueAgingReport(supabase, venueId, { memberLimit: 500 });
+  const report = await loadPaginatedAgingRoster(supabase, venueId, 'eligible');
   if (report.truncated) {
     return res.status(503).json({
       success: false,

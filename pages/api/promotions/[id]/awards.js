@@ -10,16 +10,18 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { recomputePromotionTotals } from '../../../../src/lib/commander/promotionTotals';
-import { recordAwardCagePayout } from '../../../../src/lib/commander/cageTags';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { canDo } from '../../../../src/lib/commander/promotionRoles';
+import { createSignedReceiptVerification } from '../../../../src/lib/commander/receiptVerification';
 import {
   beginPromoIdempotency,
   refuseIneligiblePromoPlayer,
   enforcePromoDualCustody,
   validateFeltPhotoProof,
   draftPromoW2gTaxEvent,
-  enqueuePromoPayoutSlip,
+  buildPromoPayoutSlipPayload,
+  resolveMemberUserId,
+  resolvePromoTaxContext,
   sendWinnerDigitalReceipt,
   sendOptedInBigWinRoomAlerts,
 } from '../../../../src/lib/commander/promotionCompliance';
@@ -158,7 +160,10 @@ async function createAward(req, res, promotionId, staff) {
     } = body;
 
     const trimmedName = player_name ? String(player_name).trim() : '';
-    const numericPrize = Number(prize_value);
+    const rawNumericPrize = Number(prize_value);
+    const numericPrize = Number.isFinite(rawNumericPrize)
+      ? Math.round((rawNumericPrize + Number.EPSILON) * 100) / 100
+      : NaN;
 
     idem = await beginPromoIdempotency(getSupabase(), req, res, {
       venueId: promotion.venue_id,
@@ -216,7 +221,10 @@ async function createAward(req, res, promotionId, staff) {
     }
 
     const nowIso = new Date().toISOString();
-    const status = mark_paid ? 'paid' : (auto_approve ? 'approved' : 'pending');
+    // When mark_paid is requested, insert as 'approved' first and route the
+    // transition to 'paid' + cage payout + W-2G draft + print slip through the
+    // single atomic fn_commander_promo_payout_atomic transaction.
+    const initialStatus = mark_paid ? 'approved' : (auto_approve ? 'approved' : 'pending');
     const mergedGameDetails = photoCheck.url
       ? { ...(game_details && typeof game_details === 'object' ? game_details : {}), proof_photo_url: photoCheck.url }
       : (game_details || null);
@@ -238,14 +246,14 @@ async function createAward(req, res, promotionId, staff) {
       table_id: table_id || null,
       game_details: mergedGameDetails,
       metadata: Object.keys(metadata).length > 0 ? metadata : null,
-      status,
+      status: initialStatus,
       approved_by: (auto_approve || mark_paid) ? (staff.id || null) : null,
       approved_at: (auto_approve || mark_paid) ? nowIso : null,
-      paid_at: mark_paid ? nowIso : null,
+      paid_at: null,
       notes: notes || null,
     };
 
-    const { data: award, error } = await getSupabase()
+    const { data: insertedAward, error } = await getSupabase()
       .from('commander_promotion_awards')
       .insert(insertRow)
       .select(`
@@ -256,42 +264,154 @@ async function createAward(req, res, promotionId, staff) {
 
     if (error) throw error;
 
-    let w2gDraft = { event: null, reportable: false };
-    let printJob = null;
+    let award = insertedAward;
+    let w2gEvent = null;
+    let w2gReportable = false;
+    let cageTxId = null;
+    let printJobId = null;
+    let verificationToken = null;
+    let verificationUrl = null;
     let winnerReceipt = null;
     let roomAlert = null;
 
-    if (status === 'paid' && award) {
-      await recordAwardCagePayout(getSupabase(), { ...award, staffId: staff.id || null });
-      w2gDraft = await draftPromoW2gTaxEvent(getSupabase(), {
+    if (mark_paid && insertedAward) {
+      const shouldRecordCage = !['high_hand', 'bad_beat'].includes(promotion.promotion_type)
+        && (!promotion.prize_type || promotion.prize_type === 'cash');
+      const resolvedPlayerId = eligibility.verdict?.resolved_user_id
+        || await resolveMemberUserId(getSupabase(), promotion.venue_id, member_id || null, player_id || null)
+        || player_id
+        || null;
+      const awardTaxType = promotion.promotion_type === 'high_hand'
+        ? 'high_hand'
+        : (promotion.promotion_type === 'bad_beat' ? 'bad_beat_jackpot' : 'promotion');
+      const taxCtx = await resolvePromoTaxContext(getSupabase(), {
         venueId: promotion.venue_id,
-        eventType: promotion.promotion_type === 'high_hand' ? 'high_hand' : (promotion.promotion_type === 'bad_beat' ? 'bad_beat_jackpot' : 'promotion'),
         amount: numericPrize,
-        playerId: player_id || null,
-        memberId: member_id || null,
-        playerName: trimmedName || award.player_name || 'Winner',
-        sourceKey: `award:${award.id}`,
-        description: prize_description || promotion.name || 'Promotion Award',
         paidAt: nowIso,
       });
-      [printJob, winnerReceipt, roomAlert] = await Promise.all([
-        enqueuePromoPayoutSlip(getSupabase(), {
+      w2gReportable = Boolean(taxCtx.reportable);
+
+      const signedReceipt = createSignedReceiptVerification({
+        kind: 'award',
+        id: insertedAward.id,
+        venueId: promotion.venue_id,
+        amount: numericPrize,
+      });
+      verificationToken = signedReceipt?.token || null;
+      verificationUrl = signedReceipt?.url || null;
+
+      const printPayload = buildPromoPayoutSlipPayload({
+        kind: promotion.promotion_type || 'promotion',
+        winnerName: trimmedName || insertedAward.player_name || 'Winner',
+        amount: numericPrize,
+        promotionName: promotion.name || 'Promotion Award',
+        handDescription: prize_description || '',
+        paidAt: nowIso,
+        paidBy: staff.display_name || staff.name || 'Manager',
+        dualCustodyApprover,
+        w2gRequired: w2gReportable,
+        referenceId: `AW-${String(insertedAward.id).slice(0, 8)}`,
+      });
+      if (printPayload && signedReceipt) {
+        if (Array.isArray(printPayload.receipts) && printPayload.receipts[0]) {
+          printPayload.receipts[0].verification_token = signedReceipt.token;
+          printPayload.receipts[0].verification_url = signedReceipt.url;
+        }
+        printPayload.meta = {
+          ...(printPayload.meta || {}),
+          verification_token: signedReceipt.token,
+          verification_url: signedReceipt.url,
+        };
+      }
+
+      const { data: rpcData, error: payErr } = await getSupabase().rpc('fn_commander_promo_payout_atomic', {
+        p_venue_id: Number(promotion.venue_id),
+        p_source_kind: 'award',
+        p_record_id: insertedAward.id,
+        p_action: 'pay',
+        p_prize_amount: numericPrize,
+        p_player_name: trimmedName || insertedAward.player_name || 'Winner',
+        p_player_id: resolvedPlayerId || null,
+        p_table_number: null,
+        p_promotion_id: promotionId,
+        p_staff_id: staff.id || null,
+        p_staff_name: staff.display_name || staff.name || null,
+        p_notes: notes || null,
+        p_metadata: Object.keys(metadata).length > 0 ? metadata : null,
+        p_cage_idempotency_key: shouldRecordCage ? `promo-payout:award:${insertedAward.id}` : null,
+        p_tax_event_type: awardTaxType,
+        p_tax_event_date: taxCtx.eventDate,
+        p_tax_threshold: taxCtx.threshold,
+        p_print_payload: printPayload,
+        p_now: nowIso,
+        p_linked_promotion_id: null,
+      });
+
+      if (payErr) {
+        await idem.fail();
+        const errCode = String(payErr.code || '');
+        if (errCode === 'P0002') {
+          return res.status(404).json({ success: false, error: 'Award Not Found' });
+        }
+        if (errCode === '23505') {
+          return res.status(409).json({
+            success: false,
+            code: 'IDEMPOTENCY_KEY_CONFLICT',
+            error: 'Idempotency Key Conflict',
+          });
+        }
+        if (errCode === 'P0001') {
+          return res.status(409).json({ success: false, error: 'Award Already Paid Or Updated' });
+        }
+        if (errCode === '22023') {
+          return res.status(400).json({ success: false, error: payErr.message || 'Invalid Award Payout' });
+        }
+        throw payErr;
+      }
+
+      if (rpcData?.record && typeof rpcData.record === 'object') {
+        award = { ...insertedAward, ...rpcData.record };
+      }
+      cageTxId = rpcData?.cage_tx_id || null;
+      printJobId = rpcData?.print_job_id || null;
+
+      if (rpcData?.tax_event_id) {
+        const { data: taxRow, error: taxRowErr } = await getSupabase()
+          .from('commander_tax_events')
+          .select('*')
+          .eq('id', rpcData.tax_event_id)
+          .maybeSingle();
+        if (taxRowErr) {
+          console.warn('[promotions/[id]/awards] tax_event readback warning:', taxRowErr.message || taxRowErr);
+        }
+        w2gEvent = taxRow || {
+          id: rpcData.tax_event_id,
+          venue_id: Number(promotion.venue_id),
+          player_id: resolvedPlayerId,
+          event_type: awardTaxType,
+          event_date: taxCtx.eventDate,
+          gross_amount: numericPrize,
+          w2g_generated: false,
+        };
+      } else if (!resolvedPlayerId && w2gReportable) {
+        const walkInDraft = await draftPromoW2gTaxEvent(getSupabase(), {
           venueId: promotion.venue_id,
-          kind: promotion.promotion_type || 'promotion',
-          winnerName: trimmedName || award.player_name || 'Winner',
+          eventType: awardTaxType,
           amount: numericPrize,
-          promotionName: promotion.name || 'Promotion Award',
-          handDescription: prize_description || '',
+          playerId: null,
+          memberId: member_id || null,
+          playerName: trimmedName || award.player_name || 'Winner',
+          sourceKey: `award:${award.id}`,
+          description: prize_description || promotion.name || 'Promotion Award',
           paidAt: nowIso,
-          paidBy: staff.display_name || staff.name || 'Manager',
-          paidById: staff.id || null,
-          dualCustodyApprover,
-          w2gRequired: Boolean(w2gDraft.reportable),
-          referenceId: `AW-${String(award.id).slice(0, 8)}`,
-        }),
+        });
+        w2gEvent = walkInDraft.event;
+      }
+
+      [winnerReceipt, roomAlert] = await Promise.all([
         sendWinnerDigitalReceipt(getSupabase(), {
           venueId: promotion.venue_id,
-          playerId: player_id || null,
+          playerId: resolvedPlayerId || player_id || null,
           memberId: member_id || null,
           winnerName: trimmedName || award.player_name || 'Winner',
           kind: promotion.promotion_type || 'promotion',
@@ -302,7 +422,7 @@ async function createAward(req, res, promotionId, staff) {
         }),
         sendOptedInBigWinRoomAlerts(getSupabase(), {
           venueId: promotion.venue_id,
-          winnerUserId: eligibility.verdict?.resolved_user_id || player_id || null,
+          winnerUserId: resolvedPlayerId || player_id || null,
           winnerName: trimmedName || award.player_name || '',
           kind: promotion.promotion_type || 'promotion',
           amount: numericPrize,
@@ -343,21 +463,29 @@ async function createAward(req, res, promotionId, staff) {
         }
       : winnerReceipt;
 
+    const resolvedVerificationToken = verificationToken || verification?.token || null;
+    const resolvedVerificationUrl = verificationUrl || verification?.url || null;
     const payload = {
       success: true,
       award: verifiedAward,
       dual_custody: dualCustodyApprover,
-      w2g_event: w2gDraft.event,
-      w2g_reportable: Boolean(w2gDraft.reportable),
-      print_job_id: printJob?.id || null,
+      cage_tx_id: cageTxId,
+      w2g_event: w2gEvent,
+      w2g_reportable: w2gReportable,
+      print_job_id: printJobId,
+      verification_token: resolvedVerificationToken,
+      verification_url: resolvedVerificationUrl,
       winner_receipt: verifiedReceipt,
       room_alert: roomAlert,
       data: {
         award: verifiedAward,
         dual_custody: dualCustodyApprover,
-        w2g_event: w2gDraft.event,
-        w2g_reportable: Boolean(w2gDraft.reportable),
-        print_job_id: printJob?.id || null,
+        cage_tx_id: cageTxId,
+        w2g_event: w2gEvent,
+        w2g_reportable: w2gReportable,
+        print_job_id: printJobId,
+        verification_token: resolvedVerificationToken,
+        verification_url: resolvedVerificationUrl,
         winner_receipt: verifiedReceipt,
         room_alert: roomAlert,
       },

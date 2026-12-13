@@ -150,7 +150,8 @@ describe('O-7 / O-10 opening bank and promotion payouts reconcile the drawer', a
     expect(src('pages/api/promotions/index.js')).toContain('recordPromoPayout(getSupabase()');
     expect(src('pages/api/promotions/[id]/awards/[awardId].js')).toContain('fn_commander_promo_payout_atomic');
     expect(src('pages/api/promotions/[id]/awards/[awardId].js')).toContain('promo-payout:award:${award.id}');
-    expect(src('pages/api/promotions/[id]/awards.js')).toContain('recordAwardCagePayout(');
+    expect(src('pages/api/promotions/[id]/awards.js')).toContain('fn_commander_promo_payout_atomic');
+    expect(src('pages/api/promotions/[id]/awards.js')).toContain('promo-payout:award:${insertedAward.id}');
   });
   it('Force Close closes waiting games too', () => {
     expect(OPEN_GAME_STATUSES).toEqual(['running', 'breaking', 'waiting']);

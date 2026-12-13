@@ -415,14 +415,21 @@ export default function TDChipCounts() {
       const html = buildBagTagsHtml(receipts, { title: `Chip Bag Tags - ${floor?.tournament?.name || 'Tournament'}` });
       const thermalReceipts = buildThermalReceiptsForJob(
         { job_type: 'custom', payload: { receipts } },
-        { fallbackVenueName: floor?.tournament?.venue_name || 'Club Commander' }
+        { venueName: floor?.tournament?.venue_name || 'Club Commander' }
       );
-      await autoPrintReceipt({
+      const res = await autoPrintReceipt({
         html,
         title: 'Chip Bag Tags',
         thermalReceipts,
+        role: 'tournament',
+        receiptKind: 'bag_tag',
+        playerName: targets.length === 1 ? (targets[0]?.player_name || '') : `${targets.length} Players`,
       });
-      playScanTone('success');
+      if (res?.printed) {
+        playScanTone('success');
+      } else {
+        setScanNotice('Could Not Print Bag Tag Labels');
+      }
     } catch {
       setScanNotice('Could Not Print Bag Tag Labels');
     }

@@ -149,7 +149,7 @@ function fmtNumber(n) {
 function fmtMoney(v) {
   const num = Number(v);
   if (!Number.isFinite(num)) return '$ 0.00';
-  return `$ ${num.toFixed(2)}`;
+  return `$ ${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function htmlDoc(title, css, body) {
@@ -281,6 +281,14 @@ const VALID_TEMPLATE_IDS = new Set(['classic-casino', 'championship-mspt', 'mode
 export const STANDARD_TOURNAMENT_RECEIPT = 'classic-casino';
 const POS_SETTINGS_KEY = 'commander_pos_print_settings';
 
+function getSafeLocalStorage() {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage || null;
+  } catch {
+    return null;
+  }
+}
 function readStoredPosSettings() {
   const defaults = {
     paperWidth: '80mm',
@@ -290,9 +298,10 @@ function readStoredPosSettings() {
     dualCopyCashier: false,
     cashDrawerKickCashier: false,
   };
-  if (typeof window === 'undefined' || !window.localStorage) return defaults;
+  const storage = getSafeLocalStorage();
+  if (!storage) return defaults;
   try {
-    const raw = window.localStorage.getItem(POS_SETTINGS_KEY);
+    const raw = storage.getItem(POS_SETTINGS_KEY);
     if (!raw) return defaults;
     const p = JSON.parse(raw);
     return {
@@ -317,9 +326,10 @@ function resolveReceiptLang(explicitLang) {
   if (explicitLang === 'es' || explicitLang === 'en') return explicitLang;
   const pref = readStoredPosSettings().receiptLang;
   if (pref === 'es' || pref === 'en') return pref;
-  if (typeof window !== 'undefined' && window.localStorage) {
+  const storage = getSafeLocalStorage();
+  if (storage) {
     try {
-      if (String(window.localStorage.getItem('commander_staff_lang') || '').toLowerCase() === 'es') {
+      if (String(storage.getItem('commander_staff_lang') || '').toLowerCase() === 'es') {
         return 'es';
       }
     } catch { /* ignore */ }
@@ -352,6 +362,7 @@ export function getReceiptLabels(langArg) {
       ticketNum: 'Boleto #',
       reprintBanner: '*** REIMPRESIÓN ***',
       initialsLine: 'Iniciales / Firma De Piso',
+      verifyCaption: 'Escanear Para Verificar Recibo',
       mediaReleaseFor: (venue) =>
         `El jugador autoriza a ${venue || 'esta sala'} y a sus socios el uso de fotos o video con su imagen sin compensación.`,
       disclaimer:
@@ -387,6 +398,7 @@ export function getReceiptLabels(langArg) {
     ticketNum: 'Ticket #',
     reprintBanner: '*** REPRINT ***',
     initialsLine: 'Floor / Player Initials',
+    verifyCaption: 'Scan To Verify Receipt',
     mediaReleaseFor: (venue) =>
       `Player consents and acknowledges to allow ${venue || 'this venue'} and its partners the right to use all photos or video that may contain player's image or likeness with no compensation.`,
     disclaimer:
@@ -759,10 +771,14 @@ export function buildBuyinReceiptHtml(receipt, copyLabel, options = {}) {
  */
 export function buildBuyinReceiptsHtml(receipts, options = {}) {
   const list = Array.isArray(receipts) ? receipts : [];
+  const pos = readStoredPosSettings();
+  const defaultCopies = pos.dualCopyTournament && !options.isReprint && !options.disableDualCopy
+    ? ['CUSTOMER COPY', 'HOUSE COPY']
+    : ['CUSTOMER COPY'];
   const copies = Array.isArray(options.copies) && options.copies.length > 0
     ? options.copies
-    : ['CUSTOMER COPY'];
-  const paperWidth = options.paperWidth || readStoredPosSettings().paperWidth || '80mm';
+    : defaultCopies;
+  const paperWidth = options.paperWidth || pos.paperWidth || '80mm';
   const body = list
     .map(r => copies.map(label => buyinReceiptFragment(r, r?.copyLabel || label, options)).join('\n'))
     .join('\n');
@@ -1554,12 +1570,13 @@ export function buildBuyinThermalPayload(receipt, copyLabel, options = {}) {
     total: f.total > 0 ? fmtMoney(f.total) : '',
     ticketNumber: f.templateId !== 'championship-mspt' ? (f.receiptNum || f.entryNumber) : '',
     receivedLines,
-    ...(f.templateId === 'championship-mspt' ? { mediaRelease: f.mediaRelease, signatureLine: true } : {}),
+    ...(f.templateId === 'championship-mspt' ? { mediaRelease: f.mediaRelease, signatureLine: true, signatureCaption: L.initialsLine } : {}),
     disclaimer: f.disclaimer,
     copyLabel: f.displayCopy,
     isReprint: f.isReprint,
-    ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: 'Scan To Verify Receipt', verification_url: verifyUrl } : {}),
-    footer: [f.displayCopy],
+    reprintBanner: L.reprintBanner,
+    ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: L.verifyCaption, verification_url: verifyUrl } : {}),
+    footer: [],
   };
 }
 
@@ -1847,17 +1864,23 @@ export function buildThermalReceiptsForJob(job, options = {}) {
     }
     case 'buyin': {
       const pos = readStoredPosSettings();
-      const defaultCopies = pos.dualCopyTournament ? ['CUSTOMER COPY', 'HOUSE COPY'] : ['CUSTOMER COPY'];
+      const defaultCopies = pos.dualCopyTournament && !options.isReprint && !options.disableDualCopy
+        ? ['CUSTOMER COPY', 'HOUSE COPY']
+        : ['CUSTOMER COPY'];
       const copies = Array.isArray(options.copies) && options.copies.length > 0
         ? options.copies
         : defaultCopies;
       const out = [];
       for (const r of receipts) {
+        const itemOpts = {
+          ...options,
+          isReprint: Boolean(options.isReprint || r?.isReprint || r?.is_reprint),
+        };
         if (r?.copyLabel) {
-          out.push(buildBuyinThermalPayload({ venue_name: fallbackVenue, ...r }, r.copyLabel, options));
+          out.push(buildBuyinThermalPayload({ venue_name: fallbackVenue, ...r }, r.copyLabel, itemOpts));
         } else {
           for (const label of copies) {
-            out.push(buildBuyinThermalPayload({ venue_name: fallbackVenue, ...r }, label, options));
+            out.push(buildBuyinThermalPayload({ venue_name: fallbackVenue, ...r }, label, itemOpts));
           }
         }
       }
@@ -2100,6 +2123,135 @@ export async function hydrateHtmlReceiptQrSlots(html) {
   }
 }
 
+/**
+ * Render any structured thermal receipt payload (e.g., from the Print Audit Log
+ * or Failed-Print Queue) into a clean black-on-white HTML receipt document so
+ * reprints and retries also succeed on Desktop Silent and Browser-only stations.
+ */
+export function buildThermalPayloadFallbackHtml(payload, options = {}) {
+  const list = Array.isArray(payload) ? payload.filter(Boolean) : (payload ? [payload] : []);
+  if (list.length === 0) return '';
+  const pos = readStoredPosSettings();
+  const paperWidth = options.paperWidth || list[0]?.paperWidth || pos.paperWidth || '80mm';
+  const isNarrow = paperWidth === '58mm';
+  const pageMm = isNarrow ? '58mm' : '80mm';
+  const bodyMm = isNarrow ? '52mm' : '72mm';
+
+  const css = `
+@page { margin: 0; size: ${pageMm} auto; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: Arial, Helvetica, sans-serif; background: #fff; color: #000; -webkit-print-color-adjust: exact; }
+.slip { width: ${bodyMm}; margin: 0 auto; padding: ${isNarrow ? '3mm 2mm' : '4.5mm 3.5mm'}; page-break-after: always; }
+.slip:last-child { page-break-after: avoid; }
+.c { text-align: center; }
+.reprint-banner { text-align: center; font-size: ${isNarrow ? '12px' : '13px'}; font-weight: 900; letter-spacing: 2px; border: 2px double #000; background: #F3F4F6; color: #000; padding: 1.5mm 2mm; margin-bottom: 2.5mm; text-transform: uppercase; }
+.venue { font-size: ${isNarrow ? '17px' : '21px'}; font-weight: 900; text-transform: uppercase; letter-spacing: 1px; line-height: 1.15; }
+.sub { font-size: ${isNarrow ? '11px' : '12px'}; color: #333; letter-spacing: 1.2px; text-transform: uppercase; margin-top: 0.8mm; }
+.title { font-size: ${isNarrow ? '13px' : '15px'}; font-weight: 900; text-transform: uppercase; border-top: 2px solid #000; border-bottom: 2px solid #000; background: #F3F4F6; padding: 1.5mm 1mm; margin: 2.5mm 0 1.5mm; }
+.event { font-size: ${isNarrow ? '13px' : '15px'}; font-weight: bold; margin: 1mm 0; }
+.event-sub { font-size: ${isNarrow ? '11px' : '13px'}; color: #333; margin-bottom: 1.5mm; }
+.name { font-size: ${isNarrow ? '16px' : '19px'}; font-weight: 900; text-transform: uppercase; margin: 2mm 0; }
+.boxes { display: flex; justify-content: center; gap: ${isNarrow ? '3mm' : '6mm'}; margin: 3mm 0; }
+.box { border: 2px solid #000; min-width: ${isNarrow ? '19mm' : '24mm'}; text-align: center; }
+.box-head { background: #E5E7EB; border-bottom: 1.5px solid #000; font-size: 11px; font-weight: 900; letter-spacing: 1px; text-transform: uppercase; padding: 1mm; }
+.box-val { font-size: ${isNarrow ? '26px' : '34px'}; font-weight: 900; padding: 1.5mm 2mm; line-height: 1.05; }
+.alt { border: 2px solid #000; background: #F3F4F6; font-size: ${isNarrow ? '16px' : '20px'}; font-weight: 900; text-align: center; padding: 2mm; margin: 2.5mm 0; text-transform: uppercase; }
+.div { border-top: 1px solid #000; margin: 2mm 0; }
+.dash { border-top: 1px dashed #000; margin: 2mm 0; }
+.rw { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-size: ${isNarrow ? '11px' : '13px'}; line-height: 1.55; }
+.rw-v { font-weight: bold; text-align: right; word-break: break-word; }
+.line { font-size: ${isNarrow ? '11px' : '13px'}; line-height: 1.45; margin: 0.8mm 0; word-break: break-word; }
+.tot { display: flex; justify-content: space-between; align-items: baseline; font-size: ${isNarrow ? '15px' : '18px'}; font-weight: 900; border-top: 2px solid #000; border-bottom: 2px solid #000; background: #F3F4F6; padding: 1.5mm 2mm; margin: 2mm 0; }
+.tot-c { text-align: center; font-size: ${isNarrow ? '18px' : '22px'}; font-weight: 900; margin: 2mm 0; }
+.ticket { text-align: center; font-size: ${isNarrow ? '16px' : '20px'}; font-weight: 900; margin: 2mm 0; }
+.note { text-align: center; font-size: 10px; color: #222; line-height: 1.35; margin: 1.5mm 0; }
+.sig-line { border-bottom: 1.5px solid #000; height: 7mm; margin-top: 3mm; }
+.sig-cap { text-align: center; font-size: 10px; text-transform: uppercase; letter-spacing: 1px; margin-top: 1mm; color: #333; }
+.qr { text-align: center; margin: 2.5mm 0; }
+.qr-cap { font-size: 10px; margin-top: 1mm; color: #333; word-break: break-word; }
+.copy { text-align: center; font-size: 12px; font-weight: 900; letter-spacing: 1.5px; text-transform: uppercase; margin-top: 2mm; }
+.foot { text-align: center; font-size: 10px; color: #333; margin-top: 1mm; }
+`.trim();
+
+  const body = list.map((raw) => {
+    const p = raw || {};
+    const isReprint = Boolean(options.isReprint || p.isReprint);
+    const reprintText = String(p.reprintBanner || '*** REPRINT ***').trim();
+    const boxes = Array.isArray(p.highlightBoxes) ? p.highlightBoxes.filter((b) => b && (b.label || b.value !== undefined)) : [];
+    const lines = Array.isArray(p.lines) ? p.lines : [];
+    const received = Array.isArray(p.receivedLines) ? p.receivedLines.filter(Boolean) : [];
+    const copyNorm = String(p.copyLabel || '').trim().toUpperCase();
+    const rawFooter = Array.isArray(p.footer) ? p.footer : (p.footer ? [p.footer] : []);
+    const footer = rawFooter
+      .map((s) => String(s || '').trim())
+      .filter((s) => s && (!copyNorm || s.toUpperCase() !== copyNorm));
+    const qrSvg = p.qrCode ? buildQrSvgMarkup(p.qrCode, isNarrow ? 24 : 28) : '';
+
+    return `<div class="slip" data-fallback-receipt="1">
+  ${isReprint ? `<div class="reprint-banner">${escapeHtml(reprintText)}</div>` : ''}
+  <div class="c venue">${escapeHtml(p.venueName || 'SMARTER.POKER')}</div>
+  ${p.subtitle ? `<div class="c sub">${escapeHtml(p.subtitle)}</div>` : ''}
+  ${p.title ? `<div class="c title">${escapeHtml(p.title)}</div>` : ''}
+  ${p.eventName ? `<div class="c event">${escapeHtml(p.eventName)}</div>` : ''}
+  ${p.eventSubtitle ? `<div class="c event-sub">${escapeHtml(p.eventSubtitle)}</div>` : ''}
+  ${p.centeredName ? `<div class="c name">${escapeHtml(p.centeredName)}</div>` : ''}
+  ${boxes.length > 0 ? `<div class="boxes">${boxes.map((b) => `<div class="box"><div class="box-head">${escapeHtml(b.label || '')}</div><div class="box-val">${escapeHtml(b.value ?? '--')}</div></div>`).join('')}</div>` : ''}
+  ${p.alternateCallout ? `<div class="alt">${escapeHtml(p.alternateCallout.label || 'ALTERNATE')}: ${escapeHtml(p.alternateCallout.value ?? '--')}</div>` : ''}
+  ${lines.length > 0 ? `<div class="div"></div>${lines.map((item) => {
+    if (item && typeof item === 'object') {
+      const label = String(item.label ?? item.key ?? '').trim();
+      const value = String(item.value ?? '').trim();
+      return `<div class="rw"><span>${escapeHtml(label ? `${label}:` : '')}</span><span class="rw-v">${escapeHtml(value)}</span></div>`;
+    }
+    return `<div class="line">${escapeHtml(String(item ?? ''))}</div>`;
+  }).join('')}` : ''}
+  ${p.total ? (p.totalLabel
+    ? `<div class="tot"><span>${escapeHtml(p.totalLabel)}</span><span>${escapeHtml(p.total)}</span></div>`
+    : `<div class="dash"></div><div class="tot-c">${escapeHtml(p.total)}</div>`) : ''}
+  ${received.length > 0 ? `<div class="dash"></div>${received.map((l) => `<div class="line">${escapeHtml(String(l))}</div>`).join('')}` : ''}
+  ${p.ticketNumber ? `<div class="ticket">${escapeHtml(p.ticketNumber)}</div>` : ''}
+  ${qrSvg ? `<div class="qr">${qrSvg}${p.qrCaption ? `<div class="qr-cap">${escapeHtml(p.qrCaption)}</div>` : ''}</div>` : ''}
+  ${p.mediaRelease ? `<div class="note">${escapeHtml(p.mediaRelease)}</div>` : ''}
+  ${p.disclaimer ? `<div class="note">${escapeHtml(p.disclaimer)}</div>` : ''}
+  ${p.signatureLine ? `<div class="sig-line"></div><div class="sig-cap">${escapeHtml(p.signatureCaption || 'Floor / Player Initials')}</div>` : ''}
+  ${p.copyLabel ? `<div class="copy">${escapeHtml(p.copyLabel)}</div>` : ''}
+  ${footer.map((l) => `<div class="foot">${escapeHtml(l)}</div>`).join('')}
+  ${isReprint ? `<div class="reprint-banner" style="margin-top:2.5mm;margin-bottom:0;">${escapeHtml(reprintText)}</div>` : ''}
+</div>`;
+  }).join('\n');
+
+  return htmlDoc(options.title || list[0]?.title || 'Receipt', css, body);
+}
+
+function expandSingleReceiptHtmlForDualCopy(html, firstCopyLabel, secondCopyLabel) {
+  if (!html || typeof html !== 'string') return html;
+  const receiptMatches = html.match(/class="receipt\b/g) || [];
+  if (receiptMatches.length !== 1) return html;
+  const bodyMatch = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+  if (!bodyMatch) return html;
+  const firstFragment = bodyMatch[1];
+  const escapedFirst = escapeHtml(firstCopyLabel);
+  const escapedSecond = escapeHtml(secondCopyLabel);
+  let secondFragment = firstFragment;
+  if (escapedFirst && secondFragment.includes(escapedFirst)) {
+    const idx = secondFragment.lastIndexOf(escapedFirst);
+    secondFragment = `${secondFragment.slice(0, idx)}${escapedSecond}${secondFragment.slice(idx + escapedFirst.length)}`;
+  } else {
+    secondFragment = secondFragment.replace(/<\/div>\s*$/, `<div class="center copy-label">${escapedSecond}</div></div>`);
+  }
+  return html.replace(bodyMatch[1], `${firstFragment}\n${secondFragment}`);
+}
+
+function ensureReprintBannerInHtml(html, bannerText = '*** REPRINT ***') {
+  if (!html || typeof html !== 'string') return html;
+  if (html.includes('reprint-banner') || /REPRINT|REIMPRESI/i.test(html)) return html;
+  const banner = `<div class="reprint-banner" style="text-align:center;font-family:Arial,Helvetica,sans-serif;font-size:13px;font-weight:900;letter-spacing:2px;border:2px double #000;background:#F3F4F6;color:#000;padding:1.5mm 2mm;margin:2mm auto;max-width:72mm;text-transform:uppercase;">${escapeHtml(bannerText)}</div>`;
+  if (/<body[^>]*>/i.test(html)) {
+    return html.replace(/<body[^>]*>/i, (m) => `${m}\n${banner}`);
+  }
+  return `${banner}\n${html}`;
+}
+
 export async function autoPrintReceipt({
   html = '',
   thermalReceipts = null,
@@ -2114,6 +2266,7 @@ export async function autoPrintReceipt({
   dedupeKey = '',
   isReprint = false,
   openDrawer = null,
+  disableDualCopy = false,
   playerName = '',
   amount = '',
 } = {}) {
@@ -2148,28 +2301,50 @@ export async function autoPrintReceipt({
     } catch { /* ignore */ }
   }
 
-  // Dual-copy expansion for Cashier receipts (when enabled in Print Station POS settings)
+  // Dual-copy expansion for Cashier and Tournament Buy-In receipts (when enabled in Print Station POS settings)
   const posSettings = readStoredPosSettings();
   let thermalList = rawList;
+  let effectiveHtml = html;
+
   if (
     thermalList.length === 1 &&
     !isReprint &&
+    !disableDualCopy &&
     (receiptKind === 'cashier' || role === 'cage') &&
     posSettings.dualCopyCashier &&
     !thermalList[0]?.copyLabel
   ) {
     thermalList = [
-      { ...thermalList[0], copyLabel: 'CUSTOMER COPY', footer: ['CUSTOMER COPY', ...(thermalList[0].footer || [])] },
-      { ...thermalList[0], copyLabel: 'HOUSE COPY', footer: ['HOUSE COPY', ...(thermalList[0].footer || [])] },
+      { ...thermalList[0], copyLabel: 'CUSTOMER COPY' },
+      { ...thermalList[0], copyLabel: 'HOUSE COPY' },
     ];
+  } else if (
+    thermalList.length === 1 &&
+    !isReprint &&
+    !disableDualCopy &&
+    receiptKind === 'buyin' &&
+    posSettings.dualCopyTournament
+  ) {
+    const firstCopy = String(thermalList[0]?.copyLabel || 'CUSTOMER COPY');
+    const isSpanishCopy = /CLIENTE|CASA|CRUPIER|CAJA|REINGRESO/i.test(firstCopy);
+    const secondCopy = isSpanishCopy ? 'COPIA DE LA CASA' : 'HOUSE COPY';
+    thermalList = [
+      thermalList[0],
+      { ...thermalList[0], copyLabel: secondCopy },
+    ];
+    if (effectiveHtml) {
+      effectiveHtml = expandSingleReceiptHtmlForDualCopy(effectiveHtml, firstCopy, secondCopy);
+    }
   }
 
   if (isReprint && thermalList.length > 0) {
     thermalList = thermalList.map((item) => ({ ...item, isReprint: true }));
   }
 
+  // Never automatically kick the cash drawer on reprints unless explicitly forced.
   const effectiveOpenDrawer = openDrawer === true || (
     openDrawer !== false &&
+    !isReprint &&
     posSettings.cashDrawerKickCashier === true &&
     (role === 'cage' || receiptKind === 'cashier')
   );
@@ -2218,29 +2393,37 @@ export async function autoPrintReceipt({
     }
   }
 
-  const hydratedHtml = html ? await hydrateHtmlReceiptQrSlots(html) : '';
+  if (isReprint && effectiveHtml) {
+    effectiveHtml = ensureReprintBannerInHtml(effectiveHtml, firstThermal?.reprintBanner || '*** REPRINT ***');
+  }
+  const hydratedHtml = effectiveHtml ? await hydrateHtmlReceiptQrSlots(effectiveHtml) : '';
 
   if (hydratedHtml && typeof window !== 'undefined') {
     try {
       const mod = await loadEscpos();
-      if ((forceDirect || mod.isSilentAutoPrintEnabled()) && mod.isDesktopSilentPrintAvailable()) {
-        const desktopRes = await mod.printHtmlSilentlyViaDesktop(hydratedHtml, {
-          preferLabelPrinter,
-          ...(pageSizeMicrons ? { pageSizeMicrons } : {}),
-          ...(Number(copies) > 1 ? { copies } : {}),
-        });
-        if (desktopRes?.printed) {
-          safeOptionalCall(mod, 'recordPrintAudit', {
-            ...auditMeta,
-            printerName: desktopRes.deviceName || 'Desktop Silent Printer',
-            transport: 'desktop-silent',
-            ok: true,
+      if (forceDirect || mod.isSilentAutoPrintEnabled()) {
+        if (!mod.isDesktopSilentPrintAvailable()) {
+          await safeOptionalCall(mod, 'probeLocalPrintBridge');
+        }
+        if (mod.isDesktopSilentPrintAvailable()) {
+          const desktopRes = await mod.printHtmlSilentlyViaDesktop(hydratedHtml, {
+            preferLabelPrinter,
+            ...(pageSizeMicrons ? { pageSizeMicrons } : {}),
+            ...(Number(copies) > 1 ? { copies } : {}),
           });
-          return {
-            printed: true,
-            method: 'desktop-silent',
-            deviceName: desktopRes.deviceName || '',
-          };
+          if (desktopRes?.printed) {
+            safeOptionalCall(mod, 'recordPrintAudit', {
+              ...auditMeta,
+              printerName: desktopRes.deviceName || 'Desktop Silent Printer',
+              transport: 'desktop-silent',
+              ok: true,
+            });
+            return {
+              printed: true,
+              method: 'desktop-silent',
+              deviceName: desktopRes.deviceName || '',
+            };
+          }
         }
       }
     } catch (err) {
@@ -2260,6 +2443,9 @@ export async function autoPrintReceipt({
           ok: true,
         });
       } else {
+        if (dedupeKey) {
+          safeOptionalCall(mod, 'clearPrintDedupeKey', dedupeKey);
+        }
         safeOptionalCall(mod, 'recordPrintAudit', {
           ...auditMeta,
           printerName: 'Print Failed',
@@ -2281,22 +2467,27 @@ export async function autoPrintReceipt({
   }
 
   try {
-    if (typeof window !== 'undefined' && firstThermal) {
+    if (typeof window !== 'undefined') {
       const mod = await loadEscpos();
-      safeOptionalCall(mod, 'recordPrintAudit', {
-        ...auditMeta,
-        printerName: 'Printer Offline',
-        transport: 'none',
-        ok: false,
-        error: 'No Connected Thermal Printer.',
-      });
-      safeOptionalCall(mod, 'enqueueFailedPrint', {
-        title,
-        playerName: auditMeta.playerName,
-        role,
-        receiptPayload: firstThermal,
-        error: 'No Connected Thermal Printer.',
-      });
+      if (dedupeKey) {
+        safeOptionalCall(mod, 'clearPrintDedupeKey', dedupeKey);
+      }
+      if (firstThermal) {
+        safeOptionalCall(mod, 'recordPrintAudit', {
+          ...auditMeta,
+          printerName: 'Printer Offline',
+          transport: 'none',
+          ok: false,
+          error: 'No Connected Thermal Printer.',
+        });
+        safeOptionalCall(mod, 'enqueueFailedPrint', {
+          title,
+          playerName: auditMeta.playerName,
+          role,
+          receiptPayload: firstThermal,
+          error: 'No Connected Thermal Printer.',
+        });
+      }
     }
   } catch { /* ignore */ }
 

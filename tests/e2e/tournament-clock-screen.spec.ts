@@ -101,6 +101,35 @@ test('premium clock keeps translated labels after the material and bilingual int
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test('director controls share the right header column without moving the venue or tournament title', async ({ page, context, baseURL }) => {
+  const { writes } = await screens(context, baseURL);
+  await page.setViewportSize({ width: 960, height: 540 });
+  await page.goto('/commander/tournaments/' + a + '/clock-display?venue_id=990001');
+  const title = page.getByRole('heading', { name: 'Thursday Open', exact: true });
+  const header = page.locator('header').filter({ has: title });
+  const logo = header.getByRole('img', { name: 'Screen Test Room Logo' });
+  const pause = header.getByRole('button', { name: 'Pause Clock', exact: true });
+  const label = header.getByText('Tournament Clock', { exact: true });
+  await expect(logo).toBeVisible();
+  await expect(pause).toBeVisible();
+  await expect(label).toBeVisible();
+  const box = (locator: typeof title) => locator.boundingBox().then(result => {
+    if (!result) throw new Error('Expected a visible clock header element');
+    return result;
+  });
+  const [headerBox, titleBox, logoBox, pauseBox, labelBox] = await Promise.all([header, title, logo, pause, label].map(box));
+  expect(logoBox.x).toBeLessThan(titleBox.x);
+  expect(Math.abs(titleBox.x + titleBox.width / 2 - (headerBox.x + headerBox.width / 2))).toBeLessThan(2);
+  expect(pauseBox.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width);
+  expect(labelBox.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width);
+  expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(headerBox.x + headerBox.width);
+
+  await page.goto('/commander/tournaments/' + a + '/clock-display?device_id=rail-tv&venue_id=990001');
+  await expect(page.getByRole('timer')).toBeVisible();
+  await expect(page.locator('[data-clock-staff-controls]')).toHaveCount(0);
+  expect(writes.filter(path => path.endsWith('/clock'))).toEqual([]);
+});
+
 test('a selected event and saved preset render the level and scheduled break without clock writes', async ({ page, context, baseURL }) => {
   const { writes } = await screens(context, baseURL);
   await page.goto('/commander/clock-setup');
@@ -392,6 +421,61 @@ for (const width of [960, 1920]) {
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   });
 }
+
+test('reference clock shows the approved sample with ten readable payout places', async ({page,context,baseURL}) => {
+  await page.setViewportSize({width:1920,height:1080});
+  await page.clock.setFixedTime(new Date('2026-12-13T07:40:00Z'));
+  const {state} = await screens(context,baseURL);
+  state.presetTheme = {background:'#10264A',accent:'#1054AE'};
+  state.floor = {dealer_rotation_tables:[1,2,3,4,5],table_breaks:[]};
+  await page.route('**/displays/live-clock?*', route => route.fulfill({json:{success:true,data:{venue_id:990001,venue_name:'Club JAQK',venue_logo_url:process.env.CLOCK_MATERIAL_LOGO ? '/fixture-reference-logo.png' : undefined}}}));
+  if(process.env.CLOCK_MATERIAL_LOGO) {
+    await page.route('**/fixture-reference-logo.png', route => route.fulfill({path:process.env.CLOCK_MATERIAL_LOGO,contentType:'image/png'}));
+  }
+  await page.route('**/tournaments/'+a+'/floor-view?*', route => route.fulfill({json:{success:true,data:{
+    tournament:{...events[0],name:'6PM REBUY SPECIAL NLH',status:'registration',venue_name:'Club JAQK',starting_chips:15000,late_registration_levels:6,blind_structure:[
+      {small_blind:100,big_blind:200,ante:200,duration:16},
+      {small_blind:150,big_blind:300,ante:300,duration:16},
+    ]},server_now_ms:Date.now(),
+    preset:{id:'navy',theme:{background:'#10264A',text:'#FFFFFF',accent:'#1054AE'},display_options:{}},
+    clock:{current_level:0,current_blinds:{small_blind:100,big_blind:200,ante:200},next_blinds:{small_blind:150,big_blind:300,ante:300},clock_state:{status:'paused',remaining_seconds:900,next_break_seconds:3600}},
+    stats:{late_reg_open:true,total_entries:13,players_remaining:13,total_chips:195000,average_stack:15000,prize_pool:2000,
+      payouts:[600,400,300,220,160,120,90,60,30,20].map((amount,index)=>({place:index+1,amount})),
+      player_stacks:['Bishop Nightingale','Mace Huntington','Mustafa Celikoglu','Beatrice Lockwood'].map(name=>({name,chips:15000}))},alerts:{},tables:[]
+  }}}));
+  await page.goto('/commander/tournaments/'+a+'/clock-display?venue_id=990001');
+  const title=page.getByRole('heading',{name:'6PM REBUY SPECIAL NLH',exact:true});
+  await expect(title).toBeVisible();
+  const titleOffset=await title.evaluate(el=>{
+    const title=el.getBoundingClientRect();
+    const header=el.parentElement!.getBoundingClientRect();
+    return Math.abs((title.left+title.right-header.left-header.right)/2);
+  });
+  expect(titleOffset,'The event title is centered across the entire board').toBeLessThan(2);
+  const countdown=page.getByRole('timer');
+  await expect(countdown).toHaveText('15:00');
+  const textFits=await countdown.evaluate(el=>{
+    const text=document.createRange();
+    text.selectNodeContents(el);
+    const ink=text.getBoundingClientRect();
+    const slot=el.parentElement!.getBoundingClientRect();
+    return ink.left>=slot.left-1 && ink.right<=slot.right+1;
+  });
+  expect(textFits,'The full five-character countdown must fit inside its panel').toBe(true);
+  await expect(page.getByRole('heading',{name:'Next Level',exact:true})).toBeVisible();
+  await expect(page.getByText('Registration Open',{exact:true})).toBeVisible();
+  const payouts=page.getByLabel('Payout List',{exact:true});
+  const tenth=payouts.getByText('10th',{exact:true}).first();
+  await expect(tenth).toBeVisible();
+  const tenthFits=await tenth.evaluate(el=> {
+    const row=el.parentElement!.getBoundingClientRect();
+    const viewport=el.closest('[data-clock-ticker]')!.getBoundingClientRect();
+    return row.top>=viewport.top-1 && row.bottom<=viewport.bottom+1;
+  });
+  expect(tenthFits,'Ten payout rows fit before any additional payout scrolls into view').toBe(true);
+  await page.keyboard.press('Enter');
+  await page.screenshot({path:(process.env.CLOCK_MATERIAL_SHOTS || 'test-results')+'/clock-reference-sample.png'});
+});
 
 test('Displays colors persist through the existing preset API and are used by the clock', async ({page,context,baseURL}) => {
   const {state,writes}=await screens(context,baseURL);

@@ -138,16 +138,18 @@ export default function AppearanceThemePanel({
             aria-checked={Boolean(norm.night_dim || localNightDim)}
             aria-label="Toggle Overnight Low-Glare Night Shift"
             data-settings-night-dim=""
-            disabled={disabled && !localNightDim}
             onClick={() => {
+              const currentOn = Boolean(norm.night_dim || localNightDim);
+              const next = !currentOn;
               if (!disabled) {
-                const next = !norm.night_dim;
                 onChangeThemeConfig({
                   ...norm,
-                  ...(next ? { night_dim: true } : { night_dim: false }),
+                  night_dim: next,
                 });
+                triggerThemeTransition();
                 writeNightDim(next);
                 setLocalNightDim(next);
+                syncCurrentDocumentTheme();
               } else {
                 toggleLocalNightDim();
               }

@@ -16,6 +16,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { resolveFloorCaller, renewTvHeartbeatCredential } from '../../../../src/lib/commander/deviceCredential';
 import { isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { DISPLAY_SCREENS } from '../../../../src/lib/commander/displayRegistration';
 import { sanitizeTvTelemetry } from '../../../../src/lib/commander/displayPrefs';
 import { sanitizeSlideImpressions, mergeSlideImpressions } from '../../../../src/lib/commander/tvSlides';
 import { isInternalPairingRow } from '../../../../src/lib/commander/tvPairing';
@@ -109,9 +110,45 @@ export default async function handler(req, res) {
     }
 
     try {
-      // Update heartbeat. UPDATE only - never creates rows - and scoped to the
-      // caller's venue so a device_id cannot be used against another club's row.
+      // Update heartbeat atomically via RPC - never creates rows, scoped to
+      // caller's venue, merges config.telemetry via jsonb_set without
+      // clobbering staff config edits or bumping updated_at.
       const now = new Date().toISOString();
+
+      const observation = {};
+      if (body.screen !== undefined) {
+        if (!DISPLAY_SCREENS.includes(body.screen)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'BAD_REQUEST', message: 'Invalid Display Screen' }
+          });
+        }
+        const eventId = body.tournament_id ?? null;
+        if (eventId !== null) {
+          if (!['clock', 'live_clock', 'combined', 'stream_overlay'].includes(body.screen) || typeof eventId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(eventId)) {
+            return res.status(400).json({
+              success: false,
+              error: { code: 'BAD_REQUEST', message: 'Invalid Clock Event' }
+            });
+          }
+          const { data: event, error: eventErr } = await getSupabase()
+            .from('commander_tournaments')
+            .select('id')
+            .eq('id', eventId)
+            .eq('venue_id', venueId)
+            .maybeSingle();
+          if (eventErr) throw eventErr;
+          if (!event) {
+            return res.status(400).json({
+              success: false,
+              error: { code: 'BAD_REQUEST', message: 'Invalid Clock Event' }
+            });
+          }
+        }
+        observation.reported_screen = body.screen;
+        observation.reported_tournament_id = eventId;
+      }
+
       const telemetry = sanitizeTvTelemetry({
         app_version: body.app_version,
         build_sha: body.build_sha,
@@ -137,61 +174,14 @@ export default async function handler(req, res) {
       }, now);
       const impressionDelta = sanitizeSlideImpressions(body.slide_impressions);
 
-      const { data: currentRow, error: readErr } = await getSupabase()
-        .from('commander_table_displays')
-        .select('id, config')
-        .eq('device_id', deviceId)
-        .eq('venue_id', venueId)
-        .maybeSingle();
-      if (readErr) {
-        console.warn('Device heartbeat config read error:', readErr.message || readErr);
-        return res.status(500).json({
-          success: false,
-          error: { code: 'SERVER_ERROR', message: 'Heartbeat Failed' }
-        });
-      }
-      if (!currentRow) {
-        return res.status(404).json({
-          success: false,
-          error: { code: 'NOT_FOUND', message: 'Display Not Registered' }
-        });
-      }
-
-      const baseCfg = currentRow.config && typeof currentRow.config === 'object' && !Array.isArray(currentRow.config)
-        ? currentRow.config
-        : {};
-      const reloadRequestedAt = typeof baseCfg.reload_requested_at === 'string' && baseCfg.reload_requested_at.trim()
-        ? baseCfg.reload_requested_at.trim()
-        : (Number.isFinite(Number(baseCfg.force_reload_nonce)) && Number(baseCfg.force_reload_nonce) > 0
-            ? new Date(Number(baseCfg.force_reload_nonce)).toISOString()
-            : null);
-      const reloadDelayMs = Number.isFinite(Number(baseCfg.reload_delay_ms))
-        ? Math.max(0, Math.min(120000, Math.round(Number(baseCfg.reload_delay_ms))))
-        : 0;
-
-      let configPatch = {};
-      if (telemetry || impressionDelta) {
-        const nextCfg = {
-          ...baseCfg,
-          ...(telemetry ? { telemetry } : {}),
-          ...(impressionDelta ? { slide_impressions: mergeSlideImpressions(baseCfg.slide_impressions, impressionDelta) } : {}),
-        };
-        if (JSON.stringify(nextCfg).length <= 6000) {
-          configPatch = { config: nextCfg };
-        }
-      }
-
-      const { data: display, error } = await getSupabase()
-        .from('commander_table_displays')
-        .update({
-          is_online: true,
-          last_heartbeat: now,
-          ...configPatch,
-        })
-        .eq('device_id', deviceId)
-        .eq('venue_id', venueId)
-        .select('id')
-        .maybeSingle();
+      const { data: rpcData, error } = await getSupabase().rpc('fn_commander_display_heartbeat_telemetry', {
+        p_venue_id: Number(venueId),
+        p_device_id: deviceId,
+        p_telemetry: telemetry || {},
+        p_reported_screen: observation.reported_screen ?? null,
+        p_reported_tournament_id: observation.reported_tournament_id ?? null,
+        p_now: now,
+      });
 
       if (error) {
         console.warn('Device heartbeat update error:', error.message || error);
@@ -200,11 +190,44 @@ export default async function handler(req, res) {
           error: { code: 'SERVER_ERROR', message: 'Heartbeat Failed' }
         });
       }
-      if (!display) {
+
+      if (!rpcData || rpcData.found === false) {
         return res.status(404).json({
           success: false,
           error: { code: 'NOT_FOUND', message: 'Display Not Registered' }
         });
+      }
+
+      const baseCfg = rpcData.config && typeof rpcData.config === 'object' && !Array.isArray(rpcData.config)
+        ? rpcData.config
+        : {};
+      const reloadRequestedAt = typeof rpcData.reload_requested_at === 'string' && rpcData.reload_requested_at.trim()
+        ? rpcData.reload_requested_at.trim()
+        : (typeof baseCfg.reload_requested_at === 'string' && baseCfg.reload_requested_at.trim()
+            ? baseCfg.reload_requested_at.trim()
+            : (Number.isFinite(Number(baseCfg.force_reload_nonce)) && Number(baseCfg.force_reload_nonce) > 0
+                ? new Date(Number(baseCfg.force_reload_nonce)).toISOString()
+                : null));
+      const reloadDelayMs = Number.isFinite(Number(baseCfg.reload_delay_ms))
+        ? Math.max(0, Math.min(120000, Math.round(Number(baseCfg.reload_delay_ms))))
+        : 0;
+
+      // Phase C Proof-of-Play sponsor slide impressions merge (only when a TV flushes slide counts).
+      if (impressionDelta) {
+        const nextCfg = {
+          ...baseCfg,
+          slide_impressions: mergeSlideImpressions(baseCfg.slide_impressions, impressionDelta),
+        };
+        if (JSON.stringify(nextCfg).length <= 6000) {
+          const { error: impErr } = await getSupabase()
+            .from('commander_table_displays')
+            .update({ config: nextCfg })
+            .eq('device_id', deviceId)
+            .eq('venue_id', venueId);
+          if (impErr) {
+            console.warn('[displays/deviceId/heartbeat] slide_impressions merge warning:', impErr.message || impErr);
+          }
+        }
       }
 
       // Minimum the screen needs - no config, no rotation settings.

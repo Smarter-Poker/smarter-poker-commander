@@ -41,6 +41,7 @@ type FlowState = {
   payAttempts: Array<{ body: any; idempotencyKey: string | null }>;
   automationPaused: boolean;
   automationReason: string | null;
+  automationPauseMethods: string[];
   promoUpdatedAt: string;
   rateUpdatedAt: string;
   tvUpdatedAt: string;
@@ -58,6 +59,7 @@ function initialFlowState(): FlowState {
     payAttempts: [],
     automationPaused: false,
     automationReason: null,
+    automationPauseMethods: [],
     promoUpdatedAt: '2026-12-12T10:00:00.000Z',
     rateUpdatedAt: '2026-12-12T10:00:00.000Z',
     tvUpdatedAt: '2026-12-12T10:00:00.000Z',
@@ -631,11 +633,14 @@ async function installRoundTripFixtures(page: Page, baseURL: string | undefined,
           success: true,
           high_hand: hh,
           award: linkedAward,
+          linked_award_id: linkedAward.id,
           w2g_event: taxEvent,
           w2g_reportable: true,
           cage_recorded: true,
           dual_custody: linkedAward.metadata.dual_custody,
           print_job_id: 'pj-hh-1',
+          verification_token: 'v1.phase5-e2e-token.sig',
+          verification_url: '/commander/verify-receipt?t=v1.phase5-e2e-token.sig',
         },
       });
     }
@@ -656,7 +661,13 @@ async function installRoundTripFixtures(page: Page, baseURL: string | undefined,
           json: {
             success: true,
             award: state.awards[0],
-            data: { award: state.awards[0] },
+            linked_high_hand_id: 'hh-rt-1',
+            linked_high_hand_voided: true,
+            data: {
+              award: state.awards[0],
+              linked_high_hand_id: 'hh-rt-1',
+              linked_high_hand_voided: true,
+            },
             message: 'Award Voided',
           },
         });
@@ -704,7 +715,22 @@ async function installRoundTripFixtures(page: Page, baseURL: string | undefined,
     }
 
     if (path === '/promotions/automation-pause') {
-      if (req.method() === 'PUT') {
+      const method = req.method().toUpperCase();
+      state.automationPauseMethods.push(method);
+      if (method !== 'GET' && method !== 'PUT') {
+        return route.fulfill({
+          status: 405,
+          headers: { Allow: 'GET, PUT' },
+          json: {
+            success: false,
+            error: {
+              code: 'METHOD_NOT_ALLOWED',
+              message: 'Method Not Allowed',
+            },
+          },
+        });
+      }
+      if (method === 'PUT') {
         const body = req.postDataJSON();
         state.automationPaused = Boolean(body.paused);
         state.automationReason = body.reason || null;
@@ -1006,32 +1032,35 @@ test.describe('Phase 4 Full Money Round-Trips', () => {
     await page.goto('/commander/promotions', { waitUntil: 'domcontentloaded' });
     await expect(page.getByText('Hourly High Hand').first()).toBeVisible({ timeout: 30000 });
 
-    // Toggle room automation pause kill switch ON then OFF
-    const pauseRes = await page.evaluate(async (venueId) => {
-      const putOn = await fetch('/api/commander/promotions/automation-pause', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId, paused: true, reason: 'Floor Audit' }),
-      });
-      const onJson = await putOn.json();
+    // Click the real AutomationPauseBanner pill to toggle pause ON then OFF via PUT
+    const pausePill = page.getByTestId('automation-status-pill');
+    await expect(pausePill).toBeVisible({ timeout: 30000 });
+    await expect(pausePill).toContainText('Automation Status: Active');
+    await expect(pausePill).toHaveAttribute('aria-pressed', 'false');
 
-      const getOn = await fetch(`/api/commander/promotions/automation-pause?venue_id=${venueId}`);
-      const getOnJson = await getOn.json();
+    await pausePill.click();
+    await expect(pausePill).toContainText('Automation Paused', { timeout: 15000 });
+    await expect(pausePill).toHaveAttribute('aria-pressed', 'true');
+    expect(state.automationPaused).toBe(true);
+    expect(state.automationPauseMethods).toContain('PUT');
+    expect(state.automationPauseMethods).not.toContain('POST');
 
-      const putOff = await fetch('/api/commander/promotions/automation-pause', {
-        method: 'PUT',
+    await pausePill.click();
+    await expect(pausePill).toContainText('Automation Status: Active', { timeout: 15000 });
+    await expect(pausePill).toHaveAttribute('aria-pressed', 'false');
+    expect(state.automationPaused).toBe(false);
+
+    // Confirm non-PUT automation-pause write is rejected with 405 Method Not Allowed
+    const postRejectStatus = await page.evaluate(async (venueId) => {
+      const res = await fetch('/api/commander/promotions/automation-pause', {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId, paused: false, reason: 'Audit Cleared' }),
+        body: JSON.stringify({ venue_id: venueId, paused: true, reason: 'Legacy POST' }),
       });
-      const offJson = await putOff.json();
-      return { putOnStatus: putOn.status, onJson, getOnJson, offJson };
+      return res.status;
     }, VENUE_ID);
-
-    expect(pauseRes.putOnStatus).toBe(200);
-    expect(pauseRes.onJson.data.paused).toBe(true);
-    expect(pauseRes.getOnJson.data.paused).toBe(true);
-    expect(pauseRes.getOnJson.data.reason).toBe('Floor Audit');
-    expect(pauseRes.offJson.data.paused).toBe(false);
+    expect(postRejectStatus).toBe(405);
+    expect(state.automationPaused).toBe(false);
 
     // Verify 409 CONCURRENT_MODIFICATION on stale expected_updated_at across Promotions, Comp Rates, and TV Schedules
     const casResults = await page.evaluate(async () => {
@@ -1064,6 +1093,7 @@ test.describe('Phase 4 Full Money Round-Trips', () => {
       expect(casResults[key].status).toBe(409);
       expect(casResults[key].body.code).toBe('CONCURRENT_MODIFICATION');
       expect(casResults[key].body.error).toBe('Modified By Another Manager. Reload To Avoid Overwriting.');
+      expect(casResults[key].body.current_updated_at).toBeTruthy();
     }
   });
 });
