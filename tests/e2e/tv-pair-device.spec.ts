@@ -1,6 +1,8 @@
 import { test, expect, type BrowserContext } from '@playwright/test';
 
 test.use({ video: 'off' });
+// Each explicit context uses the mocked backend; a service worker can bypass
+// context.route and send these synthetic sessions to the real API.
 
 const VENUE = { id: 101, name: 'Test Poker Club', city: 'Austin', state: 'TX' };
 
@@ -251,12 +253,12 @@ test('Pair TV Device discovers a live waiting TV, pairs it, and auto-launches wi
   const backend = createPairBackend();
 
   // Context 1: Unauthenticated Wall TV browser (NO staff session in localStorage!)
-  const tvContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const tvContext = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 720 } });
   await backend.installOn(tvContext, origin);
   const tvPage = await tvContext.newPage();
 
   // Context 2: Authenticated Staff Console
-  const staffContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const staffContext = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
   await staffContext.addInitScript((venue) => {
     localStorage.setItem('commander_staff', JSON.stringify({
       id: 'owner-e2e',
@@ -313,7 +315,7 @@ test('Wireless Cast & One-Time QR flow invokes native PresentationRequest with a
   const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
   const backend = createPairBackend();
 
-  const staffContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const staffContext = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
   await staffContext.addInitScript((venue) => {
     localStorage.setItem('commander_staff', JSON.stringify({
       id: 'owner-e2e',
@@ -361,7 +363,7 @@ test(source === 'tv_pair' ? 'revoked TV credential clears itself and returns the
   const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
   const backend = createPairBackend();
 
-  const tvContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const tvContext = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 720 } });
   await tvContext.addInitScript((source) => {
     localStorage.setItem('commander_tv_credential_v1', JSON.stringify({
       active: 'tv-101-revoked',
@@ -420,7 +422,7 @@ test('Connect / Cast QR on an existing TV survives parent fetchData refreshes wi
     config: {},
   });
 
-  const staffContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const staffContext = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
   await staffContext.addInitScript((venue) => {
     localStorage.setItem('commander_staff', JSON.stringify({
       id: 'owner-e2e',
@@ -460,7 +462,7 @@ test('/commander/displays/pair renders with zero hydration errors and /tv announ
   const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
   const backend = createPairBackend();
 
-  const tvContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const tvContext = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 720 } });
   await backend.installOn(tvContext, origin);
   const tvPage = await tvContext.newPage();
   const hydrationErrors: string[] = [];
@@ -492,7 +494,7 @@ test('/commander/displays/pair renders with zero hydration errors and /tv announ
 
 test('delayed old TV refusal preserves a replacement active assignment without opening pairing', async ({ browser, baseURL }) => {
   const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
-  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 720 } });
   await context.addInitScript(() => {
     localStorage.setItem('commander_tv_credential_v1', JSON.stringify({ active: 'tv-old', byId: { 'tv-old': { token: 'old-token', device_id: 'tv-old', venue_id: '101', expires_at: new Date(Date.now() + 86400000).toISOString() } } }));
     (window as unknown as Record<string, unknown>).__revocationEvents = 0;
@@ -544,13 +546,13 @@ test('Phase A hub UX: 1-tap room presets, URL query cleanup after pairing, Text 
   });
 
   // Pre-announce a waiting TV on the TV context so staff can claim via ?pair_code=
-  const tvContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const tvContext = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 720 } });
   await backend.installOn(tvContext, origin);
   const tvPage = await tvContext.newPage();
   await tvPage.goto(`${origin}/commander/displays/pair?venue=${VENUE.id}`);
   await expect(tvPage.getByTestId('tv-pair-code')).toHaveText('K7M-4P2', { timeout: 30000 });
 
-  const staffContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const staffContext = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 900 } });
   await staffContext.addInitScript((venue) => {
     localStorage.setItem('commander_staff', JSON.stringify({
       id: 'owner-e2e',
