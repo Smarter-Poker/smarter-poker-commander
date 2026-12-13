@@ -115,7 +115,7 @@ export function VenueRewardRules({
     (async () => {
       try {
         const res = await commanderFetch(`/api/commander/memberships/rewards-analytics?venue_id=${encodeURIComponent(venueId)}`);
-        const json = await res.json().catch(() => ({}));
+        const json = await readJson(res);
         if (!cancelled && res.ok && json?.success && json.data) {
           setAnalytics(json.data);
         }
@@ -455,7 +455,7 @@ export function MemberPlayRewards({ venueId, memberId, onChanged = null }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'acknowledge_tier_event', event_id: eventId }),
       });
-      const json = await res.json().catch(() => ({}));
+      const json = await readJson(res);
       if (!res.ok || !json?.success) {
         setActionError(apiError(json, 'Could Not Dismiss Tier Milestone'));
         return;

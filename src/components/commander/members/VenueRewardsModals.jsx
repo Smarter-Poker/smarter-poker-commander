@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Award, Download, Loader2, Lock, Printer, Sparkles, TrendingUp, X } from 'lucide-react';
 import { SatinButton, SatinDialog } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiData, apiError } from '../../../lib/commander/apiShape';
+import { apiData, apiError, readJson } from '../../../lib/commander/apiShape';
 import { qrSymbol } from '../../../lib/commander/qrSymbol';
 import {
   ALL_REWARD_TIERS,
@@ -319,9 +319,9 @@ export function RewardsImpactPreviewDialog({ open, onClose, venueId, candidateRu
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ preview_rules: JSON.parse(rulesKey) }),
         });
-        const json = await res.json().catch(() => ({}));
+        const json = await readJson(res);
         if (cancelled) return;
-        if (!res.ok || !json.success) {
+        if (!res.ok || !json?.success) {
           setError(apiError(json, 'Could Not Preview Member Impact'));
           return;
         }
@@ -490,9 +490,9 @@ export function MemberRewardAdjustmentDialog({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ venue_id: venueId, pin_code: pin.trim(), purpose: 'override' }),
         });
-        const pinJson = await pinRes.json().catch(() => ({}));
+        const pinJson = await readJson(pinRes);
         const pinPayload = apiData(pinJson);
-        if (!pinRes.ok || !pinJson.success || !pinPayload.valid || !pinPayload.staff) {
+        if (!pinRes.ok || !pinJson?.success || !pinPayload.valid || !pinPayload.staff) {
           setError(apiError(pinJson, 'Invalid Manager PIN'));
           return;
         }
@@ -512,8 +512,8 @@ export function MemberRewardAdjustmentDialog({
           reason: trimmedReason,
         }),
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
         setError(apiError(json, 'Could Not Save Rewards Adjustment'));
         return;
       }
