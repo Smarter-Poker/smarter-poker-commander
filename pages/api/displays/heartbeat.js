@@ -101,7 +101,7 @@ export default async function handler(req, res) {
               if (!DISPLAY_SCREENS.includes(body.screen)) return res.status(400).json({ success: false, error: 'Invalid Display Screen' });
               const eventId = body.tournament_id ?? null;
               if (eventId !== null) {
-                  if (!['clock', 'combined', 'stream_overlay'].includes(body.screen) || typeof eventId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(eventId)) {
+                  if (!['clock', 'live_clock', 'combined', 'stream_overlay'].includes(body.screen) || typeof eventId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(eventId)) {
                       return res.status(400).json({ success: false, error: 'Invalid Clock Event' });
                   }
                   const { data: event, error } = await getSupabase().from('commander_tournaments')
@@ -119,6 +119,13 @@ export default async function handler(req, res) {
               viewport: body.viewport,
               orientation: body.orientation,
               screen: body.screen,
+              is_fullscreen: body.is_fullscreen,
+              wake_lock: body.wake_lock,
+              stage_scale: body.stage_scale,
+              rotation_deg: body.rotation_deg,
+              overscan_pct: body.overscan_pct,
+              is_fire_tv: body.is_fire_tv,
+              audio_unlocked: body.audio_unlocked,
           }, now);
 
           let configPatch = {};

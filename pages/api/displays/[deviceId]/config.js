@@ -6,6 +6,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { resolveFloorCaller, DEVICE_CREDENTIAL_HEADER } from '../../../../src/lib/commander/deviceCredential';
 import { denyUnlessRole, DISPLAY_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { cleanDeviceType, cleanDisplayMode, cleanRotationScreens, cleanDeviceName } from '../../../../src/lib/commander/displayRegistration';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
@@ -15,6 +16,7 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { cleanTvSchedule, effectiveDisplay } from '../../../../src/lib/commander/tvSchedule';
 import { TV_ORIENTATIONS } from '../../../../src/lib/commander/displayPrefs';
+import { TV_ROTATIONS, normalizeOverscanPct } from '../../../../src/lib/commander/tvViewportFit';
 import { sanitizeDisplaySlides } from '../../../../src/lib/commander/tvSlides';
 
 let _supabase = null;
@@ -36,11 +38,24 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
+    const { deviceId } = req.query;
+
+    // Paired wall TVs without a staff login read their own room-scoped config
+    // using their signed floor device credential (x-device-credential).
+    if (req.method === 'GET' && !req.headers['x-staff-session'] && req.headers[DEVICE_CREDENTIAL_HEADER]) {
+      const caller = await resolveFloorCaller(req, getSupabase());
+      if (caller.kind === 'error') {
+        return res.status(caller.error.status).json({ success: false, error: caller.error });
+      }
+      if (caller.kind === 'device') {
+        const _deviceCaller = { venue_id: caller.venue_id, role: 'device', device: caller.device };
+        return handleGet(req, res, deviceId, _deviceCaller);
+      }
+    }
+
     // Auth guard: require staff auth
     const _staff = await guardStaff(req, res);
     if (!_staff) return;
-
-    const { deviceId } = req.query;
 
     if (req.method === 'GET') {
       return handleGet(req, res, deviceId, _staff);
@@ -261,6 +276,25 @@ async function handlePatch(req, res, deviceId, staff) {
       const orient = String(body.orientation || '').trim().toLowerCase();
       if (!TV_ORIENTATIONS.includes(orient)) return bad('Orientation Must Be Landscape Or Portrait');
       nextConfig = { ...(nextConfig || baseConfig), orientation: orient };
+    }
+    if (body.rotation_deg !== undefined) {
+      const rot = Number(body.rotation_deg);
+      if (!TV_ROTATIONS.includes(rot)) return bad('Rotation Must Be 0, 90, Or 270 Degrees');
+      nextConfig = {
+        ...(nextConfig || baseConfig),
+        rotation_deg: rot,
+        ...(rot === 90 || rot === 270 ? { orientation: 'portrait' } : {}),
+      };
+    }
+    if (body.overscan_pct !== undefined) {
+      const rawOver = Number(body.overscan_pct);
+      if (!Number.isFinite(rawOver) || rawOver < 0 || rawOver > 5) {
+        return bad('Overscan Must Be Between 0 And 5 Percent');
+      }
+      nextConfig = { ...(nextConfig || baseConfig), overscan_pct: normalizeOverscanPct(rawOver) };
+    }
+    if (body.identify === true || body.action === 'identify') {
+      nextConfig = { ...(nextConfig || baseConfig), identify_until: Date.now() + 10000 };
     }
     if (body.audio_chimes !== undefined) {
       nextConfig = { ...(nextConfig || baseConfig), audio_chimes: Boolean(body.audio_chimes) };

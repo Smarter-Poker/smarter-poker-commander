@@ -554,6 +554,11 @@ export default function MembersPage() {
     }
   }, [handleScannedIdFields]);
 
+  const handleFlatbedScanOnPageRef = useRef(handleFlatbedScanOnPage);
+  handleFlatbedScanOnPageRef.current = handleFlatbedScanOnPage;
+  const handleScannedIdRecordRef = useRef(handleScannedIdRecord);
+  handleScannedIdRecordRef.current = handleScannedIdRecord;
+
   // Shared tab-wide WebUSB M280 flatbed session (priority 1; AddMemberModal takes priority 10).
   useEffect(() => {
     if (!staff || !isWebUsbSupported()) return undefined;
@@ -570,7 +575,7 @@ export default function MembersPage() {
         }
       },
       onCaptureButton: () => {
-        handleFlatbedScanOnPage();
+        handleFlatbedScanOnPageRef.current?.();
       },
     });
     flatbed.reconnectAuthorized().catch(() => {});
@@ -579,7 +584,7 @@ export default function MembersPage() {
       unsubscribe();
       flatbedScannerRef.current = null;
     };
-  }, [staff, handleFlatbedScanOnPage]);
+  }, [staff]);
 
   // Shared tab-wide Web Serial scanner session (priority 1; AddMemberModal takes priority 10).
   useEffect(() => {
@@ -592,7 +597,7 @@ export default function MembersPage() {
     const unsubscribe = scanner.subscribe({
       priority: 1,
       onPayload: (payload, diag) => {
-        handleScannedIdRecord(payload, diag);
+        handleScannedIdRecordRef.current?.(payload, diag);
       },
       onStatusChange: (next) => {
         setSerialState(next);
@@ -609,7 +614,7 @@ export default function MembersPage() {
       unsubscribe();
       serialScannerRef.current = null;
     };
-  }, [staff, handleScannedIdRecord]);
+  }, [staff]);
 
   const anyScannerConnected = serialState.status === 'connected'
     || flatbedState.status === 'connected'
@@ -673,6 +678,7 @@ export default function MembersPage() {
   useEffect(() => {
     if (!venueId) return undefined;
     const onHardwareScan = (event) => {
+      if (event?.defaultPrevented) return;
       const parsed = event?.detail;
       if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id')) return;
       const code = parsed.code || parsed.raw;
@@ -689,7 +695,11 @@ export default function MembersPage() {
   useEffect(() => {
     if (!venueId || wedgeScanning) return undefined;
     const trimmed = searchInput.trim();
-    if (!trimmed || trimmed === lastAutoScannedRef.current) return undefined;
+    if (!trimmed) {
+      lastAutoScannedRef.current = '';
+      return undefined;
+    }
+    if (trimmed === lastAutoScannedRef.current) return undefined;
     const parsed = classifyHardwareScan(trimmed);
     if (parsed.kind !== 'member_card' || !parsed.code) return undefined;
     const t = setTimeout(() => {
@@ -702,7 +712,7 @@ export default function MembersPage() {
   // USB Barcode / QR Wedge auto-scan directly in the search input
   const handleSearchKeyDown = async (e) => {
     if (e.key !== 'Enter') return;
-    const raw = searchInput.trim();
+    const raw = (e.currentTarget?.value ?? searchInput).trim();
     if (!raw) return;
     if (looksLikeAamva(raw)) {
       e.preventDefault();

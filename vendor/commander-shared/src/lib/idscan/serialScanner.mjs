@@ -332,7 +332,7 @@ export function createSerialScanner({
         }
     };
 
-    const openPort = async (port, requestedBaudRate) => {
+    const openPort = async (port, requestedBaudRate, { silent = false } = {}) => {
         const info = describeSerialPort(port);
         const baudRate = normalizeBaudRate(requestedBaudRate, info.defaultBaudRate);
 
@@ -379,7 +379,7 @@ export function createSerialScanner({
                 usbProductId: null,
             });
             const classified = classifySerialError(err);
-            if (!classified.cancelled && typeof onError === 'function') {
+            if (!silent && !classified.cancelled && typeof onError === 'function') {
                 onError(classified.message);
             }
             return { ok: false, cancelled: classified.cancelled, error: classified.message };
@@ -397,7 +397,7 @@ export function createSerialScanner({
             return await openPort(chosen, baudRate);
         } catch (err) {
             const classified = classifySerialError(err);
-            if (!classified.cancelled && typeof onError === 'function') {
+            if (!silent && !classified.cancelled && typeof onError === 'function') {
                 onError(classified.message);
             }
             return { ok: false, cancelled: classified.cancelled, error: classified.message };
@@ -405,12 +405,18 @@ export function createSerialScanner({
     };
 
     const reconnectAuthorized = async ({ baudRate = null } = {}) => {
+        if (activePort && state.status === 'connected') {
+            return { ok: true, alreadyConnected: true, state: { ...state } };
+        }
         if (!serial || typeof serial.getPorts !== 'function') return { ok: false, none: true };
         try {
             const ports = await serial.getPorts();
             const chosen = selectPreferredPort(ports);
             if (!chosen) return { ok: false, none: true };
-            return await openPort(chosen, baudRate);
+            // Background auto-reconnect must stay quiet when a previously-authorized
+            // USB/Bluetooth serial port is unplugged, busy in another tab, or operating
+            // in Bluetooth HID keyboard mode; explicit connect() still reports errors.
+            return await openPort(chosen, baudRate, { silent: true });
         } catch (_err) {
             return { ok: false, none: true };
         }
