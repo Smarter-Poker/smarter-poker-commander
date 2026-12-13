@@ -86,7 +86,12 @@ for (const width of [320, 390, 1440]) {
     await page.goto('/commander/members');
     const search = page.getByPlaceholder(/^Search By Name/i);
     if (width === 320) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    const searched = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/commander/members' && url.searchParams.get('search') === 'Alexandria';
+    });
     await search.fill('Alexandria');
+    await searched;
     const active = page.getByLabel('Member View');
     await expect(active).toBeHidden();
     await expect(page.getByRole('button', { name: 'Import CSV' })).toBeHidden();
@@ -95,7 +100,7 @@ for (const width of [320, 390, 1440]) {
       const heading = page.getByRole('columnheader', { name: 'Member', exact: true });
       const sort = heading.getByRole('button');
       await expect(sort).toBeVisible();
-      expect((await sort.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await expect.poll(async () => (await sort.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
       await sort.click();
       await expect(heading).toHaveAttribute('aria-sort', 'ascending');
       await sort.click();
