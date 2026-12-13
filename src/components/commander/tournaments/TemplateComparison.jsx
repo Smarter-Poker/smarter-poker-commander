@@ -48,7 +48,7 @@ export default function TemplateComparison({ templates, onLaunch }) {
         ? Array.from(new Set([...Object.keys(facts[0]), ...Object.keys(facts[1])]))
         : [];
     return <details className="cmd-panel p-4">
-        <summary className="cursor-pointer font-semibold">Compare Two Templates Side-By-Side</summary>
+        <summary className="cursor-pointer font-semibold">Compare Two Templates</summary>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 my-3">
             {ids.map((id, i) => <label key={i} className="min-w-0 text-sm">Template {i + 1}
                 <select className="w-full mt-1 p-2 bg-[#132A42] rounded text-white" value={id}
