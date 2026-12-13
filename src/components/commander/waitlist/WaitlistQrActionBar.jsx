@@ -44,6 +44,18 @@ export default function WaitlistQrActionBar({
   const [errorMsg, setErrorMsg] = useState('');
   const waitlistsRef = useRef(waitlists);
   waitlistsRef.current = waitlists;
+  const mountedRef = useRef(true);
+  const inFlightRef = useRef(false);
+  const scanCtrlRef = useRef(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      try { scanCtrlRef.current?.abort(); } catch { /* ignore */ }
+      scanCtrlRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     const onHardwareScan = async (event) => {
@@ -54,6 +66,10 @@ export default function WaitlistQrActionBar({
       const resolvedVenueId = venueId || getVenueId();
       if (!code || !resolvedVenueId) return;
       event.preventDefault();
+      try { scanCtrlRef.current?.abort(); } catch { /* ignore */ }
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      scanCtrlRef.current = ctrl;
+      const signal = ctrl?.signal;
       setBusy(true);
       setErrorMsg('');
       setStatusMsg('');
@@ -62,8 +78,10 @@ export default function WaitlistQrActionBar({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ qr_code: code, venue_id: resolvedVenueId, record_visit: false }),
+          ...(signal ? { signal } : {}),
         });
         const json = await readJson(res);
+        if (signal?.aborted || !mountedRef.current) return;
         const member = apiData(json).member;
         if (!res.ok || !json?.success || !member?.id) {
           playScanTone('error');
@@ -82,15 +100,25 @@ export default function WaitlistQrActionBar({
           message: `Waitlist Desk QR Scan: ${fullName}`,
           memberId: member.id,
         });
-      } catch {
+      } catch (err) {
+        if (err?.name === 'AbortError' || signal?.aborted || !mountedRef.current) return;
         playScanTone('error');
         setErrorMsg('Could Not Verify Member Card');
       } finally {
-        setBusy(false);
+        if (scanCtrlRef.current === ctrl) {
+          scanCtrlRef.current = null;
+        }
+        if (!signal?.aborted && mountedRef.current) {
+          setBusy(false);
+        }
       }
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => {
+      window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+      try { scanCtrlRef.current?.abort(); } catch { /* ignore */ }
+      scanCtrlRef.current = null;
+    };
   }, [venueId]);
 
   if (!scannedMember && !errorMsg && !busy) return null;
@@ -114,6 +142,8 @@ export default function WaitlistQrActionBar({
   const photoUrl = scannedMember?.photo_url || scannedMember?.avatar_url || null;
 
   const handleDirectCheckIn = async (entry) => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setBusy(true);
     setErrorMsg('');
     try {
@@ -127,19 +157,41 @@ export default function WaitlistQrActionBar({
         });
         if (!res.ok) throw new Error('Check-In Failed');
       }
+      if (!mountedRef.current) return;
       playScanTone('success');
       setStatusMsg(`Checked In ${fullName} For ${entry.stakes || ''} ${entry.game_type || ''}`.trim());
       onRefresh?.();
     } catch {
+      if (!mountedRef.current) return;
       playScanTone('error');
       setErrorMsg('Could Not Check In Player');
     } finally {
-      setBusy(false);
+      inFlightRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const handleDirectCall = async (entry) => {
+    if (typeof onCallPlayer !== 'function' || inFlightRef.current) return;
+    inFlightRef.current = true;
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      await onCallPlayer(entry);
+    } catch {
+      if (mountedRef.current) {
+        playScanTone('error');
+        setErrorMsg('Could Not Call Player');
+      }
+    } finally {
+      inFlightRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 
   const handleDirectAdd = async (label) => {
-    if (!scannedMember) return;
+    if (!scannedMember || inFlightRef.current) return;
+    inFlightRef.current = true;
     setBusy(true);
     setErrorMsg('');
     try {
@@ -166,14 +218,17 @@ export default function WaitlistQrActionBar({
         });
         if (!res.ok) throw new Error('Could Not Add Player');
       }
+      if (!mountedRef.current) return;
       playScanTone('success');
       setStatusMsg(`Added ${fullName} To ${label}`);
       onRefresh?.();
     } catch {
+      if (!mountedRef.current) return;
       playScanTone('error');
       setErrorMsg('Could Not Add Player To Waitlist');
     } finally {
-      setBusy(false);
+      inFlightRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -266,7 +321,7 @@ export default function WaitlistQrActionBar({
                           variant="secondary"
                           size="sm"
                           disabled={busy}
-                          onClick={() => onCallPlayer(entry)}
+                          onClick={() => handleDirectCall(entry)}
                         >
                           <Bell className="w-3.5 h-3.5 mr-1 inline" /> Call Player
                         </SatinButton>

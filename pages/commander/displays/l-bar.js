@@ -26,7 +26,8 @@ import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { getVenueId, getStaffData } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
-import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import { getTvCredential, tvCredentialHeaders } from '../../../src/lib/commander/deviceCredentialClient';
+import { apiData, asArray, readJson } from '../../../src/lib/commander/apiShape';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
 import { displayPlayerName } from '../../../src/lib/commander/displayPrivacy';
@@ -45,6 +46,57 @@ function firstParam(val) {
   return String(val || '').trim();
 }
 
+export function mergeLBarTables(boardTables = [], liveGames = []) {
+  const tablesList = asArray(boardTables);
+  const gamesList = asArray(liveGames);
+  const byTableId = new Map();
+  const byGameId = new Map();
+
+  for (const g of gamesList) {
+    if (!g || typeof g !== 'object') continue;
+    if (g.table_id != null && !byTableId.has(String(g.table_id))) {
+      byTableId.set(String(g.table_id), g);
+    }
+    if (g.id != null && !byGameId.has(String(g.id))) {
+      byGameId.set(String(g.id), g);
+    }
+  }
+
+  if (tablesList.length > 0) {
+    return tablesList.map((tbl) => {
+      if (!tbl || typeof tbl !== 'object') return tbl;
+      const liveGame = (tbl.current_game_id != null ? byGameId.get(String(tbl.current_game_id)) : null)
+        || (tbl.id != null ? byTableId.get(String(tbl.id)) : null)
+        || null;
+      const nestedGames = asArray(tbl.commander_games);
+      const activeNested = nestedGames.find((g) => g && String(g.status || '').toLowerCase() !== 'closed') || nestedGames[0] || null;
+      const maxSeats = Number(tbl.max_seats) || Number(liveGame?.max_players) || 9;
+      const currentPlayers = Number.isFinite(Number(tbl.current_players))
+        ? Number(tbl.current_players)
+        : (Number.isFinite(Number(liveGame?.current_players)) ? Number(liveGame.current_players) : 0);
+      return {
+        ...tbl,
+        game_type: tbl.game_type || liveGame?.game_type || activeNested?.game_type || 'NLH',
+        stakes: tbl.stakes || liveGame?.stakes || activeNested?.stakes || '',
+        max_seats: maxSeats,
+        current_players: currentPlayers,
+      };
+    });
+  }
+
+  return gamesList
+    .filter((g) => g && String(g.status || '').toLowerCase() !== 'closed')
+    .map((g) => ({
+      id: g.table_id || g.id,
+      table_number: g.commander_tables?.table_number ?? null,
+      game_type: g.game_type || 'NLH',
+      stakes: g.stakes || '',
+      status: String(g.status || '').toLowerCase() === 'running' ? 'in_use' : 'available',
+      max_seats: Number(g.max_players) || 9,
+      current_players: Number(g.current_players) || 0,
+    }));
+}
+
 export default function SportsLBarDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-displays-l-bar'); }, []);
   const router = useRouter();
@@ -61,21 +113,28 @@ export default function SportsLBarDisplay() {
   const [announcementIdx, setAnnouncementIdx] = useState(0);
   const [now] = useClientNow({ intervalMs: 15000 });
   const mountedRef = useRef(true);
+  const fetchCtrlRef = useRef(null);
 
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    return () => {
+      mountedRef.current = false;
+      try { fetchCtrlRef.current?.abort(); } catch { /* ignore */ }
+      fetchCtrlRef.current = null;
+    };
   }, []);
 
   useEffect(() => {
     try {
       const qVenue = firstParam(router.query.venue_id || router.query.venue);
+      const qDevice = firstParam(router.query.device_id);
       const staff = getStaffData();
-      const resolved = qVenue || getVenueId() || (staff?.venue_id ? String(staff.venue_id) : '');
+      const tvCred = getTvCredential(qDevice || null);
+      const resolved = qVenue || getVenueId() || (staff?.venue_id ? String(staff.venue_id) : '') || (tvCred?.venue_id ? String(tvCred.venue_id) : '');
       if (resolved) setVenueId(resolved);
       if (staff?.venue_name) setVenueName(String(staff.venue_name));
     } catch { /* ignore */ }
-  }, [router.query.venue_id, router.query.venue]);
+  }, [router.query.venue_id, router.query.venue, router.query.device_id]);
 
   useWakeLock();
   const { deviceId, deviceConfig } = useDisplayHeartbeat({
@@ -84,56 +143,81 @@ export default function SportsLBarDisplay() {
   });
   const { staleLabel, markGood } = useTvScreen();
 
-  const fetchBoard = useCallback(async (signal) => {
+  const fetchBoard = useCallback(async () => {
     if (!venueId) return;
-    const opts = signal ? { signal } : {};
+    try { fetchCtrlRef.current?.abort(); } catch { /* ignore */ }
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    fetchCtrlRef.current = ctrl;
+    const signal = ctrl?.signal;
+    const tvHeaders = tvCredentialHeaders(deviceId || null, venueId);
+    const opts = {
+      ...(signal ? { signal } : {}),
+      ...(Object.keys(tvHeaders).length > 0 ? { headers: tvHeaders } : {}),
+    };
+    const encVenue = encodeURIComponent(venueId);
     try {
-      const [boardRes, roomBoardRes, annRes] = await Promise.all([
-        commanderFetch(`/api/commander/waitlist/board?venue_id=${encodeURIComponent(venueId)}`, opts).catch(() => null),
-        commanderFetch(`/api/commander/displays/room-board?venue_id=${encodeURIComponent(venueId)}`, opts).catch(() => null),
-        commanderFetch(`/api/commander/announcements?venue_id=${encodeURIComponent(venueId)}&status=active`, opts).catch(() => null),
+      const [wlBoardRes, roomBoardRes, liveGamesRes, annRes] = await Promise.all([
+        commanderFetch(`/api/commander/displays/room-board?venue_id=${encVenue}&section=waitlist`, opts).catch(() => null),
+        commanderFetch(`/api/commander/displays/room-board?venue_id=${encVenue}&section=supplement`, opts).catch(() => null),
+        commanderFetch(`/api/commander/games/live?venue_id=${encVenue}`, opts).catch(() => null),
+        commanderFetch(`/api/commander/announcements?venue_id=${encVenue}&status=active`, opts).catch(() => null),
+      ]);
+      if (signal?.aborted || !mountedRef.current) return;
+
+      const [wlJson, rbJson, liveJson, aJson] = await Promise.all([
+        wlBoardRes?.ok ? readJson(wlBoardRes) : Promise.resolve(null),
+        roomBoardRes?.ok ? readJson(roomBoardRes) : Promise.resolve(null),
+        liveGamesRes?.ok ? readJson(liveGamesRes) : Promise.resolve(null),
+        annRes?.ok ? readJson(annRes) : Promise.resolve(null),
       ]);
       if (signal?.aborted || !mountedRef.current) return;
 
       let gotAny = false;
-      if (boardRes?.ok) {
-        const json = await boardRes.json().catch(() => null);
-        if (json?.success) {
-          const d = apiData(json);
-          setTables(asArray(d.tables));
-          setWaitlist(asArray(d.waitlist || d.entries));
-          if (d.venue_name) setVenueName(String(d.venue_name));
-          gotAny = true;
-        }
+      const liveGames = liveJson?.success ? asArray(apiData(liveJson).games) : [];
+      let boardAnnouncements = [];
+
+      if (wlJson?.success) {
+        const d = apiData(wlJson);
+        const boardTables = asArray(d.tables);
+        const mergedTables = mergeLBarTables(boardTables, liveGames);
+        setTables(mergedTables);
+        setWaitlist(asArray(d.waitlist || d.entries));
+        const resolvedName = d.settings?.venue_profile?.name || d.venue_name;
+        if (resolvedName) setVenueName(String(resolvedName));
+        boardAnnouncements = asArray(d.announcements).filter((a) => a && (a.title || a.message));
+        gotAny = true;
+      } else if (liveGames.length > 0) {
+        setTables(mergeLBarTables([], liveGames));
+        gotAny = true;
       }
 
-      if (roomBoardRes?.ok) {
-        const rbJson = await roomBoardRes.json().catch(() => null);
-        if (rbJson?.success) {
-          const rb = apiData(rbJson);
-          if (rb.high_hand_leader) {
-            setHighHand(rb.high_hand_leader);
-          } else {
-            const hhRes = await commanderFetch(`/api/commander/high-hands?venue_id=${encodeURIComponent(venueId)}&limit=3`, opts).catch(() => null);
-            if (hhRes?.ok) {
-              const hhFeed = readDisplayHighHand(await hhRes.json().catch(() => null));
-              if (hhFeed?.current) setHighHand(hhFeed.current);
-            }
+      if (rbJson?.success) {
+        const rb = apiData(rbJson);
+        if (rb.high_hand_leader) {
+          setHighHand(rb.high_hand_leader);
+        } else {
+          const hhRes = await commanderFetch(`/api/commander/high-hands?venue_id=${encVenue}&limit=3`, opts).catch(() => null);
+          if (signal?.aborted || !mountedRef.current) return;
+          if (hhRes?.ok) {
+            const hhJson = await readJson(hhRes);
+            if (signal?.aborted || !mountedRef.current) return;
+            const hhFeed = readDisplayHighHand(hhJson);
+            if (hhFeed?.current) setHighHand(hhFeed.current);
           }
-          const jpList = asArray(rb.jackpots);
-          if (jpList.length > 0) setJackpot(jpList[0]);
-          gotAny = true;
         }
+        const jpList = asArray(rb.jackpots);
+        if (jpList.length > 0) setJackpot(jpList[0]);
+        gotAny = true;
       }
 
-      if (annRes?.ok) {
-        const aJson = await annRes.json().catch(() => null);
-        if (aJson?.success) {
-          const ad = apiData(aJson);
-          const list = asArray(ad.announcements).length > 0 ? asArray(ad.announcements) : asArray(aJson.data);
-          setAnnouncements(list.filter((a) => a && (a.title || a.message)));
-          gotAny = true;
-        }
+      if (aJson?.success) {
+        const ad = apiData(aJson);
+        const list = asArray(ad.announcements).length > 0 ? asArray(ad.announcements) : asArray(aJson.data);
+        const filtered = list.filter((a) => a && (a.title || a.message));
+        setAnnouncements(filtered.length > 0 ? filtered : boardAnnouncements);
+        gotAny = true;
+      } else if (boardAnnouncements.length > 0) {
+        setAnnouncements(boardAnnouncements);
       }
 
       if (gotAny) markGood();
@@ -141,17 +225,20 @@ export default function SportsLBarDisplay() {
       if (err?.name !== 'AbortError') {
         console.warn('[displays/l-bar]', err?.message || err);
       }
+    } finally {
+      if (fetchCtrlRef.current === ctrl) {
+        fetchCtrlRef.current = null;
+      }
     }
-  }, [venueId, markGood]);
+  }, [venueId, deviceId, markGood]);
 
   useEffect(() => {
     if (!venueId) return undefined;
-    const ctrl = new AbortController();
-    fetchBoard(ctrl.signal);
-    const poll = setInterval(() => fetchBoard(ctrl.signal), 15000);
+    fetchBoard();
+    const poll = setInterval(() => fetchBoard(), 15000);
     return () => {
-      ctrl.abort();
       clearInterval(poll);
+      try { fetchCtrlRef.current?.abort(); } catch { /* ignore */ }
     };
   }, [venueId, fetchBoard]);
 

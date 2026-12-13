@@ -3,7 +3,7 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { AlertTriangle, Award, Copy, Printer, Sparkles, TrendingUp, Users } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiData, apiError } from '../../../lib/commander/apiShape';
+import { apiData, apiError, readJson } from '../../../lib/commander/apiShape';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import {
   buildRewardRulesFromTemplate,
@@ -34,7 +34,7 @@ const buttonStyle = 'sd-button';
 
 async function loadRewards(path, options) {
   const res = await commanderFetch(path, options);
-  const json = await res.json().catch(() => ({}));
+  const json = await readJson(res);
   const payload = apiData(json);
   if (!res.ok || !json?.success || !payload) {
     throw new Error(apiError(json, 'Could Not Verify Venue Rewards'));

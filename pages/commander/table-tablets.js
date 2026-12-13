@@ -2498,7 +2498,7 @@ const headers = { 'Content-Type': 'application/json' };
         const nameMaxWidth = sp(isFullscreen ? 140 : 110, 40);
 
         return (
-            <div style={clubArenaRoomStyle({ position: 'relative', width: '100%', paddingBottom: isFullscreen ? '52%' : '64%', overflow: isFullscreen ? 'visible' : 'hidden', borderRadius: isFullscreen ? 0 : 12 })}>
+            <div data-dark-surface="true" style={clubArenaRoomStyle({ position: 'relative', width: '100%', paddingBottom: isFullscreen ? '52%' : '64%', overflow: isFullscreen ? 'visible' : 'hidden', borderRadius: isFullscreen ? 0 : 12 })}>
                 <div className={SEAT_BOX_CLASS} style={{ ...SEAT_BOX_STYLE, position: 'absolute', top: 0, left: 0, right: 0, aspectRatio: '1 / 1', marginTop: isFullscreen ? '-20%' : '-16%' }}>
                     {/* Club Arena table skin (felt + rail) */}
                     <ClubArenaTableFelt />
@@ -3034,7 +3034,7 @@ const headers = { 'Content-Type': 'application/json' };
                                 <Link2 size={16} color="#1054AE" aria-hidden="true" />
                                 <span style={{ fontSize: 14, fontWeight: 700 }}>Tablet Assignment</span>
                             </div>
-                            {showAssignPanel ? <ChevronUp size={16} color="#BDD0E2" aria-hidden="true" /> : <ChevronDown size={16} color="#BDD0E2" aria-hidden="true" />}
+                            {showAssignPanel ? <ChevronUp size={16} style={{ color: 'var(--sd-silver, #BDD0E2)' }} aria-hidden="true" /> : <ChevronDown size={16} style={{ color: 'var(--sd-silver, #BDD0E2)' }} aria-hidden="true" />}
                         </button>
                         {showAssignPanel && (
                             <TabletFleetPanels
@@ -3096,6 +3096,7 @@ const headers = { 'Content-Type': 'application/json' };
 
                                             return (
                                                 <div key={table.id || tNum}
+                                                    data-dark-surface="true"
                                                     onClick={() => setFullscreenTable(table)}
                                                     style={{
                                                         background: '#1a1a2e', border: '2px solid rgba(16, 84, 174,0.5)', borderRadius: 16,
@@ -3160,6 +3161,7 @@ const headers = { 'Content-Type': 'application/json' };
 
                                             return (
                                                 <div key={table.id || tNum}
+                                                    data-dark-surface="true"
                                                     onClick={() => setFullscreenTable(table)}
                                                     style={{
                                                         background: '#1a1a2e', border: '2px solid rgba(16, 84, 174,0.3)', borderRadius: 16,

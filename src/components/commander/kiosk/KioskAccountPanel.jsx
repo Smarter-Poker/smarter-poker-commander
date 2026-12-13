@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { titleCase } from '../../../lib/commander/formatters';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiError } from '../../../lib/commander/apiShape';
+import { apiError, readJson } from '../../../lib/commander/apiShape';
 import { classifySeatTimeState } from '../../../lib/commander/timeAlertEngine';
 import { KioskIcon } from './KioskChrome';
 import { SatinButton } from '../shared/Satin';
@@ -33,8 +33,8 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab
   const alive = useRef(true);
   const request = async (action, fields) => {
     const response = await commanderFetch('/api/commander/kiosk/account', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader }, body: JSON.stringify({ venue_id: venueId, qr_code: cardToken, action, ...(fields ? { profile: fields } : {}) }) });
-    const json = await response.json().catch(() => ({}));
-    if (!response.ok || !json.success) throw new Error(apiError(json, 'Could Not Open Your Account'));
+    const json = await readJson(response);
+    if (!response.ok || !json?.success) throw new Error(apiError(json, 'Could Not Open Your Account'));
     return json.data;
   };
   useEffect(() => {
