@@ -114,7 +114,7 @@ describe('Always-Desktop TV Viewport Math & Smart TV Detection', () => {
   });
 
   it('emits desktop viewport meta only on live non-preview/non-manage TV display routes', () => {
-    expect(TV_VIEWPORT_ROUTES).toHaveLength(13);
+    expect(TV_VIEWPORT_ROUTES).toHaveLength(15);
     for (const route of TV_VIEWPORT_ROUTES) {
       expect(isTvViewportRoute(route), route).toBe(true);
       expect(shouldUseDesktopTvViewport(route), route).toBe(true);

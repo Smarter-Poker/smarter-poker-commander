@@ -52,6 +52,16 @@ export function clearDeviceCredential(venueId, tableNumber) {
   }
 }
 
+/** Store a freshly minted floor device credential (e.g. from /tv code pairing). */
+export function storeDeviceCredential(venueId, token, expiresAt = null, tableNumber = null) {
+  const key = slot(venueId, tableNumber);
+  if (!key || typeof token !== 'string' || !token.trim()) return false;
+  const all = readAll();
+  all[key] = { token: token.trim(), expires_at: expiresAt || null };
+  writeAll(all);
+  return getDeviceCredential(venueId, tableNumber) === token.trim();
+}
+
 /** Headers for a tablet poll: the device credential when this tablet is paired, else nothing. */
 export function deviceCredentialHeaders(venueId, tableNumber) {
   const token = getDeviceCredential(venueId, tableNumber);

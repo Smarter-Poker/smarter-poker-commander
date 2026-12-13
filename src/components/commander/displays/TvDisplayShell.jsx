@@ -89,19 +89,30 @@ export default function TvDisplayShell({
   // and BEFORE child useEffect/ResizeObserver hooks run (e.g. Waitlist row/page
   // calculation), preventing cold-boot layout jumps while the dynamic
   // `TvViewportFitController` chunk finishes loading.
+  const cfgRotationDeg = deviceConfig?.config?.rotation_deg;
+  const cfgOverscanPct = deviceConfig?.config?.overscan_pct;
   useIsomorphicLayoutEffect(() => {
     if (disabled || typeof document === 'undefined' || typeof window === 'undefined') return;
     const viewportEl = document.querySelector('[data-tv-stage-viewport]');
     const canvasEl = document.querySelector('[data-tv-stage-canvas]');
     if (!viewportEl || !canvasEl) return;
+    let queryRot = null;
+    let queryOver = null;
+    try {
+      const params = new URLSearchParams(window.location.search || '');
+      queryRot = params.get('rotation');
+      queryOver = params.get('overscan');
+    } catch { /* ignore */ }
     applyTvStageFitToElements({
       viewportEl,
       canvasEl,
       orientation,
+      rotationDeg: queryRot != null && queryRot !== '' ? queryRot : cfgRotationDeg,
+      overscanPct: queryOver != null && queryOver !== '' ? queryOver : cfgOverscanPct,
       isPreview,
       userAgent: window.navigator?.userAgent || '',
     });
-  }, [disabled, orientation, isPreview]);
+  }, [disabled, orientation, isPreview, cfgRotationDeg, cfgOverscanPct]);
 
   // Periodic OLED burn-in shift step ONLY when burnInShift is enabled
   const [shiftStep, setShiftStep] = useState(0);

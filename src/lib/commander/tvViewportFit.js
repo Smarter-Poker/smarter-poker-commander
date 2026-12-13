@@ -1,5 +1,6 @@
 /**
- * Always-Desktop Real-Time TV Display Viewport Fitter & Fullscreen Utilities
+ * Always-Desktop Real-Time TV Display Viewport Fitter, Rotation, Overscan,
+ * Audio Unlock, Burn-In Orbit, Remote Key Map & Fullscreen Utilities
  *
  * Keeps every Club Commander wall TV display rendered in full 1920x1080 desktop
  * layout (or 1080x1920 explicit portrait) fitted 100% edge-to-edge inside the
@@ -7,17 +8,25 @@
  *  - Roku TV / Hisense / Fire TV Stick (Amazon Silk 960x540 fullscreen or
  *    ~960x484 with Silk toolbar visible; 4K DPR=3 640x360)
  *  - 720p TVs & laptops (1280x720, 1366x768)
- *  - 1080p TVs (1920x1080 -> 1:1 native, zero transform)
+ *  - 1080p TVs (1920x1080 -> 1:1 native, zero transform when unrotated/0% overscan)
  *  - 4K TVs at dpr=1 (3840x2160 -> crisp 2x scale)
  *  - Portrait wall TVs (1080x1920 native, 540x960 Fire TV portrait scaled 0.5x)
+ *  - Software 90deg / 270deg GPU rotation for Fire TV Sticks plugged into
+ *    vertically mounted portrait wall TVs (Fire OS lacks HDMI portrait output)
+ *  - Remote per-TV overscan / bezel safe-area calibration (0%..5%)
+ *  - Subtle +-4px burn-in pixel orbit for 24/7 never-sleep wall panels
  *  - Live dynamic resizing when browser chrome hides/shows, fullscreen toggles,
- *    or the window/TV orientation changes.
+ *    or TV orientation/rotation/overscan changes.
  */
 
 export const TV_LANDSCAPE_REF = Object.freeze({ width: 1920, height: 1080 });
 export const TV_PORTRAIT_REF = Object.freeze({ width: 1080, height: 1920 });
+export const TV_ROTATIONS = Object.freeze([0, 90, 270]);
+export const TV_OVERSCAN_STEPS = Object.freeze([0, 1, 2, 2.5, 3, 4, 5]);
+export const TV_REMOTE_FONT_SCALES = Object.freeze([1, 1.12, 1.25]);
 
 export const TV_VIEWPORT_ROUTES = Object.freeze([
+  '/tv',
   '/commander/displays/waitlist',
   '/commander/displays/combined',
   '/commander/displays/promotions',
@@ -27,6 +36,7 @@ export const TV_VIEWPORT_ROUTES = Object.freeze([
   '/commander/displays/announcements',
   '/commander/displays/floor-wallboard',
   '/commander/displays/cashier-customer',
+  '/commander/displays/live-clock',
   '/commander/tournaments/[id]/clock-display',
   '/commander/tournaments/[id]/seating-display',
   '/commander/tournaments/[id]/structure-display',
@@ -46,6 +56,14 @@ const FULLSCREEN_TRIGGER_KEYS = new Set([
   'F',
 ]);
 
+const HUD_TRIGGER_KEYS = new Set([
+  'ContextMenu',
+  'Menu',
+  'Info',
+  'i',
+  'I',
+]);
+
 const INTERACTIVE_SELECTOR = [
   'button',
   'a[href]',
@@ -60,6 +78,36 @@ const INTERACTIVE_SELECTOR = [
   '[role="combobox"]',
   '[contenteditable="true"]',
 ].join(',');
+
+// 8-point subtle +-4px diamond/square orbit for 24/7 LCD/OLED burn-in protection.
+const BURN_IN_ORBIT_POINTS = Object.freeze([
+  Object.freeze({ x: 0, y: 0 }),
+  Object.freeze({ x: 3, y: 0 }),
+  Object.freeze({ x: 4, y: 3 }),
+  Object.freeze({ x: 0, y: 4 }),
+  Object.freeze({ x: -3, y: 3 }),
+  Object.freeze({ x: -4, y: 0 }),
+  Object.freeze({ x: -3, y: -3 }),
+  Object.freeze({ x: 0, y: -4 }),
+]);
+
+/** Normalize software TV rotation degrees to 0, 90 (CW), or 270 (CCW). */
+export function normalizeTvRotation(value) {
+  const raw = Array.isArray(value) ? value[0] : value;
+  const n = Number(raw);
+  if (n === 90) return 90;
+  if (n === 270 || n === -90) return 270;
+  return 0;
+}
+
+/** Normalize overscan safe-area inset percentage to [0, 5] in 0.5% steps. */
+export function normalizeOverscanPct(value) {
+  const raw = Array.isArray(value) ? value[0] : value;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  const clamped = Math.min(5, Math.max(0, n));
+  return Math.round(clamped * 2) / 2;
+}
 
 /** True when the route is opened in staff preview mode (?preview=1 or true). */
 export function isPreviewQuery(query = {}) {
@@ -107,31 +155,36 @@ export function shouldUseDesktopTvViewport(pathname, query = {}) {
 
 /**
  * Detect Amazon Fire TV / Silk, Roku / Hisense, Samsung Tizen, LG webOS,
- * Android TV / Google TV, Chromecast, and common Smart TV browsers.
+ * Android TV / Google TV, Chromecast, native CommanderTvKiosk APK, and common Smart TV browsers.
  */
 export function isTvBrowserUserAgent(ua = '') {
   const s = String(ua || '');
   if (!s) return false;
-  return /Silk\/|\bAFT[A-Z0-9]+\b|FireTV|Fire TV|SmartTV|SMART-TV|Tizen|Web0S|webOS|Android TV|GoogleTV|BRAVIA|CrKey|Roku|Hisense|VIDAA|Viera|NetCast|Philips|Xbox|PlayStation/i.test(s);
+  return /Silk\/|\bAFT[A-Z0-9]+\b|FireTV|Fire TV|SmartTV|SMART-TV|Tizen|Web0S|webOS|Android TV|GoogleTV|BRAVIA|CrKey|Roku|Hisense|VIDAA|Viera|NetCast|Philips|Xbox|PlayStation|CommanderTvKiosk/i.test(s);
 }
 
 /**
- * Compute real-time stage dimensions and scale factor so the display canvas
- * fills 100% of (viewportWidth x viewportHeight) edge-to-edge in always-desktop
- * mode with zero clipping, zero black bars, and zero scrolling.
+ * Compute real-time stage dimensions, scale, rotation, and overscan inset so
+ * the display canvas fills 100% of (viewportWidth x viewportHeight) edge-to-edge
+ * in always-desktop mode with zero clipping, zero black bars, and zero scrolling.
  */
 export function computeTvViewportFit({
   viewportWidth,
   viewportHeight,
   orientation = 'landscape',
+  rotationDeg = 0,
+  overscanPct = 0,
   enabled = true,
   forceDesktop = false,
 } = {}) {
   const vw = Number(viewportWidth) || 0;
   const vh = Number(viewportHeight) || 0;
-  const normalizedOrientation = String(orientation || '').trim().toLowerCase() === 'portrait'
+  const rot = normalizeTvRotation(rotationDeg);
+  const overscan = normalizeOverscanPct(overscanPct);
+  const rotated = rot === 90 || rot === 270;
+  const normalizedOrientation = rotated
     ? 'portrait'
-    : 'landscape';
+    : (String(orientation || '').trim().toLowerCase() === 'portrait' ? 'portrait' : 'landscape');
 
   if (!enabled || vw <= 0 || vh <= 0) {
     return {
@@ -141,11 +194,47 @@ export function computeTvViewportFit({
       stageHeight: vh,
       orientation: normalizedOrientation,
       isDesktop: false,
+      rotationDeg: rot,
+      overscanPct: overscan,
+      offsetX: 0,
+      offsetY: 0,
+      transform: '',
+    };
+  }
+
+  // Apply symmetric overscan bezel safe-area inset when calibrated (> 0%).
+  const insetX = overscan > 0 ? Number(((vw * overscan) / 100).toFixed(2)) : 0;
+  const insetY = overscan > 0 ? Number(((vh * overscan) / 100).toFixed(2)) : 0;
+  const effW = Math.max(1, vw - insetX * 2);
+  const effH = Math.max(1, vh - insetY * 2);
+
+  // Software 90deg / 270deg GPU rotation: render a 1080x1920 portrait canvas
+  // rotated cleanly into the landscape HDMI viewport (e.g. 960x540 or 1920x1080).
+  if (rotated) {
+    const ref = TV_PORTRAIT_REF;
+    const rawScale = Math.min(effW / ref.height, effH / ref.width);
+    const stageWidth = Number((effH / rawScale).toFixed(2));
+    const stageHeight = Number((effW / rawScale).toFixed(2));
+    const scale = Number(rawScale.toFixed(6));
+    const tx = rot === 90 ? Number((insetX + effW).toFixed(2)) : insetX;
+    const ty = rot === 90 ? insetY : Number((insetY + effH).toFixed(2));
+    return {
+      mode: 'scaled',
+      scale,
+      stageWidth,
+      stageHeight,
+      orientation: 'portrait',
+      isDesktop: false,
+      rotationDeg: rot,
+      overscanPct: overscan,
+      offsetX: insetX,
+      offsetY: insetY,
+      transform: `translate(${tx}px, ${ty}px) rotate(${rot}deg) scale(${scale})`,
     };
   }
 
   const explicitPortrait = normalizedOrientation === 'portrait';
-  if (!explicitPortrait && !forceDesktop && vh > vw) {
+  if (!explicitPortrait && !forceDesktop && vh > vw && overscan === 0) {
     // Portrait phone/tablet preview (e.g. 390x844 or 768x1024): keep native responsive layout.
     return {
       mode: 'native',
@@ -154,11 +243,16 @@ export function computeTvViewportFit({
       stageHeight: vh,
       orientation: 'portrait',
       isDesktop: false,
+      rotationDeg: 0,
+      overscanPct: 0,
+      offsetX: 0,
+      offsetY: 0,
+      transform: '',
     };
   }
 
   const ref = explicitPortrait ? TV_PORTRAIT_REF : TV_LANDSCAPE_REF;
-  const rawScale = Math.min(vw / ref.width, vh / ref.height);
+  const rawScale = Math.min(effW / ref.width, effH / ref.height);
   if (!Number.isFinite(rawScale) || rawScale <= 0) {
     return {
       mode: 'native',
@@ -167,12 +261,17 @@ export function computeTvViewportFit({
       stageHeight: vh,
       orientation: explicitPortrait ? 'portrait' : 'landscape',
       isDesktop: !explicitPortrait,
+      rotationDeg: 0,
+      overscanPct: overscan,
+      offsetX: 0,
+      offsetY: 0,
+      transform: '',
     };
   }
 
-  // Exact 1:1 native viewport (e.g. 1920x1080 landscape or 1080x1920 portrait):
-  // avoid unnecessary CSS transform so browser compositing stays 100% native.
-  if (Math.abs(rawScale - 1) < 0.005) {
+  // Exact 1:1 native viewport with 0% overscan (e.g. 1920x1080 landscape or
+  // 1080x1920 portrait): avoid CSS transform so browser compositing stays native.
+  if (overscan === 0 && Math.abs(rawScale - 1) < 0.005) {
     return {
       mode: 'native',
       scale: 1,
@@ -180,18 +279,33 @@ export function computeTvViewportFit({
       stageHeight: vh,
       orientation: explicitPortrait ? 'portrait' : 'landscape',
       isDesktop: !explicitPortrait,
+      rotationDeg: 0,
+      overscanPct: 0,
+      offsetX: 0,
+      offsetY: 0,
+      transform: '',
     };
   }
 
-  const stageWidth = Number((vw / rawScale).toFixed(2));
-  const stageHeight = Number((vh / rawScale).toFixed(2));
+  const scale = Number(rawScale.toFixed(6));
+  const stageWidth = Number((effW / rawScale).toFixed(2));
+  const stageHeight = Number((effH / rawScale).toFixed(2));
+  const transform = overscan > 0
+    ? `translate(${insetX}px, ${insetY}px) scale(${scale})`
+    : `scale(${scale})`;
+
   return {
     mode: 'scaled',
-    scale: Number(rawScale.toFixed(6)),
+    scale,
     stageWidth,
     stageHeight,
     orientation: explicitPortrait ? 'portrait' : 'landscape',
     isDesktop: !explicitPortrait,
+    rotationDeg: 0,
+    overscanPct: overscan,
+    offsetX: insetX,
+    offsetY: insetY,
+    transform,
   };
 }
 
@@ -222,6 +336,121 @@ export function resolveWaitlistColumnCount({
   return 4;
 }
 
+/**
+ * Return the subtle +-4px pixel-orbit offset for a given orbit step index.
+ */
+export function computeBurnInOrbit(stepIndex = 0) {
+  const n = Number.isFinite(Number(stepIndex)) ? Math.abs(Math.floor(Number(stepIndex))) : 0;
+  return BURN_IN_ORBIT_POINTS[n % BURN_IN_ORBIT_POINTS.length];
+}
+
+/**
+ * Unlock browser WebAudio (AudioContext) and speechSynthesis inside a user
+ * gesture (e.g. Fire TV remote OK press for fullscreen) so tournament clock
+ * horns and PA callouts play cleanly without a second interaction.
+ * Safe no-op on SSR or browsers without WebAudio.
+ */
+let _unlockedAudioCtx = null;
+export function unlockTvAudio(win = typeof window !== 'undefined' ? window : null) {
+  if (!win) return false;
+  let unlocked = false;
+  try {
+    const AudioCtx = win.AudioContext || win.webkitAudioContext;
+    if (typeof AudioCtx === 'function') {
+      const ctx = _unlockedAudioCtx && _unlockedAudioCtx.state !== 'closed'
+        ? _unlockedAudioCtx
+        : new AudioCtx();
+      _unlockedAudioCtx = ctx;
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        Promise.resolve(ctx.resume()).catch(() => {});
+      }
+      if (typeof ctx.createBuffer === 'function' && typeof ctx.createBufferSource === 'function') {
+        const buffer = ctx.createBuffer(1, 1, 22050);
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        src.connect(ctx.destination);
+        if (typeof src.start === 'function') src.start(0);
+      }
+      unlocked = true;
+    }
+  } catch {
+    // ignore restricted WebAudio environments
+  }
+  try {
+    if (win.speechSynthesis && typeof win.speechSynthesis.getVoices === 'function') {
+      win.speechSynthesis.getVoices();
+      unlocked = true;
+    }
+  } catch {
+    // ignore
+  }
+  return unlocked;
+}
+
+/**
+ * Determine whether a wall TV should perform its once-per-day quiet closed-hours
+ * memory refresh (keeps 1 GB Fire Sticks fresh across weeks of 24/7 operation).
+ */
+export function shouldRunQuietOvernightRefresh({
+  now = new Date(),
+  closedStart = '',
+  closedEnd = '',
+  timeZone = 'America/Chicago',
+  lastRefreshDateKey = '',
+  isOnline = true,
+  isQuiet = true,
+  dimmed = false,
+} = {}) {
+  if (!isOnline || !isQuiet) return { shouldRefresh: false, dateKey: '' };
+  if (!dimmed && (!closedStart || !closedEnd)) return { shouldRefresh: false, dateKey: '' };
+
+  let dateKey = '';
+  let localMinutes = -1;
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timeZone || 'America/Chicago',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(now);
+    const get = (t) => parts.find((p) => p.type === t)?.value || '';
+    dateKey = `${get('year')}-${get('month')}-${get('day')}`;
+    const h = Number(get('hour')) % 24;
+    const m = Number(get('minute'));
+    localMinutes = h * 60 + m;
+  } catch {
+    return { shouldRefresh: false, dateKey: '' };
+  }
+
+  if (!dateKey || lastRefreshDateKey === dateKey) {
+    return { shouldRefresh: false, dateKey };
+  }
+
+  if (dimmed) {
+    return { shouldRefresh: true, dateKey };
+  }
+
+  const parseHHMM = (s) => {
+    const m = /^(\d{2}):(\d{2})$/.exec(String(s || '').trim());
+    if (!m) return -1;
+    const hh = Number(m[1]);
+    const mm = Number(m[2]);
+    return hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 ? hh * 60 + mm : -1;
+  };
+  const startMin = parseHHMM(closedStart);
+  const endMin = parseHHMM(closedEnd);
+  if (startMin < 0 || endMin < 0 || startMin === endMin) {
+    return { shouldRefresh: false, dateKey };
+  }
+  const inClosed = startMin < endMin
+    ? (localMinutes >= startMin && localMinutes < endMin)
+    : (localMinutes >= startMin || localMinutes < endMin);
+  return { shouldRefresh: inClosed, dateKey };
+}
+
 /** True when the browser is currently running fullscreen or standalone kiosk PWA. */
 export function isFullscreenActive(doc, win) {
   if (doc) {
@@ -239,6 +468,7 @@ export function isFullscreenActive(doc, win) {
       if (win.matchMedia?.('(display-mode: fullscreen)')?.matches) return true;
       if (win.matchMedia?.('(display-mode: standalone)')?.matches) return true;
       if (win.navigator?.standalone) return true;
+      if (win.__COMMANDER_NATIVE_TV_KIOSK__ === true) return true;
     } catch {
       // ignore matchMedia errors on restricted environments
     }
@@ -270,7 +500,6 @@ export async function requestElementFullscreen(el) {
         await el.requestFullscreen({ navigationUI: 'hide' });
         return true;
       } catch (err) {
-        // Older engines reject options bags with TypeError; retry bare call once.
         if (err && err.name === 'TypeError') {
           await el.requestFullscreen();
           return true;
@@ -303,6 +532,19 @@ export function isFullscreenTriggerKey(key) {
   return FULLSCREEN_TRIGGER_KEYS.has(String(key || ''));
 }
 
+/** Classify a Fire TV remote / keyboard key into a clean TV wall action. */
+export function classifyTvRemoteKey(key) {
+  const k = String(key || '');
+  if (FULLSCREEN_TRIGGER_KEYS.has(k)) return 'fullscreen';
+  if (HUD_TRIGGER_KEYS.has(k)) return 'hud';
+  if (k === 'ArrowRight' || k === 'ChannelUp') return 'next';
+  if (k === 'ArrowLeft' || k === 'ChannelDown') return 'prev';
+  if (k === 'ArrowUp') return 'scale_up';
+  if (k === 'ArrowDown') return 'scale_down';
+  if (k === 'MediaFastForward' || k === 'MediaRewind') return 'refresh';
+  return null;
+}
+
 /**
  * Skip global click-to-fullscreen when the user intentionally clicked an
  * interactive control (e.g. page navigation, search box, print, TD clock control),
@@ -314,9 +556,7 @@ export function shouldSkipGestureFullscreenTarget(target) {
   return Boolean(target.closest(INTERACTIVE_SELECTOR));
 }
 
-/**
- * Read live visible dimensions of the TV stage viewport container.
- */
+/** Read live visible dimensions of the TV stage viewport container. */
 export function readLiveTvViewportSize(viewportEl, win = typeof window !== 'undefined' ? window : null, doc = typeof document !== 'undefined' ? document : null) {
   if (!win) return { width: 0, height: 0 };
   const rect = viewportEl?.getBoundingClientRect?.();
@@ -339,16 +579,18 @@ export function readLiveTvViewportSize(viewportEl, win = typeof window !== 'unde
 }
 
 /**
- * Synchronously apply Always-Desktop TV stage dimensions and scale transform to
- * the `_app.js` `[data-tv-stage-viewport]` / `[data-tv-stage-canvas]` nodes.
- * Shared by `TvDisplayShell` (synchronous pre-paint `useLayoutEffect` so Frame 1
- * is already scaled before `waitlist.js` measures rows/columns) and
- * `TvViewportFitController` (live ResizeObserver/fullscreen/print updates).
+ * Synchronously apply Always-Desktop TV stage dimensions, rotation, overscan,
+ * and scale transform to the `_app.js` `[data-tv-stage-viewport]` /
+ * `[data-tv-stage-canvas]` nodes. Shared by `TvDisplayShell` (synchronous
+ * pre-paint `useLayoutEffect` so Frame 1 is already scaled before `waitlist.js`
+ * measures rows/columns) and `TvViewportFitController` (live observer updates).
  */
 export function applyTvStageFitToElements({
   viewportEl,
   canvasEl,
   orientation = 'landscape',
+  rotationDeg = 0,
+  overscanPct = 0,
   isPreview = false,
   userAgent = '',
   isPrinting = false,
@@ -356,10 +598,14 @@ export function applyTvStageFitToElements({
   doc = typeof document !== 'undefined' ? document : null,
 } = {}) {
   if (!viewportEl || !canvasEl) return null;
+  const html = doc?.documentElement || null;
 
   if (isPrinting) {
     canvasEl.dataset.tvStageCanvas = 'native';
     delete canvasEl.dataset.tvDesktop;
+    delete canvasEl.dataset.tvStageRotation;
+    delete canvasEl.dataset.tvStageOverscan;
+    if (html) delete html.dataset.tvRotated;
     canvasEl.style.width = '';
     canvasEl.style.height = '';
     canvasEl.style.transform = '';
@@ -373,9 +619,12 @@ export function applyTvStageFitToElements({
   const { width, height } = readLiveTvViewportSize(viewportEl, win, doc);
   if (width <= 0 || height <= 0) return null;
 
+  const rotDeg = normalizeTvRotation(rotationDeg);
+  const overPct = normalizeOverscanPct(overscanPct);
   const isTvUa = isTvBrowserUserAgent(userAgent || win?.navigator?.userAgent || '');
   const isBelowHeader = viewportEl.dataset?.tvStageViewport === 'below-header';
-  const fit = isBelowHeader && width >= TV_LANDSCAPE_REF.width
+
+  const fit = isBelowHeader && width >= TV_LANDSCAPE_REF.width && rotDeg === 0 && overPct === 0
     ? {
         mode: 'native',
         scale: 1,
@@ -383,11 +632,18 @@ export function applyTvStageFitToElements({
         stageHeight: height,
         orientation: orientation === 'portrait' ? 'portrait' : 'landscape',
         isDesktop: orientation !== 'portrait',
+        rotationDeg: 0,
+        overscanPct: 0,
+        offsetX: 0,
+        offsetY: 0,
+        transform: '',
       }
     : computeTvViewportFit({
         viewportWidth: width,
         viewportHeight: height,
         orientation,
+        rotationDeg: rotDeg,
+        overscanPct: overPct,
         enabled: true,
         forceDesktop: !isPreview && isTvUa,
       });
@@ -395,6 +651,8 @@ export function applyTvStageFitToElements({
   canvasEl.dataset.tvStageCanvas = fit.mode === 'scaled' ? 'scaled' : 'native';
   canvasEl.dataset.tvStageOrientation = fit.orientation;
   canvasEl.dataset.tvStageScale = String(fit.scale);
+  canvasEl.dataset.tvStageRotation = String(fit.rotationDeg || 0);
+  canvasEl.dataset.tvStageOverscan = String(fit.overscanPct || 0);
   if (fit.isDesktop) {
     canvasEl.dataset.tvDesktop = '1';
   } else {
@@ -403,11 +661,19 @@ export function applyTvStageFitToElements({
   canvasEl.style.setProperty('--tv-stage-w', `${fit.stageWidth}px`);
   canvasEl.style.setProperty('--tv-stage-h', `${fit.stageHeight}px`);
 
+  if (html) {
+    if (fit.rotationDeg === 90 || fit.rotationDeg === 270) {
+      html.dataset.tvRotated = String(fit.rotationDeg);
+    } else {
+      delete html.dataset.tvRotated;
+    }
+  }
+
   if (fit.mode === 'scaled') {
     canvasEl.style.setProperty('--commander-public-viewport', `${fit.stageHeight}px`);
     canvasEl.style.width = `${fit.stageWidth}px`;
     canvasEl.style.height = `${fit.stageHeight}px`;
-    canvasEl.style.transform = `scale(${fit.scale})`;
+    canvasEl.style.transform = fit.transform || `scale(${fit.scale})`;
     canvasEl.style.transformOrigin = '0 0';
   } else {
     canvasEl.style.removeProperty('--commander-public-viewport');
@@ -417,13 +683,18 @@ export function applyTvStageFitToElements({
     canvasEl.style.transformOrigin = '';
   }
 
-  return fit;
+  return { fit, width, height };
 }
 
 export default {
   TV_LANDSCAPE_REF,
   TV_PORTRAIT_REF,
+  TV_ROTATIONS,
+  TV_OVERSCAN_STEPS,
+  TV_REMOTE_FONT_SCALES,
   TV_VIEWPORT_ROUTES,
+  normalizeTvRotation,
+  normalizeOverscanPct,
   isPreviewQuery,
   isManageQuery,
   isOverlayQuery,
@@ -431,13 +702,17 @@ export default {
   shouldUseDesktopTvViewport,
   isTvBrowserUserAgent,
   computeTvViewportFit,
-  readLiveTvViewportSize,
-  applyTvStageFitToElements,
   resolveWaitlistColumnCount,
+  computeBurnInOrbit,
+  unlockTvAudio,
+  shouldRunQuietOvernightRefresh,
   isFullscreenActive,
   supportsFullscreenApi,
   requestElementFullscreen,
   requestFullscreenForTv,
   isFullscreenTriggerKey,
+  classifyTvRemoteKey,
   shouldSkipGestureFullscreenTarget,
+  readLiveTvViewportSize,
+  applyTvStageFitToElements,
 };
