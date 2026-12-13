@@ -67,6 +67,7 @@ import {
   autoPrintEnrollmentDocs,
   autoPrintMemberCard,
   getMemberCardPrintPrefs,
+  setMemberCardPrintPrefs,
 } from '../../../lib/commander/memberCardPrint';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
@@ -231,20 +232,36 @@ function accountLinkSmsNote(accountLink) {
   if (accountLink.sms_suppressed || accountLink.sms_reason === 'sms_suppressed') {
     return 'SMS Skipped: Carrier Refused This Number';
   }
-  if (accountLink.sms_reason === 'sms_opted_out') {
+  if (accountLink.sms_opted_out || accountLink.sms_reason === 'sms_opted_out') {
     return 'SMS Skipped: Number Opted Out';
   }
   if (accountLink.sms_reason === 'sms_rate_limited') {
     return 'SMS Skipped: Rate Limit Reached';
   }
+  if (accountLink.sms_reason === 'venue_sms_disabled') {
+    return 'SMS Skipped: Club SMS Notifications Disabled';
+  }
   if (accountLink.sms_reason === 'destination_blocked' || accountLink.sms_reason === 'invalid_phone') {
     return 'SMS Skipped: Unsupported Phone Number';
+  }
+  if (accountLink.sms_reason === 'missing_phone') {
+    return 'SMS Skipped: No Phone Number On File';
   }
   if (accountLink.sms_reason === 'sms_unconfigured') {
     return 'SMS Unavailable On This Server';
   }
   if (accountLink.sms_reason === 'skipped_by_staff') {
     return 'SMS Invite Disabled By Staff';
+  }
+  if (
+    accountLink.sms_reason === 'suppression_check_failed' ||
+    accountLink.sms_reason === 'preferences_check_failed' ||
+    accountLink.sms_reason === 'rate_limit_unavailable'
+  ) {
+    return 'SMS Skipped: Safety Check Unavailable';
+  }
+  if (accountLink.sms_reason === 'invite_token_error') {
+    return 'SMS Skipped: Invite Token Unavailable';
   }
   if (accountLink.sms_reason === 'sms_send_failed' || accountLink.sms_reason === 'sms_network_error') {
     return 'SMS Delivery Failed';
@@ -354,6 +371,7 @@ export default function AddMemberModal({
   const [enrollmentComplete, setEnrollmentComplete] = useState(null);
   const [resendingInvite, setResendingInvite] = useState(false);
   const [resendNotice, setResendNotice] = useState(null);
+  const [venueCardTheme, setVenueCardTheme] = useState(null);
   const [reprinting, setReprinting] = useState('');
   const [printError, setPrintError] = useState('');
   const [retryingIdUpload, setRetryingIdUpload] = useState(false);
@@ -363,6 +381,8 @@ export default function AddMemberModal({
   stepRef.current = step;
   const enrollmentCompleteRef = useRef(enrollmentComplete);
   enrollmentCompleteRef.current = enrollmentComplete;
+  const resendingInviteRef = useRef(false);
+  const prevIsOpenRef = useRef(false);
 
   const saving = useRef(false);
   const requestId = useRef(null);
@@ -444,9 +464,20 @@ export default function AddMemberModal({
   }, [venueId]);
 
   useEffect(() => {
-    if (isOpen && venueId) {
-      loadMembershipPlans();
-    }
+    if (!isOpen || !venueId) return undefined;
+    loadMembershipPlans();
+    let active = true;
+    commanderFetch('/api/commander/settings')
+      .then((r) => (r.ok ? r.json().catch(() => null) : null))
+      .then((json) => {
+        const theme = json?.data?.member_card_theme;
+        if (active && (theme === 'dark' || theme === 'light')) {
+          setVenueCardTheme(theme);
+          setMemberCardPrintPrefs({ theme });
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
   }, [isOpen, venueId, loadMembershipPlans]);
 
   // Keep amountCollected synced to the selected plan price whenever plan changes
@@ -713,11 +744,55 @@ export default function AddMemberModal({
     if (wedgeOpen && wedgeRef.current) wedgeRef.current.focus();
   }, [wedgeOpen]);
 
+  const resetModalFields = useCallback(() => {
+    requestId.current = null;
+    requestFingerprint.current = null;
+    resendingInviteRef.current = false;
+    stopCamera();
+    clearPendingIdImages();
+    if (wedgeTimerRef.current) {
+      clearTimeout(wedgeTimerRef.current);
+      wedgeTimerRef.current = null;
+    }
+    setShowIdCapture(false);
+    setWedgeOpen(false);
+    setIdNotice(null);
+    setIdSource(null);
+    setSerialError('');
+    if (wedgeRef.current) wedgeRef.current.value = '';
+    setStep(1);
+    setForm(EMPTY_FORM);
+    setSelectedProfile(null);
+    setProfileQuery('');
+    setProfileResults([]);
+    setProfileSearching(false);
+    setProfileSearchError('');
+    setSelectedPlanId('');
+    setPaymentMethod('cash');
+    setAmountCollected('');
+    setStaffPin('');
+    setSendSmsInvite(true);
+    setEnrollmentComplete(null);
+    setResendingInvite(false);
+    setResendNotice(null);
+    setReprinting('');
+    setPrintError('');
+    setRetryingIdUpload(false);
+    setIdUploadRetrySuccess(false);
+    setError('');
+  }, [stopCamera, clearPendingIdImages]);
+
   useEffect(() => {
+    const wasOpen = prevIsOpenRef.current;
+    prevIsOpenRef.current = isOpen;
     if (!isOpen) {
       appliedInitialIdRef.current = null;
       clearPendingIdImages();
       return;
+    }
+    if (!wasOpen) {
+      resetModalFields();
+      appliedInitialIdRef.current = null;
     }
     if (initialOpenScanner) setWedgeOpen(true);
     if (initialIdData && initialIdData.fields && appliedInitialIdRef.current !== initialIdData) {
@@ -734,7 +809,7 @@ export default function AddMemberModal({
         },
       );
     }
-  }, [isOpen, initialIdData, initialOpenScanner, applyIdFields, clearPendingIdImages]);
+  }, [isOpen, initialIdData, initialOpenScanner, applyIdFields, clearPendingIdImages, resetModalFields]);
 
   useEffect(() => {
     const supported = isWebSerialSupported();
@@ -1027,42 +1102,9 @@ export default function AddMemberModal({
   };
 
   const resetAndClose = useCallback(() => {
-    requestId.current = null;
-    requestFingerprint.current = null;
-    stopCamera();
-    clearPendingIdImages();
-    if (wedgeTimerRef.current) {
-      clearTimeout(wedgeTimerRef.current);
-      wedgeTimerRef.current = null;
-    }
-    setShowIdCapture(false);
-    setWedgeOpen(false);
-    setIdNotice(null);
-    setIdSource(null);
-    setSerialError('');
-    if (wedgeRef.current) wedgeRef.current.value = '';
-    setStep(1);
-    setForm(EMPTY_FORM);
-    setSelectedProfile(null);
-    setProfileQuery('');
-    setProfileResults([]);
-    setProfileSearching(false);
-    setProfileSearchError('');
-    setSelectedPlanId('');
-    setPaymentMethod('cash');
-    setAmountCollected('');
-    setStaffPin('');
-    setSendSmsInvite(true);
-    setEnrollmentComplete(null);
-    setResendingInvite(false);
-    setResendNotice(null);
-    setReprinting('');
-    setPrintError('');
-    setRetryingIdUpload(false);
-    setIdUploadRetrySuccess(false);
-    setError('');
+    resetModalFields();
     onClose();
-  }, [stopCamera, clearPendingIdImages, onClose]);
+  }, [resetModalFields, onClose]);
 
   const handleClose = useCallback(() => {
     if (enrollmentComplete) {
@@ -1261,6 +1303,13 @@ export default function AddMemberModal({
       const receiptHtml = buildThermalReceiptHtml(receiptTx, { venueName: resolvedVenue });
       const receiptThermal = buildCashierThermalPayload(receiptTx, { venueName: resolvedVenue });
       const eligibleQueueFn = canQueuePrintStation() ? queueToPrintStation : undefined;
+      const resolvedCardTheme = (payload.member_card_theme === 'dark' || payload.member_card_theme === 'light')
+        ? payload.member_card_theme
+        : (venueCardTheme || getMemberCardPrintPrefs().theme || 'light');
+      if (payload.member_card_theme === 'dark' || payload.member_card_theme === 'light') {
+        setVenueCardTheme(payload.member_card_theme);
+        setMemberCardPrintPrefs({ theme: payload.member_card_theme });
+      }
 
       let printOutcome = { receiptPrinted: false, qrStickerPrinted: false, method: 'none' };
       try {
@@ -1269,6 +1318,7 @@ export default function AddMemberModal({
           receiptThermal,
           member: createdMember,
           venueName: resolvedVenue,
+          theme: resolvedCardTheme,
           queueFn: eligibleQueueFn,
         });
       } catch (printErr) {
@@ -1280,6 +1330,7 @@ export default function AddMemberModal({
         member: createdMember,
         receiptTx,
         venueName: resolvedVenue,
+        cardTheme: resolvedCardTheme,
         planName: payload.plan_name || selectedPlan.label,
         expiresAt: expiresDateStr,
         amountDue: payload.amount_due ?? selectedPlan.price,
@@ -1375,6 +1426,7 @@ export default function AddMemberModal({
     try {
       const res = await autoPrintMemberCard(enrollmentComplete.member, {
         venueName: enrollmentComplete.venueName,
+        theme: enrollmentComplete.cardTheme || venueCardTheme || getMemberCardPrintPrefs().theme || 'light',
         queueFn: canQueuePrintStation() ? queueToPrintStation : undefined,
       });
       if (res?.printed) {
@@ -1393,12 +1445,14 @@ export default function AddMemberModal({
   };
 
   const handleResendInvite = async () => {
-    if (!enrollmentComplete?.member?.id || resendingInvite) return;
+    const activeMemberId = enrollmentCompleteRef.current?.member?.id;
+    if (!activeMemberId || resendingInviteRef.current) return;
+    resendingInviteRef.current = true;
     setResendingInvite(true);
     setResendNotice(null);
     try {
       const res = await commanderFetch(
-        `/api/commander/members/${encodeURIComponent(enrollmentComplete.member.id)}/resend-invite`,
+        `/api/commander/members/${encodeURIComponent(activeMemberId)}/resend-invite`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1406,6 +1460,9 @@ export default function AddMemberModal({
         },
       );
       const json = await res.json().catch(() => null);
+      if (!mountedRef.current || enrollmentCompleteRef.current?.member?.id !== activeMemberId) {
+        return;
+      }
       if (!res.ok || !json?.success) {
         setResendNotice({
           tone: 'error',
@@ -1414,47 +1471,66 @@ export default function AddMemberModal({
         return;
       }
       const data = apiData(json);
+      if (data.mode === 'linked_existing' && data.linked === false) {
+        setResendNotice({
+          tone: 'error',
+          text: extractError(json, 'That Smarter.Poker Account Is Already Linked To Another Member At This Venue'),
+        });
+        return;
+      }
       const nextStatus = data.mode === 'linked_existing'
         ? 'linked_existing'
         : ((data.email_sent || data.sms_sent) ? 'invite_sent' : 'invite_created');
-      const nextAccountLink = {
-        ...(enrollmentComplete.accountLink || {}),
-        status: nextStatus,
-        email_sent: Boolean(data.email_sent),
-        reason: data.email_reason || null,
-        sms_sent: Boolean(data.sms_sent),
-        sms_reason: data.sms_reason || null,
-        sms_suppressed: Boolean(data.sms_suppressed),
-        ...(data.invite_expires_at ? { invite_expires_at: data.invite_expires_at } : {}),
-        ...(data.club_connected !== undefined ? { club_connected: Boolean(data.club_connected) } : {}),
-      };
-      const updatedMember = data.member
-        ? { ...enrollmentComplete.member, ...data.member }
-        : enrollmentComplete.member;
-      setEnrollmentComplete((prev) => (prev ? {
-        ...prev,
-        member: updatedMember,
-        accountLink: nextAccountLink,
-      } : prev));
-      if (data.member) {
-        onMemberSynced?.(updatedMember);
+      let mergedMemberForSync = null;
+      let nextAccountLinkForSummary = null;
+      setEnrollmentComplete((prev) => {
+        if (!prev || prev.member?.id !== activeMemberId) return prev;
+        const nextAccountLink = {
+          ...(prev.accountLink || {}),
+          status: nextStatus,
+          email_sent: Boolean(data.email_sent),
+          reason: data.email_reason || null,
+          sms_sent: Boolean(data.sms_sent),
+          sms_reason: data.sms_reason || null,
+          sms_suppressed: Boolean(data.sms_suppressed),
+          sms_opted_out: Boolean(data.sms_opted_out || data.sms_reason === 'sms_opted_out'),
+          ...(data.invite_expires_at ? { invite_expires_at: data.invite_expires_at } : {}),
+          ...(data.club_connected !== undefined ? { club_connected: Boolean(data.club_connected) } : {}),
+        };
+        nextAccountLinkForSummary = nextAccountLink;
+        const updatedMember = data.member
+          ? { ...prev.member, ...data.member }
+          : prev.member;
+        if (data.member) mergedMemberForSync = updatedMember;
+        return {
+          ...prev,
+          member: updatedMember,
+          accountLink: nextAccountLink,
+        };
+      });
+      if (mergedMemberForSync) {
+        onMemberSynced?.(mergedMemberForSync);
         broadcastChange('members');
       }
+      const notified = Boolean(data.email_sent || data.sms_sent);
       setResendNotice({
-        tone: (data.email_sent || data.sms_sent || data.mode === 'linked_existing') ? 'ok' : 'error',
+        tone: (notified || data.mode === 'linked_existing') ? (notified ? 'ok' : 'warn') : 'error',
         text: data.mode === 'linked_existing'
-          ? 'Existing Account Linked & Club Added'
-          : (data.email_sent || data.sms_sent)
-            ? accountLinkSummaryText(nextAccountLink)
+          ? (notified ? 'Existing Account Linked & Club Added' : 'Existing Account Linked, Notification Delivery Unavailable')
+          : notified
+            ? accountLinkSummaryText(nextAccountLinkForSummary || { status: nextStatus, email_sent: data.email_sent, sms_sent: data.sms_sent })
             : 'Invite Token Refreshed, Delivery Unavailable Right Now.',
       });
     } catch {
-      setResendNotice({
-        tone: 'error',
-        text: 'Network Error While Resending Smarter.Poker Invite',
-      });
+      if (mountedRef.current && enrollmentCompleteRef.current?.member?.id === activeMemberId) {
+        setResendNotice({
+          tone: 'error',
+          text: 'Network Error While Resending Smarter.Poker Invite',
+        });
+      }
     } finally {
-      setResendingInvite(false);
+      resendingInviteRef.current = false;
+      if (mountedRef.current) setResendingInvite(false);
     }
   };
 
@@ -1603,8 +1679,20 @@ export default function AddMemberModal({
                       {accountLinkSmsNote(enrollmentComplete.accountLink)}
                     </p>
                   )}
-                  {(enrollmentComplete.accountLink?.status === 'invite_created' || enrollmentComplete.accountLink?.status === 'invite_failed') && (
-                    <div className="pt-1">
+                  {enrollmentComplete.accountLink?.status !== 'linked_existing' && !enrollmentComplete.member?.user_id && (
+                    <div className="pt-1 space-y-2">
+                      {Boolean(enrollmentComplete.member?.phone && String(enrollmentComplete.member.phone).trim()) && (
+                        <label className="inline-flex items-center gap-2 text-xs text-[#BDD0E2] cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={sendSmsInvite}
+                            onChange={(e) => setSendSmsInvite(e.target.checked)}
+                            data-testid="completion-resend-sms-toggle"
+                            className="w-4 h-4 rounded border-[#5A7590] bg-[#132A42] accent-[#1054AE]"
+                          />
+                          <span>Also Text Link To Phone</span>
+                        </label>
+                      )}
                       <SatinButton
                         variant="secondary"
                         size="sm"

@@ -25,7 +25,7 @@ export default function KioskSelfSignup({ venueId, staffHeader, venueName, onClo
     printed.current = done.member.qr_code;
     let cancelled = false;
     setPrintStatus('Sending Your Player QR Card To The Printer...');
-    autoPrintMemberCard(done.member, { venueName, mode: 'auto', forceDirect: true }).then(result => {
+    autoPrintMemberCard(done.member, { venueName, format: '80mm', mode: 'auto', forceDirect: true }).then(result => {
       if (!cancelled) setPrintStatus(result.printed ? 'Your Player QR Card Was Sent To The Printer' : 'Your Account Was Created. The Card Could Not Print. Please See The Desk.');
     }).catch(() => { if (!cancelled) setPrintStatus('Your Account Was Created. The Card Could Not Print. Please See The Desk.'); });
     return () => { cancelled = true; };

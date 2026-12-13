@@ -30,7 +30,7 @@ import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/us
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
-import { hasRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
+import { hasRole, CASHIER_VIEW_ROLES, PRINT_QUEUE_ROLES } from '../../../src/lib/commander/roleGuard';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
@@ -295,11 +295,18 @@ export default function MemberProfile() {
     }
   }, [router]);
 
-  const fetchMember = useCallback(async (signal) => {
+  const fetchMember = useCallback(async (signalOrOpts) => {
     if (!id || !venueId) return;
-    const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
-    setLoading(true);
-    setLoadError(null);
+    const isSignal = signalOrOpts instanceof AbortSignal;
+    const signal = isSignal
+      ? signalOrOpts
+      : (signalOrOpts?.signal instanceof AbortSignal ? signalOrOpts.signal : undefined);
+    const silent = Boolean(!isSignal && signalOrOpts?.silent);
+    const fetchOpts = signal ? { signal } : {};
+    if (!silent) {
+      setLoading(true);
+      setLoadError(null);
+    }
     try {
       const [memberRes, sessionsRes, tournamentsRes, compsRes] = await Promise.all([
         commanderFetch(`/api/commander/members/${id}?venue_id=${venueId}&card_time_receipts=1`, fetchOpts),
@@ -316,14 +323,18 @@ export default function MemberProfile() {
       ]);
 
       if (memberRes.status === 404) {
-        setMember(null);
-        setLoading(false);
+        if (!silent) {
+          setMember(null);
+          setLoading(false);
+        }
         return;
       }
 
       if (apiFailed(memberRes, memberJson)) {
-        setLoadError(apiError(memberRes, memberJson, 'Member Profile'));
-        setLoading(false);
+        if (!silent) {
+          setLoadError(apiError(memberRes, memberJson, 'Member Profile'));
+          setLoading(false);
+        }
         return;
       }
 
@@ -391,10 +402,10 @@ export default function MemberProfile() {
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[MemberProfile] fetch error:', err);
-        setLoadError('Could Not Load Member Profile');
+        if (!silent) setLoadError('Could Not Load Member Profile');
       }
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (!signal?.aborted && !silent) setLoading(false);
     }
   }, [id, venueId]);
 
@@ -425,9 +436,10 @@ export default function MemberProfile() {
     return () => _c.abort();
   }, [router.isReady, authReady, id, venueId, fetchMember]);
 
-  useCommanderSync(venueId, () => fetchMember(), { entities: ['members'] });
+  useCommanderSync(venueId, () => fetchMember({ silent: true }), { entities: ['members'] });
 
   const canViewClubIdImages = hasRole(staffSession, CASHIER_VIEW_ROLES);
+  const canQueuePrintStation = hasRole(staffSession, PRINT_QUEUE_ROLES);
   const activeMemberId = member?.id || null;
   const activeFrontIdPath = member?.id_front_storage_path || null;
   const activeBackIdPath = member?.id_back_storage_path || null;
@@ -888,6 +900,26 @@ export default function MemberProfile() {
     }
   };
 
+  const buildPrintStationQueueFn = () => (
+    canQueuePrintStation && venueId
+      ? async (receipt) => {
+          const qRes = await commanderFetch('/api/commander/print-jobs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              venue_id: venueId,
+              job_type: 'custom',
+              title: `Member Card - ${receipt.member_name}`,
+              source: 'member_profile',
+              receipts: [receipt],
+            }),
+          });
+          const qJson = await readJson(qRes);
+          return Boolean(qRes.ok && qJson?.success);
+        }
+      : undefined
+  );
+
   const handleReplaceLostCard = async () => {
     if (!member || printingCard) return;
     const confirmed = await requestConfirm({
@@ -910,15 +942,27 @@ export default function MemberProfile() {
         return;
       }
       const rotated = apiData(json);
-      const updatedMember = rotated.member || { ...member, qr_code: rotated.new_qr };
+      const updatedMember = rotated.member
+        ? {
+            ...member,
+            ...rotated.member,
+            effective_photo_url: rotated.member.effective_photo_url || member.effective_photo_url || null,
+          }
+        : { ...member, qr_code: rotated.new_qr };
       setMember(updatedMember);
       broadcastChange('members');
+      const printableMember = linkedProfile
+        ? { ...updatedMember, linked_profile: linkedProfile }
+        : updatedMember;
       const { autoPrintMemberCard, getMemberCardPrintPrefs } = await import('../../../src/lib/commander/memberCardPrint');
       const prefs = getMemberCardPrintPrefs();
-      const printRes = await autoPrintMemberCard(updatedMember, {
+      const printRes = await autoPrintMemberCard(printableMember, {
         venueName: venueName || 'Club Commander',
         format: prefs.format,
         mode: prefs.mode,
+        theme: prefs.theme,
+        includePhoto: includeCr80Photo,
+        queueFn: buildPrintStationQueueFn(),
       });
       setToast({
         type: 'success',
@@ -950,21 +994,7 @@ export default function MemberProfile() {
         mode: prefs.mode,
         theme: prefs.theme,
         includePhoto: includeCr80Photo,
-        queueFn: venueId ? async (receipt) => {
-          const qRes = await commanderFetch('/api/commander/print-jobs', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              venue_id: venueId,
-              job_type: 'custom',
-              title: `Member Card - ${receipt.member_name}`,
-              source: 'member_profile',
-              receipts: [receipt],
-            }),
-          });
-          const qJson = await readJson(qRes);
-          return Boolean(qRes.ok && qJson?.success);
-        } : undefined,
+        queueFn: buildPrintStationQueueFn(),
       });
       if (!res?.printed) {
         setToast({ type: 'error', text: res?.error || 'Could Not Print Member Card' });
@@ -1478,12 +1508,14 @@ export default function MemberProfile() {
                       linkedProfile={linkedProfile}
                       venueId={venueId}
                       canManage={hasRole(staffSession, CASHIER_VIEW_ROLES)}
+                      isExcluded={isExcluded}
                       requestConfirm={requestConfirm}
                       onUpdated={({ member: updatedMember, linkedProfile: nextProfile, message }) => {
-                        if (updatedMember) setMember(updatedMember);
+                        if (updatedMember?.id && String(updatedMember.id) !== String(id)) return;
+                        if (updatedMember) setMember((prev) => ({ ...(prev || {}), ...updatedMember }));
                         setLinkedProfile(nextProfile ?? null);
                         setToast({ type: 'success', text: message });
-                        fetchMember();
+                        fetchMember({ silent: true });
                         broadcastChange('members');
                       }}
                     />
@@ -1764,11 +1796,16 @@ export default function MemberProfile() {
               </div>
               <div className="flex justify-center">
                 <MemberCard
-                  member={{ ...m, membership_tier: m.membership_tier || formatTier(m.membership_tier) }}
+                  member={{
+                    ...m,
+                    ...(linkedProfile ? { linked_profile: linkedProfile } : {}),
+                    membership_tier: m.membership_tier || formatTier(m.membership_tier),
+                  }}
                   venueName={venueName}
                   onPrint={handlePrintCard}
                   printFormat={cardPrintPrefs.format}
                   cardTheme={cardPrintPrefs.theme}
+                  includePhoto={includeCr80Photo}
                 />
               </div>
               <div className="mt-4 pt-4 border-t border-[#445E77]/60 space-y-2.5">
@@ -1810,6 +1847,7 @@ export default function MemberProfile() {
                     onClick={toggleCr80Photo}
                     data-testid="cr80-photo-toggle"
                     title="Include Member Photo When Printing CR80 Card"
+                    className={cardPrintPrefs.format === '80mm' ? 'opacity-60' : ''}
                   >
                     Include Member Photo
                   </SatinChip>
@@ -1819,13 +1857,20 @@ export default function MemberProfile() {
                   >
                     Auto-Print
                   </SatinChip>
-                  <SatinChip
-                    selected={cardPrintPrefs.mode === 'print_station'}
-                    onClick={() => updateCardPrintPrefs({ mode: 'print_station' })}
-                  >
-                    Print Station
-                  </SatinChip>
+                  {canQueuePrintStation && (
+                    <SatinChip
+                      selected={cardPrintPrefs.mode === 'print_station'}
+                      onClick={() => updateCardPrintPrefs({ mode: 'print_station' })}
+                    >
+                      Print Station
+                    </SatinChip>
+                  )}
                 </div>
+                {cardPrintPrefs.format === '80mm' && (
+                  <p className="text-[11px] text-[#9FB3C8]">
+                    Member Photo Prints On CR80 Plastic Cards Only.
+                  </p>
+                )}
                 <SatinButton
                   variant="secondary"
                   size="sm"

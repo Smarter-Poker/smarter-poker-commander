@@ -17,6 +17,10 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { hasRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { memberRowFor } from '../../../../src/lib/commander/memberPrivacy';
+import {
+  normalizeHubAvatarUrl,
+  resolveEffectiveMemberPhoto,
+} from '../../../../src/lib/commander/clubAccountLink';
 
 const MAX_REVOKED_TAGS = 12;
 
@@ -166,10 +170,32 @@ export default async function handler(req, res) {
       console.warn('[members/rotate-qr] activity log insert warning:', logErr?.message || logErr);
     }
 
+    let linkedAvatarUrl = null;
+    if (updated.user_id) {
+      try {
+        const { data: prof, error: profErr } = await supabase
+          .from('profiles')
+          .select('avatar_url')
+          .eq('id', updated.user_id)
+          .maybeSingle();
+        if (profErr) {
+          console.warn('[members/rotate-qr] profile avatar lookup warning:', profErr.message || 'unknown');
+        } else {
+          linkedAvatarUrl = normalizeHubAvatarUrl(prof?.avatar_url) || null;
+        }
+      } catch (_profErr) {
+        console.warn('[members/rotate-qr] profile avatar lookup warning:', _profErr?.message || 'unknown');
+      }
+    }
+    const effectivePhotoUrl = resolveEffectiveMemberPhoto(linkedAvatarUrl, updated.photo_url || null);
+
     return res.status(200).json({
       success: true,
       data: {
-        member: memberRowFor(staff, updated),
+        member: {
+          ...memberRowFor(staff, updated),
+          effective_photo_url: effectivePhotoUrl,
+        },
         revoked_qr: oldQr,
         new_qr: newQr,
       },

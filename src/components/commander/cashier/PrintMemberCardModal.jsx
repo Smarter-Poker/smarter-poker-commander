@@ -13,6 +13,8 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { Printer, Search, Loader2, Users, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import useDebounce from '../../../hooks/useDebounce';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { getStaffData } from '../../../lib/commander/clientAuth';
+import { hasRole, PRINT_QUEUE_ROLES } from '../../../lib/commander/roleGuard';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 import { qrImageUrl } from '../../../lib/commander/qrSymbol';
 import {
@@ -28,6 +30,7 @@ import {
 export default function PrintMemberCardModal({
   venueId,
   venueName = '',
+  staffRole = null,
   initialPlayer = null,
   onClose,
   onNotify,
@@ -42,8 +45,17 @@ export default function PrintMemberCardModal({
   const [includeCr80Photo, setIncludeCr80Photo] = useState(() => getCardCr80PhotoPref());
   const [printerConnected, setPrinterConnected] = useState(false);
   const [printerName, setPrinterName] = useState('');
-  const hydratedIdsRef = useRef(new Set());
+  const hydratedMembersRef = useRef(new Map());
   const debouncedQuery = useDebounce(searchQuery, 300);
+
+  const canQueuePrintStation = useMemo(() => {
+    try {
+      const staffObj = staffRole ? { role: staffRole } : getStaffData();
+      return hasRole(staffObj, PRINT_QUEUE_ROLES);
+    } catch {
+      return false;
+    }
+  }, [staffRole]);
 
   // Check once-paired direct thermal printer & hydrate venue's saved card sticker theme on mount
   useEffect(() => {
@@ -77,15 +89,24 @@ export default function PrintMemberCardModal({
     return () => { active = false; };
   }, []);
 
-  // Hydrate qr_code, member_number, and photo fields from authoritative member detail endpoint when missing
+  // Hydrate qr_code, member_number, and effective_photo_url / linked_profile from authoritative member detail endpoint.
   useEffect(() => {
     if (!selectedMember?.id || !venueId) return;
     if (String(selectedMember.id).startsWith('wl-')) return;
     const needsQr = !selectedMember.qr_code;
-    const needsPhoto = selectedMember.effective_photo_url === undefined && selectedMember.photo_url === undefined;
+    const needsPhoto = selectedMember.effective_photo_url === undefined;
     if (!needsQr && !needsPhoto) return;
-    if (hydratedIdsRef.current.has(selectedMember.id) && !needsQr) return;
-    hydratedIdsRef.current.add(selectedMember.id);
+
+    const cached = hydratedMembersRef.current.get(selectedMember.id);
+    if (cached && (!needsQr || cached.qr_code)) {
+      setSelectedMember((prev) => (prev && prev.id === selectedMember.id
+        ? {
+            ...prev,
+            ...cached,
+          }
+        : prev));
+      return;
+    }
 
     let cancelled = false;
     (async () => {
@@ -100,21 +121,24 @@ export default function PrintMemberCardModal({
         if (!cancelled && json?.success) {
           const payload = apiData(json);
           const full = payload.member || payload;
-          if (full && (full.qr_code || full.member_number || full.effective_photo_url || full.photo_url)) {
-            setSelectedMember(prev => prev && prev.id === selectedMember.id
+          if (full) {
+            const hydratedPatch = {
+              qr_code: full.qr_code || selectedMember.qr_code || null,
+              member_number: full.member_number || selectedMember.member_number || null,
+              membership_tier: full.membership_tier || selectedMember.membership_tier || null,
+              phone: full.phone || selectedMember.phone || null,
+              photo_url: full.photo_url ?? selectedMember.photo_url ?? null,
+              effective_photo_url: full.effective_photo_url ?? null,
+              ...(payload.linked_profile ? { linked_profile: payload.linked_profile } : {}),
+              created_at: full.created_at || selectedMember.created_at || null,
+            };
+            hydratedMembersRef.current.set(selectedMember.id, hydratedPatch);
+            setSelectedMember((prev) => (prev && prev.id === selectedMember.id
               ? {
                   ...prev,
-                  qr_code: full.qr_code || prev.qr_code || null,
-                  member_number: full.member_number || prev.member_number || null,
-                  membership_tier: full.membership_tier || prev.membership_tier || null,
-                  phone: full.phone || prev.phone || null,
-                  photo_url: full.photo_url ?? prev.photo_url ?? null,
-                  effective_photo_url: full.effective_photo_url ?? prev.effective_photo_url ?? null,
-                  ...(payload.linked_profile ? { linked_profile: payload.linked_profile } : {}),
-                  created_at: full.created_at || prev.created_at || null,
+                  ...hydratedPatch,
                 }
-              : prev
-            );
+              : prev));
           }
         }
       } catch { /* keep existing member fields */ }
@@ -123,7 +147,7 @@ export default function PrintMemberCardModal({
       }
     })();
     return () => { cancelled = true; };
-  }, [selectedMember?.id, selectedMember?.qr_code, selectedMember?.effective_photo_url, selectedMember?.photo_url, venueId]);
+  }, [selectedMember?.id, selectedMember?.qr_code, selectedMember?.effective_photo_url, venueId]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -205,12 +229,12 @@ export default function PrintMemberCardModal({
     setPrinting(true);
     try {
       const res = await autoPrintMemberCard(selectedMember, {
-        venueName: venueName || 'SMARTER.POKER',
+        venueName: venueName || 'Smarter.Poker',
         format: printPrefs.format,
         mode: printPrefs.mode,
         theme: printPrefs.theme,
         includePhoto: includeCr80Photo,
-        queueFn: venueId ? async (receipt) => {
+        queueFn: canQueuePrintStation && venueId ? async (receipt) => {
           const qRes = await commanderFetch('/api/commander/print-jobs', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -320,11 +344,16 @@ export default function PrintMemberCardModal({
                 includeCr80Photo
                   ? 'bg-[#0C55C0] text-white'
                   : 'bg-[#132A42] text-[#BDD0E2]'
-              }`}
+              } ${printPrefs.format === '80mm' ? 'opacity-60' : ''}`}
             >
               Include Member Photo
             </button>
           </div>
+          {printPrefs.format === '80mm' && (
+            <p className="w-full text-[11px] text-[#9FB3C8]">
+              Member Photo Prints On CR80 Plastic Cards Only.
+            </p>
+          )}
           {printerConnected ? (
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F2F7FF]">
               <CheckCircle2 className="w-3.5 h-3.5 text-[#1054AE]" aria-hidden="true" />
@@ -405,20 +434,36 @@ export default function PrintMemberCardModal({
           </>
         ) : (
           <>
-            <div className="bg-[#040D18] border border-[#445E77] rounded-2xl p-5 mb-4 flex flex-col items-center text-center max-w-xs mx-auto">
-              <div className="w-full flex items-center justify-between gap-2 pb-2 border-b border-[#445E77]/60">
-                <span className="text-xs font-extrabold uppercase text-[#F2F7FF] truncate">
+            <div
+              data-testid="card-print-preview"
+              data-card-theme={printPrefs.theme === 'dark' ? 'dark' : 'light'}
+              className={`rounded-2xl p-5 mb-4 flex flex-col items-center text-center max-w-xs mx-auto border-2 ${
+                printPrefs.theme === 'dark'
+                  ? 'bg-[#000000] text-[#FFFFFF] border-[#445E77]'
+                  : 'bg-[#FFFFFF] text-[#000000] border-[#CBD5E1]'
+              }`}
+            >
+              <div
+                className={`w-full flex items-center justify-between gap-2 pb-2 border-b ${
+                  printPrefs.theme === 'dark' ? 'border-white/40' : 'border-black/25'
+                }`}
+              >
+                <span className="text-xs font-extrabold uppercase truncate">
                   {venueName || 'Club Commander'}
                 </span>
-                <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded border border-[#1054AE] text-[#F2F7FF]">
+                <span
+                  className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${
+                    printPrefs.theme === 'dark' ? 'border-white text-white' : 'border-black text-black'
+                  }`}
+                >
                   {selectedMember.membership_tier || 'Member'}
                 </span>
               </div>
 
-              <p className="mt-3 text-base font-extrabold uppercase text-[#F2F7FF]">{displayName}</p>
+              <p className="mt-3 text-base font-extrabold uppercase">{displayName}</p>
 
               {hydrating ? (
-                <div className="my-6 flex items-center gap-2 text-xs text-[#F2F7FF]">
+                <div className="my-6 flex items-center gap-2 text-xs">
                   <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Loading Member QR Code...
                 </div>
               ) : previewQrUrl ? (
@@ -428,7 +473,9 @@ export default function PrintMemberCardModal({
                       <img
                         src={portraitPreviewUrl}
                         alt=""
-                        className="w-[74px] h-[92px] object-cover rounded-lg border border-[#445E77] bg-white shrink-0"
+                        className={`w-[74px] h-[92px] object-cover rounded-lg border shrink-0 ${
+                          printPrefs.theme === 'dark' ? 'border-white bg-black' : 'border-black bg-white'
+                        }`}
                       />
                       <div className="w-[128px] h-[128px] bg-white rounded-lg p-1.5 flex items-center justify-center">
                         <img
@@ -449,10 +496,10 @@ export default function PrintMemberCardModal({
                       />
                     </div>
                   )}
-                  <p className="text-xs font-mono font-bold text-[#F2F7FF]">
+                  <p className="text-xs font-mono font-bold">
                     {selectedMember.member_number || qrPayload}
                   </p>
-                  <p className="text-[10px] text-[#9FB3C8] mt-1">
+                  <p className={`text-[10px] mt-1 ${printPrefs.theme === 'dark' ? 'text-white/75' : 'text-black/70'}`}>
                     Valid At {venueName || 'This Club'} Only
                   </p>
                 </>
@@ -466,7 +513,11 @@ export default function PrintMemberCardModal({
               <button
                 type="button"
                 onClick={() => setSelectedMember(null)}
-                className="mt-3 text-xs text-[#BDD0E2] px-3 py-1 rounded-lg active:bg-[#132A42]"
+                className={`mt-3 text-xs px-3 py-1 rounded-lg ${
+                  printPrefs.theme === 'dark'
+                    ? 'text-[#BDD0E2] active:bg-[#132A42]'
+                    : 'text-[#0C55C0] font-semibold active:bg-black/10'
+                }`}
               >
                 Change Player
               </button>

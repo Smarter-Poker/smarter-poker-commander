@@ -807,31 +807,19 @@ export default async function handler(req, res) {
           phone: clubInfo.phone || ownerInfo.phone || null,
           website: clubInfo.website || null,
         });
-        if (socialRes?.ok) {
-          provisionedSocialPage = socialRes.socialPage || null;
-        } else if (socialRes?.error) {
-          console.warn('[create-subscription] Social page provisioning warning:', socialRes.error.message || socialRes.error);
+        if (socialRes?.socialPage?.id) {
+          provisionedSocialPage = socialRes.socialPage;
+        }
+        if (!socialRes?.ok) {
+          console.warn(
+            '[create-subscription] Social page provisioning warning:',
+            socialRes?.error?.message || socialRes?.error || socialRes?.action || 'unknown',
+          );
         }
       } catch (e) {
         console.warn('[create-subscription] Social page provisioning warning:', e?.message || e);
       }
-      if (!provisionedSocialPage?.id && process.env.SOCIAL_HUB_API_URL) {
-        try {
-          await fetch(`${process.env.SOCIAL_HUB_API_URL}/api/create-club-page`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${process.env.SOCIAL_HUB_API_KEY}`
-            },
-            body: JSON.stringify({
-              venue_id: venueId, name: clubInfo.name,
-              description: `${clubInfo.name}${venueCity && venueState ? ` - Poker Room in ${venueCity}, ${venueState}` : ''}`,
-              address: venueAddress || null, city: venueCity || null, state: venueState || null,
-              website: clubInfo.website || null, owner_id: userId
-            })
-          });
-        } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-      }
+      void provisionedSocialPage;
 
       // ─── 7. Welcome email (best-effort) ──────────────────────────────
       try {

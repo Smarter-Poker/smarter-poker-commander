@@ -16,6 +16,13 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../src/lib/commander/audit';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import {
+  ensureVenueSocialPage,
+  isReservedOrUnsafeSocialSlug,
+  buildCanonicalSocialPagePath,
+} from '../../../src/lib/commander/clubAccountLink';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 let _supabase = null;
 function getSupabase() {
@@ -80,9 +87,22 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
 
     const forceSlugUpdate = body.force_slug_update === true;
-    const requestedSlug = typeof body.custom_slug === 'string' && body.custom_slug.trim()
-      ? generateCanonicalSlug(body.custom_slug.trim(), venueId)
-      : null;
+    const rawCustomSlug = typeof body.custom_slug === 'string' ? body.custom_slug.trim() : '';
+    let requestedSlug = null;
+    if (rawCustomSlug) {
+      const normalizedCustom = generateCanonicalSlug(rawCustomSlug, venueId);
+      if (isReservedOrUnsafeSocialSlug(rawCustomSlug.toLowerCase()) || isReservedOrUnsafeSocialSlug(normalizedCustom)) {
+        timer.flush();
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'That Custom Slug Is Reserved Or Invalid. Please Choose Another Slug.',
+          },
+        });
+      }
+      requestedSlug = normalizedCustom;
+    }
 
     const supabase = getSupabase();
 
@@ -109,100 +129,78 @@ export default async function handler(req, res) {
       });
     }
 
-    const { data: existingPages, error: pagesErr } = await supabase
-      .from('social_pages')
-      .select('id, owner_id, name, slug, is_public, linked_venue_id, follower_count')
-      .eq('linked_venue_id', String(venueId))
-      .limit(1);
+    const nowIso = new Date().toISOString();
+    // Only ever pass a verified auth.users UUID (NEVER commander_staff.id -> FK 23503 crash)
+    const candidateOwner = venue.claimed_by || staff.user_id || staff.linked_user_id || null;
+    const resolvedOwnerId = candidateOwner && UUID_RE.test(String(candidateOwner).trim())
+      ? String(candidateOwner).trim()
+      : null;
 
-    if (pagesErr) {
-      console.error('[distribution/sync] Social page lookup error:', pagesErr.message || pagesErr);
+    const ensureRes = await ensureVenueSocialPage(supabase, {
+      venueId,
+      venueName: venue.name || `Poker Club ${venueId}`,
+      ownerUserId: resolvedOwnerId,
+      preferredSlug: requestedSlug,
+      city: venue.city || null,
+      state: venue.state || null,
+      country: venue.country || 'US',
+      phone: venue.phone || null,
+      website: venue.website || null,
+      logoUrl: venue.logo_url || null,
+      coverUrl: venue.cover_photo_url || null,
+      about: venue.about || null,
+    });
+
+    if (!ensureRes?.ok && !ensureRes?.socialPage?.id) {
+      console.error('[distribution/sync] Social page ensure error:', ensureRes?.error?.message || ensureRes?.error || ensureRes?.action);
       timer.flush();
       return res.status(500).json({
         success: false,
-        error: { code: 'DATABASE_ERROR', message: 'Failed To Check Linked Social Page' },
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Provision Club Social Page' },
       });
     }
 
-    const existingPage = Array.isArray(existingPages) ? (existingPages[0] || null) : null;
-    const nowIso = new Date().toISOString();
-    let canonicalSlug = existingPage?.slug
-      ? (forceSlugUpdate && requestedSlug ? requestedSlug : existingPage.slug)
-      : (requestedSlug || venue.slug || generateCanonicalSlug(venue.name, venueId));
+    let socialPage = ensureRes.socialPage;
+    let socialAction = ensureRes.action === 'created' ? 'created' : 'unchanged';
 
-    // Check slug collision if creating a new page or explicitly changing slug
-    const needsSlugCheck = !existingPage || (forceSlugUpdate && requestedSlug && requestedSlug !== existingPage.slug);
-    if (needsSlugCheck) {
-      const { data: conflictPage, error: conflictErr } = await supabase
-        .from('social_pages')
-        .select('id, linked_venue_id')
-        .eq('slug', canonicalSlug)
-        .maybeSingle();
-
-      if (conflictErr) {
-        console.warn('[distribution/sync] Slug check warning:', conflictErr.message || conflictErr);
-      } else if (conflictPage && String(conflictPage.linked_venue_id || '') !== String(venueId)) {
-        canonicalSlug = `${canonicalSlug}-${venueId}`;
-      }
-    }
-
-    let socialPage = existingPage;
-    let socialAction = 'unchanged';
-
-    if (!existingPage) {
-      const ownerId = venue.claimed_by || staff.user_id || staff.linked_user_id || staff.id;
-      const { data: createdPage, error: createPageErr } = await supabase
-        .from('social_pages')
-        .insert({
-          owner_id: ownerId,
-          name: venue.name || `Poker Club ${venueId}`,
-          slug: canonicalSlug,
-          description: venue.about || `Official Live Poker Room Page For ${venue.name || 'Club'}.`,
-          category: 'poker_room',
-          page_type: 'venue',
-          is_public: true,
-          linked_venue_id: String(venueId),
-          linked_entity_type: 'poker_venue',
-          linked_entity_id: String(venueId),
-          location_city: venue.city || null,
-          location_state: venue.state || null,
-          location_country: venue.country || 'US',
-          website: venue.website || null,
-          phone: venue.phone || null,
-          avatar_url: venue.logo_url || null,
-          cover_url: venue.cover_photo_url || null,
-          metadata: { provisioned_by: 'commander_distribution_sync', synced_at: nowIso },
-        })
-        .select('id, name, slug, is_public, follower_count, linked_venue_id')
-        .maybeSingle();
-
-      if (createPageErr) {
-        console.error('[distribution/sync] Social page insert error:', createPageErr.message || createPageErr);
-        timer.flush();
-        return res.status(500).json({
-          success: false,
-          error: { code: 'DATABASE_ERROR', message: 'Failed To Provision Club Social Page' },
-        });
-      }
-      socialPage = createdPage;
-      socialAction = 'created';
-    } else {
+    if (socialAction !== 'created' && socialPage?.id) {
       const pageUpdates = { updated_at: nowIso };
       let hasPageUpdate = false;
-      if (!existingPage.is_public) {
+      if (!socialPage.is_public) {
         pageUpdates.is_public = true;
         hasPageUpdate = true;
       }
-      if (!existingPage.slug || (forceSlugUpdate && requestedSlug && requestedSlug !== existingPage.slug)) {
-        pageUpdates.slug = canonicalSlug;
+
+      let nextSlug = null;
+      if (forceSlugUpdate && requestedSlug && requestedSlug !== socialPage.slug) {
+        nextSlug = requestedSlug;
+      } else if (!socialPage.slug) {
+        const fallbackSlug = requestedSlug || generateCanonicalSlug(venue.name, venueId);
+        nextSlug = isReservedOrUnsafeSocialSlug(fallbackSlug) ? `${fallbackSlug}-${venueId}` : fallbackSlug;
+      }
+
+      if (nextSlug) {
+        const { data: conflictPage, error: conflictErr } = await supabase
+          .from('social_pages')
+          .select('id, linked_venue_id')
+          .eq('slug', nextSlug)
+          .maybeSingle();
+
+        if (conflictErr) {
+          console.warn('[distribution/sync] Slug check warning:', conflictErr.message || conflictErr);
+        } else if (conflictPage && String(conflictPage.id) !== String(socialPage.id) && String(conflictPage.linked_venue_id || '') !== String(venueId)) {
+          nextSlug = `${nextSlug}-${venueId}`;
+        }
+        pageUpdates.slug = nextSlug;
         hasPageUpdate = true;
       }
+
       if (hasPageUpdate) {
         const { data: updatedPage, error: updPageErr } = await supabase
           .from('social_pages')
           .update(pageUpdates)
-          .eq('id', existingPage.id)
-          .select('id, name, slug, is_public, follower_count, linked_venue_id')
+          .eq('id', socialPage.id)
+          .select('id, name, slug, page_type, is_public, follower_count, linked_venue_id')
           .maybeSingle();
 
         if (updPageErr) {
@@ -213,13 +211,13 @@ export default async function handler(req, res) {
             error: { code: 'DATABASE_ERROR', message: 'Failed To Update Club Social Page' },
           });
         }
-        socialPage = updatedPage || existingPage;
+        socialPage = updatedPage || { ...socialPage, ...pageUpdates };
         socialAction = 'updated';
       }
     }
 
-    const finalSlug = socialPage?.slug || canonicalSlug;
-    const socialHubUrl = `/hub/social-pages/${finalSlug}`;
+    const finalSlug = socialPage?.slug || requestedSlug || generateCanonicalSlug(venue.name, venueId);
+    const socialHubUrl = buildCanonicalSocialPagePath(socialPage) || `/hub/social-pages/${encodeURIComponent(finalSlug)}`;
 
     // Atomically ensure poker_venues.commander_enabled = true & link canonical social page
     const venueUpdates = {
@@ -227,7 +225,7 @@ export default async function handler(req, res) {
       social_hub_page_url: socialHubUrl,
       ...(socialPage?.id ? { social_hub_page_id: socialPage.id } : {}),
       ...(!venue.commander_activated_at ? { commander_activated_at: nowIso } : {}),
-      ...(!venue.slug ? { slug: finalSlug } : {}),
+      ...((!venue.slug || isReservedOrUnsafeSocialSlug(venue.slug)) ? { slug: finalSlug } : {}),
     };
 
     const { data: updatedVenue, error: venueUpdErr } = await supabase

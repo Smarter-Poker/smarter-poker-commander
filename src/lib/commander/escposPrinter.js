@@ -810,6 +810,7 @@ export async function listDesktopSystemPrinters() {
 }
 
 const LABEL_STICKER_PRINTER_RE = /\b(brother\s*ql|ql-?820|ql-?810|ql-?800|ql-?700|dymo|rollo|zebra|niimbot)\b/i;
+const THERMAL_RECEIPT_PRINTER_RE = /\b(star\s*tsp|tsp\s*100|tsp\s*143|epson\s*tm|tm-?t88|bixolon|munbyn|thermal\s*receipt|pos-?80|rp-?80)\b/i;
 
 /**
  * Print an HTML receipt document silently via Club Commander Desktop (v1.1.4+)
@@ -817,6 +818,11 @@ const LABEL_STICKER_PRINTER_RE = /\b(brother\s*ql|ql-?820|ql-?810|ql-?800|ql-?70
  * or any installed Star TSP100III OS printer if none was explicitly chosen.
  * When `options.preferLabelPrinter === true` (member card stickers), prefers
  * an installed Brother QL / label sticker printer first.
+ * When `options.requireLabelPrinter === true`, prints ONLY if a label sticker
+ * printer is installed (otherwise returns `{ printed: false, fallback: true, noLabelPrinter: true }`).
+ * When `options.avoidThermalReceipt === true` (CR80 plastic cards), skips
+ * Star/thermal receipt and label printers so 86x54mm CR80 cards never hijack
+ * 62mm tape or 80mm receipt paper.
  */
 export async function printHtmlSilentlyViaDesktop(html, options = {}) {
   const bridge = getDesktopLanBridge();
@@ -826,8 +832,42 @@ export async function printHtmlSilentlyViaDesktop(html, options = {}) {
   try {
     let deviceName = typeof options?.deviceName === 'string' ? options.deviceName.trim() : '';
     const preferLabelPrinter = options?.preferLabelPrinter === true;
+    const requireLabelPrinter = options?.requireLabelPrinter === true;
+    const avoidThermalReceipt = options?.avoidThermalReceipt === true;
+
+    if (requireLabelPrinter) {
+      if (!deviceName) {
+        if (typeof bridge.listSystemPrinters !== 'function') {
+          return { printed: false, fallback: true, noLabelPrinter: true };
+        }
+        const listed = await listDesktopSystemPrinters();
+        if (!listed.ok) {
+          return { printed: false, fallback: true, noLabelPrinter: true };
+        }
+        const labelOs = listed.printers.find((p) => {
+          const label = `${p?.name || ''} ${p?.displayName || ''}`;
+          return LABEL_STICKER_PRINTER_RE.test(label);
+        });
+        if (!labelOs?.name) {
+          return { printed: false, fallback: true, noLabelPrinter: true };
+        }
+        deviceName = labelOs.name;
+      }
+      const res = await bridge.printSilent(html, deviceName);
+      if (res?.ok && res?.printed) {
+        return { printed: true, fallback: false, deviceName: res.deviceName || deviceName };
+      }
+      return { printed: false, fallback: true, error: res?.error };
+    }
+
     if (!deviceName && !preferLabelPrinter) {
-      deviceName = getSavedSystemPrinter();
+      const savedOs = getSavedSystemPrinter();
+      const savedIsThermalOrLabel = Boolean(
+        savedOs && (LABEL_STICKER_PRINTER_RE.test(savedOs) || THERMAL_RECEIPT_PRINTER_RE.test(savedOs))
+      );
+      if (savedOs && !(avoidThermalReceipt && savedIsThermalOrLabel)) {
+        deviceName = savedOs;
+      }
     }
     if (!deviceName && typeof bridge.listSystemPrinters === 'function') {
       const listed = await listDesktopSystemPrinters();
@@ -844,10 +884,25 @@ export async function printHtmlSilentlyViaDesktop(html, options = {}) {
         if (!deviceName) {
           const savedOs = getSavedSystemPrinter();
           if (savedOs) {
-            deviceName = savedOs;
+            const savedMeta = listed.printers.find((p) => p?.name === savedOs);
+            const isSavedThermalOrLabel =
+              LABEL_STICKER_PRINTER_RE.test(savedOs) ||
+              THERMAL_RECEIPT_PRINTER_RE.test(savedOs) ||
+              Boolean(savedMeta?.isStarTsp100 || savedMeta?.isThermalReceiptPrinter);
+            if (!avoidThermalReceipt || !isSavedThermalOrLabel) {
+              deviceName = savedOs;
+            }
           }
         }
         if (!deviceName) {
+          if (avoidThermalReceipt) {
+            return {
+              printed: false,
+              fallback: true,
+              skippedThermalReceipt: true,
+              error: 'Skipped Thermal Receipt Printer For CR80 Card.',
+            };
+          }
           const thermalOs =
             listed.printers.find((p) => p?.isStarTsp100) ||
             listed.printers.find((p) => p?.isThermalReceiptPrinter === true);

@@ -18,6 +18,7 @@ import Stripe from 'stripe';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { ensureVenueSocialPage } from '../../../../src/lib/commander/clubAccountLink';
 
 const MAX_RAW_BODY_BYTES = 1024 * 1024; // 1 MB
 
@@ -329,6 +330,17 @@ async function handleSubscriptionUpdate(subscription) {
     throw venueError;
   }
 
+  if (status === 'active' || status === 'trialing') {
+    try {
+      const socialRes = await ensureVenueSocialPage(getSupabase(), { venueId: Number(metadata.venue_id) });
+      if (socialRes && !socialRes.ok && socialRes.error) {
+        console.warn('[stripe-webhook] venue social page ensure warning:', socialRes.error.message || socialRes.error);
+      }
+    } catch (socialErr) {
+      console.warn('[stripe-webhook] venue social page ensure warning:', socialErr?.message || socialErr);
+    }
+  }
+
   // Update commander_subscriptions WITHOUT restricting to active-only statuses
   // so reactivations from unpaid/incomplete/canceled -> active always apply.
   const subPayload = {
@@ -379,6 +391,17 @@ async function handleSubscriptionCancelled(subscription) {
 
   if (venueError) {
     throw venueError;
+  }
+
+  if (status === 'active' || status === 'trialing') {
+    try {
+      const socialRes = await ensureVenueSocialPage(getSupabase(), { venueId: Number(metadata.venue_id) });
+      if (socialRes && !socialRes.ok && socialRes.error) {
+        console.warn('[stripe-webhook] venue social page ensure warning:', socialRes.error.message || socialRes.error);
+      }
+    } catch (socialErr) {
+      console.warn('[stripe-webhook] venue social page ensure warning:', socialErr?.message || socialErr);
+    }
   }
 
   const cancelPayload = {

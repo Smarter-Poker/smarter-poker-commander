@@ -13,6 +13,8 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { resolveEffectiveMemberPhoto } from '../../../src/lib/commander/clubAccountLink';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -36,16 +38,21 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const { memberId } = req.query;
-    if (!memberId) {
-      return res.status(400).json({ success: false, error: 'Member ID Is Required' });
+    const rawMemberId = typeof req.query?.memberId === 'string'
+      ? req.query.memberId.trim()
+      : String(req.query?.memberId || '').trim();
+    if (!rawMemberId || !UUID_RE.test(rawMemberId)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Member ID Is Required' },
+      });
     }
 
     const sb = getSupabase();
     const { data: member, error } = await sb
       .from('commander_members')
       .select('*, venue:poker_venues(id, name, city, state)')
-      .eq('id', memberId)
+      .eq('id', rawMemberId)
       .maybeSingle();
 
     if (error) {
@@ -88,6 +95,27 @@ export default async function handler(req, res) {
     const sanitizedMember = memberRowFor(_authResult, member);
     const effectivePhotoUrl = resolveEffectiveMemberPhoto(linkedAvatarUrl, sanitizedMember?.photo_url);
 
+    let memberCardTheme = 'light';
+    try {
+      const { data: venueSettings, error: venueSettingsErr } = await sb
+        .from('commander_venue_settings')
+        .select('desk_customization')
+        .eq('venue_id', member.venue_id)
+        .maybeSingle();
+      if (venueSettingsErr) {
+        console.warn('[members/card] venue theme lookup warning:', venueSettingsErr.message || 'unknown');
+      } else {
+        const rawTheme =
+          venueSettings?.desk_customization?.tc_config?.member_card_theme ??
+          venueSettings?.desk_customization?.member_card_theme;
+        if (String(rawTheme || '').trim().toLowerCase() === 'dark') {
+          memberCardTheme = 'dark';
+        }
+      }
+    } catch (_settingsErr) {
+      console.warn('[members/card] venue theme lookup warning:', _settingsErr?.message || 'unknown');
+    }
+
     return res.status(200).json({
       success: true,
       data: {
@@ -99,6 +127,7 @@ export default async function handler(req, res) {
           effective_photo_url: effectivePhotoUrl,
         },
         qrCodeUrl,
+        member_card_theme: memberCardTheme,
       },
     });
   } catch (err) {

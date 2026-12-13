@@ -19,6 +19,71 @@ const SHORT_MONTHS = [
 const RASTER_DATA_URL_RE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 const MAX_PHOTO_DATA_URL_LEN = 1_500_000;
 const MAX_HTTPS_URL_LEN = 2048;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CONTROL_CHAR_RE = /[\r\n\0\\]/;
+
+function isPrivateOrLoopbackHost(hostname) {
+  const raw = String(hostname || '').trim().toLowerCase();
+  if (!raw) return true;
+  const host = raw.replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host === '0.0.0.0' ||
+    host === '::' ||
+    host === '::1'
+  ) {
+    return true;
+  }
+
+  // IPv4 literal check (URL parser normalizes decimal/hex/octal IPv4 to dotted quad)
+  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    return false;
+  }
+
+  // IPv6 literal check (loopback, link-local, unique-local, IPv4-mapped private/loopback)
+  if (host.includes(':')) {
+    if (/^fe[89ab][0-9a-f]:/i.test(host)) return true;
+    if (/^f[cd][0-9a-f]{2}:/i.test(host)) return true;
+    if (/^0*:0*:0*:0*:0*:0*:0*:(?:0|1)$/i.test(host)) return true;
+    const mappedHex = host.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+    if (mappedHex) {
+      const hi = parseInt(mappedHex[1], 16);
+      const a = (hi >> 8) & 0xff;
+      const b = hi & 0xff;
+      if (a === 0 || a === 10 || a === 127) return true;
+      if (a === 169 && b === 254) return true;
+      if (a === 192 && b === 168) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+    }
+    const mappedDotted = host.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i);
+    if (mappedDotted) {
+      return isPrivateOrLoopbackHost(mappedDotted[1]);
+    }
+  }
+
+  return false;
+}
+
+function randomHex4() {
+  try {
+    if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(2);
+      globalThis.crypto.getRandomValues(bytes);
+      return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+  } catch { /* fallback below */ }
+  return Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0');
+}
 
 function escapeIlike(val) {
   return String(val || '').replace(/[\\%_]/g, '\\$&');
@@ -26,14 +91,17 @@ function escapeIlike(val) {
 
 /**
  * Validate a member `photo_url` value against Commander's safe allowlist:
- * empty/null (clears photo), HTTPS URL (<= 2048 chars), or base64 JPEG/PNG/WebP
- * data URI (<= 1.5MB). Rejects `javascript:`, `http:`, `data:image/svg+xml`, etc.
+ * empty/null (clears photo), public HTTPS URL (<= 2048 chars, no credentials,
+ * no loopback/link-local/RFC1918 private hosts, no control chars), or base64
+ * JPEG/PNG/WebP data URI (<= 1.5MB). Rejects `javascript:`, `http:`,
+ * `data:image/svg+xml`, etc.
  */
 export function validateMemberPhotoUrl(raw) {
   if (raw === undefined || raw === null || String(raw).trim() === '') {
     return { ok: true, value: null };
   }
   if (typeof raw !== 'string') return { ok: false, value: null };
+  if (CONTROL_CHAR_RE.test(raw)) return { ok: false, value: null };
   const trimmed = raw.trim();
   if (RASTER_DATA_URL_RE.test(trimmed)) {
     return trimmed.length <= MAX_PHOTO_DATA_URL_LEN
@@ -43,7 +111,12 @@ export function validateMemberPhotoUrl(raw) {
   if (trimmed.length <= MAX_HTTPS_URL_LEN) {
     try {
       const parsed = new URL(trimmed);
-      if (parsed.protocol === 'https:') {
+      if (
+        parsed.protocol === 'https:' &&
+        !parsed.username &&
+        !parsed.password &&
+        !isPrivateOrLoopbackHost(parsed.hostname)
+      ) {
         return { ok: true, value: trimmed };
       }
     } catch {
@@ -57,13 +130,14 @@ export function validateMemberPhotoUrl(raw) {
  * Normalize a Smarter.Poker Hub avatar URL so relative `/avatars/...` paths
  * resolve to the World Hub origin (`https://smarter.poker/avatars/...`) instead
  * of 404ing on `commander.smarter.poker`. Rejects unsafe schemes (`javascript:`,
- * `http:`, `data:image/svg+xml` legacy monograms, protocol-relative `//`, etc.).
+ * `http:`, `data:image/svg+xml` legacy monograms, protocol-relative `//`,
+ * URL credentials, loopback/RFC1918 hosts, etc.).
  */
 export function normalizeHubAvatarUrl(url, hubBaseUrl = HUB_BASE_URL) {
   if (typeof url !== 'string') return null;
+  if (CONTROL_CHAR_RE.test(url)) return null;
   const trimmed = url.trim();
   if (!trimmed || trimmed.length > MAX_HTTPS_URL_LEN) return null;
-  if (/[\r\n\0\\]/.test(trimmed)) return null;
   if (/^data:image\/svg\+xml/i.test(trimmed)) return null;
 
   if (trimmed.startsWith('/')) {
@@ -81,7 +155,12 @@ export function normalizeHubAvatarUrl(url, hubBaseUrl = HUB_BASE_URL) {
 
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol === 'https:') {
+    if (
+      parsed.protocol === 'https:' &&
+      !parsed.username &&
+      !parsed.password &&
+      !isPrivateOrLoopbackHost(parsed.hostname)
+    ) {
       return trimmed;
     }
   } catch {
@@ -272,17 +351,71 @@ export function generateVenueSocialSlug(venueName, venueId = null) {
   return 'poker-club';
 }
 
-const SOCIAL_PAGE_SELECT = 'id, owner_id, name, slug, is_public, linked_venue_id, follower_count, created_at';
+const SOCIAL_PAGE_SELECT = 'id, owner_id, name, slug, page_type, is_public, linked_venue_id, follower_count, created_at';
 
 // Slugs permanently redirected by World Hub next.config.js (e.g. legacy
-// /hub/social-pages/club-jaqk -> /hub/social-pages/the-felt-society).
-// Never mint a new social_pages row with one of these slugs or club visitors
-// would be redirected to a different club's page.
-export const RESERVED_SOCIAL_PAGE_SLUGS = new Set(['club-jaqk', 'clubjaqk']);
+// /hub/social-pages/club-jaqk -> /hub/social-pages/the-felt-society) or
+// reserved as World Hub route segments. Never mint a new social_pages row with
+// one of these slugs or club visitors would be redirected or hit a route collision.
+export const RESERVED_SOCIAL_PAGE_SLUGS = new Set([
+  'club-jaqk',
+  'clubjaqk',
+  '005cddc8-ecd9-4cd9-aca1-b809609d1239',
+  'create',
+  'index',
+  'manage',
+  'admin',
+  'settings',
+  'api',
+  'new',
+  'edit',
+  'search',
+  'discover',
+  'following',
+]);
+
+/**
+ * Return true when a candidate social page slug is reserved, UUID-shaped,
+ * malformed, or outside the safe length window (3..60 chars).
+ */
+export function isReservedOrUnsafeSocialSlug(slug) {
+  const s = String(slug || '').trim().toLowerCase();
+  if (!s || s.length < 3 || s.length > 60) return true;
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(s)) return true;
+  if (RESERVED_SOCIAL_PAGE_SLUGS.has(s)) return true;
+  if (UUID_RE.test(s)) return true;
+  return false;
+}
+
+/**
+ * Build the canonical World Hub relative path for a linked social_pages row.
+ * Home games live at `/hub/home-games/<slug>`; clubs/venues live at
+ * `/hub/social-pages/<slug>`.
+ */
+export function buildCanonicalSocialPagePath(socialPage) {
+  const slug = String(socialPage?.slug || '').trim();
+  if (!slug) return null;
+  const encoded = encodeURIComponent(slug);
+  return String(socialPage?.page_type || '').trim().toLowerCase() === 'home_game'
+    ? `/hub/home-games/${encoded}`
+    : `/hub/social-pages/${encoded}`;
+}
+
+function buildSuffixedSocialSlug(baseSlug, suffix) {
+  const cleanSuffix = String(suffix || '');
+  const maxBaseLen = Math.max(3, 60 - cleanSuffix.length);
+  const trimmedBase = String(baseSlug || 'poker-club')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, maxBaseLen)
+    .replace(/-+$/, '') || 'poker-club';
+  return `${trimmedBase}${cleanSuffix}`;
+}
 
 /**
  * Resolve a venue's linked World Hub social_pages row deterministically:
- *   1. `poker_venues.social_hub_page_id`
+ *   1. `poker_venues.social_hub_page_id` (only when valid UUID, preventing 22P02)
  *   2. `social_pages.linked_venue_id = venueStr`
  *   3. `social_pages.linked_entity_type IN ('venue', 'poker_venue') AND linked_entity_id = venueStr`
  *   4. `social_pages.metadata->>linked_venue_id = venueStr`
@@ -311,11 +444,14 @@ export async function findLinkedSocialPage(supabase, venueId, prefetchedVenue = 
     hubPageId = venueData?.social_hub_page_id || null;
   }
 
-  if (hubPageId) {
+  const cleanHubPageId = typeof hubPageId === 'string'
+    ? hubPageId.trim()
+    : (hubPageId !== null && hubPageId !== undefined ? String(hubPageId).trim() : '');
+  if (cleanHubPageId && UUID_RE.test(cleanHubPageId)) {
     const { data: directPage, error: directErr } = await supabase
       .from('social_pages')
       .select(SOCIAL_PAGE_SELECT)
-      .eq('id', hubPageId)
+      .eq('id', cleanHubPageId)
       .maybeSingle();
     if (directErr) {
       return { socialPage: null, error: directErr };
@@ -378,6 +514,54 @@ async function resolveVenueSocialPage(supabase, venueNum, warnings) {
   return socialPage;
 }
 
+async function syncExistingSocialPageMirrors(supabase, venueNum, venueStr, venueRow, existingPage) {
+  const existingSlug = existingPage.slug || null;
+  const expectedUrl = buildCanonicalSocialPagePath(existingPage);
+
+  if (!existingPage.linked_venue_id) {
+    const { error: spBackfillErr } = await supabase
+      .from('social_pages')
+      .update({ linked_venue_id: venueStr })
+      .eq('id', existingPage.id);
+    if (spBackfillErr) {
+      console.warn('[clubAccountLink] social_pages linked_venue_id backfill warning:', spBackfillErr.message || spBackfillErr);
+    } else {
+      existingPage = { ...existingPage, linked_venue_id: venueStr };
+    }
+  }
+
+  if (venueRow) {
+    const venuePatch = {};
+    if (String(venueRow.social_hub_page_id || '') !== String(existingPage.id)) {
+      venuePatch.social_hub_page_id = existingPage.id;
+    }
+    if (expectedUrl && venueRow.social_hub_page_url !== expectedUrl) {
+      venuePatch.social_hub_page_url = expectedUrl;
+    }
+    if ((!venueRow.slug || isReservedOrUnsafeSocialSlug(venueRow.slug)) && existingSlug && !isReservedOrUnsafeSocialSlug(existingSlug)) {
+      venuePatch.slug = existingSlug;
+    } else if (!venueRow.slug && existingSlug) {
+      venuePatch.slug = existingSlug;
+    }
+    if (Object.keys(venuePatch).length > 0) {
+      const { error: backfillErr } = await supabase
+        .from('poker_venues')
+        .update(venuePatch)
+        .eq('id', venueNum);
+      if (backfillErr) {
+        return { ok: false, action: 'error', socialPage: existingPage, error: backfillErr };
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    action: 'unchanged',
+    socialPage: existingPage,
+    socialHubUrl: expectedUrl || venueRow?.social_hub_page_url || null,
+  };
+}
+
 /**
  * Idempotently ensure a poker venue has an active canonical Smarter.Poker
  * Social Page (`social_pages` row linked back to `poker_venues`).
@@ -388,6 +572,7 @@ export async function ensureVenueSocialPage(supabase, {
   venueId,
   venueName = null,
   ownerUserId = null,
+  preferredSlug = null,
   city = null,
   state = null,
   country = 'US',
@@ -418,64 +603,61 @@ export async function ensureVenueSocialPage(supabase, {
     return { ok: false, action: 'error', socialPage: null, error: venueErr };
   }
 
+  if (!venueRow && !String(venueName || '').trim()) {
+    return {
+      ok: false,
+      action: 'venue_not_found',
+      socialPage: null,
+      error: new Error('Venue Not Found'),
+    };
+  }
+
   const { socialPage: existingPage, error: existingErr } = await findLinkedSocialPage(supabase, venueNum, venueRow || {});
   if (existingErr) {
     return { ok: false, action: 'error', socialPage: null, error: existingErr };
   }
 
   if (existingPage?.id) {
-    const existingSlug = existingPage.slug || null;
-    const expectedUrl = existingSlug ? `/hub/social-pages/${existingSlug}` : null;
-    if (venueRow) {
-      const venuePatch = {};
-      if (String(venueRow.social_hub_page_id || '') !== String(existingPage.id)) {
-        venuePatch.social_hub_page_id = existingPage.id;
-      }
-      if (!venueRow.social_hub_page_url && expectedUrl) {
-        venuePatch.social_hub_page_url = expectedUrl;
-      }
-      if (!venueRow.slug && existingSlug) {
-        venuePatch.slug = existingSlug;
-      }
-      if (Object.keys(venuePatch).length > 0) {
-        const { error: backfillErr } = await supabase
-          .from('poker_venues')
-          .update(venuePatch)
-          .eq('id', venueNum);
-        if (backfillErr) {
-          return { ok: false, action: 'error', socialPage: existingPage, error: backfillErr };
-        }
-      }
-    }
-    return {
-      ok: true,
-      action: 'unchanged',
-      socialPage: existingPage,
-      socialHubUrl: expectedUrl || venueRow?.social_hub_page_url || null,
-    };
+    return syncExistingSocialPageMirrors(supabase, venueNum, venueStr, venueRow, existingPage);
   }
 
   const resolvedName = String(venueName || venueRow?.name || `Poker Club ${venueStr}`).trim();
+  const rawPreferred = String(preferredSlug || '').trim().toLowerCase();
   const rawVenueSlug = String(venueRow?.slug || '').trim().toLowerCase();
-  let candidateSlug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(rawVenueSlug)
-    ? rawVenueSlug
-    : generateVenueSocialSlug(resolvedName, venueNum);
 
-  if (RESERVED_SOCIAL_PAGE_SLUGS.has(candidateSlug)) {
-    candidateSlug = `${candidateSlug}-${venueStr}`;
+  let baseSlug;
+  if (rawPreferred && !isReservedOrUnsafeSocialSlug(rawPreferred)) {
+    baseSlug = rawPreferred;
+  } else if (rawVenueSlug && !isReservedOrUnsafeSocialSlug(rawVenueSlug)) {
+    baseSlug = rawVenueSlug;
+  } else {
+    baseSlug = generateVenueSocialSlug(resolvedName, venueNum);
+  }
+
+  if (isReservedOrUnsafeSocialSlug(baseSlug)) {
+    baseSlug = buildSuffixedSocialSlug(baseSlug, `-${venueStr}`);
   }
 
   const { data: conflictPage, error: conflictErr } = await supabase
     .from('social_pages')
-    .select('id, linked_venue_id')
-    .eq('slug', candidateSlug)
+    .select(SOCIAL_PAGE_SELECT)
+    .eq('slug', baseSlug)
     .maybeSingle();
   if (conflictErr) {
     return { ok: false, action: 'error', socialPage: null, error: conflictErr };
   }
-  if (conflictPage && String(conflictPage.linked_venue_id || '') !== venueStr) {
-    candidateSlug = `${candidateSlug}-${venueStr}`;
+  if (conflictPage?.id && String(conflictPage.linked_venue_id || '') === venueStr) {
+    return syncExistingSocialPageMirrors(supabase, venueNum, venueStr, venueRow, conflictPage);
   }
+
+  const venueSuffixed = baseSlug.endsWith(`-${venueStr}`)
+    ? baseSlug
+    : buildSuffixedSocialSlug(baseSlug, `-${venueStr}`);
+  const slugCandidates = [];
+  if (!conflictPage) slugCandidates.push(baseSlug);
+  if (!slugCandidates.includes(venueSuffixed)) slugCandidates.push(venueSuffixed);
+  slugCandidates.push(buildSuffixedSocialSlug(baseSlug, `-${venueStr}-2`));
+  slugCandidates.push(buildSuffixedSocialSlug(baseSlug, `-${venueStr}-${randomHex4()}`));
 
   const nowIso = new Date().toISOString();
   const resolvedOwner = ownerUserId || venueRow?.claimed_by || null;
@@ -483,50 +665,93 @@ export async function ensureVenueSocialPage(supabase, {
   const resolvedState = state ?? venueRow?.state ?? null;
   const resolvedCountry = country || venueRow?.country || 'US';
 
-  const { data: createdPage, error: createErr } = await supabase
-    .from('social_pages')
-    .insert({
-      owner_id: resolvedOwner,
-      name: resolvedName,
-      slug: candidateSlug,
-      description: about || venueRow?.about || `Official Live Poker Room Page For ${resolvedName}.`,
-      category: 'poker_room',
-      page_type: 'venue',
-      is_public: true,
-      linked_venue_id: venueStr,
-      linked_entity_type: 'poker_venue',
-      linked_entity_id: venueStr,
-      location_city: resolvedCity,
-      location_state: resolvedState,
-      location_country: resolvedCountry,
-      website: website ?? venueRow?.website ?? null,
-      phone: phone ?? venueRow?.phone ?? null,
-      avatar_url: logoUrl ?? venueRow?.logo_url ?? null,
-      cover_url: coverUrl ?? venueRow?.cover_photo_url ?? null,
-      metadata: {
-        provisioned_by: 'commander_ensure_venue_social_page',
-        provisioned_at: nowIso,
-      },
-    })
-    .select(SOCIAL_PAGE_SELECT)
-    .maybeSingle();
+  let createdPage = null;
+  let lastCreateErr = null;
+  for (let i = 0; i < Math.min(slugCandidates.length, 4); i += 1) {
+    const attemptSlug = slugCandidates[i];
+    const { data: inserted, error: createErr } = await supabase
+      .from('social_pages')
+      .insert({
+        owner_id: resolvedOwner,
+        name: resolvedName,
+        slug: attemptSlug,
+        description: about || venueRow?.about || `Official Live Poker Room Page For ${resolvedName}.`,
+        category: 'poker_room',
+        page_type: 'venue',
+        is_public: true,
+        linked_venue_id: venueStr,
+        linked_entity_type: 'poker_venue',
+        linked_entity_id: venueStr,
+        location_city: resolvedCity,
+        location_state: resolvedState,
+        location_country: resolvedCountry,
+        website: website ?? venueRow?.website ?? null,
+        phone: phone ?? venueRow?.phone ?? null,
+        avatar_url: logoUrl ?? venueRow?.logo_url ?? null,
+        cover_url: coverUrl ?? venueRow?.cover_photo_url ?? null,
+        metadata: {
+          provisioned_by: 'commander_ensure_venue_social_page',
+          provisioned_at: nowIso,
+        },
+      })
+      .select(SOCIAL_PAGE_SELECT)
+      .maybeSingle();
 
-  if (createErr || !createdPage) {
+    if (!createErr && inserted?.id) {
+      createdPage = inserted;
+      lastCreateErr = null;
+      break;
+    }
+
+    lastCreateErr = createErr || new Error('Failed To Create Venue Social Page');
+    if (String(createErr?.code) === '23505') {
+      const { socialPage: concurrentPage } = await findLinkedSocialPage(supabase, venueNum, venueRow || {});
+      if (concurrentPage?.id) {
+        return syncExistingSocialPageMirrors(supabase, venueNum, venueStr, venueRow, concurrentPage);
+      }
+      continue;
+    }
+    break;
+  }
+
+  if (lastCreateErr || !createdPage) {
     return {
       ok: false,
       action: 'error',
       socialPage: null,
-      error: createErr || new Error('Failed To Create Venue Social Page'),
+      error: lastCreateErr || new Error('Failed To Create Venue Social Page'),
     };
   }
 
-  const finalSlug = createdPage.slug || candidateSlug;
-  const socialHubUrl = `/hub/social-pages/${finalSlug}`;
+  const finalSlug = createdPage.slug || slugCandidates[0];
+  const socialHubUrl = buildCanonicalSocialPagePath(createdPage) || `/hub/social-pages/${encodeURIComponent(finalSlug)}`;
+
+  if (resolvedOwner) {
+    try {
+      const ownerFollowRes = await supabase
+        .from('social_page_followers')
+        .upsert(
+          {
+            page_id: createdPage.id,
+            user_id: resolvedOwner,
+            role: 'owner',
+            status: 'approved',
+          },
+          { onConflict: 'page_id,user_id', ignoreDuplicates: true },
+        );
+      if (ownerFollowRes?.error) {
+        console.warn('[clubAccountLink] owner social_page_followers upsert warning:', ownerFollowRes.error.message || ownerFollowRes.error);
+      }
+    } catch (ownerFollowErr) {
+      console.warn('[clubAccountLink] owner social_page_followers upsert warning:', ownerFollowErr?.message || ownerFollowErr);
+    }
+  }
+
   if (venueRow) {
     const venueUpdates = {
       social_hub_page_id: createdPage.id,
       social_hub_page_url: socialHubUrl,
-      ...(!venueRow.slug ? { slug: finalSlug } : {}),
+      ...((!venueRow.slug || isReservedOrUnsafeSocialSlug(venueRow.slug)) ? { slug: finalSlug } : {}),
     };
     const { error: venueUpdateErr } = await supabase
       .from('poker_venues')
@@ -559,6 +784,7 @@ export async function connectUserToClub(supabase, { userId, venueId, venueName =
     socialPageFollower: false,
     nearMeFavorite: false,
     socialPageSlug: null,
+    socialPagePath: null,
     warnings: [],
   };
 
@@ -614,6 +840,7 @@ export async function connectUserToClub(supabase, { userId, venueId, venueName =
   const socialPage = await resolveVenueSocialPage(supabase, venueNum, result.warnings);
   if (socialPage?.id) {
     result.socialPageSlug = socialPage.slug || null;
+    result.socialPagePath = buildCanonicalSocialPagePath(socialPage);
     const existingFollowRes = await supabase
       .from('social_page_followers')
       .select('id, status')
