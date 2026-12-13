@@ -127,6 +127,36 @@ describe('GET /api/floor/closeout-checklist', () => {
     expect(tablets.entries[0].label).toContain('Table 6');
   });
 
+  it('filters Wave 4 pairingId rows against pairing_pending, single-device revoke, per-table revoke, and 14-day TTL', async () => {
+    const now = Date.now();
+    const olderIssued = now - 60_000;
+    const newerIssued = now - 5_000;
+    const staleHbIso = new Date(now - 15 * 24 * 60 * 60 * 1000).toISOString();
+    harness.db.tables.commander_venue_settings = [{
+      venue_id: 12,
+      desk_customization: {
+        tc_config: {
+          device_credential_version: 3,
+          revoked_device_ids: { revdev11223344: new Date(now - 10_000).toISOString() },
+          revoked_table_versions: { '5': now - 30_000 },
+        },
+      },
+    }];
+    harness.db.tables.commander_table_displays = [
+      { id: 'w4-pending', venue_id: 12, device_type: 'tablet', device_id: `paired-12-table-1-v3-pend11112222-${newerIssued}`, last_heartbeat: recent(1), config: { pairing_pending: true } },
+      { id: 'w4-single-rev', venue_id: 12, device_type: 'tablet', device_id: `paired-12-table-2-v3-revdev11223344-${newerIssued}`, last_heartbeat: recent(1), config: { pairing_pending: false } },
+      { id: 'w4-table-rev', venue_id: 12, device_type: 'tablet', device_id: `paired-12-table-5-v3-tblrev112233-${olderIssued}`, last_heartbeat: recent(1), config: { pairing_pending: false } },
+      { id: 'w4-old-hb', venue_id: 12, device_type: 'tablet', device_id: `paired-12-table-7-v3-stalehb12345-${olderIssued}`, last_heartbeat: staleHbIso, config: { pairing_pending: false } },
+      { id: 'w4-version-rev', venue_id: 12, device_type: 'tablet', device_id: `paired-12-table-8-v2-oldver123456-${newerIssued}`, last_heartbeat: recent(1), config: { pairing_pending: false } },
+      { id: 'w4-live', venue_id: 12, device_type: 'tablet', device_id: `paired-12-table-9-v3-live99998888-${newerIssued}`, device_name: 'Table 9 Tablet', last_heartbeat: recent(1), config: { pairing_pending: false } },
+    ];
+    const res = await get(S.manager);
+    expect(res.statusCode).toBe(200);
+    const tablets = res.body.data.items.find((i) => i.key === 'tablets_online');
+    expect(tablets).toMatchObject({ count: 1, open: true });
+    expect(tablets.entries[0].label).toContain('Table 9');
+  });
+
   it('answers the roles that read Close Day status, for their own venue only', async () => {
     expect((await get(S.cashier)).statusCode).toBe(200);
     expect((await get(S.dealer)).statusCode).toBe(403);

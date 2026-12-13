@@ -181,6 +181,46 @@ export const DEFAULT_FLOOR_ROLE_PERMISSIONS = Object.freeze({
 const HH_MM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const STAFF_KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
+export function validateTabletOps(raw) {
+  if (raw === undefined) return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return 'Tablet Operations Settings Must Be An Object';
+  }
+  const boolFields = [
+    ['allow_freeroll_tablet_walkup_reg', 'Allow Freeroll Tablet Walk-Up Registration'],
+    ['auto_print_seat_ticket', 'Auto-Print Seat Ticket'],
+    ['floor_alert_unverified_seats', 'Unverified Tournament Seat Alerts'],
+  ];
+  for (const [field, label] of boolFields) {
+    if (raw[field] !== undefined && typeof raw[field] !== 'boolean') {
+      return `${label} Must Be True Or False`;
+    }
+  }
+  const intBounds = [
+    ['unverified_alert_minutes', 3, 60, 'Unverified Alert Minutes'],
+    ['idle_tablet_dim_minutes', 5, 120, 'Idle Tablet Dim Minutes'],
+  ];
+  for (const [field, min, max, label] of intBounds) {
+    if (raw[field] !== undefined) {
+      const val = raw[field];
+      const n = Number(val);
+      if (typeof val === 'boolean' || val === null || val === '' || !Number.isInteger(n) || n < min || n > max) {
+        return `${label} Must Be An Integer Between ${min} And ${max}`;
+      }
+    }
+  }
+  if (raw.default_tablet_language !== undefined) {
+    if (typeof raw.default_tablet_language !== 'string') {
+      return 'Default Tablet Language Must Be En Or Es';
+    }
+    const lang = raw.default_tablet_language.trim().toLowerCase();
+    if (lang !== 'en' && lang !== 'es') {
+      return 'Default Tablet Language Must Be En Or Es';
+    }
+  }
+  return null;
+}
+
 export function validateThemeConfig(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return 'Theme Config Must Be An Object';
@@ -561,6 +601,19 @@ function validateSettingsPayload(updates) {
 
   const hoursErr = validateVenueProfileHours(updates.venue_profile);
   if (hoursErr) return hoursErr;
+
+  if (updates.desk_customization !== undefined) {
+    if (
+      updates.desk_customization !== null
+      && (typeof updates.desk_customization !== 'object' || Array.isArray(updates.desk_customization))
+    ) {
+      return 'Desk Customization Must Be An Object';
+    }
+    if (updates.desk_customization && updates.desk_customization.tablet_ops !== undefined) {
+      const tabletOpsErr = validateTabletOps(updates.desk_customization.tablet_ops);
+      if (tabletOpsErr) return tabletOpsErr;
+    }
+  }
 
   return null;
 }
@@ -1028,15 +1081,53 @@ export default async function handler(req, res) {
             filtered.desk_customization && typeof filtered.desk_customization === 'object'
               ? normalizeSdDeep(normalizeSdColors(filtered.desk_customization, DESK_COLOR_KEYS))
               : {};
-          // Preserve nested tc_config, tax_payer, floor_alerts, report_presets, and staff_theme_prefs unless explicitly merged
+          // Preserve nested tc_config, tax_payer, floor_alerts, report_presets, staff_theme_prefs, and
+          // CAS-managed operational keys so general PUT /api/settings can never blind-overwrite them.
           const {
             tc_config: _omitTc,
             tax_payer: _omitTax,
             floor_alerts: _omitFa,
             report_presets: _omitRp,
             staff_theme_prefs: _omitStp,
+            floor_directives: _omitFloorDirectives,
+            table_change_queue: _omitTableChangeQueue,
+            open_game_presets: _omitOpenGamePresets,
+            floor_layout_templates: _omitFloorLayoutTemplates,
+            floor_map_annotations: _omitFloorMapAnnotations,
+            floor_call_fills: _omitFloorCallFills,
+            tablet_ops: incomingTabletOps,
             ...incomingDeskColors
           } = incomingDeskRaw;
+
+          if (incomingTabletOps !== undefined && incomingTabletOps && typeof incomingTabletOps === 'object' && !Array.isArray(incomingTabletOps)) {
+            const existingTabletOps =
+              currentDesk.tablet_ops && typeof currentDesk.tablet_ops === 'object' && !Array.isArray(currentDesk.tablet_ops)
+                ? currentDesk.tablet_ops
+                : {};
+            const normalizedIncomingTabletOps = {};
+            if (incomingTabletOps.allow_freeroll_tablet_walkup_reg !== undefined) {
+              normalizedIncomingTabletOps.allow_freeroll_tablet_walkup_reg = Boolean(incomingTabletOps.allow_freeroll_tablet_walkup_reg);
+            }
+            if (incomingTabletOps.auto_print_seat_ticket !== undefined) {
+              normalizedIncomingTabletOps.auto_print_seat_ticket = Boolean(incomingTabletOps.auto_print_seat_ticket);
+            }
+            if (incomingTabletOps.floor_alert_unverified_seats !== undefined) {
+              normalizedIncomingTabletOps.floor_alert_unverified_seats = Boolean(incomingTabletOps.floor_alert_unverified_seats);
+            }
+            if (incomingTabletOps.default_tablet_language !== undefined) {
+              normalizedIncomingTabletOps.default_tablet_language = String(incomingTabletOps.default_tablet_language).trim().toLowerCase();
+            }
+            if (incomingTabletOps.unverified_alert_minutes !== undefined) {
+              normalizedIncomingTabletOps.unverified_alert_minutes = Number(incomingTabletOps.unverified_alert_minutes);
+            }
+            if (incomingTabletOps.idle_tablet_dim_minutes !== undefined) {
+              normalizedIncomingTabletOps.idle_tablet_dim_minutes = Number(incomingTabletOps.idle_tablet_dim_minutes);
+            }
+            incomingDeskColors.tablet_ops = {
+              ...existingTabletOps,
+              ...normalizedIncomingTabletOps,
+            };
+          }
 
           const nextTcConfig = {
             ...(currentDesk.tc_config && typeof currentDesk.tc_config === 'object'

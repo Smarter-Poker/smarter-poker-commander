@@ -516,12 +516,14 @@ export async function autoPrintMemberCard(member, options = {}) {
     return { printed: false, method: 'none', error: 'Could Not Build Member Card Printout.' };
   }
 
+  const isStickerFormat = format !== 'cr80';
+
   if (mode === 'browser' || format === 'cr80') {
     const res = await autoPrintReceipt({
       html,
       thermalReceipts: null,
       title: options.title || 'Member Club Card',
-      preferLabelPrinter: true,
+      preferLabelPrinter: isStickerFormat,
       pageSizeMicrons,
       copies,
     });
@@ -537,7 +539,7 @@ export async function autoPrintMemberCard(member, options = {}) {
     thermalReceipts: thermalList,
     title: options.title || 'Member Club Card',
     forceDirect: options.forceDirect === true,
-    preferLabelPrinter: true,
+    preferLabelPrinter: isStickerFormat,
     pageSizeMicrons,
     copies,
   });
@@ -584,7 +586,7 @@ export async function autoPrintTestSticker(options = {}) {
     html,
     thermalReceipts: null,
     title: 'Brother QL Test Sticker',
-    preferLabelPrinter: true,
+    preferLabelPrinter: format !== 'cr80',
     pageSizeMicrons: getCardPageSizeMicrons(format),
     copies: 1,
   });
@@ -661,7 +663,7 @@ export async function autoPrintBatchMemberCards(members = [], options = {}) {
     html,
     thermalReceipts: null,
     title: `Batch Member Cards (${list.length})`,
-    preferLabelPrinter: true,
+    preferLabelPrinter: format !== 'cr80',
     pageSizeMicrons: getCardPageSizeMicrons(format),
     copies: 1,
   });

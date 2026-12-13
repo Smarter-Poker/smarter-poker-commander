@@ -29,6 +29,7 @@ import {
   DESK_CONFLICT_BODY,
   patchDeskKeyIfUnchanged,
 } from '../../../src/lib/commander/deskCustomizationWrite';
+import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
 
 export const MAX_STORED_DIRECTIVES = 50;
 export const DEFAULT_TTL_MINUTES = 60;
@@ -492,6 +493,15 @@ export default async function handler(req, res) {
         ttl_minutes: ttlMinutes,
       }, req);
 
+      const postTargets = Array.isArray(createdDirective.target_tables) ? createdDirective.target_tables : null;
+      broadcastTableSync({
+        venueId,
+        tableNumber: postTargets && postTargets.length === 1 ? postTargets[0] : null,
+        table_numbers: postTargets,
+        reason: 'floor_directive_sent',
+        event_type: 'floor_directive',
+      });
+
       return res.status(201).json({
         success: true,
         data: {
@@ -614,6 +624,15 @@ export default async function handler(req, res) {
       }
 
       await auditDirective('floor_directive_dismissed', staff, dismissedDirective, {}, req);
+
+      const dismissTargets = Array.isArray(dismissedDirective.target_tables) ? dismissedDirective.target_tables : null;
+      broadcastTableSync({
+        venueId,
+        tableNumber: dismissTargets && dismissTargets.length === 1 ? dismissTargets[0] : null,
+        table_numbers: dismissTargets,
+        reason: 'floor_directive_dismissed',
+        event_type: 'floor_directive',
+      });
 
       return res.status(200).json({
         success: true,
@@ -785,6 +804,13 @@ export default async function handler(req, res) {
     if (!ackedDirective) {
       return res.status(409).json(DESK_CONFLICT_BODY);
     }
+
+    broadcastTableSync({
+      venueId,
+      tableNumber: tableNum,
+      reason: 'floor_directive_acknowledged',
+      event_type: 'floor_directive',
+    });
 
     return res.status(200).json({
       success: true,

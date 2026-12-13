@@ -66,6 +66,12 @@ function seed() {
   db.on('commander_player_sessions', byId(PLAYER_SESSIONS));
   db.on('commander_table_sessions', byId(TABLE_SESSIONS));
   db.on('commander_tables', (calls) => ({ data: { id: `tbl-${filterValue(calls, 'eq', 'venue_id')}`, mode: 'cash', table_number: 3 }, error: null }));
+  db.on('commander_dealers', (calls, op) => (op === 'select'
+    ? { data: String(filterValue(calls, 'eq', 'venue_id')) === String(ROOM_A) ? [{ id: 'dlr-a', name: 'Alex', employee_id: null, current_status: 'available', is_active: true }] : [], error: null }
+    : { data: null, error: null }));
+  db.on('commander_dealer_rotations', (calls, op) => (op === 'insert'
+    ? { data: { id: 'rot-new', ...calls[0][1] }, error: null }
+    : { data: [], error: null }));
   db.on('commander_games', (calls, op) => (op === 'select' ? { data: [{ id: 'game-1', table_id: 'tbl-12', game_type: 'NLH', stakes: '1/3', status: 'running' }], error: null } : { data: null, error: null }));
   db.on('commander_members', () => ({ data: [], error: null }));
   db.rpcHandler = (fn, params) => (fn === 'commander_txn_session_buyin'

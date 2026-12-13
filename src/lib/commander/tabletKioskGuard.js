@@ -3,8 +3,9 @@
  *
  * Provides:
  *  1. Idle-Table Auto-Update: when table is `available` with 0 seated players and `!preview`,
- *     checks `/api/health` every 5 minutes (starting after 5 minutes). If `version` changes
- *     from the initial boot version, reloads cleanly once.
+ *     checks `/api/commander/health` every 5 minutes (starting after 5 minutes) and verifies
+ *     `service === 'smarter-poker-commander'`. If `version` changes from the initial boot
+ *     version, reloads cleanly once.
  *  2. Overnight Dim / Burn-In Overlay: when table is `available` / `closed` with 0 players
  *     for >= `idleDimMinutes` (default 15m) and `!preview`, activates burn-in-safe dim mode
  *     with gentle clock drift and wakes immediately on any tap/touch. Also handles remote
@@ -17,6 +18,8 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 export const DEFAULT_HEALTH_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 export const DEFAULT_IDLE_DIM_MINUTES = 15;
 export const IDLE_CHECK_TICK_MS = 30 * 1000;
+export const COMMANDER_HEALTH_URL = '/api/commander/health';
+export const COMMANDER_HEALTH_SERVICE = 'smarter-poker-commander';
 
 export const KIOSK_ROOT_STYLE = Object.freeze({
   overscrollBehavior: 'none',
@@ -45,7 +48,19 @@ export function isTableEligibleForIdleDim({ tableStatus, playerCount = 0, previe
 }
 
 /**
- * Pure check: should the kiosk reload because `/api/health` returned a newer build version?
+ * Pure helper: extract the Commander build version only when the health payload
+ * proves it came from `smarter-poker-commander` (prevents proxied World Hub
+ * `/api/health` collisions).
+ */
+export function extractCommanderHealthVersion(json) {
+  if (!json || typeof json !== 'object') return null;
+  if (json.service !== COMMANDER_HEALTH_SERVICE) return null;
+  const v = typeof json.version === 'string' ? json.version.trim() : '';
+  return v || null;
+}
+
+/**
+ * Pure check: should the kiosk reload because `/api/commander/health` returned a newer build version?
  */
 export function shouldReloadForHealthVersion({
   bootVersion,
@@ -120,14 +135,14 @@ export function useTabletKioskGuard({
 
   const bootVersionRef = useRef(null);
   const hasReloadedRef = useRef(false);
-  const idleSinceRef = useRef(null);
+  const lastActivityRef = useRef(null);
   const forcedModeRef = useRef(null);
   const stateRef = useRef({ tableStatus, playerCount, preview, idleDimMinutes });
   stateRef.current = { tableStatus, playerCount, preview, idleDimMinutes };
 
   const wake = useCallback(() => {
     forcedModeRef.current = null;
-    idleSinceRef.current = Date.now();
+    lastActivityRef.current = Date.now();
     setDimmed(false);
   }, []);
 
@@ -139,8 +154,10 @@ export function useTabletKioskGuard({
       forcedModeRef.current = 'dim';
       setDimmed(true);
     } else if (mode === 'wake') {
-      forcedModeRef.current = 'wake';
-      idleSinceRef.current = Date.now();
+      // Clear forced power mode and reset idle clock so overnight burn-in dim
+      // can re-engage cleanly after `idleDimMinutes` of inactivity.
+      forcedModeRef.current = null;
+      lastActivityRef.current = Date.now();
       setDimmed(false);
     }
   }, [powerModeCommand, preview]);
@@ -152,14 +169,14 @@ export function useTabletKioskGuard({
       return;
     }
     if (!isTableEligibleForIdleDim({ tableStatus, playerCount, preview })) {
-      idleSinceRef.current = null;
+      lastActivityRef.current = null;
       if (forcedModeRef.current !== 'dim') {
         setDimmed(false);
       }
       return;
     }
-    if (idleSinceRef.current === null) {
-      idleSinceRef.current = Date.now();
+    if (lastActivityRef.current === null) {
+      lastActivityRef.current = Date.now();
     }
   }, [tableStatus, playerCount, preview]);
 
@@ -170,7 +187,7 @@ export function useTabletKioskGuard({
       if (forcedModeRef.current === 'dim') {
         forcedModeRef.current = null;
       }
-      idleSinceRef.current = Date.now();
+      lastActivityRef.current = Date.now();
       setDimmed((cur) => (cur ? false : cur));
     };
     window.addEventListener('pointerdown', onInteract, { passive: true });
@@ -187,7 +204,7 @@ export function useTabletKioskGuard({
     const tick = setInterval(() => {
       const cur = stateRef.current;
       const shouldBeDim = shouldDimForIdle({
-        idleSinceMs: idleSinceRef.current,
+        idleSinceMs: lastActivityRef.current,
         nowMs: Date.now(),
         dimMinutes: cur.idleDimMinutes,
         tableStatus: cur.tableStatus,
@@ -211,11 +228,10 @@ export function useTabletKioskGuard({
 
     const readHealthVersion = async () => {
       try {
-        const res = await send('/api/health', { cache: 'no-store' });
+        const res = await send(COMMANDER_HEALTH_URL, { cache: 'no-store' });
         if (!res || !res.ok) return null;
         const json = await res.json().catch(() => null);
-        const v = typeof json?.version === 'string' ? json.version.trim() : '';
-        return v || null;
+        return extractCommanderHealthVersion(json);
       } catch {
         return null;
       }

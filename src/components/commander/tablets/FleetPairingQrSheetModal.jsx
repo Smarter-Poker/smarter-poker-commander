@@ -7,7 +7,7 @@
  * renders an offline pure-SVG QR code grid with a live expiry countdown, and prints cleanly
  * via window.print() with a dedicated @media print wall-sheet layout.
  */
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import QRCode from 'qrcode';
 import {
   QrCode,
@@ -116,8 +116,32 @@ export function WallSheetQrSvg({ target, size = 152 }) {
 
 const PRINT_SHEET_CSS = `
 @media print {
+  html, body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #FFFFFF !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
   body * {
     visibility: hidden !important;
+  }
+  .cmd-satin-scrim,
+  .cmd-satin-sheet,
+  [data-satin-dialog="fleet-pairing-qr-sheet"] {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #FFFFFF !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
   }
   .fleet-qr-print-sheet,
   .fleet-qr-print-sheet * {
@@ -127,11 +151,12 @@ const PRINT_SHEET_CSS = `
     display: none !important;
   }
   .fleet-qr-print-sheet {
-    position: fixed !important;
-    inset: 0 !important;
+    position: static !important;
+    display: block !important;
     width: 100% !important;
     max-width: none !important;
     max-height: none !important;
+    height: auto !important;
     overflow: visible !important;
     background: #FFFFFF !important;
     color: #000000 !important;
@@ -191,10 +216,17 @@ export default function FleetPairingQrSheetModal({
   const [expiresAtMs, setExpiresAtMs] = useState(null);
   const [nowMs, setNowMs] = useState(0);
 
+  const wasOpenRef = useRef(false);
   useEffect(() => {
-    if (!open) return;
-    setSelectedTables(availableTableNumbers);
-    setErrorMsg('');
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      setSelectedTables(availableTableNumbers);
+      setErrorMsg('');
+    }
   }, [open, availableTableNumbers]);
 
   useEffect(() => {

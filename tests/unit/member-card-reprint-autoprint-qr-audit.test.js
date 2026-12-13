@@ -59,7 +59,7 @@ const {
   autoPrintMemberCard,
 } = await import('../../src/lib/commander/memberCardPrint.js');
 const { buildThermalReceiptsForJob } = await import('../../src/lib/commander/receiptTemplates.js');
-const { classifyHardwareScan } = await import('../../src/lib/commander/hardwareWedge.js');
+const { classifyHardwareScan, isStaffBadgeScan } = await import('../../src/lib/commander/hardwareWedge.js');
 const {
   parseScanPayload,
   extractEmbeddedVenueId,
@@ -413,7 +413,7 @@ describe('1. Member Card Thermal Printer QR Rendering & Print Templates', () => 
 });
 
 describe('2. Hardware Wedge & Server QR Payload Normalization', () => {
-  it('preserves lowercase hex QR case and classifies STAFF- cards and /check-in/ URLs as member_card', () => {
+  it('preserves lowercase hex QR case, classifies STAFF-/DLR-/EMP- badges as staff_badge, and /check-in/ CMD- URLs as member_card', () => {
     const cmdScan = classifyHardwareScan('CMD-101-a1b2c3d4');
     expect(cmdScan.kind).toBe('member_card');
     expect(cmdScan.code).toBe('CMD-101-a1b2c3d4');
@@ -421,6 +421,7 @@ describe('2. Hardware Wedge & Server QR Payload Normalization', () => {
     const staffScan = classifyHardwareScan('STAFF-MM7LKZLF');
     expect(staffScan.kind).toBe('staff_badge');
     expect(staffScan.code).toBe('STAFF-MM7LKZLF');
+    expect(isStaffBadgeScan(staffScan)).toBe(true);
 
     const urlScan = classifyHardwareScan('https://commander.smarter.poker/check-in/CMD-101-a1b2c3d4?src=card');
     expect(urlScan.kind).toBe('member_card');

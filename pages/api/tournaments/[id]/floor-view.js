@@ -243,6 +243,29 @@ function sanitizeTournamentSettingsForDevice(settings) {
   return safe;
 }
 
+function extractWave4SeatFlags(entry) {
+  const meta = entry?.metadata && typeof entry.metadata === 'object' ? entry.metadata : {};
+  const rawIncoming = meta.incoming_move;
+  const incomingObj = rawIncoming && typeof rawIncoming === 'object' ? rawIncoming : null;
+  const hasIncomingMove = incomingObj ? !incomingObj.verified_at : rawIncoming === true;
+  const fromTableRaw = incomingObj?.from_table;
+  const fromTableVal =
+    hasIncomingMove && fromTableRaw !== undefined && fromTableRaw !== null && fromTableRaw !== ''
+      ? (Number.isFinite(Number(fromTableRaw)) ? Number(fromTableRaw) : fromTableRaw)
+      : null;
+  const absentMarked = Boolean(
+    (meta.absent_marked === true || meta.absent_marked_at || meta.blinded_off === true) &&
+      entry?.status !== 'active'
+  );
+  const bountiesCollected = Number(entry?.bounties_collected ?? meta.bounties_collected ?? 0) || 0;
+  return {
+    incoming_move: hasIncomingMove,
+    incoming_move_from: fromTableVal,
+    absent_marked: absentMarked,
+    bounties_collected: bountiesCollected,
+  };
+}
+
 // Auth: STAFF session OR paired venue table tablet credential (venue- and table-scoped).
 export default async function handler(req, res) {
   try {
@@ -462,6 +485,7 @@ export default async function handler(req, res) {
           .filter(e => e.table_number === tn)
           .map(e => {
             const ver = extractEntryVerificationFields(e);
+            const wave4 = extractWave4SeatFlags(e);
             return {
               entry_id: e.id,
               player_name: e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name,
@@ -476,6 +500,10 @@ export default async function handler(req, res) {
               verified_at: ver.verified_at,
               ...(!isDeviceCaller ? { verified_by: ver.verified_by } : {}),
               pending_verification: ver.pending_verification,
+              incoming_move: wave4.incoming_move,
+              incoming_move_from: wave4.incoming_move_from,
+              absent_marked: wave4.absent_marked,
+              bounties_collected: wave4.bounties_collected,
               // Omitted rather than null when there is no linked profile: every
               // consumer tests truthiness, and a null per seat is dead weight on
               // a 500 seat field polled by the whole room.
@@ -680,6 +708,7 @@ export default async function handler(req, res) {
       // Full entries list for the Players tab, ALL statuses (staff only).
       const buildEntryRows = (rows) => rows.map(e => {
         const ver = extractEntryVerificationFields(e);
+        const wave4 = extractWave4SeatFlags(e);
         return {
             entry_id: e.id,
             player_name: e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name,
@@ -690,6 +719,10 @@ export default async function handler(req, res) {
             verified_at: ver.verified_at,
             verified_by: ver.verified_by,
             pending_verification: ver.pending_verification,
+            incoming_move: wave4.incoming_move,
+            incoming_move_from: wave4.incoming_move_from,
+            absent_marked: wave4.absent_marked,
+            bounties_collected: wave4.bounties_collected,
             table_number: e.table_number,
             seat_number: e.seat_number,
             current_chips: e.current_chips,

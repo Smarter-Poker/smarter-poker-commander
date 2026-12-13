@@ -45,6 +45,7 @@ import {
   extractEntryVerificationFields,
   broadcastTableSync,
 } from '../../../src/lib/commander/tableTabletAuth';
+import { resolveAuditActor } from '../../../src/lib/commander/auditActor';
 import { beginPromoIdempotency } from '../../../src/lib/commander/promotionCompliance';
 
 let _supabase = null;
@@ -255,10 +256,15 @@ export async function seatOrVerifyTournamentMember(
 
   const writeTournamentAudit = async (action, entryId, seatNumber, extraMetadata = {}) => {
     try {
+      const auditActor = await resolveAuditActor(
+        supabase,
+        caller.access === 'device' ? { isDevice: true } : caller.staff
+      );
       const { error: auditErr } = await supabase.from('commander_audit_logs').insert({
         venue_id: resolvedVenueId,
-        staff_id: caller.staffId || null,
-        actor_type: caller.access === 'device' ? 'api' : 'staff',
+        staff_id: auditActor.staffId,
+        user_id: auditActor.userId,
+        actor_type: auditActor.actorType,
         actor_name: caller.label,
         action,
         action_category: 'tournament',
@@ -343,6 +349,7 @@ export async function seatOrVerifyTournamentMember(
       })
       .eq('id', existing.id)
       .eq('tournament_id', tournament.id)
+      .in('status', LIVE_SEAT_STATUSES)
       .select(TOURNAMENT_ENTRY_COLUMNS)
       .maybeSingle();
 
@@ -355,18 +362,21 @@ export async function seatOrVerifyTournamentMember(
       }
       throw upErr;
     }
-    if (!updated) {
-      return res.status(409).json({
-        success: false,
-        error: { code: 'ENTRY_UPDATE_CONFLICT', message: 'Tournament Entry Changed Concurrently. Please Scan Again.' },
-      });
-    }
-
     const seatMismatch = Boolean(
       requestedSeat != null &&
       existing.seat_number != null &&
       Number(requestedSeat) !== Number(existing.seat_number)
     );
+
+    if (!updated) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'ENTRY_STATE_CHANGED',
+          message: 'Player Status Changed Before Verification Completed - Refresh And Try Again',
+        },
+      });
+    }
 
     await writeTournamentAudit('tournament_player_verified', updated.id, targetSeat);
     broadcastTableSync({
@@ -381,6 +391,7 @@ export async function seatOrVerifyTournamentMember(
       data: {
         mode: 'tournament',
         action: 'verified_and_seated',
+        already_registered: true,
         tournament_id: tournament.id,
         ...(seatMismatch ? { seat_mismatch: true, requested_seat: Number(requestedSeat), assigned_seat: targetSeat } : {}),
         entry: updated,
@@ -433,6 +444,7 @@ export async function seatOrVerifyTournamentMember(
       })
       .eq('id', existing.id)
       .eq('tournament_id', tournament.id)
+      .in('status', LIVE_SEAT_STATUSES)
       .select(TOURNAMENT_ENTRY_COLUMNS)
       .maybeSingle();
 
@@ -448,7 +460,10 @@ export async function seatOrVerifyTournamentMember(
     if (!updated) {
       return res.status(409).json({
         success: false,
-        error: { code: 'ENTRY_UPDATE_CONFLICT', message: 'Tournament Entry Changed Concurrently. Please Scan Again.' },
+        error: {
+          code: 'ENTRY_STATE_CHANGED',
+          message: 'Player Status Changed Before Seating Completed - Refresh And Try Again',
+        },
       });
     }
 
@@ -465,6 +480,7 @@ export async function seatOrVerifyTournamentMember(
       data: {
         mode: 'tournament',
         action: 'seated_and_verified',
+        already_registered: true,
         tournament_id: tournament.id,
         entry: updated,
         ...extractEntryVerificationFields(updated),
@@ -555,7 +571,7 @@ export async function seatOrVerifyTournamentMember(
         error: { code: 'REGISTRATION_CLOSED', message: 'Late Registration Is Closed' },
       });
     }
-    if (tournament.late_registration_levels != null && tournament.blind_structure) {
+    if (tournament.late_registration_levels != null) {
       const playLevel = displayPlayLevelNumber(tournament.blind_structure, tournament.current_level);
       if (playLevel > Number(tournament.late_registration_levels)) {
         return res.status(409).json({
@@ -737,6 +753,7 @@ export async function seatOrVerifyTournamentMember(
     data: {
       mode: 'tournament',
       action: 'registered_and_seated',
+      already_registered: false,
       tournament_id: tournament.id,
       entry: created,
       ...extractEntryVerificationFields(created),
@@ -1077,7 +1094,7 @@ export default async function handler(req, res) {
       // ── 4. Check if already seated (venue-scoped, fail-closed on DB errors) ──
       const { data: existing, error: existingErr } = await supabase
         .from('commander_table_sessions')
-        .select('id, table_number, seat_number')
+        .select('id, table_number, seat_number, player_name, time_allocated_minutes, started_at')
         .eq('venue_id', resolvedVenueId)
         .eq('member_id', member.id)
         .in('status', ['active', 'paused', 'meal_break'])
@@ -1201,11 +1218,31 @@ export default async function handler(req, res) {
           })
           .eq('id', existingSession.id)
           .eq('venue_id', resolvedVenueId)
+          .in('status', ['active', 'paused', 'meal_break'])
           .select('id, player_name, member_id, table_number, seat_number, time_allocated_minutes, started_at')
           .maybeSingle();
-        if (moveErr) throw moveErr;
+        if (moveErr) {
+          if (isUniqueViolation(moveErr)) {
+            return res.status(409).json({
+              success: false,
+              code: 'SEAT_OCCUPIED',
+              error: {
+                code: 'SEAT_OCCUPIED',
+                message: `Seat ${seatNum} At Table ${tableNum} Is Already Occupied`,
+              },
+            });
+          }
+          throw moveErr;
+        }
         if (!movedSession) {
-          return res.status(409).json({ success: false, error: 'Existing Session Could Not Be Moved' });
+          return res.status(409).json({
+            success: false,
+            code: 'SESSION_STATE_CHANGED',
+            error: {
+              code: 'SESSION_STATE_CHANGED',
+              message: 'Existing Session Could Not Be Moved Because It Is No Longer Active',
+            },
+          });
         }
 
         const movedPlayerName = movedSession.player_name || playerName;
@@ -1344,6 +1381,16 @@ export default async function handler(req, res) {
               error: rollbackError.message || rollbackError,
             });
           }
+        }
+        if (isUniqueViolation(sessionError)) {
+          return res.status(409).json({
+            success: false,
+            code: 'SEAT_OCCUPIED',
+            error: {
+              code: 'SEAT_OCCUPIED',
+              message: `Seat ${seatNum} At Table ${tableNum} Is Already Occupied`,
+            },
+          });
         }
         throw sessionError;
       }

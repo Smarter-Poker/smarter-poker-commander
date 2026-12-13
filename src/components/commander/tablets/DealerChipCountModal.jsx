@@ -92,7 +92,30 @@ export default function DealerChipCountModal({
     setDraft(first && Number(first.current_chips) > 0 ? String(first.current_chips) : '');
   }, [open]);
 
-  const activeSeat = seats[seatIdx] || null;
+  // Clamp seatIdx whenever seatedPlayers shrinks while modal is open so keypad never goes blank.
+  useEffect(() => {
+    if (!open) return;
+    if (seats.length === 0) {
+      if (seatIdx !== 0) setSeatIdx(0);
+      return;
+    }
+    if (seatIdx >= seats.length) {
+      const clampedIdx = Math.max(0, seats.length - 1);
+      setSeatIdx(clampedIdx);
+      const nextSeat = seats[clampedIdx];
+      const eid = String(nextSeat?.entry_id || nextSeat?.id || '');
+      if (eid && savedCounts[eid] !== undefined) {
+        setDraft(String(savedCounts[eid]));
+      } else if (nextSeat && Number(nextSeat.current_chips) > 0) {
+        setDraft(String(nextSeat.current_chips));
+      } else {
+        setDraft('');
+      }
+    }
+  }, [open, seats, seatIdx, savedCounts]);
+
+  const safeSeatIdx = seats.length > 0 ? Math.min(seatIdx, seats.length - 1) : 0;
+  const activeSeat = seats[safeSeatIdx] || null;
   const activeEntryId = activeSeat ? String(activeSeat.entry_id || activeSeat.id || '') : '';
 
   const selectSeatIndex = (idx) => {
@@ -157,8 +180,8 @@ export default function DealerChipCountModal({
       setSavedCounts(nextSaved);
       onSaved?.({ entry_id: activeEntryId, seat_number: activeSeat.seat_number, chips: parsedValue });
 
-      if (seatIdx + 1 < seats.length) {
-        const nextIdx = seatIdx + 1;
+      if (safeSeatIdx + 1 < seats.length) {
+        const nextIdx = safeSeatIdx + 1;
         setSeatIdx(nextIdx);
         const nextSeat = seats[nextIdx];
         const nextEid = String(nextSeat?.entry_id || nextSeat?.id || '');
@@ -181,7 +204,7 @@ export default function DealerChipCountModal({
 
   if (!open) return null;
 
-  const isLastSeat = seatIdx >= seats.length - 1;
+  const isLastSeat = safeSeatIdx >= seats.length - 1;
 
   return (
     <SatinDialog
@@ -199,7 +222,7 @@ export default function DealerChipCountModal({
               Break Chip Count · Table {tableNumber}
             </h3>
             <p className="text-xs text-[#BDD0E2]">
-              {seats.length > 0 ? `Seat ${seatIdx + 1} Of ${seats.length}` : 'No Occupied Seats'}
+              {seats.length > 0 ? `Seat ${safeSeatIdx + 1} Of ${seats.length}` : 'No Occupied Seats'}
             </p>
           </div>
         </div>
@@ -209,7 +232,7 @@ export default function DealerChipCountModal({
           disabled={saving}
           onClick={() => onClose?.()}
           aria-label="Close Break Chip Count"
-          className="p-2"
+          style={{ minWidth: 44, minHeight: 44, padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
         >
           <X className="w-4 h-4" />
         </SatinButton>
@@ -244,9 +267,10 @@ export default function DealerChipCountModal({
             return (
               <SatinChip
                 key={eid || s.seat_number}
-                selected={idx === seatIdx}
+                selected={idx === safeSeatIdx}
                 onClick={() => selectSeatIndex(idx)}
-                className="px-2.5 py-1 text-xs font-extrabold inline-flex items-center gap-1"
+                style={{ minWidth: 44, minHeight: 44 }}
+                className="px-2.5 py-1 text-xs font-extrabold inline-flex items-center justify-center gap-1"
               >
                 S{s.seat_number}
                 {done && <CheckCircle2 className="w-3 h-3" aria-hidden="true" />}
@@ -357,7 +381,7 @@ export default function DealerChipCountModal({
               <SatinButton
                 variant="secondary"
                 disabled={saving}
-                onClick={() => selectSeatIndex(seatIdx + 1)}
+                onClick={() => selectSeatIndex(safeSeatIdx + 1)}
                 style={{ minHeight: 50 }}
                 className="px-4 text-sm font-bold inline-flex items-center gap-1"
               >

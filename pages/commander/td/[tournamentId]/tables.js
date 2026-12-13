@@ -108,7 +108,8 @@ export default function TDTablesMap() {
 
   useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-tables'); }, []);
   const router = useRouter();
-  const { tournamentId } = router.query;
+  const { tournamentId, table: queryTable } = router.query;
+  const deepLinkedTableRef = useRef(null);
   const safety = useDirectorFloorSafety(tournamentId);
   const { confirmFloor, forgetFloor } = safety;
   const [floor, setFloor] = useState(null);
@@ -210,6 +211,18 @@ export default function TDTablesMap() {
     }
   }, [floor, selectedTable]);
 
+  // Honor ?table= deep-link once when floor tables load
+  useEffect(() => {
+    if (!queryTable || !floor?.tables?.length) return;
+    const key = String(queryTable).trim();
+    if (!key || deepLinkedTableRef.current === key) return;
+    const matched = floor.tables.find((t) => String(t.table_number) === key);
+    if (matched) {
+      deepLinkedTableRef.current = key;
+      setSelectedTable(matched);
+    }
+  }, [queryTable, floor]);
+
   const handleVerifyTableBatch = async (table) => {
     if (!table || !tournamentId || verifyingTableNum !== null) return;
     const tableNumber = Number(table.table_number);
@@ -272,10 +285,10 @@ export default function TDTablesMap() {
   // from-seat and chip count that this screen used to discard).
   // A blocked popup no longer loses the cards silently: the server already
   // queued them for /commander/print-station, and the floor is told so.
-  const printAutoBreakReceipts = (autoBreakResult) => {
+  const printAutoBreakReceipts = async (autoBreakResult) => {
     const receipts = autoBreakResult?.receipts || [];
     if (receipts.length === 0) return false;
-    const printed = printSeatChangeCards(receipts);
+    const printed = await printSeatChangeCards(receipts);
     if (!printed) {
       setToast({ type: 'error', text: 'Popup Blocked. Seat Change Cards Are Waiting At The Print Station.' });
     }
@@ -548,20 +561,22 @@ export default function TDTablesMap() {
             ? `Table ${suggestion.table_to_break} Break, ${executed.length} Seat Change Card(s)`
             : `Table Balance, ${executed.length} Seat Change Card(s)`
         );
-        // Print here too when the popup is allowed, so a TD with a paired
-        // printer gets the cards without walking to the station.
-        printSeatChangeCards(executed.map(m => ({
-          ...readVenueIdentity(),
-          tournament_name: floor?.tournament?.name || 'Tournament',
-          buyin_amount: floor?.tournament?.buyin_amount ?? null,
-          player_name: m.player_name,
-          from_table: m.from_table,
-          from_seat: m.from_seat,
-          to_table: m.to_table,
-          to_seat: m.to_seat,
-          chips: chipsForEntry(m.entry_id),
-          timestamp: new Date().toISOString()
-        })));
+        // Only print locally when the print-station queue failed so a single
+        // balance never prints duplicate slips (2 at station + 2 locally).
+        if (!queued) {
+          await printSeatChangeCards(executed.map(m => ({
+            ...readVenueIdentity(),
+            tournament_name: floor?.tournament?.name || 'Tournament',
+            buyin_amount: floor?.tournament?.buyin_amount ?? null,
+            player_name: m.player_name,
+            from_table: m.from_table,
+            from_seat: m.from_seat,
+            to_table: m.to_table,
+            to_seat: m.to_seat,
+            chips: chipsForEntry(m.entry_id),
+            timestamp: new Date().toISOString()
+          })));
+        }
       }
 
       if (errors.length === 0) {
@@ -861,7 +876,7 @@ export default function TDTablesMap() {
       type: 'seat_draw',
       message: `Randomly Seat ${count} Registered Player${count === 1 ? '' : 's'}?`,
       detail: 'Every Unseated Registered Player Will Be Assigned A Random Seat.',
-      color: '#F2F7FF',
+      color: '#1054AE',
       onConfirm: async () => {
         setActionLoading('seat_draw');
         try {
@@ -2152,8 +2167,11 @@ export default function TDTablesMap() {
                 <SatinButton variant="secondary" onClick={() => setConfirmAction(null)}
                   className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</SatinButton>
                 <button onClick={async () => { setConfirmAction(null); await confirmAction.onConfirm(); }}
-                  className="flex-1 py-3 rounded-xl text-white font-bold active:opacity-80"
-                  style={{ backgroundColor: confirmAction.color }}>
+                  className="flex-1 py-3 rounded-xl font-bold active:opacity-80"
+                  style={{
+                    backgroundColor: confirmAction.color,
+                    color: confirmAction.color === '#F2F7FF' ? '#040D18' : '#FFFFFF',
+                  }}>
                   Confirm
                 </button>
               </div>

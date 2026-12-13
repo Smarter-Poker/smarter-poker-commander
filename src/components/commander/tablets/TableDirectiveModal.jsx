@@ -172,8 +172,8 @@ export default function TableDirectiveModal({
       style={{ maxWidth: 560, width: '100%', maxHeight: '90vh', overflowY: 'auto', padding: 20, fontFamily: 'var(--sd-type, system-ui, -apple-system, sans-serif)' }}
     >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <MessageSquare size={18} color="#F2F7FF" aria-hidden="true" />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#F2F7FF' }}>
+            <MessageSquare size={18} color="currentColor" aria-hidden="true" />
             <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#F2F7FF' }}>
               Send Floor-To-Table Directive
             </h3>
@@ -435,9 +435,9 @@ export default function TableDirectiveModal({
                                 borderRadius: 999,
                                 fontSize: 11,
                                 fontWeight: 700,
-                                background: isAcked ? 'rgba(16,84,174,0.16)' : 'rgba(16,84,174,0.12)',
-                                border: `1px solid ${isAcked ? 'rgba(16,84,174,0.5)' : 'rgba(16,84,174,0.4)'}`,
-                                color: isAcked ? '#F2F7FF' : '#1054AE',
+                                background: isAcked ? 'rgba(16,84,174,0.28)' : 'rgba(68,94,119,0.25)',
+                                border: `1px solid ${isAcked ? '#1054AE' : '#5A7590'}`,
+                                color: '#F2F7FF',
                               }}
                             >
                               {isAcked ? <CheckCircle2 size={12} aria-hidden="true" /> : <Clock size={12} aria-hidden="true" />}

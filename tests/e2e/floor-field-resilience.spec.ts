@@ -131,7 +131,6 @@ async function setupFloorRoom(context: BrowserContext, baseURL: string | undefin
         json: {
           success: true,
           data,
-          ...(data && typeof data === 'object' && !Array.isArray(data) ? data : {}),
         },
       });
 
@@ -336,10 +335,24 @@ async function setupFloorRoom(context: BrowserContext, baseURL: string | undefin
     }
     if (path === '/waitlist') return ok({ waitlist: [], entries: [] });
     if (path === '/floor/attention') {
-      return ok({
-        feeds: { calls: { rows: state.calls }, dealers: { rows: [] }, moves: { rows: [] }, tablets: { rows: [] }, clocks: { rows: [] } },
-        maintenance_alerts: [],
-        generated_at: now,
+      return route.fulfill({
+        status: 200,
+        json: {
+          success: true,
+          feeds: { calls: { rows: state.calls }, dealers: { rows: [] }, moves: { rows: [] }, tablets: { rows: [] }, clocks: { rows: [] } },
+          maintenance_alerts: [],
+          overdue_hold_alerts: {
+            rows: [
+              { id: 'hold-ov-1', tableNumber: 1, seatNumber: 4, playerName: 'Marcus Vance', holdType: 'seat_hold', elapsedMinutes: 22, label: 'Table 1 Seat 4 Hold Overdue (22 Min)' },
+            ],
+          },
+          overdue_fill_alerts: {
+            rows: [
+              { id: 'fill-ov-1', callId: 'call-fill-1', tableNumber: 2, stage: 'cage_counting', runnerName: 'Alex Runner', elapsedMinutes: 9, label: 'Table 2 Chip Fill Overdue (9 Min)' },
+            ],
+          },
+          generated_at: now,
+        },
       });
     }
     if (path === '/floor/readiness-check') {
@@ -524,11 +537,29 @@ test.describe('Tables & Floor Wave 3 controls: Quick Jump, Wallboard TV & Tablet
   test('Pit Boss Wallboard renders density switcher, sound toggle, and overdue floor alerts', async ({ page, context, baseURL }) => {
     const state = await setupFloorRoom(context, baseURL);
     state.net.slowWrites = false;
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/commander/displays/floor-wallboard');
-    await expect(page.getByRole('button', { name: /Compact/i }).first()).toBeVisible({ timeout: 25_000 });
-    await expect(page.getByRole('button', { name: /Sound Alerts/i }).first()).toBeVisible({ timeout: 10_000 });
-    await page.getByRole('button', { name: /Compact/i }).first().click();
+    const root = page.locator('[data-wallboard-density]').first();
+    await expect(root).toHaveAttribute('data-wallboard-density', 'standard', { timeout: 25_000 });
+    await expect(page.getByText(/Overdue Floor Alerts/i).first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/Table 1 Seat 4 Hold Overdue/i).first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/Table 2 Chip Fill Overdue/i).first()).toBeVisible({ timeout: 10_000 });
+
+    const compactBtn = page.getByRole('button', { name: /Compact/i }).first();
+    await expect(compactBtn).toBeVisible({ timeout: 10_000 });
+    await compactBtn.click();
+    await expect(root).toHaveAttribute('data-wallboard-density', 'compact', { timeout: 10_000 });
+
+    const soundBtn = page.getByRole('button', { name: /Sound Alerts/i }).first();
+    await expect(soundBtn).toBeVisible({ timeout: 10_000 });
+    const initialSoundLabel = await soundBtn.getAttribute('aria-label');
+    await soundBtn.click();
+    await expect(soundBtn).not.toHaveAttribute('aria-label', initialSoundLabel || '', { timeout: 10_000 });
+
+    expect(pageErrors, 'zero uncaught pageerrors on Pit Boss Wallboard').toEqual([]);
   });
 
   test('Table Tablet renders Remote Ping identify banner, Floor Directive acknowledge, and Revoked recovery', async ({ page, context, baseURL }) => {
@@ -558,6 +589,13 @@ test.describe('Tables & Floor Wave 3 controls: Quick Jump, Wallboard TV & Tablet
       if (url.origin !== origin || !url.pathname.startsWith('/api/')) return route.continue();
       const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
       if (path === '/dealer/tablet-data') {
+        const rawTable = url.searchParams.get('table');
+        if (!rawTable || !Number.isInteger(Number(rawTable)) || Number(rawTable) < 1) {
+          return route.fulfill({
+            status: 400,
+            json: { success: false, error: { code: 'VALIDATION_ERROR', message: 'Table Parameter Is Required' } },
+          });
+        }
         if (revoked) {
           return route.fulfill({
             status: 401,

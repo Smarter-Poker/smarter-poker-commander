@@ -17,6 +17,8 @@ import {
   denyWrongDeviceTable,
   broadcastTableSync,
 } from '../../../../../../src/lib/commander/tableTabletAuth';
+import { resolveAuditActor } from '../../../../../../src/lib/commander/auditActor';
+import { parseBlindStructure, displayPlayLevelNumber } from '../../../../../../src/lib/parseBlindStructure';
 
 let _supabase = null;
 function getSupabase() {
@@ -110,7 +112,7 @@ export default async function handler(req, res) {
       supabase
         .from('commander_tournaments')
         .select(
-          'id, venue_id, name, status, allows_rebuys, rebuy_amount, rebuy_chips, max_rebuys, rebuy_end_level, current_level, allows_addon, addon_amount, addon_chips, starting_chips'
+          'id, venue_id, name, status, allows_rebuys, rebuy_amount, rebuy_chips, max_rebuys, rebuy_end_level, current_level, blind_structure, allows_addon, addon_amount, addon_chips, starting_chips'
         )
         .eq('id', tournamentId)
         .maybeSingle(),
@@ -189,14 +191,22 @@ export default async function handler(req, res) {
     }
 
     if (runnerType === 'rebuy_runner') {
-      if (tournament.rebuy_end_level != null && (Number(tournament.current_level || 0) + 1) > Number(tournament.rebuy_end_level)) {
-        return res.status(400).json({
-          success: false,
-          error: {
-            code: 'REBUY_PERIOD_ENDED',
-            message: `Rebuys Closed After Level ${tournament.rebuy_end_level}`,
-          },
-        });
+      if (tournament.rebuy_end_level != null) {
+        const currentLevel = Number(tournament.current_level) || 0;
+        const blindRows = parseBlindStructure(tournament.blind_structure);
+        const playLevel =
+          blindRows.length > 0 && currentLevel >= blindRows.length
+            ? displayPlayLevelNumber(blindRows, blindRows.length - 1) + (currentLevel - (blindRows.length - 1))
+            : displayPlayLevelNumber(tournament.blind_structure, currentLevel);
+        if (playLevel > Number(tournament.rebuy_end_level)) {
+          return res.status(400).json({
+            success: false,
+            error: {
+              code: 'REBUY_PERIOD_ENDED',
+              message: `Rebuys Closed After Level ${tournament.rebuy_end_level}`,
+            },
+          });
+        }
       }
       if (entry.status === 'eliminated' || entry.status === 'busted') {
         return res.status(400).json({
@@ -412,10 +422,15 @@ export default async function handler(req, res) {
     }
 
     try {
+      const auditActor = await resolveAuditActor(
+        supabase,
+        caller.access === 'device' ? { isDevice: true } : caller.staff
+      );
       const { error: auditErr } = await supabase.from('commander_audit_logs').insert({
         venue_id: tournament.venue_id,
-        staff_id: caller.staffId || null,
-        actor_type: caller.access === 'device' ? 'api' : 'staff',
+        staff_id: auditActor.staffId,
+        user_id: auditActor.userId,
+        actor_type: auditActor.actorType,
         actor_name: caller.label,
         action:
           runnerType === 'rebuy_runner'

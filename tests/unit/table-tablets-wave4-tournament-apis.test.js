@@ -1479,7 +1479,7 @@ describe('6. GET /api/tables/[id]/audit-drawer (Staff-Only Unified Sanitized Tim
         i === 0
           ? 'Call player@example.com or (512) 555-8888 Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghijk'
           : i === 1
-            ? `Cred leak ${mintTablet(VENUE_A, 3, 1)} and ${dc.signPairingCode({ venueId: VENUE_A, tableNumber: 3, version: 1 })}`
+            ? `Cred leak ${mintTablet(VENUE_A, 3, 1)} and ${dc.signPairingCode({ venueId: VENUE_A, tableNumber: 3, version: 1, deviceId: 'paired-42-table-3-v1-leaktest-1' })}`
             : `Ruling #${i}`,
       status: 'resolved',
       called_by: 'Table 3 Tablet',
