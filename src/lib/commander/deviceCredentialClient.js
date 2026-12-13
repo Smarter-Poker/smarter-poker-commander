@@ -10,8 +10,12 @@
  * (verify-pin answers with a signed session, which is used for this one call
  * and not kept).
  */
+import { getStaffSession } from './clientAuth';
+
 export const DEVICE_CREDENTIAL_HEADER = 'x-device-credential';
 const STORAGE_KEY = 'commander_device_credentials_v1';
+const TV_STORAGE_KEY = 'commander_tv_credential_v1';
+export const TV_CREDENTIAL_REVOKED_EVENT = 'commander:tv-credential-revoked';
 
 function slot(venueId, tableNumber) {
   if (venueId === undefined || venueId === null || venueId === '') return '';
@@ -130,4 +134,170 @@ export async function pairDevice({ venueId, tableNumber, staffSession, bearer, k
   } catch {
     return false;
   }
+}
+
+/** True when a route is a room TV display screen (not the staff displays hub). */
+export function isTvDisplayPathname(pathname) {
+  if (typeof pathname !== 'string' || !pathname) return false;
+  const clean = pathname.split('?')[0].replace(/\/+$/, '');
+  if (clean.startsWith('/commander/displays/')) return true;
+  if (/^\/commander\/tournaments\/[^/]+\/(clock-display|seating-display|structure-display)$/.test(clean)) {
+    return true;
+  }
+  return false;
+}
+
+function readTvStore() {
+  if (typeof window === 'undefined') return { active: null, byId: {} };
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(TV_STORAGE_KEY) || '{}');
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { active: null, byId: {} };
+    return {
+      active: typeof parsed.active === 'string' ? parsed.active : null,
+      byId: parsed.byId && typeof parsed.byId === 'object' && !Array.isArray(parsed.byId) ? parsed.byId : {},
+    };
+  } catch {
+    return { active: null, byId: {} };
+  }
+}
+
+function writeTvStore(store) {
+  if (typeof window === 'undefined') return;
+  try { window.localStorage.setItem(TV_STORAGE_KEY, JSON.stringify(store)); } catch { /* storage full or blocked */ }
+}
+
+/** Store a signed TV display credential in browser localStorage. */
+export function setTvCredential({ token, device_id, venue_id, device_name = '', expires_at = null }) {
+  if (typeof token !== 'string' || !token.trim() || !device_id) return false;
+  const cleanId = String(device_id).trim();
+  const store = readTvStore();
+  store.byId[cleanId] = {
+    token: token.trim(),
+    device_id: cleanId,
+    venue_id: venue_id !== undefined && venue_id !== null ? String(venue_id) : '',
+    device_name: typeof device_name === 'string' ? device_name.trim() : '',
+    expires_at: expires_at || null,
+    stored_at: new Date().toISOString(),
+  };
+  store.active = cleanId;
+  writeTvStore(store);
+  return getTvCredential(cleanId)?.token === token.trim();
+}
+
+/** Read the stored TV display credential (for `deviceId` or the active TV). */
+export function getTvCredential(deviceId = null) {
+  const store = readTvStore();
+  const targetId = typeof deviceId === 'string' && deviceId.trim() ? deviceId.trim() : store.active;
+  if (!targetId) return null;
+  const entry = store.byId[targetId];
+  if (!entry || typeof entry.token !== 'string' || !entry.token) return null;
+  if (entry.expires_at && new Date(entry.expires_at).getTime() <= Date.now()) return null;
+  return entry;
+}
+
+/** Clear a stored TV credential (one device or all when `deviceId` is omitted). */
+export function clearTvCredential(deviceId = null) {
+  const store = readTvStore();
+  if (typeof deviceId === 'string' && deviceId.trim()) {
+    const cleanId = deviceId.trim();
+    delete store.byId[cleanId];
+    if (store.active === cleanId) {
+      const remaining = Object.keys(store.byId);
+      store.active = remaining[0] || null;
+    }
+    writeTvStore(store);
+    return;
+  }
+  writeTvStore({ active: null, byId: {} });
+}
+
+/** Headers for a paired TV request, or `{}` when unpaired. */
+export function getTvCredentialHeaders(deviceId = null) {
+  const entry = getTvCredential(deviceId);
+  return entry?.token ? { [DEVICE_CREDENTIAL_HEADER]: entry.token } : {};
+}
+
+function hasDeviceCredentialHeader(headers) {
+  if (!headers) return false;
+  if (typeof Headers !== 'undefined' && headers instanceof Headers) return headers.has(DEVICE_CREDENTIAL_HEADER);
+  if (Array.isArray(headers)) {
+    return headers.some((e) => Array.isArray(e) && String(e[0] || '').toLowerCase() === DEVICE_CREDENTIAL_HEADER);
+  }
+  if (typeof headers === 'object') {
+    return Object.keys(headers).some((k) => k.toLowerCase() === DEVICE_CREDENTIAL_HEADER && headers[k]);
+  }
+  return false;
+}
+
+function withDeviceCredentialHeader(headers, value) {
+  if (!headers) return { [DEVICE_CREDENTIAL_HEADER]: value };
+  if (typeof Headers !== 'undefined' && headers instanceof Headers) {
+    const next = new Headers(headers);
+    next.set(DEVICE_CREDENTIAL_HEADER, value);
+    return next;
+  }
+  return Array.isArray(headers)
+    ? [...headers, [DEVICE_CREDENTIAL_HEADER, value]]
+    : { ...headers, [DEVICE_CREDENTIAL_HEADER]: value };
+}
+
+/**
+ * Lazy-loaded by commanderFetch ONLY on TV display routes. When no staff
+ * session exists, attaches the stored TV device credential and clears it if revoked.
+ */
+export async function fetchWithTvCredential(url, opts, send) {
+  if (typeof window === 'undefined' || !isTvDisplayPathname(window.location?.pathname || '') || getStaffSession()) {
+    return send(url, opts);
+  }
+  let effectiveOpts = opts || {};
+  let attachedToken = '';
+  let attachedDeviceId = '';
+
+  if (!hasDeviceCredentialHeader(effectiveOpts.headers)) {
+    let queryDeviceId = null;
+    let queryVenueId = null;
+    try {
+      const sp = new URLSearchParams(window.location?.search || '');
+      queryDeviceId = sp.get('device_id');
+      queryVenueId = sp.get('venue_id') || sp.get('venue');
+    } catch { queryDeviceId = null; }
+    const tvCred = getTvCredential(queryDeviceId) || getTvCredential(null);
+    if (tvCred && tvCred.token) {
+      attachedToken = tvCred.token;
+      attachedDeviceId = tvCred.device_id || '';
+      effectiveOpts = { ...effectiveOpts, headers: withDeviceCredentialHeader(effectiveOpts.headers, tvCred.token) };
+    } else {
+      // Fallback for Fire TVs paired via zero-typing /tv (stored as room-scoped kiosk credential).
+      let fallbackVenue = queryVenueId;
+      if (!fallbackVenue) {
+        try {
+          const saved = JSON.parse(window.localStorage.getItem('commander_paired_tv_v1') || 'null');
+          if (saved && saved.venue_id) fallbackVenue = String(saved.venue_id);
+        } catch { /* ignore */ }
+      }
+      const roomToken = fallbackVenue ? getDeviceCredential(fallbackVenue, null) : '';
+      if (roomToken) {
+        attachedToken = roomToken;
+        effectiveOpts = { ...effectiveOpts, headers: withDeviceCredentialHeader(effectiveOpts.headers, roomToken) };
+      }
+    }
+  }
+
+  const response = await send(url, effectiveOpts);
+
+  if (attachedToken && response.status === 401 && typeof window !== 'undefined') {
+    const body = await response.clone().json().catch(() => null);
+    if (isDeviceCredentialRefusal(response.status, body)) {
+      const current = getTvCredential(attachedDeviceId);
+      if (current && current.token === attachedToken) {
+        clearTvCredential(attachedDeviceId);
+        try {
+          window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_REVOKED_EVENT, {
+            detail: { device_id: attachedDeviceId, code: body?.error?.code || 'DEVICE_CREDENTIAL_REVOKED' },
+          }));
+        } catch { /* CustomEvent unavailable */ }
+      }
+    }
+  }
+  return response;
 }

@@ -109,11 +109,11 @@ export function createMemoryDb(seed = {}) {
         return { data: hit.map((r) => ({ ...r })), error: null };
       }
       if (ctx.op === 'delete') {
+        const removed = rows.filter((r) => matches(r, ctx.filters));
         const keep = rows.filter((r) => !matches(r, ctx.filters));
-        const gone = rows.length - keep.length;
         db.tables[name] = keep;
-        db.writes.push({ table: name, op: 'delete', filters: ctx.filters, matched: gone });
-        return { data: null, error: null };
+        db.writes.push({ table: name, op: 'delete', filters: ctx.filters, matched: removed.length });
+        return { data: ctx.returning ? removed.map((r) => ({ ...r })) : null, error: null };
       }
       return { data: null, error: null };
     };
