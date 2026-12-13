@@ -630,6 +630,8 @@ async function generateW2G(req, res, staff, { reprint = false } = {}) {
       tin_status: event.tin_status,
       club_name: venue?.name || resolvedPayerName,
       club_logo_url: settingsRes.data?.club_logo_url || null,
+      prepared_by: staff.display_name || (staff.id ? `Staff ID ${staff.id}` : ''),
+      tax_event_id: event.id,
       tax_year: yearOfKey(event.event_date),
       generated_at: new Date().toISOString(),
     };

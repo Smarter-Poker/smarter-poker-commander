@@ -58,13 +58,23 @@ it('prints operational totals separately on paid and due payout slips', () => {
 it('keeps the restricted identifier and DOB exclusively in the payer worksheet and escapes local fields', () => {
   const form = { club_name: 'Sample Club', club_logo_url: '/example-logo.png', winner_name: '<script>bad()</script>',
     tin_status: 'on_file', gross_proceeds: 7000, wager: 325.25, total_invested: 525.25, box1_reportable_winnings: 6674.75 };
-  const html = buildRestrictedW2gWorksheet(form, { tin: '999887766', dateOfBirth: '1975-09-18', origin: 'https://example.com' });
+  const html = buildRestrictedW2gWorksheet(form, {
+    tin: '999887766', dateOfBirth: '1975-09-18', origin: 'https://example.com',
+    winnerAddress: '123 Sample Lane', firstIdentification: 'State ID SAMPLE-123',
+    secondIdentification: 'Passport SAMPLE-456',
+  });
   const [, club, player] = html.split('<article>');
   expect(club).toContain('999-88-7766');
   expect(club).toContain('1975-09-18');
   expect(player).toContain('XXX-XX-7766');
   expect(player).not.toContain('999-88-7766');
   expect(player).not.toContain('1975-09-18');
+  expect(club).toContain('State ID SAMPLE-123');
+  expect(club).toContain('Passport SAMPLE-456');
+  expect(player).not.toContain('SAMPLE-123');
+  expect(player).not.toContain('SAMPLE-456');
+  expect(club).toContain('123 Sample Lane');
+  expect(player).toContain('123 Sample Lane');
   expect(html).not.toContain('<script>bad()');
   expect(html).toContain('https://example.com/example-logo.png');
   expect(html).toContain('$6,674.75');

@@ -1,4 +1,6 @@
 import { escapeHtml } from './reportExport';
+import { DEFAULT_RECEIPT_LOGO_URL } from './receiptBrand';
+import { prepareBrowserPrintImage } from './receiptTemplates';
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
@@ -28,10 +30,12 @@ export function normalizeTaxpayerTin(value) {
 }
 
 /** Local print-only worksheet. No storage, transport, ordinary receipt or audit interfaces. */
-export function buildRestrictedW2gWorksheet(w2g, { tin, dateOfBirth, origin, reprint = false } = {}) {
+export function buildRestrictedW2gWorksheet(w2g, {
+  tin, dateOfBirth, winnerAddress, firstIdentification, secondIdentification, origin, reprint = false,
+} = {}) {
   const fullTin = w2g.tin_status === 'on_file' ? normalizeTaxpayerTin(tin) : '';
   const clubDob = dateOnly(dateOfBirth);
-  const logo = imageSrc(w2g.club_logo_url, origin);
+  const logo = imageSrc(w2g.club_logo_url, origin) || `https://commander.smarter.poker${DEFAULT_RECEIPT_LOGO_URL}`;
   const clubName = w2g.club_name || w2g.payer_name;
   const safe = escapeHtml;
   const copies = [
@@ -53,12 +57,16 @@ export function buildRestrictedW2gWorksheet(w2g, { tin, dateOfBirth, origin, rep
   .notice{margin:12px 0;line-height:1.5}.stamp{text-align:center;border-top:2px solid #111;padding:12px;margin-top:18px;font-weight:800;letter-spacing:1px}
   dl{display:grid;grid-template-columns:1fr 1fr;gap:7px 12px;margin:0}dt{font-weight:600}dd{margin:0;overflow-wrap:anywhere}
   </style></head><body>${copies.map(copy => `<article>
-  <header>${logo ? `<img alt="" referrerpolicy="no-referrer" src="${safe(logo)}">` : ''}
+  <header><img alt="" referrerpolicy="no-referrer" crossorigin="anonymous" data-receipt-logo="1" src="${safe(logo)}">
   <h1>${safe(clubName)}</h1><p>RESTRICTED W-2G WORKSHEET${reprint ? ' · REPRINT' : ''}</p></header>
-  <p class="notice">Use this worksheet to verify and prepare the official IRS Form W-2G. Keep it with restricted tax records.</p>
+  <p class="notice">Use This Worksheet To Verify And Prepare The Official IRS Form W-2G. Keep It With Restricted Tax Records.</p>
   ${block('Payer', [['Legal Name', w2g.payer_name], ['Address', w2g.payer_address], ['EIN', w2g.payer_ein], ['Tax Year', w2g.tax_year]])}
-  ${block('Winner', [['Name', w2g.winner_name], ['Taxpayer ID', copy.tin || (w2g.tin_status === 'refused' ? 'Refused' : 'Verify Separately')],
-    ...(copy.dateOfBirth ? [['Date Of Birth (Internal Verification)', copy.dateOfBirth]] : [])])}
+  ${block('Winner', [['Name', w2g.winner_name], ['Mailing Address', winnerAddress], ['Taxpayer ID', copy.tin || (w2g.tin_status === 'refused' ? 'Refused' : 'Verify Separately')],
+    ...(copy.label === 'CLUB / CASINO COPY' ? [
+      ['Date Of Birth (Internal Verification)', copy.dateOfBirth],
+      ['First Identification', firstIdentification],
+      ['Second Identification', secondIdentification],
+    ] : [])])}
   ${block('Winnings And Withholding', [
     ['Date Of Event', w2g.box2_date_won], ['Wager Type', w2g.box3_wager_type],
     ['Gross Proceeds', money(w2g.gross_proceeds)], ['Recorded Wager For Tax Worksheet', money(w2g.wager)],
@@ -68,7 +76,7 @@ export function buildRestrictedW2gWorksheet(w2g, { tin, dateOfBirth, origin, rep
       ? [['Recorded Event Investment (Operational)', money(w2g.total_invested) || 'Complete Record Unavailable']]
       : []),
   ])}
-  <p class="notice">Winner address and required identification documents are verified separately for filing.</p>
+  ${block('Preparation Record', [['Employee', w2g.prepared_by], ['Tax Event Reference', w2g.tax_event_id]])}
   <div class="stamp">${copy.label} · CONFIDENTIAL</div></article>`).join('')}</body></html>`;
 }
 
@@ -85,6 +93,7 @@ export async function printRestrictedWorksheet(popup, html) {
     closeRestrictedWorksheet(popup);
   };
   popup.focus();
-  await Promise.allSettled(Array.from(popup.document.images, image => image.decode()));
+  const logos = new Map();
+  await Promise.allSettled(Array.from(popup.document.images, image => prepareBrowserPrintImage(image, logos)));
   if (!popup.closed) popup.print();
 }

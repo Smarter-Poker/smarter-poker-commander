@@ -2340,7 +2340,7 @@ export function buildThermalReceiptsForJob(job, options = {}) {
 
 /* ── The browser-side auto-print helpers ──────────────────────── */
 
-async function prepareBrowserPrintImage(img, logos) {
+export async function prepareBrowserPrintImage(img, logos) {
   const isLogo = img.hasAttribute?.('data-receipt-logo');
   try {
     await img.decode();

@@ -176,14 +176,14 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
     setBusy(false);
 
     if (result.ok) {
-      const reversal = result.data?.voided_transaction;
+      const { voided_transaction: reversal, player_name, reason, voided_at, staff_name, voided_by_name } = result.data || {};
       if (reversal?.id) {
         const receipt = {
           venueName: receiptClubName, venueLogoUrl: receiptClubLogo,
           originalReceiptNumber: reversal.id, transactionNumber: reversal.id,
-          transactionType: 'Tournament Payout', playerName: result.data.player_name,
-          amount: reversal.amount, reason: result.data.reason, timestamp: result.data.voided_at,
-          staffName: result.data.staff_name, authorizerName: result.data.voided_by_name,
+          transactionType: 'Tournament Payout', playerName: player_name,
+          amount: reversal.amount, reason, timestamp: voided_at,
+          staffName: staff_name, authorizerName: voided_by_name,
         };
         autoPrintReceipt({
           html: buildVoidReceiptHtml(receipt),

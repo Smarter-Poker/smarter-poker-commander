@@ -291,6 +291,7 @@ export default function TaxCompliance() {
       return;
     }
     const enteredDob = birthInput.current?.value;
+    const worksheetFields = new FormData(event.currentTarget);
     setPrintingRestricted(true);
     try {
       win.opener = null;
@@ -309,6 +310,9 @@ export default function TaxCompliance() {
       const html = buildRestrictedW2gWorksheet(apiData(json).w2g, {
         tin: enteredTin,
         dateOfBirth: enteredDob,
+        winnerAddress: worksheetFields.get('winner_address'),
+        firstIdentification: worksheetFields.get('first_identification'),
+        secondIdentification: worksheetFields.get('second_identification'),
         origin: window.location.origin,
         reprint: restrictedPrint.reprint,
       });
@@ -967,6 +971,18 @@ export default function TaxCompliance() {
               <label className="grid gap-1 text-sm">Date Of Birth (Optional)
                 <input ref={birthInput} type="date" max={today}
                   autoComplete="off" className="p-2 rounded border border-[#445E77] bg-[#040D18]" />
+              </label>
+              <label className="grid gap-1 text-sm">Winner Mailing Address
+                <input name="winner_address" maxLength={250} spellCheck={false}
+                  className="p-2 rounded border border-[#445E77] bg-[#040D18]" />
+              </label>
+              <label className="grid gap-1 text-sm">First Identification Type And Number
+                <input name="first_identification" maxLength={100} spellCheck={false}
+                  className="p-2 rounded border border-[#445E77] bg-[#040D18]" />
+              </label>
+              <label className="grid gap-1 text-sm">Second Identification Type And Number
+                <input name="second_identification" maxLength={100} spellCheck={false}
+                  className="p-2 rounded border border-[#445E77] bg-[#040D18]" />
               </label>
             </div>
             <div className="flex flex-wrap gap-2">
