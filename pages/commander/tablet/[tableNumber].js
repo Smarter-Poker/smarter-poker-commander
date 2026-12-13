@@ -1738,43 +1738,21 @@ export default function TabletDisplay() {
 
             const receiptConfig = {
                 venueName: venueName || 'Club Commander',
+                venueLogoUrl: data?.venue_logo_url,
                 title: seatObj ? 'TABLE SEAT SLIP' : 'TABLE ROSTER SLIP',
                 lines,
                 footer: ['Club Commander Table Display'],
             };
 
-            const {
-                buildEscPosReceipt,
-                printEscPosReceipt,
-                tryReconnectThermalPrinter,
-                connectThermalPrinter,
-                isThermalPrinterConnected,
-            } = await import('../../../src/lib/commander/escposPrinter');
-
-            const bytes = buildEscPosReceipt(receiptConfig);
-            if (!isThermalPrinterConnected()) {
-                await tryReconnectThermalPrinter();
-            }
-            if (!isThermalPrinterConnected()) {
-                await connectThermalPrinter();
-            }
-            const printRes = await printEscPosReceipt(bytes);
-            if (printRes.printed) {
+            const { printTabletSeatSlip } = await import('../../../src/lib/commander/receiptTemplates');
+            const result = await printTabletSeatSlip(receiptConfig);
+            if (result.method === 'direct') {
                 setToastMsg({ type: 'success', text: seatObj ? `Seat ${seatObj.number} Slip Printed` : `Table ${tableNum} Seat Slip Printed` });
             } else {
-                const { openPrintReport } = await import('../../../src/lib/commander/reportExport');
-                const opened = openPrintReport({
-                    title: `${receiptConfig.venueName} - ${receiptConfig.title}`,
-                    venueName: receiptConfig.venueName,
-                    sections: [
-                        {
-                            title: receiptConfig.title,
-                            headers: ['Field', 'Detail'],
-                            rows: lines.map((l) => [l.label, l.value]),
-                        },
-                    ],
+                setToastMsg({
+                    type: result.printed ? 'success' : 'error',
+                    text: result.printed ? 'Seat Slip Sent To Browser Print Service' : 'Failed To Print Seat Slip',
                 });
-                setToastMsg(opened ? { type: 'success', text: 'Seat Slip Print Preview Opened' } : { type: 'error', text: 'Failed To Print Seat Slip' });
             }
         } catch {
             setToastMsg({ type: 'error', text: 'Failed To Print Seat Slip' });
@@ -1898,6 +1876,7 @@ export default function TabletDisplay() {
                         onDismissDealerHandoff={() => setDealerHandoffBanner(null)}
                         outgoingMoveOrders={outgoingMoveOrders}
                         venueName={venueName}
+                        venueLogoUrl={data?.venue_logo_url}
                         tableNum={tableNum}
                         onNotify={setToastMsg}
                     />

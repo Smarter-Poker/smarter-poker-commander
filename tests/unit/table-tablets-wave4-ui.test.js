@@ -1,4 +1,3 @@
-import { buildPrintReportHtml } from '../../src/lib/commander/reportExport';
 /**
  * Wave 4 Lane 3 Unit & Contract Suite:
  *  - tabletOfflineQueue.js (enqueue, dedupe, max 50 cap, flush 2xx/4xx/5xx/network, clear)
@@ -13,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { buildCashierReceiptHtml } from '../../src/lib/commander/receiptTemplates';
 
 globalThis.React = React;
 
@@ -619,16 +619,14 @@ describe('5. Wave 4 UI Components - SSR rendering, keypad math & contracts', () 
     expect(tablet).toContain('matchesDeviceRevokePayload');
     expect(tablet).toContain('matchesFleetPowerPayload');
     expect(tablet).toContain('commander_seat_timers_');
-    expect(tablet).toContain('const opened = openPrintReport({');
-    expect(tablet).toContain('setToastMsg(opened ?');
-    const slip = buildPrintReportHtml({
-      venueName: '<script>venue()</script>',
-      sections: [{ title: 'Seat', headers: ['Player'], rows: [['<img src=x onerror=alert(1)>']] }],
+    expect(tablet).toContain('printTabletSeatSlip(receiptConfig)');
+    expect(tablet).toContain("type: result.printed ? 'success' : 'error'");
+    const slip = buildCashierReceiptHtml({
+      title: 'TABLE SEAT SLIP',
+      lines: [{ label: 'Player', value: '<img src=x onerror=alert(1)>' }],
     });
-    expect(slip).toContain('&lt;img');
-    expect(slip).toContain('&lt;script&gt;venue');
+    expect(slip).toContain('&lt;img src=x onerror=alert(1)&gt;');
     expect(slip).not.toContain('<img src=x');
-    expect(slip).not.toContain('<script>venue');
     expect(tablet).not.toContain('label: `Verify ${player.player_name');
     expect(statusStrip).toContain('Print Move Slip');
     expect(statusStrip).toContain('Tablet Unpaired - Scan Or Enter Manager PIN');

@@ -16,10 +16,9 @@ import {
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, apiFailed, readJson } from '../../../lib/commander/apiShape';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
-import { openPrintReport } from '../../../lib/commander/reportExport';
+import useClubBranding from '../../../lib/commander/useClubBranding';
+import { autoPrintReceipt, buildCashierReceiptHtml } from '../../../lib/commander/receiptTemplates';
 import {
-  buildEscPosReceipt,
-  printEscPosReceipt,
   connectThermalPrinter,
   isThermalPrinterConnected,
   isDirectPrintSupported,
@@ -127,6 +126,7 @@ export default function ChipFillRunnerDrawer({
   onClose,
   onNotify,
 }) {
+  const { clubName, logoUrl } = useClubBranding();
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -326,47 +326,17 @@ export default function ChipFillRunnerDrawer({
   };
 
   const handlePrintSlip = async (ticket) => {
-    const receiptConfig = buildFillReceiptConfig(ticket, venueName);
-    const escposBytes = buildEscPosReceipt(receiptConfig);
-    const result = await printEscPosReceipt(escposBytes);
-    if (result.printed) {
-      notify('success', `Thermal Slip Printed For ${ticket.ticket_number || 'Ticket'}`);
-      return;
-    }
-
-    // Seamless browser thermal fallback when no WebSerial printer is connected
-    openPrintReport({
-      title: receiptConfig.title || 'Cage Chip Fill / Credit Slip',
-      subtitle: ticket.ticket_number ? `Ticket ${ticket.ticket_number}` : '',
-      venueName: receiptConfig.venueName || venueName || '',
-      summaryPairs: [
-        { label: 'Total', value: String(receiptConfig.total || '$0.00') },
-        ...(ticket.ticket_number ? [{ label: 'Ticket #', value: String(ticket.ticket_number) }] : []),
-        ...(ticket.table_number != null ? [{ label: 'Table', value: `Table ${ticket.table_number}` }] : []),
-        ...(ticket.status ? [{ label: 'Status', value: String(ticket.status).replace(/_/g, ' ').toUpperCase() }] : []),
-      ],
-      sections: [
-        {
-          title: 'Fill / Credit Details',
-          headers: ['Field', 'Value'],
-          rows: [
-            ...(Array.isArray(receiptConfig.lines)
-              ? receiptConfig.lines.map((line) => [String(line.label ?? ''), String(line.value ?? '')])
-              : []),
-            { cells: ['TOTAL', String(receiptConfig.total || '$0.00')], className: 'total' },
-          ],
-        },
-        {
-          title: 'Dual Verification Signatures',
-          headers: ['Role', 'Signature'],
-          rows: [
-            ['Cage Cashier', '____________________________________'],
-            ['Floor / Dealer', '____________________________________'],
-          ],
-        },
-      ],
+    const receiptConfig = { ...buildFillReceiptConfig(ticket, venueName || clubName), venueLogoUrl: logoUrl };
+    const result = await autoPrintReceipt({
+      html: buildCashierReceiptHtml(receiptConfig),
+      thermalReceipts: [receiptConfig],
+      title: receiptConfig.title,
     });
-    notify('success', `Print Preview Opened For ${ticket.ticket_number || 'Ticket'}`);
+    const label = ticket.ticket_number || 'Ticket';
+    notify(
+      result.printed ? 'success' : 'error',
+      result.printed ? `Slip Sent To Printer For ${label}` : `Could Not Print Slip For ${label}`,
+    );
   };
 
   const activeCount = useMemo(

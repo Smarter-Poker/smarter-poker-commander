@@ -496,7 +496,7 @@ export default async function handler(req, res) {
               resolvedVenueId
                   ? getSupabase()
                       .from('commander_venue_settings')
-                      .select('venue_type, time_billing_rate, auto_comp_rate, call_timeout_minutes, desk_customization')
+                      .select('venue_type, time_billing_rate, auto_comp_rate, call_timeout_minutes, desk_customization, club_logo_url')
                       .eq('venue_id', resolvedVenueId)
                       .maybeSingle()
                   : Promise.resolve(noRows),
@@ -520,7 +520,7 @@ export default async function handler(req, res) {
               resolvedVenueId
                   ? getSupabase()
                       .from('poker_venues')
-                      .select('name')
+                      .select('name, logo_url')
                       .eq('id', resolvedVenueId)
                       .maybeSingle()
                   : Promise.resolve(noRows),
@@ -1086,6 +1086,7 @@ export default async function handler(req, res) {
                   access: view,
                   venue_type: venueType,
                   venue_name,
+                  venue_logo_url: venueSettings?.club_logo_url || venueRes.data?.logo_url || null,
                   promotions,
                   announcements,
                   high_hand: highHand,

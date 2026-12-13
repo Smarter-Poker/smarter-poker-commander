@@ -20,6 +20,7 @@ export default function TvWallGridOverview({
   onFocusDevice,
   onReloadCanary,
   onStaggeredReload,
+  canOperateReloads = true,
   busy = false,
 }) {
   const [gridExpanded, setGridExpanded] = useState(null);
@@ -124,7 +125,8 @@ export default function TvWallGridOverview({
               size="sm"
               type="button"
               data-testid="tv-reload-canary-btn"
-              disabled={busy}
+              disabled={busy || !canOperateReloads}
+              title={!canOperateReloads ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
               onClick={onReloadCanary}
               className="min-h-[36px] px-2.5 text-xs font-semibold flex items-center gap-1.5"
             >
@@ -138,7 +140,8 @@ export default function TvWallGridOverview({
               size="sm"
               type="button"
               data-testid="tv-staggered-reload-btn"
-              disabled={busy}
+              disabled={busy || !canOperateReloads}
+              title={!canOperateReloads ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
               onClick={onStaggeredReload}
               className="min-h-[36px] px-2.5 text-xs font-semibold flex items-center gap-1.5"
             >

@@ -17,6 +17,7 @@ import { resolveFloorCaller, renewTvHeartbeatCredential } from '../../../../src/
 import { isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { sanitizeTvTelemetry } from '../../../../src/lib/commander/displayPrefs';
+import { sanitizeSlideImpressions, mergeSlideImpressions } from '../../../../src/lib/commander/tvSlides';
 import { isInternalPairingRow } from '../../../../src/lib/commander/tvPairing';
 
 let _supabase = null;
@@ -118,7 +119,23 @@ export default async function handler(req, res) {
         orientation: body.orientation,
         screen: body.screen,
         rendered_screen: body.rendered_screen,
+        is_fullscreen: body.is_fullscreen,
+        wake_lock: body.wake_lock,
+        stage_scale: body.stage_scale,
+        rotation_deg: body.rotation_deg,
+        overscan_pct: body.overscan_pct,
+        text_scale: body.text_scale,
+        is_fire_tv: body.is_fire_tv,
+        audio_unlocked: body.audio_unlocked,
+        fullscreen_recovery_required: body.fullscreen_recovery_required,
+        data_age_sec: body.data_age_sec,
+        last_error_code: body.last_error_code,
+        last_error_at: body.last_error_at,
+        lan_ip: body.lan_ip,
+        wifi_rssi: body.wifi_rssi,
+        native_app_version: body.native_app_version,
       }, now);
+      const impressionDelta = sanitizeSlideImpressions(body.slide_impressions);
 
       const { data: currentRow, error: readErr } = await getSupabase()
         .from('commander_table_displays')
@@ -148,11 +165,18 @@ export default async function handler(req, res) {
         : (Number.isFinite(Number(baseCfg.force_reload_nonce)) && Number(baseCfg.force_reload_nonce) > 0
             ? new Date(Number(baseCfg.force_reload_nonce)).toISOString()
             : null);
+      const reloadDelayMs = Number.isFinite(Number(baseCfg.reload_delay_ms))
+        ? Math.max(0, Math.min(120000, Math.round(Number(baseCfg.reload_delay_ms))))
+        : 0;
 
       let configPatch = {};
-      if (telemetry) {
-        const nextCfg = { ...baseCfg, telemetry };
-        if (JSON.stringify(nextCfg).length <= 4000) {
+      if (telemetry || impressionDelta) {
+        const nextCfg = {
+          ...baseCfg,
+          ...(telemetry ? { telemetry } : {}),
+          ...(impressionDelta ? { slide_impressions: mergeSlideImpressions(baseCfg.slide_impressions, impressionDelta) } : {}),
+        };
+        if (JSON.stringify(nextCfg).length <= 6000) {
           configPatch = { config: nextCfg };
         }
       }
@@ -169,7 +193,14 @@ export default async function handler(req, res) {
         .select('id')
         .maybeSingle();
 
-      if (error || !display) {
+      if (error) {
+        console.warn('Device heartbeat update error:', error.message || error);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SERVER_ERROR', message: 'Heartbeat Failed' }
+        });
+      }
+      if (!display) {
         return res.status(404).json({
           success: false,
           error: { code: 'NOT_FOUND', message: 'Display Not Registered' }
@@ -182,7 +213,9 @@ export default async function handler(req, res) {
         success: true,
         ...(credentialRenewal ? { credential_renewal: credentialRenewal } : {}),
         timestamp: now,
+        server_now_ms: Date.now(),
         reload_requested_at: reloadRequestedAt,
+        ...(reloadDelayMs > 0 ? { reload_delay_ms: reloadDelayMs } : {}),
       });
     } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
