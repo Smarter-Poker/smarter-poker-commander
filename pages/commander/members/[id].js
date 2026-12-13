@@ -280,6 +280,7 @@ function MemberProfileView({ id, staffSession }) {
   const [timeAdjustMode, setTimeAdjustMode] = useState('add');
   const [showTimeHistory, setShowTimeHistory] = useState(false);
   const [lastReceipt, setLastReceipt] = useState(null);
+  const [rewardsSyncSeq, setRewardsSyncSeq] = useState(0);
   const cardAttempt = useRef(null);
   function cardOperationSlot(action, value, reason) {
     return `commander.card_adj.${JSON.stringify([venueId, id, action, value, reason])}`;
@@ -1743,6 +1744,15 @@ function MemberProfileView({ id, staffSession }) {
                 <span className="text-xs font-bold px-2.5 py-1 rounded" style={{ backgroundColor: `${tierColor}20`, color: tierColor }}>
                   {formatTier(m.membership_tier)}
                 </span>
+                {m.earned_tier_label && (
+                  <span
+                    data-testid="member-profile-earned-tier-pill"
+                    className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded bg-[#1054AE]/25 border border-[#1054AE]/60 text-[#F2F7FF]"
+                  >
+                    <Award className="w-3.5 h-3.5" aria-hidden="true" />
+                    {m.earned_tier_label}
+                  </span>
+                )}
                 {planStatus && (
                   <span className="text-xs font-bold px-2.5 py-1 rounded" style={{ backgroundColor: `${statusColor}20`, color: statusColor }}>
                     {formatStatus(planStatus)}
@@ -2561,7 +2571,15 @@ function MemberProfileView({ id, staffSession }) {
                       }}
                     />
 
-                    <MemberPlayRewards key={m.id} venueId={venueId} memberId={m.id} />
+                    <MemberPlayRewards
+                      key={m.id}
+                      venueId={venueId}
+                      memberId={m.id}
+                      onChanged={() => {
+                        fetchMember();
+                        setRewardsSyncSeq((n) => n + 1);
+                      }}
+                    />
 
                     <LoyaltyWalletPassCard
                       key={m.id}
@@ -2569,6 +2587,7 @@ function MemberProfileView({ id, staffSession }) {
                       venueId={venueId}
                       memberName={memberName || 'Member'}
                       timeBalanceMinutes={m.time_balance_minutes}
+                      rewardsSyncSeq={rewardsSyncSeq}
                       onSynced={({ message }) => {
                         setToast({ type: 'success', text: message });
                         broadcastChange('members');
@@ -2834,6 +2853,15 @@ function MemberProfileView({ id, staffSession }) {
                   <X className="w-5 h-5" />
                 </button>
               </div>
+              {m.earned_tier_label && (
+                <div className="mb-3 flex items-center justify-center">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full bg-[#1054AE]/25 border border-[#1054AE]/60 text-[#F2F7FF]">
+                    <Award className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Earned Venue Rewards</span>
+                    <span>· {m.earned_tier_label}</span>
+                  </span>
+                </div>
+              )}
               <div className="flex justify-center">
                 <MemberCard
                   member={{

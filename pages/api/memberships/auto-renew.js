@@ -180,7 +180,7 @@ export default async function handler(req, res) {
           .maybeSingle(),
         supabase
           .from('commander_membership_plans')
-          .select('id, venue_id, tier, name, price_daily, price_weekly, price_monthly, price_yearly, is_active, sort_order')
+          .select('id, venue_id, tier, name, price_daily, price_weekly, price_monthly, price_yearly, price_change_policy, price_history, is_active, sort_order')
           .eq('venue_id', venueId)
           .order('sort_order', { ascending: true })
           .limit(100),
@@ -237,6 +237,8 @@ export default async function handler(req, res) {
           ...merged,
           is_active: plan.is_active !== false,
           active_member_count: activeCount,
+          price_change_policy: plan.price_change_policy || 'apply_at_next_renewal',
+          price_history: Array.isArray(plan.price_history) ? plan.price_history : [],
           updated_at: saved.updated_at || null,
         };
         configs[key] = enriched;

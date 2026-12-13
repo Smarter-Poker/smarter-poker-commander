@@ -307,6 +307,21 @@ function buildInlineQrBlock(qrPayload, { quietZone = 1 } = {}) {
  * @param {object|string} [optionsOrVenue]
  * @returns {string|null}
  */
+function resolvePrintableTierLabel(member, options = {}) {
+  const earnedRaw = typeof options.earnedTierLabel === 'string'
+    ? options.earnedTierLabel.trim()
+    : (typeof member?.earned_tier_label === 'string' ? member.earned_tier_label.trim() : '');
+  const baseRaw = options.badgeLabel || member?.membership_tier || member?.role;
+  const baseTier = formatTierLabel(baseRaw);
+  if (!earnedRaw) return baseTier;
+  const earnedUpper = earnedRaw.toUpperCase();
+  const baseNorm = String(baseRaw || '').trim().toLowerCase();
+  if (!baseNorm || baseNorm === 'standard' || baseNorm === 'none' || baseTier === earnedUpper) {
+    return earnedUpper;
+  }
+  return `${baseTier} · ${earnedUpper}`;
+}
+
 export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
   if (!member || typeof member !== 'object') return null;
   const options = typeof optionsOrVenue === 'string'
@@ -331,7 +346,7 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
     `${member.first_name || ''} ${member.last_name || ''}`.trim() ||
     'Member';
   const displayId = String(member.member_number || qrPayload).trim();
-  const tierLabel = formatTierLabel(options.badgeLabel || member.membership_tier || member.role);
+  const tierLabel = resolvePrintableTierLabel(member, options);
   const clubLines = splitClubLines(venueName);
 
   const safeName = escapeHtml(rawName);
@@ -418,7 +433,7 @@ export function buildMemberCardThermalPayload(member, options = {}) {
     `${member.first_name || ''} ${member.last_name || ''}`.trim() ||
     'Member';
   const displayId = member.member_number || qrPayload;
-  const tierLabel = formatTierLabel(member.membership_tier);
+  const tierLabel = resolvePrintableTierLabel(member, options);
 
   return {
     venueName,
@@ -465,6 +480,12 @@ export async function autoPrintMemberCard(member, options = {}) {
   const queuedPhotoUrl = format === 'cr80' && includePhoto ? resolvePrintableCardPhotoUrl(member) : null;
   const pageSizeMicrons = getCardPageSizeMicrons(format);
 
+  const resolvedTierLabel = resolvePrintableTierLabel(member, options);
+  const tierForwardOptions = {
+    ...(options.badgeLabel ? { badgeLabel: options.badgeLabel } : {}),
+    ...(options.earnedTierLabel ? { earnedTierLabel: options.earnedTierLabel } : {}),
+  };
+
   if (mode === 'print_station' && typeof options.queueFn === 'function') {
     const queued = await options.queueFn({
       receipt_kind: 'member_card',
@@ -480,7 +501,7 @@ export async function autoPrintMemberCard(member, options = {}) {
       first_name: member.first_name || '',
       last_name: member.last_name || '',
       member_number: member.member_number || '',
-      membership_tier: options.badgeLabel || member.membership_tier || 'standard',
+      membership_tier: resolvedTierLabel,
       qr_code: member.qr_code || qrPayload,
       card_format: format,
       include_photo: includePhoto,
@@ -514,7 +535,7 @@ export async function autoPrintMemberCard(member, options = {}) {
             `${member.first_name || ''} ${member.last_name || ''}`.trim() ||
             'Member',
           clubName: venueName,
-          tier: formatTierLabel(options.badgeLabel || member.membership_tier || member.role),
+          tier: resolvedTierLabel,
           memberNumber: String(member.member_number || qrPayload).trim(),
           qrCode: qrPayload,
           theme,
@@ -544,7 +565,7 @@ export async function autoPrintMemberCard(member, options = {}) {
     density,
     copies,
     includePhoto,
-    ...(options.badgeLabel ? { badgeLabel: options.badgeLabel } : {}),
+    ...tierForwardOptions,
   });
   if (!html) {
     return { printed: false, method: 'none', error: 'Could Not Build Member Card Printout.' };
@@ -568,7 +589,7 @@ export async function autoPrintMemberCard(member, options = {}) {
     return { ...res, format, theme, density, copies };
   }
 
-  const thermalPayload = buildMemberCardThermalPayload(member, { venueName });
+  const thermalPayload = buildMemberCardThermalPayload(member, { venueName, ...tierForwardOptions });
   const thermalList = thermalPayload
     ? Array.from({ length: copies }, () => thermalPayload)
     : null;
