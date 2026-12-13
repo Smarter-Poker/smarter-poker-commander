@@ -25,6 +25,8 @@ import {
   BatteryCharging,
   BatteryLow,
   Bell,
+  Camera,
+  CameraOff,
   CheckCircle,
   Clock,
   Coffee,
@@ -34,6 +36,7 @@ import {
   Loader2,
   Lock,
   MessageSquare,
+  Printer,
   QrCode,
   Radio,
   RefreshCw,
@@ -53,22 +56,56 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, apiError } from '../../../lib/commander/apiShape';
 import { formatLastSeen } from '../../../lib/commander/floorAttention';
 
-function parseBatteryInfo(device) {
+export function extractDeviceTelemetry(device) {
+  const tel = device?.telemetry && typeof device.telemetry === 'object' ? device.telemetry : {};
   const cfg = device?.config && typeof device.config === 'object' ? device.config : {};
-  const rawPct = device?.battery_pct ?? cfg.battery_pct ?? device?.battery_level ?? cfg.battery_level ?? null;
+  const rawPct = tel.battery_pct ?? device?.battery_pct ?? cfg.battery_pct ?? device?.battery_level ?? cfg.battery_level ?? null;
   let pct = null;
   if (rawPct !== null && rawPct !== undefined && rawPct !== '') {
     const n = Number(rawPct);
     if (Number.isFinite(n) && n >= 0) {
-      pct = n > 0 && n <= 1 && device?.battery_pct === undefined && cfg.battery_pct === undefined
+      pct = n > 0 && n <= 1 && tel.battery_pct === undefined && device?.battery_pct === undefined && cfg.battery_pct === undefined
         ? Math.round(n * 100)
         : Math.min(100, Math.round(n));
     }
   }
-  const chargingRaw = device?.battery_charging ?? cfg.battery_charging ?? device?.is_charging ?? cfg.is_charging;
+  const chargingRaw = tel.battery_charging ?? device?.battery_charging ?? cfg.battery_charging ?? device?.is_charging ?? cfg.is_charging;
   const charging = typeof chargingRaw === 'boolean' ? chargingRaw : null;
-  const lowBattery = pct !== null && pct < 15 && charging !== true;
-  return { pct, charging, lowBattery };
+  const lowBattery = Boolean(
+    device?.low_battery === true
+    || tel.low_battery === true
+    || (pct !== null && pct < 15 && charging !== true)
+  );
+  const rawSync = String(tel.sync_mode ?? device?.sync_mode ?? cfg.sync_mode ?? '').trim().toLowerCase();
+  const isOnline = Boolean(device?.is_online);
+  const syncDegraded = Boolean(
+    device?.sync_degraded === true
+    || tel.sync_degraded === true
+    || rawSync === 'polling'
+    || rawSync === 'degraded'
+  );
+  let syncMode = 'offline';
+  if (!isOnline || rawSync === 'offline') {
+    syncMode = 'offline';
+  } else if (syncDegraded) {
+    syncMode = 'polling';
+  } else if (rawSync === 'live' || rawSync === 'realtime' || isOnline) {
+    syncMode = 'live';
+  }
+  const rawCam = String(tel.camera_permission ?? device?.camera_permission ?? cfg.camera_permission ?? '').trim().toLowerCase();
+  const cameraPermission = ['granted', 'denied', 'prompt', 'unavailable'].includes(rawCam) ? rawCam : null;
+  return {
+    pct,
+    charging,
+    lowBattery,
+    syncMode,
+    syncDegraded,
+    cameraPermission,
+  };
+}
+
+function parseBatteryInfo(device) {
+  return extractDeviceTelemetry(device);
 }
 
 function TabletQrSvg({ target, size = 180 }) {
@@ -551,6 +588,7 @@ export function FullscreenTableChrome({
   shotClockRef,
   shotClockVoiceFired,
   toast,
+  onPrintMoveSlip,
   movingPlayer,
   setMovingPlayer,
   renderTableVisual,
@@ -995,11 +1033,22 @@ export function FullscreenTableChrome({
       {toast && (
         <div style={{
           position: 'absolute', top: 80, left: '50%', transform: 'translateX(-50%)', zIndex: 10001,
-          padding: '12px 24px', borderRadius: 14,
+          padding: '12px 20px', borderRadius: 14, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
           background: toast.type === 'success' ? 'rgba(16, 84, 174,0.95)' : 'rgba(239,68,68,0.95)',
           color: '#fff', fontSize: 15, fontWeight: 700, boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
         }}>
-          {toast.text}
+          <span>{toast.text}</span>
+          {toast.moveSlip && typeof onPrintMoveSlip === 'function' && (
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              data-testid="fullscreen-print-move-slip-btn"
+              onClick={() => { haptic(); onPrintMoveSlip(toast.moveSlip); }}
+              style={{ minHeight: 36 }}
+            >
+              <Printer size={14} aria-hidden="true" /> Print Move Slip
+            </SatinButton>
+          )}
         </div>
       )}
 
@@ -1064,8 +1113,12 @@ export default function TabletFleetPanels({
     const allDevices = displayStatus ? Object.values(displayStatus).flat() : [];
     const online = allDevices.filter((d) => d.is_online).length;
     const offline = allDevices.length - online;
-    const lowBattery = allDevices.filter((d) => parseBatteryInfo(d).lowBattery).length;
-    return { total: allDevices.length, online, offline, lowBattery };
+    const lowBattery = allDevices.filter((d) => extractDeviceTelemetry(d).lowBattery).length;
+    const syncDegraded = allDevices.filter((d) => {
+      const tel = extractDeviceTelemetry(d);
+      return d.is_online && tel.syncDegraded;
+    }).length;
+    return { total: allDevices.length, online, offline, lowBattery, syncDegraded };
   }, [displayStatus]);
 
   const executeRevoke = async () => {
@@ -1117,6 +1170,11 @@ export default function TabletFleetPanels({
                   <BatteryLow size={13} aria-hidden="true" /> {fleetCounts.lowBattery} Low Battery (&lt; 15%)
                 </span>
               )}
+              {fleetCounts.syncDegraded > 0 && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 9px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: 'rgba(239,68,68,0.16)', border: '1px solid rgba(248,113,113,0.55)', color: '#FCA5A5' }}>
+                  <Wifi size={12} aria-hidden="true" /> {fleetCounts.syncDegraded} Polling
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -1161,6 +1219,7 @@ export default function TabletFleetPanels({
           const isFocused = Boolean(focusTableId && String(table.id) === focusTableId);
           const lastPingAt = pingTimestamps?.[tNum] || null;
           const primaryDevice = devices[0] || null;
+          const lowBatDevice = devices.map((d) => extractDeviceTelemetry(d)).find((tel) => tel.lowBattery) || null;
           const pendingDirectives = asArray(activeDirectives).filter((dir) => {
             if (!dir || dir.status === 'dismissed') return false;
             const targeted = dir.target_tables === 'all'
@@ -1208,6 +1267,26 @@ export default function TabletFleetPanels({
                         {isOnline ? 'Online' : 'Offline'}
                       </span>
                     )}
+                    {lowBatDevice && (
+                      <span
+                        data-testid={`table-low-battery-alert-${tNum}`}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          padding: '2px 8px',
+                          borderRadius: 999,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          background: 'rgba(239,68,68,0.2)',
+                          border: '1px solid rgba(248,113,113,0.65)',
+                          color: '#FCA5A5',
+                        }}
+                      >
+                        <BatteryLow size={12} aria-hidden="true" />
+                        {lowBatDevice.pct !== null ? `Low Battery (${lowBatDevice.pct}%)` : 'Low Battery'}
+                      </span>
+                    )}
                     {pendingDirectives.length > 0 && (
                       <span
                         data-testid={`pending-directive-badge-${tNum}`}
@@ -1233,7 +1312,17 @@ export default function TabletFleetPanels({
                   <div style={{ fontSize: 12, color: '#BDD0E2', lineHeight: 1.5, marginTop: 4 }}>
                     {!displayStatus ? (registryError ? 'Connection Status Unavailable' : 'Checking Pairing…') :
                       devices.length ? devices.map((d) => {
-                        const bat = parseBatteryInfo(d);
+                        const tel = extractDeviceTelemetry(d);
+                        const camLabel = tel.cameraPermission === 'granted'
+                          ? 'Camera Ready'
+                          : tel.cameraPermission === 'denied'
+                            ? 'Camera Denied'
+                            : tel.cameraPermission === 'prompt'
+                              ? 'Camera Prompt'
+                              : tel.cameraPermission === 'unavailable'
+                                ? 'No Camera'
+                                : null;
+                        const camDanger = tel.cameraPermission === 'denied';
                         return (
                           <div key={d.device_id} style={{ marginBottom: 4 }}>
                             <div>
@@ -1242,7 +1331,7 @@ export default function TabletFleetPanels({
                               {registryError ? ' · Status Refresh Failed' : ''}
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
-                              {bat.lowBattery ? (
+                              {tel.lowBattery ? (
                                 <span
                                   data-testid={`low-battery-badge-${tNum}`}
                                   style={{
@@ -1258,10 +1347,30 @@ export default function TabletFleetPanels({
                                     color: '#FCA5A5',
                                   }}
                                 >
-                                  <BatteryLow size={13} aria-hidden="true" /> Low Battery ({bat.pct}%)
+                                  <BatteryLow size={13} aria-hidden="true" /> {tel.pct !== null ? `${tel.pct}% Low` : 'Low Battery'}
                                 </span>
-                              ) : bat.pct !== null ? (
+                              ) : tel.charging === true ? (
                                 <span
+                                  data-testid={`battery-badge-${tNum}`}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    padding: '2px 8px',
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    fontWeight: 600,
+                                    background: 'rgba(16, 84, 174,0.16)',
+                                    border: '1px solid rgba(16, 84, 174,0.45)',
+                                    color: '#F2F7FF',
+                                  }}
+                                >
+                                  <BatteryCharging size={13} aria-hidden="true" />
+                                  {tel.pct !== null ? `${tel.pct}% Charging` : 'Charging'}
+                                </span>
+                              ) : tel.pct !== null ? (
+                                <span
+                                  data-testid={`battery-badge-${tNum}`}
                                   style={{
                                     display: 'inline-flex',
                                     alignItems: 'center',
@@ -1275,10 +1384,56 @@ export default function TabletFleetPanels({
                                     color: '#BDD0E2',
                                   }}
                                 >
-                                  {bat.charging ? <BatteryCharging size={13} aria-hidden="true" /> : <Battery size={13} aria-hidden="true" />}
-                                  {bat.charging ? `Charging (${bat.pct}%)` : `Battery ${bat.pct}%`}
+                                  <Battery size={13} aria-hidden="true" />
+                                  {tel.pct}%
                                 </span>
                               ) : null}
+
+                              <span
+                                data-testid={`sync-mode-badge-${tNum}`}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  padding: '2px 8px',
+                                  borderRadius: 999,
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  background: tel.syncMode === 'live'
+                                    ? 'rgba(16, 84, 174,0.18)'
+                                    : 'rgba(239,68,68,0.16)',
+                                  border: `1px solid ${tel.syncMode === 'live' ? 'rgba(16, 84, 174,0.5)' : 'rgba(248,113,113,0.55)'}`,
+                                  color: tel.syncMode === 'live' ? '#F2F7FF' : '#FCA5A5',
+                                }}
+                              >
+                                {tel.syncMode === 'offline'
+                                  ? <WifiOff size={12} aria-hidden="true" />
+                                  : <Wifi size={12} aria-hidden="true" />}
+                                {tel.syncMode === 'live' ? 'Live' : tel.syncMode === 'polling' ? 'Polling' : 'Offline'}
+                              </span>
+
+                              {camLabel && (
+                                <span
+                                  data-testid={`camera-status-badge-${tNum}`}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    padding: '2px 8px',
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    fontWeight: 600,
+                                    background: camDanger ? 'rgba(239,68,68,0.18)' : 'rgba(16, 84, 174,0.12)',
+                                    border: `1px solid ${camDanger ? 'rgba(248,113,113,0.6)' : 'rgba(16, 84, 174,0.35)'}`,
+                                    color: camDanger ? '#FCA5A5' : '#BDD0E2',
+                                  }}
+                                >
+                                  {camDanger || tel.cameraPermission === 'unavailable'
+                                    ? <CameraOff size={12} aria-hidden="true" />
+                                    : <Camera size={12} aria-hidden="true" />}
+                                  {camLabel}
+                                </span>
+                              )}
                             </div>
                           </div>
                         );

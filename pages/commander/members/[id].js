@@ -191,6 +191,7 @@ export default function MemberProfile() {
   const [showCardModal, setShowCardModal] = useState(false);
   const [printingCard, setPrintingCard] = useState(false);
   const [cardPrintPrefs, setCardPrintPrefs] = useState({ format: '80mm', mode: 'auto', theme: 'light' });
+  const [includeCr80Photo, setIncludeCr80Photo] = useState(true);
   const [printerConnected, setPrinterConnected] = useState(false);
   const [printerName, setPrinterName] = useState('');
   const [notesDraft, setNotesDraft] = useState('');
@@ -746,7 +747,10 @@ export default function MemberProfile() {
     let active = true;
     import('../../../src/lib/commander/memberCardPrint')
       .then((mod) => {
-        if (active) setCardPrintPrefs(mod.getMemberCardPrintPrefs());
+        if (active) {
+          setCardPrintPrefs(mod.getMemberCardPrintPrefs());
+          setIncludeCr80Photo(mod.getCardCr80PhotoPref());
+        }
         commanderFetch('/api/commander/settings')
           .then((r) => (r.ok ? r.json().catch(() => null) : null))
           .then((json) => {
@@ -793,6 +797,20 @@ export default function MemberProfile() {
       setToast({ type: 'success', text: 'Card Printer Preference Saved' });
     } catch {
       setToast({ type: 'error', text: 'Could Not Save Printer Preference' });
+    }
+  };
+
+  const toggleCr80Photo = async () => {
+    try {
+      const mod = await import('../../../src/lib/commander/memberCardPrint');
+      const next = mod.setCardCr80PhotoPref(!includeCr80Photo);
+      setIncludeCr80Photo(next);
+      setToast({
+        type: 'success',
+        text: next ? 'Member Photo Enabled On CR80 Cards' : 'Member Photo Hidden On CR80 Cards',
+      });
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Save Card Photo Preference' });
     }
   };
 
@@ -860,11 +878,15 @@ export default function MemberProfile() {
       const { autoPrintMemberCard, getMemberCardPrintPrefs } = await import('../../../src/lib/commander/memberCardPrint');
       const prefs = getMemberCardPrintPrefs();
       setCardPrintPrefs(prefs);
-      const res = await autoPrintMemberCard(member, {
+      const printableMember = linkedProfile
+        ? { ...member, linked_profile: linkedProfile }
+        : member;
+      const res = await autoPrintMemberCard(printableMember, {
         venueName: venueName || 'Club Commander',
         format: prefs.format,
         mode: prefs.mode,
         theme: prefs.theme,
+        includePhoto: includeCr80Photo,
         queueFn: venueId ? async (receipt) => {
           const qRes = await commanderFetch('/api/commander/print-jobs', {
             method: 'POST',
@@ -1705,6 +1727,14 @@ export default function MemberProfile() {
                     onClick={() => updateCardPrintPrefs({ format: 'cr80' })}
                   >
                     CR80 Card
+                  </SatinChip>
+                  <SatinChip
+                    selected={includeCr80Photo}
+                    onClick={toggleCr80Photo}
+                    data-testid="cr80-photo-toggle"
+                    title="Include Member Photo When Printing CR80 Card"
+                  >
+                    Include Member Photo
                   </SatinChip>
                   <SatinChip
                     selected={cardPrintPrefs.mode === 'auto'}
