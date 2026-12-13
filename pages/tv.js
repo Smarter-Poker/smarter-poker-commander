@@ -18,10 +18,10 @@ import { useQrImage } from '../src/lib/commander/useQrImage';
 import {
   DEVICE_CREDENTIAL_HEADER,
   clearAllTvCredentials,
-  deviceCredentialHeaders,
+  clearTvCredentialIfCurrent,
+  tvCredentialHeaders,
   getDeviceCredential,
   getTvCredential,
-  getTvCredentialHeaders,
   setTvCredential,
   storeDeviceCredential,
 } from '../src/lib/commander/deviceCredentialClient';
@@ -99,7 +99,7 @@ export default function TvPairingPage() {
     }
 
     let cancelled = false;
-    const attemptResume = async () => {
+    const attemptResume = async (retryFreshCredential = true) => {
       try {
         const raw = localStorage.getItem(PAIRED_TV_STORAGE_KEY);
         const saved = raw ? JSON.parse(raw) : null;
@@ -107,21 +107,12 @@ export default function TvPairingPage() {
         if (!tvCred && saved?.device_id && saved?.venue_id) {
           const legacyToken = getDeviceCredential(saved.venue_id, null);
           if (legacyToken) {
-            setTvCredential({
-              token: legacyToken,
-              device_id: saved.device_id,
-              venue_id: saved.venue_id,
-              device_name: saved.device_name || '',
-            });
+            setTvCredential({ token: legacyToken, device_id: saved.device_id, venue_id: saved.venue_id, device_name: saved.device_name || '', source: 'tv_short' });
           }
         }
         const resumeDeviceId = tvCred?.device_id || saved?.device_id || '';
         const resumeVenueId = tvCred?.venue_id || saved?.venue_id || '';
-        const resumeHeaders = tvCred?.token
-          ? { [DEVICE_CREDENTIAL_HEADER]: tvCred.token }
-          : (saved?.venue_id
-            ? deviceCredentialHeaders(saved.venue_id, null)
-            : (tvCred?.device_id ? getTvCredentialHeaders(tvCred.device_id) : {}));
+        const resumeHeaders = tvCredentialHeaders(resumeDeviceId, resumeVenueId);
         if (resumeDeviceId && resumeVenueId) {
           setStatus('resuming');
           const res = await fetch(
@@ -152,7 +143,14 @@ export default function TvPairingPage() {
               return;
             }
           } else if (res.status === 401 || res.status === 404) {
-            clearAllTvCredentials(resumeDeviceId, resumeVenueId);
+            clearTvCredentialIfCurrent(resumeDeviceId, resumeVenueId, resumeHeaders[DEVICE_CREDENTIAL_HEADER]);
+            if (retryFreshCredential) {
+              const current = getTvCredential(null);
+              const latest = tvCredentialHeaders(current?.device_id || resumeDeviceId, current?.venue_id || resumeVenueId);
+              if (latest[DEVICE_CREDENTIAL_HEADER] && latest[DEVICE_CREDENTIAL_HEADER] !== resumeHeaders[DEVICE_CREDENTIAL_HEADER]) {
+                return attemptResume(false);
+              }
+            }
           }
         }
       } catch { /* fall through to pairing screen */ }
@@ -190,6 +188,7 @@ export default function TvPairingPage() {
           launchedRef.current = true;
           setTvCredential({
             token: data.device_credential,
+            source: 'tv_short',
             device_id: data.device_id,
             venue_id: data.venue_id,
             device_name: data.device_name || '',

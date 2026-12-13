@@ -18,8 +18,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
-
-const MAX_STORED_REQUESTS = 200;
+import { appendTableChange, TABLE_CHANGE_BOARD_FULL, tableChangeStatus } from '../../../src/lib/commander/tableChangeQueue';
 
 export const SEAT_PREFERENCE_OPTIONS = {
   any: 'Any Seat',
@@ -59,6 +58,7 @@ function normalizeSeatPreference(raw) {
 
 function parseOptionalInt(raw, min, max) {
   if (raw === null || raw === undefined || raw === '') return null;
+  if (typeof raw !== 'number' && typeof raw !== 'string') return undefined;
   const num = Number(raw);
   if (!Number.isInteger(num) || num < min || num > max) return undefined;
   return num;
@@ -96,7 +96,7 @@ export function findMatchingTableChangeRequests(
     const req = requests[idx];
     if (!req || typeof req !== 'object') continue;
 
-    const status = String(req.status || 'waiting').trim().toLowerCase();
+    const status = tableChangeStatus(req);
     if (status !== 'waiting') continue;
 
     const targetPref = normalizeTargetTable(req.target_table);
@@ -141,6 +141,22 @@ function sortFifo(list) {
     .map((item, idx) => ({ item, idx, ts: createdAtMs(item) }))
     .sort((a, b) => (a.ts !== b.ts ? a.ts - b.ts : a.idx - b.idx))
     .map((entry) => entry.item);
+}
+
+function boardData(requests) {
+  const active = sortFifo(requests.filter(r => r && tableChangeStatus(r) === 'waiting'));
+  return { requests: active, total_waiting: active.length };
+}
+
+function respondToAddReplay(res, rows, id, fields) {
+  const existing = rows.find(row => row?.id === id);
+  if (!existing) return false;
+  if (Object.entries(fields).some(([key, value]) => existing[key] !== value)) {
+    res.status(409).json({ success: false, code: 'REQUEST_ID_REUSED', error: 'Request ID Already Used With Different Details' });
+  } else {
+    res.status(200).json({ success: true, replayed: true, data: { request: existing, ...boardData(rows) } });
+  }
+  return true;
 }
 
 async function writeTableChangeAudit(supabase, { venueId, staff, action, requestId, metadata }) {
@@ -234,13 +250,11 @@ export default async function handler(req, res) {
       }
 
       const allRequests = extractTableChanges(settingsRow?.desk_customization);
-      const activeRequests = sortFifo(
-        allRequests.filter((r) => r && (!r.status || String(r.status).toLowerCase() === 'waiting'))
-      );
+      const board = boardData(allRequests);
 
       const hasMatchQuery = req.query?.table_number != null && req.query?.seat_number != null;
       const matches = hasMatchQuery
-        ? findMatchingTableChangeRequests(activeRequests, {
+        ? findMatchingTableChangeRequests(board.requests, {
             tableNumber: Number(req.query.table_number),
             seatNumber: Number(req.query.seat_number),
             maxSeats: Number(req.query.max_seats) || 9,
@@ -251,8 +265,7 @@ export default async function handler(req, res) {
         success: true,
         data: {
           venue_id: venueId,
-          requests: activeRequests,
-          total_waiting: activeRequests.length,
+          ...board,
           ...(hasMatchQuery ? { matches } : {}),
         },
       });
@@ -282,10 +295,6 @@ export default async function handler(req, res) {
       settingsRow?.desk_customization && typeof settingsRow.desk_customization === 'object'
         ? { ...settingsRow.desk_customization }
         : {};
-    const currentTcConfig =
-      currentDesk.tc_config && typeof currentDesk.tc_config === 'object'
-        ? { ...currentDesk.tc_config }
-        : {};
     const existingRequests = extractTableChanges(currentDesk);
 
     const persistRequests = async (nextRequests) => {
@@ -296,7 +305,7 @@ export default async function handler(req, res) {
         venueId: venueId,
         readRow: settingsRow || null,
         path: ['tc_config', 'table_changes'],
-        value: nextRequests.slice(-MAX_STORED_REQUESTS),
+        value: nextRequests,
         updatedBy: staff.id || null,
       });
       if (deskSave.conflict) return { conflict: true };
@@ -329,8 +338,11 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'Invalid Seat Preference Selection' });
       }
 
-      const newRequest = {
-        id: crypto.randomUUID(),
+      const operationId = body.request_id == null ? null : String(body.request_id).toLowerCase();
+      if (operationId !== null && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(operationId)) {
+        return res.status(400).json({ success: false, error: 'Invalid Table Change Request ID' });
+      }
+      const fields = {
         player_name: playerName,
         from_table: fromTable,
         from_seat: fromSeat,
@@ -339,15 +351,29 @@ export default async function handler(req, res) {
         game_type: body.game_type ? String(body.game_type).trim().toUpperCase().slice(0, 32) : null,
         stakes: body.stakes ? String(body.stakes).trim().slice(0, 32) : null,
         notes: body.notes ? String(body.notes).trim().slice(0, 200) : null,
+      };
+      if (operationId && respondToAddReplay(res, existingRequests, operationId, fields)) return;
+      const newRequest = {
+        id: operationId || crypto.randomUUID(),
+        ...fields,
         status: 'waiting',
         created_at: nowIso,
         updated_at: nowIso,
         created_by_staff_id: staff.id || null,
       };
 
-      const nextRequests = [...existingRequests, newRequest];
+      const nextRequests = appendTableChange(existingRequests, newRequest);
+      if (!nextRequests) return res.status(409).json(TABLE_CHANGE_BOARD_FULL);
       const upsertErr = await persistRequests(nextRequests);
-      if (upsertErr && upsertErr.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
+      if (upsertErr?.conflict) {
+        if (operationId) {
+          const { data: fresh, error } = await supabase.from('commander_venue_settings')
+            .select(DESK_VERSION_COLUMNS).eq('venue_id', venueId).maybeSingle();
+          if (error) throw error;
+          if (respondToAddReplay(res, extractTableChanges(fresh?.desk_customization), operationId, fields)) return;
+        }
+        return res.status(409).json(DESK_CONFLICT_BODY);
+      }
       if (upsertErr) {
         console.warn('[TableChanges] Persist add error:', upsertErr.message || upsertErr);
         return res.status(500).json({ success: false, error: 'Failed To Save Table Change Request' });
@@ -367,16 +393,11 @@ export default async function handler(req, res) {
         },
       });
 
-      const activeRequests = sortFifo(
-        nextRequests.filter((r) => r && (!r.status || String(r.status).toLowerCase() === 'waiting'))
-      );
-
       return res.status(201).json({
         success: true,
         data: {
           request: newRequest,
-          requests: activeRequests,
-          total_waiting: activeRequests.length,
+          ...boardData(nextRequests),
         },
       });
     }
@@ -397,9 +418,25 @@ export default async function handler(req, res) {
     const seatedTable = isComplete ? parseOptionalInt(body.seated_table, 1, 500) : null;
     const seatedSeat = isComplete ? parseOptionalInt(body.seated_seat, 1, 12) : null;
 
+    if (seatedTable === undefined || seatedSeat === undefined) {
+      return res.status(400).json({ success: false, error: 'Invalid Seated Table Or Seat Number' });
+    }
+
+    const nextStatus = isComplete ? 'completed' : 'cancelled';
+    const currentStatus = tableChangeStatus(existing);
+    if (currentStatus !== 'waiting') {
+      const sameMove = currentStatus === nextStatus &&
+        (seatedTable === null || seatedTable === Number(existing.seated_table)) &&
+        (seatedSeat === null || seatedSeat === Number(existing.seated_seat));
+      if (!sameMove) {
+        return res.status(409).json({ success: false, code: 'TABLE_CHANGE_CLOSED', error: 'This Request Is No Longer Waiting' });
+      }
+      return res.status(200).json({ success: true, data: { request: existing, ...boardData(existingRequests) } });
+    }
+
     const updatedRequest = {
       ...existing,
-      status: isComplete ? 'completed' : 'cancelled',
+      status: nextStatus,
       updated_at: nowIso,
       ...(isComplete
         ? {
@@ -440,16 +477,11 @@ export default async function handler(req, res) {
       },
     });
 
-    const activeRequests = sortFifo(
-      nextRequests.filter((r) => r && (!r.status || String(r.status).toLowerCase() === 'waiting'))
-    );
-
     return res.status(200).json({
       success: true,
       data: {
         request: updatedRequest,
-        requests: activeRequests,
-        total_waiting: activeRequests.length,
+        ...boardData(nextRequests),
       },
     });
   } catch (err) {

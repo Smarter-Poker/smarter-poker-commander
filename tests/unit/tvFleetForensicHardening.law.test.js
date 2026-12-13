@@ -372,10 +372,10 @@ describe('Forensic Hardening — Behavioral Anti-Regression Proofs', () => {
 describe('Forensic Hardening — Structural Source-Contract Anti-Regression Laws', () => {
   it('Fixes #1, #2, #3: useDisplayHeartbeat prioritizes dedicated TV cred, purges tvOfflineCache on Hard Repair, and polls native getDeviceInfoJson() live', () => {
     const hb = read('src/hooks/useDisplayHeartbeat.js');
-    // #1: Dedicated TV credential checked BEFORE room-scoped short cred + accurate revocation source
-    expect(hb).toContain('const dedicatedTvCred = getTvCredential(deviceId || null) || getTvCredential(null);');
-    expect(hb).toContain("const activeSource = dedicatedTvCred?.token ? 'tv_pair' : 'tv_short';");
-    expect(hb).toMatch(/const clearIfCredentialRevoked = async[\s\S]{0,900}source:\s*activeSource/);
+    // #1: Canonical per-device TV credential checked BEFORE room-scoped legacy slot + accurate revocation source
+    expect(hb).toContain('tvCredentialHeaders(deviceId, resolvedVenue)');
+    expect(hb).toContain('clearTvCredentialIfCurrent(deviceId, resolvedVenue');
+    expect(hb).toMatch(/const clearIfCredentialRevoked = async[\s\S]{0,900}source:\s*credentialSource/);
     expect(hb).not.toMatch(/const clearIfCredentialRevoked = async[\s\S]{0,900}source:\s*'tv_short'/);
 
     // #2: Hard Repair clears tvOfflineCache snapshots
