@@ -600,6 +600,7 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
     const updatedPayloads = [];
     const activityInserts = [];
     const oldQr = 'CMD-1996-OLD12345';
+    const memberUuid = '55555555-5555-4555-8555-555555555501';
 
     const makeChain = (tableName) => {
       const state = { filters: {}, op: 'select', payload: null };
@@ -611,17 +612,17 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
         limit: () => {
           if (tableName === 'commander_members' && String(state.filters.ilike_notes || '').includes('REVOKED_QR')) {
             return Promise.resolve({
-              data: [{ id: 'mem-rot-1', first_name: 'Marcus', last_name: 'Vance' }],
+              data: [{ id: memberUuid, first_name: 'Marcus', last_name: 'Vance' }],
               error: null,
             });
           }
           return Promise.resolve({ data: [], error: null });
         },
         maybeSingle: async () => {
-          if (tableName === 'commander_members' && state.filters.id === 'mem-rot-1') {
+          if (tableName === 'commander_members' && state.filters.id === memberUuid) {
             return {
               data: {
-                id: 'mem-rot-1',
+                id: memberUuid,
                 venue_id: 1996,
                 first_name: 'Marcus',
                 last_name: 'Vance',
@@ -641,7 +642,7 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
                 select: () => ({
                   maybeSingle: async () => ({
                     data: {
-                      id: 'mem-rot-1',
+                      id: memberUuid,
                       venue_id: 1996,
                       first_name: 'Marcus',
                       last_name: 'Vance',
@@ -685,7 +686,7 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
     await rotateHandler(
       {
         method: 'POST',
-        query: { id: 'mem-rot-1' },
+        query: { id: memberUuid },
         headers: { 'x-staff-session': 'valid' },
         body: { reason: 'Lost Card' },
         socket: { remoteAddress: '127.0.0.1' },
