@@ -14,6 +14,7 @@ import { createClient } from '../../../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
+import { denyTableStaff } from '../../../../../../src/lib/commander/tournamentRoles';
 import { LIVE_SEAT_STATUSES } from '../../../../../../src/lib/commander/tournamentSeating';
 import { UUID_RE } from '../../../../../../src/lib/commander/memberQrLookup';
 import { isUniqueViolation, seatConflictResponse } from '../../../../../../src/lib/commander/dbErrors';
@@ -94,6 +95,7 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
     const caller = await resolveTableTabletCaller(req, res, supabase);
     if (!caller.ok) return;
+    if (caller.access === 'staff' && denyTableStaff(res, caller.staff)) return;
 
     const [{ data: tournament, error: tErr }, { data: entry, error: eErr }] = await Promise.all([
       supabase

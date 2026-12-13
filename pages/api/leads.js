@@ -50,6 +50,7 @@ function getSupabase() {
   return _supabase;
 }
 
+// Auth: PUBLIC - marketing lead capture form (durable rate-limited)
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');

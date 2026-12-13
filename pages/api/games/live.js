@@ -48,6 +48,7 @@ function normalizeStakes(stakes) {
     return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
 }
 
+// Auth: PUBLIC - read-only public live cash games directory (public venue columns only)
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
