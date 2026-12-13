@@ -1675,9 +1675,9 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
         {gateStatus !== 'allowed' ? null : (
           <PushNotificationProvider>
             <CommanderEffectsProvider>
+              {canSeeLockoutPill && <PinLockoutHeaderPill venueId={staff.venue_id} />}
               {/* #SMARTERDESIGN page image header (2026-11-27), filled by the app. */}
               <PageHeaderSlot title={title} />
-              {canSeeLockoutPill && <PinLockoutHeaderPill venueId={staff.venue_id} />}
               {override && (
                 <div className="cmd-override-bar" role="status">
                   <span>

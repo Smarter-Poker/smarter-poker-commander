@@ -308,7 +308,7 @@ async function setupMemberCardTimeFixture(
 
     if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
     if (url.pathname.startsWith('/auth/v1/')) return route.fulfill({ headers, json: { user: null, session: null } });
-    if (url.origin !== origin) return route.abort('blockedbyclient');
+    if (url.origin !== origin) return route.fulfill({ status: 204, body: '' });
     return route.continue();
   });
 
@@ -712,7 +712,7 @@ test.describe('Member Card Time Adjustments And Staff PIN Lockouts', () => {
 
       if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
       if (url.pathname.startsWith('/auth/v1/')) return route.fulfill({ headers, json: { user: null, session: null } });
-      if (url.origin !== origin) return route.abort('blockedbyclient');
+      if (url.origin !== origin) return route.fulfill({ status: 204, body: '' });
       return route.continue();
     });
 
@@ -955,7 +955,7 @@ test.describe('Member Card Time Adjustments And Staff PIN Lockouts', () => {
 
       if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
       if (url.pathname.startsWith('/auth/v1/')) return route.fulfill({ headers, json: { user: null, session: null } });
-      if (url.origin !== origin) return route.abort('blockedbyclient');
+      if (url.origin !== origin) return route.fulfill({ status: 204, body: '' });
       return route.continue();
     });
 
@@ -1198,7 +1198,7 @@ test.describe('Member Card Time Adjustments And Staff PIN Lockouts', () => {
 
       if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
       if (url.pathname.startsWith('/auth/v1/')) return route.fulfill({ headers, json: { user: null, session: null } });
-      if (url.origin !== origin) return route.abort('blockedbyclient');
+      if (url.origin !== origin) return route.fulfill({ status: 204, body: '' });
       return route.continue();
     });
 

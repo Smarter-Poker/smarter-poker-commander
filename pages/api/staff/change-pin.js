@@ -249,6 +249,23 @@ export default async function handler(req, res) {
       console.warn('[staff/change-pin] audit error:', auditErr?.message || auditErr);
     }
 
+    let resolvedVenueName = typeof incomingSession.venue_name === 'string' && incomingSession.venue_name.trim()
+      ? incomingSession.venue_name.trim()
+      : '';
+    if (!resolvedVenueName && updatedStaff.venue_id) {
+      const { data: venueRow, error: venueErr } = await getSupabase()
+        .from('poker_venues')
+        .select('name')
+        .eq('id', updatedStaff.venue_id)
+        .maybeSingle()
+        .then((r) => r, (err) => ({ data: null, error: err }));
+      if (venueErr) {
+        console.warn('[staff/change-pin] venue lookup warning:', redactErrorForLog(venueErr));
+      } else if (venueRow?.name) {
+        resolvedVenueName = String(venueRow.name).trim();
+      }
+    }
+
     const permissions = {
       ...(DEFAULT_PERMISSIONS[updatedStaff.role] || {}),
       ...(updatedStaff.permissions || {}),
@@ -258,11 +275,11 @@ export default async function handler(req, res) {
       id: updatedStaff.id,
       role: updatedStaff.role,
       venue_id: updatedStaff.venue_id,
+      venue_name: resolvedVenueName || 'Poker Room',
       user_id: updatedStaff.user_id || updatedStaff.linked_user_id || incomingSession.user_id || null,
       display_name: displayName,
       permissions,
       ...(incomingSession.avatar_url ? { avatar_url: incomingSession.avatar_url } : {}),
-      ...(incomingSession.venue_name ? { venue_name: incomingSession.venue_name } : {}),
       ...(incomingSession.sid ? { sid: incomingSession.sid } : {}),
       auth_type: incomingSession.auth_type || 'pin',
       pin_verified: true,

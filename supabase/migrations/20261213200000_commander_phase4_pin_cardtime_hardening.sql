@@ -56,7 +56,10 @@ BEGIN
     SELECT id
     FROM public.commander_rate_limits
     WHERE (is_blocked = false OR blocked_until IS NULL OR blocked_until < now())
-      AND COALESCE(last_request_at, window_start, created_at) < now() - make_interval(hours => v_hours)
+      AND (
+        COALESCE(last_request_at, window_start) IS NULL
+        OR COALESCE(last_request_at, window_start) < now() - make_interval(hours => v_hours)
+      )
     ORDER BY last_request_at ASC NULLS FIRST
     LIMIT v_limit
   ),

@@ -609,6 +609,7 @@ describe('4. Source contracts for CardTimeAdjustmentsSection, Shift Handoff, and
   const sectionSrc = read('src/components/commander/reports/CardTimeAdjustmentsSection.jsx');
   const shiftPageSrc = read('pages/commander/shift-handoff.js');
   const closePageSrc = read('pages/commander/close-day.js');
+  const closeCardSrc = read('src/components/commander/close-day/CloseDayCardTimeCard.jsx');
   const reportApiSrc = read('pages/api/reports/card-time-adjustments.js');
   const reportExportSrc = read('src/lib/commander/reportExport.js');
 
@@ -637,11 +638,12 @@ describe('4. Source contracts for CardTimeAdjustmentsSection, Shift Handoff, and
     expect(shiftPageSrc).toContain('/commander/reports/daily-summary?section=card-time');
     expect(shiftPageSrc).toContain('High Value');
 
-    expect(closePageSrc).toContain('Manual Card Time Reconciliation');
-    expect(closePageSrc).toContain('data-testid="close-day-card-time-reconciliation"');
-    expect(closePageSrc).toContain('/commander/reports/daily-summary?section=card-time');
-    expect(closePageSrc).toContain('High Value');
-    expect(closePageSrc).toContain('Before Final Close-Day Sign-Off');
+    expect(closePageSrc).toContain('CloseDayCardTimeCard');
+    expect(closeCardSrc).toContain('Manual Card Time Reconciliation');
+    expect(closeCardSrc).toContain('data-testid="close-day-card-time-reconciliation"');
+    expect(closeCardSrc).toContain('/commander/reports/daily-summary?section=card-time');
+    expect(closeCardSrc).toContain('High Value');
+    expect(closeCardSrc).toContain('Before Final Close-Day Sign-Off');
   });
 
   it('enforces zero em dashes, zero en dashes, and zero emojis across Lane P3 authored files', () => {

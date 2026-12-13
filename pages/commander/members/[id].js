@@ -2278,7 +2278,7 @@ function MemberProfileView({ id, staffSession }) {
                                 data-card-time-receipt-id={receipt.id}
                                 className={`rounded-xl p-3 space-y-2 border ${
                                   isHighlighted
-                                    ? 'bg-[#0D1E36] border-[#1054AE] ring-2 ring-[#1054AE]/60'
+                                    ? 'bg-[#132A42] border-[#1054AE] ring-2 ring-[#1054AE]/60'
                                     : 'bg-[#040D18] border-[#445E77]/80'
                                 }`}
                               >
