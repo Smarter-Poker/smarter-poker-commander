@@ -23,19 +23,21 @@ export default function ConnectionPill({ conn, showWhenLive = true }) {
     if (isLive && !showWhenLive) return null;
 
     const label = isLive ? 'Live' : (status === 'connecting' ? 'Connecting' : 'Reconnecting');
-    const color = isLive ? '#F2F7FF' : '#F2F7FF';
 
     return (
         <span
-            className="px-2 py-0.5 rounded text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
-            style={{ backgroundColor: `${color}1A`, color }}
+            className={`cmd-connection-pill cmd-connection-pill--${isLive ? 'live' : 'fallback'} px-2 py-0.5 rounded text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap`}
+            style={{
+                backgroundColor: 'var(--sd-connection-bg, rgba(242, 247, 255, 0.12))',
+                color: 'var(--sd-text, #F2F7FF)',
+            }}
             title={isLive
                 ? 'Realtime Connected. Updates Arrive Instantly.'
                 : 'Realtime Is Down. This Screen Is Refreshing On Its Fallback Poll.'}
         >
             <span
                 className="w-1.5 h-1.5 rounded-full inline-block"
-                style={{ backgroundColor: color }}
+                style={{ backgroundColor: 'var(--sd-text, #F2F7FF)' }}
             />
             {label}
         </span>
