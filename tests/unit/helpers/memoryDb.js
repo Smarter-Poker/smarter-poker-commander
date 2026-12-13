@@ -29,6 +29,16 @@ export function createMemoryDb(seed = {}) {
     authAdmin: { created: [], deleted: [], updated: [] },
   };
   for (const [name, rows] of Object.entries(seed)) db.tables[name] = rows.map((r) => ({ ...r }));
+  db.rpcHandlers.commander_record_member_visit = ({ p_member_id, p_venue_id, p_visited_at, p_self_checkin }) => {
+    const row = db.tables.commander_members?.find(m => m.id === p_member_id && String(m.venue_id) === String(p_venue_id));
+    if (!row || db.failTables.commander_members) return { data: null, error: { message: 'Member Visit Update Failed' } };
+    const last = Date.parse(row.last_visit);
+    const next = Date.parse(p_visited_at);
+    if (p_self_checkin && last >= next - 6 * 60 * 60 * 1000) return { data: { recorded: false }, error: null };
+    row.total_visits = (row.total_visits || 0) + 1;
+    if (!(last > next)) row.last_visit = p_visited_at;
+    return { data: { recorded: true, total_visits: row.total_visits, last_visit: row.last_visit }, error: null };
+  };
   installDeskPatch(db);
   installTournamentPayouts(db);
   installPhase4AtomicRpcs(db);

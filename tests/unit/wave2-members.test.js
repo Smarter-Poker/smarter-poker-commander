@@ -54,12 +54,12 @@ function createChain(tableName) {
     in: vi.fn((col, vals) => { state.ins.push([col, vals]); return chain; }),
     is: vi.fn((...args) => { state.predicates.push(['is', ...args]); return chain; }),
     not: vi.fn((...args) => { state.predicates.push(['not', ...args]); return chain; }),
-    or: vi.fn(() => chain),
+    or: vi.fn(expression => { (state.orFilters ||= []).push(expression); return chain; }),
     gt: vi.fn(() => chain),
     gte: vi.fn(() => chain),
     lt: vi.fn(() => chain),
     lte: vi.fn(() => chain),
-    order: vi.fn(() => chain),
+    order: vi.fn((...args) => { (state.orders ||= []).push(args); return chain; }),
     range: vi.fn((from, to) => { state.range = [from, to]; return chain; }),
     limit: vi.fn(() => chain),
     insert: vi.fn((payload) => {
@@ -258,6 +258,43 @@ describe('pages/api/members/index.js & [id].js (PII Preservation & DATE Coercion
     await handler(req, res);
     expect(observed.predicates).toEqual(expected);
     expect(observed.range).toEqual([50, 99]);
+  });
+
+  it('keeps punctuation in directory searches and searches across both name columns', async () => {
+    const { default: handler } = await import('../../pages/api/members/index.js');
+    let observed;
+    mockTables.commander_members = state => { observed = state; return { data: [], count: 0 }; };
+    for (const search of ['alex.doe+desk@example.com', 'Ann (Jo), Jr.', 'A_10%*']) {
+      const { req, res } = makeReqRes({ query: { venue_id: 101, search } });
+      await handler(req, res);
+      expect(res.statusCode).toBe(200);
+      expect(observed.orFilters[0]).toContain(`email.imatch."***=${search}"`);
+    }
+    const { req, res } = makeReqRes({ query: { venue_id: 101, search: 'Mary Jane Doe' } });
+    await handler(req, res);
+    expect(observed.orFilters[0]).toContain(
+      'and(or(first_name.imatch."***=Mary",last_name.imatch."***=Mary"),or(first_name.imatch."***=Jane",last_name.imatch."***=Jane"),or(first_name.imatch."***=Doe",last_name.imatch."***=Doe"))'
+    );
+  });
+
+  it('uses a real sort column and stable ID tie-breaker for an unknown sort option', async () => {
+    const { default: handler } = await import('../../pages/api/members/index.js');
+    let observed;
+    mockTables.commander_members = state => { observed = state; return { data: [], count: 0 }; };
+    const { req, res } = makeReqRes({ query: { venue_id: 101, sort: 'toString', dir: 'asc' } });
+    await handler(req, res);
+    expect(observed.orders).toEqual([
+      ['created_at', { ascending: true, nullsFirst: false }], ['id', { ascending: true }],
+    ]);
+  });
+
+  it('sends the normal API error if the directory data source rejects', async () => {
+    const { default: handler } = await import('../../pages/api/members/index.js');
+    mockTables.commander_members = () => { throw new Error('Directory unavailable'); };
+    const { req, res } = makeReqRes({ query: { venue_id: 101 } });
+    await handler(req, res);
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({ success: false, error: 'Internal Server Error' });
   });
 
   it('GET /api/members preserves date_of_birth, id_number, id_type, id_state, id_expiry', async () => {
@@ -478,6 +515,102 @@ describe('pages/api/members/import.js (Server-Side Batch Import P0/P1)', () => {
     expect(mockInserts[0].payload[0].date_of_birth).toBe('1990-05-14');
     expect(mockInserts[0].payload[0].time_balance_minutes).toBe(60);
     expect(mockInserts[0].payload[0].comp_balance).toBe(12.5);
+  });
+
+  it('rejects malformed imported balances before either a preview or update can alter the member', async () => {
+    const { default: handler } = await import('../../pages/api/members/import.js');
+    mockTables.commander_members = { data: [{ id: 'ex', first_name: 'Existing', last_name: 'Player' }], error: null };
+    const rows = [
+      { time_balance_minutes: 'not a number' }, { time_balance_minutes: '12h 30m' },
+      { comp_balance: '$' }, { comp_balance: '2,5' },
+    ].map(balance => ({ first_name: 'Existing', last_name: 'Player', ...balance }));
+    for (const dry_run of [true, false]) {
+      const { req, res } = makeReqRes({ method: 'POST', body: { venue_id: 101, rows, on_duplicate: 'update', dry_run } });
+      await handler(req, res);
+      expect(res.body.data.errors.map(error => error.row)).toEqual([1, 2, 3, 4]);
+      expect(mockUpdates).toHaveLength(0);
+      expect(mockInserts).toHaveLength(0);
+    }
+  });
+
+  it('requires consistent member identities before updating a duplicate and preserves valid formatted values', async () => {
+    const { default: handler } = await import('../../pages/api/members/import.js');
+    const existing = [
+      { id: 'a', first_name: 'Sam', last_name: 'River', member_number: '10', email: 'a@example.com' },
+      { id: 'b', first_name: 'Sam', last_name: 'River', member_number: '20', email: 'b@example.com' },
+    ];
+    mockTables.commander_members = state => state.op === 'update'
+      ? { data: [{ id: 'a' }], error: null } : { data: existing, error: null };
+    const rows = [
+      { first_name: 'Sam', last_name: 'River' },
+      { first_name: 'Sam', last_name: 'River', member_number: '10', email: 'b@example.com' },
+      { first_name: 'Sam', last_name: 'River', member_number: '10', time_balance_minutes: '1,200', comp_balance: '$1,234.50' },
+    ];
+    for (const dry_run of [true, false]) {
+      const { req, res } = makeReqRes({ method: 'POST', body: { venue_id: 101, rows, on_duplicate: 'update', dry_run } });
+      await handler(req, res);
+      expect(res.body.data.errors.map(error => error.row)).toEqual([1, 2]);
+      expect(dry_run ? res.body.data.would_update : res.body.data.updated).toBe(1);
+    }
+    expect(mockUpdates).toHaveLength(1);
+    expect(mockUpdates[0].payload).toMatchObject({ time_balance_minutes: 1200, comp_balance: 1234.5 });
+  });
+
+  it('refuses uncorroborated CSV identifiers on a namesake and allows confirmed-number email corrections', async () => {
+    const { default: handler } = await import('../../pages/api/members/import.js');
+    const name = { first_name: 'Sam', last_name: 'River' };
+    const member = { ...name, id: 'a', member_number: '10', email: 'old@example.com' };
+    mockTables.commander_members = () => ({ data: [member], error: null });
+    const rows = [
+      { ...name, member_number: '90', comp_balance: 100 },
+      { ...name, member_number: '90', email: member.email },
+      { ...name, email: 'other@example.com', id_number: 'different' },
+      { ...name, member_number: '10', email: 'corrected@example.com' },
+    ];
+    for (const dry_run of [true, false]) {
+      const { req, res } = makeReqRes({ method: 'POST', body: { venue_id: 101, rows, on_duplicate: 'update', dry_run } });
+      await handler(req, res);
+      expect(res.body.data.errors.map(error => error.row)).toEqual([1, 2, 3]);
+      expect(dry_run ? res.body.data.would_update : res.body.data.updated).toBe(1);
+    }
+    expect(mockUpdates).toHaveLength(1);
+    expect(mockUpdates[0].payload.email).toBe('corrected@example.com');
+  });
+
+  it('preserves the exported membership expiry instant and refuses to downgrade a paid duplicate without an expiry', async () => {
+    const { default: handler } = await import('../../pages/api/members/import.js');
+    mockTables.commander_members = state => state.op === 'update'
+      ? { data: [{ id: 'ex' }], error: null }
+      : { data: [{ id: 'ex', first_name: 'Existing', last_name: 'Player' }], error: null };
+    const row = { first_name: 'Existing', last_name: 'Player', membership_tier: 'yearly' };
+    const { req, res } = makeReqRes({ method: 'POST', body: { venue_id: 101, rows: [
+      row, { ...row, membership_expires: '2027-01-12T00:00:00.000Z' },
+    ], on_duplicate: 'update' } });
+    await handler(req, res);
+    expect(res.body.data.errors.map(error => error.row)).toEqual([1]);
+    expect(mockUpdates).toHaveLength(1);
+    expect(mockUpdates[0].payload).toMatchObject({ membership_tier: 'yearly', membership_expires: '2027-01-12T00:00:00.000Z' });
+  });
+
+  it('does not replay an insert after a database transport failure', async () => {
+    const { default: handler } = await import('../../pages/api/members/import.js');
+    mockTables.commander_members = state => state.op === 'insert'
+      ? { data: null, error: { message: 'Connection lost' } }
+      : { data: [], error: null };
+    const { req, res } = makeReqRes({ method: 'POST', body: { venue_id: 101, rows: [{ first_name: 'New', last_name: 'Player' }] } });
+    await handler(req, res);
+    expect(res.statusCode).toBe(500);
+    expect(mockInserts).toHaveLength(1);
+  });
+
+  it('reports when an existing member disappears before the update', async () => {
+    const { default: handler } = await import('../../pages/api/members/import.js');
+    const row = { first_name: 'Gone', last_name: 'Member' };
+    mockTables.commander_members = state => ({ data: state.op === 'update' ? [] : [{ id: 'gone', ...row }], error: null });
+    const { req, res } = makeReqRes({ method: 'POST', body: { venue_id: 101, rows: [row], on_duplicate: 'update' } });
+    await handler(req, res);
+    expect(res.body.data.updated).toBe(0);
+    expect(res.body.data.errors).toMatchObject([{ row: 1, name: 'Gone Member' }]);
   });
 
   it('supports on_duplicate: update and dry_run: true without writing', async () => {
