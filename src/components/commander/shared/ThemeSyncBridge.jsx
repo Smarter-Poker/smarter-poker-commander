@@ -19,6 +19,7 @@ import {
   writeCachedVenueTheme,
 } from '@smarter-poker/commander-shared/lib/commander/themeMode';
 import PublicThemeToggle from './PublicThemeToggle';
+import { apiData } from '../../../lib/commander/apiShape';
 import { installVersionSkewRecovery } from '../../../lib/commander/versionSkew';
 
 const VENUE_THEME_HYDRATE_TS_KEY = 'commander_venue_theme_hydrated_at';
@@ -69,9 +70,11 @@ export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false
     fetch('/api/commander/settings', { headers, signal: ctrl?.signal })
       .then((res) => (res.ok ? res.json().catch(() => null) : null))
       .then((json) => {
-        if (cancelled || !json?.data?.theme_config) return;
+        if (cancelled) return;
+        const payload = apiData(json);
+        if (!payload?.theme_config) return;
         try { sessionStorage.setItem(VENUE_THEME_HYDRATE_TS_KEY, String(Date.now())); } catch { /* ignore */ }
-        writeCachedVenueTheme(json.data.theme_config, json.data?.venue_profile?.timezone || null);
+        writeCachedVenueTheme(payload.theme_config, payload.venue_profile?.timezone || null);
       })
       .catch(() => {})
       .finally(() => clearTimeout(timeout));

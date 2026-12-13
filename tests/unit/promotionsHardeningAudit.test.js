@@ -420,6 +420,7 @@ describe('4. Self-exclusion and ban gate hardening', () => {
     const now = Date.now();
     const start = new Date(now - 3 * 3600000).toISOString();
     const end = new Date(now - 60000).toISOString();
+    const startDateKey = businessDateKey(new Date(now - 3 * 3600000), 'America/Chicago', 0);
     const todayKey = businessDateKey(new Date(), 'America/Chicago', 0);
 
     seed({
@@ -431,7 +432,7 @@ describe('4. Self-exclusion and ban gate hardening', () => {
         prize_type: 'cash',
         prize_value: 500,
         status: 'active',
-        start_date: todayKey,
+        start_date: startDateKey,
         end_date: todayKey,
         settings: { drawing: { hours_per_ticket: 1, exclude_previous_winners: true, entries: [], draws: [] } },
         updated_at: new Date(now - 60000).toISOString(),
