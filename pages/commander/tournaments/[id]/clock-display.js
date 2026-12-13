@@ -1,3 +1,5 @@
+import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBrand';
+import useVenueDisplayBrand from '../../../../src/hooks/useVenueDisplayBrand';
 import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../../../src/lib/commander/clockDisplayDefaults';
 import TournamentClockBoard, { ClockDisplayHeader, clockThemeStyle } from '../../../../src/components/commander/displays/TournamentClockBoard';
 import clockStyles from '../../../../styles/TournamentClockBoard.module.css';
@@ -306,6 +308,7 @@ export default function ClockDisplay() {
   const [actionError, setActionError] = useState(null);
 
   const resolvedVenueId = venueId || router.query.venue_id || router.query.venue || null;
+  const roomBrand = useVenueDisplayBrand(resolvedVenueId);
   const { deviceConfig } = useDisplayHeartbeat({
     venueId: resolvedVenueId,
     currentScreen: 'clock',
@@ -1063,6 +1066,7 @@ export default function ClockDisplay() {
   }
 
   const t = asObject(data.tournament);
+  const venueBrand = venueDisplayBrand({ id:t.venue_id, name:t.venue_name, logo_url:t.venue_logo_url }, resolvedVenueId);
   const clock = asObject(data.clock);
   const stats = asObject(data.stats);
   const alerts = asObject(data.alerts);
@@ -1381,9 +1385,10 @@ export default function ClockDisplay() {
         )}
 
         <ClockDisplayHeader
-          venueName={data.venue?.name || t.venue_name || (String(getStaffData()?.venue_id) === String(resolvedVenueId) ? getStaffData()?.venue_name : '')}
+          venueName={venueBrand.name || roomBrand.name || (String(getStaffData()?.venue_id) === String(resolvedVenueId) ? getStaffData()?.venue_name : '')}
           title={(t.name || 'Tournament') + (rehearsalScene ? ' · Preview' : '')}
-          logo={displayOpts.logo_url}
+          logo={venueBrand.logo_url || roomBrand.logo_url}
+          fallbackLogo={roomBrand.custom_logo_url}
         />
 
         {/* ===== FULL-WIDTH CUSTOM ANNOUNCEMENT TICKER ===== */}

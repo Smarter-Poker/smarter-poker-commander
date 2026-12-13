@@ -1,3 +1,5 @@
+import { cashWaitlistProjection } from './cashWaitlist';
+import { venueDisplayBrand } from './venueDisplayBrand';
 import { activeDeskWaitlist } from './activeDeskWaitlist';
 import { deadlineElapsed } from './waitlistDeadline';
 import { withCalledTables } from './waitlistCalledTables';
@@ -18,7 +20,7 @@ const pick = (row, keys) => Object.fromEntries(keys.filter(key => row?.[key] !==
 export async function readTvWaitlistSettings(db, venueId) {
   const [settings, venue] = await Promise.all([
     db.from('commander_venue_settings').select('show_player_names_on_display, auto_refresh_interval, desk_customization').eq('venue_id', venueId).maybeSingle(),
-    db.from('poker_venues').select('id, name, timezone, is_active, is_suppressed, canonical_venue_id').eq('id', venueId).maybeSingle(),
+    db.from('poker_venues').select('id, name, logo_url, timezone, is_active, is_suppressed, canonical_venue_id').eq('id', venueId).maybeSingle(),
   ]);
   if (settings.error) throw settings.error;
   if (venue.error) throw venue.error;
@@ -26,7 +28,7 @@ export async function readTvWaitlistSettings(db, venueId) {
   const row = settings.data || {};
   return {
     settings: {
-      venue_profile: { id: venue.data.id, name: venue.data.name, public_waitlist_available: hasPublicWaitlist(venue.data) },
+      venue_profile: { id: venue.data.id, ...venueDisplayBrand(venue.data, venueId), public_waitlist_available: hasPublicWaitlist(venue.data) },
       show_player_names_on_display: row.show_player_names_on_display === true,
       auto_refresh_interval: row.auto_refresh_interval,
       desk_customization: pick(row.desk_customization || {}, DESK_DISPLAY_KEYS),
@@ -37,27 +39,30 @@ export async function readTvWaitlistSettings(db, venueId) {
 }
 
 export async function readTvWaitlistBoard(db, venueId) {
-  const [{ settings, holdMinutes, timeZone }, tables, list, promotions, announcements] = await Promise.all([
+  const [{ settings, holdMinutes, timeZone }, tables, games, list, promotions, announcements] = await Promise.all([
     readTvWaitlistSettings(db, venueId),
     // Match the staff board's game-label fallback and maintenance-table filter,
     // while keeping seats, game settings and staff-only fields off the TV.
-    db.from('commander_tables').select('id, table_number, game_type, stakes, status, current_game_id, commander_games!commander_games_table_id_fkey(game_type, stakes, status)').eq('venue_id', venueId).order('table_number'),
+    db.from('commander_tables').select('id, table_number, game_type, stakes, status, mode, table_purpose, tournament_id, current_game_id, commander_games!commander_games_table_id_fkey(id, table_id, game_type, stakes, status)').eq('venue_id', venueId).order('table_number'),
+    db.from('commander_games').select('id, table_id, game_type, stakes, status').eq('venue_id', venueId),
     activeDeskWaitlist(db, venueId),
     db.from('commander_promotions').select('*').eq('venue_id', venueId).eq('status', 'active').limit(100),
     db.from('commander_club_announcements').select('id, title, message, starts_at, expires_at, target_all').eq('venue_id', venueId).order('created_at', { ascending: false }).limit(100),
   ]);
-  for (const result of [tables, list, promotions, announcements]) if (result.error) throw result.error;
+  for (const result of [tables, games, list, promotions, announcements]) if (result.error) throw result.error;
   const now = Date.now();
   const active = (list.data || []).filter(row => !deadlineElapsed(row, now) && !isRemoteHoldOverdue(row, holdMinutes, now));
   const rows = withHoldExpiry(await withCalledTables(db, venueId, await withLiveWaits(db, venueId, active)), holdMinutes);
+  const cash = cashWaitlistProjection({ tables: tables.data || [], games: games.data || [], waitlist: rows, gameTypes: settings.desk_customization?.gameTypes });
   return {
     settings,
-    tables: (tables.data || []).map(table => ({
+    excluded_game_keys: cash.excludedGameKeys,
+    tables: cash.tables.map(table => ({
       ...pick(table, TABLE_DISPLAY_KEYS),
       commander_games: (Array.isArray(table.commander_games) ? table.commander_games : [])
         .map(game => pick(game, GAME_DISPLAY_KEYS)),
     })),
-    waitlist: rows.map(row => ({ ...pick(row, QUEUE_DISPLAY_KEYS), signup_method: entrySource(row), player_name: settings.show_player_names_on_display ? row.player_name : shortDisplayName(row.player_name) })),
+    waitlist: cash.waitlist.map(row => ({ ...pick(row, QUEUE_DISPLAY_KEYS), signup_method: entrySource(row), player_name: settings.show_player_names_on_display ? row.player_name : shortDisplayName(row.player_name) })),
     promotions: onlyRunningWindowed(annotateRunningNow(promotions.data || [], new Date(now), timeZone))
       .filter(row => row.is_active !== false && !['ended', 'not_started'].includes(row.window?.reason))
       .map(row => pick(row, ['id', 'name', 'promotion_type', 'prize_value', 'status', 'is_active'])),

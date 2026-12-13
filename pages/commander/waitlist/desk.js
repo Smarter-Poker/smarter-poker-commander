@@ -30,6 +30,7 @@ const SdSwatchPicker = dynamic(() => import('../../../src/components/commander/s
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
+import { cashWaitlistProjection } from '../../../src/lib/commander/cashWaitlist';
 import { parseGameLabel, deskGameAvailability, gameLabelFromParts } from '../../../src/lib/commander/waitlistGameChoices';
 import { usePublicWaitlistDetails } from '../../../src/hooks/usePublicWaitlistAccess';
 import { apiData, readJson } from '../../../src/lib/commander/apiShape';
@@ -184,6 +185,7 @@ export default function WaitlistDesk() {
 
   const [tables, setTables] = useState([]);
   const [waitlists, setWaitlists] = useState([]);
+  const [cashGames, setCashGames] = useState([]);
   const [venueGameTypes, setVenueGameTypes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -402,6 +404,7 @@ export default function WaitlistDesk() {
         setAccessDenied(true);
         setWaitlists([]);
         setTables([]);
+        setCashGames([]);
         setMustMoveData(null);
         setSeatModal(null);
         setSelectedPlayer(null);
@@ -421,6 +424,7 @@ export default function WaitlistDesk() {
         setStale(false);
       }
 
+      if (wlJson.success) setCashGames(Array.isArray(wlJson.cash_games) ? wlJson.cash_games : []);
       if (tabJson.success) {
         const tabPayload = apiData(tabJson);
         const nextTables = Array.isArray(tabPayload.tables)
@@ -1206,11 +1210,12 @@ export default function WaitlistDesk() {
   };
 
   // ── FILTER & GROUP WITH NORMALIZED STAKES ───────────────────────
-  const activeWaitlist = useMemo(() => waitlists.filter(w => {
+  const cashProjection = useMemo(()=>cashWaitlistProjection({tables,games:cashGames,waitlist:waitlists,gameTypes:custom.gameTypes}),[tables,cashGames,waitlists,custom.gameTypes]);
+  const activeWaitlist = useMemo(() => cashProjection.waitlist.filter(w => {
     if (!w || !['waiting', 'called'].includes(w.status)) return false;
     const expiresAt = Date.parse(w.status === 'called' ? w.call_expires_at : w.hold_expires_at);
     return !Number.isFinite(expiresAt) || expiresAt > nowMs;
-  }), [waitlists, nowMs]);
+  }), [cashProjection.waitlist, nowMs]);
 
   // Dedicated Table Change queue entries (FIFO sorted)
   const tableChangeEntries = activeWaitlist
@@ -1254,9 +1259,9 @@ export default function WaitlistDesk() {
     };
 
     if (Array.isArray(custom.gameTypes)) {
-      custom.gameTypes.forEach(label => ensureColumn(label));
+      cashProjection.gameTypes.forEach(label => ensureColumn(label));
     }
-    tables.forEach(t => {
+    cashProjection.tables.forEach(t => {
       if (!t || t.is_active === false || t.status === 'maintenance') return;
       const games = Array.isArray(t.commander_games) ? t.commander_games : [];
       const activeGame = games.find(g => g && g.status !== 'closed') || games[0];
@@ -1288,7 +1293,7 @@ export default function WaitlistDesk() {
       });
     });
     return { canonicalLabelByNormKey, waitlistByGame };
-  }, [activeWaitlist, custom.gameTypes, tables]);
+  }, [activeWaitlist, custom.gameTypes, cashProjection]);
 
   const mmGroups = Array.isArray(mustMoveData?.must_move_groups) ? mustMoveData.must_move_groups : [];
   const tableRoles = new Map();
@@ -1305,7 +1310,7 @@ export default function WaitlistDesk() {
   const getTableNums = (gameLabel) => {
     const { gameType, stakes: rawStakes } = parseGameLabel(gameLabel);
     const cleanStakes = normStakes(rawStakes);
-    return tables
+    return cashProjection.tables
       .filter(t => {
         if (!t || t.is_active === false || t.status === 'maintenance') return false;
         const games = Array.isArray(t.commander_games) ? t.commander_games : [];
@@ -1318,12 +1323,12 @@ export default function WaitlistDesk() {
       .sort((a, b) => a - b);
   };
 
-  const breakTables = tables
+  const breakTables = cashProjection.tables
     .filter(t => t && (t.status === 'break' || t.status === 'dealer_break'))
     .map(t => t.table_number)
     .sort((a, b) => a - b);
 
-  const activeTables = tables.filter(t => t && t.is_active !== false && t.status !== 'maintenance');
+  const activeTables = cashProjection.tables.filter(t => t && t.is_active !== false && t.status !== 'maintenance');
   const totalWaiting = activeWaitlist.filter(w => w.status === 'waiting').length;
   const totalCalled = activeWaitlist.filter(w => w.status === 'called').length;
 

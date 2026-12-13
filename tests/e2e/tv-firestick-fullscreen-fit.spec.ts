@@ -633,3 +633,23 @@ test('clock populated reduced-motion and manual payout inspection do not run hid
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('commander-tv-remote-nav',{detail:{direction:'prev'}})));
   await expect(payouts).toHaveAttribute('data-scrolling','true');
 });
+
+test('clock always places the official venue logo before its name and uses only room branding as fallback', async ({ page, context, baseURL }) => {
+  const payload=await installTournamentClockRoom(context,baseURL,{defaultTheme:true});
+  const origin=new URL(baseURL || 'http://127.0.0.1:3001').origin;
+  const official=`${origin}/test-official-logo.svg`, roomLogo=`${origin}/test-room-logo.svg`, eventArt=`${origin}/test-event-art.svg`;
+  Object.assign(payload.tournament,{venue_name:'Charity Room',venue_logo_url:official});
+  Object.assign(payload,{preset:{id:'saved',display_options:{logo_url:eventArt}}});
+  for(const path of [official,roomLogo,eventArt])await context.route(path,route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#1054AE"/></svg>'}));
+  await context.route(`${origin}/missing-logo.svg`,route=>route.fulfill({status:404,body:'missing'}));
+  await context.route(`${origin}/api/commander/displays/live-clock?**`,route=>route.fulfill({json:{success:true,data:{venue_id:TV_VENUE_ID,venue_name:'Charity Room',venue_logo_url:official,venue_custom_logo_url:roomLogo}}}));
+  await page.goto(`/commander/tournaments/${TOURNAMENT_ID}/clock-display?venue_id=${TV_VENUE_ID}`);
+  const image=page.getByRole('img',{name:'Charity Room Logo',exact:true});
+  await expect(image).toHaveAttribute('src',official);
+  expect(await image.evaluate(el=>(el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  expect(await image.evaluate(el=>el.nextElementSibling?.textContent)).toBe('Charity Room');
+  Object.assign(payload.tournament,{venue_logo_url:`${origin}/missing-logo.svg`});
+  await page.waitForResponse(response=>response.url().includes(`/tournaments/${TOURNAMENT_ID}/floor-view`));
+  await expect(image).toHaveAttribute('src',roomLogo);
+  await expect(image).not.toHaveAttribute('src',eventArt);
+});

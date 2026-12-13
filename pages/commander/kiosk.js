@@ -9,6 +9,8 @@
  * - New Member: self sign-up form (player record, no membership; QA wave 2 A21)
  * - 60-second inactivity PII auto-reset back to the Welcome attract screen
  */
+import { cashWaitlistProjection, isCashGame } from '../../src/lib/commander/cashWaitlist';
+import { waitlistGameKey } from '../../src/lib/commander/waitlistGameChoices';
 import { useQrImage } from '../../src/lib/commander/useQrImage';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
@@ -511,11 +513,13 @@ export default function MembershipKiosk() {
       const tablesArr = Array.isArray(tblJson?.data)
         ? tblJson.data
         : asArray(apiData(tblJson).tables);
-      tablesArr
+      const wlArr = asArray(wlJson?.data);
+      const cashProjection = cashWaitlistProjection({tables:tablesArr,games:asArray(wlJson?.cash_games),waitlist:wlArr});
+      cashProjection.tables
         .filter(t => t && t.mode === 'cash' && ['in_use', 'reserved'].includes(t.status))
         .forEach(t => {
           const liveGame = Array.isArray(t.commander_games)
-            ? t.commander_games.find(g => g && g.status !== 'closed')
+            ? t.commander_games.find(g => g && g.status !== 'closed' && isCashGame(g,t))
             : null;
           const gt = liveGame?.game_type || t.game_type;
           const st = liveGame?.stakes || t.stakes;
@@ -525,14 +529,13 @@ export default function MembershipKiosk() {
       // 2. Configured venue game-types catalog (so empty waitlists still show spreadable games!)
       const gameTypesArr = asArray(gtJson?.data);
       gameTypesArr
-        .filter(gt => gt && gt.is_active !== false)
+        .filter(gt => gt && gt.is_active !== false && !cashProjection.excludedGameKeys.includes(waitlistGameKey(gt.short_code || gt.name,gt.stakes)))
         .forEach(gt => {
           upsertGame(gt.short_code || gt.name, gt.stakes, { displayName: gt.name });
         });
 
       // 3. Existing waitlist entries (counts waiting players per game+stakes)
-      const wlArr = asArray(wlJson?.data);
-      wlArr
+      cashProjection.waitlist
         .filter(e => e && e.status === 'waiting')
         .forEach(e => {
           upsertGame(e.game_type, e.stakes, { waiting_count: 1 });

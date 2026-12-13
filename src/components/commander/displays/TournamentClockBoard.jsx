@@ -1,5 +1,5 @@
 import ContinuousClockTicker from './ContinuousClockTicker';
-import { Spade } from 'lucide-react';
+import VenueBrandMark from './VenueBrandMark';
 import styles from '../../../../styles/TournamentClockBoard.module.css';
 import { DEFAULT_CLOCK_THEME } from '../../../lib/commander/clockDisplayDefaults';
 
@@ -13,9 +13,9 @@ export function clockThemeStyle(theme = {}) {
     '--clock-header': theme.headerBg || DEFAULT_CLOCK_THEME.headerBg };
 }
 
-export function ClockDisplayHeader({ venueName, title, logo }) {
+export function ClockDisplayHeader({ venueName, title, logo, fallbackLogo }) {
   return <header className={styles.header}>
-    <div className={styles.identity}>{logo ? <img src={logo} alt="Venue Logo" /> : <Spade aria-hidden="true" />}<span>{venueName || 'Club Commander'}</span></div>
+    <div className={styles.identity}><VenueBrandMark logo={logo} fallbackLogo={fallbackLogo} name={venueName || 'Club Commander'} /><span>{venueName || 'Club Commander'}</span></div>
     <div role="heading" aria-level={2} className={styles.eventTitle}>{title || 'Tournament'}</div><span className={styles.screenLabel}>Tournament Clock</span>
   </header>;
 }
@@ -80,9 +80,9 @@ export default function TournamentClockBoard({ countdown, level, status, totalEn
   </>;
 }
 
-export function ClockThemePreview({ theme, displayOptions = {}, venueName = 'Club Commander' }) {
+export function ClockThemePreview({ theme, displayOptions = {}, venueName = 'Club Commander', venueLogo, venueFallbackLogo }) {
   return <div className={styles.preview} style={{ ...clockThemeStyle(theme), ...(displayOptions.background_image_url ? { backgroundImage: `url(${displayOptions.background_image_url})`, backgroundSize: 'cover' } : {}) }} aria-label="Clock Theme Preview">
-    <ClockDisplayHeader venueName={venueName} title="Tournament Preview" logo={displayOptions.logo_url} />
+    <ClockDisplayHeader venueName={venueName} title="Tournament Preview" logo={venueLogo} fallbackLogo={venueFallbackLogo} />
     <TournamentClockBoard countdown="15:00" level={1} registration="Registration Open" totalEntries={128} playersRemaining={64} averageStack={30000} totalChips={1920000}
       blinds="100 / 200" ante="BBA 200" nextRound={displayOptions.show_next_round === false ? null : 'Next Level 150 / 300 · BBA 300'} progress={25}
       prizePool={5000} payouts={[{place:1,amount:2500},{place:2,amount:1500},{place:3,amount:1000}]} nextBreak="60:00"
