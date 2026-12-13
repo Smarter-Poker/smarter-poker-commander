@@ -19,6 +19,8 @@ export const PRINTER_PROTOCOL_KEY = 'commander_thermal_printer_protocol';
 export const PRINTER_INFO_KEY = 'commander_thermal_printer_info';
 export const LAN_PRINTER_STORAGE_KEY = 'commander_lan_printer_config';
 export const SYSTEM_PRINTER_STORAGE_KEY = 'commander_desktop_system_printer';
+export const LABEL_PRINTER_STORAGE_KEY = 'commander_desktop_label_printer';
+export const BROTHER_QL_LAN_STORAGE_KEY = 'commander_brother_ql_lan_config';
 export const RECEIPT_TEMPLATE_STORAGE_KEY = 'commander_tournament_receipt_template';
 export const POS_PRINT_SETTINGS_KEY = 'commander_pos_print_settings';
 export const PRINT_HISTORY_STORAGE_KEY = 'commander_print_history';
@@ -194,7 +196,23 @@ function createLocalHttpPrintBridge(baseUrl = LOCAL_PRINT_BRIDGE_URL) {
       12000
     ),
     listSystemPrinters: () => requestJson('/system-printers', 'GET', undefined, 5000),
-    printSilent: (html, deviceName) => requestJson('/print-silent', 'POST', { html, ...(deviceName ? { deviceName } : {}) }, 16000),
+    printSilent: (html, deviceName, options) => {
+      const opts = typeof deviceName === 'object' && deviceName !== null
+        ? deviceName
+        : { ...(options && typeof options === 'object' ? options : {}), ...(deviceName ? { deviceName } : {}) };
+      return requestJson('/print-silent', 'POST', {
+        html,
+        ...(opts.deviceName ? { deviceName: opts.deviceName } : {}),
+        ...(opts.pageSizeMicrons ? { pageSizeMicrons: opts.pageSizeMicrons } : {}),
+        ...(opts.copies ? { copies: opts.copies } : {}),
+      }, 16000);
+    },
+    printBrotherQl: (payload) => requestJson('/print-brother-ql', 'POST', payload && typeof payload === 'object' ? payload : {}, 16000),
+    getBrotherRollStatus: (host) => {
+      const cleanHost = typeof host === 'string' ? host.trim() : String(host?.host || '').trim();
+      const qs = cleanHost ? `?host=${encodeURIComponent(cleanHost)}` : '';
+      return requestJson(`/brother-roll-status${qs}`, 'GET', undefined, 5000);
+    },
   });
 }
 
@@ -790,6 +808,125 @@ export function setSavedSystemPrinter(deviceName) {
 }
 
 /**
+ * Read the saved dedicated Member Sticker Printer (Brother QL / label printer)
+ * completely separate from the 80mm receipt printer (`SYSTEM_PRINTER_STORAGE_KEY`).
+ */
+export function getSavedLabelPrinter() {
+  if (typeof window === 'undefined' || !window.localStorage) return '';
+  try {
+    return String(window.localStorage.getItem(LABEL_PRINTER_STORAGE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Persist the dedicated Member Sticker Printer (Brother QL / label printer) name.
+ */
+export function setSavedLabelPrinter(deviceName) {
+  const next = typeof deviceName === 'string' ? deviceName.trim().slice(0, 200) : '';
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      if (next) window.localStorage.setItem(LABEL_PRINTER_STORAGE_KEY, next);
+      else window.localStorage.removeItem(LABEL_PRINTER_STORAGE_KEY);
+    } catch { /* ignore storage errors */ }
+  }
+  return next;
+}
+
+/**
+ * Read / persist the saved Brother QL-820NWB LAN IP address for zero-driver
+ * native ESC i TCP 9100 raster sticker printing & IPP 62mm roll-width checks.
+ */
+export function getSavedBrotherQlHost() {
+  if (typeof window === 'undefined' || !window.localStorage) return '';
+  try {
+    return String(window.localStorage.getItem(BROTHER_QL_LAN_STORAGE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function setSavedBrotherQlHost(host) {
+  const next = typeof host === 'string' ? host.trim().slice(0, 120) : '';
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      if (next) window.localStorage.setItem(BROTHER_QL_LAN_STORAGE_KEY, next);
+      else window.localStorage.removeItem(BROTHER_QL_LAN_STORAGE_KEY);
+    } catch { /* ignore storage errors */ }
+  }
+  return next;
+}
+
+/**
+ * Query Brother QL loaded media / roll width status via Club Commander Desktop
+ * RFC 8010 IPP probe (`/brother-roll-status?host=<RFC1918_IPv4>`) so staff are
+ * warned immediately if a non-62mm tape roll is installed.
+ */
+export async function checkBrotherQlRollStatus(options = {}) {
+  const bridge = getDesktopLanBridge();
+  if (!bridge || typeof bridge.getBrotherRollStatus !== 'function') {
+    return { ok: false, supported: false, mediaWidthMm: null, is62mm: null, warning: '' };
+  }
+  const host = typeof options === 'string'
+    ? options.trim()
+    : String(options?.host || getSavedBrotherQlHost() || '').trim();
+  if (!host) {
+    return { ok: false, supported: true, mediaWidthMm: null, is62mm: null, warning: '', error: 'Enter Brother QL IP To Check Roll Width.' };
+  }
+  try {
+    const res = await bridge.getBrotherRollStatus(host);
+    if (!res || res.ok === false) {
+      return { ok: false, supported: true, mediaWidthMm: null, is62mm: null, warning: res?.warning || '', error: res?.error || '' };
+    }
+    const rawWidth = res.loadedWidthMm ?? res.mediaWidthMm;
+    const widthMm = Number.isFinite(Number(rawWidth)) ? Number(rawWidth) : null;
+    const is62mm = typeof res.is62mm === 'boolean' ? res.is62mm : (widthMm !== null ? Math.abs(widthMm - 62) <= 2 : null);
+    const warning = res.warning || (is62mm === false ? `Wrong Label Roll Detected (${widthMm}mm Loaded — Load 62mm DK-2205 Continuous Tape)` : '');
+    return {
+      ok: true,
+      supported: true,
+      host: res.host || host,
+      printerModel: res.printerModel || '',
+      mediaReady: Array.isArray(res.mediaReady) ? res.mediaReady : (res.mediaReady ? [res.mediaReady] : []),
+      mediaWidthMm: widthMm,
+      loadedWidthMm: widthMm,
+      isContinuousRoll: typeof res.isContinuousRoll === 'boolean' ? res.isContinuousRoll : null,
+      is62mm,
+      warning,
+    };
+  } catch (err) {
+    return { ok: false, supported: true, mediaWidthMm: null, is62mm: null, warning: '', error: err?.message || 'Roll Status Check Failed.' };
+  }
+}
+
+/**
+ * Send a zero-driver native Brother QL ESC i raster sticker directly over LAN
+ * TCP 9100 via Club Commander Desktop (`/print-brother-ql`).
+ */
+export async function printBrotherQlViaDesktop(payload = {}) {
+  const bridge = getDesktopLanBridge();
+  if (!bridge || typeof bridge.printBrotherQl !== 'function') {
+    return { printed: false, fallback: true };
+  }
+  try {
+    const res = await bridge.printBrotherQl(payload);
+    if (res?.ok && res?.printed) {
+      return {
+        printed: true,
+        fallback: false,
+        method: 'brother-ql-raster',
+        host: res.host || payload.host || '',
+        bytesWritten: res.bytesWritten || 0,
+      };
+    }
+    return { printed: false, fallback: true, error: res?.error };
+  } catch (err) {
+    return { printed: false, fallback: true, error: err?.message || 'Brother QL Direct Print Failed.' };
+  }
+}
+
+/**
  * List OS/CUPS/Windows system printers inside Club Commander Desktop (v1.1.4+).
  */
 export async function listDesktopSystemPrinters() {
@@ -837,6 +974,9 @@ export async function printHtmlSilentlyViaDesktop(html, options = {}) {
 
     if (requireLabelPrinter) {
       if (!deviceName) {
+        deviceName = getSavedLabelPrinter();
+      }
+      if (!deviceName) {
         if (typeof bridge.listSystemPrinters !== 'function') {
           return { printed: false, fallback: true, noLabelPrinter: true };
         }
@@ -853,13 +993,22 @@ export async function printHtmlSilentlyViaDesktop(html, options = {}) {
         }
         deviceName = labelOs.name;
       }
-      const res = await bridge.printSilent(html, deviceName);
+      const hasRichLabelOpts = Boolean(options?.pageSizeMicrons || (Number(options?.copies) > 1));
+      const res = hasRichLabelOpts
+        ? await bridge.printSilent(html, deviceName, {
+            ...(options?.pageSizeMicrons ? { pageSizeMicrons: options.pageSizeMicrons } : {}),
+            ...(Number(options?.copies) > 1 ? { copies: Math.min(5, Math.round(Number(options.copies))) } : {}),
+          })
+        : await bridge.printSilent(html, deviceName);
       if (res?.ok && res?.printed) {
         return { printed: true, fallback: false, deviceName: res.deviceName || deviceName };
       }
       return { printed: false, fallback: true, error: res?.error };
     }
 
+    if (!deviceName && preferLabelPrinter) {
+      deviceName = getSavedLabelPrinter();
+    }
     if (!deviceName && !preferLabelPrinter) {
       const savedOs = getSavedSystemPrinter();
       const savedIsThermalOrLabel = Boolean(
@@ -921,7 +1070,13 @@ export async function printHtmlSilentlyViaDesktop(html, options = {}) {
         }
       }
     }
-    const res = await bridge.printSilent(html, deviceName || undefined);
+    const hasRichOpts = Boolean(options?.pageSizeMicrons || (Number(options?.copies) > 1));
+    const res = hasRichOpts
+      ? await bridge.printSilent(html, deviceName || undefined, {
+          ...(options?.pageSizeMicrons ? { pageSizeMicrons: options.pageSizeMicrons } : {}),
+          ...(Number(options?.copies) > 1 ? { copies: Math.min(5, Math.round(Number(options.copies))) } : {}),
+        })
+      : await bridge.printSilent(html, deviceName || undefined);
     if (res?.ok && res?.printed) {
       return { printed: true, fallback: false, deviceName: res.deviceName || deviceName || '' };
     }
@@ -1065,6 +1220,7 @@ function sanitizeCanvasText(text) {
 function normalizeReceipt(receipt) {
   const r = receipt && typeof receipt === 'object' ? receipt : {};
   return {
+    venueLogoUrl: String(r.venueLogoUrl ?? r.venue_logo_url ?? '').trim(),
     venueName: String(r.venueName ?? r.venue_name ?? '').trim(),
     subtitle: String(r.subtitle ?? '').trim(),
     title: String(r.title ?? '').trim(),
@@ -1338,7 +1494,7 @@ export function setPrinterProtocolOverride(mode) {
  * @param {object} receipt
  * @returns {Uint8Array}
  */
-export function buildEscPosReceipt(receipt = {}) {
+export function buildEscPosReceipt(receipt = {}, logoRows = []) {
   const r = normalizeReceipt(receipt);
   const bytes = [];
   const divider = '-'.repeat(LINE_WIDTH);
@@ -1346,6 +1502,11 @@ export function buildEscPosReceipt(receipt = {}) {
 
   // ESC @ — Initialize printer
   bytes.push(ESC, 0x40);
+  if (logoRows.length) {
+    const width = logoRows[0].length;
+    bytes.push(GS, 0x76, 0x30, 0, width & 0xff, width >> 8, logoRows.length & 0xff, logoRows.length >> 8);
+    for (const row of logoRows) bytes.push(...row);
+  }
 
   if (r.isReprint) {
     bytes.push(ESC, 0x61, 0x01);
@@ -2113,10 +2274,11 @@ function rasterizeReceiptPureJs(r) {
  * @param {object} receipt
  * @returns {Uint8Array}
  */
-export function buildStarGraphicReceipt(receipt = {}) {
+export function buildStarGraphicReceipt(receipt = {}, logoRows = []) {
   const r = normalizeReceipt(receipt);
   const rendered = rasterizeReceiptWithCanvas(r) || rasterizeReceiptPureJs(r);
-  const { rows, rowBytes } = rendered;
+  const { rowBytes } = rendered;
+  const rows = [...logoRows, ...rendered.rows];
 
   const header = [
     ESC, 0x2a, 0x72, 0x52,                   // ESC * r R (Initialize raster mode)
@@ -2915,6 +3077,57 @@ async function writeBytesToConnectedPrinter(bytes, options = {}) {
  * @param {Uint8Array|object} receipt
  * @param {object} [options]
  */
+// Decode once before encoding so both thermal protocols print the same masthead.
+async function loadReceiptLogo(url, rowBytes) {
+  if (!url || typeof Image === 'undefined' || typeof document === 'undefined') return [];
+  if (!/^(https?:\/\/|\/(?!\/)|data:image\/)/i.test(url)) return [];
+
+  const image = new Image();
+  image.crossOrigin = 'anonymous';
+  let timeout;
+  try {
+    await Promise.race([
+      new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = reject;
+        image.src = url;
+      }),
+      new Promise((_, reject) => {
+        timeout = setTimeout(reject, 2000);
+      }),
+    ]);
+    const width = rowBytes * 8;
+    const scale = Math.min(width * 0.55 / image.naturalWidth, 120 / image.naturalHeight);
+    const logoWidth = Math.max(1, Math.round(image.naturalWidth * scale));
+    const height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height + 12;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return [];
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, width, canvas.height);
+    ctx.drawImage(image, Math.floor((width - logoWidth) / 2), 0, logoWidth, height);
+    const { data } = ctx.getImageData(0, 0, width, canvas.height);
+    return Array.from({ length: canvas.height }, (_, y) => {
+      const row = new Uint8Array(rowBytes);
+      for (let x = 0; x < width; x++) {
+        const offset = (y * width + x) * 4;
+        if (data[offset] * 0.299 + data[offset + 1] * 0.587 + data[offset + 2] * 0.114 < 190) {
+          row[x >> 3] |= 0x80 >> (x & 7);
+        }
+      }
+      return row;
+    });
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timeout);
+    image.onload = null;
+    image.onerror = null;
+  }
+}
+
 export async function printEscPosReceipt(receipt, options = {}) {
   const dedupeKey = options?.dedupeKey || (receipt && typeof receipt === 'object' ? receipt.dedupeKey : '');
   const isReprint = Boolean(options?.isReprint || (receipt && typeof receipt === 'object' && receipt.isReprint));
@@ -2943,22 +3156,20 @@ export async function printEscPosReceipt(receipt, options = {}) {
         transport: _connectedLan ? 'lan' : (_connectedUsb ? 'usb' : 'serial'),
       });
   let bytes;
+  const original = receipt instanceof Uint8Array
+    ? _escposPayloads.get(receipt)
+    : receipt;
+  const payload = normalizeReceipt(original);
+  const { paperWidth, rowBytes } = resolveRasterMetrics(payload);
+  const logoRows = await loadReceiptLogo(payload.venueLogoUrl, rowBytes);
 
   if (info.protocol === 'star-graphic') {
-    if (receipt instanceof Uint8Array) {
-      const original = _escposPayloads.get(receipt) || extractFallbackReceiptFromEscPos(receipt);
-      bytes = buildStarGraphicReceipt(isReprint ? { ...original, isReprint: true } : original);
-    } else {
-      const obj = receipt && typeof receipt === 'object' ? receipt : {};
-      bytes = buildStarGraphicReceipt(isReprint ? { ...obj, isReprint: true } : obj);
-    }
+    const obj = original || (receipt instanceof Uint8Array ? extractFallbackReceiptFromEscPos(receipt) : {});
+    bytes = buildStarGraphicReceipt({ ...obj, paperWidth, isReprint }, logoRows);
+  } else if (receipt instanceof Uint8Array && !logoRows.length) {
+    bytes = receipt;
   } else {
-    if (receipt instanceof Uint8Array) {
-      bytes = receipt;
-    } else {
-      const obj = receipt && typeof receipt === 'object' ? receipt : {};
-      bytes = buildEscPosReceipt(isReprint ? { ...obj, isReprint: true } : obj);
-    }
+    bytes = buildEscPosReceipt(isReprint ? { ...payload, isReprint: true } : payload, logoRows);
   }
 
   // Serialize writes so multi-copy tournament receipts never interleave transfers

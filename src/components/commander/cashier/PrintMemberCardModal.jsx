@@ -10,13 +10,14 @@
  * - Zero tiny popups: dispatches through `autoPrintMemberCard` (direct Star TSP100III -> hidden iframe)
  */
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { Printer, Search, Loader2, Users, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { Printer, Search, Loader2, Users, AlertTriangle, CheckCircle2, Smartphone, ScanLine } from 'lucide-react';
 import useDebounce from '../../../hooks/useDebounce';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getStaffData } from '../../../lib/commander/clientAuth';
 import { hasRole, PRINT_QUEUE_ROLES } from '../../../lib/commander/roleGuard';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 import { qrImageUrl } from '../../../lib/commander/qrSymbol';
+import { resolveEffectiveCardTheme } from '../../../lib/commander/memberCardPrint';
 import {
   getMemberCardQrPayload,
   autoPrintMemberCard,
@@ -26,6 +27,13 @@ import {
   setCardCr80PhotoPref,
   resolvePrintableCardPhotoUrl,
 } from './cashierUtils';
+
+function splitClubLines(venueName) {
+  const words = String(venueName || 'Club Commander').trim().split(/\s+/).filter(Boolean);
+  if (words.length <= 1) return words.length ? words : ['CLUB'];
+  if (words.length <= 3) return words;
+  return [words[0], words.slice(1, -1).join(' '), words[words.length - 1]];
+}
 
 export default function PrintMemberCardModal({
   venueId,
@@ -45,6 +53,10 @@ export default function PrintMemberCardModal({
   const [includeCr80Photo, setIncludeCr80Photo] = useState(() => getCardCr80PhotoPref());
   const [printerConnected, setPrinterConnected] = useState(false);
   const [printerName, setPrinterName] = useState('');
+  const [verifyScanOpen, setVerifyScanOpen] = useState(false);
+  const [verifyScanInput, setVerifyScanInput] = useState('');
+  const [verifyScanStatus, setVerifyScanStatus] = useState(null); // null | 'ok' | 'mismatch'
+  const [copyingPass, setCopyingPass] = useState(false);
   const hydratedMembersRef = useRef(new Map());
   const debouncedQuery = useDebounce(searchQuery, 300);
 
@@ -63,9 +75,21 @@ export default function PrintMemberCardModal({
     commanderFetch('/api/commander/settings')
       .then((r) => (r.ok ? r.json().catch(() => null) : null))
       .then((json) => {
-        const venueTheme = json?.data?.member_card_theme;
-        if (active && (venueTheme === 'dark' || venueTheme === 'light')) {
-          setPrintPrefs(setMemberCardPrintPrefs({ theme: venueTheme }));
+        const d = json?.data;
+        if (active && d) {
+          const patch = {};
+          if (d.member_card_theme === 'dark' || d.member_card_theme === 'light' || d.member_card_theme === 'by_tier') {
+            patch.theme = d.member_card_theme;
+          }
+          if (d.member_card_density === 'normal' || d.member_card_density === 'crisp' || d.member_card_density === 'bold') {
+            patch.density = d.member_card_density;
+          }
+          if (Number(d.member_card_default_copies) === 1 || Number(d.member_card_default_copies) === 2) {
+            patch.copies = Number(d.member_card_default_copies);
+          }
+          if (Object.keys(patch).length > 0) {
+            setPrintPrefs(setMemberCardPrintPrefs(patch));
+          }
         }
       })
       .catch(() => {});
@@ -195,6 +219,10 @@ export default function PrintMemberCardModal({
     }).catch(() => {});
   };
 
+  const updateCopies = (copies) => {
+    setPrintPrefs(setMemberCardPrintPrefs({ copies }));
+  };
+
   const toggleCr80Photo = () => {
     const next = setCardCr80PhotoPref(!includeCr80Photo);
     setIncludeCr80Photo(next);
@@ -204,6 +232,45 @@ export default function PrintMemberCardModal({
     if (!selectedMember || printPrefs.format !== 'cr80' || !includeCr80Photo) return null;
     return resolvePrintableCardPhotoUrl(selectedMember);
   }, [selectedMember, printPrefs.format, includeCr80Photo]);
+
+  const handleCopyDigitalPass = async () => {
+    if (!selectedMember?.id || copyingPass) return;
+    setCopyingPass(true);
+    try {
+      const res = await commanderFetch(`/api/commander/members/wallet-pass?memberId=${encodeURIComponent(selectedMember.id)}`);
+      const json = await readJson(res);
+      const url = json?.data?.pass_url;
+      if (!res.ok || !url) {
+        onNotify?.({ type: 'error', text: json?.error || 'Could Not Generate Digital Member Pass' });
+        return;
+      }
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      }
+      onNotify?.({ type: 'success', text: 'Digital Member Pass Link Copied - Send To Player Phone' });
+    } catch {
+      onNotify?.({ type: 'error', text: 'Could Not Copy Digital Member Pass' });
+    } finally {
+      setCopyingPass(false);
+    }
+  };
+
+  const handleVerifyStickerScan = (e) => {
+    e.preventDefault();
+    const raw = verifyScanInput.trim();
+    if (!raw || !qrPayload) return;
+    const normalized = raw.replace(/^.*\/check-in\//i, '').trim().toLowerCase();
+    const expectedQr = String(qrPayload).trim().toLowerCase();
+    const expectedNum = String(selectedMember?.member_number || '').trim().toLowerCase();
+    if (normalized === expectedQr || (expectedNum && normalized === expectedNum)) {
+      setVerifyScanStatus('ok');
+      onNotify?.({ type: 'success', text: 'Card Scan Verified - Crisp & Ready For Desk, Tables & Tournaments' });
+    } else {
+      setVerifyScanStatus('mismatch');
+      onNotify?.({ type: 'error', text: 'Scanned Code Does Not Match This Member - Reprint Sticker' });
+    }
+    setVerifyScanInput('');
+  };
   const handleConnectThermal = async () => {
     try {
       const mod = await import('../../../lib/commander/escposPrinter');
@@ -233,6 +300,8 @@ export default function PrintMemberCardModal({
         format: printPrefs.format,
         mode: printPrefs.mode,
         theme: printPrefs.theme,
+        density: printPrefs.density,
+        copies: printPrefs.copies,
         includePhoto: includeCr80Photo,
         queueFn: canQueuePrintStation && venueId ? async (receipt) => {
           const qRes = await commanderFetch('/api/commander/print-jobs', {
@@ -251,10 +320,25 @@ export default function PrintMemberCardModal({
         } : undefined,
       });
       if (res?.printed) {
+        setVerifyScanOpen(true);
+        setVerifyScanStatus(null);
+        if (selectedMember?.id && !String(selectedMember.id).startsWith('wl-')) {
+          commanderFetch(`/api/commander/members/${encodeURIComponent(selectedMember.id)}/card-actions`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'record_print',
+              copies: printPrefs.copies || 1,
+              theme: res.theme || printPrefs.theme,
+              format: printPrefs.format,
+              method: res.method || '',
+            }),
+          }).catch(() => {});
+        }
         onNotify?.({
           type: 'success',
-          text: res.method === 'direct'
-            ? `Member Card Auto-Printed On ${res.printer?.name || 'Thermal Printer'}`
+          text: res.method === 'direct' || res.method === 'brother-ql-raster'
+            ? `Member Card Auto-Printed (${printPrefs.copies || 1} Copy)`
             : res.method === 'print_station'
               ? 'Member Card Sent To Print Station'
               : 'Member Card Sent To Printer',
@@ -293,7 +377,7 @@ export default function PrintMemberCardModal({
               type="button"
               onClick={() => updateTheme('light')}
               className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
-                printPrefs.theme !== 'dark'
+                printPrefs.theme === 'light'
                   ? 'bg-[#0C55C0] text-white'
                   : 'bg-[#132A42] text-[#BDD0E2]'
               }`}
@@ -310,6 +394,40 @@ export default function PrintMemberCardModal({
               }`}
             >
               Black
+            </button>
+            <button
+              type="button"
+              onClick={() => updateTheme('by_tier')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                printPrefs.theme === 'by_tier'
+                  ? 'bg-[#0C55C0] text-white'
+                  : 'bg-[#132A42] text-[#BDD0E2]'
+              }`}
+            >
+              By Tier
+            </button>
+            <span className="text-[11px] font-semibold text-[#9FB3C8] uppercase tracking-wider ml-2 mr-1">Copies:</span>
+            <button
+              type="button"
+              onClick={() => updateCopies(1)}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                Number(printPrefs.copies) !== 2
+                  ? 'bg-[#0C55C0] text-white'
+                  : 'bg-[#132A42] text-[#BDD0E2]'
+              }`}
+            >
+              1x
+            </button>
+            <button
+              type="button"
+              onClick={() => updateCopies(2)}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                Number(printPrefs.copies) === 2
+                  ? 'bg-[#0C55C0] text-white'
+                  : 'bg-[#132A42] text-[#BDD0E2]'
+              }`}
+            >
+              2x
             </button>
             <span className="text-[11px] font-semibold text-[#9FB3C8] uppercase tracking-wider ml-2 mr-1">Size:</span>
             <button
@@ -432,62 +550,51 @@ export default function PrintMemberCardModal({
               </div>
             )}
           </>
-        ) : (
+        ) : (() => {
+          const effectiveTheme = resolveEffectiveCardTheme(selectedMember, printPrefs.theme);
+          const isDarkSticker = effectiveTheme === 'dark';
+          const stickerBg = isDarkSticker ? '#000000' : '#FFFFFF';
+          const stickerFg = isDarkSticker ? '#FFFFFF' : '#000000';
+          const clubLines = splitClubLines(venueName || 'Club Commander');
+          const tierText = String(selectedMember.membership_tier || 'Member').replace(/_/g, ' ').toUpperCase();
+          return (
           <>
-            <div
-              data-testid="card-print-preview"
-              data-card-theme={printPrefs.theme === 'dark' ? 'dark' : 'light'}
-              className={`rounded-2xl p-5 mb-4 flex flex-col items-center text-center max-w-xs mx-auto border-2 ${
-                printPrefs.theme === 'dark'
-                  ? 'bg-[#000000] text-[#FFFFFF] border-[#445E77]'
-                  : 'bg-[#FFFFFF] text-[#000000] border-[#CBD5E1]'
-              }`}
-            >
-              <div
-                className={`w-full flex items-center justify-between gap-2 pb-2 border-b ${
-                  printPrefs.theme === 'dark' ? 'border-white/40' : 'border-black/25'
-                }`}
-              >
-                <span className="text-xs font-extrabold uppercase truncate">
-                  {venueName || 'Club Commander'}
-                </span>
-                <span
-                  className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${
-                    printPrefs.theme === 'dark' ? 'border-white text-white' : 'border-black text-black'
-                  }`}
-                >
-                  {selectedMember.membership_tier || 'Member'}
-                </span>
-              </div>
-
-              <p className="mt-3 text-base font-extrabold uppercase">{displayName}</p>
-
+            <div className="mb-4 flex flex-col items-center max-w-sm mx-auto">
               {hydrating ? (
-                <div className="my-6 flex items-center gap-2 text-xs">
+                <div className="my-8 flex items-center gap-2 text-xs text-[#F2F7FF]">
                   <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Loading Member QR Code...
                 </div>
               ) : previewQrUrl ? (
-                <>
-                  {portraitPreviewUrl ? (
-                    <div className="my-3 flex items-center justify-center gap-3">
-                      <img
-                        src={portraitPreviewUrl}
-                        alt=""
-                        className={`w-[74px] h-[92px] object-cover rounded-lg border shrink-0 ${
-                          printPrefs.theme === 'dark' ? 'border-white bg-black' : 'border-black bg-white'
-                        }`}
-                      />
-                      <div className="w-[128px] h-[128px] bg-white rounded-lg p-1.5 flex items-center justify-center">
+                <div
+                  data-testid="cashier-wysiwyg-sticker"
+                  data-card-theme={effectiveTheme}
+                  className="w-full aspect-[62/48] rounded-xl overflow-hidden shadow-2xl border-2 border-[#445E77] px-3 py-3 flex flex-col justify-between text-center"
+                  style={{ background: stickerBg, color: stickerFg, fontFamily: 'Arial, Helvetica, sans-serif' }}
+                >
+                  <div
+                    className="w-full text-[22px] font-black uppercase leading-none tracking-tight truncate pb-1.5"
+                    style={{ borderBottom: `2px solid ${stickerFg}` }}
+                  >
+                    {displayName}
+                  </div>
+                  <div className="flex-1 min-h-0 w-full grid grid-cols-[1fr_auto_1fr] items-center justify-items-center gap-2 py-1.5">
+                    <div className="w-full flex flex-col items-center justify-center text-center">
+                      {portraitPreviewUrl ? (
                         <img
-                          src={previewQrUrl}
-                          alt="Member QR Code"
-                          className="w-full h-full block"
-                          style={{ imageRendering: 'pixelated' }}
+                          src={portraitPreviewUrl}
+                          alt=""
+                          className="w-[68px] h-[86px] object-cover rounded border border-[#445E77] bg-white shrink-0"
                         />
-                      </div>
+                      ) : clubLines.map((word, idx) => (
+                        <div key={`${word}-${idx}`} className="text-[16px] font-black uppercase leading-tight tracking-tight">
+                          {word}
+                        </div>
+                      ))}
                     </div>
-                  ) : (
-                    <div className="my-3 w-[176px] h-[176px] bg-white rounded-lg p-2 flex items-center justify-center">
+                    <div
+                      className="w-[122px] h-[122px] bg-white flex items-center justify-center shrink-0"
+                      style={isDarkSticker ? { padding: '4px', borderRadius: '6px' } : undefined}
+                    >
                       <img
                         src={previewQrUrl}
                         alt="Member QR Code"
@@ -495,14 +602,31 @@ export default function PrintMemberCardModal({
                         style={{ imageRendering: 'pixelated' }}
                       />
                     </div>
-                  )}
-                  <p className="text-xs font-mono font-bold">
+                    <div className="w-full flex flex-col items-center justify-center gap-1">
+                      {portraitPreviewUrl && (
+                        <div className="w-full flex flex-col items-center justify-center text-center">
+                          {clubLines.map((word, idx) => (
+                            <div key={`r-${word}-${idx}`} className="text-[10px] font-black uppercase leading-tight">
+                              {word}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <div
+                        className="w-full text-[11px] font-black uppercase tracking-wide py-1.5 px-1 rounded text-center truncate"
+                        style={{ border: `2px solid ${stickerFg}`, color: stickerFg }}
+                      >
+                        {tierText}
+                      </div>
+                    </div>
+                  </div>
+                  <div
+                    className="w-full text-[17px] font-mono font-black leading-none tracking-wider truncate pt-1.5"
+                    style={{ borderTop: `2px solid ${stickerFg}` }}
+                  >
                     {selectedMember.member_number || qrPayload}
-                  </p>
-                  <p className={`text-[10px] mt-1 ${printPrefs.theme === 'dark' ? 'text-white/75' : 'text-black/70'}`}>
-                    Valid At {venueName || 'This Club'} Only
-                  </p>
-                </>
+                  </div>
+                </div>
               ) : (
                 <div className="my-5 flex items-center gap-2 text-xs text-[#EF4444]">
                   <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -510,17 +634,54 @@ export default function PrintMemberCardModal({
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => setSelectedMember(null)}
-                className={`mt-3 text-xs px-3 py-1 rounded-lg ${
-                  printPrefs.theme === 'dark'
-                    ? 'text-[#BDD0E2] active:bg-[#132A42]'
-                    : 'text-[#0C55C0] font-semibold active:bg-black/10'
-                }`}
-              >
-                Change Player
-              </button>
+              {verifyScanOpen && qrPayload && (
+                <form onSubmit={handleVerifyStickerScan} className="mt-3 w-full bg-[#040D18] border border-[#445E77] rounded-xl p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5">
+                      <ScanLine className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+                      Scan Fresh Sticker To Verify
+                    </span>
+                    {verifyScanStatus === 'ok' && (
+                      <span className="text-xs font-bold text-[#F2F7FF] flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" /> Verified Crisp
+                      </span>
+                    )}
+                    {verifyScanStatus === 'mismatch' && (
+                      <span className="text-xs font-bold text-[#EF4444]">Mismatch - Reprint</span>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    value={verifyScanInput}
+                    onChange={(e) => setVerifyScanInput(e.target.value)}
+                    placeholder="Wave Printed Sticker Under Scanner..."
+                    aria-label="Scan Printed Sticker To Verify"
+                    autoFocus
+                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-xs text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+                  />
+                </form>
+              )}
+
+              <div className="mt-3 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setSelectedMember(null); setVerifyScanOpen(false); setVerifyScanStatus(null); }}
+                  className="text-xs text-[#BDD0E2] px-3 py-1 rounded-lg active:bg-[#132A42]"
+                >
+                  Change Player
+                </button>
+                {selectedMember?.id && !String(selectedMember.id).startsWith('wl-') && (
+                  <button
+                    type="button"
+                    onClick={handleCopyDigitalPass}
+                    disabled={copyingPass}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#F2F7FF] bg-[#132A42] border border-[#445E77] px-3 py-1 rounded-lg"
+                  >
+                    <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
+                    {copyingPass ? 'Copying...' : 'Copy Digital Pass'}
+                  </button>
+                )}
+              </div>
             </div>
 
             <button
@@ -535,18 +696,19 @@ export default function PrintMemberCardModal({
               ) : (
                 <Printer className="w-5 h-5" aria-hidden="true" />
               )}
-              {printing ? 'Printing Card...' : 'Print Member Card'}
+              {printing ? 'Printing Card...' : `Print Member Card${Number(printPrefs.copies) === 2 ? ' (2 Copies)' : ''}`}
             </button>
 
             <button
               type="button"
-              onClick={() => setSelectedMember(null)}
+              onClick={() => { setSelectedMember(null); setVerifyScanOpen(false); setVerifyScanStatus(null); }}
               className="w-full mt-2 py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-medium active:bg-[#1B3753]"
             >
               Search Another Player
             </button>
           </>
-        )}
+          );
+        })()}
       </div>
     </div>
   );

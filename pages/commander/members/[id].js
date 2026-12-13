@@ -10,6 +10,7 @@
  * - Tabs: Overview, Sessions (member_id filtered), Transactions (Cashier), Comps, Tournaments, Notes
  * NO EMOJIS (per /no-emoji-commander)
  */
+import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import '../../../src/lib/idscan/registerPdf417Fallback';
 import '../../../src/lib/idscan/registerFaceReader';
 import { releaseFaceReader } from '../../../src/lib/idscan/registerFaceReader';
@@ -23,7 +24,7 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import {
   Clock, DollarSign, Users, Calendar, Loader2, Plus, Minus, Ban, Check,
   ShieldAlert, ShieldCheck, Printer, Lock, AlertTriangle, Save, X, ArrowLeft,
-  CreditCard, Award, FileText, Eye, EyeOff, ScanLine, QrCode, ExternalLink, RefreshCw,
+  CreditCard, Award, FileText, Eye, EyeOff, ScanLine, QrCode, ExternalLink, RefreshCw, Smartphone,
   ChevronDown, ChevronUp, RotateCcw,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
@@ -202,6 +203,7 @@ export default function MemberProfile() {
 }
 
 function MemberProfileView({ id, staffSession }) {
+  const { logoUrl: venueReceiptLogo } = useClubBranding();
   const router = useRouter();
   const venueId = staffSession?.venue_id;
   const venueName = staffSession?.venue_name || '';
@@ -263,7 +265,11 @@ function MemberProfileView({ id, staffSession }) {
   const [showAddTime, setShowAddTime] = useState(false);
   const [showCardModal, setShowCardModal] = useState(false);
   const [printingCard, setPrintingCard] = useState(false);
-  const [cardPrintPrefs, setCardPrintPrefs] = useState({ format: '80mm', mode: 'auto', theme: 'light' });
+  const [rotatingCard, setRotatingCard] = useState(false);
+  const [verifyScanOpen, setVerifyScanOpen] = useState(false);
+  const [verifyScanInput, setVerifyScanInput] = useState('');
+  const [verifyScanStatus, setVerifyScanStatus] = useState(null); // null | 'ok' | 'mismatch'
+  const [cardPrintPrefs, setCardPrintPrefs] = useState({ format: '80mm', mode: 'auto', theme: 'light', density: 'crisp', copies: 1, autoPrintOnEnroll: true });
   const [includeCr80Photo, setIncludeCr80Photo] = useState(true);
   const [printerConnected, setPrinterConnected] = useState(false);
   const [printerName, setPrinterName] = useState('');
@@ -648,7 +654,7 @@ function MemberProfileView({ id, staffSession }) {
   const handlePrintTimeSlip = async (receipt) => {
     if (!receipt || !member) return;
     try {
-      const res = await printCardTimeSlip(receipt, member, venueName || 'Club Commander');
+      const res = await printCardTimeSlip(receipt, member, venueName || 'Club Commander', venueReceiptLogo);
       if (res?.printed) {
         setToast({ type: 'success', text: 'Card Time Slip Sent To Printer' });
       } else {
@@ -921,9 +927,24 @@ function MemberProfileView({ id, staffSession }) {
         commanderFetch('/api/commander/settings')
           .then((r) => (r.ok ? r.json().catch(() => null) : null))
           .then((json) => {
-            const venueTheme = json?.data?.member_card_theme;
-            if (active && (venueTheme === 'dark' || venueTheme === 'light')) {
-              setCardPrintPrefs(mod.setMemberCardPrintPrefs({ theme: venueTheme }));
+            const d = json?.data;
+            if (active && d) {
+              const patch = {};
+              if (d.member_card_theme === 'dark' || d.member_card_theme === 'light' || d.member_card_theme === 'by_tier') {
+                patch.theme = d.member_card_theme;
+              }
+              if (d.member_card_density === 'normal' || d.member_card_density === 'crisp' || d.member_card_density === 'bold') {
+                patch.density = d.member_card_density;
+              }
+              if (Number(d.member_card_default_copies) === 1 || Number(d.member_card_default_copies) === 2) {
+                patch.copies = Number(d.member_card_default_copies);
+              }
+              if (typeof d.member_card_auto_print_on_enroll === 'boolean') {
+                patch.autoPrintOnEnroll = d.member_card_auto_print_on_enroll;
+              }
+              if (Object.keys(patch).length > 0) {
+                setCardPrintPrefs(mod.setMemberCardPrintPrefs(patch));
+              }
             }
           })
           .catch(() => {});
@@ -954,7 +975,7 @@ function MemberProfileView({ id, staffSession }) {
       const mod = await import('../../../src/lib/commander/memberCardPrint');
       const next = mod.setMemberCardPrintPrefs(patch);
       setCardPrintPrefs(next);
-      if (patch && (patch.theme === 'dark' || patch.theme === 'light')) {
+      if (patch && (patch.theme === 'dark' || patch.theme === 'light' || patch.theme === 'by_tier')) {
         commanderFetch('/api/commander/settings', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
@@ -1023,17 +1044,63 @@ function MemberProfileView({ id, staffSession }) {
   };
 
   const handleCopyMobilePassLink = async () => {
-    const code = member?.qr_code || member?.member_number;
-    if (!code || typeof window === 'undefined') {
+    if (!member?.id) {
       setToast({ type: 'error', text: 'Member Has No QR Code Assigned Yet' });
       return;
     }
-    const passUrl = `${window.location.origin}/commander/check-in/${encodeURIComponent(code)}`;
     try {
-      await navigator.clipboard.writeText(passUrl);
-      setToast({ type: 'success', text: 'Mobile Digital Pass Link Copied - Send To Player Phone' });
+      const res = await commanderFetch(`/api/commander/members/wallet-pass?memberId=${encodeURIComponent(member.id)}`);
+      const json = await readJson(res);
+      const passUrl = json?.data?.pass_url;
+      if (!res.ok || !passUrl) {
+        setToast({ type: 'error', text: json?.error || 'Could Not Generate Digital Member Pass' });
+        return;
+      }
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(passUrl);
+        setToast({ type: 'success', text: 'Signed Digital Member Pass Link Copied - Send To Player Phone' });
+      } else {
+        setToast({ type: 'success', text: `Digital Pass URL: ${passUrl}` });
+      }
     } catch {
-      setToast({ type: 'success', text: `Mobile Pass URL: ${passUrl}` });
+      setToast({ type: 'error', text: 'Could Not Generate Digital Member Pass' });
+    }
+  };
+
+  const handleRotateLostCard = async () => {
+    if (!member?.id || rotatingCard) return;
+    const confirmed = await requestConfirm({
+      title: 'Replace Lost Card (Rotate QR)?',
+      message: 'This immediately deactivates the player’s old physical card & digital pass (scanning the old card will show CARD_REPLACED) and prints a brand new card sticker.',
+      confirmLabel: 'Rotate QR & Print New Card',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    setRotatingCard(true);
+    try {
+      const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(member.id)}/card-actions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'rotate_qr', reason: 'Lost card replaced at desk' }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: json?.error || 'Could Not Rotate Member Card QR' });
+        return;
+      }
+      const updatedMember = json?.data?.member || {
+        ...member,
+        qr_code: json?.data?.new_qr_code || member.qr_code,
+        card_version: json?.data?.card_version || ((Number(member.card_version) || 1) + 1),
+      };
+      setMember(updatedMember);
+      broadcastChange('members');
+      setToast({ type: 'success', text: `Old Card Invalidated - Issued Card V${updatedMember.card_version}. Printing New Sticker...` });
+      await handlePrintCard(updatedMember);
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Rotate Member Card QR' });
+    } finally {
+      setRotatingCard(false);
     }
   };
 
@@ -1103,6 +1170,8 @@ function MemberProfileView({ id, staffSession }) {
             format: prefs.format,
             mode: prefs.mode,
             theme: prefs.theme,
+            density: prefs.density,
+            copies: prefs.copies,
             includePhoto: includeCr80Photo,
             queueFn: buildPrintStationQueueFn(),
           });
@@ -1119,35 +1188,76 @@ function MemberProfileView({ id, staffSession }) {
     );
   };
 
-  // Zero-popup, "Set Once" auto-print card handler (direct Star TSP100III -> Print Station -> hidden iframe)
-  const handlePrintCard = async () => {
-    if (!member || printingCard) return;
+  const handleVerifyStickerScan = (e) => {
+    e.preventDefault();
+    const raw = verifyScanInput.trim();
+    const expectedQr = String(member?.qr_code || member?.member_number || '').trim().toLowerCase();
+    const expectedNum = String(member?.member_number || '').trim().toLowerCase();
+    if (!raw || !expectedQr) return;
+    const normalized = raw.replace(/^.*\/check-in\//i, '').trim().toLowerCase();
+    if (normalized === expectedQr || (expectedNum && normalized === expectedNum)) {
+      setVerifyScanStatus('ok');
+      setToast({ type: 'success', text: 'Fresh Sticker Scan Verified - Crisp & Ready For Club Scanners' });
+    } else {
+      setVerifyScanStatus('mismatch');
+      setToast({ type: 'error', text: 'Scanned Code Does Not Match This Member - Reprint Sticker' });
+    }
+    setVerifyScanInput('');
+  };
+
+  // Zero-popup, "Set Once" auto-print card handler (direct Brother QL / Star TSP100III -> Print Station -> hidden iframe)
+  const handlePrintCard = async (overrideMember) => {
+    const target = overrideMember && overrideMember.id ? overrideMember : member;
+    if (!target || printingCard) return;
     setPrintingCard(true);
     try {
       const { autoPrintMemberCard, getMemberCardPrintPrefs } = await import('../../../src/lib/commander/memberCardPrint');
       const prefs = getMemberCardPrintPrefs();
       setCardPrintPrefs(prefs);
       const printableMember = linkedProfile
-        ? { ...member, linked_profile: linkedProfile }
-        : member;
+        ? { ...target, linked_profile: linkedProfile }
+        : target;
       const res = await autoPrintMemberCard(printableMember, {
         venueName: venueName || 'Club Commander',
         format: prefs.format,
         mode: prefs.mode,
         theme: prefs.theme,
+        density: prefs.density,
+        copies: prefs.copies,
         includePhoto: includeCr80Photo,
         queueFn: buildPrintStationQueueFn(),
       });
       if (!res?.printed) {
         setToast({ type: 'error', text: res?.error || 'Could Not Print Member Card' });
-      } else if (res.method === 'direct') {
-        setPrinterConnected(true);
-        if (res.printer?.name) setPrinterName(res.printer.name);
-        setToast({ type: 'success', text: `Member Card Auto-Printed On ${res.printer?.name || 'Thermal Printer'}` });
-      } else if (res.method === 'print_station') {
-        setToast({ type: 'success', text: 'Member Card Sent To Print Station' });
       } else {
-        setToast({ type: 'success', text: 'Member Card Sent To Printer' });
+        setVerifyScanOpen(true);
+        setVerifyScanStatus(null);
+        commanderFetch(`/api/commander/members/${encodeURIComponent(target.id)}/card-actions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'record_print',
+            copies: prefs.copies || 1,
+            theme: res.theme || prefs.theme,
+            format: prefs.format,
+            method: res.method || '',
+          }),
+        })
+          .then((r) => (r.ok ? r.json().catch(() => null) : null))
+          .then((rec) => {
+            if (rec?.data?.member) setMember((prev) => (prev ? { ...prev, ...rec.data.member } : prev));
+          })
+          .catch(() => {});
+
+        if (res.method === 'direct' || res.method === 'brother-ql-raster') {
+          setPrinterConnected(true);
+          if (res.printer?.name) setPrinterName(res.printer.name);
+          setToast({ type: 'success', text: `Member Card Auto-Printed (${prefs.copies || 1} Copy)` });
+        } else if (res.method === 'print_station') {
+          setToast({ type: 'success', text: 'Member Card Sent To Print Station' });
+        } else {
+          setToast({ type: 'success', text: 'Member Card Sent To Printer' });
+        }
       }
     } catch {
       setToast({ type: 'error', text: 'Could Not Prepare Member Card For Printing' });
@@ -2146,11 +2256,16 @@ function MemberProfileView({ id, staffSession }) {
               }}
             />
             <div className="relative bg-[#0A1829] border border-[#445E77] rounded-2xl p-6 max-w-sm w-full shadow-2xl">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-base font-bold text-[#F2F7FF]">Member Card</h3>
+              <div className="flex items-center justify-between mb-2">
+                <div>
+                  <h3 className="text-base font-bold text-[#F2F7FF]">Member Card</h3>
+                  <p className="text-[11px] text-[#9FB3C8]">
+                    Card V{Number(m.card_version) || 1} · {m.card_printed_at ? `Printed ${formatSafeDate(m.card_printed_at)} (${Number(m.card_print_count) || 1}x)` : 'Not Printed Yet'}
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setShowCardModal(false)}
+                  onClick={() => { setShowCardModal(false); setVerifyScanOpen(false); setVerifyScanStatus(null); }}
                   className="p-1.5 hover:bg-[#132A42] rounded-lg text-[#BDD0E2]"
                   aria-label="Close Card Preview"
                 >
@@ -2165,12 +2280,34 @@ function MemberProfileView({ id, staffSession }) {
                     membership_tier: m.membership_tier || formatTier(m.membership_tier),
                   }}
                   venueName={venueName}
-                  onPrint={handlePrintCard}
+                  onPrint={() => handlePrintCard()}
                   printFormat={cardPrintPrefs.format}
                   cardTheme={cardPrintPrefs.theme}
                   includePhoto={includeCr80Photo}
+                  cardDensity={cardPrintPrefs.density}
+                  copies={cardPrintPrefs.copies}
                 />
               </div>
+              {verifyScanOpen && (
+                <form onSubmit={handleVerifyStickerScan} className="mt-3 bg-[#040D18] border border-[#445E77] rounded-xl p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-[#F2F7FF] flex items-center gap-1">
+                      <ScanLine className="w-3.5 h-3.5 text-[#F2F7FF]" /> Scan Fresh Sticker To Verify
+                    </span>
+                    {verifyScanStatus === 'ok' && <span className="font-bold text-[#F2F7FF]">Verified Crisp</span>}
+                    {verifyScanStatus === 'mismatch' && <span className="font-bold text-[#EF4444]">Mismatch</span>}
+                  </div>
+                  <input
+                    type="text"
+                    value={verifyScanInput}
+                    onChange={(e) => setVerifyScanInput(e.target.value)}
+                    placeholder="Wave Printed Sticker Under Desk Scanner..."
+                    aria-label="Scan Fresh Sticker To Verify"
+                    autoFocus
+                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+                  />
+                </form>
+              )}
               <div className="mt-4 pt-4 border-t border-[#445E77]/60 space-y-2.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-[#BDD0E2]">Set Once - Card Print Format</span>
@@ -2182,7 +2319,7 @@ function MemberProfileView({ id, staffSession }) {
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   <SatinChip
-                    selected={cardPrintPrefs.theme !== 'dark'}
+                    selected={cardPrintPrefs.theme === 'light'}
                     onClick={() => updateCardPrintPrefs({ theme: 'light' })}
                   >
                     White Sticker
@@ -2192,6 +2329,24 @@ function MemberProfileView({ id, staffSession }) {
                     onClick={() => updateCardPrintPrefs({ theme: 'dark' })}
                   >
                     Black Sticker
+                  </SatinChip>
+                  <SatinChip
+                    selected={cardPrintPrefs.theme === 'by_tier'}
+                    onClick={() => updateCardPrintPrefs({ theme: 'by_tier' })}
+                  >
+                    Auto By Tier
+                  </SatinChip>
+                  <SatinChip
+                    selected={Number(cardPrintPrefs.copies) !== 2}
+                    onClick={() => updateCardPrintPrefs({ copies: 1 })}
+                  >
+                    1 Copy
+                  </SatinChip>
+                  <SatinChip
+                    selected={Number(cardPrintPrefs.copies) === 2}
+                    onClick={() => updateCardPrintPrefs({ copies: 2 })}
+                  >
+                    2 Copies
                   </SatinChip>
                   <SatinChip
                     selected={cardPrintPrefs.format === '80mm'}
@@ -2234,15 +2389,38 @@ function MemberProfileView({ id, staffSession }) {
                     Member Photo Prints On CR80 Plastic Cards Only.
                   </p>
                 )}
-                <SatinButton
-                  variant="secondary"
-                  size="sm"
-                  onClick={handlePairCardPrinter}
-                  className="w-full inline-flex items-center justify-center gap-1.5 text-xs"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  {printerConnected ? 'Change Paired Star TSP100III' : 'Pair Star TSP100III Once'}
-                </SatinButton>
+                <div className="grid grid-cols-2 gap-2">
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleCopyMobilePassLink}
+                    className="inline-flex items-center justify-center gap-1.5 text-xs"
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    Digital Pass
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={handlePairCardPrinter}
+                    className="inline-flex items-center justify-center gap-1.5 text-xs"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    {printerConnected ? 'Change Printer' : 'Pair Printer'}
+                  </SatinButton>
+                </div>
+                {hasRole(staffSession, MANAGER_ROLES) && (
+                  <SatinButton
+                    variant="danger"
+                    size="sm"
+                    disabled={rotatingCard}
+                    onClick={handleRotateLostCard}
+                    className="w-full inline-flex items-center justify-center gap-1.5 text-xs"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${rotatingCard ? 'animate-spin' : ''}`} />
+                    {rotatingCard ? 'Rotating QR...' : 'Replace Lost Card (Rotate QR)'}
+                  </SatinButton>
+                )}
               </div>
             </div>
           </div>

@@ -112,6 +112,7 @@ async function handleList(req, res, staff) {
     expired,
     has_time,
     has_comps,
+    needs_card,
     vip,
     linked,
     sort = 'created_at',
@@ -184,6 +185,10 @@ async function handleList(req, res, staff) {
 
   if (String(has_comps) === 'true') {
     query = query.gt('comp_balance', 0);
+  }
+
+  if (String(needs_card) === 'true') {
+    query = query.is('card_printed_at', null);
   }
 
   const linkedFilter = String(linked || '').trim().toLowerCase();

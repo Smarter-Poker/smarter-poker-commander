@@ -27,6 +27,7 @@ import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverla
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../src/lib/commander/tvOfflineCache';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
@@ -129,6 +130,25 @@ export default function DealerRotationDisplay() {
     } catch { /* ignore */ }
   }, [router.query.venue_id, router.query.venue]);
 
+  // Hydrate immediately from reboot-resilient offline snapshot during brief Wi-Fi drops.
+  useEffect(() => {
+    if (!venueId) return;
+    const cached = loadTvBoardSnapshot('dealers', venueId);
+    if (cached?.payload) {
+      if (Array.isArray(cached.payload.dealers) && cached.payload.dealers.length > 0) {
+        setDealers((prev) => (prev.length > 0 ? prev : cached.payload.dealers));
+      }
+      if (Array.isArray(cached.payload.rotations) && cached.payload.rotations.length > 0) {
+        setRotations((prev) => (prev.length > 0 ? prev : cached.payload.rotations));
+      }
+      if (cached.payload.pushString) setPushString((prev) => prev || cached.payload.pushString);
+      if (Array.isArray(cached.payload.tables) && cached.payload.tables.length > 0) {
+        setTables((prev) => (prev.length > 0 ? prev : cached.payload.tables));
+      }
+      setLoading(false);
+    }
+  }, [venueId]);
+
   const fetchData = useCallback(async (signal) => {
     if (!venueId) {
       setLoading(false);
@@ -147,28 +167,46 @@ export default function DealerRotationDisplay() {
         [dealerRes, rotRes, pushRes].map(res => res?.ok ? res.json().catch(() => null) : null)
       );
       if (signal?.aborted) return;
+      let nextDealers = null;
+      let nextRotations = null;
+      let nextPush = null;
+      let nextTables = null;
       if (dealerJson?.success) {
         const d = apiData(dealerJson);
-        setDealers(Array.isArray(d.dealers) ? d.dealers : asArray(dealerJson.data));
+        nextDealers = Array.isArray(d.dealers) ? d.dealers : asArray(dealerJson.data);
+        setDealers(nextDealers);
       }
       if (rotJson?.success) {
         const d = apiData(rotJson);
-        setRotations(Array.isArray(d.rotations) ? d.rotations : asArray(rotJson.data));
+        nextRotations = Array.isArray(d.rotations) ? d.rotations : asArray(rotJson.data);
+        setRotations(nextRotations);
       }
       // A failed read keeps the last good push string on the TV.
-      if (pushJson?.success) setPushString(apiData(pushJson));
+      if (pushJson?.success) {
+        nextPush = apiData(pushJson);
+        setPushString(nextPush);
+      }
 
       if (tableRes?.ok) {
         const tableJson = await tableRes.json().catch(() => null);
         if (tableJson?.success) {
           const d = apiData(tableJson);
-          setTables(asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tableJson.data));
+          nextTables = asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tableJson.data);
+          setTables(nextTables);
         }
       }
 
       const complete = dealerJson?.success && rotJson?.success && pushJson?.success;
       setFetchError(complete ? '' : 'Some Dealer Rotation Data Is Unavailable. Reconnecting.');
-      if (complete) markGood();
+      if (complete) {
+        markGood();
+        saveTvBoardSnapshot('dealers', venueId, {
+          dealers: nextDealers || [],
+          rotations: nextRotations || [],
+          pushString: nextPush || null,
+          tables: nextTables || [],
+        });
+      }
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[displays/dealers]', err);

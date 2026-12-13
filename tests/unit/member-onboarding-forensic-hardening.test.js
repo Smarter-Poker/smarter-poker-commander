@@ -1039,8 +1039,22 @@ describe('Track 4 — CR80 Portrait Printing, Brother QL-820NWB Routing, Print S
       get() { throw new Error('SecurityError'); },
     });
     try {
-      expect(getMemberCardPrintPrefs()).toEqual({ format: '80mm', mode: 'auto', theme: 'light' });
-      expect(setMemberCardPrintPrefs({ format: 'CR80', theme: 'DARK' })).toEqual({ format: 'cr80', mode: 'auto', theme: 'dark' });
+      expect(getMemberCardPrintPrefs()).toEqual({
+        format: '80mm',
+        mode: 'auto',
+        theme: 'light',
+        density: 'crisp',
+        copies: 1,
+        autoPrintOnEnroll: true,
+      });
+      expect(setMemberCardPrintPrefs({ format: 'CR80', theme: 'DARK' })).toEqual({
+        format: 'cr80',
+        mode: 'auto',
+        theme: 'dark',
+        density: 'crisp',
+        copies: 1,
+        autoPrintOnEnroll: true,
+      });
       expect(getCardCr80PhotoPref()).toBe(true);
       expect(setCardCr80PhotoPref(false)).toBe(false);
     } finally {
