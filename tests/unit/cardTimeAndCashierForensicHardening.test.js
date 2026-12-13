@@ -539,7 +539,6 @@ describe('4 & 5. Live seated-table balance sync, cashier prepaid broadcast, time
             created_at: new Date().toISOString(),
           },
           balance: 270,
-          member_id: args.p_member,
           replayed,
         },
         error: null,
@@ -562,6 +561,7 @@ describe('4 & 5. Live seated-table balance sync, cashier prepaid broadcast, time
     const first = await call(cashierHandler, { method: 'POST', headers, body });
     expect(first.statusCode).toBe(201);
     expect(first.body.replayed).toBe(false);
+    expect(first.body.prepaid_member_id).toBe(MEMBER_ID);
     expect(broadcastTableSyncMock).toHaveBeenCalledTimes(1);
     expect(broadcastTableSyncMock).toHaveBeenCalledWith({
       venueId: VENUE_ID,
@@ -586,12 +586,17 @@ describe('4 & 5. Live seated-table balance sync, cashier prepaid broadcast, time
     expect(tb).toContain('Confirm PIN');
   });
 
-  it('dealer/[tableNumber].js displays Card Bank, omits purpose: override when persisting shift session, and supports 4-6 digit PINs + 5xx preservation', () => {
+  it('dealer/[tableNumber].js displays Card Bank, enforces purpose: override and effectivePurpose branching, and supports 4-6 digit PINs + 5xx preservation', () => {
     const dealer = readRepo('pages/commander/dealer/[tableNumber].js');
+    const pinStart = dealer.indexOf('const verifyUnlockPin');
+    const pinEnd = dealer.indexOf('const fetchTable', pinStart);
+    const pinBlock = dealer.slice(pinStart, pinEnd > pinStart ? pinEnd : pinStart + 4500);
     expect(dealer).toContain('Card Bank:');
     expect(dealer).toContain('member_time_balance_minutes');
-    expect(dealer).toContain("const isEphemeralOverride = effectivePurpose === 'pair' || effectivePurpose === 'audit';");
-    expect(dealer).toContain("...(isEphemeralOverride ? { purpose: 'override' } : {}),");
+    expect(pinBlock).toContain("purpose: 'override',");
+    expect(pinBlock).toContain("if (effectivePurpose === 'pair')");
+    expect(pinBlock).toContain("if (effectivePurpose === 'audit')");
+    expect(pinBlock).toContain("const wasStaffAction = effectivePurpose === 'staff_action';");
     expect(dealer).toContain('unlockPin.length < 4 || unlockPin.length > 6');
     expect(dealer).toContain('if (res.status >= 500)');
   });

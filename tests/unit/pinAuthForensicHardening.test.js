@@ -461,13 +461,12 @@ describe('5. displays/tables, tablet TTL fix, auth.js Path 2 display_name, and o
     expect(src).toContain('pinValue.length < STAFF_PIN_ENTRY_MAX');
   });
 
-  it('tablet & player mode switch omit purpose: override when saving commander_staff while keeping it for ephemeral pair/audit', () => {
+  it('tablet & player kiosk PIN prompts enforce purpose: override, 4-6 digit PINs, and 5xx preservation', () => {
     const playerSrc = readRepo('pages/commander/player/[tableNumber].js');
     const playerStart = playerSrc.indexOf('const handleVerifyDealerPin');
     const playerEnd = playerSrc.indexOf('const goFullscreen');
     const playerBlock = playerSrc.slice(playerStart, playerEnd);
-    expect(playerBlock).toContain("const isEphemeralPurpose = pinPurpose === 'pair' || pinPurpose === 'audit'");
-    expect(playerBlock).toContain("...(isEphemeralPurpose ? { purpose: 'override' } : {})");
+    expect(playerBlock).toContain("purpose: 'override'");
     expect(playerBlock).toContain('res.status >= 500');
     expect(playerSrc).toContain('pinValue.length < STAFF_PIN_ENTRY_MAX');
 
@@ -475,8 +474,7 @@ describe('5. displays/tables, tablet TTL fix, auth.js Path 2 display_name, and o
     const tabletStart = tabletSrc.indexOf('const verifyPinAndSwitch');
     const tabletEnd = tabletSrc.indexOf('const startSeatTimer');
     const tabletBlock = tabletSrc.slice(tabletStart, tabletEnd);
-    expect(tabletBlock).toContain("const isEphemeralPurpose = pinPurpose === 'pair' || pinPurpose === 'audit'");
-    expect(tabletBlock).toContain("...(isEphemeralPurpose ? { purpose: 'override' } : {})");
+    expect(tabletBlock).toContain("purpose: 'override'");
     expect(tabletBlock).toContain('res.status >= 500');
 
     const modalSrc = readRepo('src/components/commander/tablets/TabletActionModals.jsx');

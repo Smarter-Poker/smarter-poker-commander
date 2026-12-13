@@ -549,7 +549,7 @@ export async function handlePost(req, res, staff, operation) {
         p_actor: actorStaff.id, p_actor_name: actorStaff.display_name || 'Staff', p_operation: operation_id,
         p_day: businessDateKey(new Date(), timeZone, rolloverHour),
       });
-      return respondPrepaid(req,res,result,actorStaff,'cashier_time_purchase');
+      return respondPrepaid(req,res,result,actorStaff,'cashier_time_purchase',member_id);
     }
     let insertResult = await getSupabase()
       .from('commander_cash_transactions')
@@ -694,7 +694,7 @@ function refuseWithoutDualCustody(res, args) {
   return sharedRefuseWithoutDualCustody(getSupabase(), res, args);
 }
 
-async function respondPrepaid(req,res,{data,error},actor,action) {
+async function respondPrepaid(req,res,{data,error},actor,action,fallbackMemberId = null) {
   if (error) {
     if (['22023','P0002','23505'].includes(error.code)) {
       return res.status(409).json({ success:false, error:error.code === '22023' ? error.message : 'Prepaid Card Operation Could Not Be Confirmed' });
@@ -703,18 +703,19 @@ async function respondPrepaid(req,res,{data,error},actor,action) {
     return res.status(500).json({ success:false,error:'Prepaid Card Operation Unconfirmed' });
   }
   const saved = normalizeRow(data.transaction);
+  const prepaidMemberId = data.member_id || fallbackMemberId || null;
   if (!data.replayed) {
     await logAction({action,category:'cashier'},{
       venueId:saved.venue_id,staffId:actor.id,targetId:saved.id,targetType:'commander_cash_transactions',
       targetName:saved.player_name,metadata:{amount:saved.amount,method:saved.payment_method},req,
     });
-    if (data.member_id) {
+    if (prepaidMemberId) {
       try {
         const { data: activeSessions, error: sessErr } = await getSupabase()
           .from('commander_table_sessions')
           .select('table_number')
           .eq('venue_id', saved.venue_id)
-          .eq('member_id', data.member_id)
+          .eq('member_id', prepaidMemberId)
           .in('status', ['active', 'paused', 'meal_break'])
           .limit(3);
         if (sessErr) {
@@ -758,7 +759,7 @@ async function respondPrepaid(req,res,{data,error},actor,action) {
   }
   return res.status(action === 'cashier_time_purchase' && !data.replayed ? 201 : 200).json({
     success:true,data:saved,prepaid_settled:true,prepaid_balance:data.balance,
-    prepaid_member_id:data.member_id,replayed:data.replayed,
+    prepaid_member_id:prepaidMemberId,replayed:data.replayed,
   });
 }
 

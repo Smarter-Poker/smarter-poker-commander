@@ -2540,9 +2540,6 @@ export default function DealerTablet() {
       return;
     }
     const effectivePurpose = screenLocked ? 'unlock' : dealerPinPurpose;
-    // Only send purpose: 'override' for ephemeral flows (pair / audit) that never
-    // persist a shift session into localStorage.commander_staff (avoids 15-min mid-shift expiry).
-    const isEphemeralOverride = effectivePurpose === 'pair' || effectivePurpose === 'audit';
     setUnlockPinBusy(true);
     setUnlockPinError('');
     try {
@@ -2555,7 +2552,7 @@ export default function DealerTablet() {
         body: JSON.stringify({
           venue_id: vid,
           pin_code: unlockPin,
-          ...(isEphemeralOverride ? { purpose: 'override' } : {}),
+          purpose: 'override',
         }),
       });
       if (res.status >= 500) {
@@ -2574,7 +2571,7 @@ export default function DealerTablet() {
           pin_verified: true,
           ...(payload?.permissions ? { permissions: payload.permissions } : {}),
         };
-        if (dealerPinPurpose === 'pair') {
+        if (effectivePurpose === 'pair') {
           const paired = await pairDevice({
             venueId: pairVid,
             tableNumber: Number(tableNumber),
@@ -2593,7 +2590,7 @@ export default function DealerTablet() {
           }
           return;
         }
-        if (dealerPinPurpose === 'audit') {
+        if (effectivePurpose === 'audit') {
           // Keep audit PIN session strictly in ephemeral React state (never localStorage)
           setPinModalOpen(false);
           setUnlockPin('');
@@ -2618,7 +2615,7 @@ export default function DealerTablet() {
             }
           } catch { /* ignore unavailable storage */ }
         }
-        const wasStaffAction = dealerPinPurpose === 'staff_action';
+        const wasStaffAction = effectivePurpose === 'staff_action';
         const actionLabel = dealerPinActionLabel;
         setScreenLocked(false);
         setPinModalOpen(false);

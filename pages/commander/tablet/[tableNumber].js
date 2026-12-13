@@ -1328,7 +1328,6 @@ export default function TabletDisplay() {
             setPinError('Enter A 4 To 6 Digit Staff PIN');
             return;
         }
-        const isEphemeralPurpose = pinPurpose === 'pair' || pinPurpose === 'audit';
         setPinBusy(true);
         setPinError('');
         try {
@@ -1338,7 +1337,7 @@ export default function TabletDisplay() {
                 body: JSON.stringify({
                     pin_code: cleanPin,
                     venue_id: venueId || undefined,
-                    ...(isEphemeralPurpose ? { purpose: 'override' } : {}),
+                    purpose: 'override',
                 })
             });
             if (res.status >= 500) {

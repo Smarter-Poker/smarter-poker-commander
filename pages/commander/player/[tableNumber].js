@@ -847,7 +847,6 @@ export default function PlayerTableDisplay() {
       return;
     }
     const targetVenueId = effectiveVenueId || lastKnownVenueIdRef.current || undefined;
-    const isEphemeralPurpose = pinPurpose === 'pair' || pinPurpose === 'audit';
     setPinBusy(true);
     setPinError('');
     try {
@@ -857,7 +856,7 @@ export default function PlayerTableDisplay() {
         body: JSON.stringify({
           pin_code: cleanPin,
           venue_id: targetVenueId,
-          ...(isEphemeralPurpose ? { purpose: 'override' } : {}),
+          purpose: 'override',
         })
       });
       if (res.status >= 500) {
