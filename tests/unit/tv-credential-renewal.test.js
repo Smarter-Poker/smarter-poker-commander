@@ -20,7 +20,7 @@ import useDisplayHeartbeat, { buildScreenUrl } from '../../src/hooks/useDisplayH
 // The Pages Router keeps JSX in .js files; transpile the actual page with the
 // locked compiler so its effects run here without changing global test config.
 const pageModule = { exports: {} };
-const pageDependencies = { react: React, 'react/jsx-runtime': jsxRuntime, 'next/router': { useRouter: () => router }, 'lucide-react': new Proxy({}, { get: () => () => null }), '../src/components/seo/SEOHead': { default: () => null }, '../src/lib/commander/useQrImage': { useQrImage: () => '' }, '../src/lib/commander/deviceCredentialClient': credentialClient, '../src/lib/commander/tvPairing': { detectTvBrandFromUA: () => 'Fire TV' }, '../src/hooks/useDisplayHeartbeat': { buildScreenUrl }, '../src/lib/commander/apiShape': apiShape, '../src/hooks/useWakeLock': { default: () => {} } };
+const pageDependencies = { react: React, 'react/jsx-runtime': jsxRuntime, 'next/router': { useRouter: () => router }, 'lucide-react': new Proxy({}, { get: () => () => null }), '../src/components/seo/SEOHead': { default: () => null }, '../src/lib/commander/useQrImage': { useQrImage: () => '' }, '../src/lib/commander/deviceCredentialClient': credentialClient, '../src/lib/commander/tvPairing': { detectTvBrandFromUA: () => 'Fire TV', tvPairChannelName: () => 'test-pair' }, '../src/lib/supabase': { supabase: { channel: () => ({ on() { return this; }, subscribe() { return this; } }), removeChannel: () => {} } }, '../src/hooks/useDisplayHeartbeat': { buildScreenUrl }, '../src/lib/commander/apiShape': apiShape, '../src/hooks/useWakeLock': { default: () => {} } };
 const compiledPage = ts.transpileModule(readFileSync('pages/tv.js', 'utf8'), { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS }, fileName: 'tv.jsx' }).outputText;
 new Function('require', 'module', 'exports', compiledPage)(name => { if (!(name in pageDependencies)) throw new Error(`Unmocked Page Dependency: ${name}`); return pageDependencies[name]; }, pageModule, pageModule.exports);
 const TvPairingPage = pageModule.exports.default;
@@ -143,4 +143,18 @@ it('the wrapper preserves legacy origin after renewal migrates its token to cano
     expect(revoked).toHaveBeenCalledOnce();
     expect(revoked.mock.calls[0][0].detail.source).toBe('tv_short');
   } finally { window.removeEventListener(TV_CREDENTIAL_REVOKED_EVENT, revoked); window.history.replaceState({}, '', '/'); }
+});
+
+it.each(['canonical', 'legacy'])('compatibility renewal cannot overwrite a new assignment after an old %s request', async origin => {
+  const expiry = new Date(Date.now() + 5 * 86400000).toISOString();
+  if (origin === 'canonical') setTvCredential({ ...renewal('old'), expires_at: expiry });
+  else storeDeviceCredential('12', 'old', expiry);
+  const result = await credentialClient.renewStoredTvCredential({ deviceId: 'tv-lobby', venueId: '12', fetchImpl: async () => {
+    setTvCredential({ ...renewal('fresh'), device_id: 'tv-fresh' });
+    storeDeviceCredential('12', 'fresh', expiry);
+    return Response.json({ success: true, data: { device_credential: 'late-old-replacement', device_id: 'tv-lobby', venue_id: '12', expires_at: renewal('any').expires_at } });
+  } });
+  expect(result).toMatchObject({ renewed: false, reason: 'credential_replaced' });
+  expect(getTvCredential(null)).toMatchObject({ token: 'fresh', device_id: 'tv-fresh' });
+  expect(credentialClient.getDeviceCredential('12', null)).toBe('fresh');
 });
