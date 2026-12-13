@@ -207,4 +207,93 @@ test.describe('Commander PIN gate — zero flash when Security Gate is off', () 
     await expect(page.locator('.cmd-pin-gate-overlay')).toBeVisible({ timeout: 15_000 });
     await expect(page.locator('.cmd-pin-gate-title')).toHaveText('Access Restricted');
   });
+
+  test('Club-tier dashboard never flashes Upgrade Required locks while session validates', async ({ page, baseURL }) => {
+    await setupStaffFixture(page, baseURL, { role: 'owner', cachedGate: 'off', serverGateEnabled: false });
+    await page.addInitScript(() => {
+      (window as unknown as { __upgradeLockFlashCount: number }).__upgradeLockFlashCount = 0;
+      const checkNode = (node: Node) => {
+        if (!(node instanceof Element)) return;
+        const hits = node.matches('[aria-label*="(Upgrade Required)"]')
+          ? 1
+          : node.querySelectorAll('[aria-label*="(Upgrade Required)"]').length;
+        if (hits > 0) (window as unknown as { __upgradeLockFlashCount: number }).__upgradeLockFlashCount += hits;
+      };
+      new MutationObserver((muts) => {
+        for (const m of muts) for (const n of Array.from(m.addedNodes)) checkNode(n);
+      }).observe(document.documentElement, { childList: true, subtree: true });
+    });
+    await page.goto('/commander/dashboard', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('[data-cobalt-dashboard]')).toBeVisible({ timeout: 15_000 });
+    const lockFlashes = await page.evaluate(() => (window as unknown as { __upgradeLockFlashCount: number }).__upgradeLockFlashCount);
+    expect(lockFlashes, 'Club-tier dashboard must never flash Upgrade Required locks').toBe(0);
+  });
+
+  test('Settings page never flashes Security Gate switch ON when saved OFF', async ({ page, baseURL }) => {
+    await setupStaffFixture(page, baseURL, { role: 'owner', cachedGate: 'off', serverGateEnabled: false });
+    await page.addInitScript(() => {
+      (window as unknown as { __gateSwitchOnFlash: number }).__gateSwitchOnFlash = 0;
+      const inspect = () => {
+        const sw = document.querySelector('[role="switch"][aria-label="Require PIN For Sensitive Pages"]');
+        if (sw && sw.getAttribute('aria-checked') === 'true') {
+          (window as unknown as { __gateSwitchOnFlash: number }).__gateSwitchOnFlash += 1;
+        }
+      };
+      new MutationObserver(inspect).observe(document.documentElement, { childList: true, subtree: true, attributes: true });
+    });
+    await page.goto('/commander/settings#security', { waitUntil: 'domcontentloaded' });
+    const toggle = page.getByRole('switch', { name: 'Require PIN For Sensitive Pages' });
+    await expect(toggle).toBeVisible({ timeout: 15_000 });
+    await expect(toggle).not.toBeChecked();
+    const flashedOn = await page.evaluate(() => (window as unknown as { __gateSwitchOnFlash: number }).__gateSwitchOnFlash);
+    expect(flashedOn, 'Settings Security Gate switch must never flash ON before server settings load').toBe(0);
+  });
+
+  test('logged-out visitor redirects to /commander/login without dead-end PIN gate while /commander/install stays accessible', async ({ page }) => {
+    await page.context().routeWebSocket('**/*', (socket) => socket.close());
+    await page.addInitScript(() => {
+      localStorage.clear();
+      // Keep /commander/login on localhost instead of hopping to smarter.poker?bridge=1
+      sessionStorage.setItem('commander_auto_bridge_ts', String(Date.now()));
+      (window as unknown as { __pinGateFlashCount: number }).__pinGateFlashCount = 0;
+      new MutationObserver((muts) => {
+        for (const m of muts) {
+          for (const n of Array.from(m.addedNodes)) {
+            if (n instanceof Element && (n.matches('.cmd-pin-gate-overlay') || n.querySelector('.cmd-pin-gate-overlay'))) {
+              (window as unknown as { __pinGateFlashCount: number }).__pinGateFlashCount += 1;
+            }
+          }
+        }
+      }).observe(document.documentElement, { childList: true, subtree: true });
+    });
+
+    await page.goto('/commander/install', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.cmd-sd-header').first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.cmd-pin-gate-overlay')).toHaveCount(0);
+
+    await page.goto('/commander/tables', { waitUntil: 'domcontentloaded' });
+    await page.waitForURL((u) => u.pathname === '/commander/login', { timeout: 15_000 });
+    await expect(page.locator('.cmd-pin-gate-overlay')).toHaveCount(0);
+    const flashes = await page.evaluate(() => (window as unknown as { __pinGateFlashCount: number }).__pinGateFlashCount);
+    expect(flashes, 'Logged-out staff route must redirect to login without flashing dead-end PIN modal').toBe(0);
+    const returnUrl = await page.evaluate(() => sessionStorage.getItem('commander_return_url'));
+    expect(returnUrl).toBe('/commander/tables');
+  });
+
+  test('Lobby and Kiosk SSR HTML never flash premature zero/unpaired UI, and High-Contrast boots pre-paint', async ({ request, page }) => {
+    const lobbyHtml = await (await request.get('/commander/lobby')).text();
+    expect(lobbyHtml).not.toContain('0 Tables Running');
+    expect(lobbyHtml).not.toContain('No High Hand Posted Yet Today');
+    expect(lobbyHtml).not.toContain('No One Waiting');
+
+    const kioskHtml = await (await request.get('/commander/kiosk')).text();
+    expect(kioskHtml).not.toContain('Tap An Option To Get Started');
+
+    await page.addInitScript(() => {
+      localStorage.setItem('cmd_high_contrast', '1');
+    });
+    await page.goto('/commander/install', { waitUntil: 'domcontentloaded' });
+    const contrast = await page.evaluate(() => document.documentElement.dataset.sdContrast);
+    expect(contrast).toBe('high');
+  });
 });

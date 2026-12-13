@@ -321,8 +321,14 @@ export default function LobbyDisplay() {
                   : t(lang, 'liveLobby', 'Live Lobby')}
               </h1>
               <p className="text-sm text-white/85">
-                {activeTables.length} {activeTables.length === 1 ? t(lang, 'tableRunning', 'Table Running') : t(lang, 'tablesRunning', 'Tables Running')} · {totalWaiting > 0 ? `${totalWaiting} ${t(lang, 'onWaitlist', 'On Waitlist')}` : t(lang, 'noWaitlist', 'No Waitlist')}
-                {totalPages > 1 ? ` · Page ${gamePage + 1}/${totalPages}` : ''}
+                {loading
+                  ? t(lang, 'loadingLiveGames', 'Loading Live Games...')
+                  : (
+                    <>
+                      {activeTables.length} {activeTables.length === 1 ? t(lang, 'tableRunning', 'Table Running') : t(lang, 'tablesRunning', 'Tables Running')} · {totalWaiting > 0 ? `${totalWaiting} ${t(lang, 'onWaitlist', 'On Waitlist')}` : t(lang, 'noWaitlist', 'No Waitlist')}
+                      {totalPages > 1 ? ` · Page ${gamePage + 1}/${totalPages}` : ''}
+                    </>
+                  )}
               </p>
             </div>
           </div>
@@ -455,7 +461,9 @@ export default function LobbyDisplay() {
                   <Trophy className="w-4 h-4 text-[#F2F7FF]" />
                   <h3 className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">{t(lang, 'currentHighHand', 'Current High Hand')}</h3>
                 </div>
-                {highHand ? (
+                {loading ? (
+                  <p className="text-xs text-[#BDD0E2]/70">{t(lang, 'loading', 'Loading...')}</p>
+                ) : highHand ? (
                   <div className="rounded-xl bg-[#040D18] border border-[#1054AE]/40 p-3">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-base font-bold text-white truncate">{highHand.notes || highHand.cards || 'Qualifying Hand'}</p>
@@ -480,7 +488,9 @@ export default function LobbyDisplay() {
                   <Users className="w-4 h-4 text-[#F2F7FF]" />
                   <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">{t(lang, 'waitlist', 'Waitlist')}</h3>
                 </div>
-                {Object.keys(waitlists).length === 0 ? (
+                {loading ? (
+                  <p className="text-sm text-[#BDD0E2]/60">{t(lang, 'loading', 'Loading...')}</p>
+                ) : Object.keys(waitlists).length === 0 ? (
                   <p className="text-sm text-[#BDD0E2]/60">{t(lang, 'noOneWaiting', 'No One Waiting')}</p>
                 ) : (
                   <div className="space-y-2">
