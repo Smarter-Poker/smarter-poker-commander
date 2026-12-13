@@ -46,7 +46,11 @@ import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCo
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { hasRole, PRINT_QUEUE_ROLES, MANAGER_ROLES, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
-import { autoPrintMemberCard } from '../../src/lib/commander/memberCardPrint';
+import {
+  autoPrintMemberCard,
+  getMemberCardPrintPrefs,
+  setMemberCardPrintPrefs,
+} from '../../src/lib/commander/memberCardPrint';
 import TestDataFilter from '../../src/components/commander/shared/TestDataFilter';
 import { identifyScannedMember, ID_LOOKUP_FAILED } from '../../src/lib/commander/identifyScannedMember';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
@@ -190,6 +194,7 @@ export default function MembersPage() {
   const [openAddWithScanner, setOpenAddWithScanner] = useState(false);
   const [showScanModal, setShowScanModal] = useState(false);
   const [selectedMember, setSelectedMember] = useState(null);
+  const [cardPrintPrefs, setCardPrintPrefs] = useState({ format: '80mm', mode: 'auto', theme: 'light' });
   const [exporting, setExporting] = useState(false);
   const [wedgeScanning, setWedgeScanning] = useState(false);
   const [toast, setToast] = useState(null);
@@ -997,9 +1002,25 @@ export default function MembersPage() {
     } catch { /* ignore cleanup errors */ }
   }, []);
 
+  useEffect(() => {
+    setCardPrintPrefs(getMemberCardPrintPrefs());
+    if (!venueId) return undefined;
+    let active = true;
+    commanderFetch('/api/commander/settings')
+      .then((r) => (r.ok ? r.json().catch(() => null) : null))
+      .then((json) => {
+        const venueTheme = json?.data?.member_card_theme;
+        if (active && (venueTheme === 'dark' || venueTheme === 'light')) {
+          setCardPrintPrefs(setMemberCardPrintPrefs({ theme: venueTheme }));
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [venueId]);
+
   const handleMemberUpdated = (updatedMember) => {
     if (!updatedMember?.id) return;
-    setSelectedMember(updatedMember);
+    setSelectedMember((prev) => (prev && prev.id === updatedMember.id ? { ...prev, ...updatedMember } : updatedMember));
     handleMemberSynced(updatedMember);
   };
 
@@ -1664,29 +1685,51 @@ export default function MembersPage() {
           <MemberDetailPanel
             member={selectedMember}
             venueName={venueName}
+            canResendInvite={hasRole(staff, CASHIER_VIEW_ROLES)}
+            printFormat={cardPrintPrefs.format}
+            cardTheme={cardPrintPrefs.theme}
             onClose={closeMemberDetail}
             onUpdate={handleMemberUpdated}
-            onPrintCard={(m, opts) => autoPrintMemberCard(m, {
-              venueName,
-              ...opts,
-              ...(hasRole(staff, PRINT_QUEUE_ROLES) && venueId ? {
-                queueFn: async (receipt) => {
-                  const qRes = await commanderFetch('/api/commander/print-jobs', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      venue_id: venueId,
-                      job_type: 'custom',
-                      title: `Member Card - ${receipt.member_name}`,
-                      source: 'members',
-                      receipts: [receipt],
-                    }),
-                  });
-                  const qJson = await readJson(qRes);
-                  return Boolean(qRes.ok && qJson?.success);
-                },
-              } : {}),
-            })}
+            onPrintCard={async (m, opts) => {
+              try {
+                const prefs = getMemberCardPrintPrefs();
+                const res = await autoPrintMemberCard(m, {
+                  venueName,
+                  format: prefs.format,
+                  mode: prefs.mode,
+                  theme: cardPrintPrefs.theme || prefs.theme,
+                  ...opts,
+                  ...(hasRole(staff, PRINT_QUEUE_ROLES) && venueId ? {
+                    queueFn: async (receipt) => {
+                      const qRes = await commanderFetch('/api/commander/print-jobs', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          venue_id: venueId,
+                          job_type: 'custom',
+                          title: `Member Card - ${receipt.member_name}`,
+                          source: 'members',
+                          receipts: [receipt],
+                        }),
+                      });
+                      const qJson = await readJson(qRes);
+                      return Boolean(qRes.ok && qJson?.success);
+                    },
+                  } : {}),
+                });
+                if (!res?.printed) {
+                  setToast({ type: 'error', text: res?.error || 'Could Not Print Member Card' });
+                } else if (res.method === 'print_station') {
+                  setToast({ type: 'success', text: 'Member Card Sent To Print Station' });
+                } else {
+                  setToast({ type: 'success', text: 'Member Card Sent To Printer' });
+                }
+                return res;
+              } catch {
+                setToast({ type: 'error', text: 'Could Not Print Member Card' });
+                return { printed: false };
+              }
+            }}
             onPrepareIdCapture={handlePrepareIdCapture}
             onReleaseFaceReader={handleReleaseFaceReader}
           />

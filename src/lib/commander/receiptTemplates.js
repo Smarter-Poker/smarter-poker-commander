@@ -1724,6 +1724,15 @@ export function buildThermalReceiptsForJob(job, options = {}) {
   }
 
   if (firstKind === 'member_card') {
+    const requiresHtmlPrint = receipts.some((d) => {
+      const rec = d || {};
+      const fmt = String(rec.card_format || rec.format || '').trim().toLowerCase();
+      const theme = String(rec.card_theme || rec.cardTheme || '').trim().toLowerCase();
+      return fmt === 'cr80' || theme === 'dark';
+    });
+    if (requiresHtmlPrint) {
+      return [];
+    }
     return receipts
       .map((d) => {
         const rec = d || {};
@@ -1736,23 +1745,17 @@ export function buildThermalReceiptsForJob(job, options = {}) {
           rec.name ||
           `${rec.first_name || ''} ${rec.last_name || ''}`.trim() ||
           'Member';
-        const tier = String(rec.membership_tier || 'Member').replace(/_/g, ' ').toUpperCase();
-        const since = rec.created_at && !Number.isNaN(new Date(rec.created_at).getTime())
-          ? new Date(rec.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
-          : '--';
+        const tierRaw = String(rec.membership_tier || '').trim();
+        const tierLabel = tierRaw ? tierRaw.replace(/_/g, ' ').toUpperCase() : 'MEMBER';
         return {
           venueName: venue,
-          subtitle: `${tier} MEMBER`,
-          title: 'MEMBER CLUB CARD',
+          subtitle: tierLabel,
+          title: '',
           centeredName: name,
           qrCode: qr,
           qrCaption: rec.member_number || qr,
           lines: [],
-          footer: [
-            `Valid At ${venue} Only`,
-            'Scan At Desk - Cashier - Tables - Tournaments',
-            `Member Since ${since} | CLUB COMMANDER`,
-          ],
+          footer: [],
         };
       })
       .filter(Boolean);
@@ -2002,7 +2005,8 @@ function printHtmlViaIframe(html, opts = {}) {
           fired = true;
           triggerPrint();
         };
-        const safetyTimer = setTimeout(once, Math.max(delay, 900));
+        const hasPendingImg = imgs.some((img) => img.complete === false);
+        const safetyTimer = setTimeout(once, Math.max(delay, hasPendingImg ? 2500 : 900));
         Promise.allSettled(imgs.map((img) => img.decode())).then(() => {
           clearTimeout(safetyTimer);
           once();
@@ -2259,6 +2263,7 @@ export async function autoPrintReceipt({
   delayMs,
   forceDirect = false,
   preferLabelPrinter = false,
+  avoidThermalReceipt = false,
   pageSizeMicrons = null,
   copies = 1,
   role = '',
@@ -2280,6 +2285,18 @@ export async function autoPrintReceipt({
       escposMod = await import('./escposPrinter');
     }
     return escposMod;
+  };
+
+  let hydratedHtmlCache = null;
+  const getHydratedHtml = async () => {
+    if (hydratedHtmlCache === null) {
+      let srcHtml = effectiveHtml;
+      if (isReprint && srcHtml) {
+        srcHtml = ensureReprintBannerInHtml(srcHtml, firstThermal?.reprintBanner || '*** REPRINT ***');
+      }
+      hydratedHtmlCache = srcHtml ? await hydrateHtmlReceiptQrSlots(srcHtml) : '';
+    }
+    return hydratedHtmlCache;
   };
 
   const safeOptionalCall = (mod, fnName, ...args) => {
@@ -2360,6 +2377,45 @@ export async function autoPrintReceipt({
     receiptPayload: firstThermal,
   };
 
+  // For 62x48mm stickers with an installed Brother QL / label printer via Club Commander Desktop,
+  // route directly to the label printer BEFORE Star TSP100III thermal receipt fallback.
+  if (preferLabelPrinter && !forceDirect && effectiveHtml && typeof window !== 'undefined') {
+    try {
+      const mod = await loadEscpos();
+      if (mod.isSilentAutoPrintEnabled()) {
+        if (!mod.isDesktopSilentPrintAvailable()) {
+          await safeOptionalCall(mod, 'probeLocalPrintBridge');
+        }
+        if (mod.isDesktopSilentPrintAvailable()) {
+          const labelHtml = await getHydratedHtml();
+          if (labelHtml) {
+            const labelRes = await mod.printHtmlSilentlyViaDesktop(labelHtml, {
+              preferLabelPrinter: true,
+              requireLabelPrinter: true,
+              ...(pageSizeMicrons ? { pageSizeMicrons } : {}),
+              ...(Number(copies) > 1 ? { copies } : {}),
+            });
+            if (labelRes?.printed) {
+              safeOptionalCall(mod, 'recordPrintAudit', {
+                ...auditMeta,
+                printerName: labelRes.deviceName || 'Label Sticker Printer',
+                transport: 'desktop-silent',
+                ok: true,
+              });
+              return {
+                printed: true,
+                method: 'desktop-silent',
+                deviceName: labelRes.deviceName || '',
+              };
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[receiptTemplates] desktop label printer check fallback:', err?.message || err);
+    }
+  }
+
   // Never let a Star TSP100III / ESC-POS receipt printer hijack a Brother QL /
   // label-sticker print job (`preferLabelPrinter === true`).
   if (!preferLabelPrinter && thermalList.length > 0 && typeof navigator !== 'undefined') {
@@ -2395,10 +2451,7 @@ export async function autoPrintReceipt({
     }
   }
 
-  if (isReprint && effectiveHtml) {
-    effectiveHtml = ensureReprintBannerInHtml(effectiveHtml, firstThermal?.reprintBanner || '*** REPRINT ***');
-  }
-  const hydratedHtml = effectiveHtml ? await hydrateHtmlReceiptQrSlots(effectiveHtml) : '';
+  const hydratedHtml = await getHydratedHtml();
 
   if (hydratedHtml && typeof window !== 'undefined') {
     try {
@@ -2414,6 +2467,7 @@ export async function autoPrintReceipt({
         if (mod.isDesktopSilentPrintAvailable()) {
           const desktopRes = await mod.printHtmlSilentlyViaDesktop(hydratedHtml, {
             preferLabelPrinter,
+            avoidThermalReceipt,
             ...(pageSizeMicrons ? { pageSizeMicrons } : {}),
             ...(Number(copies) > 1 ? { copies } : {}),
           });

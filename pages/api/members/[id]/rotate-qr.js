@@ -18,6 +18,10 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { hasRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { memberRowFor } from '../../../../src/lib/commander/memberPrivacy';
+import {
+  normalizeHubAvatarUrl,
+  resolveEffectiveMemberPhoto,
+} from '../../../../src/lib/commander/clubAccountLink';
 import { UUID_RE, checkMemberScanEligibility } from '../../../../src/lib/commander/memberQrLookup';
 
 async function resolveVerifiedActor(req, terminalStaff) {
@@ -98,12 +102,10 @@ export default async function handler(req, res) {
       });
     }
 
-    const { id } = req.query;
-    if (!id || typeof id !== 'string') {
-      return res.status(400).json({ success: false, error: 'Member ID Is Required' });
-    }
-    if (!UUID_RE.test(id)) {
-      return res.status(400).json({ success: false, error: 'Invalid Member ID' });
+    const rawId = Array.isArray(req.query.id) ? req.query.id[0] : req.query.id;
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!id || !UUID_RE.test(id)) {
+      return res.status(400).json({ success: false, error: 'Valid Member ID Is Required' });
     }
 
     const supabase = getSupabase();
@@ -218,10 +220,28 @@ export default async function handler(req, res) {
       console.warn('[members/rotate-qr] activity log insert warning:', logErr?.message || logErr);
     }
 
-    const safeUpdated = memberRowFor(staff, updated);
-    if (safeUpdated && !safeUpdated.effective_photo_url) {
-      safeUpdated.effective_photo_url = updated.photo_url || updated.avatar_url || null;
+    let linkedAvatarUrl = null;
+    if (updated.user_id) {
+      try {
+        const { data: prof, error: profErr } = await supabase
+          .from('profiles')
+          .select('avatar_url')
+          .eq('id', updated.user_id)
+          .maybeSingle();
+        if (profErr) {
+          console.warn('[members/rotate-qr] profile avatar lookup warning:', profErr.message || 'unknown');
+        } else {
+          linkedAvatarUrl = normalizeHubAvatarUrl(prof?.avatar_url) || null;
+        }
+      } catch (_profErr) {
+        console.warn('[members/rotate-qr] profile avatar lookup warning:', _profErr?.message || 'unknown');
+      }
     }
+    const effectivePhotoUrl = resolveEffectiveMemberPhoto(linkedAvatarUrl, updated.photo_url || updated.avatar_url || null);
+    const safeUpdated = {
+      ...memberRowFor(staff, updated),
+      effective_photo_url: effectivePhotoUrl,
+    };
 
     return res.status(200).json({
       success: true,

@@ -76,6 +76,16 @@ const PLAN_MONTHLY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const OP_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const USER_EXISTING = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const SOCIAL_PAGE_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+const MEM_CARD_ID = '11111111-2222-4333-8444-555555555501';
+const MEM_ERASED_ID = '11111111-2222-4333-8444-555555555502';
+const MEM_BANNED_ID = '11111111-2222-4333-8444-555555555503';
+const MEM_LINKED_ID = '11111111-2222-4333-8444-555555555504';
+const MEM_NO_CONTACT_ID = '11111111-2222-4333-8444-555555555505';
+const MEM_PHONE_ONLY_ID = '11111111-2222-4333-8444-555555555506';
+const MEM_OTHER_ID = '11111111-2222-4333-8444-555555555507';
+const MEM_MISSING_ID = '11111111-2222-4333-8444-555555555508';
+const MEM_NEW_PLAYER_ID = '11111111-2222-4333-8444-555555555509';
+const MEM_LATE_REG_ID = '11111111-2222-4333-8444-555555555510';
 const SAFE_PORTRAIT_DATA = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==';
 const SAFE_PORTRAIT_HTTPS = 'https://smarter.poker/avatars/custom-player.jpg';
 
@@ -151,6 +161,7 @@ function setupEnhancementsDb(extra = {}) {
   });
 
   installPinLimiter(db);
+  db.rpcHandlers.fn_sms_number_is_suppressed = () => ({ data: false, error: null });
   db.rpcHandlers.commander_enroll_member_with_payment = (params) => {
     const created = {
       id: '99999999-9999-4999-8999-999999999999',
@@ -476,7 +487,7 @@ describe('2. CR80 Member Portrait Printing, API Enrichment & Saved Toggle', () =
     const db = setupEnhancementsDb({
       commander_members: [
         {
-          id: 'mem-card-1',
+          id: MEM_CARD_ID,
           venue_id: VENUE_ID,
           first_name: 'Daniel',
           last_name: 'Bekavac',
@@ -489,7 +500,7 @@ describe('2. CR80 Member Portrait Printing, API Enrichment & Saved Toggle', () =
     });
     const res = await call(cardHandler, {
       method: 'GET',
-      query: { memberId: 'mem-card-1' },
+      query: { memberId: MEM_CARD_ID },
       headers: await staffHeader(CASHIER),
     });
     expect(res.statusCode).toBe(200);
@@ -608,9 +619,10 @@ describe('3. SMS Invite Link Delivery & Guardrails', () => {
         mode: 'connected',
         clubUrl: 'https://smarter.poker/hub/social-pages/club-jaqk',
         fetchImpl: fetchMock,
-      })).toEqual({ sent: false, reason: 'sms_opted_out' });
+      })).toEqual({ sent: false, optedOut: true, reason: 'sms_opted_out' });
 
-      // Unconfigured transport
+      // Unconfigured transport (burns ZERO rate-limit slots!)
+      const rlCallsBeforeUnconfigured = db.rpcCalls.filter((c) => c.fn === 'fn_rate_limit_hit').length;
       expect(await sendMemberInviteSms({
         supabase: db.client,
         venueId: VENUE_ID,
@@ -620,8 +632,9 @@ describe('3. SMS Invite Link Delivery & Guardrails', () => {
         env: {},
         fetchImpl: fetchMock,
       })).toEqual({ sent: false, reason: 'sms_unconfigured' });
+      expect(db.rpcCalls.filter((c) => c.fn === 'fn_rate_limit_hit').length).toBe(rlCallsBeforeUnconfigured);
 
-      // World Hub relay dispatch with RELAY_PURPOSE_SMS + statusCallback + 422/503 handling
+      // World Hub relay dispatch with RELAY_PURPOSE_SMS + omitted default statusCallback + 422/503 handling
       fetchMock.mockResolvedValueOnce({
         ok: true,
         status: 200,
@@ -642,7 +655,7 @@ describe('3. SMS Invite Link Delivery & Guardrails', () => {
       const relayEnvelope = JSON.parse(relayReq.body);
       const relayData = JSON.parse(relayEnvelope.payload);
       expect(relayData.to).toBe('+17083870199');
-      expect(relayData.statusCallback).toBe('https://smarter.poker/api/webhooks/twilio-status');
+      expect(relayData.statusCallback).toBeUndefined();
       expect(verifyRelayTicket(relayReq.headers['x-relay-ticket'], 'relay-secret-123', RELAY_PURPOSE_SMS, relayEnvelope.payload).ok).toBe(true);
 
       fetchMock.mockResolvedValueOnce({
@@ -701,7 +714,23 @@ describe('3. SMS Invite Link Delivery & Guardrails', () => {
       expect(twParams.get('To')).toBe('+17083870199');
       expect(twParams.get('StatusCallback')).toBe('https://smarter.poker/api/webhooks/twilio-status');
 
-      // Per-phone 5/hr rate limit enforced cleanly on 6th call
+      // 5th configured call succeeds (since unconfigured call burned 0 rate-limit slots)
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, messageId: 'SM_relay_5' }),
+      });
+      expect(await sendMemberInviteSms({
+        supabase: db.client,
+        venueId: VENUE_ID,
+        phone: '(708) 387-0199',
+        venueName: 'Club JAQK',
+        inviteUrl: 'https://smarter.poker/club-invite/secret-tok',
+        env: { SUPABASE_JWT_SECRET: 'relay-secret-123' },
+        fetchImpl: fetchMock,
+      })).toEqual({ sent: true, id: 'SM_relay_5', transport: 'relay' });
+
+      // Per-phone 5/hr rate limit enforced cleanly on 6th configured call
       const phoneHash = crypto.createHash('sha256').update('+17083870199').digest('hex');
       const rateRes = await sendMemberInviteSms({
         supabase: db.client,
@@ -714,7 +743,7 @@ describe('3. SMS Invite Link Delivery & Guardrails', () => {
       });
       expect(rateRes).toEqual({ sent: false, reason: 'sms_rate_limited' });
       expect(db.rpcCalls.some((c) => c.fn === 'fn_rate_limit_hit' && c.args.p_identifier === `member-invite-sms|${phoneHash}` && c.args.p_max_requests === 5)).toBe(true);
-      expect(db.rpcCalls.some((c) => c.fn === 'fn_rate_limit_hit' && c.args.p_identifier === `member-invite-sms:venue:${VENUE_ID}` && c.args.p_max_requests === 60)).toBe(true);
+      expect(db.rpcCalls.some((c) => c.fn === 'fn_rate_limit_hit' && c.args.p_identifier === `member-invite-sms:venue:${VENUE_ID}` && c.args.p_max_requests === 30)).toBe(true);
 
       // No warning log leaks phone numbers or invite tokens
       const loggedText = warnSpy.mock.calls.flat().join(' ');
@@ -768,46 +797,49 @@ describe('4 & 5. POST /api/members/[id]/resend-invite, POST /api/members/enroll 
   it('POST /api/members/[id]/resend-invite enforces auth, role, cross-venue, status, linked, and email checks', async () => {
     setupEnhancementsDb({
       commander_members: [
-        { id: 'mem-erased', venue_id: VENUE_ID, first_name: 'REDACTED', last_name: 'ERASURE', notes: '[LAWFUL-ERASURE-TOMBSTONE:2026-12-01]' },
-        { id: 'mem-banned', venue_id: VENUE_ID, first_name: 'Bad', last_name: 'Actor', email: 'bad@example.com', membership_status: 'banned' },
-        { id: 'mem-linked', venue_id: VENUE_ID, first_name: 'Linked', last_name: 'Player', email: 'daniel@example.com', user_id: USER_EXISTING, membership_status: 'active' },
-        { id: 'mem-no-contact', venue_id: VENUE_ID, first_name: 'No', last_name: 'Contact', email: null, phone: null, membership_status: 'active' },
-        { id: 'mem-phone-only', venue_id: VENUE_ID, first_name: 'Phone', last_name: 'Only', email: null, phone: '7083870199', membership_status: 'active' },
-        { id: 'mem-other', venue_id: OTHER_VENUE_ID, first_name: 'Other', last_name: 'Club', email: 'other@example.com', membership_status: 'active' },
+        { id: MEM_ERASED_ID, venue_id: VENUE_ID, first_name: 'REDACTED', last_name: 'ERASURE', notes: '[LAWFUL-ERASURE-TOMBSTONE:2026-12-01]' },
+        { id: MEM_BANNED_ID, venue_id: VENUE_ID, first_name: 'Bad', last_name: 'Actor', email: 'bad@example.com', membership_status: 'banned' },
+        { id: MEM_LINKED_ID, venue_id: VENUE_ID, first_name: 'Linked', last_name: 'Player', email: 'daniel@example.com', user_id: USER_EXISTING, membership_status: 'active' },
+        { id: MEM_NO_CONTACT_ID, venue_id: VENUE_ID, first_name: 'No', last_name: 'Contact', email: null, phone: null, membership_status: 'active' },
+        { id: MEM_PHONE_ONLY_ID, venue_id: VENUE_ID, first_name: 'Phone', last_name: 'Only', email: null, phone: '7083870199', membership_status: 'active' },
+        { id: MEM_OTHER_ID, venue_id: OTHER_VENUE_ID, first_name: 'Other', last_name: 'Club', email: 'other@example.com', membership_status: 'active' },
       ],
     });
     const cashierHdr = await staffHeader(CASHIER);
 
-    const r405 = await call(resendInviteHandler, { method: 'GET', query: { id: 'mem-linked' }, headers: cashierHdr });
+    const r405 = await call(resendInviteHandler, { method: 'GET', query: { id: MEM_LINKED_ID }, headers: cashierHdr });
     expect(r405.statusCode).toBe(405);
     expect(r405.headers.allow).toEqual(['POST']);
     expect(r405.headers['cache-control']).toBe('private, no-store');
 
-    const r401 = await call(resendInviteHandler, { method: 'POST', query: { id: 'mem-linked' } });
+    const r401 = await call(resendInviteHandler, { method: 'POST', query: { id: MEM_LINKED_ID } });
     expect(r401.statusCode).toBe(401);
 
-    const rDealer = await call(resendInviteHandler, { method: 'POST', query: { id: 'mem-linked' }, headers: await staffHeader(DEALER) });
+    const rDealer = await call(resendInviteHandler, { method: 'POST', query: { id: MEM_LINKED_ID }, headers: await staffHeader(DEALER) });
     expect(rDealer.statusCode).toBe(403);
 
-    const rCross = await call(resendInviteHandler, { method: 'POST', query: { id: 'mem-other' }, headers: cashierHdr });
+    const rInvalidUuid = await call(resendInviteHandler, { method: 'POST', query: { id: 'not-a-uuid' }, headers: cashierHdr });
+    expect(rInvalidUuid.statusCode).toBe(400);
+
+    const rCross = await call(resendInviteHandler, { method: 'POST', query: { id: MEM_OTHER_ID }, headers: cashierHdr });
     expect(rCross.statusCode).toBe(403);
 
-    const r404 = await call(resendInviteHandler, { method: 'POST', query: { id: 'missing-id' }, headers: cashierHdr });
+    const r404 = await call(resendInviteHandler, { method: 'POST', query: { id: MEM_MISSING_ID }, headers: cashierHdr });
     expect(r404.statusCode).toBe(404);
 
-    const rErased = await call(resendInviteHandler, { method: 'POST', query: { id: 'mem-erased' }, headers: cashierHdr });
+    const rErased = await call(resendInviteHandler, { method: 'POST', query: { id: MEM_ERASED_ID }, headers: cashierHdr });
     expect(rErased.statusCode).toBe(409);
 
-    const rBanned = await call(resendInviteHandler, { method: 'POST', query: { id: 'mem-banned' }, headers: cashierHdr });
+    const rBanned = await call(resendInviteHandler, { method: 'POST', query: { id: MEM_BANNED_ID }, headers: cashierHdr });
     expect(rBanned.statusCode).toBe(403);
 
-    const rLinked = await call(resendInviteHandler, { method: 'POST', query: { id: 'mem-linked' }, headers: cashierHdr });
+    const rLinked = await call(resendInviteHandler, { method: 'POST', query: { id: MEM_LINKED_ID }, headers: cashierHdr });
     expect(rLinked.statusCode).toBe(409);
 
-    const rNoContact = await call(resendInviteHandler, { method: 'POST', query: { id: 'mem-no-contact' }, headers: cashierHdr });
+    const rNoContact = await call(resendInviteHandler, { method: 'POST', query: { id: MEM_NO_CONTACT_ID }, headers: cashierHdr });
     expect(rNoContact.statusCode).toBe(400);
 
-    const rPhoneOnly = await call(resendInviteHandler, { method: 'POST', query: { id: 'mem-phone-only' }, headers: cashierHdr });
+    const rPhoneOnly = await call(resendInviteHandler, { method: 'POST', query: { id: MEM_PHONE_ONLY_ID }, headers: cashierHdr });
     expect(rPhoneOnly.statusCode).toBe(400);
     expect(rPhoneOnly.body.error.code).toBe('EMAIL_REQUIRED');
   });
@@ -816,7 +848,7 @@ describe('4 & 5. POST /api/members/[id]/resend-invite, POST /api/members/enroll 
     const db = setupEnhancementsDb({
       commander_members: [
         {
-          id: 'mem-new-player',
+          id: MEM_NEW_PLAYER_ID,
           venue_id: VENUE_ID,
           first_name: 'Jane',
           last_name: 'Roe',
@@ -826,7 +858,7 @@ describe('4 & 5. POST /api/members/[id]/resend-invite, POST /api/members/enroll 
           membership_status: 'active',
         },
         {
-          id: 'mem-late-register',
+          id: MEM_LATE_REG_ID,
           venue_id: VENUE_ID,
           first_name: 'Daniel',
           last_name: 'Bekavac',
@@ -843,7 +875,7 @@ describe('4 & 5. POST /api/members/[id]/resend-invite, POST /api/members/enroll 
     // Case A: Unregistered player -> mints fresh hashed token, sends identical inviteUrl in email & SMS, never leaks token in JSON
     const resNew = await call(resendInviteHandler, {
       method: 'POST',
-      query: { id: 'mem-new-player' },
+      query: { id: MEM_NEW_PLAYER_ID },
       headers: cashierHdr,
       body: { send_sms: true },
     });
@@ -865,7 +897,7 @@ describe('4 & 5. POST /api/members/[id]/resend-invite, POST /api/members/enroll 
     // Case B: Existing Smarter.Poker user -> auto-links member, connects club, notifies via Email & SMS
     const resExisting = await call(resendInviteHandler, {
       method: 'POST',
-      query: { id: 'mem-late-register' },
+      query: { id: MEM_LATE_REG_ID },
       headers: cashierHdr,
       body: { send_sms: true },
     });
@@ -877,7 +909,7 @@ describe('4 & 5. POST /api/members/[id]/resend-invite, POST /api/members/enroll 
     expect(resExisting.body.data.sms_sent).toBe(true);
     expect(resExisting.body.data.member.user_id).toBe(USER_EXISTING);
     expect(resExisting.body.data.linked_profile.display_full_name).toBe('Daniel Bekavac');
-    expect(db.tables.commander_members.find((m) => m.id === 'mem-late-register').user_id).toBe(USER_EXISTING);
+    expect(db.tables.commander_members.find((m) => m.id === MEM_LATE_REG_ID).user_id).toBe(USER_EXISTING);
   });
 
   it('POST /api/members/enroll shares inviteUrl across email + SMS, respects send_sms: false, and reports suppression honestly', async () => {

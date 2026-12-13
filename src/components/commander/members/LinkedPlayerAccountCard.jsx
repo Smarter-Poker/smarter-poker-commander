@@ -9,6 +9,7 @@ import { Link2, Unlink, Search, Loader2, UserCheck, AlertTriangle, X, RefreshCw,
 import { SatinPanel, SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
+import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import useDebounce from '../../../hooks/useDebounce';
 
 function profileTitle(profile) {
@@ -34,11 +35,68 @@ function extractError(json, fallback) {
   return fallback;
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const NOTE_SELF_EXCLUSION_RE = /\[SELF_EXCLUSION:([^\]]+)\]/i;
+
+function hasActiveSelfExclusionNote(notes) {
+  const match = String(notes || '').match(NOTE_SELF_EXCLUSION_RE);
+  if (!match) return false;
+  const untilMatch = match[1].match(/(?:^|;)until=([^;]+)/i);
+  if (!untilMatch) return true;
+  const rawUntil = untilMatch[1].trim();
+  if (!rawUntil || rawUntil.toLowerCase() === 'permanent') return true;
+  const expMs = new Date(rawUntil).getTime();
+  return Number.isNaN(expMs) || expMs > Date.now();
+}
+
+function describeSmsOutcomeNote(data) {
+  if (!data || data.sms_sent) return null;
+  if (data.sms_suppressed || data.sms_reason === 'sms_suppressed') {
+    return 'SMS Skipped: Carrier Refused This Number';
+  }
+  if (data.sms_opted_out || data.sms_reason === 'sms_opted_out') {
+    return 'SMS Skipped: Number Opted Out';
+  }
+  if (data.sms_reason === 'sms_rate_limited') {
+    return 'SMS Skipped: Rate Limit Reached';
+  }
+  if (data.sms_reason === 'venue_sms_disabled') {
+    return 'SMS Skipped: Club SMS Notifications Disabled';
+  }
+  if (data.sms_reason === 'destination_blocked' || data.sms_reason === 'invalid_phone') {
+    return 'SMS Skipped: Unsupported Phone Number';
+  }
+  if (data.sms_reason === 'missing_phone') {
+    return 'SMS Skipped: No Phone Number On File';
+  }
+  if (data.sms_reason === 'sms_unconfigured') {
+    return 'SMS Unavailable On This Server';
+  }
+  if (data.sms_reason === 'skipped_by_staff') {
+    return 'SMS Invite Disabled By Staff';
+  }
+  if (
+    data.sms_reason === 'suppression_check_failed' ||
+    data.sms_reason === 'preferences_check_failed' ||
+    data.sms_reason === 'rate_limit_unavailable'
+  ) {
+    return 'SMS Skipped: Safety Check Unavailable';
+  }
+  if (data.sms_reason === 'invite_token_error') {
+    return 'SMS Skipped: Invite Token Unavailable';
+  }
+  if (data.sms_reason === 'sms_send_failed' || data.sms_reason === 'sms_network_error') {
+    return 'SMS Delivery Failed';
+  }
+  return null;
+}
+
 export default function LinkedPlayerAccountCard({
   member,
   linkedProfile,
   venueId,
   canManage = false,
+  isExcluded = false,
   requestConfirm,
   onUpdated,
   onLinked,
@@ -55,12 +113,33 @@ export default function LinkedPlayerAccountCard({
   const [resendingInvite, setResendingInvite] = useState(false);
   const [inviteFeedback, setInviteFeedback] = useState(null);
   const savingRef = useRef(false);
+  const resendingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const activeMemberIdRef = useRef(member?.id ?? null);
+  const resendReqIdRef = useRef(0);
   const inputRef = useRef(null);
+
+  activeMemberIdRef.current = member?.id ?? null;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    resendReqIdRef.current += 1;
+    resendingRef.current = false;
+    setResendingInvite(false);
+    setSendSms(Boolean(member?.phone));
+    setInviteFeedback(null);
+    setActionError('');
+  }, [member?.id]);
 
   useEffect(() => {
     setSendSms(Boolean(member?.phone));
-    setInviteFeedback(null);
-  }, [member?.id, member?.phone]);
+  }, [member?.phone]);
 
   useEffect(() => {
     if (pickerOpen && inputRef.current) {
@@ -126,19 +205,27 @@ export default function LinkedPlayerAccountCard({
   }, [pickerOpen, debouncedQuery, venueId]);
 
   const submitLinkChange = async (targetUserId, successText) => {
-    if (!member?.id || savingRef.current) return;
+    if (!member?.id || savingRef.current || resendingRef.current) return;
+    const reqMemberId = member.id;
     savingRef.current = true;
     setSaving(true);
     setActionError('');
     try {
-      const res = await commanderFetch(`/api/commander/members/${member.id}`, {
+      const res = await commanderFetch(`/api/commander/members/${reqMemberId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ user_id: targetUserId }),
       });
       const json = await readJson(res);
+      const isStaleMember = !mountedRef.current || activeMemberIdRef.current !== reqMemberId;
       if (!res.ok || !json?.success) {
-        setActionError(extractError(json, 'Could Not Update Player Account Link'));
+        if (!isStaleMember) {
+          setActionError(extractError(json, 'Could Not Update Player Account Link'));
+        }
+        return;
+      }
+      if (isStaleMember) {
+        broadcastChange('members');
         return;
       }
       const data = apiData(json);
@@ -153,10 +240,12 @@ export default function LinkedPlayerAccountCard({
         });
       }
     } catch (_err) {
-      setActionError('Network Error While Saving Player Account Link');
+      if (mountedRef.current && activeMemberIdRef.current === reqMemberId) {
+        setActionError('Network Error While Saving Player Account Link');
+      }
     } finally {
       savingRef.current = false;
-      setSaving(false);
+      if (mountedRef.current) setSaving(false);
     }
   };
 
@@ -182,17 +271,28 @@ export default function LinkedPlayerAccountCard({
   };
 
   const isLinked = Boolean(member?.user_id);
-  const isRestrictedMember = ['banned', 'suspended'].includes(String(member?.membership_status || '').toLowerCase());
+  const memberStatusLower = String(member?.membership_status || '').trim().toLowerCase();
+  const isRestrictedMember = Boolean(
+    isExcluded ||
+    ['banned', 'suspended', 'self_excluded'].includes(memberStatusLower) ||
+    hasActiveSelfExclusionNote(member?.notes)
+  );
+  const hasValidEmail = Boolean(member?.email && EMAIL_RE.test(String(member.email).trim()));
   const hasPhone = Boolean(member?.phone && String(member.phone).trim());
+  const canResendInvite = !isRestrictedMember && hasValidEmail;
 
   const handleResendInvite = async () => {
-    if (!member?.id || resendingInvite || savingRef.current) return;
+    if (!member?.id || !canResendInvite || resendingRef.current || savingRef.current) return;
+    const reqMemberId = member.id;
+    const reqId = resendReqIdRef.current + 1;
+    resendReqIdRef.current = reqId;
+    resendingRef.current = true;
     setResendingInvite(true);
     setActionError('');
     setInviteFeedback(null);
     try {
       const res = await commanderFetch(
-        `/api/commander/members/${encodeURIComponent(member.id)}/resend-invite`,
+        `/api/commander/members/${encodeURIComponent(reqMemberId)}/resend-invite`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -200,20 +300,29 @@ export default function LinkedPlayerAccountCard({
         },
       );
       const json = await readJson(res);
+      if (!mountedRef.current || activeMemberIdRef.current !== reqMemberId || resendReqIdRef.current !== reqId) {
+        return;
+      }
       if (!res.ok || !json?.success) {
         setActionError(extractError(json, 'Could Not Resend Smarter.Poker Invite'));
         return;
       }
       const data = apiData(json);
+      const smsNote = describeSmsOutcomeNote(data);
       if (data.mode === 'linked_existing') {
+        if (data.linked === false) {
+          setActionError(extractError(json, 'That Smarter.Poker Account Is Already Linked To Another Member At This Venue'));
+          return;
+        }
+        const notified = Boolean(data.email_sent || data.sms_sent);
         const msg = data.email_sent && data.sms_sent
           ? 'Existing Account Linked & Notified (Email & SMS)'
           : data.email_sent
             ? 'Existing Account Linked & Confirmation Emailed'
             : data.sms_sent
               ? 'Existing Account Linked & Confirmation Texted'
-              : 'Existing Account Linked & Club Added';
-        setInviteFeedback({ tone: 'ok', text: msg });
+              : 'Existing Account Linked, Notification Delivery Unavailable';
+        setInviteFeedback({ tone: notified ? 'ok' : 'warn', text: msg, note: smsNote });
         if (typeof onUpdated === 'function') {
           onUpdated({
             member: data.member || null,
@@ -234,22 +343,20 @@ export default function LinkedPlayerAccountCard({
           : data.sms_sent
             ? 'Smarter.Poker Invite Texted To Member'
             : 'Invite Refreshed, Delivery Unavailable Right Now';
-      const smsNote = !data.sms_sent && data.sms_suppressed
-        ? 'SMS Skipped: Carrier Refused This Number'
-        : !data.sms_sent && data.sms_reason === 'sms_opted_out'
-          ? 'SMS Skipped: Number Opted Out'
-          : !data.sms_sent && data.sms_reason === 'sms_rate_limited'
-            ? 'SMS Skipped: Rate Limit Reached'
-            : null;
       setInviteFeedback({
         tone: (data.email_sent || data.sms_sent) ? 'ok' : 'warn',
         text: mainMsg,
         note: smsNote,
       });
     } catch {
-      setActionError('Network Error While Resending Smarter.Poker Invite');
+      if (mountedRef.current && activeMemberIdRef.current === reqMemberId && resendReqIdRef.current === reqId) {
+        setActionError('Network Error While Resending Smarter.Poker Invite');
+      }
     } finally {
-      setResendingInvite(false);
+      if (resendReqIdRef.current === reqId) {
+        resendingRef.current = false;
+        if (mountedRef.current) setResendingInvite(false);
+      }
     }
   };
 
@@ -334,7 +441,7 @@ export default function LinkedPlayerAccountCard({
               <Link2 className="w-3.5 h-3.5 mr-1.5 inline" />
               Link Player Account
             </SatinButton>
-            {!isRestrictedMember && (
+            {canResendInvite && (
               <SatinButton
                 variant="secondary"
                 size="sm"
@@ -347,7 +454,7 @@ export default function LinkedPlayerAccountCard({
               </SatinButton>
             )}
           </div>
-          {!isRestrictedMember && hasPhone && (
+          {canResendInvite && hasPhone && (
             <label className="inline-flex items-center gap-2 text-xs text-[#BDD0E2] cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -358,6 +465,11 @@ export default function LinkedPlayerAccountCard({
               />
               <span>Also Text Link To Phone</span>
             </label>
+          )}
+          {!isRestrictedMember && !hasValidEmail && (
+            <p className="text-[11px] text-[#9FB3C8]">
+              Add A Valid Email Address To Send A Smarter.Poker Invite.
+            </p>
           )}
         </div>
       )}

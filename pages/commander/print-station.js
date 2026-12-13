@@ -9,7 +9,13 @@
  * - 80mm Thermal Print Test Receipt diagnostic & Web Audio new-job chime
  * - Quick Print Suite: Cash Game Seat Slip, Member Club Card w/ QR, IRS Form W-2G Receipt
  */
-import { buildMemberCardPrintHtml, autoPrintMemberCard, getMemberCardPrintPrefs } from '../../src/lib/commander/memberCardPrint';
+import {
+  buildMemberCardPrintHtml,
+  autoPrintMemberCard,
+  getMemberCardPrintPrefs,
+  setMemberCardPrintPrefs,
+  getCardCr80PhotoPref,
+} from '../../src/lib/commander/memberCardPrint';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Head from 'next/head';
@@ -179,8 +185,10 @@ function safeImageUrl(url) {
 
 export function buildMemberCardReceiptHtml(data = {}) {
   const venueName = data.venue_name || data.venueName || data.venue?.name || 'Poker Room';
+  const format = String(data.card_format || data.format || '80mm').trim().toLowerCase() === 'cr80' ? 'cr80' : '80mm';
   const theme = data.card_theme || data.cardTheme || getMemberCardPrintPrefs().theme || 'light';
-  const html = buildMemberCardPrintHtml(data, { venueName, format: '80mm', theme });
+  const includePhoto = data.include_photo !== undefined ? data.include_photo !== false : true;
+  const html = buildMemberCardPrintHtml(data, { venueName, format, theme, includePhoto });
   if (html) return html;
 
   // Legacy fallback only when an explicit safe data/https qrCodeUrl was provided without qr_code/member_number
@@ -204,6 +212,28 @@ export function buildMemberCardReceiptHtml(data = {}) {
   </div>`;
 
   return wrapThermalDoc('Member Club Card', body);
+}
+
+function buildMemberCardBatchHtml(receipts = []) {
+  const docs = receipts
+    .map((r) => buildMemberCardReceiptHtml(r))
+    .filter(Boolean);
+  if (docs.length === 0) return null;
+  if (docs.length === 1) return docs[0];
+
+  const firstStyleMatch = docs[0].match(/<style[^>]*>([\s\S]*?)<\/style>/i);
+  const sharedCss = firstStyleMatch ? firstStyleMatch[1] : '';
+  const bodies = docs.map((doc) => {
+    const m = doc.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+    return `<div class="card-batch-page">${m ? m[1] : doc}</div>`;
+  });
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>Member Club Cards (${docs.length})</title>
+<style>
+${sharedCss}
+html, body { height: auto !important; overflow: visible !important; }
+.card-batch-page { page-break-after: always; break-after: page; }
+.card-batch-page:last-child { page-break-after: auto; break-after: auto; }
+</style></head><body>${bodies.join('\n')}</body></html>`;
 }
 
 export function buildW2GReceiptHtml(data = {}) {
@@ -345,7 +375,7 @@ function buildHtmlForAnyJob(job) {
   const receipts = asArray(job?.payload?.receipts);
   const firstKind = receipts[0]?.receipt_kind;
   if (firstKind === 'cash_seat') return buildCashSeatReceiptHtml(receipts[0]);
-  if (firstKind === 'member_card') return buildMemberCardReceiptHtml(receipts[0]);
+  if (firstKind === 'member_card') return buildMemberCardBatchHtml(receipts);
   if (firstKind === 'w2g') return buildW2GReceiptHtml(receipts[0]);
   if (firstKind === 'test_slip') return buildTestReceiptHtml(receipts[0]);
   if (firstKind === 'cashier_receipt') return buildCashierReceiptHtml(receipts, { title: titleFor(job) });
@@ -798,6 +828,11 @@ export default function PrintStation() {
         })
       : [];
 
+    const isMemberCardJob = firstKind === 'member_card';
+    const cardFormat = isMemberCardJob
+      ? (String(firstReceipt?.card_format || firstReceipt?.format || '80mm').trim().toLowerCase() === 'cr80' ? 'cr80' : '80mm')
+      : null;
+
     const printRes = await autoPrintReceipt({
       html,
       thermalReceipts,
@@ -808,6 +843,12 @@ export default function PrintStation() {
       isReprint,
       openDrawer: firstKind === 'w2g' ? false : undefined,
       dedupeKey: !isReprint && job?.id ? `job:${job.id}` : '',
+      ...(isMemberCardJob
+        ? {
+            preferLabelPrinter: cardFormat !== 'cr80',
+            avoidThermalReceipt: cardFormat === 'cr80',
+          }
+        : {}),
     });
 
     const printed = Boolean(printRes?.printed);
@@ -1249,9 +1290,30 @@ export default function PrintStation() {
         const d = apiData(json);
         const m = d.member || {};
         const resolvedVenueName = m.venue?.name || venueName || 'Poker Room';
+        let prefs = getMemberCardPrintPrefs();
+        let venueTheme = d.member_card_theme;
+        if (venueTheme !== 'dark' && venueTheme !== 'light') {
+          try {
+            const sRes = await commanderFetch('/api/commander/settings');
+            if (sRes.ok) {
+              const sJson = await sRes.json().catch(() => null);
+              venueTheme = sJson?.data?.member_card_theme;
+            }
+          } catch { /* fall back to local prefs */ }
+        }
+        if (venueTheme === 'dark' || venueTheme === 'light') {
+          prefs = setMemberCardPrintPrefs({ theme: venueTheme });
+        }
+        const includePhoto = getCardCr80PhotoPref();
         const resPrint = await autoPrintMemberCard(
           { ...m, venue_name: resolvedVenueName },
-          { venueName: resolvedVenueName, format: '80mm', mode: 'auto' }
+          {
+            venueName: resolvedVenueName,
+            format: prefs.format,
+            mode: 'auto',
+            theme: prefs.theme,
+            includePhoto,
+          }
         );
         if (!resPrint?.printed) {
           setPopupBlocked(true);

@@ -13,6 +13,8 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { Printer, Search, Loader2, Users, AlertTriangle, CheckCircle2, Smartphone, ScanLine } from 'lucide-react';
 import useDebounce from '../../../hooks/useDebounce';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { getStaffData } from '../../../lib/commander/clientAuth';
+import { hasRole, PRINT_QUEUE_ROLES } from '../../../lib/commander/roleGuard';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 import { qrImageUrl } from '../../../lib/commander/qrSymbol';
 import { resolveEffectiveCardTheme } from '../../../lib/commander/memberCardPrint';
@@ -36,6 +38,7 @@ function splitClubLines(venueName) {
 export default function PrintMemberCardModal({
   venueId,
   venueName = '',
+  staffRole = null,
   initialPlayer = null,
   onClose,
   onNotify,
@@ -54,8 +57,17 @@ export default function PrintMemberCardModal({
   const [verifyScanInput, setVerifyScanInput] = useState('');
   const [verifyScanStatus, setVerifyScanStatus] = useState(null); // null | 'ok' | 'mismatch'
   const [copyingPass, setCopyingPass] = useState(false);
-  const hydratedIdsRef = useRef(new Set());
+  const hydratedMembersRef = useRef(new Map());
   const debouncedQuery = useDebounce(searchQuery, 300);
+
+  const canQueuePrintStation = useMemo(() => {
+    try {
+      const staffObj = staffRole ? { role: staffRole } : getStaffData();
+      return hasRole(staffObj, PRINT_QUEUE_ROLES);
+    } catch {
+      return false;
+    }
+  }, [staffRole]);
 
   // Check once-paired direct thermal printer & hydrate venue's saved card sticker theme on mount
   useEffect(() => {
@@ -101,15 +113,24 @@ export default function PrintMemberCardModal({
     return () => { active = false; };
   }, []);
 
-  // Hydrate qr_code, member_number, and photo fields from authoritative member detail endpoint when missing
+  // Hydrate qr_code, member_number, and effective_photo_url / linked_profile from authoritative member detail endpoint.
   useEffect(() => {
     if (!selectedMember?.id || !venueId) return;
     if (String(selectedMember.id).startsWith('wl-')) return;
     const needsQr = !selectedMember.qr_code;
-    const needsPhoto = selectedMember.effective_photo_url === undefined && selectedMember.photo_url === undefined;
+    const needsPhoto = selectedMember.effective_photo_url === undefined;
     if (!needsQr && !needsPhoto) return;
-    if (hydratedIdsRef.current.has(selectedMember.id) && !needsQr) return;
-    hydratedIdsRef.current.add(selectedMember.id);
+
+    const cached = hydratedMembersRef.current.get(selectedMember.id);
+    if (cached && (!needsQr || cached.qr_code)) {
+      setSelectedMember((prev) => (prev && prev.id === selectedMember.id
+        ? {
+            ...prev,
+            ...cached,
+          }
+        : prev));
+      return;
+    }
 
     let cancelled = false;
     (async () => {
@@ -124,21 +145,24 @@ export default function PrintMemberCardModal({
         if (!cancelled && json?.success) {
           const payload = apiData(json);
           const full = payload.member || payload;
-          if (full && (full.qr_code || full.member_number || full.effective_photo_url || full.photo_url)) {
-            setSelectedMember(prev => prev && prev.id === selectedMember.id
+          if (full) {
+            const hydratedPatch = {
+              qr_code: full.qr_code || selectedMember.qr_code || null,
+              member_number: full.member_number || selectedMember.member_number || null,
+              membership_tier: full.membership_tier || selectedMember.membership_tier || null,
+              phone: full.phone || selectedMember.phone || null,
+              photo_url: full.photo_url ?? selectedMember.photo_url ?? null,
+              effective_photo_url: full.effective_photo_url ?? null,
+              ...(payload.linked_profile ? { linked_profile: payload.linked_profile } : {}),
+              created_at: full.created_at || selectedMember.created_at || null,
+            };
+            hydratedMembersRef.current.set(selectedMember.id, hydratedPatch);
+            setSelectedMember((prev) => (prev && prev.id === selectedMember.id
               ? {
                   ...prev,
-                  qr_code: full.qr_code || prev.qr_code || null,
-                  member_number: full.member_number || prev.member_number || null,
-                  membership_tier: full.membership_tier || prev.membership_tier || null,
-                  phone: full.phone || prev.phone || null,
-                  photo_url: full.photo_url ?? prev.photo_url ?? null,
-                  effective_photo_url: full.effective_photo_url ?? prev.effective_photo_url ?? null,
-                  ...(payload.linked_profile ? { linked_profile: payload.linked_profile } : {}),
-                  created_at: full.created_at || prev.created_at || null,
+                  ...hydratedPatch,
                 }
-              : prev
-            );
+              : prev));
           }
         }
       } catch { /* keep existing member fields */ }
@@ -147,7 +171,7 @@ export default function PrintMemberCardModal({
       }
     })();
     return () => { cancelled = true; };
-  }, [selectedMember?.id, selectedMember?.qr_code, selectedMember?.effective_photo_url, selectedMember?.photo_url, venueId]);
+  }, [selectedMember?.id, selectedMember?.qr_code, selectedMember?.effective_photo_url, venueId]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -272,14 +296,14 @@ export default function PrintMemberCardModal({
     setPrinting(true);
     try {
       const res = await autoPrintMemberCard(selectedMember, {
-        venueName: venueName || 'SMARTER.POKER',
+        venueName: venueName || 'Smarter.Poker',
         format: printPrefs.format,
         mode: printPrefs.mode,
         theme: printPrefs.theme,
         density: printPrefs.density,
         copies: printPrefs.copies,
         includePhoto: includeCr80Photo,
-        queueFn: venueId ? async (receipt) => {
+        queueFn: canQueuePrintStation && venueId ? async (receipt) => {
           const qRes = await commanderFetch('/api/commander/print-jobs', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -438,11 +462,16 @@ export default function PrintMemberCardModal({
                 includeCr80Photo
                   ? 'bg-[#0C55C0] text-white'
                   : 'bg-[#132A42] text-[#BDD0E2]'
-              }`}
+              } ${printPrefs.format === '80mm' ? 'opacity-60' : ''}`}
             >
               Include Member Photo
             </button>
           </div>
+          {printPrefs.format === '80mm' && (
+            <p className="w-full text-[11px] text-[#9FB3C8]">
+              Member Photo Prints On CR80 Plastic Cards Only.
+            </p>
+          )}
           {printerConnected ? (
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F2F7FF]">
               <CheckCircle2 className="w-3.5 h-3.5 text-[#1054AE]" aria-hidden="true" />
