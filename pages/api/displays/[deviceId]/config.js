@@ -474,7 +474,7 @@ async function handlePatch(req, res, deviceId, staff) {
         ? srcRow.config
         : {};
       const CLONEABLE_KEYS = [
-        'orientation', 'rotation_deg', 'overscan_pct', 'text_scale', 'zone', 'dim_mode',
+        'orientation', 'rotation_deg', 'overscan_pct', 'text_scale', 'zone', 'dim_mode', 'theme_override',
         'tv_schedule', 'standard', 'audio_chimes', 'voice_callouts', 'audio_profile',
         'sync_playlist', 'playlist_offset', 'stream_overlay', 'custom_slides',
       ];

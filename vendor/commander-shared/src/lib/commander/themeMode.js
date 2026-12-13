@@ -127,6 +127,9 @@ export function describeAutoScheduleStatus(venueConfig, nowDate = new Date(), ti
   };
 }
 
+export const THEME_COOKIE_RESET_VALUE = 'reset';
+export const THEME_COOKIE_RESET_MAX_AGE = 86400;
+
 export function classifyThemeRoute(pathname) {
   const p = String(pathname || '');
   if (
@@ -142,6 +145,7 @@ export function classifyThemeRoute(pathname) {
   if (
     p === '/commander/lobby'
     || p === '/commander/my-promos'
+    || p === '/commander/verify-receipt'
     || p.startsWith('/commander/check-in/')
     || p.startsWith('/commander/waitlist/status/')
     || p === '/commander/tournaments/[id]/public'
@@ -217,18 +221,28 @@ function postThemeBroadcast(detail) {
   } catch { /* BroadcastChannel unavailable */ }
 }
 
-export function readThemeCookie() {
+function readRawThemeCookie() {
   if (typeof document === 'undefined' || typeof document.cookie !== 'string') return null;
   const parts = document.cookie.split(';');
+  let found = null;
   for (const rawPart of parts) {
     const idx = rawPart.indexOf('=');
     if (idx < 0) continue;
     const key = rawPart.slice(0, idx).trim();
     if (key === THEME_COOKIE_NAME) {
       const val = decodeURIComponent(rawPart.slice(idx + 1).trim()).toLowerCase();
-      if (val === 'dark' || val === 'light' || val === 'auto') return val;
+      if (val === 'dark' || val === 'light' || val === 'auto' || val === THEME_COOKIE_RESET_VALUE) {
+        found = val;
+        if (val !== THEME_COOKIE_RESET_VALUE) return val;
+      }
     }
   }
+  return found;
+}
+
+export function readThemeCookie() {
+  const raw = readRawThemeCookie();
+  if (raw === 'dark' || raw === 'light' || raw === 'auto') return raw;
   return null;
 }
 
@@ -247,6 +261,11 @@ export function writeThemeCookie(mode) {
   if (isSmarterDomain) attrs.push('Domain=.smarter.poker');
   if (isHttps) attrs.push('Secure');
   try {
+    if (isSmarterDomain) {
+      const expireHost = [`${THEME_COOKIE_NAME}=`, 'Path=/', 'Max-Age=0', 'SameSite=Lax'];
+      if (isHttps) expireHost.push('Secure');
+      document.cookie = expireHost.join('; ');
+    }
     document.cookie = attrs.join('; ');
   } catch { /* cookie write blocked */ }
 }
@@ -256,13 +275,23 @@ export function clearThemeCookie() {
   const host = typeof window !== 'undefined' ? window.location.hostname : '';
   const isSmarterDomain = host === 'smarter.poker' || host.endsWith('.smarter.poker');
   const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
-  const base = [`${THEME_COOKIE_NAME}=`, 'Path=/', 'Max-Age=0', 'SameSite=Lax'];
-  if (isHttps) base.push('Secure');
+  const sentinel = [
+    `${THEME_COOKIE_NAME}=${THEME_COOKIE_RESET_VALUE}`,
+    'Path=/',
+    `Max-Age=${THEME_COOKIE_RESET_MAX_AGE}`,
+    'SameSite=Lax',
+  ];
+  if (isSmarterDomain) sentinel.push('Domain=.smarter.poker');
+  if (isHttps) sentinel.push('Secure');
   try {
-    document.cookie = base.join('; ');
+    // Expire any stale host-only cookie first so the cross-subdomain reset
+    // sentinel is never shadowed, and so sibling subdomains purge stale localStorage.
     if (isSmarterDomain) {
-      document.cookie = [...base, 'Domain=.smarter.poker'].join('; ');
+      const expireHost = [`${THEME_COOKIE_NAME}=`, 'Path=/', 'Max-Age=0', 'SameSite=Lax'];
+      if (isHttps) expireHost.push('Secure');
+      document.cookie = expireHost.join('; ');
     }
+    document.cookie = sentinel.join('; ');
   } catch { /* cookie write blocked */ }
 }
 
@@ -279,18 +308,25 @@ export function normalizeTimeZone(raw) {
 }
 
 export function readStoredThemeMode() {
-  // Check the cross-subdomain (.smarter.poker) cookie FIRST so toggling on
-  // smarter.poker/commander/* or commander.smarter.poker always propagates
-  // cleanly in both directions without being shadowed by stale origin-local
-  // localStorage. Fall back to localStorage when cookies are absent/blocked.
-  const cookieMode = readThemeCookie();
-  if (cookieMode) {
+  // Check the cross-subdomain (.smarter.poker) cookie FIRST so toggling or
+  // resetting on smarter.poker or commander.smarter.poker propagates cleanly in
+  // both directions without being shadowed by stale origin-local localStorage.
+  const rawCookie = readRawThemeCookie();
+  if (rawCookie === THEME_COOKIE_RESET_VALUE) {
     try {
-      if (typeof localStorage !== 'undefined' && localStorage.getItem(THEME_STORAGE_KEY) !== cookieMode) {
-        localStorage.setItem(THEME_STORAGE_KEY, cookieMode);
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(THEME_STORAGE_KEY);
       }
     } catch { /* storage unavailable */ }
-    return cookieMode;
+    return null;
+  }
+  if (rawCookie) {
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage.getItem(THEME_STORAGE_KEY) !== rawCookie) {
+        localStorage.setItem(THEME_STORAGE_KEY, rawCookie);
+      }
+    } catch { /* storage unavailable */ }
+    return rawCookie;
   }
   try {
     if (typeof localStorage !== 'undefined') {
@@ -486,15 +522,20 @@ export function applyThemeToDocument(effectiveTheme, mode = null, options = {}) 
   if (mode) root.dataset.sdThemeMode = normalizeThemeMode(mode);
   root.style.colorScheme = theme;
 
+  const highContrastActive = typeof options.highContrast === 'boolean'
+    ? options.highContrast
+    : root.dataset.sdContrast === 'high';
   if (typeof options.highContrast === 'boolean') {
     if (options.highContrast) root.dataset.sdContrast = 'high';
     else delete root.dataset.sdContrast;
   }
 
+  // Daylight High-Contrast Boost always takes precedence over overnight
+  // low-glare dimming so the two modes never fight each other.
   if (typeof options.nightDim === 'boolean') {
-    if (theme === 'dark' && options.nightDim) root.dataset.sdNightDim = 'true';
+    if (theme === 'dark' && options.nightDim && !highContrastActive) root.dataset.sdNightDim = 'true';
     else delete root.dataset.sdNightDim;
-  } else if (theme !== 'dark') {
+  } else if (theme !== 'dark' || highContrastActive) {
     delete root.dataset.sdNightDim;
   }
 
@@ -547,9 +588,10 @@ export function syncCurrentDocumentTheme({
     tvDeviceOverride: resolvedTvOverride,
     timeZone: resolvedTimeZone,
   });
-  const nightDimActive = readNightDim() || Boolean(venue?.night_dim === true);
+  const highContrastActive = readHighContrast();
+  const nightDimActive = !highContrastActive && (readNightDim() || Boolean(venue?.night_dim === true));
   return applyThemeToDocument(effective, mode || effective, {
-    highContrast: readHighContrast(),
+    highContrast: highContrastActive,
     nightDim: nightDimActive,
   });
 }
@@ -561,12 +603,13 @@ export function getThemeDiagnosticsSnapshot(pathname = null) {
   const effectiveTheme = typeof document !== 'undefined'
     ? (document.documentElement?.dataset?.sdTheme || 'dark')
     : 'dark';
+  const highContrast = readHighContrast();
   return {
     effectiveTheme,
     storedOverride,
     hasExplicitOverride: storedOverride !== null,
-    highContrast: readHighContrast(),
-    nightDim: readNightDim() || Boolean(venue?.night_dim === true),
+    highContrast,
+    nightDim: !highContrast && (readNightDim() || Boolean(venue?.night_dim === true)),
     tvDeviceOverride: readTvThemeOverride(),
     venueDefault: venue?.default_theme || 'dark',
     displayTheme: venue?.display_theme || 'dark',
@@ -581,10 +624,11 @@ export function getThemeDiagnosticsSnapshot(pathname = null) {
  * paints directly in Light or Dark Mode with zero flash of wrong theme.
  *
  * Mirrors resolveEffectiveTheme() exactly (including ?theme=reset recovery,
- * cross-subdomain cookie precedence, per-TV hardware overrides, TV/kiosk/public
- * route classification, venue auto_schedule with room time_zone, and overnight
- * night_dim glare reduction).
+ * cross-subdomain sp_theme=reset sentinel purging stale localStorage, cookie
+ * precedence, per-TV hardware overrides, TV/kiosk/public route classification,
+ * venue auto_schedule with room time_zone, pre-paint high-contrast boot, and
+ * overnight night_dim glare reduction).
  */
 export function buildThemeBootScript() {
-  return `(function(){try{var p=location.pathname||"";var tv=p.indexOf("/commander/displays/")===0||/\\/commander\\/tournaments\\/[^/]+\\/(?:clock|seating|structure)-display$/.test(p);var pub=p==="/commander/lobby"||p==="/commander/my-promos"||p.indexOf("/commander/check-in/")===0||p.indexOf("/commander/waitlist/status/")===0||/\\/commander\\/tournaments\\/[^/]+\\/public$/.test(p);var kiosk=p==="/commander/kiosk";var sp=new URLSearchParams(location.search);var q=(sp.get("theme")||"").toLowerCase();if(q==="reset"){try{localStorage.removeItem("${THEME_STORAGE_KEY}");}catch(e){}try{var h=location.hostname||"",sd=h==="smarter.poker"||h.slice(-14)===".smarter.poker",sc=location.protocol==="https:"?"; Secure":"";document.cookie="${THEME_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax"+sc;if(sd)document.cookie="${THEME_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax; Domain=.smarter.poker"+sc;}catch(e){}try{sp.delete("theme");var ns=sp.toString();history.replaceState(null,"",location.pathname+(ns?"?"+ns:"")+(location.hash||""));}catch(e){}q="";}var m=null;var c=document.cookie.match(/(?:^|;\\s*)${THEME_COOKIE_NAME}=(light|dark|auto)(?:;|$)/);if(c){m=c[1];try{if(localStorage.getItem("${THEME_STORAGE_KEY}")!==m)localStorage.setItem("${THEME_STORAGE_KEY}",m);}catch(e){}}if(!m){try{var ls=localStorage.getItem("${THEME_STORAGE_KEY}");if(ls==="light"||ls==="dark"||ls==="auto")m=ls;}catch(e){}}var v=null;try{var vr=localStorage.getItem("${VENUE_THEME_CACHE_KEY}");if(vr)v=JSON.parse(vr);}catch(e){}var tvO=null;try{var tr=localStorage.getItem("${TV_THEME_OVERRIDE_KEY}");if(tr==="light"||tr==="dark")tvO=tr;}catch(e){}var os=false;try{os=window.matchMedia&&window.matchMedia("(prefers-color-scheme: light)").matches;}catch(e){}var sch=null;if(v&&v.auto_schedule&&v.auto_schedule.enabled===true){var lsA=String(v.auto_schedule.light_start||"07:00").split(":"),dsA=String(v.auto_schedule.dark_start||"18:00").split(":");var st=(+lsA[0]*60)+(+lsA[1]||0),en=(+dsA[0]*60)+(+dsA[1]||0);if(st===en){sch=false;}else{var d=new Date(),hr=d.getHours(),mn=d.getMinutes();try{if(v.time_zone){var ps=new Intl.DateTimeFormat("en-US",{hour:"2-digit",minute:"2-digit",hourCycle:"h23",timeZone:v.time_zone}).formatToParts(d);for(var i=0;i<ps.length;i++){if(ps[i].type==="hour")hr=+ps[i].value;if(ps[i].type==="minute")mn=+ps[i].value;}}}catch(e){}var nw=((hr%24)*60)+(mn%60);sch=st<en?(nw>=st&&nw<en):(nw>=st||nw<en);}}var av=sch!==null?(sch?"light":"dark"):(os?"light":"dark");var uv=sch!==null?(sch?"light":"dark"):(v&&v.default_theme==="light"?"light":"dark");var t="dark";if(q==="light"||q==="dark"){t=q;}else if(tv){t=tvO?tvO:(v&&v.display_theme==="light"?"light":(v&&v.display_theme==="follow"?(m==="light"||m==="dark"?m:(m==="auto"?av:uv)):"dark"));}else if(kiosk&&v&&(v.kiosk_theme==="light"||v.kiosk_theme==="dark")){t=v.kiosk_theme;}else if(pub){t=m==="light"||m==="dark"?m:(os?"light":(v&&v.default_theme==="light"?"light":"dark"));}else if(m==="light"||m==="dark"){t=m;}else if(m==="auto"){t=av;}else{t=uv;}var r=document.documentElement;r.dataset.sdTheme=t;r.dataset.sdThemeMode=m||t;r.style.colorScheme=t;var nd=false;try{nd=localStorage.getItem("${NIGHT_DIM_STORAGE_KEY}")==="1"||Boolean(v&&v.night_dim===true);}catch(e){}if(t==="dark"&&nd){r.dataset.sdNightDim="true";}else{delete r.dataset.sdNightDim;}var mt=document.querySelector('meta[name="theme-color"]');if(!mt&&document.head&&document.createElement){mt=document.createElement("meta");mt.setAttribute("name","theme-color");document.head.appendChild(mt);}if(mt)mt.setAttribute("content",t==="light"?"${THEME_META_COLORS.light}":"${THEME_META_COLORS.dark}");}catch(e){}})();`;
+  return `(function(){try{var p=location.pathname||"";var tv=p.indexOf("/commander/displays/")===0||/\\/commander\\/tournaments\\/[^/]+\\/(?:clock|seating|structure)-display$/.test(p);var pub=p==="/commander/lobby"||p==="/commander/my-promos"||p==="/commander/verify-receipt"||p.indexOf("/commander/check-in/")===0||p.indexOf("/commander/waitlist/status/")===0||/\\/commander\\/tournaments\\/[^/]+\\/public$/.test(p);var kiosk=p==="/commander/kiosk";var sp=new URLSearchParams(location.search);var q=(sp.get("theme")||"").toLowerCase();if(q==="reset"){try{localStorage.removeItem("${THEME_STORAGE_KEY}");}catch(e){}try{var h=location.hostname||"",sd=h==="smarter.poker"||h.slice(-14)===".smarter.poker",sc=location.protocol==="https:"?"; Secure":"";if(sd)document.cookie="${THEME_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax"+sc;document.cookie="${THEME_COOKIE_NAME}=${THEME_COOKIE_RESET_VALUE}; Path=/; Max-Age=${THEME_COOKIE_RESET_MAX_AGE}; SameSite=Lax"+(sd?"; Domain=.smarter.poker":"")+sc;}catch(e){}try{sp.delete("theme");var ns=sp.toString();history.replaceState(null,"",location.pathname+(ns?"?"+ns:"")+(location.hash||""));}catch(e){}q="";}var m=null,cr=false;var c=document.cookie.match(/(?:^|;\\s*)${THEME_COOKIE_NAME}=(light|dark|auto|${THEME_COOKIE_RESET_VALUE})(?:;|$)/);if(c){if(c[1]==="${THEME_COOKIE_RESET_VALUE}"){cr=true;try{localStorage.removeItem("${THEME_STORAGE_KEY}");}catch(e){}}else{m=c[1];try{if(localStorage.getItem("${THEME_STORAGE_KEY}")!==m)localStorage.setItem("${THEME_STORAGE_KEY}",m);}catch(e){}}}if(!m&&!cr){try{var ls=localStorage.getItem("${THEME_STORAGE_KEY}");if(ls==="light"||ls==="dark"||ls==="auto")m=ls;}catch(e){}}var v=null;try{var vr=localStorage.getItem("${VENUE_THEME_CACHE_KEY}");if(vr)v=JSON.parse(vr);}catch(e){}var tvO=null;try{var tr=localStorage.getItem("${TV_THEME_OVERRIDE_KEY}");if(tr==="light"||tr==="dark")tvO=tr;}catch(e){}var os=false;try{os=window.matchMedia&&window.matchMedia("(prefers-color-scheme: light)").matches;}catch(e){}var sch=null;if(v&&v.auto_schedule&&v.auto_schedule.enabled===true){var lsA=String(v.auto_schedule.light_start||"07:00").split(":"),dsA=String(v.auto_schedule.dark_start||"18:00").split(":");var st=(+lsA[0]*60)+(+lsA[1]||0),en=(+dsA[0]*60)+(+dsA[1]||0);if(st===en){sch=false;}else{var d=new Date(),hr=d.getHours(),mn=d.getMinutes();try{if(v.time_zone){var ps=new Intl.DateTimeFormat("en-US",{hour:"2-digit",minute:"2-digit",hourCycle:"h23",timeZone:v.time_zone}).formatToParts(d);for(var i=0;i<ps.length;i++){if(ps[i].type==="hour")hr=+ps[i].value;if(ps[i].type==="minute")mn=+ps[i].value;}}}catch(e){}var nw=((hr%24)*60)+(mn%60);sch=st<en?(nw>=st&&nw<en):(nw>=st||nw<en);}}var av=sch!==null?(sch?"light":"dark"):(os?"light":"dark");var uv=sch!==null?(sch?"light":"dark"):(v&&v.default_theme==="light"?"light":"dark");var t="dark";if(q==="light"||q==="dark"){t=q;}else if(tv){t=tvO?tvO:(v&&v.display_theme==="light"?"light":(v&&v.display_theme==="follow"?(m==="light"||m==="dark"?m:(m==="auto"?av:uv)):"dark"));}else if(kiosk&&v&&(v.kiosk_theme==="light"||v.kiosk_theme==="dark")){t=v.kiosk_theme;}else if(pub){t=m==="light"||m==="dark"?m:(os?"light":(v&&v.default_theme==="light"?"light":"dark"));}else if(m==="light"||m==="dark"){t=m;}else if(m==="auto"){t=av;}else{t=uv;}var r=document.documentElement;r.dataset.sdTheme=t;r.dataset.sdThemeMode=m||t;r.style.colorScheme=t;var hc=false;try{hc=localStorage.getItem("${HIGH_CONTRAST_STORAGE_KEY}")==="1";}catch(e){}if(hc){r.dataset.sdContrast="high";}else{delete r.dataset.sdContrast;}var nd=false;try{nd=localStorage.getItem("${NIGHT_DIM_STORAGE_KEY}")==="1"||Boolean(v&&v.night_dim===true);}catch(e){}if(t==="dark"&&nd&&!hc){r.dataset.sdNightDim="true";}else{delete r.dataset.sdNightDim;}var mt=document.querySelector('meta[name="theme-color"]');if(!mt&&document.head&&document.createElement){mt=document.createElement("meta");mt.setAttribute("name","theme-color");document.head.appendChild(mt);}if(mt)mt.setAttribute("content",t==="light"?"${THEME_META_COLORS.light}":"${THEME_META_COLORS.dark}");}catch(e){}})();`;
 }

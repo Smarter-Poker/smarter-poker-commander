@@ -2,14 +2,16 @@
  * Club Commander Light Mode + Dark Mode System — Unit & Wiring Contract Tests (2026-12-13)
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import {
   THEME_STORAGE_KEY,
   THEME_COOKIE_NAME,
+  THEME_COOKIE_RESET_VALUE,
   VENUE_THEME_CACHE_KEY,
   TV_THEME_OVERRIDE_KEY,
+  HIGH_CONTRAST_STORAGE_KEY,
   NIGHT_DIM_STORAGE_KEY,
   THEME_CHANGE_EVENT,
   THEME_META_COLORS,
@@ -32,7 +34,7 @@ import {
 import { buildDisplayEmbedUrl, buildDisplayEmbedSnippet } from '../../src/lib/commander/displayPrefs.js';
 import { buildInitialVenueThemeConfig, registrationFieldError } from '../../pages/api/create-subscription.js';
 import { onboardingFieldError } from '../../pages/api/onboarding/request.js';
-import { classifyAppThemeRoute } from '../../src/components/commander/shared/ThemeSyncBridge.jsx';
+import { classifyAppThemeRoute, isTrustedThemeOrigin } from '../../src/components/commander/shared/ThemeSyncBridge.jsx';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -141,8 +143,9 @@ describe('Wiring, zero-FOUC boot, print isolation, and dual-drawer parity', () =
     expect(doc).not.toContain('dangerouslySetInnerHTML');
     const staticBoot = read('public/scripts/theme-boot.js').trim();
     expect(staticBoot).toContain('p==="/commander/verify-receipt"');
-    expect(staticBoot.replace('||p==="/commander/verify-receipt"', '')).toBe(buildThemeBootScript());
+    expect(staticBoot).toBe(buildThemeBootScript());
     expect(staticBoot).toContain('dataset.sdTheme');
+    expect(classifyThemeRoute('/commander/verify-receipt')).toBe('public');
     expect(classifyAppThemeRoute('/commander/verify-receipt')).toBe('public');
     expect(classifyAppThemeRoute('/commander/dashboard')).toBe('staff');
     expect(classifyAppThemeRoute('/commander/displays/waitlist')).toBe('tv');
@@ -378,10 +381,145 @@ describe('Wiring, zero-FOUC boot, print isolation, and dual-drawer parity', () =
     expect(dr).toContain('background: var(--sd-surface-base');
     expect(dr).not.toContain('.dr-page { min-height: 100vh; background: #040D18;');
 
-    // Static boot script covers per-TV override and night_dim pre-paint
+    // Static boot script covers per-TV override, high_contrast, night_dim, and cross-subdomain reset sentinel pre-paint
     const staticBoot = read('public/scripts/theme-boot.js').trim();
     expect(staticBoot).toContain(TV_THEME_OVERRIDE_KEY);
+    expect(staticBoot).toContain(HIGH_CONTRAST_STORAGE_KEY);
     expect(staticBoot).toContain(NIGHT_DIM_STORAGE_KEY);
-    expect(staticBoot).toContain('reset');
+    expect(staticBoot).toContain(THEME_COOKIE_RESET_VALUE);
+  });
+
+  it('hardens Wave 3 forensic fixes: trusted embed origins, venue-keyed cache, settings isolation, TV clone, Night Shift switch, and complete dark-surface Light Mode CSS coverage', () => {
+    // 1. Cross-origin iframe postMessage trust boundary
+    expect(isTrustedThemeOrigin('https://smarter.poker')).toBe(true);
+    expect(isTrustedThemeOrigin('https://commander.smarter.poker')).toBe(true);
+    expect(isTrustedThemeOrigin('http://localhost:3000')).toBe(true);
+    expect(isTrustedThemeOrigin('http://127.0.0.1:3000')).toBe(true);
+    expect(isTrustedThemeOrigin('http://smarter.poker')).toBe(false);
+    expect(isTrustedThemeOrigin('https://evil-smarter.poker')).toBe(false);
+    expect(isTrustedThemeOrigin('https://example.com')).toBe(false);
+    expect(isTrustedThemeOrigin('')).toBe(false);
+
+    // 2. Venue/staff-keyed hydration cache + origin guard in ThemeSyncBridge
+    const bridge = read('src/components/commander/shared/ThemeSyncBridge.jsx');
+    expect(bridge).toContain('getActiveCredentialIdentity');
+    expect(bridge).toContain('isVenueHydrationFresh');
+    expect(bridge).toContain('isTrustedThemeOrigin(event?.origin)');
+
+    // 3. Settings PUT strips staff_theme_prefs from incomingDeskRaw so room saves never clobber staff prefs
+    const settingsApi = read('pages/api/settings.js');
+    expect(settingsApi).toContain('staff_theme_prefs: _omitStp');
+
+    // 4. TV clone_from preserves per-TV theme_override
+    const dispApi = read('pages/api/displays/[deviceId]/config.js');
+    expect(dispApi).toMatch(/CLONEABLE_KEYS\s*=\s*\[[\s\S]*?'theme_override'/);
+
+    // 5. AppearanceThemePanel Night Shift switch stays toggleable and computes combined state
+    const panel = read('src/components/commander/settings/AppearanceThemePanel.jsx');
+    expect(panel).not.toContain('disabled={disabled && !localNightDim}');
+    expect(panel).toContain('const currentOn = Boolean(norm.night_dim || localNightDim);');
+
+    // 6. Light Mode CSS regression guards for all 6 contrast classes uncovered in 93-route sweep
+    const lightCss = read('styles/commander-light-mode.css');
+    expect(lightCss).toContain('.cmd-device-key:not([data-tone="primary"]):not([data-tone="danger"]):not([aria-pressed="true"])');
+    expect(lightCss).toContain('background: var(--sd-danger-key);');
+    expect(lightCss).toContain('.ca-seat-box, .ca-seat-box *');
+    expect(lightCss).toContain('[class*="text-white/"]');
+    expect(lightCss).toContain('[style*="background: rgba(19, 42, 66"]');
+    expect(lightCss).toContain('.from-\\[\\#0C55C0\\], .from-\\[\\#0C55C0\\] *');
+    expect(lightCss).toContain('.via-\\[\\#1054AE\\], .via-\\[\\#1054AE\\] *');
+    expect(lightCss).toContain('[class*="bg-[#0F1D32]/"]');
+    expect(lightCss).toContain('.text-\\[\\#8FA8C2\\]');
+    expect(lightCss).toContain('.text-\\[\\#9CA3AF\\]');
+    expect(lightCss).toContain('[style*="color: rgb(239, 68, 68)"]');
+    expect(lightCss).toContain('color: #eaf3ff;');
+
+    // Entry shell secondaryAction/oauthAction everywhere in .shell (including .hero) must use dark ink over light --sd-control
+    const entryCss = read('src/components/commander/auth/CommanderEntryShell.module.css');
+    expect(entryCss).toContain(':global(html[data-sd-theme="light"]) .shell :is(.secondaryAction, .oauthAction)');
+
+    // 7. Static boot script purges zombie localStorage on sp_theme=reset and enforces highContrast > nightDim
+    const staticBoot = read('public/scripts/theme-boot.js').trim();
+    const runBoot = ({ cookie = '', lsTheme = null, highContrast = false, nightDim = false }) => {
+      const store = new Map();
+      if (lsTheme !== null) store.set(THEME_STORAGE_KEY, lsTheme);
+      if (highContrast) store.set(HIGH_CONTRAST_STORAGE_KEY, '1');
+      if (nightDim) store.set(NIGHT_DIM_STORAGE_KEY, '1');
+      const root = { dataset: {}, style: {} };
+      const meta = { content: '#040D18', setAttribute(k, v) { if (k === 'content') this.content = v; } };
+      vm.runInNewContext(staticBoot, {
+        Date,
+        Intl,
+        URLSearchParams,
+        location: { pathname: '/commander/dashboard', search: '', hash: '', hostname: 'commander.smarter.poker', protocol: 'https:' },
+        history: { replaceState: () => {} },
+        document: { cookie, documentElement: root, querySelector: () => meta },
+        localStorage: {
+          getItem: (k) => (store.has(k) ? store.get(k) : null),
+          setItem: (k, v) => { store.set(k, String(v)); },
+          removeItem: (k) => { store.delete(k); },
+        },
+        window: { matchMedia: () => ({ matches: false }) },
+      });
+      return {
+        sdTheme: root.dataset.sdTheme,
+        sdContrast: root.dataset.sdContrast || null,
+        sdNightDim: root.dataset.sdNightDim || null,
+        lsAfter: store.has(THEME_STORAGE_KEY) ? store.get(THEME_STORAGE_KEY) : null,
+      };
+    };
+    expect(runBoot({ cookie: `${THEME_COOKIE_NAME}=${THEME_COOKIE_RESET_VALUE}`, lsTheme: 'light' })).toEqual({
+      sdTheme: 'dark',
+      sdContrast: null,
+      sdNightDim: null,
+      lsAfter: null,
+    });
+    expect(runBoot({ lsTheme: 'dark', highContrast: true, nightDim: true })).toEqual({
+      sdTheme: 'dark',
+      sdContrast: 'high',
+      sdNightDim: null,
+      lsAfter: 'dark',
+    });
+
+    // 8. Codebase-wide law: every dark-surface Tailwind bg-[#XXXXXX] class in Commander
+    //    pages/components must be covered in styles/commander-light-mode.css (prevents future
+    //    PRs from introducing dark cards whose text inverts to unreadable dark-on-dark).
+    const walkJs = (dir) => {
+      const out = [];
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) out.push(...walkJs(full));
+        else if (/\.(js|jsx|ts|tsx)$/.test(entry.name)) out.push(full);
+      }
+      return out;
+    };
+    const relLum = (hex) => {
+      const r = parseInt(hex.slice(0, 2), 16) / 255;
+      const g = parseInt(hex.slice(2, 4), 16) / 255;
+      const b = parseInt(hex.slice(4, 6), 16) / 255;
+      const lin = (c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    };
+    // Saturated accent fills (cobalt blues, reds, blacks/kiosk) that intentionally keep white text
+    const ACCENT_HEXES = new Set([
+      '000000', '0C55C0', '1054AE', '0A4AA8', '07377E', '1565D0', '166FE5', '1D4ED8', '2563EB',
+      'EF4444', 'DC2626', 'B91C1C',
+    ]);
+    const uncovered = new Set();
+    const files = [
+      ...walkJs(join(ROOT, 'pages/commander')),
+      ...walkJs(join(ROOT, 'src/components/commander')),
+    ];
+    for (const file of files) {
+      const src = readFileSync(file, 'utf8');
+      for (const m of src.matchAll(/\bbg-\[#([0-9A-Fa-f]{6})\](?![/\d])/g)) {
+        const hex = m[1].toUpperCase();
+        if (ACCENT_HEXES.has(hex)) continue;
+        if (relLum(hex) < 0.08 && !lightCss.toUpperCase().includes(`BG-\\[\\#${hex}\\]`)) {
+          uncovered.add(`#${hex}`);
+        }
+      }
+    }
+    expect([...uncovered].sort()).toEqual([]);
   });
 });
