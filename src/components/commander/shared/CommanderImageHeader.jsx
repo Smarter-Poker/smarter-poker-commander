@@ -31,9 +31,7 @@ const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
 export default function CommanderImageHeader({ title: layoutTitle }) {
   const router = useRouter();
   const host = usePageHelpHost();
-  const base = pageHeaderFor(router && router.pathname);
-  const scene = base?.artByTitle?.[cleanLayoutTitle(layoutTitle)];
-  const entry = scene ? { ...base, art: scene } : base;
+  const entry = pageHeaderFor(router && router.pathname);
   if (!entry) return null;
 
   const dynamicTitle = entry.useLayoutTitle ? cleanLayoutTitle(layoutTitle) : '';
@@ -42,13 +40,16 @@ export default function CommanderImageHeader({ title: layoutTitle }) {
   const toolSeal = entry.toolSealByTitle?.[title] || entry.toolSeal;
   const seal = toolSeal ? `${ASSET_PREFIX}/images/commander/poker-tools/${toolSeal}.webp` : `${asset}-seal.webp`;
   const help = (host && host.registered) || {};
-  const sceneWidth = HEADER_SCENE_640[entry.art];
+  // A compact alternate photo can share this frame without loading the route's default scene.
+  const photo = entry.sceneByTitle?.[title];
+  const sceneAsset = photo ? `${ASSET_PREFIX}/images/smarterdesign/headers/${photo}` : `${asset}-scene`;
+  const sceneWidth = !photo && HEADER_SCENE_640[entry.art];
   const sceneSrcSet = sceneWidth ? `${asset}-scene-640.webp 640w, ${asset}-scene.webp ${sceneWidth}w` : undefined;
-  const avifSrcSet = sceneWidth ? `${asset}-scene-640.avif 640w, ${asset}-scene.avif ${sceneWidth}w` : `${asset}-scene.avif`;
+  const avifSrcSet = sceneWidth ? `${asset}-scene-640.avif 640w, ${asset}-scene.avif ${sceneWidth}w` : `${sceneAsset}.avif`;
 
   return (
     <div className="cmd-sd-header-wrap" data-page-image-header="">
-      <header className="sd-masthead cmd-sd-header" data-header-art={entry.art}>
+      <header className="sd-masthead cmd-sd-header" data-header-art={photo || entry.art}>
         <picture className="cmd-sd-header__scene-picture" aria-hidden="true">
           <source
             type="image/avif"
@@ -57,7 +58,7 @@ export default function CommanderImageHeader({ title: layoutTitle }) {
           />
           <img
             className="cmd-sd-header__scene"
-            src={`${asset}-scene.webp`}
+            src={`${sceneAsset}.webp`}
             srcSet={sceneSrcSet}
             sizes={sceneSrcSet ? SCENE_SIZES : undefined}
             alt=""

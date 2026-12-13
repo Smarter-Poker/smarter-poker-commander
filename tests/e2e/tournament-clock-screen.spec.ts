@@ -507,7 +507,7 @@ test('clock gallery and editor preview both scenes without writing the event or 
   await page.goto('/commander/displays?filter=clock');
   const gallery = page.getByRole('region', {name:'Preset Gallery'});
   await expect(gallery.locator('img[src$="/displays-filter-clock.webp"]')).toHaveCount(6);
-  await expect(page.locator('[data-header-art="training-goals"]')).toBeVisible();
+  await expect(page.locator('[data-header-art="training-goals-seal"]')).toBeVisible();
   await gallery.getByRole('button',{name:'Royal Blue'}).click();
   await gallery.getByRole('button',{name:'Preview Clock'}).click();
   await expect(gallery.locator('[data-clock-board="premium"]')).toBeVisible();

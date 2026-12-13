@@ -25,6 +25,7 @@
   place-items: center;
   width: 100%;
   isolation: isolate;
+  padding-bottom: 6px;
   overflow: hidden;
   border-radius: 7px 7px 3px 3px;
   background: radial-gradient(ellipse at 26% 8%, var(--light), transparent 70%), var(--face);
@@ -45,7 +46,8 @@
   height: clamp(88px, 16vw, 144px);
   width: auto;
   object-fit: contain;
-  filter: drop-shadow(0 8px 6px #0009);
+  /* The dashboard icon has an opaque square backing. Follow the polished clock rim. */
+  clip-path: polygon(23% 21%, 81% 20%, 87% 23%, 90% 28%, 84% 58%, 91% 75%, 90% 78%, 77% 80%, 16% 76%, 13% 73%, 20% 26%);
 }
 
 .check {
