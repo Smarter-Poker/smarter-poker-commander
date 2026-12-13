@@ -284,6 +284,10 @@ export default async function handler(req, res) {
         skipped.push({ entry_id: id, reason: 'not_eligible_on_table' });
         continue;
       }
+      if (String(entry.metadata?.payment_pending_at_cage) === 'true') {
+        skipped.push({ entry_id: id, reason: 'payment_pending_at_cage' });
+        continue;
+      }
       if (caller.access === 'device' && entry.seat_number == null) {
         skipped.push({ entry_id: id, reason: 'seat_not_assigned' });
         continue;
@@ -362,6 +366,10 @@ export default async function handler(req, res) {
       const entry = eligibleMap.get(id);
       if (!entry) {
         skipped.push({ entry_id: id, reason: 'not_eligible_on_table' });
+        continue;
+      }
+      if (String(entry.metadata?.payment_pending_at_cage) === 'true') {
+        skipped.push({ entry_id: id, reason: 'payment_pending_at_cage' });
         continue;
       }
       if (caller.access === 'device' && entry.seat_number == null) {

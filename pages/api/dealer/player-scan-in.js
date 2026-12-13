@@ -227,6 +227,12 @@ export async function seatOrVerifyTournamentMember(
   if (byMemberRes.error) throw byMemberRes.error;
 
   const existing = byUserRes.data?.[0] || byMemberRes.data?.[0] || null;
+  if (String(existing?.metadata?.payment_pending_at_cage) === 'true') {
+    return res.status(409).json({
+      success: false,
+      error: { code: 'CAGE_PAYMENT_PENDING', message: 'Complete Payment At The Cage Before Taking A Seat' },
+    });
+  }
   if (!existing) {
     const [holdByUserRes, holdByMemberRes] = await Promise.all([
       member.user_id
@@ -843,7 +849,7 @@ export default async function handler(req, res) {
         detectOtherClubQr: true,
       });
       if (!lookup.ok) {
-        if (lookup.code === 'CARD_REVOKED') {
+        if (lookup.code === 'CARD_REVOKED' || lookup.code === 'CARD_REPLACED') {
           await emitBlockedScanSecurityAlert(supabase, {
             venueId: resolvedVenueId,
             code: lookup.code,

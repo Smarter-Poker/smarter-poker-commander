@@ -21,6 +21,7 @@ import {
   computeSessionBillableDuration,
   hasLegacySessionAutoComp,
 } from '../../../../../src/lib/commander/compRateEarning';
+import { resolveEffectiveMemberPerks } from '../../../../../src/lib/commander/rewardTierEvents';
 
 let _supabase = null;
 function getSupabase() {
@@ -111,10 +112,23 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'Session Is Not Active' });
       }
 
-      // Null-safe hourly rate fallback (TB-P0-3: prevents NaN or $0 when dealer tablet created session with null/0 rate)
+      // Null-safe hourly rate fallback (TB-P0-3: prevents NaN or $0 when dealer tablet created session with null/0 rate).
+      // Preserve an intentional $0/hr rate when the member holds a 100% seat-fee discount perk.
       const rawRate = session.rate_per_hour;
       let ratePerHour = (rawRate !== null && rawRate !== undefined && rawRate !== '') ? Number(rawRate) : NaN;
-      if (!Number.isFinite(ratePerHour) || ratePerHour <= 0) {
+      let intentionalZeroRate = false;
+      if (Number.isFinite(ratePerHour) && ratePerHour === 0 && session.member_id) {
+        try {
+          const perks = await resolveEffectiveMemberPerks(getSupabase(), {
+            venueId: session.venue_id,
+            memberId: session.member_id,
+          });
+          if (perks.seat_fee_discount_pct >= 100) {
+            intentionalZeroRate = true;
+          }
+        } catch { /* fail safe to venue default rate if perks lookup is unavailable */ }
+      }
+      if (!Number.isFinite(ratePerHour) || (ratePerHour <= 0 && !intentionalZeroRate)) {
         const { data: settings, error: settingsErr } = await getSupabase()
           .from('commander_venue_settings')
           .select('time_billing_rate')

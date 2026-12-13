@@ -32,6 +32,7 @@ import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEnt
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { awardTournamentEntryComp, voidTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
 import { lookupVenueMemberByScan, checkMemberScanEligibility } from '../../../../src/lib/commander/memberQrLookup';
+import { emitBlockedScanSecurityAlert } from '../../../../src/lib/commander/blockedScanAlert';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 import { resolveAuditActor } from '../../../../src/lib/commander/auditActor';
 
@@ -283,6 +284,14 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         detectOtherClubQr: true,
       });
       if (!qrLookup.ok) {
+        if (qrLookup.code === 'CARD_REVOKED' || qrLookup.code === 'CARD_REPLACED') {
+          await emitBlockedScanSecurityAlert(getSupabase(), {
+            venueId: tournament.venue_id,
+            code: qrLookup.code,
+            tableNumber: 0,
+            doorLabel: 'Tournament Registration',
+          });
+        }
         return _result(qrLookup.status, {
           success: false,
           error: {
@@ -294,6 +303,14 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       qrMatchedMember = qrLookup.member;
       const qrStatus = String(qrMatchedMember.membership_status || '').toLowerCase();
       if (qrStatus === 'banned') {
+        await emitBlockedScanSecurityAlert(getSupabase(), {
+          venueId: tournament.venue_id,
+          code: 'MEMBER_BANNED',
+          memberName: `${qrMatchedMember.first_name || ''} ${qrMatchedMember.last_name || ''}`.trim(),
+          memberId: qrMatchedMember.id,
+          tableNumber: 0,
+          doorLabel: 'Tournament Registration',
+        });
         return _result(403, {
           success: false,
           error: { code: 'MEMBER_BANNED', message: 'Member Is Banned From This Venue' },

@@ -14,10 +14,10 @@ import { Printer, Search, Loader2, Users, AlertTriangle, CheckCircle2, Smartphon
 import useDebounce from '../../../hooks/useDebounce';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getStaffData } from '../../../lib/commander/clientAuth';
-import { hasRole, PRINT_QUEUE_ROLES } from '../../../lib/commander/roleGuard';
-import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
+import { hasRole, PRINT_QUEUE_ROLES, MANAGER_ROLES } from '../../../lib/commander/roleGuard';
+import { apiData, apiError, asArray, readJson } from '../../../lib/commander/apiShape';
 import { qrImageUrl } from '../../../lib/commander/qrSymbol';
-import { resolveEffectiveCardTheme } from '../../../lib/commander/memberCardPrint';
+import { resolveEffectiveCardTheme, hydrateMemberCardPrefsFromSettings } from '../../../lib/commander/memberCardPrint';
 import {
   getMemberCardQrPayload,
   autoPrintMemberCard,
@@ -69,6 +69,15 @@ export default function PrintMemberCardModal({
     }
   }, [staffRole]);
 
+  const canSaveVenueCardSettings = useMemo(() => {
+    try {
+      const staffObj = staffRole ? { role: staffRole } : getStaffData();
+      return hasRole(staffObj, MANAGER_ROLES);
+    } catch {
+      return false;
+    }
+  }, [staffRole]);
+
   // Check once-paired direct thermal printer & hydrate venue's saved card sticker theme on mount
   useEffect(() => {
     let active = true;
@@ -77,19 +86,7 @@ export default function PrintMemberCardModal({
       .then((json) => {
         const d = json?.data;
         if (active && d) {
-          const patch = {};
-          if (d.member_card_theme === 'dark' || d.member_card_theme === 'light' || d.member_card_theme === 'by_tier') {
-            patch.theme = d.member_card_theme;
-          }
-          if (d.member_card_density === 'normal' || d.member_card_density === 'crisp' || d.member_card_density === 'bold') {
-            patch.density = d.member_card_density;
-          }
-          if (Number(d.member_card_default_copies) === 1 || Number(d.member_card_default_copies) === 2) {
-            patch.copies = Number(d.member_card_default_copies);
-          }
-          if (Object.keys(patch).length > 0) {
-            setPrintPrefs(setMemberCardPrintPrefs(patch));
-          }
+          setPrintPrefs(hydrateMemberCardPrefsFromSettings(d));
         }
       })
       .catch(() => {});
@@ -119,10 +116,11 @@ export default function PrintMemberCardModal({
     if (String(selectedMember.id).startsWith('wl-')) return;
     const needsQr = !selectedMember.qr_code;
     const needsPhoto = selectedMember.effective_photo_url === undefined;
-    if (!needsQr && !needsPhoto) return;
+    const needsEarned = selectedMember.earned_tier_label === undefined;
+    if (!needsQr && !needsPhoto && !needsEarned) return;
 
     const cached = hydratedMembersRef.current.get(selectedMember.id);
-    if (cached && (!needsQr || cached.qr_code)) {
+    if (cached && (!needsQr || cached.qr_code) && (!needsEarned || cached.earned_tier_label !== undefined)) {
       setSelectedMember((prev) => (prev && prev.id === selectedMember.id
         ? {
             ...prev,
@@ -150,6 +148,7 @@ export default function PrintMemberCardModal({
               qr_code: full.qr_code || selectedMember.qr_code || null,
               member_number: full.member_number || selectedMember.member_number || null,
               membership_tier: full.membership_tier || selectedMember.membership_tier || null,
+              earned_tier_label: full.earned_tier_label || payload.earned_rewards?.tier_label || null,
               phone: full.phone || selectedMember.phone || null,
               photo_url: full.photo_url ?? selectedMember.photo_url ?? null,
               effective_photo_url: full.effective_photo_url ?? null,
@@ -171,7 +170,7 @@ export default function PrintMemberCardModal({
       }
     })();
     return () => { cancelled = true; };
-  }, [selectedMember?.id, selectedMember?.qr_code, selectedMember?.effective_photo_url, venueId]);
+  }, [selectedMember?.id, selectedMember?.qr_code, selectedMember?.effective_photo_url, selectedMember?.earned_tier_label, venueId]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -199,10 +198,14 @@ export default function PrintMemberCardModal({
   }, [debouncedQuery, venueId]);
 
   const qrPayload = getMemberCardQrPayload(selectedMember);
+  const resolvedPreviewTheme = useMemo(
+    () => resolveEffectiveCardTheme(selectedMember, printPrefs.theme),
+    [selectedMember, printPrefs.theme]
+  );
   const previewQrUrl = useMemo(() => {
     if (!qrPayload) return '';
-    try { return qrImageUrl(qrPayload); } catch { return ''; }
-  }, [qrPayload]);
+    try { return qrImageUrl(qrPayload, { quietZone: resolvedPreviewTheme === 'dark' ? 2 : 1 }); } catch { return ''; }
+  }, [qrPayload, resolvedPreviewTheme]);
 
   const updateFormat = (format) => {
     const next = setMemberCardPrintPrefs({ format });
@@ -212,15 +215,25 @@ export default function PrintMemberCardModal({
   const updateTheme = (theme) => {
     const next = setMemberCardPrintPrefs({ theme });
     setPrintPrefs(next);
-    commanderFetch('/api/commander/settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ member_card_theme: theme }),
-    }).catch(() => {});
+    if (canSaveVenueCardSettings) {
+      commanderFetch('/api/commander/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ member_card_theme: theme }),
+      }).catch(() => {});
+    }
   };
 
   const updateCopies = (copies) => {
-    setPrintPrefs(setMemberCardPrintPrefs({ copies }));
+    const next = setMemberCardPrintPrefs({ copies });
+    setPrintPrefs(next);
+    if (canSaveVenueCardSettings && (copies === 1 || copies === 2)) {
+      commanderFetch('/api/commander/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ member_card_default_copies: copies }),
+      }).catch(() => {});
+    }
   };
 
   const toggleCr80Photo = () => {
@@ -241,7 +254,7 @@ export default function PrintMemberCardModal({
       const json = await readJson(res);
       const url = json?.data?.pass_url;
       if (!res.ok || !url) {
-        onNotify?.({ type: 'error', text: json?.error || 'Could Not Generate Digital Member Pass' });
+        onNotify?.({ type: 'error', text: apiError(json, 'Could Not Generate Digital Member Pass') });
         return;
       }
       if (navigator?.clipboard?.writeText) {
@@ -335,10 +348,11 @@ export default function PrintMemberCardModal({
             }),
           }).catch(() => {});
         }
+        const printedCopies = printPrefs.copies || 1;
         onNotify?.({
           type: 'success',
           text: res.method === 'direct' || res.method === 'brother-ql-raster'
-            ? `Member Card Auto-Printed (${printPrefs.copies || 1} Copy)`
+            ? `Member Card Auto-Printed (${printedCopies} ${printedCopies === 1 ? 'Copy' : 'Copies'})`
             : res.method === 'print_station'
               ? 'Member Card Sent To Print Station'
               : 'Member Card Sent To Printer',
@@ -354,7 +368,7 @@ export default function PrintMemberCardModal({
   };
 
   const displayName = selectedMember
-    ? (selectedMember.player_name || selectedMember.name || `${selectedMember.first_name || ''} ${selectedMember.last_name || ''}`.trim() || 'Member')
+    ? (selectedMember.member_name || selectedMember.player_name || selectedMember.display_name || selectedMember.name || `${selectedMember.first_name || ''} ${selectedMember.last_name || ''}`.trim() || 'Member')
     : '';
 
   return (
@@ -556,7 +570,15 @@ export default function PrintMemberCardModal({
           const stickerBg = isDarkSticker ? '#000000' : '#FFFFFF';
           const stickerFg = isDarkSticker ? '#FFFFFF' : '#000000';
           const clubLines = splitClubLines(venueName || 'Club Commander');
-          const tierText = String(selectedMember.membership_tier || 'Member').replace(/_/g, ' ').toUpperCase();
+          const baseTier = String(selectedMember.membership_tier || 'Member').replace(/_/g, ' ').toUpperCase();
+          const earnedUpper = selectedMember.earned_tier_label
+            ? String(selectedMember.earned_tier_label).trim().toUpperCase()
+            : '';
+          const tierText = earnedUpper
+            ? (selectedMember.membership_tier && String(selectedMember.membership_tier).toLowerCase() !== 'standard' && baseTier !== earnedUpper
+              ? `${baseTier} · ${earnedUpper}`
+              : earnedUpper)
+            : baseTier;
           return (
           <>
             <div className="mb-4 flex flex-col items-center max-w-sm mx-auto">
@@ -568,7 +590,7 @@ export default function PrintMemberCardModal({
                 <div
                   data-testid="cashier-wysiwyg-sticker"
                   data-card-theme={effectiveTheme}
-                  className="w-full aspect-[62/48] rounded-xl overflow-hidden shadow-2xl border-2 border-[#445E77] px-3 py-3 flex flex-col justify-between text-center"
+                  className={`w-full ${printPrefs.format === 'cr80' ? 'aspect-[86/54]' : 'aspect-[62/48]'} rounded-xl overflow-hidden shadow-2xl border-2 border-[#445E77] px-3 py-3 flex flex-col justify-between text-center`}
                   style={{ background: stickerBg, color: stickerFg, fontFamily: 'Arial, Helvetica, sans-serif' }}
                 >
                   <div

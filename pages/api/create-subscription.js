@@ -5,7 +5,11 @@ import Stripe from 'stripe';
 import { checkMemoryRateLimit } from '../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { normalizeThemeChoice, normalizeVenueThemeConfig } from '@smarter-poker/commander-shared/lib/commander/themeMode';
-import { parseRewardRules } from '../../src/lib/commander/venueRewards';
+import {
+  parseRewardRules,
+  buildDefaultMembershipPlans,
+  validateMembershipPlansSetup,
+} from '../../src/lib/commander/venueRewards';
 
 export function buildInitialVenueThemeConfig(rawTheme) {
   return normalizeVenueThemeConfig({ default_theme: normalizeThemeChoice(rawTheme) });
@@ -153,7 +157,7 @@ const REGISTER_TEXT_LIMITS = Object.freeze({
 });
 
 /** Error message for an out-of-bounds registration form, or null. Pure. */
-export function registrationFieldError({ clubInfo = {}, ownerInfo = {}, rewardsSetup = null } = {}) {
+export function registrationFieldError({ clubInfo = {}, ownerInfo = {}, rewardsSetup = null, membershipPlansSetup = null } = {}) {
   const tooLong = (v, max) => v !== undefined && v !== null && (typeof v !== 'string' || v.trim().length > max);
   for (const [key, max] of Object.entries(REGISTER_TEXT_LIMITS)) {
     if (tooLong(clubInfo[key], max)) return `Club ${key.charAt(0).toUpperCase() + key.slice(1)} Is Too Long`;
@@ -185,6 +189,8 @@ export function registrationFieldError({ clubInfo = {}, ownerInfo = {}, rewardsS
       }
     }
   }
+  const plansErr = validateMembershipPlansSetup(membershipPlansSetup);
+  if (plansErr) return plansErr;
   return null;
 }
 
@@ -211,7 +217,14 @@ export default async function handler(req, res) {
     const { paymentMethodId, selectedTier, existingAccount } = body;
     const clubInfo = body.clubInfo && typeof body.clubInfo === 'object' ? body.clubInfo : {};
     const ownerInfo = body.ownerInfo && typeof body.ownerInfo === 'object' ? body.ownerInfo : {};
-    const rewardsSetup = body.rewardsSetup && typeof body.rewardsSetup === 'object' ? body.rewardsSetup : null;
+    const rawRewardsSetup = body.rewardsSetup;
+    const rawMembershipPlansSetup = body.membershipPlansSetup;
+    const rewardsSetup = rawRewardsSetup && typeof rawRewardsSetup === 'object' && !Array.isArray(rawRewardsSetup)
+      ? rawRewardsSetup
+      : null;
+    const membershipPlansSetup = rawMembershipPlansSetup && typeof rawMembershipPlansSetup === 'object' && !Array.isArray(rawMembershipPlansSetup)
+      ? rawMembershipPlansSetup
+      : null;
     // Defense-in-depth: while COMMANDER_FREE_MODE is on, billing is waived
     // regardless of what the client sent. Never reach Stripe for these users
     // even if a malicious caller sets skipPayment=false in the body.
@@ -227,7 +240,12 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Invalid Subscription Tier' });
     }
 
-    const signupFieldError = registrationFieldError({ clubInfo, ownerInfo, rewardsSetup });
+    const signupFieldError = registrationFieldError({
+      clubInfo,
+      ownerInfo,
+      rewardsSetup: rawRewardsSetup,
+      membershipPlansSetup: rawMembershipPlansSetup,
+    });
     if (signupFieldError) {
       return res.status(400).json({ error: signupFieldError, code: 'VALIDATION_ERROR' });
     }
@@ -794,6 +812,51 @@ export default async function handler(req, res) {
         }
       }
 
+      // ─── 5.8 Paid Membership Plans setup & Day-1 seeding ──────────────
+      // Club rooms default to Paid Memberships ON (seeded immediately so even
+      // non-manager staff see plans on Day 1); Home Games & Charity rooms
+      // default to Paid Memberships OFF unless the owner opts in during setup.
+      let paidMembershipsEnabled = typeof membershipPlansSetup?.paidMembershipsEnabled === 'boolean'
+        ? membershipPlansSetup.paidMembershipsEnabled
+        : (tier === 'club');
+      let membershipPlansSeeded = false;
+      if (!isExistingOwnedVenue && venueId) {
+        // Persist explicit preference when supplied or when opting out (true is the implicit default).
+        if (membershipPlansSetup !== null || paidMembershipsEnabled === false) {
+          try {
+            const paidFlagRes = await setDeskKey(getSupabase(), {
+              venueId,
+              path: ['tc_config', 'paid_memberships_enabled'],
+              value: paidMembershipsEnabled,
+              updatedBy: userId,
+            });
+            noteWrite(paidFlagRes, 'create-subscription:commander_venue_settings.paid_memberships_enabled', { venueId });
+          } catch (e) {
+            console.warn('[create-subscription] paid_memberships_enabled init failed (non-critical):', e?.message || e);
+          }
+        }
+        if (paidMembershipsEnabled) {
+          try {
+            const { count: existingPlanCount, error: existingPlanErr } = await getSupabase()
+              .from('commander_membership_plans')
+              .select('id', { count: 'exact', head: true })
+              .eq('venue_id', venueId);
+            if (existingPlanErr) {
+              console.warn('[create-subscription] existing plans count warning:', existingPlanErr.message || existingPlanErr);
+            } else if (!existingPlanCount) {
+              const initialPlans = buildDefaultMembershipPlans(venueId, membershipPlansSetup?.prices || {});
+              const seedRes = await getSupabase()
+                .from('commander_membership_plans')
+                .insert(initialPlans);
+              noteWrite(seedRes, 'create-subscription:commander_membership_plans.insert', { venueId });
+              if (!seedRes?.error) membershipPlansSeeded = true;
+            }
+          } catch (e) {
+            console.warn('[create-subscription] membership plans seed failed (non-critical):', e?.message || e);
+          }
+        }
+      }
+
       // ─── 6. Social Hub page (best-effort) ────────────────────────────
       let provisionedSocialPage = null;
       try {
@@ -868,6 +931,8 @@ export default async function handler(req, res) {
         stripeCustomerId,
         stripeSubscriptionId,
         rewardsConfigured,
+        paidMembershipsEnabled,
+        membershipPlansSeeded,
         trialEndsAt: new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString()
       });
 

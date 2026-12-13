@@ -40,6 +40,7 @@ async function refreshVenue(key) {
       : asArray(d.sponsor_slides);
     const rawBilingual = String(d.bilingual_tv_mode || 'off').trim().toLowerCase();
     const bilingualTvMode = ['off', 'rotate', 'dual'].includes(rawBilingual) ? rawBilingual : 'off';
+    const rewardsLadder = d.rewards_ladder && typeof d.rewards_ladder === 'object' ? d.rewards_ladder : null;
     const activePaCallout = d.active_pa_callout || null;
 
     entry.state = {
@@ -49,6 +50,7 @@ async function refreshVenue(key) {
       reloadNonce,
       displaySlides,
       bilingualTvMode,
+      rewardsLadder,
       loaded: true,
     };
     notify(entry);
@@ -93,6 +95,7 @@ export function subscribeTvTakeoverStore(venueId, listener) {
         reloadNonce: null,
         displaySlides: [],
         bilingualTvMode: 'off',
+        rewardsLadder: null,
         loaded: false,
       },
     };

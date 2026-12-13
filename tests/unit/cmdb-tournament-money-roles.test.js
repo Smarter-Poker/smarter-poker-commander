@@ -71,6 +71,16 @@ const payPrize = async (row, body = {}) => call(pay, {
 });
 
 describe('tournament payout and pay routes answer the roles of their screens', () => {
+  it.each([[100,0],[0,10],[0,null]])('refuses freeroll seeding into an event priced at %s plus %s', async (buyin_amount,buyin_fee) => {
+    const {default:seed} = await import('../../pages/api/freerolls/[id]/seed-tournament.js');
+    harness.db.tables.commander_freerolls = [{id:'fr-1',venue_id:12,settings:{linked_tournament_id:'t-1'}}];
+    Object.assign(harness.db.tables.commander_tournaments[0],{buyin_amount,buyin_fee});
+    const res = await call(seed, {method:'POST',query:{id:'fr-1'},headers:await staffHeader(FLOOR),body:{}});
+    expect(res.statusCode).toBe(409);
+    expect(res.body.error.code).toBe('CAGE_REQUIRED');
+    expect(harness.db.tables.commander_tournament_entries).toHaveLength(2);
+  });
+
   for (const [label, row] of [['dealer', DEALER], ['brush', BRUSH], ['security', SECURITY]]) {
     it(`restricted: a ${label} session cannot record a payout amount`, async () => {
       const res = await record(row);

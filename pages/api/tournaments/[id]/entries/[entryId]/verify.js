@@ -246,6 +246,12 @@ export default async function handler(req, res) {
     }
 
     const prevMeta = entry.metadata && typeof entry.metadata === 'object' ? entry.metadata : {};
+    if (String(prevMeta.payment_pending_at_cage) === 'true') {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'CAGE_PAYMENT_PENDING', message: 'Complete Payment At The Cage Before Taking A Seat' },
+      });
+    }
     const hasUnverifiedIncomingMove = Boolean(
       prevMeta.incoming_move &&
         typeof prevMeta.incoming_move === 'object' &&

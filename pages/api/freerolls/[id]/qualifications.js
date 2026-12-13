@@ -1,21 +1,33 @@
 /**
  * Freeroll Qualifications API
  * GET    /api/commander/freerolls/[id]/qualifications - List qualifications
- * POST   /api/commander/freerolls/[id]/qualifications - Add / update a player (hours, points, tiers, chips)
- * PATCH  /api/commander/freerolls/[id]/qualifications - Register / Check In / Toggle Alternate / Adjust Chips
+ * POST   /api/commander/freerolls/[id]/qualifications - Add / update a player (hours, points, tiers, chips, overrides)
+ * PATCH  /api/commander/freerolls/[id]/qualifications - Register / Check In / Kiosk Check-In / RSVP / Dealer Add-On / Early Bird / Bulk Ops
  * DELETE /api/commander/freerolls/[id]/qualifications - Remove a player (pass ?player_id= or ?qualification_id=)
  */
 import { QUALIFICATION_COLUMNS } from '../../../../src/lib/commander/rewardPointsRetirement';
-import { evaluateQualification } from '../../../../src/lib/commander/freerollTemplates';
+import {
+  evaluateQualification,
+  normalizeFreerollSettings,
+} from '../../../../src/lib/commander/freerollTemplates';
+import { generateSeatDrawAssignments } from '../../../../src/lib/commander/freerollOperations';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff, verifyStaffSession, getUser } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
-
-const FREEROLL_QUAL_WRITE_ROLES = [...SUPERVISOR_ROLES, 'gm'];
+import {
+  checkPlayerSelfExclusion,
+  getExcludedPlayerIdsForVenue,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../../src/lib/commander/selfExclusionGuard';
+import { logAction } from '../../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+
+const FREEROLL_QUAL_WRITE_ROLES = [...SUPERVISOR_ROLES, 'gm'];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VALID_RSVP_STATUSES = ['pending', 'confirmed', 'declined', 'no_show'];
 
 let _supabase = null;
 function getSupabase() {
@@ -33,6 +45,35 @@ const ATTENDANCE_ERRORS = {
   registration_required: [409, 'REGISTRATION_REQUIRED', 'Register The Player Before Check-In'],
   invalid_action: [400, 'INVALID_ACTION', 'Invalid Attendance Action'],
 };
+
+function sendError(res, status, code, message) {
+  return res.status(status).json({
+    success: false,
+    error: { code, message },
+  });
+}
+
+async function safeAudit(actionName, params) {
+  try {
+    await logAction({ action: actionName, category: 'promotion' }, params);
+  } catch {
+    /* audit is best effort */
+  }
+}
+
+async function enforcePlayerNotExcluded(res, playerId, venueId) {
+  if (!playerId) return false;
+  const verdict = await checkPlayerSelfExclusion(getSupabase(), { playerId, venueId });
+  if (verdict?.unavailable) {
+    sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', EXCLUSION_CHECK_UNAVAILABLE_MESSAGE);
+    return true;
+  }
+  if (verdict?.excluded) {
+    sendError(res, 403, 'SELF_EXCLUDED', 'Player Is Self-Excluded Or Banned From This Venue');
+    return true;
+  }
+  return false;
+}
 
 // Auth: STAFF_WRITE - requires staff session for writes, venue-scoped
 export default async function handler(req, res) {
@@ -53,10 +94,22 @@ export default async function handler(req, res) {
 
     const freerollId = req.query.id;
     if (!freerollId) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'MISSING_ID', message: 'Freeroll ID Required' },
-      });
+      return sendError(res, 400, 'MISSING_ID', 'Freeroll ID Required');
+    }
+
+    // Authenticate BEFORE loading commander_freerolls so GET never leaks a 404 vs 401 existence oracle.
+    let getCaller = null;
+    if (req.method === 'GET') {
+      const sessionResult = await verifyStaffSession(req);
+      if (sessionResult.staff) {
+        getCaller = { staff: sessionResult.staff, playerScope: null };
+      } else {
+        const player = await getUser(req, res);
+        if (!player) {
+          return sendError(res, 401, 'AUTH_REQUIRED', 'Authentication Required');
+        }
+        getCaller = { staff: null, playerScope: player.id };
+      }
     }
 
     const { data: freerollRow, error: frErr } = await getSupabase()
@@ -67,25 +120,19 @@ export default async function handler(req, res) {
 
     if (frErr) throw frErr;
     if (!freerollRow) {
-      return res.status(404).json({
-        success: false,
-        error: { code: 'NOT_FOUND', message: 'Freeroll Not Found' },
-      });
+      return sendError(res, 404, 'NOT_FOUND', 'Freeroll Not Found');
     }
 
     if (req.method !== 'GET') {
       if (denyCrossVenue(res, guard, freerollRow, 'Freeroll')) return;
     }
 
-    if (req.method === 'GET') return listQualifications(req, res, freerollId, freerollRow);
-    if (req.method === 'PATCH') return handlePatch(req, res, freerollId, freerollRow);
-    if (req.method === 'POST') return upsertQualification(req, res, freerollId);
-    if (req.method === 'DELETE') return removeQualification(req, res, freerollId);
+    if (req.method === 'GET') return listQualifications(req, res, freerollId, freerollRow, getCaller);
+    if (req.method === 'PATCH') return handlePatch(req, res, freerollId, freerollRow, guard);
+    if (req.method === 'POST') return upsertQualification(req, res, freerollId, freerollRow, guard);
+    if (req.method === 'DELETE') return removeQualification(req, res, freerollId, freerollRow, guard);
 
-    return res.status(405).json({
-      success: false,
-      error: { code: 'METHOD_NOT_ALLOWED', message: 'GET, POST, PATCH, DELETE allowed' },
-    });
+    return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'GET, POST, PATCH, DELETE allowed');
   } catch (err) {
     try {
       reportApiError(err, req);
@@ -93,22 +140,264 @@ export default async function handler(req, res) {
       console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr);
     }
     console.warn('[API Error]', err);
-    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    if (!res.headersSent) return sendError(res, 500, 'SERVER_ERROR', 'Internal Server Error');
   }
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-async function handlePatch(req, res, freerollId, freerollRow) {
-  const { qualification_id, action, is_alternate, starting_chips, bonus_chips, tier_label, notes } = req.body || {};
-  if (!qualification_id || typeof qualification_id !== 'string' || !UUID_RE.test(qualification_id)) {
-    return res.status(400).json({
-      success: false,
-      error: { code: 'INVALID_ID', message: 'Valid qualification_id UUID Required' },
-    });
+async function handleBulkCheckIn(req, res, freerollId, freerollRow, guard) {
+  const rawIds = req.body?.qualification_ids;
+  if (!Array.isArray(rawIds) || rawIds.length === 0 || rawIds.length > 500) {
+    return sendError(res, 400, 'VALIDATION_ERROR', 'Provide Between 1 And 500 qualification_ids');
+  }
+  const uniqueIds = Array.from(new Set(rawIds.filter((id) => typeof id === 'string' && UUID_RE.test(id))));
+  if (uniqueIds.length === 0) {
+    return sendError(res, 400, 'INVALID_ID', 'Valid qualification_ids UUID Array Required');
   }
 
-  if (action === 'register' || action === 'check_in') {
+  let excludedIds;
+  try {
+    excludedIds = await getExcludedPlayerIdsForVenue(getSupabase(), freerollRow.venue_id);
+  } catch (exErr) {
+    console.warn('[freerolls/qualifications] self-exclusion lookup unavailable:', exErr?.message || exErr);
+    return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', EXCLUSION_CHECK_UNAVAILABLE_MESSAGE);
+  }
+  const excludedSet = new Set(excludedIds.map((id) => String(id)));
+
+  const { data: rows, error: rowsErr } = await getSupabase()
+    .from('commander_freeroll_qualifications')
+    .select('id, player_id, is_qualified')
+    .eq('freeroll_id', freerollId)
+    .in('id', uniqueIds);
+  if (rowsErr) throw rowsErr;
+
+  let checkedInCount = 0;
+  let skippedCount = 0;
+  let excludedBlockedCount = 0;
+
+  for (const row of rows || []) {
+    if (!row.is_qualified) {
+      skippedCount += 1;
+      continue;
+    }
+    if (row.player_id && excludedSet.has(String(row.player_id))) {
+      excludedBlockedCount += 1;
+      continue;
+    }
+    const { data: regRes, error: regErr } = await getSupabase().rpc('commander_freeroll_mark_attendance', {
+      p_venue_id: freerollRow.venue_id,
+      p_freeroll_id: freerollId,
+      p_qualification_id: row.id,
+      p_action: 'register',
+    });
+    if (regErr) throw regErr;
+    if (regRes !== 'ok') {
+      skippedCount += 1;
+      continue;
+    }
+    const { data: ciRes, error: ciErr } = await getSupabase().rpc('commander_freeroll_mark_attendance', {
+      p_venue_id: freerollRow.venue_id,
+      p_freeroll_id: freerollId,
+      p_qualification_id: row.id,
+      p_action: 'check_in',
+    });
+    if (ciErr) throw ciErr;
+    if (ciRes === 'ok') checkedInCount += 1;
+    else skippedCount += 1;
+  }
+
+  await safeAudit('freeroll_bulk_check_in', {
+    venueId: freerollRow.venue_id,
+    staffId: guard?.id || null,
+    targetType: 'commander_freerolls',
+    targetId: freerollId,
+    metadata: {
+      requested: uniqueIds.length,
+      checked_in_count: checkedInCount,
+      skipped_count: skippedCount,
+      excluded_blocked_count: excludedBlockedCount,
+    },
+    req,
+  });
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      checked_in_count: checkedInCount,
+      skipped_count: skippedCount,
+      excluded_blocked_count: excludedBlockedCount,
+    },
+  });
+}
+
+async function handleBulkEarlyBird(req, res, freerollId, freerollRow, guard) {
+  const settings = normalizeFreerollSettings(freerollRow.settings);
+  const earlyBirdChips = Math.max(0, Number(settings.bonus_chips?.early_bird_chips) || 0);
+  const nowIso = new Date().toISOString();
+
+  const eligible = [];
+  const pageSize = 500;
+  for (let from = 0; ; from += pageSize) {
+    const { data: page, error: readErr } = await getSupabase()
+      .from('commander_freeroll_qualifications')
+      .select('id, bonus_chips, early_bird_awarded, attendance:commander_freeroll_attendance(checked_in_at)')
+      .eq('freeroll_id', freerollId)
+      .range(from, from + pageSize - 1);
+    if (readErr) throw readErr;
+    const list = page || [];
+    for (const row of list) {
+      const att = Array.isArray(row.attendance) ? row.attendance[0] : row.attendance;
+      if (att?.checked_in_at && !row.early_bird_awarded) {
+        eligible.push(row);
+      }
+    }
+    if (list.length < pageSize) break;
+  }
+
+  let awardedCount = 0;
+  for (const row of eligible) {
+    const { data: rpcStatus, error: rpcErr } = await getSupabase().rpc('commander_freeroll_award_bonus', {
+      p_venue_id: freerollRow.venue_id,
+      p_freeroll_id: freerollId,
+      p_qualification_id: row.id,
+      p_kind: 'early_bird',
+      p_chips: earlyBirdChips,
+      p_amount: 0,
+    });
+    if (rpcErr) throw rpcErr;
+    if (rpcStatus === 'ok') awardedCount += 1;
+  }
+
+  await safeAudit('freeroll_bulk_early_bird', {
+    venueId: freerollRow.venue_id,
+    staffId: guard?.id || null,
+    targetType: 'commander_freerolls',
+    targetId: freerollId,
+    metadata: { awarded_count: awardedCount, chips_per_player: earlyBirdChips },
+    req,
+  });
+
+  return res.status(200).json({
+    success: true,
+    data: { awarded_count: awardedCount, chips_per_player: earlyBirdChips },
+  });
+}
+
+async function handleBulkSeatDraw(req, res, freerollId, freerollRow, guard) {
+  const settings = normalizeFreerollSettings(freerollRow.settings);
+  const seatsPerTable = Number(req.body?.seats_per_table) || settings.rsvp?.seats_per_table || 9;
+  const includeQualified = Boolean(req.body?.include_qualified);
+  const nowIso = new Date().toISOString();
+
+  const pool = [];
+  const pageSize = 500;
+  for (let from = 0; ; from += pageSize) {
+    const { data: page, error: readErr } = await getSupabase()
+      .from('commander_freeroll_qualifications')
+      .select('id, player_name, is_qualified, is_alternate, attendance:commander_freeroll_attendance(checked_in_at)')
+      .eq('freeroll_id', freerollId)
+      .range(from, from + pageSize - 1);
+    if (readErr) throw readErr;
+    const list = page || [];
+    for (const row of list) {
+      const att = Array.isArray(row.attendance) ? row.attendance[0] : row.attendance;
+      if (att?.checked_in_at || (includeQualified && row.is_qualified && !row.is_alternate)) {
+        pool.push(row);
+      }
+    }
+    if (list.length < pageSize) break;
+  }
+
+  const assignments = generateSeatDrawAssignments(pool, seatsPerTable);
+  for (const a of assignments) {
+    const { error: updErr } = await getSupabase()
+      .from('commander_freeroll_qualifications')
+      .update({
+        seat_draw_table: a.seat_draw_table,
+        seat_draw_seat: a.seat_draw_seat,
+        updated_at: nowIso,
+      })
+      .eq('id', a.qualification_id)
+      .eq('freeroll_id', freerollId);
+    if (updErr) throw updErr;
+  }
+
+  await safeAudit('freeroll_bulk_seat_draw', {
+    venueId: freerollRow.venue_id,
+    staffId: guard?.id || null,
+    targetType: 'commander_freerolls',
+    targetId: freerollId,
+    metadata: { assigned_count: assignments.length, seats_per_table: seatsPerTable },
+    req,
+  });
+
+  return res.status(200).json({
+    success: true,
+    data: { assigned_count: assignments.length, assignments },
+  });
+}
+
+async function handlePatch(req, res, freerollId, freerollRow, guard) {
+  const {
+    qualification_id,
+    action,
+    is_alternate,
+    starting_chips,
+    bonus_chips,
+    tier_label,
+    notes,
+    dealer_addon_amount,
+    rsvp_status,
+  } = req.body || {};
+
+  if (action === 'bulk_check_in') return handleBulkCheckIn(req, res, freerollId, freerollRow, guard);
+  if (action === 'bulk_early_bird') return handleBulkEarlyBird(req, res, freerollId, freerollRow, guard);
+  if (action === 'bulk_seat_draw') return handleBulkSeatDraw(req, res, freerollId, freerollRow, guard);
+
+  if (!qualification_id || typeof qualification_id !== 'string' || !UUID_RE.test(qualification_id)) {
+    return sendError(res, 400, 'INVALID_ID', 'Valid qualification_id UUID Required');
+  }
+
+  const settings = normalizeFreerollSettings(freerollRow.settings);
+
+  if (action === 'register' || action === 'check_in' || action === 'kiosk_check_in') {
+    const { data: qualLookup, error: lookupErr } = await getSupabase()
+      .from('commander_freeroll_qualifications')
+      .select('id, player_id')
+      .eq('id', qualification_id)
+      .eq('freeroll_id', freerollId)
+      .maybeSingle();
+    if (lookupErr) throw lookupErr;
+
+    if (qualLookup?.player_id) {
+      if (await enforcePlayerNotExcluded(res, qualLookup.player_id, freerollRow.venue_id)) return;
+    }
+
+    if (action === 'kiosk_check_in') {
+      const { data: regRes, error: regErr } = await getSupabase().rpc('commander_freeroll_mark_attendance', {
+        p_venue_id: freerollRow.venue_id,
+        p_freeroll_id: freerollId,
+        p_qualification_id: qualification_id,
+        p_action: 'register',
+      });
+      if (regErr) throw regErr;
+      if (regRes !== 'ok') {
+        const [status, code, message] = ATTENDANCE_ERRORS[regRes] || ATTENDANCE_ERRORS.invalid_action;
+        return sendError(res, status, code, message);
+      }
+      const { data: ciRes, error: ciErr } = await getSupabase().rpc('commander_freeroll_mark_attendance', {
+        p_venue_id: freerollRow.venue_id,
+        p_freeroll_id: freerollId,
+        p_qualification_id: qualification_id,
+        p_action: 'check_in',
+      });
+      if (ciErr) throw ciErr;
+      if (ciRes !== 'ok') {
+        const [status, code, message] = ATTENDANCE_ERRORS[ciRes] || ATTENDANCE_ERRORS.invalid_action;
+        return sendError(res, status, code, message);
+      }
+      return res.status(200).json({ success: true });
+    }
+
     const { data, error } = await getSupabase().rpc('commander_freeroll_mark_attendance', {
       p_venue_id: freerollRow.venue_id,
       p_freeroll_id: freerollId,
@@ -118,7 +407,7 @@ async function handlePatch(req, res, freerollId, freerollRow) {
     if (error) throw error;
     if (data !== 'ok') {
       const [status, code, message] = ATTENDANCE_ERRORS[data] || ATTENDANCE_ERRORS.invalid_action;
-      return res.status(status).json({ success: false, error: { code, message } });
+      return sendError(res, status, code, message);
     }
     return res.status(200).json({ success: true });
   }
@@ -131,14 +420,14 @@ async function handlePatch(req, res, freerollId, freerollRow) {
     if (starting_chips !== undefined && starting_chips !== null) {
       const n = parseInt(starting_chips, 10);
       if (!Number.isFinite(n) || n < 0 || n > 10000000) {
-        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid Starting Chips' } });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'Invalid Starting Chips');
       }
       patch.starting_chips = n;
     }
     if (bonus_chips !== undefined && bonus_chips !== null) {
       const n = parseInt(bonus_chips, 10);
       if (!Number.isFinite(n) || n < 0 || n > 10000000) {
-        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid Bonus Chips' } });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'Invalid Bonus Chips');
       }
       patch.bonus_chips = n;
     }
@@ -155,33 +444,211 @@ async function handlePatch(req, res, freerollId, freerollRow) {
 
     if (error) throw error;
     if (!updated) {
-      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Qualification Not Found' } });
+      return sendError(res, 404, 'NOT_FOUND', 'Qualification Not Found');
+    }
+
+    if (action === 'update_chips' || patch.starting_chips !== undefined || patch.bonus_chips !== undefined) {
+      await safeAudit('freeroll_adjust_chips', {
+        venueId: freerollRow.venue_id,
+        staffId: guard?.id || null,
+        targetType: 'commander_freeroll_qualifications',
+        targetId: updated.id,
+        targetName: updated.player_name || updated.player_id || 'Qualifier',
+        metadata: {
+          freeroll_id: freerollId,
+          starting_chips: updated.starting_chips,
+          bonus_chips: updated.bonus_chips,
+          tier_label: updated.tier_label,
+        },
+        req,
+      });
+    }
+
+    return res.status(200).json({ success: true, data: { qualification: updated } });
+  }
+
+  if (action === 'record_dealer_addon') {
+    const { data: existingQual, error: readErr } = await getSupabase()
+      .from('commander_freeroll_qualifications')
+      .select(QUALIFICATION_COLUMNS)
+      .eq('id', qualification_id)
+      .eq('freeroll_id', freerollId)
+      .maybeSingle();
+    if (readErr) throw readErr;
+    if (!existingQual) {
+      return sendError(res, 404, 'NOT_FOUND', 'Qualification Not Found');
+    }
+    if (existingQual.dealer_addon_paid) {
+      return res.status(200).json({
+        success: true,
+        already_paid: true,
+        data: { qualification: existingQual, chips_added: 0 },
+      });
+    }
+
+    const rawAmt =
+      dealer_addon_amount !== undefined && dealer_addon_amount !== null && dealer_addon_amount !== ''
+        ? Number(dealer_addon_amount)
+        : Number(settings.bonus_chips?.dealer_addon_fee) || 0;
+    if (!Number.isFinite(rawAmt) || rawAmt < 0 || rawAmt > 100000) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Dealer Add-On Amount Is Out Of Range');
+    }
+    const addonChips = Math.max(0, Number(settings.bonus_chips?.dealer_addon_chips) || 0);
+    const roundedAmt = Math.round(rawAmt * 100) / 100;
+
+    const { data: rpcStatus, error: rpcErr } = await getSupabase().rpc('commander_freeroll_award_bonus', {
+      p_venue_id: freerollRow.venue_id,
+      p_freeroll_id: freerollId,
+      p_qualification_id: qualification_id,
+      p_kind: 'dealer_addon',
+      p_chips: addonChips,
+      p_amount: roundedAmt,
+    });
+    if (rpcErr) throw rpcErr;
+
+    if (rpcStatus === 'already_awarded') {
+      return res.status(200).json({
+        success: true,
+        already_paid: true,
+        data: { qualification: existingQual, chips_added: 0 },
+      });
+    }
+    if (rpcStatus === 'unavailable') {
+      return sendError(res, 409, 'UNAVAILABLE', 'Freeroll Is Closed Or Cancelled');
+    }
+    if (rpcStatus !== 'ok') {
+      return sendError(res, 404, 'NOT_FOUND', 'Qualification Not Found');
+    }
+
+    const { data: updated, error: rereadErr } = await getSupabase()
+      .from('commander_freeroll_qualifications')
+      .select(QUALIFICATION_COLUMNS)
+      .eq('id', qualification_id)
+      .eq('freeroll_id', freerollId)
+      .maybeSingle();
+    if (rereadErr) throw rereadErr;
+
+    await safeAudit('freeroll_dealer_addon', {
+      venueId: freerollRow.venue_id,
+      staffId: guard?.id || null,
+      targetType: 'commander_freeroll_qualifications',
+      targetId: qualification_id,
+      targetName: existingQual.player_name || existingQual.player_id || 'Qualifier',
+      metadata: {
+        freeroll_id: freerollId,
+        dealer_addon_amount: roundedAmt,
+        chips_added: addonChips,
+      },
+      req,
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: { qualification: updated || existingQual, chips_added: addonChips },
+    });
+  }
+
+  if (action === 'record_rsvp') {
+    if (!rsvp_status || !VALID_RSVP_STATUSES.includes(rsvp_status)) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Valid rsvp_status Required (pending, confirmed, declined, no_show)');
+    }
+    const nowIso = new Date().toISOString();
+    const { data: updated, error: updErr } = await getSupabase()
+      .from('commander_freeroll_qualifications')
+      .update({
+        rsvp_status,
+        rsvp_at: rsvp_status === 'pending' ? null : nowIso,
+        updated_at: nowIso,
+      })
+      .eq('id', qualification_id)
+      .eq('freeroll_id', freerollId)
+      .select(QUALIFICATION_COLUMNS)
+      .maybeSingle();
+    if (updErr) throw updErr;
+    if (!updated) {
+      return sendError(res, 404, 'NOT_FOUND', 'Qualification Not Found');
     }
     return res.status(200).json({ success: true, data: { qualification: updated } });
   }
 
-  return sendInvalidAttendanceAction(res);
+  if (action === 'award_early_bird') {
+    const { data: existingQual, error: readErr } = await getSupabase()
+      .from('commander_freeroll_qualifications')
+      .select(QUALIFICATION_COLUMNS)
+      .eq('id', qualification_id)
+      .eq('freeroll_id', freerollId)
+      .maybeSingle();
+    if (readErr) throw readErr;
+    if (!existingQual) {
+      return sendError(res, 404, 'NOT_FOUND', 'Qualification Not Found');
+    }
+    if (existingQual.early_bird_awarded) {
+      return res.status(200).json({
+        success: true,
+        already_awarded: true,
+        data: { qualification: existingQual, chips_added: 0 },
+      });
+    }
+
+    const earlyBirdChips = Math.max(0, Number(settings.bonus_chips?.early_bird_chips) || 0);
+    const { data: rpcStatus, error: rpcErr } = await getSupabase().rpc('commander_freeroll_award_bonus', {
+      p_venue_id: freerollRow.venue_id,
+      p_freeroll_id: freerollId,
+      p_qualification_id: qualification_id,
+      p_kind: 'early_bird',
+      p_chips: earlyBirdChips,
+      p_amount: 0,
+    });
+    if (rpcErr) throw rpcErr;
+
+    if (rpcStatus === 'already_awarded') {
+      return res.status(200).json({
+        success: true,
+        already_awarded: true,
+        data: { qualification: existingQual, chips_added: 0 },
+      });
+    }
+    if (rpcStatus === 'unavailable') {
+      return sendError(res, 409, 'UNAVAILABLE', 'Freeroll Is Closed Or Cancelled');
+    }
+    if (rpcStatus !== 'ok') {
+      return sendError(res, 404, 'NOT_FOUND', 'Qualification Not Found');
+    }
+
+    const { data: updated, error: rereadErr } = await getSupabase()
+      .from('commander_freeroll_qualifications')
+      .select(QUALIFICATION_COLUMNS)
+      .eq('id', qualification_id)
+      .eq('freeroll_id', freerollId)
+      .maybeSingle();
+    if (rereadErr) throw rereadErr;
+
+    await safeAudit('freeroll_award_early_bird', {
+      venueId: freerollRow.venue_id,
+      staffId: guard?.id || null,
+      targetType: 'commander_freeroll_qualifications',
+      targetId: qualification_id,
+      targetName: existingQual.player_name || existingQual.player_id || 'Qualifier',
+      metadata: { freeroll_id: freerollId, chips_added: earlyBirdChips },
+      req,
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: { qualification: updated || existingQual, chips_added: earlyBirdChips },
+    });
+  }
+
+  return sendError(res, 400, 'INVALID_ACTION', 'Invalid Attendance Action');
 }
 
-function sendInvalidAttendanceAction(res) {
-  return res.status(400).json({
-    success: false,
-    error: { code: 'INVALID_ACTION', message: 'Invalid Attendance Action' },
-  });
-}
-
-async function listQualifications(req, res, freerollId, freerollRow) {
+async function listQualifications(req, res, freerollId, freerollRow, caller) {
   try {
-    let playerScope = null;
-    const sessionResult = await verifyStaffSession(req);
-    if (sessionResult.staff) {
-      if (denyCrossVenue(res, sessionResult.staff, freerollRow, 'Freeroll')) return;
-    } else {
-      const player = await getUser(req);
-      if (!player) {
-        return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Authentication Required' } });
-      }
-      playerScope = player.id;
+    let playerScope = caller?.playerScope || null;
+    if (caller?.staff) {
+      if (denyCrossVenue(res, caller.staff, freerollRow, 'Freeroll')) return;
+    } else if (!playerScope) {
+      return sendError(res, 401, 'AUTH_REQUIRED', 'Authentication Required');
     }
 
     const { qualified_only } = req.query;
@@ -216,14 +683,11 @@ async function listQualifications(req, res, freerollId, freerollRow) {
     });
   } catch (error) {
     console.warn('List qualifications error:', error);
-    return res.status(500).json({
-      success: false,
-      error: { code: 'SERVER_ERROR', message: 'Failed To Fetch Qualifications' },
-    });
+    return sendError(res, 500, 'SERVER_ERROR', 'Failed To Fetch Qualifications');
   }
 }
 
-async function upsertQualification(req, res, freerollId) {
+async function upsertQualification(req, res, freerollId, freerollRow, guard) {
   const {
     player_id,
     player_name,
@@ -238,16 +702,23 @@ async function upsertQualification(req, res, freerollId) {
     is_qualified,
     manually_added,
     notes,
+    override_reason,
+    double_qual_count,
+    rsvp_status,
+    dealer_addon_paid,
+    dealer_addon_amount,
+    early_bird_awarded,
   } = req.body || {};
 
   if (!player_id && !player_name) {
-    return res.status(400).json({
-      success: false,
-      error: { code: 'MISSING_FIELDS', message: 'player_id or player_name required' },
-    });
+    return sendError(res, 400, 'MISSING_FIELDS', 'player_id or player_name required');
   }
 
   try {
+    if (player_id) {
+      if (await enforcePlayerNotExcluded(res, player_id, freerollRow.venue_id)) return;
+    }
+
     const { data: freeroll, error: freerollError } = await getSupabase()
       .from('commander_freerolls')
       .select('qualification_type, qualification_threshold, settings')
@@ -256,46 +727,66 @@ async function upsertQualification(req, res, freerollId) {
 
     if (freerollError) throw freerollError;
     if (!freeroll) {
-      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Freeroll Not Found' } });
+      return sendError(res, 404, 'NOT_FOUND', 'Freeroll Not Found');
     }
 
     const parsedHours = hours_logged !== undefined && hours_logged !== null && hours_logged !== '' ? Number(hours_logged) : 0;
     const parsedPoints = points_earned !== undefined && points_earned !== null && points_earned !== '' ? Math.round(Number(points_earned)) : 0;
     if (!Number.isFinite(parsedHours) || parsedHours < 0 || parsedHours > 100000) {
-      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Hours Logged Is Out Of Range' } });
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Hours Logged Is Out Of Range');
     }
     if (!Number.isFinite(parsedPoints) || parsedPoints < 0 || parsedPoints > 10000000) {
-      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Points Earned Is Out Of Range' } });
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Points Earned Is Out Of Range');
     }
     if (starting_chips !== undefined && starting_chips !== null && starting_chips !== '') {
       const sc = Number(starting_chips);
       if (!Number.isFinite(sc) || sc < 0 || sc > 10000000) {
-        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid Starting Chips' } });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'Invalid Starting Chips');
       }
     }
     if (bonus_chips !== undefined && bonus_chips !== null && bonus_chips !== '') {
       const bc = Number(bonus_chips);
       if (!Number.isFinite(bc) || bc < 0 || bc > 10000000) {
-        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid Bonus Chips' } });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'Invalid Bonus Chips');
       }
     }
     if (seat_priority !== undefined && seat_priority !== null && seat_priority !== '') {
       const sp = Number(seat_priority);
       if (!Number.isFinite(sp) || sp < 1 || sp > 100000) {
-        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid Seat Priority' } });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'Invalid Seat Priority');
+      }
+    }
+    const parsedDoubleQual =
+      double_qual_count !== undefined && double_qual_count !== null && double_qual_count !== ''
+        ? parseInt(double_qual_count, 10)
+        : 1;
+    if (!Number.isFinite(parsedDoubleQual) || parsedDoubleQual < 1 || parsedDoubleQual > 50) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Double Qualifier Count Must Be Between 1 And 50');
+    }
+    if (rsvp_status !== undefined && rsvp_status !== null && rsvp_status !== '' && !VALID_RSVP_STATUSES.includes(rsvp_status)) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Invalid RSVP Status');
+    }
+    let parsedAddonAmount;
+    if (dealer_addon_amount !== undefined && dealer_addon_amount !== null && dealer_addon_amount !== '') {
+      parsedAddonAmount = Number(dealer_addon_amount);
+      if (!Number.isFinite(parsedAddonAmount) || parsedAddonAmount < 0 || parsedAddonAmount > 100000) {
+        return sendError(res, 400, 'VALIDATION_ERROR', 'Dealer Add-On Amount Is Out Of Range');
       }
     }
     if (player_name && String(player_name).length > 120) {
-      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Player Name Is Too Long' } });
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Player Name Is Too Long');
     }
     if (custom_value && String(custom_value).length > 200) {
-      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Custom Value Is Too Long' } });
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Custom Value Is Too Long');
     }
     if (tier_label && String(tier_label).length > 60) {
-      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Tier Label Is Too Long' } });
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Tier Label Is Too Long');
     }
     if (notes && String(notes).length > 500) {
-      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Notes Are Too Long' } });
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Notes Are Too Long');
+    }
+    if (override_reason && String(override_reason).length > 500) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Override Reason Is Too Long');
     }
 
     const evaluated = evaluateQualification(freeroll, {
@@ -310,6 +801,14 @@ async function upsertQualification(req, res, freerollId) {
       manually_added: Boolean(manually_added),
     });
 
+    const settings = normalizeFreerollSettings(freeroll.settings);
+    let finalBonusChips = evaluated.bonusChips || 0;
+    if (parsedDoubleQual > 1 && settings.double_qualifier_policy === 'bonus_chips') {
+      const perExtra = Math.max(0, Number(settings.double_qualifier_bonus_chips) || 5000);
+      finalBonusChips += (parsedDoubleQual - 1) * perExtra;
+    }
+
+    const nowIso = new Date().toISOString();
     const payload = {
       freeroll_id: freerollId,
       player_id: player_id || null,
@@ -319,14 +818,20 @@ async function upsertQualification(req, res, freerollId) {
       custom_value: custom_value || null,
       tier_label: evaluated.tierLabel || null,
       starting_chips: evaluated.startingChips || 0,
-      bonus_chips: evaluated.bonusChips || 0,
+      bonus_chips: finalBonusChips,
       is_alternate: Boolean(is_alternate),
       seat_priority: seat_priority !== undefined && seat_priority !== null && seat_priority !== '' ? parseInt(seat_priority, 10) : null,
       is_qualified: evaluated.isQualified,
-      qualified_at: evaluated.isQualified ? new Date().toISOString() : null,
+      qualified_at: evaluated.isQualified ? nowIso : null,
       manually_added: Boolean(manually_added),
       notes: notes || null,
-      updated_at: new Date().toISOString(),
+      override_reason: override_reason ? String(override_reason).trim() : null,
+      double_qual_count: parsedDoubleQual,
+      ...(rsvp_status ? { rsvp_status, rsvp_at: rsvp_status === 'pending' ? null : nowIso } : {}),
+      ...(dealer_addon_paid !== undefined ? { dealer_addon_paid: Boolean(dealer_addon_paid) } : {}),
+      ...(parsedAddonAmount !== undefined ? { dealer_addon_amount: Math.round(parsedAddonAmount * 100) / 100 } : {}),
+      ...(early_bird_awarded !== undefined ? { early_bird_awarded: Boolean(early_bird_awarded) } : {}),
+      updated_at: nowIso,
     };
 
     let qual;
@@ -355,17 +860,34 @@ async function upsertQualification(req, res, freerollId) {
 
     if (error) throw error;
 
+    if (Boolean(manually_added)) {
+      await safeAudit('freeroll_manual_override', {
+        venueId: freerollRow.venue_id,
+        staffId: guard?.id || null,
+        targetType: 'commander_freeroll_qualifications',
+        targetId: qual?.id || null,
+        targetName: player_name || player_id || 'Qualifier',
+        metadata: {
+          freeroll_id: freerollId,
+          player_id: player_id || null,
+          override_reason: payload.override_reason,
+          is_qualified: payload.is_qualified,
+          starting_chips: payload.starting_chips,
+          bonus_chips: payload.bonus_chips,
+          double_qual_count: parsedDoubleQual,
+        },
+        req,
+      });
+    }
+
     return res.status(200).json({ success: true, data: { qualification: qual } });
   } catch (error) {
     console.warn('Upsert qualification error:', error);
-    return res.status(500).json({
-      success: false,
-      error: { code: 'SERVER_ERROR', message: 'Internal Server Error' },
-    });
+    return sendError(res, 500, 'SERVER_ERROR', 'Internal Server Error');
   }
 }
 
-async function removeQualification(req, res, freerollId) {
+async function removeQualification(req, res, freerollId, freerollRow, guard) {
   const playerId = req.query.player_id || req.body?.player_id || null;
   let qualId = req.query.qualification_id || req.query.qual_id || req.body?.qualification_id || req.body?.id || null;
   if (!qualId && req.url) {
@@ -381,10 +903,7 @@ async function removeQualification(req, res, freerollId) {
   }
 
   if (!playerId && !qualId) {
-    return res.status(400).json({
-      success: false,
-      error: { code: 'MISSING_FIELDS', message: 'Player ID Or Qualification ID Required' },
-    });
+    return sendError(res, 400, 'MISSING_FIELDS', 'Player ID Or Qualification ID Required');
   }
 
   try {
@@ -402,6 +921,20 @@ async function removeQualification(req, res, freerollId) {
     const { error } = await query;
     if (error) throw error;
 
+    await safeAudit('freeroll_remove_qualifier', {
+      venueId: freerollRow.venue_id,
+      staffId: guard?.id || null,
+      targetType: 'commander_freeroll_qualifications',
+      targetId: qualId || playerId || null,
+      targetName: String(qualId || playerId || 'qualifier'),
+      metadata: {
+        freeroll_id: freerollId,
+        qualification_id: qualId,
+        player_id: playerId,
+      },
+      req,
+    });
+
     return res.status(200).json({ success: true });
   } catch (error) {
     try {
@@ -410,9 +943,6 @@ async function removeQualification(req, res, freerollId) {
       console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr);
     }
     console.warn('Remove qualification error:', error);
-    return res.status(500).json({
-      success: false,
-      error: { code: 'SERVER_ERROR', message: 'Internal Server Error' },
-    });
+    return sendError(res, 500, 'SERVER_ERROR', 'Internal Server Error');
   }
 }

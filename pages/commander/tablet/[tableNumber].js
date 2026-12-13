@@ -23,6 +23,8 @@ import { getVenueId, getStaffSession, getToken } from '../../../src/lib/commande
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow from '../../../src/hooks/useClientNow';
+import SeatPortrait from '../../../src/components/commander/tablets/SeatPortrait';
+import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
 import useAppHeaderOffset from '../../../src/hooks/useAppHeaderOffset';
@@ -234,37 +236,6 @@ function buildTabletAuthHeaders(extra = {}) {
     const token = getToken();
     if (token) headers.Authorization = `Bearer ${token}`;
     return headers;
-}
-
-function computeSeatPositions(maxSeats) {
-    const rx = 47, ry = 22, cxE = 50, cyE = 50;
-    const STEPS = 360;
-    const startAngle = Math.PI / 2;
-    const cumArc = [0];
-    for (let i = 1; i <= STEPS; i++) {
-        const t0 = startAngle + ((i - 1) / STEPS) * 2 * Math.PI;
-        const t1 = startAngle + (i / STEPS) * 2 * Math.PI;
-        const dx = rx * (Math.cos(t1) - Math.cos(t0));
-        const dy = ry * (Math.sin(t1) - Math.sin(t0));
-        cumArc.push(cumArc[i - 1] + Math.sqrt(dx * dx + dy * dy));
-    }
-    const totalArc = cumArc[STEPS];
-    const totalSlots = maxSeats + 1;
-    const allPos = [];
-    for (let p = 0; p < totalSlots; p++) {
-        const target = (p / totalSlots) * totalArc;
-        let idx = 1;
-        while (idx <= STEPS && cumArc[idx] < target) idx++;
-        const angle = startAngle + (idx / STEPS) * 2 * Math.PI;
-        allPos.push({
-            top: `${cyE + ry * Math.sin(angle)}%`,
-            left: `${cxE + rx * Math.cos(angle)}%`
-        });
-    }
-    const dealerPos = allPos[0];
-    const seatPositions = allPos.slice(1);
-    seatPositions.forEach(p => { const t = parseFloat(p.top); if (t < 30) p.top = '30%'; });
-    return { dealerPos, seatPositions };
 }
 
 export default function TabletDisplay() {
@@ -1984,6 +1955,7 @@ export default function TabletDisplay() {
                         }}
                     />
                 </div>
+                <div className="tt-mounted">
                 {/* Normal-Flow Table Controls Row: House Rules + Unified Sit Player / Concierge / Print / Service / Audit / Dealer */}
                 <div
                     className="cmd-tablet-toolbar-row"
@@ -2106,9 +2078,10 @@ export default function TabletDisplay() {
                 </div>
                 </div>
 
+                <div className="tt-game">
                 {/* ── Tournament header (tournament tables only) ─────────── */}
                 {isTournamentTable && (
-                    <div style={{
+                    <div className="tt-level" style={{
                         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                         gap: 16, padding: '10px 24px',
                         background: 'rgba(10,24,41,0.95)', borderBottom: '1px solid rgba(16, 84, 174,0.25)',
@@ -2258,16 +2231,16 @@ export default function TabletDisplay() {
                         <LoadError message={loadError} onRetry={() => { setLoading(true); fetchData(); }} />
                     </div>
                 ) : (
-                <div style={{ flex: 1, minHeight: 0, display: 'flex', padding: '6px 20px 42px', overflow: 'hidden' }}>
+                <div className="tt-felt-area">
                     <div style={{ flex: 1, minWidth: 0, minHeight: 0, containerType: 'size', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <div style={{ width: 'min(100cqw, 1100px, calc(100cqh / 0.58))', position: 'relative' }}>
-                        <div data-dark-surface="" style={clubArenaRoomStyle({ position: 'relative', width: '100%', paddingBottom: '58%', overflow: 'hidden', borderRadius: 16 })}>
-                            <div className={SEAT_BOX_CLASS} style={{ ...SEAT_BOX_STYLE, position: 'absolute', top: 0, left: 0, right: 0, aspectRatio: '1 / 1', marginTop: '-20%' }}>
+                    <div style={{ width: 'min(100cqw, 1480px, 156cqh)', position: 'relative' }}>
+                        <div className="tt-landscape" data-dark-surface="" style={clubArenaRoomStyle({ position: 'relative', width: '100%', paddingBottom: '64%', overflow: 'hidden', borderRadius: 16 })}>
+                            <div className={SEAT_BOX_CLASS} style={{ ...SEAT_BOX_STYLE, position: 'absolute', top: 0, left: 0, right: 0, aspectRatio: '1 / 1', marginTop: '-18%' }}>
                                 <ClubArenaTableFelt />
 
                                 {/* Center info + High Hand & Waitlist Pills */}
                                 <div className="ca-seat-center" style={{
-                                    position: 'absolute', top: '48%', left: '50%',
+                                    position: 'absolute', top: '50%', left: '50%',
                                     transform: 'translate(-50%, -50%)', zIndex: 1, pointerEvents: 'none', textAlign: 'center'
                                 }}>
                                     <div style={{ fontSize: sp(14, 9), fontWeight: 600, color: 'rgba(255,255,255,0.55)', textTransform: 'uppercase', letterSpacing: 2, marginBottom: 6 }}>
@@ -2335,18 +2308,9 @@ export default function TabletDisplay() {
                                     transform: 'translate(-50%, -50%)', textAlign: 'center', width: sp(100, 40), zIndex: 3,
                                     display: 'flex', flexDirection: 'column', alignItems: 'center'
                                 }}>
-                                    {dealer?.photo_url ? (
-                                        <div className="ca-seat__avatar" style={{
-                                            width: sp(76, 24), height: sp(76, 24), borderRadius: '50%', margin: '0 auto 6px',
-                                            border: '3px solid #F2F7FF',
-                                            boxShadow: '0 2px 16px rgba(0,0,0,0.6), 0 0 20px rgba(16, 84, 174,0.3)',
-                                            overflow: 'hidden'
-                                        }}>
-                                            <img src={dealer.photo_url} alt={dealer.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                                        </div>
-                                    ) : (
-                                        <div className="ca-seat__avatar" style={clubArenaDealerPuckStyle(sp(64, 22), { margin: '0 auto 6px', opacity: dealer ? 1 : 0.6 })}>D</div>
-                                    )}
+                                    <div className="ca-seat__avatar" style={clubArenaDealerPuckStyle(sp(64, 22))}>
+                                        <SeatPortrait player={{ avatar_url: dealer?.photo_url }} />
+                                    </div>
                                     <div className="ca-seat__name" style={{ fontSize: sp(13, 8), fontWeight: 700, color: dealer ? '#F2F7FF' : '#9FB3C8', maxWidth: sp(110, 40), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                         {dealer?.name || 'No Dealer'}
                                     </div>
@@ -2356,17 +2320,10 @@ export default function TabletDisplay() {
                                 {seatArr.slice(0, seatPositions.length).map((seat, idx) => {
                                     const pos = seatPositions[idx];
                                     const isOccupied = !!seat.player;
-                                    const firstName = seat.player?.player_name?.split(' ')[0] || '';
                                     const fullName = seat.player?.player_name || '';
                                     const leftPct = parseFloat(pos.left);
-                                    const isLeftSide = leftPct < 25;
-                                    const isRightSide = leftPct > 75;
-                                    const badgeTransform = isLeftSide
-                                        ? `translate(calc(-1 * ${sp(17)}), -50%)`
-                                        : isRightSide
-                                            ? `translate(calc(-100% + ${sp(17)}), -50%)`
-                                            : 'translate(-50%, -50%)';
-                                    const badgeDirection = isRightSide ? 'row-reverse' : 'row';
+                                    const badgeTransform = 'translate(-50%, -50%)';
+                                    const badgeDirection = 'column';
 
                                     const pStatus = seat.player?.status || seat.player?.session_status || 'active';
                                     const isPaused = pStatus === 'paused';
@@ -2420,7 +2377,8 @@ export default function TabletDisplay() {
                                     return (
                                         <div
                                             key={seat.number}
-                                            className={seatClass(leftPct)}
+                                            className={seatClass(leftPct)} data-seat={seat.number}
+                                            data-rail={pos.top === "41%" ? "upper" : pos.top === "59%" ? "lower" : undefined}
                                             role={isPendingVerify ? 'group' : 'button'}
                                             tabIndex={!isPendingVerify && (isOccupied || !preview) ? 0 : -1}
                                             aria-label={isOccupied
@@ -2469,7 +2427,7 @@ export default function TabletDisplay() {
                                                 border: `2px solid ${borderColor}`
                                             }}>
                                                 {isOccupied ? (
-                                                    <span style={{ fontSize: sp(26, 9), fontWeight: 800, color: '#fff' }}>{firstName.charAt(0).toUpperCase()}</span>
+                                                    <SeatPortrait player={seat.player} seat={seat.number} />
                                                 ) : (
                                                     <span style={{ fontSize: sp(20, 8), fontWeight: 600, color: '#9FB3C8' }}>{seat.number}</span>
                                                 )}
@@ -2486,7 +2444,7 @@ export default function TabletDisplay() {
                                                 )}
                                             </div>
                                             {/* Name + Status Badges + Timer */}
-                                            <div className="ca-seat__text" style={{ overflow: 'hidden', textAlign: isRightSide ? 'right' : 'left' }}>
+                                            <div className="ca-seat__text" style={{ overflow: 'hidden', textAlign: 'center' }}>
                                                 <div className="ca-seat__name" style={{
                                                     fontSize: sp(15, 9), fontWeight: 600, lineHeight: 1.2,
                                                     color: (isOccupied || incomingHold) ? '#F2F7FF' : '#9FB3C8',
@@ -2544,7 +2502,7 @@ export default function TabletDisplay() {
                                                     </div>
                                                 )}
                                                 {(isPendingVerify || isIncomingMove || isAbsentBlinded) && (
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 2, justifyContent: isRightSide ? 'flex-end' : 'flex-start', flexWrap: 'wrap' }}>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 2, justifyContent: 'center', flexWrap: 'wrap' }}>
                                                         {isIncomingMove && (
                                                             <span style={{
                                                                 fontSize: sp(10, 7), fontWeight: 900,
@@ -2645,10 +2603,11 @@ export default function TabletDisplay() {
                 </div>
                 )}
 
+                </div>
+                </div>
                 {/* ── Promotion / Announcement Ticker (CSS Marquee) ─────── */}
                 <div style={{
-                    position: 'absolute', bottom: 0, left: 0, right: 0,
-                    height: 44, display: 'flex', alignItems: 'center',
+                    flexShrink: 0, height: 'clamp(28px, 5vh, 44px)', display: 'flex', alignItems: 'center',
                     background: 'rgba(10,24,41,0.95)', borderTop: '1px solid rgba(68,94,119,0.5)',
                     overflow: 'hidden', whiteSpace: 'nowrap', zIndex: 15
                 }}>

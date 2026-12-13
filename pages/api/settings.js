@@ -156,6 +156,10 @@ const EXTENDED_CONFIG_KEYS = [
   'member_card_density',
   'member_card_default_copies',
   'member_card_auto_print_on_enroll',
+  // Paid Membership Plans toggle (allows Home Game / Charity rooms to opt in or out)
+  'paid_memberships_enabled',
+  // Opt-in public Poker Near Me / Club Page listing for membership plans
+  'publish_membership_plans',
   // Venue-level Casino POS & thermal printer profile defaults (desk_customization.tc_config)
   'pos_print_settings',
   // Venue-wide pre-recorded announcer voice & tournament auto-pause guardrails
@@ -575,6 +579,9 @@ function validateSettingsPayload(updates) {
   }
 
   if (updates.member_card_default_copies !== undefined && updates.member_card_default_copies !== null) {
+    if (typeof updates.member_card_default_copies === 'boolean' || updates.member_card_default_copies === '') {
+      return 'Member Card Default Copies Must Be 1 Or 2';
+    }
     const n = Number(updates.member_card_default_copies);
     if (!Number.isInteger(n) || (n !== 1 && n !== 2)) {
       return 'Member Card Default Copies Must Be 1 Or 2';
@@ -601,6 +608,14 @@ function validateSettingsPayload(updates) {
 
   if (updates.member_card_auto_print_on_enroll !== undefined && typeof updates.member_card_auto_print_on_enroll !== 'boolean') {
     return 'Auto-Print On New Sign-Up Must Be True Or False';
+  }
+
+  if (updates.paid_memberships_enabled !== undefined && typeof updates.paid_memberships_enabled !== 'boolean') {
+    return 'Paid Memberships Enabled Must Be True Or False';
+  }
+
+  if (updates.publish_membership_plans !== undefined && typeof updates.publish_membership_plans !== 'boolean') {
+    return 'Publish Membership Plans Must Be True Or False';
   }
 
   if (updates.pos_print_settings !== undefined && updates.pos_print_settings !== null) {
@@ -727,6 +742,8 @@ function hydrateExtendedSettings(row) {
       : 'crisp',
     member_card_default_copies: Number(ext.member_card_default_copies) === 2 ? 2 : 1,
     member_card_auto_print_on_enroll: ext.member_card_auto_print_on_enroll !== false,
+    paid_memberships_enabled: ext.paid_memberships_enabled !== false,
+    publish_membership_plans: ext.publish_membership_plans === true,
     pos_print_settings: ext.pos_print_settings ? normalizeVenuePosPrintSettings(ext.pos_print_settings) : null,
     has_cloudprnt_token: hasCloudPrntToken,
     default_announcer_voice: ['gideon', 'helena', 'fraser'].includes(String(ext.default_announcer_voice || '').trim().toLowerCase())
@@ -1316,6 +1333,14 @@ export default async function handler(req, res) {
             }
             if (extKey === 'member_card_auto_print_on_enroll') {
               nextTcConfig[extKey] = updates[extKey] !== false;
+              continue;
+            }
+            if (extKey === 'paid_memberships_enabled') {
+              nextTcConfig[extKey] = updates[extKey] !== false;
+              continue;
+            }
+            if (extKey === 'publish_membership_plans') {
+              nextTcConfig[extKey] = updates[extKey] === true;
               continue;
             }
             if (extKey === 'pos_print_settings') {

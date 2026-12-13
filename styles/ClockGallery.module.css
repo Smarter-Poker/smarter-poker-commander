@@ -221,7 +221,24 @@
 .actions button:only-child { grid-column: 1 / -1; }
 .manage { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 .manage button { flex: 1 1 auto; }
-.newPreset { margin-top: 14px; width: 100%; }
+.original { display: flex; gap: 9px; margin-top: var(--space); }
+.original button[data-variant] { min-height: 46px; padding: 8px; font-weight: 700; }
+.original button:first-child { flex: 1; flex-wrap: wrap; font-size: clamp(15px, 3.35cqw, 19px); }
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  color: #f2f7ff;
+  background: #040d18b0;
+  box-shadow: inset 0 1px 2px #0009, 0 1px 0 #bdd0e268;
+  font-size: 13px;
+}
+@container (max-width: 455px) {
+  .original { flex-direction: column; }
+  .original button[data-variant] { min-height: 42px; }
+}
 .nameRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .nameRow label { font-size: clamp(18px, 4.2cqw, 23px); font-weight: 700; }
 .frame input.name {

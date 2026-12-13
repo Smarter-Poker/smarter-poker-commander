@@ -647,7 +647,7 @@ describe('4. POST /api/members/enroll (Age Gate, Expired ID Override, ID Excepti
 
     // Signed Digital Member Pass URL minted & verifiable + delivered in Email AND SMS!
     const passUrl = okRes.body.data.digital_pass_url;
-    expect(passUrl).toMatch(/^https:\/\/commander\.smarter\.poker\/commander\/pass\/v1\./);
+    expect(passUrl).toMatch(/^https:\/\/commander\.smarter\.poker\/commander\/pass\/mp1\./);
     const token = decodeURIComponent(passUrl.split('/commander/pass/')[1]);
     expect(verifyMemberPassToken(token)).toMatchObject({
       valid: true,

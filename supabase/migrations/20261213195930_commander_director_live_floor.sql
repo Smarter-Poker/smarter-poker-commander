@@ -18,6 +18,22 @@ create function public.commander_chest_knockout() returns trigger language plpgs
 set search_path = pg_catalog, public as $$
 declare t public.commander_tournaments%rowtype; w public.commander_tournament_entries%rowtype; lvl integer; available bigint;
 begin
+  if tg_op='INSERT' then
+    -- The linked event can be repriced between the eligibility check and the seeding RPC.
+    if new.metadata->>'registration_source'='freeroll_qualifier' then
+      perform 1 from public.commander_tournaments where id=new.tournament_id
+        and buyin_amount=0 and buyin_fee=0 for share;
+      if not found then raise exception 'Paid tournament entries require the cage'; end if;
+    end if;
+    if new.metadata->>'payment_pending_at_cage'='true' and new.status not in ('registered','alternate')
+      then raise exception 'Complete payment at the cage before play'; end if;
+    return new;
+  end if;
+  -- A kiosk reservation has an entry ID and a starting stack before any payment.
+  -- Check the original flag too, including concurrent verification with stale metadata.
+  if (old.metadata->>'payment_pending_at_cage'='true' or new.metadata->>'payment_pending_at_cage'='true')
+     and (new.status in ('active','seated','eliminated','winner','cashed') or new.paid_at is not null or new.payout_status='paid')
+    then raise exception 'Complete payment at the cage before play'; end if;
   if new.status is not distinct from old.status and new.paid_at is not distinct from old.paid_at
      and new.payout_status is not distinct from old.payout_status then return new; end if;
   select * into t from public.commander_tournaments where id=new.tournament_id;
@@ -48,7 +64,7 @@ begin
       then return new; end if;
     select * into w from public.commander_tournament_entries where id=new.eliminated_by
       and id<>old.id and tournament_id=t.id and table_number=old.table_number and seat_number is not null
-      and status in ('active','seated') for update;
+      and status in ('active','seated') and (metadata->>'payment_pending_at_cage') is distinct from 'true' for update;
     if not found then raise exception 'Select the winning player at the same table'; end if;
     insert into public.commander_chest_draws(tournament_id,loser,winner,table_number,seat_number)
       values(t.id,old.id,w.id,old.table_number,w.seat_number);
@@ -56,7 +72,7 @@ begin
   return new;
 end $$;
 revoke all on function public.commander_chest_knockout() from public,anon,authenticated;
-create trigger commander_chest_knockout before update of status,paid_at,payout_status on public.commander_tournament_entries
+create trigger commander_chest_knockout before insert or update of status,paid_at,payout_status on public.commander_tournament_entries
 for each row execute function public.commander_chest_knockout();
 
 -- Only the dedicated manager configuration and draw transaction own this
@@ -93,7 +109,7 @@ returns jsonb language plpgsql set search_path = pg_catalog, public as $$
 declare t public.commander_tournaments%rowtype; d public.commander_chest_draws%rowtype;
   w public.commander_tournament_entries%rowtype; pool jsonb; tiers jsonb; prize jsonb; record_data jsonb;
   inventory bigint; funded numeric; cost numeric; slice numeric; job uuid; stamp timestamptz:=clock_timestamp();
-  club text; logo text; loss text; slot int;
+  club text; logo text; loss text; slot int; paid_participants integer;
 begin
   select * into t from public.commander_tournaments where id=p_event and venue_id=p_venue
     and tournament_type='mystery_bounty' and status<>'cancelled' for update;
@@ -151,11 +167,14 @@ begin
     where tournament_id=t.id and venue_id=t.venue_id and type='buy_in' and voided_at is null
     group by right(notes,42)
   )
-  select coalesce(sum(slice+least(coalesce(e.rebuy_count,0),p.rebuys)*least(slice,coalesce(t.rebuy_amount,0))),0)
-    into funded from public.commander_tournament_entries e
+  select coalesce(sum(slice+least(coalesce(e.rebuy_count,0),p.rebuys)*least(slice,coalesce(t.rebuy_amount,0))),0),
+    count(*) filter (where e.id in (d.loser,d.winner))
+    into funded,paid_participants from public.commander_tournament_entries e
     join paid p on p.entry_ref='(ID: '||e.id::text||')' and p.bought_in
     where e.tournament_id=t.id and e.status<>'cancelled'
       and (e.metadata->>'payment_pending_at_cage') is distinct from 'true';
+  -- The pool can be fully funded by other players even when a participant's receipt was voided.
+  if paid_participants<>2 then raise exception 'Confirm both buy-ins with the cage'; end if;
   if cost>funded or t.settings#>>'{bounty,on_top}'='true' then raise exception 'Prize pool exceeds collected bounty funds'; end if;
   if p_action='open' then
     if d.choices is null then

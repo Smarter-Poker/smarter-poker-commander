@@ -639,6 +639,26 @@ describe('2. POST /api/tournaments/[id]/entries/[entryId]/verify', () => {
 });
 
 describe('3. POST /api/dealer/player-scan-in (Tournament & Cash)', () => {
+  it('keeps pending kiosk reservations out of scans, single verification and both roster actions', async () => {
+    const db = seedFullRoom();
+    const headers = { 'x-device-credential': mintTablet(VENUE_A, 3, 1) };
+    const rows = db.tables.commander_tournament_entries.filter(e => [ENTRY_A_UUID,ENTRY_B_UUID].includes(e.id));
+    for (const entry of rows) entry.metadata = { ...entry.metadata, payment_pending_at_cage:true };
+    const before = JSON.stringify(rows);
+    const scan = await call(playerScanIn, {method:'POST', headers, body:{qr_code:'CMD-101-ALICE',table_number:3}});
+    const one = await call(verifyEntry, {method:'POST', headers, query:{id:TOURN_UUID,entryId:ENTRY_B_UUID}, body:{}});
+    for (const response of [scan,one]) {
+      expect(response.statusCode).toBe(409);
+      expect(response.body.error.code).toBe('CAGE_PAYMENT_PENDING');
+    }
+    const {default:batch} = await import('../../pages/api/tournaments/[id]/tables/[tableNumber]/verify-batch.js');
+    const roster = await call(batch, {method:'POST', headers, query:{id:TOURN_UUID,tableNumber:'3'},
+      body:{verify_entry_ids:[ENTRY_A_UUID], absent_entry_ids:[ENTRY_B_UUID]}});
+    expect(roster.statusCode).toBe(200);
+    expect(roster.body.data.skipped.map(s => s.reason)).toEqual(['payment_pending_at_cage','payment_pending_at_cage']);
+    expect(JSON.stringify(db.tables.commander_tournament_entries.filter(e => [ENTRY_A_UUID,ENTRY_B_UUID].includes(e.id)))).toBe(before);
+  });
+
   it('handles Tournament Cases A, B, C, D without ever creating commander_table_sessions, and falls back from stale x-staff-session to valid x-device-credential', async () => {
     const db = seedFullRoom();
     const initialSessionsCount = db.tables.commander_table_sessions.length;
@@ -1833,5 +1853,28 @@ describe('7. Adversarial Security Hardening Regressions (Findings 1-8, 9.2, 9.3)
     });
     expect(capped.statusCode).toBe(429);
     expect(capped.body.code).toBe('TABLE_QUEUE_FULL');
+  });
+});
+
+describe('Table portraits follow the authorized seat roster', () => {
+  it('resolves tournament and cash profiles but excludes enrollment photos and anonymized viewers', async () => {
+    const db = seedFullRoom({ profiles: [
+      { id: USER_ALICE_UUID, avatar_url: '/avatars/free/fox.webp' },
+      { id: USER_CASH_UUID, avatar_url: 'https://smarter.poker/avatars/free/lion.webp' },
+    ] });
+    db.tables.commander_table_sessions[0].table_number = 1;
+    db.tables.commander_members.forEach(m => { m.photo_url = 'https://example.test/enrollment.webp'; });
+    for (const [table, art] of [[3, 'fox'], [1, 'lion']]) {
+      const query = { table: String(table), venue_id: String(VENUE_A) };
+      const paired = await call(tabletData, { method: 'GET', query,
+        headers: { 'x-device-credential': mintTablet(VENUE_A, table, 1) } });
+      expect(paired.statusCode).toBe(200);
+      expect(paired.body.data.players[0].avatar_url).toBe('https://smarter.poker/avatars/free/' + art + '.webp');
+      expect(JSON.stringify(paired.body.data.players)).not.toMatch(/enrollment|user_id|member_id/);
+      const publicRead = await call(tabletData, { method: 'GET', query, headers: {} });
+      expect(publicRead.statusCode).toBe(200);
+      expect(publicRead.body.data.players.length).toBeGreaterThan(0);
+      expect(JSON.stringify(publicRead.body.data.players)).not.toMatch(/avatar_url|enrollment|user_id|member_id/);
+    }
   });
 });

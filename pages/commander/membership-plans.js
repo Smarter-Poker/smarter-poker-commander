@@ -10,14 +10,15 @@
  * - Manager/owner-gated writes with clean error surfacing and LoadError recovery
  * NO EMOJIS (per /no-emoji-commander)
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useFormExitGuard, useFormViewport } from '@smarter-poker/commander-shared/hooks/useFormExitGuard';
 import { useRouter } from 'next/router';
 import {
   Loader2, Check, Plus, Edit2, Users, Sparkles, X,
-  Power, ShieldCheck, Percent, Ticket, RefreshCw, QrCode, Copy,
+  Power, ShieldCheck, Percent, Ticket, RefreshCw, QrCode, Copy, Download, Printer,
 } from 'lucide-react';
+import QRCode from 'qrcode';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
@@ -119,48 +120,117 @@ function emptyCreateForm() {
 }
 
 function buildSelfRenewalQrCells(payload) {
-  const size = 21;
   const text = String(payload || '/commander/kiosk?mode=renew');
-  const grid = Array.from({ length: size }, () => Array(size).fill(false));
-
-  const paintFinder = (r0, c0) => {
-    for (let r = 0; r < 7; r += 1) {
-      for (let c = 0; c < 7; c += 1) {
-        const border = r === 0 || r === 6 || c === 0 || c === 6;
-        const center = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-        grid[r0 + r][c0 + c] = border || center;
-      }
-    }
-  };
-  paintFinder(0, 0);
-  paintFinder(0, size - 7);
-  paintFinder(size - 7, 0);
-
-  let hash = 2166136261;
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619) >>> 0;
-  }
-
-  for (let r = 0; r < size; r += 1) {
-    for (let c = 0; c < size; c += 1) {
-      const inTopLeft = r < 8 && c < 8;
-      const inTopRight = r < 8 && c >= size - 8;
-      const inBottomLeft = r >= size - 8 && c < 8;
-      if (inTopLeft || inTopRight || inBottomLeft) continue;
-      const bitIndex = (r * size + c) % 31;
-      const charByte = text.charCodeAt((r + c) % text.length) || 1;
-      grid[r][c] = (((hash >>> bitIndex) ^ charByte ^ (r * 3 + c)) & 1) === 1;
-    }
-  }
-
+  const { modules } = QRCode.create(text, { errorCorrectionLevel: 'M' });
+  const size = modules.size;
   const cells = [];
   for (let r = 0; r < size; r += 1) {
     for (let c = 0; c < size; c += 1) {
-      if (grid[r][c]) cells.push({ r, c });
+      if (modules.data[r * size + c]) cells.push({ r, c });
     }
   }
   return { size, cells };
+}
+
+function escapePrintText(v) {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function printRenewalCounterTent({ venueName, planName, fullUrl, qrMatrix }) {
+  if (typeof document === 'undefined' || !qrMatrix) return;
+  const rects = qrMatrix.cells
+    .map((cell) => `<rect x="${cell.c}" y="${cell.r}" width="1" height="1" fill="#000000" />`)
+    .join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="-2 -2 ${qrMatrix.size + 4} ${qrMatrix.size + 4}" shape-rendering="crispEdges"><rect x="-2" y="-2" width="${qrMatrix.size + 4}" height="${qrMatrix.size + 4}" fill="#ffffff" />${rects}</svg>`;
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>Self-Renewal Counter Tent</title>
+<style>
+  @page { size: letter portrait; margin: 16mm; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; color: #000; background: #fff; margin: 0; }
+  .tent { max-width: 440px; margin: 24px auto; border: 3px solid #000; padding: 28px; text-align: center; }
+  .venue { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.14em; margin: 0 0 6px; }
+  h1 { font-size: 26px; font-weight: 900; margin: 0 0 8px; }
+  .plan { font-size: 16px; font-weight: 700; margin: 0 0 18px; }
+  .qr { display: inline-block; padding: 12px; border: 2px solid #000; margin-bottom: 16px; }
+  .note { font-size: 13px; margin: 0 0 8px; }
+  .url { font-size: 11px; font-family: monospace; word-break: break-all; margin: 0; }
+</style></head><body>
+<div class="tent">
+  <p class="venue">${escapePrintText(venueName || 'Club Commander Poker Room')}</p>
+  <h1>Scan To Renew Membership</h1>
+  <p class="plan">${escapePrintText(planName || 'Club Membership Self-Renewal')}</p>
+  <div class="qr">${svg}</div>
+  <p class="note">Point Your Phone Camera At This Code To Renew Your Membership Or Confirm Auto-Renew.</p>
+  <p class="url">${escapePrintText(fullUrl)}</p>
+</div>
+</body></html>`;
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  document.body.appendChild(iframe);
+  const doc = iframe.contentWindow?.document;
+  if (!doc) {
+    document.body.removeChild(iframe);
+    return;
+  }
+  doc.open();
+  doc.write(html);
+  doc.close();
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+  };
+  setTimeout(() => {
+    try {
+      iframe.contentWindow?.addEventListener?.('afterprint', cleanup, { once: true });
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+    } catch {
+      cleanup();
+    } finally {
+      setTimeout(cleanup, 60000);
+    }
+  }, 150);
+}
+
+function downloadRenewalQrPng({ qrMatrix, filename, title }) {
+  if (typeof document === 'undefined' || !qrMatrix) return;
+  const scale = 12;
+  const quiet = 3;
+  const total = (qrMatrix.size + quiet * 2) * scale;
+  const headerH = title ? 48 : 16;
+  const canvas = document.createElement('canvas');
+  canvas.width = total;
+  canvas.height = total + headerH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (title) {
+    ctx.fillStyle = '#040D18';
+    ctx.font = 'bold 18px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(title).slice(0, 38), canvas.width / 2, 30);
+  }
+  ctx.fillStyle = '#040D18';
+  for (const cell of qrMatrix.cells) {
+    ctx.fillRect((cell.c + quiet) * scale, headerH + (cell.r + quiet) * scale, scale, scale);
+  }
+  const link = document.createElement('a');
+  link.download = filename;
+  link.href = canvas.toDataURL('image/png');
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
 }
 
 export default function MembershipPlansPage() {
@@ -169,7 +239,11 @@ export default function MembershipPlansPage() {
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
   const [venueId, setVenueId] = useState(null);
+  const [venueName, setVenueName] = useState('');
   const [plans, setPlans] = useState([]);
+  const [paidMembershipsEnabled, setPaidMembershipsEnabled] = useState(true);
+  const [publishMembershipPlans, setPublishMembershipPlans] = useState(false);
+  const [updatingVenuePref, setUpdatingVenuePref] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [savingId, setSavingId] = useState(null);
@@ -190,6 +264,11 @@ export default function MembershipPlansPage() {
   const [qrReminderDays, setQrReminderDays] = useState('5');
   const [copiedPortal, setCopiedPortal] = useState(false);
   const [rewardsActive, setRewardsActive] = useState(false);
+  const copyTimerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
 
   const initialEdit = useRef(null);
   const initialRevision = useRef(null);
@@ -215,6 +294,7 @@ export default function MembershipPlansPage() {
       const sd = JSON.parse(s);
       if (!sd?.venue_id) { toLogin(); return; }
       setVenueId(sd.venue_id);
+      if (sd.venue_name) setVenueName(sd.venue_name);
     } catch {
       toLogin();
     }
@@ -242,8 +322,15 @@ export default function MembershipPlansPage() {
         setLoadError(apiError(res, data, 'Membership Plans'));
         return;
       }
-      const list = asArray(apiData(data).plans);
+      const payloadData = apiData(data);
+      const list = asArray(payloadData.plans);
       setPlans(sortPlans(list.filter((plan) => !isEarnedRewardPlan(plan))));
+      if (typeof payloadData.paid_memberships_enabled === 'boolean') {
+        setPaidMembershipsEnabled(payloadData.paid_memberships_enabled);
+      }
+      if (typeof payloadData.publish_membership_plans === 'boolean') {
+        setPublishMembershipPlans(payloadData.publish_membership_plans);
+      }
 
       // Load auto-renew enrollment configs & self-renewal portal metadata (non-blocking)
       try {
@@ -305,6 +392,7 @@ export default function MembershipPlansPage() {
       free_food_drinks: Boolean(plan.free_food_drinks),
       free_parking: Boolean(plan.free_parking),
       is_active: plan.is_active !== false,
+      price_change_policy: plan.price_change_policy || 'apply_at_next_renewal',
     };
     setEditForm(initialEdit.current);
   };
@@ -359,6 +447,7 @@ export default function MembershipPlansPage() {
       reserved_seating: Boolean(form.reserved_seating),
       free_food_drinks: Boolean(form.free_food_drinks),
       free_parking: Boolean(form.free_parking),
+      ...(form.price_change_policy ? { price_change_policy: form.price_change_policy } : {}),
       ...(form.is_active !== undefined ? { is_active: Boolean(form.is_active) } : {}),
     };
   };
@@ -534,10 +623,21 @@ export default function MembershipPlansPage() {
         return;
       }
       const savedCfg = asObject(apiData(json).config);
-      setAutoRenewConfigs((prev) => ({
-        ...prev,
-        [pid]: { ...asObject(prev[pid]), ...savedCfg },
-      }));
+      setAutoRenewConfigs((prev) => {
+        const nextConfigs = {
+          ...prev,
+          [pid]: { ...asObject(prev[pid]), ...savedCfg },
+        };
+        const enabledPlans = plans.filter((p) => nextConfigs[String(p.id)]?.auto_renew_enabled);
+        setAutoRenewSummary((prevSum) => ({
+          ...prevSum,
+          total_plans: plans.length,
+          enabled_plans: enabledPlans.length,
+          active_members: plans.reduce((sum, p) => sum + Number(p.active_member_count || 0), 0),
+          covered_members: enabledPlans.reduce((sum, p) => sum + Number(p.active_member_count || 0), 0),
+        }));
+        return nextConfigs;
+      });
       setSuccess(nextEnabled ? 'Auto-Renew Enabled For Plan' : 'Auto-Renew Disabled For Plan');
       broadcastChange('settings');
     } catch {
@@ -550,12 +650,47 @@ export default function MembershipPlansPage() {
   const handleCopyRenewalLink = (path) => {
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
     const fullUrl = `${origin}${path}`;
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(fullUrl).catch(() => {});
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      setActionError('Clipboard Access Is Unavailable In This Browser');
+      return;
     }
-    setCopiedPortal(true);
-    setSuccess('Self-Renewal Portal Link Copied');
-    setTimeout(() => setCopiedPortal(false), 2500);
+    navigator.clipboard.writeText(fullUrl)
+      .then(() => {
+        setCopiedPortal(true);
+        setSuccess('Self-Renewal Portal Link Copied');
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setCopiedPortal(false), 2500);
+      })
+      .catch(() => {
+        setActionError('Could Not Copy Self-Renewal Link');
+      });
+  };
+
+  const handleToggleVenueSetting = async (key, nextValue, okMessage) => {
+    if (!venueId || updatingVenuePref) return;
+    setUpdatingVenuePref(true);
+    setActionError(null);
+    try {
+      const res = await commanderFetch('/api/commander/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [key]: Boolean(nextValue) }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setActionError(extractErrText(json, 'Could Not Update Venue Setting'));
+        return;
+      }
+      if (key === 'paid_memberships_enabled') setPaidMembershipsEnabled(Boolean(nextValue));
+      if (key === 'publish_membership_plans') setPublishMembershipPlans(Boolean(nextValue));
+      setSuccess(okMessage);
+      await fetchPlans();
+      broadcastChange('settings');
+    } catch {
+      setActionError('Network Error. Please Try Again.');
+    } finally {
+      setUpdatingVenuePref(false);
+    }
   };
 
   const activePlansCount = plans.filter((p) => p.is_active !== false).length;
@@ -567,7 +702,13 @@ export default function MembershipPlansPage() {
     || (selectedQrPlan && venueId
       ? `/commander/kiosk?venue=${encodeURIComponent(String(venueId))}&mode=renew&plan=${encodeURIComponent(String(selectedQrPlan.id))}`
       : selfRenewalPortalPath || `/commander/kiosk?venue=${encodeURIComponent(String(venueId || ''))}&mode=renew`);
-  const qrMatrix = buildSelfRenewalQrCells(activeRenewalPath);
+  const activeRenewalFullUrl = typeof window !== 'undefined'
+    ? `${window.location.origin}${activeRenewalPath}`
+    : `https://commander.smarter.poker${activeRenewalPath}`;
+  const qrMatrix = useMemo(
+    () => buildSelfRenewalQrCells(activeRenewalFullUrl),
+    [activeRenewalFullUrl]
+  );
 
   return (
     <CommanderLayout title="Membership Plans" backHref="/commander/dashboard">
@@ -616,12 +757,56 @@ export default function MembershipPlansPage() {
           <VenueRewardRules
             key={venueId}
             venueId={venueId}
+            venueName={venueName}
             hideUntilConfigured
             onStatusChange={setRewardsActive}
           />
         )}
+        {!loading && !loadError && paidMembershipsEnabled && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#35506B] bg-[#071420] px-4 py-2.5 text-xs">
+            <label className="inline-flex items-center gap-2 text-[#F2F7FF] cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={updatingVenuePref}
+                checked={publishMembershipPlans}
+                onChange={(e) => handleToggleVenueSetting(
+                  'publish_membership_plans',
+                  e.target.checked,
+                  e.target.checked ? 'Membership Plans Published On Public Venue Page' : 'Membership Plans Hidden From Public Venue Page'
+                )}
+              />
+              <span>Publish Active Membership Plans On Public Venue Page &amp; Poker Near Me</span>
+            </label>
+            <span className="text-[#9FB3C8]">
+              {publishMembershipPlans ? 'Public Listing Active' : 'Private To Room Staff'}
+            </span>
+          </div>
+        )}
+        {!loading && !loadError && !paidMembershipsEnabled && plans.length > 0 && (
+          <div
+            role="status"
+            data-testid="paid-memberships-disabled-banner"
+            className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#445E77] bg-[#071420] px-4 py-3 text-xs"
+          >
+            <div>
+              <p className="text-sm font-bold text-white">Paid Memberships Are Turned Off For This Room</p>
+              <p className="text-[#BDD0E2]">
+                Existing Plan Records Are Preserved Below, But Paid Access Sales And Public Plan Listings Are Paused.
+              </p>
+            </div>
+            <SatinButton
+              type="button"
+              variant="primary"
+              size="sm"
+              disabled={updatingVenuePref}
+              onClick={() => handleToggleVenueSetting('paid_memberships_enabled', true, 'Paid Membership Plans Enabled')}
+            >
+              Enable Paid Membership Plans
+            </SatinButton>
+          </div>
+        )}
         {success && <div className="mp-toast ok" role="status">{success}</div>}
-        {actionError && !editingId && !showCreateModal && (
+        {actionError && !editingId && !showCreateModal && !showAutoRenewModal && (
           <div className="mp-toast err" role="alert">{actionError}</div>
         )}
 
@@ -631,6 +816,21 @@ export default function MembershipPlansPage() {
           </div>
         ) : loadError ? (
           <LoadError message={loadError} onRetry={() => fetchPlans()} />
+        ) : !paidMembershipsEnabled && plans.length === 0 ? (
+          <section className="sd-panel mp-plans p-6 text-center space-y-3" aria-label="Membership Plans">
+            <p className="text-base font-bold text-white">Paid Memberships Are Turned Off For This Room</p>
+            <p className="text-sm text-[#BDD0E2]">
+              Home Games And Charity Rooms Can Run Free Access Or Turn On Paid Membership Plans Anytime.
+            </p>
+            <SatinButton
+              type="button"
+              variant="primary"
+              disabled={updatingVenuePref}
+              onClick={() => handleToggleVenueSetting('paid_memberships_enabled', true, 'Paid Membership Plans Enabled')}
+            >
+              Enable Paid Membership Plans
+            </SatinButton>
+          </section>
         ) : plans.length === 0 ? (
           <section className="sd-panel mp-plans" aria-label="Membership Plans">
             <p className="mp-empty">No Membership Plans Are Set Up For This Venue Yet.</p>
@@ -685,12 +885,40 @@ export default function MembershipPlansPage() {
                             <RefreshCw size={11} aria-hidden="true" /> Auto-Renew Active · {graceDaysDisplay}-Day Grace
                           </span>
                         )}
+                        {plan.price_change_policy === 'grandfather_existing' && (
+                          <span className="mp-plan__perk">
+                            <ShieldCheck size={11} aria-hidden="true" /> Existing Members Grandfathered
+                          </span>
+                        )}
                         {perkBadges.map((b) => (
                           <span key={b} className="mp-plan__perk">
                             <Sparkles size={11} aria-hidden="true" /> {b}
                           </span>
                         ))}
                       </div>
+                      {Array.isArray(plan.price_history) && plan.price_history.length > 0 && (
+                        <details className="mt-2 text-xs text-[#9FB3C8]">
+                          <summary className="cursor-pointer font-semibold text-[#BDD0E2] hover:text-white">
+                            Price History ({plan.price_history.length} {plan.price_history.length === 1 ? 'Change' : 'Changes'})
+                          </summary>
+                          <ul className="mt-1.5 space-y-1 pl-3 border-l border-[#35506B]">
+                            {plan.price_history.slice(0, 5).map((entry, idx) => (
+                              <li key={`${plan.id}-ph-${idx}`} className="flex flex-wrap gap-x-2">
+                                <span className="font-semibold text-[#F2F7FF]">
+                                  {entry.previous_price != null ? formatPriceDisplay(entry.previous_price) : 'Unset'} → {entry.new_price != null ? formatPriceDisplay(entry.new_price) : 'Unset'}
+                                </span>
+                                <span>
+                                  ({entry.policy === 'grandfather_existing' ? 'Grandfathered Existing' : 'Apply At Next Renewal'})
+                                </span>
+                                {entry.changed_by && <span>· {entry.changed_by}</span>}
+                                {entry.changed_at && (
+                                  <span>· {new Date(entry.changed_at).toLocaleDateString()}</span>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
                     </div>
 
                     {!editing && (
@@ -789,7 +1017,7 @@ export default function MembershipPlansPage() {
                           <span>Comp Multiplier (X)</span>
                           <input
                             type="number"
-                            step="0.1"
+                            step="0.01"
                             min="0"
                             max="100"
                             value={editForm.comp_multiplier}
@@ -838,6 +1066,16 @@ export default function MembershipPlansPage() {
                             value={editForm.max_members}
                             onChange={(e) => setEditForm((f) => ({ ...f, max_members: e.target.value }))}
                           />
+                        </label>
+                        <label className="mp-field">
+                          <span>Price Change Policy{subCount > 0 ? ` (${subCount} Active)` : ''}</span>
+                          <select
+                            value={editForm.price_change_policy || 'apply_at_next_renewal'}
+                            onChange={(e) => setEditForm((f) => ({ ...f, price_change_policy: e.target.value }))}
+                          >
+                            <option value="apply_at_next_renewal">Apply At Next Renewal</option>
+                            <option value="grandfather_existing">Grandfather Existing Subscribers</option>
+                          </select>
                         </label>
                       </div>
 
@@ -981,7 +1219,7 @@ export default function MembershipPlansPage() {
                   <span>Comp Multiplier (X)</span>
                   <input
                     type="number"
-                    step="0.1"
+                    step="0.01"
                     min="0"
                     value={createForm.comp_multiplier}
                     onChange={(e) => setCreateForm((f) => ({ ...f, comp_multiplier: e.target.value }))}
@@ -1182,11 +1420,12 @@ export default function MembershipPlansPage() {
                 <svg
                   width="132"
                   height="132"
-                  viewBox={`0 0 ${qrMatrix.size} ${qrMatrix.size}`}
+                  viewBox={`-2 -2 ${qrMatrix.size + 4} ${qrMatrix.size + 4}`}
+                  shapeRendering="crispEdges"
                   role="img"
                   aria-label="Member Self-Renewal QR Code"
                 >
-                  <rect width={qrMatrix.size} height={qrMatrix.size} fill="#FFFFFF" />
+                  <rect x="-2" y="-2" width={qrMatrix.size + 4} height={qrMatrix.size + 4} fill="#FFFFFF" />
                   {qrMatrix.cells.map((cell) => (
                     <rect
                       key={`${cell.r}-${cell.c}`}
@@ -1209,15 +1448,42 @@ export default function MembershipPlansPage() {
                 <code className="block text-xs text-[#F2F7FF] bg-[#0A1829] border border-[#1E3A5F] rounded-lg px-2.5 py-1.5 break-all">
                   {activeRenewalPath}
                 </code>
-                <SatinButton
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => handleCopyRenewalLink(activeRenewalPath)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold"
-                >
-                  {copiedPortal ? <Check className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copiedPortal ? 'Portal Link Copied' : 'Copy Self-Renewal Link'}
-                </SatinButton>
+                <div className="flex flex-wrap justify-center sm:justify-start gap-2">
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handleCopyRenewalLink(activeRenewalPath)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold"
+                  >
+                    {copiedPortal ? <Check className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedPortal ? 'Portal Link Copied' : 'Copy Self-Renewal Link'}
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => downloadRenewalQrPng({
+                      qrMatrix,
+                      filename: `self-renewal-${selectedQrPlan?.tier || 'plan'}.png`,
+                      title: `${selectedQrPlan?.name || 'Membership'} Self-Renewal`,
+                    })}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Download QR PNG
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => printRenewalCounterTent({
+                      venueName,
+                      planName: selectedQrPlan?.name || 'Membership Self-Renewal',
+                      fullUrl: activeRenewalFullUrl,
+                      qrMatrix,
+                    })}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> Print Counter Tent
+                  </SatinButton>
+                </div>
               </div>
             </div>
 

@@ -110,7 +110,7 @@ export const SETTINGS_TABS = [
   { id: 'floor', label: 'Waitlist & Floor', title: 'Waitlist & Floor', sub: 'Waitlist Rules, Public Screens, Kiosk Lock, Floor Call Categories And Needs Attention Alerts',
     keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'theme_config', 'member_card_theme', 'member_card_density', 'member_card_default_copies', 'member_card_auto_print_on_enroll', 'kiosk_exit_pin', 'floor_call_types', 'floor_role_permissions', 'seat_hold_alert_minutes', 'meal_break_alert_minutes', 'runner_sla_alert_minutes', 'default_announcer_voice', 'auto_pause_rules'], profile: [] },
   { id: 'billing', label: 'Time Billing', title: 'Time Billing & Comps', sub: 'Hourly Rates, Comp Earn Rate, Per-Game Overrides And Bulk Time Packages',
-    keys: ['venue_type', 'time_billing_rate', 'auto_comp_rate', 'game_rate_overrides', 'bulk_time_packages'], profile: [] },
+    keys: ['venue_type', 'time_billing_rate', 'auto_comp_rate', 'game_rate_overrides', 'bulk_time_packages', 'paid_memberships_enabled', 'publish_membership_plans'], profile: [] },
   { id: 'security', label: 'Security & Approvals', title: 'Security & Approvals', sub: 'Your Two-Factor Sign In, PIN Gate For Sensitive Pages And Dollar Limits That Need A Second Sign-Off',
     keys: ['dual_approval_thresholds'], profile: [] },
   { id: 'plan', label: 'Plan & Billing', title: 'Plan & Billing', sub: 'Your Club Commander Plan', ownerOnly: true, keys: [], profile: [] },
@@ -313,6 +313,8 @@ const DEFAULT_SETTINGS = {
   member_card_density: 'crisp',
   member_card_default_copies: 1,
   member_card_auto_print_on_enroll: true,
+  paid_memberships_enabled: true,
+  publish_membership_plans: false,
   default_announcer_voice: 'gideon',
   auto_pause_rules: {
     on_final_table: false,
@@ -549,6 +551,8 @@ export default function CommanderSettingsPage() {
       member_card_density: ['normal', 'bold'].includes(d.member_card_density) ? d.member_card_density : 'crisp',
       member_card_default_copies: Number(d.member_card_default_copies) === 2 ? 2 : 1,
       member_card_auto_print_on_enroll: d.member_card_auto_print_on_enroll !== false,
+      paid_memberships_enabled: d.paid_memberships_enabled !== false,
+      publish_membership_plans: d.publish_membership_plans === true,
       default_announcer_voice: ['gideon', 'helena', 'fraser'].includes(String(d.default_announcer_voice || '').toLowerCase())
         ? String(d.default_announcer_voice).toLowerCase()
         : 'gideon',
@@ -841,6 +845,8 @@ export default function CommanderSettingsPage() {
         member_card_density: ['normal', 'bold'].includes(settings.member_card_density) ? settings.member_card_density : 'crisp',
         member_card_default_copies: Number(settings.member_card_default_copies) === 2 ? 2 : 1,
         member_card_auto_print_on_enroll: settings.member_card_auto_print_on_enroll !== false,
+        paid_memberships_enabled: settings.paid_memberships_enabled !== false,
+        publish_membership_plans: settings.publish_membership_plans === true,
         default_announcer_voice: ['gideon', 'helena', 'fraser'].includes(String(settings.default_announcer_voice || '').toLowerCase())
           ? String(settings.default_announcer_voice).toLowerCase()
           : 'gideon',
@@ -2197,6 +2203,7 @@ export default function CommanderSettingsPage() {
   {currentTab.id === 'billing' && (
     <SettingsBillingPanel
       venueId={venueId}
+      venueName={venueProfile?.name || ''}
       settings={settings}
       controlsDisabled={controlsDisabled}
       canManageSettings={canManageSettings}

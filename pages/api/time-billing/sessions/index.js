@@ -10,6 +10,7 @@ import { effectiveVenueSettings, timeRateFor } from '../../../../src/lib/command
 import { denyUnlessRole, TIME_BILLING_VIEW_ROLES, CASHIER_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { resolveEffectiveMemberPerks } from '../../../../src/lib/commander/rewardTierEvents';
 import {
   evaluateMemberExclusionRecord,
   exclusionAppliesToVenue,
@@ -156,14 +157,14 @@ export default async function handler(req, res) {
         let resolvedMemberId = null;
         let resolvedPlayerId = null;
         let memberNumber = null;
-        let membershipTier = null;
+        let resolvedMemberRow = null;
         if (member_id) {
           if (String(member_id).startsWith('wl-')) {
             return res.status(400).json({ success: false, error: 'Waitlist Guest Must Be Registered As A Member First' });
           }
           const { data: memberRow, error: memberErr } = await getSupabase()
             .from('commander_members')
-            .select('id, venue_id, user_id, member_number, membership_tier, membership_status, notes, time_balance_minutes')
+            .select('id, venue_id, user_id, member_number, membership_tier, membership_status, membership_active, membership_expires, notes, time_balance_minutes')
             .eq('id', member_id)
             .maybeSingle();
 
@@ -252,7 +253,7 @@ export default async function handler(req, res) {
           resolvedMemberId = memberRow.id;
           resolvedPlayerId = memberRow.user_id || null;
           memberNumber = memberRow.member_number || null;
-          membershipTier = memberRow.membership_tier || null;
+          resolvedMemberRow = memberRow;
         }
 
         // If no valid rate provided, look up venue's saved time_billing_rate
@@ -297,19 +298,46 @@ export default async function handler(req, res) {
         const savedRate = Number.isFinite(tableRate) && tableRate >= 0 ? tableRate : 0;
         const sameMoney = (a, b) => Math.abs(Number(a) - Number(b)) < 0.005;
 
-        let finalRate = savedRate;
+        // Apply member's highest seat-fee discount (Earned Venue Rewards tier or active unexpired paid plan).
+        let seatFeeDiscountPct = 0;
+        let seatFeeDiscountSource = null;
+        if (resolvedMemberId) {
+          try {
+            const perks = await resolveEffectiveMemberPerks(getSupabase(), {
+              venueId: staff.venue_id,
+              memberId: resolvedMemberId,
+              member: resolvedMemberRow,
+            });
+            if (perks.seat_fee_discount_pct > 0) {
+              seatFeeDiscountPct = perks.seat_fee_discount_pct;
+              seatFeeDiscountSource = perks.sources.seat_fee_discount_pct;
+            }
+          } catch { /* non-fatal: fall back to full room rate */ }
+        }
+        const applyDiscount = (r) => (
+          seatFeeDiscountPct > 0 && Number.isFinite(r) && r > 0
+            ? Math.round(r * (1 - seatFeeDiscountPct / 100) * 100) / 100
+            : r
+        );
+
+        let finalRate = applyDiscount(savedRate);
         const requestedRate = Number(rate_per_hour);
         if (rate_per_hour !== undefined && rate_per_hour !== null && rate_per_hour !== ''
           && Number.isFinite(requestedRate) && requestedRate > 0) {
-          const allowed = [baseRate, tableRate].filter((r) => Number.isFinite(r) && r > 0);
-          if (!allowed.some((r) => sameMoney(r, requestedRate))) {
+          const baseAllowed = [baseRate, tableRate].filter((r) => Number.isFinite(r) && r > 0);
+          const discountedAllowed = seatFeeDiscountPct > 0
+            ? baseAllowed.map(applyDiscount).filter((r) => Number.isFinite(r) && r >= 0)
+            : [];
+          const matchesUndiscounted = baseAllowed.some((r) => sameMoney(r, requestedRate));
+          const matchesDiscounted = discountedAllowed.some((r) => sameMoney(r, requestedRate));
+          if (!matchesUndiscounted && !matchesDiscounted) {
             return res.status(409).json({
               success: false,
               code: 'PRICE_MISMATCH',
               error: 'The Time Billing Rate Has Changed. Refresh And Start The Session Again',
             });
           }
-          finalRate = requestedRate;
+          finalRate = matchesDiscounted ? requestedRate : applyDiscount(requestedRate);
         }
 
         const parsedTable = table_number !== undefined && table_number !== null && table_number !== ''
@@ -352,7 +380,7 @@ export default async function handler(req, res) {
         if (resolvedMemberId) {
           insertPayload.member_id = resolvedMemberId;
           if (memberNumber) insertPayload.member_number = memberNumber;
-          if (membershipTier) insertPayload.membership_tier = membershipTier;
+          if (resolvedMemberRow?.membership_tier) insertPayload.membership_tier = resolvedMemberRow.membership_tier;
         }
         if (Number.isFinite(parsedAllocated) && parsedAllocated > 0) {
           insertPayload.time_allocated_minutes = parsedAllocated;
@@ -456,6 +484,9 @@ export default async function handler(req, res) {
           success: true,
           data: session,
           deducted_prepaid_minutes: deductedPrepaidMinutes,
+          ...(seatFeeDiscountPct > 0
+            ? { seat_fee_discount_pct: seatFeeDiscountPct, discount_source: seatFeeDiscountSource }
+            : {}),
         });
       }
 

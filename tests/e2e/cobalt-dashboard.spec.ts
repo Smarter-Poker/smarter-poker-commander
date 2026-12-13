@@ -13,6 +13,7 @@
  * wiring and role presentation, not destination-page or backend authorization.
  */
 import { test as base, expect, type Page, type Route } from '@playwright/test';
+import { tournamentTools } from './tournamentToolDestinations';
 
 function fulfillExternal(route: Route) {
   const type = route.request().resourceType();
@@ -37,15 +38,7 @@ const EXPECTED_CARDS: readonly Card[] = [
     ],
   },
   {
-    id: 'tournaments', title: 'Tournaments & Events', features: [
-      ['Tournament Manager', '/commander/tournaments'],
-      ['Tournament Templates', '/commander/tournament-settings'],
-      ['Tournament Clocks', '/commander/displays?filter=clock'],
-      ['Leagues', '/commander/leagues'],
-      ['Free Rolls', '/commander/freerolls'],
-      ['Tournament Calendar', '/commander/tournament-maintenance'],
-      ['Tournament Director', '/commander/tournament-controls'],
-    ],
+    id: 'tournaments', title: 'Tournaments & Events', features: tournamentTools,
   },
   {
     id: 'floor', title: 'Tables & Floor', features: [
@@ -2578,7 +2571,7 @@ test('Membership Plans hides Earned Venue Rewards until configured and excludes 
   configured = true;
   await page.reload();
   await expect(page.getByRole('region', { name: 'Earned Venue Rewards' }).getByRole('list', { name: 'Rewards Tier Ladder' }).getByRole('listitem'))
-    .toHaveText(['StandardStarting Tier', 'Gold100 Points', 'Platinum250 Points', 'VIP500 Points']);
+    .toHaveText(['StandardStarting Tier', 'Gold100 Points~10 Hrs Play', 'Platinum250 Points~25 Hrs Play', 'VIP500 Points~50 Hrs Play']);
 });
 
 test('the Promotions & Displays artwork shows all four screens on the card and tool panel', async ({ page, dashboard }) => {

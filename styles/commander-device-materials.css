@@ -331,3 +331,167 @@
 .cmd-tv-portrait .cmd-tv-dealer-grid {
   grid-template-columns: minmax(0, 1fr) !important;
 }
+
+/* All tablet views use the same horizontal rail. Seat portraits stay above
+   their names in the fleet, the fullscreen view, and on a paired device. */
+.tt-portrait {
+  position: relative; display: block; width: 100%; height: 100%;
+  isolation: isolate; border-radius: 50%; flex: none;
+  background: radial-gradient(ellipse at 50% 75%,#2c6bad,#0a1c33);
+  box-shadow: 0 0 0 1px var(--sd-silver,#c2cddd), 0 2px 6px #0009;
+}
+.tt-portrait img {
+  position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%;
+  object-fit: cover; object-position: center; pointer-events: none;
+}
+.tt-portrait .tt-art { object-position: center top; }
+.tt-portrait .tt-photo { background: #0a1c33; }
+.tt-portrait .tt-photo[hidden] { display: none; }
+.tt-portrait .tt-number {
+  position: absolute; bottom: 0; left: -8%; min-width: 32%; padding: 1px 3px;
+  border-radius: 5px; font: 800 11px/1.12 Arial,sans-serif;
+  text-shadow: none; color: #061321; background: #dcebff; text-align: center;
+  box-shadow: 0 1px 3px #0009;
+}
+.tt-landscape .ca-seat-box > .ca-seat,
+.tt-landscape .ca-seat__card {
+  flex-direction: column !important; align-items: center;
+  width: 16% !important; min-width: 0 !important;
+  gap: .4cqw !important; padding: .5cqw .32cqw !important;
+  border-radius: min(1.3cqw,16px) !important;
+  background-image: linear-gradient(180deg,#294968ed,#102949f5 25%,#061425fa) !important;
+  box-shadow: inset 0 1px 0 #b0dafb80, 0 4px 9px #000b;
+}
+.tt-landscape .ca-seat-box > .ca-seat { transform: translate(-50%,-50%) !important; }
+.tt-landscape .ca-seat-box > .ca-seat--dealer:has(.ca-seat__card) { padding: 0 !important; box-shadow: none; background: none !important; }
+.tt-landscape .ca-seat__card { width: 100% !important; }
+.tt-landscape .ca-seat__avatar {
+  width: clamp(22px,6.1cqw,78px) !important; height: clamp(22px,6.1cqw,78px) !important;
+  margin: 0 !important; flex-shrink: 0;
+}
+.tt-landscape .ca-seat__text { width: 100%; text-align: center !important; }
+.tt-landscape .ca-seat__name {
+  max-width: 100% !important; width: 100%; text-align: center; font-weight: 700 !important;
+  font-size: clamp(10px,1.7cqw,21px) !important; letter-spacing: -.025em;
+}
+.tt-landscape .ca-seat__meta { line-height: 1.19 !important; font-size: clamp(10px,1.38cqw,18px) !important; }
+.tt-landscape .ca-seat-center { width: 45%; max-height: 32%; line-height: 1.18; }
+.tt-landscape .ca-seat-center > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tt-landscape .ca-seat-center button { margin: .65cqw auto 0; }
+.tt-landscape .ca-seat-center button + div { display: none !important; }
+.tt-landscape .ca-seat:has(button) { z-index: 8 !important; }
+.tt-landscape .ca-seat:has(button) .ca-seat__avatar { width: 4.3cqw !important; height: 4.3cqw !important; }
+.tt-fullscreen { height: 100dvh !important; }
+.tt-header {
+  display: flex; align-items: center; gap: 16px; padding: 0 198px 0 2vw; flex: none;
+  height: 60px; color: #edf6ff; background: var(--sd-control,#0a1d35);
+  box-shadow: var(--sd-key-depth); font-weight: bold;
+}
+.tt-header strong { white-space: nowrap; text-transform: uppercase; font-size: clamp(17px,2.2vw,28px); }
+.tt-header span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #c4defb; }
+.tt-workspace { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.tt-viewport {
+  display: grid; place-items: center; min-height: 0; flex: 1; container-type: size;
+  grid-template-columns: 100%; background: radial-gradient(ellipse,#143858,#040d18 80%);
+}
+.tt-viewport .tt-landscape { width: min(100%,156cqh) !important; padding-bottom: min(64%,99.84cqh) !important; }
+.tt-tray {
+  flex: none; display: grid; grid-template-columns: repeat(8,minmax(0,1fr));
+  padding: 10px; gap: 8px; background: var(--sd-navy,#091a30); border-top: 1px solid #48688b;
+}
+.tt-tray > div { display: contents; }
+.tt-tray button { font-weight: 700; line-height: 1.1; padding: 5px !important; white-space: normal !important; }
+.tt-dealer-map { display: grid; place-items: center; flex: 1 0 auto; width: 100%; padding: 1% 0; }
+.tt-dealer-board { width: min(100%, 1350px, max(550px, calc(156dvh - 440px))); aspect-ratio: 100 / 64; position: relative; container-type: inline-size; }
+.tt-dealer-seat, .tt-dealer-person { width: 16%; text-align: center; color: #f2f7ff; }
+.tt-dealer-seat > button:first-child, .tt-dealer-person > .tt-portrait {
+  width: clamp(44px,6.9cqw,84px); height: clamp(44px,6.9cqw,84px);
+  padding: 0 !important; border-radius: 50% !important; margin: auto;
+}
+.tt-dealer-person { position: absolute; top: 80.5%; transform: translate(-50%,-50%); }
+.tt-dealer-person b, .tt-dealer-name {
+  display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: clamp(11px,1.7cqw,21px); font-weight: bold; text-shadow: 0 2px 4px #000; margin-top: 4px;
+}
+@container (max-width: 600px) {
+  .tt-landscape .ca-seat__avatar .tt-number { font-size: clamp(8px,1.7cqw,11px) !important; padding: 1px 2px; }
+  .tt-landscape .ca-seat__name { font-size: clamp(8px,2cqw,12px) !important; }
+  .tt-landscape .ca-seat__text { max-width: 100% !important; }
+  .tt-landscape .ca-seat-center button { margin-top: 4px; }
+  .tt-dealer-board .tt-dealer-seat { width: 18%; }
+}
+@media (max-width: 1140px) {
+  .tt-tray button svg { display: none; }
+  .tt-tray button { font-size: clamp(12px,1.5vw,15px) !important; }
+}
+@media (max-width: 760px) {
+  .tt-tray { grid-template-columns: repeat(4,minmax(0,1fr)); padding: 7px; gap: 6px; }
+  .tt-header span { display: none; }
+}
+
+/* Leave space for the ticker in normal flow. On wide tablets put the actions
+   next to the play area so wrapping a tool label can't collapse the table. */
+.tt-mounted, .tt-game {
+  display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; overflow: auto;
+}
+.tt-mounted > .tt-game { flex: 1 0 auto; }
+.tt-felt-area { display: flex; flex: 1; padding: 4px; min-height: min(62vw, 320px); }
+.tt-level { overflow-x: auto; }
+.tt-level > div:first-child { min-width: 120px !important; }
+.tt-dealer-name, .tt-dealer-person b {
+  background: #061321ee; border-radius: 6px; padding: 0 5px; line-height: 1.25;
+}
+@media (orientation: landscape) and (min-width: 720px) {
+  .tt-mounted { flex-direction: row-reverse; }
+  .tt-mounted > .tt-game { flex: 1; }
+  .tt-mounted .cmd-tablet-toolbar-row {
+    flex: none; align-content: flex-start; width: clamp(156px,18vw,210px);
+    padding: 8px !important; overflow-y: auto; border-left: 1px solid #445e77;
+  }
+  .tt-mounted .cmd-tablet-rule-tools, .tt-mounted .cmd-tablet-action-tools {
+    flex: none; width: 100%; gap: 5px !important;
+  }
+  .tt-mounted .cmd-tablet-rule-tools { display: grid !important; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .tt-mounted .cmd-tablet-rule-tools button:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .tt-mounted .cmd-tablet-toolbar-row button {
+    width: 100%; min-height: 44px; white-space: normal; padding: 4px !important;
+  }
+  .tt-level { gap: 8px !important; padding: 4px 8px !important; }
+  .tt-level > div + div { gap: 10px !important; }
+  .tt-level > div > div:last-child, .tt-level > div > div > div:last-child { font-size: clamp(15px,1.65vw,22px) !important; }
+  .tt-felt-area { min-height: min(48vw, 274px); }
+}
+.tt-dealer-game { display: contents; }
+/* Keep Verify in the same column as its player. On the short rails the
+   two complete stacks each need room for a portrait and a 44px action. */
+.tt-dealer-seat[data-rail="upper"] { top: min(36%, calc(50% - 82px)) !important; }
+.tt-dealer-seat[data-rail="lower"] { top: max(64%, calc(50% + 82px)) !important; }
+.tt-dealer-verify { max-width: 100%; }
+.tt-dealer-verify > span { max-width: 100%; text-align: center; line-height: 1.1; }
+.tt-dealer-board:has(.tt-dealer-verify) { margin-block: max(0px, calc(82px - 12%)); }
+@container (max-width: 600px) {
+  .tt-dealer-board:has(.tt-dealer-verify) .tt-dealer-seat { width: 16%; }
+}
+@media (min-width: 720px) and (max-height: 645px) {
+  .tt-dealer-game { display: flex; align-items: flex-start; background-color: #040d18; }
+  .tt-dealer-game .tt-dealer-level {
+    flex: 0 0 188px; padding: 8px; max-height: calc(100dvh - 118px); overflow: auto;
+  }
+  .tt-dealer-level > div:first-child > p { flex-basis: 80%; }
+  .tt-dealer-level > div:first-child button { width: 100%; }
+  .tt-dealer-level > .grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; }
+  .tt-dealer-game .tt-dealer-map { min-width: 0; flex: 1; }
+  .tt-dealer-game .tt-dealer-board { width: min(100%,max(510px,calc(156dvh - 212px))); }
+}
+/* Keep full columns of pending arrivals tappable when the tablet is short. */
+.tt-level > div:first-child > div:first-child { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+@media (max-width: 960px) {
+  .tt-level:has([data-testid="tablet-awaiting-verification-badge"]) > div:first-child { display: none; }
+  .tt-level > div + div { justify-content: space-between; flex: 1 0 auto; gap: 6px !important; }
+  .tt-level > div + div > span, .tt-level button { padding: 5px !important; font-size: 11px !important; }
+}
+@container (max-width: 650px) {
+  .tt-felt-area .ca-seat-box:has(button) .ca-seat[data-rail="upper"] { top: 38% !important; }
+  .tt-felt-area .ca-seat-box:has(button) .ca-seat[data-rail="lower"] { top: 62% !important; }
+  .tt-felt-area .ca-seat:has(button) .ca-seat__avatar { width: 5.8cqw !important; height: 5.8cqw !important; }
+}

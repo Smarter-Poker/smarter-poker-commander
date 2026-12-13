@@ -12,6 +12,8 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { leagueBelongsToVenue } from '../index';
 import { PUBLIC_LEAGUE_COLUMNS, PUBLIC_LEAGUE_STATUSES } from '../active';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { sanitizeScoringSystemInput } from '../../../../src/lib/commander/leagueConfig';
+import { syncLeagueWithFinishedEvents } from '../../../../src/lib/commander/leagueStandings';
 
 let _supabase = null;
 function getSupabase() {
@@ -166,7 +168,7 @@ async function updateLeague(req, res, staff) {
 
     const body = req.body || {};
     const updates = {};
-    const allowed = ['name', 'description', 'scoring_system', 'season_start', 'season_end', 'prize_pool', 'status'];
+    const allowed = ['name', 'description', 'season', 'scoring_system', 'season_start', 'season_end', 'prize_pool', 'status'];
     for (const k of allowed) {
       if (body[k] !== undefined) updates[k] = body[k];
     }
@@ -205,8 +207,29 @@ async function updateLeague(req, res, staff) {
       });
     }
 
+    if (updates.season !== undefined) {
+      updates.season = updates.season === null || String(updates.season).trim() === ''
+        ? null
+        : String(updates.season).trim().slice(0, 80);
+    }
+
+    if (updates.scoring_system !== undefined) {
+      updates.scoring_system = sanitizeScoringSystemInput(updates.scoring_system);
+    }
+
     if (updates.prize_pool !== undefined) {
-      updates.prize_pool = updates.prize_pool === '' || updates.prize_pool === null ? null : Number(updates.prize_pool);
+      if (updates.prize_pool === '' || updates.prize_pool === null) {
+        updates.prize_pool = null;
+      } else {
+        const num = Number(updates.prize_pool);
+        if (!Number.isFinite(num) || num < 0) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Prize Pool Must Be Zero Or Greater' }
+          });
+        }
+        updates.prize_pool = num;
+      }
     }
 
     const { data: updated, error: updErr } = await getSupabase()
@@ -217,6 +240,15 @@ async function updateLeague(req, res, staff) {
       .maybeSingle();
 
     if (updErr) throw updErr;
+
+    // If scoring rules or season window changed, recompute standings from finished events.
+    if (updated && (updates.scoring_system !== undefined || updates.season_start !== undefined || updates.season_end !== undefined)) {
+      try {
+        await syncLeagueWithFinishedEvents(getSupabase(), updated, { forceRecompute: true });
+      } catch (recalcErr) {
+        console.warn('[leagues/[id]] recalculation after rule edit failed:', recalcErr?.message || recalcErr);
+      }
+    }
 
     return res.status(200).json({ success: true, data: { league: updated } });
   } catch (error) {

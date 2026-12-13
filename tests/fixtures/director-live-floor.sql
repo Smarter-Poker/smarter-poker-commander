@@ -32,6 +32,21 @@ declare event uuid:='00000000-0000-4000-8000-000000000111'; w uuid; draw uuid; f
 begin
   assert not has_function_privilege('anon','commander_consolidate_tables(uuid,int,int)','execute');
   assert not has_table_privilege('authenticated','commander_chest_draws','select');
+  begin
+    insert into commander_tournament_entries(tournament_id,status,metadata) values(event,'seated','{"registration_source":"freeroll_qualifier"}');
+    raise exception 'paid event accepted a freeroll seed' using errcode='23514';
+  exception when raise_exception then assert sqlerrm like 'Paid tournament%'; end;
+  begin
+    update commander_tournaments set buyin_amount=0 where id=event;
+    insert into commander_tournament_entries(tournament_id,status,metadata) values(event,'seated','{"registration_source":"freeroll_qualifier"}');
+    raise exception 'fee-only event accepted a freeroll seed' using errcode='23514';
+  exception when raise_exception then assert sqlerrm like 'Paid tournament%'; end;
+  begin
+    update commander_tournaments set buyin_amount=0,buyin_fee=0 where id=event;
+    insert into commander_tournament_entries(tournament_id,status,metadata) values(event,'seated','{"registration_source":"freeroll_qualifier"}');
+    assert found;
+    raise exception 'rollback free event fixture' using errcode='ZX001';
+  exception when sqlstate 'ZX001' then null; end;
   assert commander_consolidate_tables(event,7) is null;
   select id into w from commander_tournament_entries where player_name='P1';
   assert (select not (settings ? 'mystery_bounty') from commander_tournaments);
@@ -58,6 +73,29 @@ begin
   assert not exists(select from commander_chest_draws);
   update commander_tournament_entries set status='active',eliminated_by=null where player_name='P3';
   update commander_tournaments set current_level=1;
+  -- A paid field must not subsidize an unpaid kiosk reservation.
+  update commander_tournament_entries set status='registered',metadata='{"payment_pending_at_cage":true}' where player_name='P3';
+  begin
+    update commander_tournament_entries set status='active',metadata='{}' where player_name='P3';
+    raise exception 'stale verification activated reservation' using errcode='23514';
+  exception when raise_exception then assert sqlerrm like 'Complete payment%'; end;
+  begin
+    update commander_tournament_entries set status='seated' where player_name='P3';
+    raise exception 'reservation took a seat' using errcode='23514';
+  exception when raise_exception then assert sqlerrm like 'Complete payment%'; end;
+  begin
+    update commander_tournament_entries set status='eliminated',eliminated_by=w where player_name='P3';
+    raise exception 'unpaid loser created a prize' using errcode='23514';
+  exception when raise_exception then assert sqlerrm like 'Complete payment%'; end;
+  update commander_tournament_entries set metadata=null where player_name='P3';
+  update commander_tournament_entries set status='active' where player_name='P3';
+  update commander_tournament_entries set metadata='{"payment_pending_at_cage":true}' where id=w;
+  begin
+    update commander_tournament_entries set status='eliminated',eliminated_by=w where player_name='P2';
+    raise exception 'unpaid winner created a prize' using errcode='23514';
+  exception when raise_exception then assert sqlerrm like 'Select the winning%'; end;
+  update commander_tournament_entries set metadata=null where id=w;
+  assert not exists(select from commander_chest_draws);
   begin
     update commander_tournament_entries set status='eliminated',eliminated_by=w where player_name='P5';
     raise exception 'foreign seat accepted' using errcode='23514';
@@ -91,6 +129,18 @@ begin
   update commander_tournaments set bounty_amount=25;
   perform commander_chest_action(event,7,draw,'open','TD');
   select choices into sealed from commander_chest_draws where id=draw;
+  begin
+    update commander_cash_transactions set voided_at=now() where notes like '%'||w::text||')';
+    perform commander_chest_action(event,7,draw,'pick','TD',3);
+    raise exception 'voided winner received a prize' using errcode='23514';
+  exception when raise_exception then assert sqlerrm like 'Confirm both buy-ins%'; end;
+  begin
+    update commander_tournament_entries set metadata='{"payment_pending_at_cage":true}' where player_name='P2';
+    perform commander_chest_action(event,7,draw,'pick','TD',3);
+    raise exception 'pending loser funded an award' using errcode='23514';
+  exception when raise_exception then assert sqlerrm like 'Confirm both buy-ins%'; end;
+  assert not exists(select from commander_print_jobs);
+  assert (select picked is null from commander_chest_draws where id=draw);
   assert jsonb_array_length(sealed)=3 and sealed @> '[0,1,2]';
   perform commander_chest_action(event,7,draw,'open','TD');
   assert (select choices=sealed from commander_chest_draws where id=draw);
