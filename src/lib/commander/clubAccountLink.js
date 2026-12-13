@@ -253,76 +253,286 @@ export async function findExistingSmarterPokerUserByEmail(supabase, email) {
 }
 
 /**
+ * Generate a clean, URL-safe canonical slug for a poker venue's Smarter.Poker
+ * Social Page.
+ */
+export function generateVenueSocialSlug(venueName, venueId = null) {
+  const base = String(venueName || '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+
+  if (base) return base;
+  if (venueId !== null && venueId !== undefined && String(venueId).trim()) {
+    return `poker-club-${String(venueId).replace(/[^a-z0-9]/gi, '').toLowerCase()}`;
+  }
+  return 'poker-club';
+}
+
+const SOCIAL_PAGE_SELECT = 'id, owner_id, name, slug, is_public, linked_venue_id, follower_count, created_at';
+
+/**
  * Resolve a venue's linked World Hub social_pages row deterministically:
  *   1. `poker_venues.social_hub_page_id`
  *   2. `social_pages.linked_venue_id = venueStr`
  *   3. `social_pages.linked_entity_type IN ('venue', 'poker_venue') AND linked_entity_id = venueStr`
  *   4. `social_pages.metadata->>linked_venue_id = venueStr`
+ *
+ * Returns `{ socialPage, error }` so strict callers can handle lookup errors
+ * while best-effort callers can continue gracefully.
  */
-async function resolveVenueSocialPage(supabase, venueNum, venueStr, warnings) {
-  const venueRes = await supabase
-    .from('poker_venues')
-    .select('social_hub_page_id')
-    .eq('id', venueNum)
-    .maybeSingle();
+export async function findLinkedSocialPage(supabase, venueId, prefetchedVenue = null) {
+  if (!supabase) return { socialPage: null, error: null };
+  const venueNum = Number(venueId);
+  if (!Number.isInteger(venueNum) || venueNum <= 0) {
+    return { socialPage: null, error: null };
+  }
+  const venueStr = String(venueNum);
 
-  if (venueRes.error) {
-    console.warn('[clubAccountLink] poker_venues social_hub_page_id lookup warning:', venueRes.error.message || venueRes.error);
-  } else if (venueRes.data?.social_hub_page_id) {
-    const directRes = await supabase
-      .from('social_pages')
-      .select('id, slug, created_at')
-      .eq('id', venueRes.data.social_hub_page_id)
+  let hubPageId = prefetchedVenue?.social_hub_page_id || null;
+  if (!prefetchedVenue) {
+    const { data: venueData, error: venueErr } = await supabase
+      .from('poker_venues')
+      .select('social_hub_page_id')
+      .eq('id', venueNum)
       .maybeSingle();
-    if (directRes.error) {
-      console.warn('[clubAccountLink] social_pages direct lookup warning:', directRes.error.message || directRes.error);
-      warnings.push('social_pages');
-    } else if (directRes.data?.id) {
-      return directRes.data;
+    if (venueErr) {
+      return { socialPage: null, error: venueErr };
+    }
+    hubPageId = venueData?.social_hub_page_id || null;
+  }
+
+  if (hubPageId) {
+    const { data: directPage, error: directErr } = await supabase
+      .from('social_pages')
+      .select(SOCIAL_PAGE_SELECT)
+      .eq('id', hubPageId)
+      .maybeSingle();
+    if (directErr) {
+      return { socialPage: null, error: directErr };
+    }
+    if (directPage?.id) {
+      return { socialPage: directPage, error: null };
     }
   }
 
-  const byLinkedVenue = await supabase
+  const { data: byLinkedVenue, error: linkedVenueErr } = await supabase
     .from('social_pages')
-    .select('id, slug, created_at')
+    .select(SOCIAL_PAGE_SELECT)
     .eq('linked_venue_id', venueStr)
     .order('created_at', { ascending: true })
     .limit(1);
-  if (byLinkedVenue.error) {
-    console.warn('[clubAccountLink] social_pages linked_venue_id lookup warning:', byLinkedVenue.error.message || byLinkedVenue.error);
-    warnings.push('social_pages');
-  } else if (Array.isArray(byLinkedVenue.data) && byLinkedVenue.data[0]?.id) {
-    return byLinkedVenue.data[0];
+  if (linkedVenueErr) {
+    return { socialPage: null, error: linkedVenueErr };
+  }
+  if (Array.isArray(byLinkedVenue) && byLinkedVenue[0]?.id) {
+    return { socialPage: byLinkedVenue[0], error: null };
   }
 
-  const byEntity = await supabase
+  const { data: byEntity, error: entityErr } = await supabase
     .from('social_pages')
-    .select('id, slug, created_at')
+    .select(SOCIAL_PAGE_SELECT)
     .in('linked_entity_type', ['venue', 'poker_venue'])
     .eq('linked_entity_id', venueStr)
     .order('created_at', { ascending: true })
     .limit(1);
-  if (byEntity.error) {
-    console.warn('[clubAccountLink] social_pages linked_entity lookup warning:', byEntity.error.message || byEntity.error);
-    warnings.push('social_pages');
-  } else if (Array.isArray(byEntity.data) && byEntity.data[0]?.id) {
-    return byEntity.data[0];
+  if (entityErr) {
+    return { socialPage: null, error: entityErr };
+  }
+  if (Array.isArray(byEntity) && byEntity[0]?.id) {
+    return { socialPage: byEntity[0], error: null };
   }
 
-  const byMetadata = await supabase
+  const { data: byMetadata, error: metadataErr } = await supabase
     .from('social_pages')
-    .select('id, slug, created_at')
+    .select(SOCIAL_PAGE_SELECT)
     .eq('metadata->>linked_venue_id', venueStr)
     .order('created_at', { ascending: true })
     .limit(1);
-  if (byMetadata.error) {
-    console.warn('[clubAccountLink] social_pages metadata lookup warning:', byMetadata.error.message || byMetadata.error);
-    warnings.push('social_pages');
-  } else if (Array.isArray(byMetadata.data) && byMetadata.data[0]?.id) {
-    return byMetadata.data[0];
+  if (metadataErr) {
+    return { socialPage: null, error: metadataErr };
+  }
+  if (Array.isArray(byMetadata) && byMetadata[0]?.id) {
+    return { socialPage: byMetadata[0], error: null };
   }
 
-  return null;
+  return { socialPage: null, error: null };
+}
+
+async function resolveVenueSocialPage(supabase, venueNum, warnings) {
+  const { socialPage, error } = await findLinkedSocialPage(supabase, venueNum);
+  if (error) {
+    console.warn('[clubAccountLink] social_pages lookup warning:', error.message || error);
+    warnings.push('social_pages');
+    return null;
+  }
+  return socialPage;
+}
+
+/**
+ * Idempotently ensure a poker venue has an active canonical Smarter.Poker
+ * Social Page (`social_pages` row linked back to `poker_venues`).
+ *
+ * Never overwrites an existing linked Social Page's slug.
+ */
+export async function ensureVenueSocialPage(supabase, {
+  venueId,
+  venueName = null,
+  ownerUserId = null,
+  city = null,
+  state = null,
+  country = 'US',
+  phone = null,
+  website = null,
+  logoUrl = null,
+  coverUrl = null,
+  about = null,
+} = {}) {
+  const venueNum = Number(venueId);
+  if (!supabase || !Number.isInteger(venueNum) || venueNum <= 0) {
+    return {
+      ok: false,
+      action: 'invalid_input',
+      socialPage: null,
+      error: new Error('Valid Venue ID Is Required'),
+    };
+  }
+  const venueStr = String(venueNum);
+
+  const { data: venueRow, error: venueErr } = await supabase
+    .from('poker_venues')
+    .select('id, name, city, state, country, phone, website, logo_url, cover_photo_url, about, slug, claimed_by, social_hub_page_id, social_hub_page_url')
+    .eq('id', venueNum)
+    .maybeSingle();
+
+  if (venueErr) {
+    return { ok: false, action: 'error', socialPage: null, error: venueErr };
+  }
+
+  const { socialPage: existingPage, error: existingErr } = await findLinkedSocialPage(supabase, venueNum, venueRow || {});
+  if (existingErr) {
+    return { ok: false, action: 'error', socialPage: null, error: existingErr };
+  }
+
+  if (existingPage?.id) {
+    const existingSlug = existingPage.slug || null;
+    const expectedUrl = existingSlug ? `/hub/social-pages/${existingSlug}` : null;
+    if (venueRow) {
+      const venuePatch = {};
+      if (String(venueRow.social_hub_page_id || '') !== String(existingPage.id)) {
+        venuePatch.social_hub_page_id = existingPage.id;
+      }
+      if (!venueRow.social_hub_page_url && expectedUrl) {
+        venuePatch.social_hub_page_url = expectedUrl;
+      }
+      if (!venueRow.slug && existingSlug) {
+        venuePatch.slug = existingSlug;
+      }
+      if (Object.keys(venuePatch).length > 0) {
+        const { error: backfillErr } = await supabase
+          .from('poker_venues')
+          .update(venuePatch)
+          .eq('id', venueNum);
+        if (backfillErr) {
+          return { ok: false, action: 'error', socialPage: existingPage, error: backfillErr };
+        }
+      }
+    }
+    return {
+      ok: true,
+      action: 'unchanged',
+      socialPage: existingPage,
+      socialHubUrl: expectedUrl || venueRow?.social_hub_page_url || null,
+    };
+  }
+
+  const resolvedName = String(venueName || venueRow?.name || `Poker Club ${venueStr}`).trim();
+  const rawVenueSlug = String(venueRow?.slug || '').trim().toLowerCase();
+  let candidateSlug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(rawVenueSlug)
+    ? rawVenueSlug
+    : generateVenueSocialSlug(resolvedName, venueNum);
+
+  const { data: conflictPage, error: conflictErr } = await supabase
+    .from('social_pages')
+    .select('id, linked_venue_id')
+    .eq('slug', candidateSlug)
+    .maybeSingle();
+  if (conflictErr) {
+    return { ok: false, action: 'error', socialPage: null, error: conflictErr };
+  }
+  if (conflictPage && String(conflictPage.linked_venue_id || '') !== venueStr) {
+    candidateSlug = `${candidateSlug}-${venueStr}`;
+  }
+
+  const nowIso = new Date().toISOString();
+  const resolvedOwner = ownerUserId || venueRow?.claimed_by || null;
+  const resolvedCity = city ?? venueRow?.city ?? null;
+  const resolvedState = state ?? venueRow?.state ?? null;
+  const resolvedCountry = country || venueRow?.country || 'US';
+
+  const { data: createdPage, error: createErr } = await supabase
+    .from('social_pages')
+    .insert({
+      owner_id: resolvedOwner,
+      name: resolvedName,
+      slug: candidateSlug,
+      description: about || venueRow?.about || `Official Live Poker Room Page For ${resolvedName}.`,
+      category: 'poker_room',
+      page_type: 'venue',
+      is_public: true,
+      linked_venue_id: venueStr,
+      linked_entity_type: 'poker_venue',
+      linked_entity_id: venueStr,
+      location_city: resolvedCity,
+      location_state: resolvedState,
+      location_country: resolvedCountry,
+      website: website ?? venueRow?.website ?? null,
+      phone: phone ?? venueRow?.phone ?? null,
+      avatar_url: logoUrl ?? venueRow?.logo_url ?? null,
+      cover_url: coverUrl ?? venueRow?.cover_photo_url ?? null,
+      metadata: {
+        provisioned_by: 'commander_ensure_venue_social_page',
+        provisioned_at: nowIso,
+      },
+    })
+    .select(SOCIAL_PAGE_SELECT)
+    .maybeSingle();
+
+  if (createErr || !createdPage) {
+    return {
+      ok: false,
+      action: 'error',
+      socialPage: null,
+      error: createErr || new Error('Failed To Create Venue Social Page'),
+    };
+  }
+
+  const finalSlug = createdPage.slug || candidateSlug;
+  const socialHubUrl = `/hub/social-pages/${finalSlug}`;
+  if (venueRow) {
+    const venueUpdates = {
+      social_hub_page_id: createdPage.id,
+      social_hub_page_url: socialHubUrl,
+      ...(!venueRow.slug ? { slug: finalSlug } : {}),
+    };
+    const { error: venueUpdateErr } = await supabase
+      .from('poker_venues')
+      .update(venueUpdates)
+      .eq('id', venueNum);
+    if (venueUpdateErr) {
+      return { ok: false, action: 'error', socialPage: createdPage, error: venueUpdateErr };
+    }
+  }
+
+  return {
+    ok: true,
+    action: 'created',
+    socialPage: createdPage,
+    socialHubUrl,
+  };
 }
 
 /**
@@ -391,7 +601,7 @@ export async function connectUserToClub(supabase, { userId, venueId, venueName =
     result.nearMeFavorite = true;
   }
 
-  const socialPage = await resolveVenueSocialPage(supabase, venueNum, venueStr, result.warnings);
+  const socialPage = await resolveVenueSocialPage(supabase, venueNum, result.warnings);
   if (socialPage?.id) {
     result.socialPageSlug = socialPage.slug || null;
     const existingFollowRes = await supabase

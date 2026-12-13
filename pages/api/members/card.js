@@ -11,6 +11,7 @@ import { memberRowFor } from '../../../src/lib/commander/memberPrivacy';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { resolveEffectiveMemberPhoto } from '../../../src/lib/commander/clubAccountLink';
 
 let _supabase = null;
 function getSupabase() {
@@ -40,13 +41,18 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Member ID Is Required' });
     }
 
-    const { data: member, error } = await getSupabase()
+    const sb = getSupabase();
+    const { data: member, error } = await sb
       .from('commander_members')
       .select('*, venue:poker_venues(id, name, city, state)')
       .eq('id', memberId)
       .maybeSingle();
 
-    if (error || !member) {
+    if (error) {
+      console.warn('[members/card] member lookup error:', error.message || error);
+      return res.status(500).json({ success: false, error: 'Database Error' });
+    }
+    if (!member) {
       return res.status(404).json({ success: false, error: 'Member Not Found' });
     }
 
@@ -65,13 +71,33 @@ export default async function handler(req, res) {
     }
     const qrCodeUrl = qrImageUrl(qrValue);
 
+    let linkedAvatarUrl = null;
+    if (member.user_id) {
+      const { data: profile, error: profileErr } = await sb
+        .from('profiles')
+        .select('avatar_url')
+        .eq('id', member.user_id)
+        .maybeSingle();
+      if (profileErr) {
+        console.warn('[members/card] profile avatar lookup warning:', profileErr.message || profileErr);
+      } else {
+        linkedAvatarUrl = profile?.avatar_url || null;
+      }
+    }
+
+    const sanitizedMember = memberRowFor(_authResult, member);
+    const effectivePhotoUrl = resolveEffectiveMemberPhoto(linkedAvatarUrl, sanitizedMember?.photo_url);
+
     return res.status(200).json({
       success: true,
       data: {
         // 2026-12-10 route audit (CMD-D): the whole row went to any staff
         // session, identity documents and home address included. The card
         // prints none of them; same rule as the member list and detail.
-        member: memberRowFor(_authResult, member),
+        member: {
+          ...sanitizedMember,
+          effective_photo_url: effectivePhotoUrl,
+        },
         qrCodeUrl,
       },
     });
