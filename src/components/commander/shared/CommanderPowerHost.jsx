@@ -167,6 +167,7 @@ export const KEYBOARD_SHORTCUT_GROUPS = [
     title: 'Global Commander Shortcuts',
     items: [
       { keys: 'Cmd / Ctrl + K', desc: 'Open Global Command Palette & Member Search' },
+      { keys: 'Alt + Shift + T', desc: 'Toggle Light / Dark Mode Immediately' },
       { keys: '?', desc: 'Open Keyboard Shortcuts Cheat Sheet' },
       { keys: 'Esc', desc: 'Close Active Dialog Or Palette' },
     ],
@@ -308,33 +309,6 @@ export default function CommanderPowerHost() {
     };
   }, []);
 
-  const handleSetThemeMode = useCallback((mode) => {
-    import('@smarter-poker/commander-shared/lib/commander/themeMode')
-      .then(({ writeStoredThemeMode, syncCurrentDocumentTheme }) => {
-        writeStoredThemeMode(mode);
-        const applied = syncCurrentDocumentTheme();
-        setEffectiveTheme(applied);
-        setPaletteOpen(false);
-        setBannerToast({
-          type: 'success',
-          text: mode === 'auto' ? `Theme Set To Auto (${applied === 'light' ? 'Light' : 'Dark'})` : `Switched To ${mode === 'light' ? 'Light' : 'Dark'} Mode`,
-        });
-      })
-      .catch(() => {});
-  }, []);
-
-  const handleQuickToggleTheme = useCallback(() => {
-    const next = effectiveTheme === 'light' ? 'dark' : 'light';
-    import('@smarter-poker/commander-shared/lib/commander/themeMode')
-      .then(({ writeStoredThemeMode, syncCurrentDocumentTheme }) => {
-        writeStoredThemeMode(next);
-        const applied = syncCurrentDocumentTheme();
-        setEffectiveTheme(applied);
-      })
-      .catch(() => {});
-  }, [effectiveTheme]);
-  const [sandboxActive, setSandboxActive] = useState(false);
-
   // Restore Bright-Room High-Contrast Floor/TV preference pre-paint (backed by public/commander-boot.js on hard loads).
   useIsomorphicLayoutEffect(() => {
     try {
@@ -356,6 +330,63 @@ export default function CommanderPowerHost() {
       return next;
     });
   }, []);
+
+  const handleSetThemeMode = useCallback((mode) => {
+    import('@smarter-poker/commander-shared/lib/commander/themeMode')
+      .then((m) => {
+        m.triggerThemeTransition();
+        if (mode === 'reset') {
+          m.clearStoredThemeOverride();
+          const applied = m.syncCurrentDocumentTheme();
+          setEffectiveTheme(applied);
+          setPaletteOpen(false);
+          setBannerToast({
+            type: 'success',
+            text: `Reset To Room Default (${applied === 'light' ? 'Light' : 'Dark'})`,
+          });
+          return;
+        }
+        if (mode === 'night_dim') {
+          const nextDim = !m.readNightDim();
+          m.writeNightDim(nextDim);
+          const applied = m.syncCurrentDocumentTheme();
+          setEffectiveTheme(applied);
+          setPaletteOpen(false);
+          setBannerToast({
+            type: 'success',
+            text: nextDim ? 'Overnight Low-Glare Night Shift Enabled' : 'Overnight Low-Glare Night Shift Disabled',
+          });
+          return;
+        }
+        if (mode === 'high_contrast') {
+          handleToggleHighContrast();
+          setPaletteOpen(false);
+          return;
+        }
+        m.writeStoredThemeMode(mode);
+        const applied = m.syncCurrentDocumentTheme();
+        setEffectiveTheme(applied);
+        setPaletteOpen(false);
+        setBannerToast({
+          type: 'success',
+          text: mode === 'auto' ? `Theme Set To Auto (${applied === 'light' ? 'Light' : 'Dark'})` : `Switched To ${mode === 'light' ? 'Light' : 'Dark'} Mode`,
+        });
+      })
+      .catch(() => {});
+  }, [handleToggleHighContrast]);
+
+  const handleQuickToggleTheme = useCallback(() => {
+    const next = effectiveTheme === 'light' ? 'dark' : 'light';
+    import('@smarter-poker/commander-shared/lib/commander/themeMode')
+      .then(({ triggerThemeTransition, writeStoredThemeMode, syncCurrentDocumentTheme }) => {
+        triggerThemeTransition();
+        writeStoredThemeMode(next);
+        const applied = syncCurrentDocumentTheme();
+        setEffectiveTheme(applied);
+      })
+      .catch(() => {});
+  }, [effectiveTheme]);
+  const [sandboxActive, setSandboxActive] = useState(false);
 
   // Live palette data (fetched only when palette opens)
   const [memberResults, setMemberResults] = useState([]);
@@ -1255,13 +1286,37 @@ export default function CommanderPowerHost() {
         sub: 'Follow Room Day/Night Schedule Or Device Setting',
         keywords: 'auto theme appearance schedule system os light dark',
       },
+      {
+        key: 'action-theme-reset',
+        kind: 'theme_action',
+        themeMode: 'reset',
+        label: 'Use Room Default Theme',
+        sub: 'Clear Local Device Override And Follow Room Schedule',
+        keywords: 'reset room default theme appearance clear override',
+      },
+      {
+        key: 'action-theme-contrast',
+        kind: 'theme_action',
+        themeMode: 'high_contrast',
+        label: highContrast ? 'Disable High-Contrast Boost' : 'Enable Daylight High-Contrast Boost',
+        sub: 'Crisper WCAG AAA Ink & Borders For Bright Rooms',
+        keywords: 'high contrast glare daylight bright accessibility theme',
+      },
+      {
+        key: 'action-theme-night-dim',
+        kind: 'theme_action',
+        themeMode: 'night_dim',
+        label: 'Toggle Overnight Low-Glare Night Shift',
+        sub: 'Soften Peak White Luminance In Dark Mode For Overnight Shifts',
+        keywords: 'night shift dim glare overnight dark theme appearance',
+      },
     ];
     if (!q) return [];
     return commands.filter((cmd) => {
       const hay = `${cmd.label} ${cmd.sub} ${cmd.keywords}`.toLowerCase();
       return q.split(/\s+/).every((tok) => hay.includes(tok));
     });
-  }, [query, effectiveTheme]);
+  }, [query, effectiveTheme, highContrast]);
 
   const navItems = useMemo(() => {
     const items = [];
@@ -1613,7 +1668,7 @@ export default function CommanderPowerHost() {
               title={muted ? 'Unmute Audio Alerts' : 'Mute Audio Alerts'}
               className={`p-2 rounded-xl bg-[#0A1829]/95 border shadow-lg transition-colors ${
                 muted
-                  ? 'border-[#EF4444]/60 text-[#FCA5A5]'
+                  ? 'border-[#EF4444]/60 text-[#EF4444]'
                   : 'border-[#445E77] text-[#F2F7FF] hover:border-[#1054AE]'
               }`}
             >
