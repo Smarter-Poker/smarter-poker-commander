@@ -58,6 +58,7 @@ import useDebounce from '../../src/hooks/useDebounce';
 import useEscapeToClose from '../../src/hooks/useEscapeToClose';
 import { announcementCountLabel } from '../../src/lib/commander/announcementForm';
 import TestPushPanel from '../../src/components/commander/notifications/TestPushPanel';
+import DeliverabilityHealthPanel from '../../src/components/commander/notifications/DeliverabilityHealthPanel';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const TYPE_CONFIG = {
@@ -913,6 +914,7 @@ export default function NotificationCenter() {
           {activeTab === 'notifications' && (
             <>
               <TestPushPanel venueId={venueId} />
+              <DeliverabilityHealthPanel venueId={venueId} />
               <div className="bg-[#0A1829] border border-[#2A4560] rounded-xl px-4 py-3 flex flex-wrap items-center gap-2.5">
                 <div className="flex items-center gap-2">
                   {[
