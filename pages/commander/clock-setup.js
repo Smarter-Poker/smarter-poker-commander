@@ -444,7 +444,7 @@ export default function ClockSetup() {
                             </div>
 
                             <p style={{ ...sectionTitle, marginTop: 16 }}>Quick Themes</p>
-                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} data-dark-surface="">
                                 {STARTER_THEMES.map(st => (
                                     <button
                                         key={st.name}
@@ -687,7 +687,7 @@ export default function ClockSetup() {
                                     <img alt="" src={`${process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || ''}/images/smarterdesign/headers/training-goals-seal.webp`} width="80" height="80" className="rounded-full mx-auto mb-3" />
                                     <p style={{ color: '#9FB3C8', marginBottom: 4 }}>No Clock Presets Yet</p>
                                     <p style={{ color: '#7F97B0', fontSize: 12, marginBottom: 16 }}>Choose A Starting Theme Or Create A Custom Preset</p>
-                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
+                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }} data-dark-surface="">
                                         {STARTER_THEMES.map(st => (
                                             <button
                                                 key={st.name}
@@ -708,7 +708,7 @@ export default function ClockSetup() {
                                         <div key={preset.id} style={{ ...panelStyle, padding: 0, overflow: 'hidden', display: 'flex', alignItems: 'stretch' }}>
                                             <div style={{ width: 6, background: preset.theme?.accent || '#1054AE', flexShrink: 0 }} />
                                             <div style={{ flex: 1, padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                                                <div style={{
+                                                <div data-dark-surface="" style={{
                                                     width: 44, height: 44, borderRadius: 10, flexShrink: 0,
                                                     background: preset.theme?.background || '#0D192E',
                                                     display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -769,7 +769,7 @@ export default function ClockSetup() {
 
                                     <div style={{ marginTop: 8 }} data-tour="cs-templates">
                                         <p style={{ fontSize: 12, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 6 }}>Quick Add From Template</p>
-                                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} data-dark-surface="">
                                             {STARTER_THEMES.map(st => (
                                                 <button
                                                     key={st.name}

@@ -279,13 +279,35 @@ export function isDeviceCredentialRevoked(credential, revocationState, now = Dat
       ? `paired-${credential.venue_id}-table-${credential.table_number}-v${credential.version}-${pid}-${credential.issued_at}`
       : null;
     const tvDid = credential.kind === 'tv' && credential.device_id ? credential.device_id : null;
-    const rawRevoked = (pid && revokedDevices[pid])
+    // Reusable TV device_id keys (e.g. `tv-lobby-1` or `/tv` kiosk tokens where
+    // pairing_id === device_id) act as an issued_at cutoff so deleting a TV
+    // revokes every credential issued up to deletion without permanently
+    // locking out a brand-new re-pairing of the same device_id for 180 days.
+    const isReusableTvPid = Boolean(
+      pid && (
+        (credential.kind === 'kiosk' && pid.startsWith('tv-'))
+        || (tvDid && pid === tvDid)
+      )
+    );
+    const sessionRevoked = (!isReusableTvPid && pid && revokedDevices[pid])
       || (fullHeartbeatId && revokedDevices[fullHeartbeatId])
-      || (tvDid && revokedDevices[tvDid])
       || null;
-    if (rawRevoked) {
-      const revokedTs = typeof rawRevoked === 'number' ? rawRevoked : Date.parse(String(rawRevoked));
+    if (sessionRevoked) {
+      const revokedTs = typeof sessionRevoked === 'number' ? sessionRevoked : Date.parse(String(sessionRevoked));
       if (!Number.isFinite(revokedTs) || now - revokedTs <= DEVICE_CREDENTIAL_TTL_MS) {
+        return { revoked: true, reason: 'device' };
+      }
+    }
+    const reusableRevoked = (tvDid && revokedDevices[tvDid])
+      || (isReusableTvPid && revokedDevices[pid])
+      || null;
+    if (reusableRevoked) {
+      const revokedTs = typeof reusableRevoked === 'number' ? reusableRevoked : Date.parse(String(reusableRevoked));
+      const issuedAtMs = Number(credential.issued_at);
+      if (
+        !Number.isFinite(revokedTs)
+        || (now - revokedTs <= DEVICE_CREDENTIAL_TTL_MS && (!Number.isFinite(issuedAtMs) || issuedAtMs <= revokedTs))
+      ) {
         return { revoked: true, reason: 'device' };
       }
     }

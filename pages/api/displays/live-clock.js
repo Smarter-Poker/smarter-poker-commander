@@ -68,7 +68,13 @@ export default async function handler(req, res) {
 
     let venueId = req.query.venue_id || req.query.venue || '';
     if (!venueId) {
-      const caller = await resolveFloorCaller(req, getSupabase());
+      const caller = await resolveFloorCaller(req, getSupabase);
+      if (caller.kind === 'error') {
+        return res.status(caller.error.status).json({
+          success: false,
+          error: caller.error,
+        });
+      }
       if (caller.kind === 'staff' || caller.kind === 'device') {
         venueId = caller.venue_id;
       }
