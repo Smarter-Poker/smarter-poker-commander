@@ -236,9 +236,11 @@ export async function verifyPin(venueId, pinCode) {
   // code. fn_verify_staff_pin checks the hash server-side and returns the
   // staff id, or NULL for a bad PIN.
   if (venueId === undefined || venueId === null || !pinCode) return null;
+  const normalizedPin = String(pinCode).trim();
+  if (!/^\d{4}$/.test(normalizedPin)) return null;
 
   const { data: staffId, error: rpcError } = await getSupabase()
-    .rpc('fn_verify_staff_pin', { p_venue_id: String(venueId), p_pin: String(pinCode) });
+    .rpc('fn_verify_staff_pin', { p_venue_id: String(venueId), p_pin: normalizedPin });
 
   if (rpcError || !staffId) {
     return null;
