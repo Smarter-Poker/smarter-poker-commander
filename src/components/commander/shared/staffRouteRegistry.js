@@ -159,6 +159,19 @@ export const SATIN_DIALOG_IDS = {
   'comps-pin-authorize': 'src/components/commander/comps/tabs/CompsModals.jsx',
   'comps-rate-editor': 'src/components/commander/comps/tabs/CompsModals.jsx',
   'high-hands-record-modal': 'src/components/commander/high-hands/HighHandsPayoutModal.jsx',
+  'leaderboard-board-form': 'pages/commander/leaderboard-builder.js',
+  'tournament-maint-reschedule': 'pages/commander/tournament-maintenance.js',
+  'tournament-maint-clone': 'pages/commander/tournament-maintenance.js',
+  'td-color-up-apply-confirm': 'pages/commander/td/[tournamentId]/color-up.js',
+  'td-dealer-break-confirm': 'pages/commander/td/[tournamentId]/dealers.js',
+  'td-payouts-deal-calculator': 'pages/commander/td/[tournamentId]/payouts.js',
+  'td-results-export-sheet': 'pages/commander/td/[tournamentId]/results.js',
+  'td-table-detail': 'pages/commander/td/[tournamentId]/tables.js',
+  'td-balance-moves': 'pages/commander/td/[tournamentId]/tables.js',
+  'td-seat-conflict-repair': 'pages/commander/td/[tournamentId]/tables.js',
+  'td-seat-draw-results': 'pages/commander/td/[tournamentId]/tables.js',
+  'td-break-receipts-summary': 'pages/commander/td/[tournamentId]/tables.js',
+  'td-table-confirm-action': 'pages/commander/td/[tournamentId]/tables.js',
 };
 
 /**

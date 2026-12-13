@@ -1824,23 +1824,25 @@ export default function WaitlistDesk() {
 
                         {canMove && nextPlayer && (
                           <div style={{ padding: '6px 8px', borderTop: `1px solid ${c.accentColor}22` }}>
-                            <button
+                            <SatinButton
+                              variant="primary"
+                              size="sm"
                               type="button"
                               disabled={moveLoading === mmGame.id}
                               onClick={() => handleMoveMustMove(mmGame, targetGame)}
+                              className="w-full"
                               style={{
-                                width: '100%', padding: '8px 6px', fontSize: '11px', fontWeight: 800,
-                                letterSpacing: '0.3px', textTransform: 'uppercase',
-                                background: `linear-gradient(180deg, ${lighten(c.headerColor, 16)} 0%, ${c.headerColor} 12%, ${c.headerColor} 88%, ${darken(c.headerColor, 20)} 100%)`,
-                                border: `1px solid ${c.accentColor}`, borderRadius: '4px',
-                                color: '#FFFFFF', cursor: 'pointer',
-                                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px',
-                                opacity: moveLoading === mmGame.id ? 0.6 : 1
+                                padding: '8px 6px',
+                                fontSize: '11px',
+                                fontWeight: 800,
+                                letterSpacing: '0.3px',
+                                textTransform: 'uppercase',
+                                minHeight: 32,
                               }}
                             >
                               {moveLoading === mmGame.id ? <Loader2 size={12} className="animate-spin" /> : <ArrowRight size={12} />}
                               Move → T{targetGame?.table_number}
-                            </button>
+                            </SatinButton>
                           </div>
                         )}
                       </div>

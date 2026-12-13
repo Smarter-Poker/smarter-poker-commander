@@ -11,9 +11,17 @@
  */
 import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Route } from '@playwright/test';
 
-test.use({ serviceWorkers: 'block', video: 'off' });
+test.use({ serviceWorkers: 'block', video: 'off', timezoneId: 'America/Chicago' });
+
+function fulfillExternal(route: Route) {
+  const type = route.request().resourceType();
+  if (type === 'stylesheet' || type === 'font') {
+    return route.fulfill({ status: 200, contentType: 'text/css', body: '' });
+  }
+  return route.fulfill({ status: 204, body: '' });
+}
 
 const AXE_SOURCE = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
 
@@ -110,7 +118,7 @@ async function installEmptyVenueFixture(page: Page, baseURL: string | undefined)
     localStorage.setItem('commander_staff_lang', 'en');
   });
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
   const nowIso = new Date().toISOString();
 
   await page.route('**/*', async (route) => {
@@ -572,7 +580,7 @@ async function installEmptyVenueFixture(page: Page, baseURL: string | undefined)
     }
 
     if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
-    if (url.origin !== origin) return route.abort('blockedbyclient');
+    if (url.origin !== origin) return fulfillExternal(route);
     return route.continue();
   });
 }

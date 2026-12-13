@@ -280,6 +280,72 @@ describe('Commander full PostgreSQL schema contract law', () => {
     ).toEqual([]);
   });
 
+  function findRpcContractViolations(rawSrc, rel) {
+    const src = stripComments(rawSrc);
+    const out = [];
+    const rpcRe = /\.rpc\(\s*['"]([a-zA-Z0-9_]+)['"]/g;
+    for (const rm of src.matchAll(rpcRe)) {
+      const fnName = rm[1];
+      const sig = RPCS[fnName];
+      if (!sig) {
+        out.push(`${rel}: unknown RPC "${fnName}" (add verified SQL signature to commander-schema-manifest.json)`);
+        continue;
+      }
+      // Extract immediate literal argument object if present: .rpc('name', { ... })
+      const after = src.slice(rm.index + rm[0].length);
+      const objStart = after.match(/^\s*,\s*\{/);
+      if (!objStart) continue;
+      let depth = 1;
+      let i = objStart[0].length;
+      let topBody = '';
+      let inStr = null;
+      while (i < after.length && depth > 0) {
+        const ch = after[i];
+        const prev = i > 0 ? after[i - 1] : '';
+        if (inStr) {
+          if (ch === inStr && prev !== '\\') inStr = null;
+        } else if (ch === "'" || ch === '"' || ch === '`') {
+          inStr = ch;
+        } else if (ch === '{' || ch === '[' || ch === '(') {
+          depth += 1;
+        } else if (ch === '}' || ch === ']' || ch === ')') {
+          depth -= 1;
+          if (depth === 0) break;
+        } else if (depth === 1) {
+          topBody += ch;
+        }
+        i += 1;
+      }
+      if (depth !== 0) continue;
+      const allowedParams = new Set(sig.params || []);
+      for (const seg of topBody.split(',')) {
+        const trimmed = seg.trim();
+        if (!trimmed || trimmed.startsWith('...')) continue;
+        // Match both explicit `key: value` and ES6 shorthand `{ p_key, p_venue: venueId }` keys.
+        const km = trimmed.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*(?::|$)/);
+        if (km && !allowedParams.has(km[1])) {
+          out.push(`${rel}: RPC ${fnName} called with unknown parameter "${km[1]}" (allowed: ${(sig.params || []).join(', ')})`);
+        }
+      }
+    }
+    return out;
+  }
+
+  it('validates ES6 shorthand RPC object keys without blind spots or false positives', () => {
+    const valid = findRpcContractViolations(
+      `supabase.rpc('commander_floor_push', { p_key, p_venue: venueId, p_plan: plan })`,
+      'fixture-valid.js'
+    );
+    expect(valid).toEqual([]);
+
+    const invalid = findRpcContractViolations(
+      `supabase.rpc('commander_floor_push', { p_unknown_shorthand, p_venue: venueId, p_plan: plan })`,
+      'fixture-invalid.js'
+    );
+    expect(invalid).toHaveLength(1);
+    expect(invalid[0]).toContain('unknown parameter "p_unknown_shorthand"');
+  });
+
   it('every .rpc(name, { ... }) call references an installed SQL RPC and only valid top-level parameters', () => {
     expect(Object.keys(RPCS).length).toBeGreaterThanOrEqual(30);
     const files = [
@@ -289,52 +355,7 @@ describe('Commander full PostgreSQL schema contract law', () => {
     const violations = [];
 
     for (const file of files) {
-      const src = stripComments(readFileSync(file, 'utf8'));
-      const rel = relative(ROOT, file);
-      const rpcRe = /\.rpc\(\s*['"]([a-zA-Z0-9_]+)['"]/g;
-      for (const rm of src.matchAll(rpcRe)) {
-        const fnName = rm[1];
-        const sig = RPCS[fnName];
-        if (!sig) {
-          violations.push(`${rel}: unknown RPC "${fnName}" (add verified SQL signature to commander-schema-manifest.json)`);
-          continue;
-        }
-        // Extract immediate literal argument object if present: .rpc('name', { ... })
-        const after = src.slice(rm.index + rm[0].length);
-        const objStart = after.match(/^\s*,\s*\{/);
-        if (!objStart) continue;
-        let depth = 1;
-        let i = objStart[0].length;
-        let topBody = '';
-        let inStr = null;
-        while (i < after.length && depth > 0) {
-          const ch = after[i];
-          const prev = i > 0 ? after[i - 1] : '';
-          if (inStr) {
-            if (ch === inStr && prev !== '\\') inStr = null;
-          } else if (ch === "'" || ch === '"' || ch === '`') {
-            inStr = ch;
-          } else if (ch === '{' || ch === '[' || ch === '(') {
-            depth += 1;
-          } else if (ch === '}' || ch === ']' || ch === ')') {
-            depth -= 1;
-            if (depth === 0) break;
-          } else if (depth === 1) {
-            topBody += ch;
-          }
-          i += 1;
-        }
-        if (depth !== 0) continue;
-        const allowedParams = new Set(sig.params || []);
-        for (const seg of topBody.split(',')) {
-          const trimmed = seg.trim();
-          if (!trimmed || trimmed.startsWith('...')) continue;
-          const km = trimmed.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*:/);
-          if (km && !allowedParams.has(km[1])) {
-            violations.push(`${rel}: RPC ${fnName} called with unknown parameter "${km[1]}" (allowed: ${(sig.params || []).join(', ')})`);
-          }
-        }
-      }
+      violations.push(...findRpcContractViolations(readFileSync(file, 'utf8'), relative(ROOT, file)));
     }
 
     expect(
