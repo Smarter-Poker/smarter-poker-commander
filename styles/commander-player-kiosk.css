@@ -501,7 +501,7 @@
 }
 [data-player-kiosk] .kiosk-open-account .kiosk-scan-photo {width:100%}
 [data-player-kiosk] .kiosk-denial-message {display:grid;justify-content:center;place-items:center}
-[data-player-kiosk] .kiosk-denial-message::before {content:"";width:67px;height:56px;background-image:url('/images/commander/kiosk/player-kiosk-companion.png');background-size:2161.19% 1939.29%;background-position:50.47% 8.65%}
+[data-player-kiosk] .kiosk-denial-message::before {content:"";width:67px;height:46px;background-image:url('/images/commander/kiosk/player-kiosk-companion.png');background-size:2161.19% 2360.87%;background-position:50.25% 8.65%}
 [data-player-kiosk] .kiosk-flow:has(.name-companion) label,[data-player-kiosk] .kiosk-flow:has(.phone-companion) label {display:block;text-align:left}
 [data-player-kiosk] .kiosk-flow:has(.queued-companion) button:last-of-type {min-width:85%}
 [data-player-kiosk] .kiosk-live-scanner {position:relative;text-align:center}
@@ -513,3 +513,8 @@
 [data-player-kiosk] .kiosk-created-membership::before {background-size:2413.33% 1974.55%;background-position:72.31% 85.45%}
 [data-player-kiosk] .kiosk-created .kiosk-registration-result .kiosk-card-print {grid-column:1/-1}
 [data-player-kiosk] .kiosk-flow:has(.scan-companion) input {min-width:0}
+
+@media(min-width:701px){
+ [data-player-kiosk][data-kiosk-mode="join_name"] .kiosk-flow>div:not(:has(textarea))>div:has(>label) {display:grid;grid-template-columns:34% minmax(0,1fr);align-items:center;gap:5px}
+ [data-player-kiosk][data-kiosk-mode="join_name"] .kiosk-flow>div:not(:has(textarea))>div:has(>label) input {min-width:0}
+}
