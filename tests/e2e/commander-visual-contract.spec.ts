@@ -120,6 +120,9 @@ async function seedMockStaffAndApis(page: Page) {
     }));
     // Suppress the 2s delayed club-page setup reminder using CommanderLayout's exact dismissal key
     localStorage.setItem('club_page_popup_dismissed', new Date().toISOString());
+    // Prevent /commander/login from redirecting out to live https://smarter.poker/commander/login?bridge=1
+    // during local visual-contract runs (same loop-breaker used by login-bridge/pin-gate/cobalt-dashboard specs).
+    sessionStorage.setItem('commander_auto_bridge_ts', String(Date.now()));
   });
 
   // Fulfill external Supabase traffic deterministically so offline/mock audits never stall
