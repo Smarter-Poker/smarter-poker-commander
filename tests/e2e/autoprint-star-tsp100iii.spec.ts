@@ -1079,7 +1079,7 @@ test('Print Station holds an uncertain batch and queues only the selected missin
 
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
-    if (url.origin !== origin) return route.abort('blockedbyclient');
+    if (url.origin !== origin) return route.fulfill({ status: 204, body: '' });
     if (!url.pathname.startsWith('/api/')) return route.continue();
     const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
     if (path === '/print-jobs') {
@@ -1136,4 +1136,47 @@ test('Print Station holds an uncertain batch and queues only the selected missin
   await expect.poll(() => actions).toContain('job-review-child:printed');
   expect(actions).not.toContain('job-review-original:printed');
   expect(actions).not.toContain('job-review-original:requeue');
+});
+
+test('Director reprints one verified original ticket on the browser printer without a new sale',async ({page,context,baseURL})=>{
+  const origin=new URL(baseURL || 'http://127.0.0.1:3199').origin;
+  const id='44444444-4444-4444-8444-444444444444';
+  const entry={entry_id:'55555555-5555-4555-8555-555555555555',player_name:'Chris Receipt',status:'active',table_number:4,seat_number:3};
+  const tournament={id,name:'Sunday Freezeout',venue_id:990001,status:'running',buyin_amount:200,buyin_fee:30};
+  let sales=0;
+  await installStaffSession(context,{withMockStarPrinter:false});
+  await context.addInitScript(()=>{
+    localStorage.setItem('commander_pos_print_settings',JSON.stringify({receiptCopyCount:{tournament:1},receiptLang:'en'}));
+  });
+  await context.route('**/*',async route=>{
+    const req=route.request();
+    const u=new URL(req.url());
+    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET, POST, OPTIONS'};
+    if(req.method()==='OPTIONS') return route.fulfill({status:204,headers});
+    if(u.pathname.startsWith('/api/')){
+      let data:unknown={};
+      if(u.pathname.endsWith('/floor-view')) data={tournament,stats:{},tables:[],entries:[entry],
+        entries_page:{offset:0,returned:1,total:1,has_more:false,next_offset:null}};
+      if(u.pathname.endsWith('/register') && req.method()==='POST') sales++;
+      if(u.pathname.endsWith('/entries/'+entry.entry_id+'/receipt')) data={...entry,isReprint:true,receipt_num:'55555555',
+        tournament_name:tournament.name,entry_number:'55555555',buyin_amount:45,buyin_fee:5,buyin_method:'cash',timestamp:'2026-12-01T16:00:00Z'};
+      return route.fulfill({headers,json:{success:true,data}});
+    }
+    if(u.pathname.startsWith('/rest/v1/')) return route.fulfill({headers,json:[]});
+    if(u.origin!==origin) return route.fulfill({status:204,body:''});
+    return route.continue();
+  });
+  await page.goto('/commander/td/'+id+'/register');
+  await page.getByRole('button',{name:'Print Receipt',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Print Receipt'});
+  await dialog.getByRole('button',{name:/Chris Receipt/}).click();
+  await expect(dialog.getByText('$45')).toBeVisible();
+  await dialog.getByRole('button',{name:'Reprint Buy-In Receipt'}).click();
+  await expect(dialog.getByText('Reprint Sent For Ticket 55555555')).toBeVisible();
+  const frames=await page.evaluate(()=>((window as unknown as Record<string,unknown>).__commanderPrintFrames as string[]));
+  expect(frames).toHaveLength(1);
+  expect(frames[0]).toContain('CHRIS RECEIPT');
+  expect(frames[0]).toContain('REPRINT');
+  expect(frames[0]).toContain('55555555');
+  expect(sales).toBe(0);
 });

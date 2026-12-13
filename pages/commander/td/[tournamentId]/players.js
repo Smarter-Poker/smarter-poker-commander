@@ -1,3 +1,7 @@
+import { useDirectorTables } from '../../../../src/hooks/useDirectorTables';
+import styles from '../../../../styles/Director.module.css';
+import { DirectorNav, PhotoKey } from '../../../../src/components/commander/td/DirectorUI';
+import dynamic from 'next/dynamic';
 import useClubBranding from '../../../../src/lib/commander/useClubBranding';
 import { CLUB_CHANGED, useConfirmationClub } from '../../../../src/lib/commander/clubConfirmation';
 /**
@@ -34,17 +38,12 @@ import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, asArray, apiError, readJson } from '../../../../src/lib/commander/apiShape';
 
 import { ticketNumber, assignmentLabel, registrationAttempt } from '../../../../src/lib/commander/tournamentTicket';
-import { SatinButton, SatinChip } from '../../../../src/components/commander/shared/Satin';
+import { SatinPanel, SatinButton, SatinChip } from '../../../../src/components/commander/shared/Satin';
+const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
 
 const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
   typeof err === 'string' ? err : err?.message || fallback;
 
-const NAV_ITEMS = [
-  { key: 'control', path: '' }, { key: 'tables', path: '/tables' },
-  { key: 'players', path: '/players' }, { key: 'payouts', path: '/payouts' },
-  { key: 'reports', path: '/reports' }, { key: 'clock', path: '/clock' },
-];
-const NAV_ICONS = { control: Trophy, tables: LayoutGrid, players: Users, payouts: DollarSign, reports: FileText, clock: Monitor };
 
 const FILTERS = [
   { key: 'all', label: 'All' },
@@ -122,10 +121,12 @@ export default function TDPlayers() {
 
   useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-players'); }, []);
   const router = useRouter();
+  const [task, setTask] = useState(null);
   const { tournamentId, move: moveEntryId, tab: tabParam } = router.query;
   const safety = useDirectorFloorSafety(tournamentId);
   const { confirmFloor, forgetFloor } = safety;
   const [floor, setFloor] = useState(null);
+  const room = useDirectorTables(tournamentId, floor);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [search, setSearch] = useState('');
@@ -237,8 +238,8 @@ export default function TDPlayers() {
     // Only a player who currently holds a seat can be "moved" to another one.
     // 'bagged' excluded on purpose: they have no seat to move from, and the
     // action sheet offers Assign Exact Seat for them instead.
-    if (entry && ['active', 'seated'].includes(entry.status)) {
-      setMoveMode('move');
+    if (entry && ['active', 'seated', 'registered'].includes(entry.status)) {
+      setMoveMode(entry.status === 'registered' ? 'assign' : 'move');
       setMoveModal(normalizePlayerEntry(entry));
     }
     // Clear the param so closing the modal doesn't reopen it
@@ -289,7 +290,7 @@ export default function TDPlayers() {
     } else if (filter !== 'all' && p.status !== filter) {
       return false;
     }
-    if (search && ![p.player_name, p.entry_id].some(value => value?.toLowerCase().includes(search.trim().toLowerCase()))) return false;
+    if (search && ![p.player_name, p.entry_id, assignmentLabel(p.table_number, p.seat_number)].some(value => value?.toLowerCase().includes(search.trim().toLowerCase()))) return false;
     return true;
   }).sort((a, b) => {
     // Alternates are a queue, not a name list: first registered is next up.
@@ -827,7 +828,7 @@ export default function TDPlayers() {
         // performRestore handles toast, refetch, and closing the sheet itself
         await performRestore(player, true);
       }
-      
+
       if (success) {
         setSelectedPlayer(null);
         await fetchFloor();
@@ -937,7 +938,13 @@ export default function TDPlayers() {
 
   const handleMove = async () => {
     if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
-    if (!moveModal || !moveTable || !moveSeat) return;
+    if (!moveModal || !moveTable || !moveSeat || actionLoading) return;
+    const destination = room.destinations.find(t => t.table_number === Number(moveTable) && t.open.includes(Number(moveSeat)));
+    if (!destination) {
+      setMoveSeat('');
+      setMoveTable('');
+      return;
+    }
     setActionLoading('move');
     const assign = moveMode === 'assign';
     const table = Number(moveTable);
@@ -949,7 +956,7 @@ export default function TDPlayers() {
     try {
       const res = await safety.write(`/api/commander/tournaments/${tournamentId}/${path}`, {
         method: assign ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...body, expected_seat: expected })
+        body: JSON.stringify({ ...body, expected_seat: expected, expected_table_id: destination.id })
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
@@ -994,13 +1001,14 @@ export default function TDPlayers() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] pb-20 font-sans">
+      <div className={styles.root}>
+        <DirectorNav active="players" id={tournamentId} />
 
         {/* Header */}
         <PageBar
           title="Players"
           summary="Everyone Entered In This Tournament With Their Table, Seat, Chips And Status. Search By Name Or Filter By Status, Then Tap A Player To Move Them, Assign A Seat, Update Chips, Rebuy, Add On, Eliminate Or Re-Enter."
-          status={`${liveSeatedCount} Active${pendingVerifyCount > 0 ? `, ${pendingVerifyCount} Pending Verify` : ''}${baggedCount > 0 ? `, ${baggedCount} Bagged` : ''}, ${allPlayers.length} Total`}
+          status={`${floor?.tournament?.name || 'Tournament'} · ${liveSeatedCount} Active${pendingVerifyCount > 0 ? `, ${pendingVerifyCount} Pending Verify` : ''}${baggedCount > 0 ? `, ${baggedCount} Bagged` : ''}, ${allPlayers.length} Total`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         />
 
@@ -1107,8 +1115,16 @@ export default function TDPlayers() {
           </div>
         )}
 
+        {task && floor.tournament && <FloorDesk key={tournamentId} tournament={floor.tournament} task={task}
+          onClose={() => setTask(null)} onChange={fetchFloor} />}
+        <div className={styles.quick}>
+          <PhotoKey art="players" title="In Play" value={liveSeatedCount} pressed={filter === 'active'} onClick={() => setFilter(filter === 'active' ? 'all' : 'active')} />
+          <PhotoKey art="commander-waitlist-desk" title="Alternates" value={alternateCount} pressed={filter === 'alternate'} onClick={() => setFilter(filter === 'alternate' ? 'all' : 'alternate')} />
+          <PhotoKey art="commander-chip-counts" title="Add Player" detail="Entry & Re-Entry" onClick={() => navigateTo('/register')} />
+          <PhotoKey art="cashier" title="Print Receipt" detail="Find A Ticket" onClick={() => setTask({mode:'print'})} />
+        </div>
         {/* Search */}
-        <div className="px-4 py-3">
+        <div className="min-w-0">
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#BDD0E2]" />
             <input
@@ -1127,7 +1143,7 @@ export default function TDPlayers() {
         </div>
 
         {/* Filter Tabs */}
-        <div className="px-4 flex gap-2 pb-3 overflow-x-auto items-center">
+        <div className={styles.filters}>
           {FILTERS.map(f => (
             f.key === 'pending_verify' ? (
               <SatinChip
@@ -1187,12 +1203,12 @@ export default function TDPlayers() {
         )}
 
         {/* Player List */}
-        <div className="px-4 space-y-1">
+        <div className={styles.roster}>
           {filtered.map(player => (
             <SatinButton variant="secondary"
               key={player.entry_id}
               onClick={() => { setTicketName(null); setSelectedPlayer(player); }}
-              className="w-full flex items-center gap-3 px-4 py-3 rounded-xl border border-[#445E77] active:bg-[#132A42] text-left"
+              className={styles.player}
             >
               {player.avatar_url ? (
                 <img src={player.avatar_url} alt="" width={36} height={36} loading="lazy" decoding="async" className="w-9 h-9 rounded-full object-cover flex-shrink-0 border-2 border-[#445E77]" />
@@ -1207,7 +1223,8 @@ export default function TDPlayers() {
                 </div>
               )}
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-[#F2F7FF] truncate">{player.player_name}</p>
+                <p className="text-base font-bold text-white break-words">{player.player_name}</p>
+                <small>{assignmentLabel(player.table_number, player.seat_number)} · {ticketNumber(player.entry_id)}</small>
                 <p className="text-xs text-[#BDD0E2]">
                   {isLiveSeatedStatus(player.status)
                     ? `${formatChips(player.current_chips)} Chips${player.rebuy_count > 0 ? ` - ${player.rebuy_count}R` : ''}${player.addon_taken ? ' - A' : ''}`
@@ -1223,7 +1240,7 @@ export default function TDPlayers() {
                   }
                 </p>
               </div>
-              <div className="flex items-center gap-1.5 flex-wrap justify-end flex-shrink-0">
+              <div className={styles.flags}>
                 {player.bounties_collected > 0 && (
                   <span className="flex-shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap bg-[#1054AE]/20 border border-[#1054AE]/60 text-[#F2F7FF]">
                     Bounties: {player.bounties_collected}
@@ -1345,6 +1362,8 @@ export default function TDPlayers() {
                   </div>
               )}
               <div className="space-y-2">
+                {selectedPlayer.status !== 'cancelled' && <ActionBtn icon={Printer} label="Print Buy-In Receipt" color="#F2F7FF"
+                  onClick={() => { setTask({ mode:'print', player: selectedPlayer }); setSelectedPlayer(null); }} />}
                 {selectedPlayer.pending_verification && (
                   <ActionBtn icon={CheckCircle2} label="Verify Seat" color="#F2F7FF"
                     loading={actionLoading === 'verify'}
@@ -1475,7 +1494,7 @@ export default function TDPlayers() {
               {/* Quick table buttons */}
               {floor?.tables && (
                 <div className="flex gap-2 flex-wrap mb-3">
-                  {floor.tables.filter(t => t.available_seats > 0).map(t => (
+                  {room.destinations.filter(t => t.available_seats > 0).map(t => (
                     <SatinButton variant={moveTable === String(t.table_number) ? 'primary' : 'secondary'} key={t.table_number} onClick={() => {
                       setMoveTable(String(t.table_number));
                       setMoveSeat('');
@@ -1489,34 +1508,19 @@ export default function TDPlayers() {
               )}
               {/* Visual seat grid */}
               {moveTable && (() => {
-                const t = floor?.tables?.find(tbl => tbl.table_number === parseInt(moveTable));
-                if (!t) return (
-                  <div className="grid grid-cols-2 gap-3 mb-4">
-                    <div>
-                      <label className="text-xs text-[#BDD0E2] mb-1 block">Table</label>
-                      <input type="number" value={moveTable} onChange={e => setMoveTable(e.target.value)}
-                        placeholder="Table #"
-                        className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-lg text-center focus:outline-none focus:border-[#1054AE]" />
-                    </div>
-                    <div>
-                      <label className="text-xs text-[#BDD0E2] mb-1 block">Seat</label>
-                      <input type="number" value={moveSeat} onChange={e => setMoveSeat(e.target.value)}
-                        placeholder="Seat #"
-                        className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-lg text-center focus:outline-none focus:border-[#1054AE]" />
-                    </div>
-                  </div>
-                );
+                const t = room.destinations.find(tbl => tbl.table_number === Number(moveTable));
+                if (!t) return <p role="alert">Table No Longer Available. Select Another Table.</p>;
                 const occupied = t.players.map(p => p.seat_number);
                 return (
                   <div className="mb-4">
                     <p className="text-xs text-[#BDD0E2] mb-2">Tap An Open Seat On Table {t.table_number}</p>
                     <div className="grid grid-cols-5 gap-2">
                       {Array.from({ length: t.max_seats }, (_, i) => i + 1).map(s => {
-                        const isOccupied = occupied.includes(s);
+                        const isOccupied = occupied.includes(s) || !t.open.includes(s);
                         const player = t.players.find(p => p.seat_number === s);
                         const isSelected = moveSeat === String(s);
                         return (
-                          <SatinButton variant="primary" key={s} onClick={() => !isOccupied && setMoveSeat(String(s))}
+                          <SatinButton pressed={isSelected} key={s} onClick={() => !isOccupied && setMoveSeat(String(s))}
                             disabled={isOccupied}
                             className={`relative rounded-xl p-2 text-center border-2 transition-all ${isSelected ? 'border-[#1054AE] text-[#F2F7FF]' :
                               isOccupied ? 'border-[#445E77] text-[#9FB3C8]/50 cursor-not-allowed' :
@@ -1533,23 +1537,9 @@ export default function TDPlayers() {
                   </div>
                 );
               })()}
-              {!moveTable && (
-                <div className="grid grid-cols-2 gap-3 mb-4">
-                  <div>
-                    <label className="text-xs text-[#BDD0E2] mb-1 block">Table</label>
-                    <input type="number" value={moveTable} onChange={e => setMoveTable(e.target.value)}
-                      placeholder="Table #"
-                      className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-lg text-center focus:outline-none focus:border-[#1054AE]"
-                      autoFocus />
-                  </div>
-                  <div>
-                    <label className="text-xs text-[#BDD0E2] mb-1 block">Seat</label>
-                    <input type="number" value={moveSeat} onChange={e => setMoveSeat(e.target.value)}
-                      placeholder="Seat #"
-                      className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-lg text-center focus:outline-none focus:border-[#1054AE]" />
-                  </div>
-                </div>
-              )}
+              {room.failed && <p role="status">Room List Unavailable. Refresh Before Moving A Player.</p>}
+              {room.loading && <p role="status">Checking Table Assignments...</p>}
+              {!room.loading && !room.failed && !room.destinations.some(t => t.open.length) && <p role="status">No Open Seats. Assign A Table From The Control Center.</p>}
               {moveTable && moveSeat && <p aria-live="polite" className="mb-3 text-sm font-semibold">
                 {assignmentLabel(moveModal.table_number, moveModal.seat_number)} → {assignmentLabel(moveTable, moveSeat)}
               </p>}
@@ -1557,7 +1547,7 @@ export default function TDPlayers() {
                 <SatinButton variant="secondary" onClick={closeMoveModal}
                   className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</SatinButton>
                 <p className="normal-case">{club.name}</p><SatinButton variant="primary" onClick={handleMove}
-                  disabled={!moveTable || !moveSeat || actionLoading === 'move'}
+                  disabled={!room.destinations.some(t => t.table_number === Number(moveTable) && t.open.includes(Number(moveSeat))) || actionLoading === 'move'}
                   className="flex-1 py-3 rounded-xl text-white font-medium active:bg-[#0A4AA8] disabled:opacity-50">
                   {actionLoading === 'move'
                     ? (moveMode === 'assign' ? 'Seating...' : 'Moving...')
@@ -1628,29 +1618,12 @@ export default function TDPlayers() {
           </DirectorActionSheet>
         )}
 
-        {/* Bottom Nav */}
-        <nav className="fixed bottom-0 left-0 right-0 bg-[#0A1829] border-t border-[#445E77] z-40">
-          <div className="flex items-center justify-around h-16 max-w-2xl mx-auto">
-            {NAV_ITEMS.map(item => {
-              const Icon = NAV_ICONS[item.key];
-              const isActive = item.key === 'players';
-              return (
-                <button key={item.key} onClick={() => navigateTo(item.path)}
-                  className={`flex flex-col items-center justify-center gap-0.5 w-16 h-14 rounded-lg ${isActive ? 'text-[#F2F7FF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'
-                    }`}>
-                  <Icon className="w-5 h-5" />
-                  <span className="text-[10px] font-medium capitalize">{item.key}</span>
-                </button>
-              );
-            })}
-          </div>
-        </nav>
       </div>
-    
+
       {/* TOAST */}
       {toast && (
         <div style={{
-          position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
+          position: 'fixed', top: 18, right: 16, left: 'auto', width: 'calc(100% - 32px)', zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
           // 'warning' (cyan) is used for advisories such as an add-on sold
           // outside the scheduled add-on break: the action DID succeed, so
@@ -1661,7 +1634,7 @@ export default function TDPlayers() {
           color: '#FFFFFF', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,
-          animation: 'slideUp 0.3s ease',
+
           maxWidth: 360,
         }}>
           <span>{toast.text}</span>

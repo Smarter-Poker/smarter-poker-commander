@@ -1,6 +1,6 @@
 import { expect, test, type BrowserContext } from '@playwright/test';
 
-const event = { id: 'td-fixture', name: 'Floor Rehearsal', status: 'running', venue_id: 990001 };
+const event = { id: 'td-fixture', name: 'Floor Rehearsal', prize_pool: 1234, status: 'running', venue_id: 990001 };
 const ticketId = 'aabbee11-2222-4444-8888-333333333333';
 const base = `/commander/td/${event.id}`;
 
@@ -28,6 +28,9 @@ async function room(context: BrowserContext, baseURL?: string, initialStatus = '
         const tables = [1,2,3].map(n => ({table_number:n, max_seats:9, available_seats: n===entry.table_number ? 8:9, players:n===entry.table_number ? [entry]:[]}));
         data = { tournament:event, stats:{}, tables, entries:[entry],
           entries_page:{offset:0,returned:1,total:1,has_more:false,next_offset:null} };
+      } else if (u.pathname.endsWith('/tables') && req.method() === 'GET') {
+        data = { tournament_id:event.id, available_tables:[{id:'room-5',table_number:5,max_seats:9}],
+          assigned_tables:[1,2,3,4].map(n=>({id:'room-'+n,table_number:n,max_seats:9,player_count:n===entry.table_number?1:0})) };
       } else if (u.pathname.endsWith('/chips')) {
         const body = req.postDataJSON();
         expect(body.expected_chips).toBe(entry.current_chips);
@@ -59,7 +62,7 @@ async function room(context: BrowserContext, baseURL?: string, initialStatus = '
       return route.fulfill({headers,json:{success:true,data}});
     }
     if (u.pathname.startsWith('/rest/v1/')) return route.fulfill({headers,json:[]});
-    if (u.origin !== origin) return route.abort();
+    if (u.origin !== origin) return route.fulfill({status:204,body:''});
     return route.continue();
   });
   return { entry, submissions };
@@ -265,4 +268,106 @@ test('an unavailable table break check removes the previous plan', async ({page,
   await page.getByRole('button',{name:'Refresh',exact:true}).click();
   await expect(execute).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Flights & Satellites'})).toBeVisible();
+});
+
+test('the Director selector searches and opens settings for the selected event', async ({page,context,baseURL}) => {
+  await room(context,baseURL);
+  await page.route('**/api/commander/tournaments/'+event.id,route=>route.fulfill({json:{success:true,data:{tournament:event}}}));
+  await page.goto('/commander/tournament-controls');
+  const search = page.getByPlaceholder('Search Tournaments');
+  await search.fill('Not a match');
+  await expect(page.getByText('No Matching Tournaments')).toBeVisible();
+  await page.getByRole('button',{name:'Clear Search'}).click();
+  const panel=page.getByRole('region',{name:'Selected Tournament'});
+  await expect(panel.getByRole('heading',{name:event.name})).toBeVisible();
+  await expect(panel.getByText('$1,234')).toBeVisible();
+  await panel.getByRole('button',{name:'Settings'}).click();
+  await expect(page).toHaveURL(new RegExp('/commander/tournaments/'+event.id+'/settings$'));
+  await page.getByRole('button',{name:/Configuration/}).first().click();
+  await expect(page.getByRole('navigation',{name:'Tournament Director'}).getByRole('button',{name:'Settings'})).toHaveAttribute('aria-current','page');
+});
+
+test('the Control Center can add a table and move into an assigned empty table on a phone', async ({page,context,baseURL}) => {
+  const {entry}=await room(context,baseURL);
+  await page.setViewportSize({width:390,height:640});
+  const assignments:number[][]=[];
+  await page.route('**/api/commander/tournaments/*/tables',route=>{
+    if (route.request().method()!=='POST') return route.fallback();
+    assignments.push(route.request().postDataJSON().table_numbers);
+    return route.fulfill({json:{success:true,data:{message:'Table Assigned'}}});
+  });
+  await page.goto(base);
+  await page.getByRole('button',{name:'Assign Tables',exact:true}).click();
+  const assign=page.getByRole('dialog',{name:'Assign Tables'});
+  await assign.getByRole('button',{name:/Table 5/}).click();
+  await assign.getByRole('button',{name:'Assign 1 Table'}).click();
+  await assign.getByRole('button',{name:'Done'}).click();
+  expect(assignments).toEqual([[5]]);
+  await page.getByRole('button',{name:/Move Player/}).first().click();
+  const move=page.getByRole('dialog',{name:'Move Player'});
+  await move.getByRole('button',{name:/Sam Flooor/}).click();
+  await move.getByRole('button',{name:/Table 4/}).click();
+  await move.getByRole('button',{name:'Seat 3'}).click();
+  await expect(move.getByText('Table 1, Seat 4 → Table 4, Seat 3')).toBeVisible();
+  const post=page.waitForRequest(r=>r.url().endsWith('/move-player') && r.method()==='POST');
+  await move.getByRole('button',{name:'Confirm Move'}).click();
+  expect((await post).postDataJSON()).toMatchObject({expected_seat:{table:1,seat:4},expected_table_id:'room-4'});
+  await expect.poll(()=>[entry.table_number,entry.seat_number]).toEqual([4,3]);
+  await move.getByRole('button',{name:'Done'}).click();
+  await expect(page).toHaveURL(new RegExp(base+'$'));
+});
+
+test('a reviewed break sends only the previewed seats, once, and reports a failed release',async ({page,context,baseURL})=>{
+  await room(context,baseURL);
+  const row={entry_id:ticketId,player_name:'Sam Flooor',from_table:1,from_seat:4,to_table:3,to_seat:6};
+  const submissions:unknown[]=[];
+  await page.route('**/api/commander/tournaments/*/auto-break?force_table=1',r=>r.fulfill({json:{success:true,
+    data:{break_table:1,should_break:true,assignments:[row]}}}));
+  await page.route('**/api/commander/tournaments/*/break-table',r=>{
+    submissions.push(r.request().postDataJSON());
+    return r.fulfill({json:{success:false,data:{message:'Table Release Could Not Be Confirmed'}}});
+  });
+  await page.goto(base);
+  await page.getByRole('button',{name:/Break Table.*Review Seat Moves/}).click();
+  const dialog=page.getByRole('dialog',{name:'Break Table'});
+  await dialog.getByRole('button',{name:/Table 1/}).click();
+  await expect(dialog.getByText('Table 3, Seat 6')).toBeVisible();
+  expect(submissions).toEqual([]);
+  await dialog.getByRole('button',{name:/Queue Seat Cards/}).evaluate((el:HTMLButtonElement)=>{el.click();el.click();});
+  await expect(dialog.getByRole('alert')).toHaveText('Table Release Could Not Be Confirmed');
+  expect(submissions).toEqual([{table_number:1,assignments:[row]}]);
+});
+
+test('the original purchase is verified again before printing a ticket',async ({page,context,baseURL})=>{
+  await room(context,baseURL);
+  let reads=0;
+  await page.route('**/api/commander/tournaments/*/entries/*/receipt',route=>{
+    reads++;
+    return route.fulfill({json:{success:true,data:{isReprint:true,receipt_num:'AABBEE11',player_name:'Sam Flooor',
+      buyin_amount:reads===1?25:30,buyin_fee:5,buyin_method:'cash',timestamp:'2026-11-19T12:30:00Z'}}});
+  });
+  await page.goto(base);
+  await page.getByRole('button',{name:/Print Receipt/}).first().click();
+  const dialog=page.getByRole('dialog',{name:'Print Receipt'});
+  await dialog.getByLabel('Player Name Or Ticket').fill('AABBEE11');
+  await dialog.getByRole('button',{name:/Sam Flooor/}).click();
+  await expect(dialog.getByText('$25')).toBeVisible();
+  await dialog.getByRole('button',{name:'Reprint Buy-In Receipt'}).click();
+  await expect(dialog.getByRole('alert')).toHaveText('Receipt Changed. Reopen To Review.');
+  expect(reads).toBe(2);
+});
+
+test('table seat markers have distinct positions at desktop and mobile widths', async ({page,context,baseURL})=>{
+  await room(context,baseURL);
+  await page.goto(base+'/tables');
+  const card=page.locator('button:has([data-seat])').first();
+  await expect(card.locator('[data-seat]')).toHaveCount(9);
+  for (const width of [1440,390]) {
+    await page.setViewportSize({width,height:820});
+    await expect.poll(()=>card.locator('[data-seat]').evaluateAll(nodes=>{
+      const boxes=nodes.map(n=>n.getBoundingClientRect());
+      return boxes.every((a,i)=>boxes.every((b,j)=>i===j || a.right<=b.left || a.left>=b.right || a.bottom<=b.top || a.top>=b.bottom));
+    })).toBe(true);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
 });
