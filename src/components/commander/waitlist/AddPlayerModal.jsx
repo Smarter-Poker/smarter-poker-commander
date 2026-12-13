@@ -2,7 +2,7 @@
  * AddPlayerModal - Lazy-loaded Multi-Game Waitlist Signup Modal
  * Supports Walk-In, Call-In, Phone, App, and Table Change signups across multiple games/stakes.
  */
-import { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useId } from 'react';
 import { X, Check, UserPlus, PhoneCall, Smartphone, ArrowRightLeft, Footprints, Loader2 } from 'lucide-react';
 
 import { isSamePlayer, normalizePlayerPhone } from '../../../lib/commander/playerIdentity';
@@ -17,19 +17,12 @@ const SIGNUP_SOURCES = [
   { id: 'table_change', label: 'Table Change', icon: ArrowRightLeft, hint: 'Seated Transfer Request' }
 ];
 
-function extractTableGameLabel(table) {
-  const games = Array.isArray(table?.commander_games) ? table.commander_games : [];
-  const activeGame = games.find(g => g && g.status !== 'closed') || games[0];
-  const gt = String(table?.game_type || table?.current_game_type || activeGame?.game_type || '').trim().toUpperCase();
-  const st = String(table?.stakes || table?.current_stakes || activeGame?.stakes || '').trim();
-  if (!gt) return null;
-  return st ? gameLabelFromParts(gt, st) : null;
-}
-
 export default function AddPlayerModal({
   onSubmit,
   onClose,
-  activeTables = [],
+  boardGames,
+  excludedGameKeys,
+  submittingRef,
   venueGameTypes = [],
   custom = {},
   entries = [],
@@ -47,7 +40,7 @@ export default function AddPlayerModal({
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [outcomes, setOutcomes] = useState(null);
-  const submittingRef = useRef(false);
+  const fieldId = useId();
 
   // Build deduplicated game+stakes options (always includes stakes, never bare "NLH")
   const gameOptions = useMemo(() => {
@@ -57,16 +50,10 @@ export default function AddPlayerModal({
       const { gameType, stakes } = parseGameLabel(clean);
       if (!gameType || !stakes) return;
       const normKey = gameKey(clean);
-      if (!seen.has(normKey)) seen.set(normKey, clean);
+      if (!excludedGameKeys.includes(normKey) && !seen.has(normKey)) seen.set(normKey, clean);
     };
 
-    if (defaultGame) addOpt(defaultGame);
-    if (Array.isArray(custom.gameTypes)) {
-      custom.gameTypes.forEach(addOpt);
-    }
-    for (const entry of entries) {
-      if (entry?.game_type) addOpt(gameLabelFromParts(entry.game_type, entry.stakes));
-    }
+    boardGames.forEach(addOpt);
     if (Array.isArray(venueGameTypes)) {
       venueGameTypes.forEach(gt => {
         if (gt && gt.is_active !== false) {
@@ -76,31 +63,16 @@ export default function AddPlayerModal({
         }
       });
     }
-    if (Array.isArray(activeTables)) {
-      activeTables.forEach(t => {
-        const lbl = extractTableGameLabel(t);
-        if (lbl) addOpt(lbl);
-      });
-    }
-    if (seen.size === 0) {
-      addOpt('NLH $1/$3');
-      addOpt('NLH $2/$5');
-      addOpt('PLO $1/$2');
-    }
     return Array.from(seen.values());
-  }, [activeTables, venueGameTypes, custom.gameTypes, defaultGame, entries]);
+  }, [boardGames, excludedGameKeys, venueGameTypes]);
 
   const choiceTitles = useMemo(() => gameChoiceTitles(gameOptions, venueGameTypes), [gameOptions, venueGameTypes]);
-
-  const initialSelected = useMemo(() => {
-    if (defaultGame) return gameOptions.includes(defaultGame) ? [defaultGame] : [];
-    return gameOptions.slice(0, 1);
-  }, [defaultGame, gameOptions]);
-
-  const [selectedGames, setSelectedGames] = useState(initialSelected);
+  const [chosenGames, setSelectedGames] = useState(() => defaultGame ? [defaultGame] : gameOptions.slice(0, 1));
+  const selectedGames = chosenGames.filter(label => gameOptions.includes(label));
 
   const toggleGame = (label) => {
     setSelectedGames(prev => {
+      prev = prev.filter(game => gameOptions.includes(game));
       if (prev.includes(label)) {
         return prev.length > 1 ? prev.filter(g => g !== label) : prev;
       }
@@ -121,7 +93,8 @@ export default function AddPlayerModal({
   });
   const matchedKeys = new Set(possibleMatches.map(row => gameKey(gameLabelFromParts(row.game_type, row.stakes))));
   const unmatchedGames = selectedGames.filter(label => !matchedKeys.has(gameKey(label)));
-  const failedAttempts = outcomes?.filter(row => row.status === 'Failed') || [];
+  const availableKeys = new Set(gameOptions.map(gameKey));
+  const retryableAttempts = outcomes?.filter(row => row.status === 'Failed' && availableKeys.has(gameKey(row.label))) || [];
   const signup = async (labels, attempts) => {
     if (submittingRef.current || !name.trim() || !labels.length) return;
     submittingRef.current = true;
@@ -149,7 +122,7 @@ export default function AddPlayerModal({
 
   const handleSubmit = e => {
     e.preventDefault();
-    if (outcomes) return signup(failedAttempts.map(row => row.label), failedAttempts);
+    if (outcomes) return signup(retryableAttempts.map(row => row.label), retryableAttempts);
     return signup(possibleMatches.length ? unmatchedGames : selectedGames);
   };
 
@@ -209,10 +182,10 @@ export default function AddPlayerModal({
         <form onSubmit={handleSubmit}>
           <fieldset disabled={submitting || Boolean(outcomes)} style={{ border: 0, margin: 0, padding: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div>
-            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: text, marginBottom: '4px' }}>
+            <label htmlFor={fieldId + '-name'} style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: text, marginBottom: '4px' }}>
               Player Name *
             </label>
-            <input
+            <input id={fieldId + '-name'}
               type="text"
               value={name}
               onChange={e => setName(e.target.value)}
@@ -224,10 +197,10 @@ export default function AddPlayerModal({
           </div>
 
           <div>
-            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: text, marginBottom: '4px' }}>
+            <label htmlFor={fieldId + '-phone'} style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: text, marginBottom: '4px' }}>
               Phone Number <span style={{ color: '#9FB3C8', fontWeight: 400 }}>(For SMS Alerts)</span>
             </label>
-            <input
+            <input id={fieldId + '-phone'}
               type="tel"
               value={phone}
               onChange={e => setPhone(e.target.value)}
@@ -250,6 +223,7 @@ export default function AddPlayerModal({
                     key={src.id}
                     type="button"
                     onClick={() => setSignupMethod(src.id)}
+                    aria-pressed={active}
                     style={{
                       display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px',
                       padding: '8px 6px', borderRadius: '6px', fontSize: '12px', fontWeight: 700,
@@ -278,10 +252,10 @@ export default function AddPlayerModal({
               border: '1px solid rgba(16, 84, 174,0.35)'
             }}>
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#F2F7FF', marginBottom: '4px' }}>
+                <label htmlFor={fieldId + '-table'} style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#F2F7FF', marginBottom: '4px' }}>
                   Current Table
                 </label>
-                <input
+                <input id={fieldId + '-table'}
                   type="number"
                   min="1"
                   value={fromTable}
@@ -291,10 +265,10 @@ export default function AddPlayerModal({
                 />
               </div>
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#F2F7FF', marginBottom: '4px' }}>
+                <label htmlFor={fieldId + '-seat'} style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#F2F7FF', marginBottom: '4px' }}>
                   Current Seat
                 </label>
-                <input
+                <input id={fieldId + '-seat'}
                   type="number"
                   min="1"
                   max="10"
@@ -317,6 +291,7 @@ export default function AddPlayerModal({
                 Tap Multiple To Add All At Once
               </span>
             </div>
+            {!gameOptions.length && <p role="status">No Games Yet</p>}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
               {gameOptions.map(g => {
                 const isOn = selectedGames.includes(g);
@@ -345,10 +320,10 @@ export default function AddPlayerModal({
 
           {/* Notes */}
           <div>
-            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: text, marginBottom: '4px' }}>
+            <label htmlFor={fieldId + '-notes'} style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: text, marginBottom: '4px' }}>
               Floor Notes <span style={{ color: '#9FB3C8', fontWeight: 400 }}>(Optional)</span>
             </label>
-            <input
+            <input id={fieldId + '-notes'}
               type="text"
               value={notes}
               onChange={e => setNotes(e.target.value)}
@@ -375,14 +350,14 @@ export default function AddPlayerModal({
           {outcomes && (
             <div role="status" className="wl-signup-result">
               {outcomes.map(row => (
-                <div key={row.label}><strong>{choiceTitles.get(row.label) || row.label}</strong> · {row.status}{row.status === 'Failed' && row.error ? ` · ${row.error}` : ''}</div>
+                <div key={row.label}><strong>{choiceTitles.get(row.label) || row.label}</strong> · {row.status}{row.status === 'Failed' && row.error ? ` · ${row.error}` : ''}{row.status === 'Failed' && !availableKeys.has(gameKey(row.label)) && <> · <span>Unavailable</span></>}</div>
               ))}
             </div>
           )}
-          {!outcomes && possibleMatches.length && !unmatchedGames.length ? null : outcomes && !failedAttempts.length ? (
+          {!outcomes && possibleMatches.length && !unmatchedGames.length ? null : outcomes && !retryableAttempts.length ? (
             <button type="button" className="wl-signup-submit" onClick={onClose}>Done</button>
           ) : (
-            <button type="submit" className="wl-signup-submit" disabled={!name.trim() || !selectedGames.length || submitting}>
+            <button type="submit" className="wl-signup-submit" disabled={submitting || !name.trim() || (!outcomes && !selectedGames.length)}>
               {submitting && <Loader2 size={16} className="animate-spin" />}
               {submitting ? 'Adding Player...' : outcomes ? 'Retry Failed Lists' : possibleMatches.length ? 'Add To Other Selected Lists' :
                 selectedGames.length > 1 ? `Add To ${selectedGames.length} Waitlists` : 'Add To Waitlist'}
