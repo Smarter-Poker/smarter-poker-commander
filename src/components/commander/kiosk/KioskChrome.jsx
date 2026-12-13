@@ -1,7 +1,7 @@
 const ICONS = { checkin: 0, waiting: 1, balances: 2, member: 3, points: 4 };
 
 export function KioskIcon({ name = 'checkin', className = '', size, ...props }) {
-  return <span {...props} aria-hidden="true" className={`kiosk-chrome-icon ${className}`} style={{ '--kiosk-icon-position': `${ICONS[name] * 25}%`, ...(size ? { width: size, height: size } : {}) }} />;
+  return <span {...props} aria-hidden="true" data-kiosk-icon={name} className={`kiosk-chrome-icon ${className}`} style={{ '--kiosk-icon-position': `${ICONS[name] * 25}%`, ...(size ? { width: size, height: size } : {}) }} />;
 }
 
 export function KioskAction({ icon, title, detail, className = '', onClick }) {

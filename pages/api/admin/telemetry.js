@@ -180,6 +180,7 @@ export default async function handler(req, res) {
     let displaysQuery = supabase
       .from('commander_table_displays')
       .select('id, venue_id, device_name, is_online, last_heartbeat')
+      .not('venue_id', 'is', null)
       .limit(500);
 
     if (!isSuperAdmin) {

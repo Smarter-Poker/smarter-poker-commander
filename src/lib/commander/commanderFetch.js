@@ -16,11 +16,19 @@ import {
 
 export * from '@smarter-poker/commander-shared/lib/commander/commanderFetch';
 
+const loadLazy = async () => await import('./secondFactorRetry');
+
 export async function commanderFetch(url, opts = {}) {
+  const w = typeof window !== 'undefined';
+  const p = w ? (window.location?.pathname || '') : '';
+  if (p && (p.includes('/displays/') || p.includes('-display'))) {
+    // Reuses the existing lazy chunk so staff First-Load JS pays zero extra chunk overhead.
+    return (await loadLazy()).fetchWithTvCredential(url, opts, sharedCommanderFetch);
+  }
   const response = await sharedCommanderFetch(url, opts);
-  if (response.status !== 403 || typeof window === 'undefined') return response;
+  if (response.status !== 403 || !w) return response;
   // Loaded only on a 403: the retry is not part of any screen's first load.
-  return (await import('./secondFactorRetry')).stepUpAfterRefusal(url, opts, response, sharedCommanderFetch);
+  return (await loadLazy()).stepUpAfterRefusal(url, opts, response, sharedCommanderFetch);
 }
 
 /** commanderFetch + parsed JSON, throwing on !ok (the shared helper's contract, on this fetch). */

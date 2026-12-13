@@ -7,11 +7,11 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import {
-  resolveFloorCaller,
-  DEVICE_CREDENTIAL_HEADER,
+  guardStaffOrTvRead,
   extractPairingId,
   revokeSingleDeviceCredential,
 } from '../../../../src/lib/commander/deviceCredential';
+import { isInternalPairingRow } from '../../../../src/lib/commander/tvPairing';
 import { denyUnlessRole, DISPLAY_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { cleanDeviceType, cleanDisplayMode, cleanRotationScreens, cleanDeviceName } from '../../../../src/lib/commander/displayRegistration';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
@@ -51,51 +51,19 @@ export default async function handler(req, res) {
 
     const { deviceId } = req.query;
 
-    // Paired wall TVs without a staff login read their own room-scoped config
-    // using their signed floor device credential (x-device-credential).
-    // Bound strictly to their own device_id so one TV cannot read another TV.
-    if (req.method === 'GET' && !req.headers['x-staff-session'] && req.headers[DEVICE_CREDENTIAL_HEADER]) {
-      const caller = await resolveFloorCaller(req, getSupabase());
-      if (caller.kind === 'error') {
-        return res.status(caller.error.status).json({ success: false, error: caller.error });
-      }
-      if (caller.kind === 'device') {
-        const cleanReqDeviceId = String(deviceId || '').trim();
-        if (
-          caller.device.kind === 'tablet' &&
-          cleanReqDeviceId !== `tablet-${caller.venue_id}-table-${caller.device.table_number}`
-        ) {
-          return res.status(403).json({
-            success: false,
-            error: { code: 'WRONG_DEVICE', message: 'This Device Can Only Read Its Own Config' },
-          });
-        }
-        if (
-          caller.device.kind === 'kiosk' &&
-          typeof caller.device.pairing_id === 'string' &&
-          caller.device.pairing_id.startsWith('tv-') &&
-          cleanReqDeviceId !== caller.device.pairing_id
-        ) {
-          return res.status(403).json({
-            success: false,
-            error: { code: 'WRONG_DEVICE', message: 'This Wall TV Can Only Read Its Own Config' },
-          });
-        }
-        const _deviceCaller = { venue_id: caller.venue_id, role: 'device', device: caller.device };
-        return handleGet(req, res, deviceId, _deviceCaller);
-      }
+    if (req.method === 'GET') {
+      const _staff = await guardStaffOrTvRead(req, res, getSupabase, { allowKinds: ['tv', 'kiosk'] });
+      if (!_staff) return;
+      return handleGet(req, res, deviceId, _staff);
     }
 
-    // Auth guard: require staff auth
+    // Auth guard: require staff auth for mutations
     const _staff = await guardStaff(req, res);
     if (!_staff) return;
 
-    if (req.method === 'GET') {
-      return handleGet(req, res, deviceId, _staff);
-    }
     // Route audit 2026-12-10 (CMD-G): changing or removing a paired TV is a
     // Displays page action; any staff session could do both. Reading stays
-    // open, a TV reads its own settings on whatever session opened it.
+    // open to staff and the paired TV itself.
     if ((req.method === 'PATCH' || req.method === 'DELETE')
       && denyUnlessRole(res, _staff, DISPLAY_ROLES, 'Changing A Display')) return;
     if (req.method === 'PATCH') {
@@ -140,7 +108,7 @@ async function handleGet(req, res, deviceId, staff) {
       });
     }
 
-    if (!display) {
+    if (!display || isInternalPairingRow(display)) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Display Not Found' }
@@ -148,6 +116,23 @@ async function handleGet(req, res, deviceId, staff) {
     }
 
     if (denyCrossVenue(res, staff, display, 'Display')) return;
+
+    // A paired TV credential is bound to its own device_id (and /tv kiosk tokens carry pairing_id === device_id).
+    if (staff?.isTvDevice) {
+      if (staff.device?.kind === 'tv' && staff.device.device_id !== display.device_id) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'WRONG_DEVICE', message: 'This TV Can Only Read Its Own Configuration' }
+        });
+      }
+      const kioskBoundId = staff.device?.kind === 'kiosk' ? staff.device?.pairing_id : null;
+      if (kioskBoundId && kioskBoundId.startsWith('tv-') && kioskBoundId !== display.device_id) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'WRONG_DEVICE', message: 'This TV Can Only Read Its Own Configuration' }
+        });
+      }
+    }
 
     // 2026-12-11 (lane 2): the TV's time-of-day schedule is evaluated here,
     // when the TV reads its settings. display_mode / rotation_screens are
@@ -191,7 +176,7 @@ async function handlePatch(req, res, deviceId, staff) {
     // venue - a valid session at any venue could previously edit any display.
     const { data: existing, error: loadError } = await getSupabase()
       .from('commander_table_displays')
-      .select('id, venue_id, config, display_mode, rotation_screens, rotation_interval, clock_tournament_id, updated_at')
+      .select('id, venue_id, device_id, device_type, config, display_mode, rotation_screens, rotation_interval, clock_tournament_id, updated_at')
       .eq('device_id', deviceId)
       .maybeSingle();
 
@@ -203,7 +188,7 @@ async function handlePatch(req, res, deviceId, staff) {
       });
     }
 
-    if (!existing) {
+    if (!existing || isInternalPairingRow(existing)) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Display Not Found' }
@@ -477,7 +462,7 @@ async function handleDelete(req, res, deviceId, staff) {
     // 2026-07-25 audit fix: the display must belong to the staff member's venue
     const { data: existing, error: loadError } = await getSupabase()
       .from('commander_table_displays')
-      .select('id, venue_id')
+      .select('id, venue_id, device_id, device_type, config')
       .eq('device_id', deviceId)
       .maybeSingle();
 
@@ -489,7 +474,7 @@ async function handleDelete(req, res, deviceId, staff) {
       });
     }
 
-    if (!existing) {
+    if (!existing || isInternalPairingRow(existing)) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Display Not Found' }
@@ -505,14 +490,22 @@ async function handleDelete(req, res, deviceId, staff) {
 
     if (error) throw error;
 
-    // Immediately revoke any floor device credential issued for this wall TV so
-    // an unpaired Fire TV Stick cannot continue reading room configs or heartbeating.
-    if (extractPairingId(String(deviceId || ''))) {
-      const revoked = await revokeSingleDeviceCredential(getSupabase(), existing.venue_id, String(deviceId), {
-        updatedBy: staff?.id || null,
-      });
-      if (revoked?.error) {
-        console.warn('[displays/config] Failed to revoke deleted TV credential:', revoked.error?.message || revoked.error);
+    // Immediately revoke any pairing credential issued for this wall TV (both /commander/displays/pair
+    // config.pairing_id and /tv deviceId-based pairing_id) so an unpaired screen loses API access.
+    const cfgObj = existing.config && typeof existing.config === 'object' ? existing.config : null;
+    const idsToRevoke = Array.from(new Set(
+      [cfgObj?.pairing_id, String(deviceId || '')].filter((id) => id && extractPairingId(String(id)))
+    ));
+    for (const pid of idsToRevoke) {
+      try {
+        const revoked = await revokeSingleDeviceCredential(getSupabase(), existing.venue_id, String(pid), {
+          updatedBy: staff?.id || null,
+        });
+        if (revoked?.error) {
+          console.warn('[displays/config] Failed to revoke deleted TV credential:', revoked.error?.message || revoked.error);
+        }
+      } catch (revErr) {
+        console.warn('[displays/config] TV credential revoke warning:', revErr?.message || revErr);
       }
     }
 
