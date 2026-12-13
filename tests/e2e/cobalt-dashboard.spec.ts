@@ -495,11 +495,11 @@ for (const viewport of [
   });
 }
 
-test('all 61 launcher tools are reachable through their category dialogs', async ({ page, dashboard }) => {
+test('all 60 launcher tools are reachable through their category dialogs', async ({ page, dashboard }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await dashboard.open();
   await recordNavigation(page);
-  expect(EXPECTED_CARDS.reduce((count, card) => count + card.features.length, 0)).toBe(61);
+  expect(EXPECTED_CARDS.reduce((count, card) => count + card.features.length, 0)).toBe(60);
   for (const card of EXPECTED_CARDS) {
     await test.step(`${card.title}: all ${card.features.length} destinations`, async () => {
       await roomTrigger(page, card.title).click();

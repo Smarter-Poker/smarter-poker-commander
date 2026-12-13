@@ -14,6 +14,7 @@ import { useRouter } from 'next/router';
 import { Bell, CheckCircle2, Loader2 } from 'lucide-react';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { tvCredentialHeaders, getDeviceCredential, DEVICE_CREDENTIAL_HEADER } from '../../../lib/commander/deviceCredentialClient';
 import { canRoleAccessRoute } from '../../../lib/commander/roleAccess';
 import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { asArray, readJson } from '../../../lib/commander/apiShape';
@@ -113,8 +114,11 @@ export default function GlobalFloorCallOverlay({
   }, [router.asPath]);
 
   const pathname = router?.pathname || (typeof window !== 'undefined' ? window.location?.pathname || '' : '');
+  const cleanPathname = String(pathname || '').split('?')[0].toLowerCase().replace(/\/+$/, '');
+  const isFloorCallsBoard = cleanPathname === '/commander/floor-calls';
   const excluded = Boolean(
     isPreview
+    || isFloorCallsBoard
     || isCashierExcludedPath(pathname)
     || String(screenName || '').toLowerCase() === 'cashier-customer'
     || isCashierRole(staff)
@@ -131,10 +135,23 @@ export default function GlobalFloorCallOverlay({
       return;
     }
     try {
-      const doFetch = typeof fetcherRef.current === 'function' ? fetcherRef.current : commanderFetch;
-      const res = await doFetch(
-        `/api/commander/floor-calls?status=pending,acknowledged,en_route&venue_id=${encodeURIComponent(resolvedVenueId)}`
-      );
+      let res;
+      const url = `/api/commander/floor-calls?status=pending,acknowledged,en_route&venue_id=${encodeURIComponent(resolvedVenueId)}`;
+      if (typeof fetcherRef.current === 'function') {
+        res = await fetcherRef.current(url);
+      } else if (!effectiveCanClear && !staff) {
+        // Passive device read (TV display / kiosk): attach stored device credential via
+        // plain fetch so a transient or unconfigured 401 never triggers TV revocation.
+        let deviceHeaders = tvCredentialHeaders(null, resolvedVenueId);
+        if (!deviceHeaders[DEVICE_CREDENTIAL_HEADER]) {
+          const roomTok = getDeviceCredential(resolvedVenueId, null);
+          if (roomTok) deviceHeaders = { [DEVICE_CREDENTIAL_HEADER]: roomTok };
+        }
+        if (!deviceHeaders[DEVICE_CREDENTIAL_HEADER]) return;
+        res = await fetch(url, { headers: deviceHeaders });
+      } else {
+        res = await commanderFetch(url);
+      }
       if (!res || !res.ok) return;
       const json = await readJson(res);
       if (!mountedRef.current || !json?.success) return;

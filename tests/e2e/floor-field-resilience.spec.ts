@@ -496,7 +496,7 @@ test.describe('Tables & Floor 44px touch-target guardrail across Phone & Tablet'
 
       const routeChecks: Array<{ path: string; control: RegExp; label: string }> = [
         { path: '/commander/table-tablets', control: /Test Floor Readiness/i, label: 'Test Floor Readiness' },
-        { path: '/commander/dealer-rotation', control: /Swap Dealers/i, label: 'Swap Dealers' },
+        { path: '/commander/dealer-rotation', control: /Push String/i, label: 'Push String' },
         { path: '/commander/must-move', control: /Table-Change Requests/i, label: 'Table-Change Requests' },
         { path: '/commander/floor', control: /Edit Layout/i, label: 'Edit Layout' },
         { path: '/commander/tables', control: /Table Advisor/i, label: 'Table Advisor' },
