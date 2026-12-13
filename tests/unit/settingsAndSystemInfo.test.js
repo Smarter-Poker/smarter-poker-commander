@@ -21,6 +21,9 @@ vi.mock('../../src/lib/commander/audit', async (importOriginal) => ({
   logAction: auditLogAction,
 }));
 
+const smsMock = vi.hoisted(() => ({ configured: false, send: vi.fn() }));
+vi.mock('../../src/lib/commander/sms', () => ({ isSmsConfigured: () => smsMock.configured, sendSMS: smsMock.send }));
+
 const mockState = {
   settingsRow: null,
   settingsError: null,
@@ -182,6 +185,8 @@ afterEach(() => {
 
 beforeEach(async () => {
   auditLogAction.mockClear();
+  smsMock.configured = false;
+  smsMock.send.mockReset();
   vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Unexpected external HTTP in handler test'); }));
   vi.resetModules();
   mockState.settingsRow = {
@@ -236,6 +241,31 @@ describe('/api/commander/settings (pages/api/settings.js)', () => {
     expect(res.body.data.venue_profile.hours).toBe('10:00am - 2:00am');
     expect(res.body.data.venue_profile.hours_of_operation).toBe('10:00am - 2:00am');
     expect(mockState.lastVenueSelect).not.toContain('hours_of_operation');
+  });
+
+  it('reports provider-neutral configuration and routes test SMS through the suppressed common sender', async () => {
+    smsMock.configured = true;
+    const settings = mockRes();
+    await settingsHandler({ method: 'GET', headers: {} }, settings);
+    expect(settings.body.data).toMatchObject({ sms_configured: true, sms_provider: 'prelude' });
+    expect(settings.body.data).not.toHaveProperty('twilio_configured');
+    smsMock.send.mockResolvedValue({ success: true, messageId: 'notify-test', status: 'sent' });
+    const res = mockRes();
+    await settingsHandler({ method: 'POST', headers: {}, body: { action: 'test_sms', phone: '5125550101' } }, res);
+    expect(res.statusCode).toBe(200);
+    expect(smsMock.send).toHaveBeenCalledWith('+15125550101', expect.any(String), { sb: expect.objectContaining({ from: expect.any(Function) }) });
+    expect(res.body.data).toMatchObject({ message_id: 'notify-test', sms_provider: 'prelude' });
+  });
+
+  it('never claims test SMS success for an unknown provider acknowledgment', async () => {
+    smsMock.configured = true;
+    smsMock.send.mockResolvedValue({ success: false, status: 'unknown', reason: 'Provider Acknowledgment Unknown', retryable: false });
+    const res = mockRes();
+    await settingsHandler({ method: 'POST', headers: {}, body: { action: 'test_sms', phone: '5125550101' } }, res);
+    expect(res.statusCode).toBe(502);
+    expect(res.body.success).toBe(false);
+    expect(res.body.error).toBe('Provider Acknowledgment Unknown');
+    expect(smsMock.send).toHaveBeenCalledTimes(1);
   });
 
   it.each([

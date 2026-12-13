@@ -9,8 +9,8 @@
  * global fallback row (`venue_id IS NULL`) created from "All Rooms" on
  * `/commander/my-promos`. Venue-specific keys take precedence over global
  * keys, while unspecified keys fall back to the global row so a global opt-out
- * (`sms: false`, `push: false`, `big_wins: false`, `promotions: false`) is
- * always enforced across every room.
+ * (`sms: false`, `push: false`, `big_wins: false`, `promotions: false`) applies
+ * unless that room explicitly overrides the same key.
  */
 
 const CANONICAL_KEYS = Object.freeze([
@@ -24,13 +24,20 @@ const CANONICAL_KEYS = Object.freeze([
 ]);
 
 const CHUNK_SIZE = 200;
+const LOOKUP_UNAVAILABLE = Symbol('player-notification-preferences-unavailable');
+
+export function playerNotificationPrefsAvailable(prefs) {
+  return !prefs?.[LOOKUP_UNAVAILABLE];
+}
 
 export function normalizePreferenceObject(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const out = { ...raw };
   for (const key of CANONICAL_KEYS) {
     const legacyKey = `${key}_enabled`;
-    if (typeof raw[key] === 'boolean') {
+    if (raw[key] === false || raw[legacyKey] === false || (key === 'promotions' && raw.promotional === false)) {
+      out[key] = false;
+    } else if (typeof raw[key] === 'boolean') {
       out[key] = raw[key];
     } else if (typeof raw[legacyKey] === 'boolean') {
       out[key] = raw[legacyKey];
@@ -42,6 +49,7 @@ export function normalizePreferenceObject(raw) {
       delete out[legacyKey];
     }
   }
+  delete out.promotional;
   return out;
 }
 
@@ -56,6 +64,7 @@ export function mergeEffectivePlayerPrefs(globalRaw, venueRaw) {
 }
 
 export function isChannelNotificationOptedOut(prefs, channel, notificationType) {
+  if (channel === 'sms' && !playerNotificationPrefsAvailable(prefs)) return true;
   const norm = normalizePreferenceObject(prefs);
   if (!norm) return false;
   if (norm[channel] === false) return true;
@@ -106,7 +115,7 @@ export async function loadEffectivePlayerNotificationPrefs(
   { venueRows = null } = {}
 ) {
   const effectiveByPlayer = new Map();
-  if (!supabase) return effectiveByPlayer;
+  const unavailable = new Set();
 
   const idSet = new Set();
   for (const pid of Array.isArray(playerIds) ? playerIds : []) {
@@ -122,6 +131,10 @@ export async function loadEffectivePlayerNotificationPrefs(
 
   const uniqueIds = Array.from(idSet);
   if (uniqueIds.length === 0) return effectiveByPlayer;
+  if (!supabase) {
+    for (const pid of uniqueIds) effectiveByPlayer.set(pid, Object.defineProperty({}, LOOKUP_UNAVAILABLE, { value: true }));
+    return effectiveByPlayer;
+  }
 
   const venueByPlayer = new Map();
   const globalByPlayer = new Map();
@@ -145,7 +158,7 @@ export async function loadEffectivePlayerNotificationPrefs(
 
     if (!Array.isArray(venueRows) && hasVenueId) {
       tasks.push(
-        Promise.resolve(
+        Promise.resolve().then(() =>
           supabase
             .from('commander_player_preferences')
             .select('player_id, venue_id, notification_preferences')
@@ -154,6 +167,7 @@ export async function loadEffectivePlayerNotificationPrefs(
         )
           .then(({ data, error }) => {
             if (error) {
+              batch.forEach(pid => unavailable.add(pid));
               console.warn('[playerNotificationPrefs] venue prefs lookup warning:', error.message || error);
               return;
             }
@@ -164,6 +178,7 @@ export async function loadEffectivePlayerNotificationPrefs(
             }
           })
           .catch((err) => {
+            batch.forEach(pid => unavailable.add(pid));
             console.warn('[playerNotificationPrefs] venue prefs lookup exception:', err?.message || err);
           })
       );
@@ -176,12 +191,13 @@ export async function loadEffectivePlayerNotificationPrefs(
             .from('commander_player_preferences')
             .select('player_id, venue_id, notification_preferences');
           if (typeof query?.is !== 'function' || typeof query?.in !== 'function') {
-            return { data: [], error: null };
+            return { data: null, error: new Error('Global Preferences Lookup Unavailable') };
           }
           return query.is('venue_id', null).in('player_id', batch);
         })
         .then(({ data, error }) => {
           if (error) {
+            batch.forEach(pid => unavailable.add(pid));
             console.warn('[playerNotificationPrefs] global prefs lookup warning:', error.message || error);
             return;
           }
@@ -192,6 +208,7 @@ export async function loadEffectivePlayerNotificationPrefs(
           }
         })
         .catch((err) => {
+          batch.forEach(pid => unavailable.add(pid));
           console.warn('[playerNotificationPrefs] global prefs lookup exception:', err?.message || err);
         })
     );
@@ -201,8 +218,10 @@ export async function loadEffectivePlayerNotificationPrefs(
 
   for (const pid of uniqueIds) {
     const merged = mergeEffectivePlayerPrefs(globalByPlayer.get(pid), venueByPlayer.get(pid));
-    if (merged) {
-      effectiveByPlayer.set(pid, merged);
+    if (merged || unavailable.has(pid)) {
+      const prefs = merged || {};
+      if (unavailable.has(pid)) Object.defineProperty(prefs, LOOKUP_UNAVAILABLE, { value: true });
+      effectiveByPlayer.set(pid, prefs);
     }
   }
 

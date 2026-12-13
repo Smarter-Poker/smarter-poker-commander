@@ -18,8 +18,7 @@ import {
 import { parseCardPayload } from '../../src/lib/commander/nfcReader.js';
 import {
   parseInboundSmsCommand,
-  buildTwimlResponse,
-} from '../../pages/api/webhooks/twilio/inbound.js';
+} from '../../pages/api/webhooks/prelude/inbound.js';
 import {
   SUPPORTED_LANGS,
   DICTIONARY,
@@ -132,8 +131,8 @@ describe('Wave D — nfcReader.js (parseCardPayload)', () => {
   });
 });
 
-// ─── 3. Twilio Two-Way Inbound SMS Webhook ──────────────────────────────────
-describe('Wave D — pages/api/webhooks/twilio/inbound.js (Parser, TwiML & Security)', () => {
+// ─── 3. Prelude Two-Way Inbound SMS Webhook ──────────────────────────────────
+describe('Wave D — pages/api/webhooks/twilio/inbound.js (Parser & RSA Security)', () => {
   it('parseInboundSmsCommand resolves 1, 2, STATUS, LEAVE, JOIN 1/3 NLH, and unknown -> help', () => {
     expect(parseInboundSmsCommand('1')).toEqual({ action: 'confirm' });
     expect(parseInboundSmsCommand('yes!')).toEqual({ action: 'confirm' });
@@ -146,27 +145,13 @@ describe('Wave D — pages/api/webhooks/twilio/inbound.js (Parser, TwiML & Secur
     expect(parseInboundSmsCommand('')).toEqual({ action: 'help' });
   });
 
-  it('buildTwimlResponse XML-escapes <script> and special XML characters', () => {
-    const xml = buildTwimlResponse('<script>alert("xss" & \'1\')</script>');
-    expect(xml).toContain('<?xml version="1.0" encoding="UTF-8"?>');
-    expect(xml).toContain('<Response><Message>');
-    expect(xml).toContain('&lt;script&gt;alert(&quot;xss&quot; &amp; &apos;1&apos;)&lt;/script&gt;');
-    expect(xml).not.toContain('<script>');
-  });
-
-  it('enforces Twilio HMAC-SHA1 signature check with timingSafeEqual BEFORE rate limiting and private no-store cache header', () => {
-    const src = read('pages/api/webhooks/twilio/inbound.js');
+  it('uses verified original JSON bytes before rate limiting and never produces provider XML', () => {
+    const src = read('src/lib/commander/preludeInbound.js');
     expect(src).toMatch(/Cache-Control['"],\s*['"]private, no-store['"]/);
-    expect(src).toContain("createHmac('sha1'");
-    expect(src).toContain('timingSafeEqual');
-    expect(src).toContain("req.headers['x-twilio-signature']");
-    expect(src).toContain('applyRateLimit(req, res, LIMITS.write)');
-
-    const handlerBody = src.slice(src.indexOf('export default async function handler'));
-    const sigIdx = handlerBody.indexOf('verifyTwilioSignature(');
-    const rateIdx = handlerBody.indexOf('applyRateLimit(req, res, LIMITS.write)');
-    expect(sigIdx).toBeGreaterThan(-1);
-    expect(rateIdx).toBeGreaterThan(sigIdx);
+    expect(src.indexOf('readPreludeEvent(req, res)')).toBeLessThan(src.indexOf('applyRateLimit(req, res, LIMITS.write)'));
+    expect(src).toContain("JSON.stringify({ to: fromPhone, text: result.reply, reply_to: id })");
+    expect(src).not.toMatch(/TwiML|createHmac|x-twilio-signature/);
+    expect(read('pages/api/webhooks/twilio/inbound.js')).toContain('status(410)');
   });
 });
 

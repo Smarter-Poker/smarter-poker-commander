@@ -7,6 +7,8 @@
  * NEVER trusts client-supplied player_id or user_id. Derives identity strictly
  * from authUser.id so players can only view or update their own preferences.
  */
+import { MARKETING_SMS_CONSENT_VERSION, marketingPhone } from '../../../src/lib/commander/marketingSmsConsent';
+import { mergeEffectivePlayerPrefs, normalizePreferenceObject } from '../../../src/lib/commander/playerNotificationPrefs';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { getServerUserWithFallback } from '../../../src/lib/serverAuth';
 import { getUser } from '../../../src/lib/commander/auth';
@@ -16,6 +18,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { isWebPushConfigured } from '../../../src/lib/commander/webPushSender';
 
 export const ALLOWED_PREFERENCE_KEYS = Object.freeze([
+  'marketing_sms',
   'promotions',
   'big_wins',
   'high_hands',
@@ -25,6 +28,7 @@ export const ALLOWED_PREFERENCE_KEYS = Object.freeze([
 ]);
 
 export const DEFAULT_NOTIFICATION_PREFERENCES = Object.freeze({
+  marketing_sms: false,
   promotions: true,
   big_wins: true,
   high_hands: true,
@@ -55,10 +59,12 @@ function parseOptionalVenueId(raw) {
 }
 
 export function normalizeNotificationPreferences(raw) {
-  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const src = normalizePreferenceObject(raw) || {};
   const out = {};
   for (const key of ALLOWED_PREFERENCE_KEYS) {
-    if (typeof src[key] === 'boolean') {
+    if (src[key] === false || src[`${key}_enabled`] === false) {
+      out[key] = false;
+    } else if (typeof src[key] === 'boolean') {
       out[key] = src[key];
     } else if (typeof src[`${key}_enabled`] === 'boolean') {
       out[key] = src[`${key}_enabled`];
@@ -70,21 +76,18 @@ export function normalizeNotificationPreferences(raw) {
 }
 
 export function mergeNotificationPreferences(existingRaw, updates) {
-  const preserved = existingRaw && typeof existingRaw === 'object' && !Array.isArray(existingRaw)
-    ? { ...existingRaw }
-    : {};
-  const normalizedBase = normalizeNotificationPreferences(preserved);
+  const preserved = normalizePreferenceObject(existingRaw) || {};
   const merged = {
     ...preserved,
-    ...normalizedBase,
     ...updates,
   };
-  for (const key of ALLOWED_PREFERENCE_KEYS) {
+  for (const key of Object.keys(updates)) {
     const legacyKey = `${key}_enabled`;
     if (Object.prototype.hasOwnProperty.call(merged, legacyKey)) {
       delete merged[legacyKey];
     }
   }
+  if (Object.hasOwn(updates, 'promotions')) delete merged.promotional;
   return merged;
 }
 
@@ -122,6 +125,13 @@ async function resolveAuthenticatedPlayer(req, res, supabase) {
   return null;
 }
 
+async function verifiedMarketingPhone(supabase, user) {
+  const profile = await supabase.from('profiles').select('phone, phone_verified').eq('id',user.id).maybeSingle();
+  if (profile.error) return null;
+  return profile.data?.phone_verified === true ? marketingPhone(profile.data.phone)
+    : user.phone_confirmed_at ? marketingPhone(user.phone) : null;
+}
+
 async function fetchActivePushCount(supabase, userId) {
   const { data, error } = await supabase
     .from('commander_push_subscriptions')
@@ -141,35 +151,25 @@ async function fetchActivePushCount(supabase, userId) {
   return endpoints.size;
 }
 
-async function loadExistingPreferenceRow(supabase, userId, venueId) {
-  if (venueId !== null) {
-    const { data, error } = await supabase
-      .from('commander_player_preferences')
-      .select('id, player_id, venue_id, notification_preferences, updated_at')
-      .eq('player_id', userId)
-      .eq('venue_id', venueId)
-      .limit(1);
-    if (error) throw error;
-    if (Array.isArray(data) && data.length > 0) return data[0];
-
-    const { data: fallbackRows, error: fbErr } = await supabase
-      .from('commander_player_preferences')
-      .select('id, player_id, venue_id, notification_preferences, updated_at')
-      .eq('player_id', userId)
-      .is('venue_id', null)
-      .limit(1);
-    if (fbErr) throw fbErr;
-    return Array.isArray(fallbackRows) && fallbackRows.length > 0 ? fallbackRows[0] : null;
-  }
-
-  const { data, error } = await supabase
+async function loadPreferenceScope(supabase, userId, venueId) {
+  let query = supabase
     .from('commander_player_preferences')
     .select('id, player_id, venue_id, notification_preferences, updated_at')
-    .eq('player_id', userId)
-    .order('updated_at', { ascending: false })
-    .limit(1);
+    .eq('player_id', userId);
+  query = venueId === null ? query.is('venue_id', null) : query.eq('venue_id', venueId);
+  const { data, error } = await query.limit(1);
   if (error) throw error;
   return Array.isArray(data) && data.length > 0 ? data[0] : null;
+}
+
+async function loadExistingPreferenceRow(supabase, userId, venueId) {
+  const [global, room] = await Promise.all([
+    loadPreferenceScope(supabase, userId, null),
+    venueId === null ? null : loadPreferenceScope(supabase, userId, venueId),
+  ]);
+  if (venueId === null) return global;
+  return { ...(room || global || {}), venue_id: venueId,
+    notification_preferences: mergeEffectivePlayerPrefs(global?.notification_preferences, room?.notification_preferences) };
 }
 
 export default async function handler(req, res) {
@@ -208,17 +208,19 @@ export default async function handler(req, res) {
         });
       }
 
-      const [prefRow, activePushCount] = await Promise.all([
+      const [prefRow, activePushCount, marketingSmsPhone] = await Promise.all([
         loadExistingPreferenceRow(supabase, userId, venueParsed.value),
         fetchActivePushCount(supabase, userId),
+        verifiedMarketingPhone(supabase, authUser),
       ]);
 
       return res.status(200).json({
         success: true,
         data: {
           player_id: userId,
-          venue_id: venueParsed.value ?? prefRow?.venue_id ?? null,
+          venue_id: venueParsed.value,
           notification_preferences: normalizeNotificationPreferences(prefRow?.notification_preferences),
+          marketing_sms_phone: marketingSmsPhone,
           webpush_configured: webpushConfigured,
           vapid_public_key: vapidPublicKey,
           active_push_subscriptions: activePushCount,
@@ -247,6 +249,22 @@ export default async function handler(req, res) {
     }
 
     const nowIso = new Date().toISOString();
+    let consentReceipt;
+    if (Object.hasOwn(validated.updates, 'marketing_sms')) {
+      if (venueId === null) return res.status(400).json({success:false,error:{code:'VALIDATION_ERROR',message:'Choose A Room For Marketing SMS Consent'}});
+      let phone = null;
+      if (validated.updates.marketing_sms) {
+        phone = await verifiedMarketingPhone(supabase, authUser);
+        if (!phone) return res.status(400).json({success:false,error:{code:'VALIDATION_ERROR',message:'Verify Your Account Phone Before Enabling Marketing SMS'}});
+      }
+      consentReceipt = {version:MARKETING_SMS_CONSENT_VERSION,source:'authenticated_player_preferences',
+        accepted:validated.updates.marketing_sms,phone_verified:validated.updates.marketing_sms,recorded_at:nowIso,player_id:userId,venue_id:venueId,phone};
+    }
+    const mergeWithConsent = (existing) => {
+      const merged = mergeNotificationPreferences(existing, validated.updates);
+      if (consentReceipt) merged.marketing_sms_consent = consentReceipt;
+      return merged;
+    };
     let exactQuery = supabase
       .from('commander_player_preferences')
       .select('id, player_id, venue_id, notification_preferences, updated_at')
@@ -267,20 +285,24 @@ export default async function handler(req, res) {
     }
 
     const existingRow = Array.isArray(exactRows) && exactRows.length > 0 ? exactRows[0] : null;
-    let finalMergedPrefs = mergeNotificationPreferences(existingRow?.notification_preferences, validated.updates);
+    const globalPrefs = venueId === null ? null : (await loadPreferenceScope(supabase, userId, null))?.notification_preferences;
+    let finalMergedPrefs = mergeWithConsent(existingRow?.notification_preferences);
 
     let savedRow = null;
     if (existingRow) {
-      const { data: updated, error: updErr } = await supabase
+      let updating = supabase
         .from('commander_player_preferences')
         .update({
           notification_preferences: finalMergedPrefs,
           updated_at: nowIso,
         })
         .eq('id', existingRow.id)
-        .eq('player_id', userId)
+        .eq('player_id', userId);
+      updating = existingRow.notification_preferences == null ? updating.is('notification_preferences',null) : updating.eq('notification_preferences',JSON.stringify(existingRow.notification_preferences));
+      const { data: updated, error: updErr } = await updating
         .select('id, player_id, venue_id, notification_preferences, updated_at')
         .maybeSingle();
+      if (!updErr && !updated) return res.status(409).json({success:false,error:{code:'PREFERENCES_CHANGED',message:'Alert Preferences Changed. Reload Before Saving.'}});
       if (updErr) {
         console.error('[player/my-preferences] update error:', updErr.message || updErr);
         return res.status(500).json({
@@ -302,8 +324,8 @@ export default async function handler(req, res) {
         .maybeSingle();
 
       if (insErr) {
-        // Fallback when unique index is on (player_id) alone or concurrent insert raced:
-        // re-read the conflicting row first, merge against its real stored prefs, and update strictly by id.
+        // A concurrent insert may have won this exact player/room scope.
+        // Reread only that scope, then compare its original JSON before updating.
         if (String(insErr.code) === '23505') {
           let conflictExactQuery = supabase
             .from('commander_player_preferences')
@@ -324,50 +346,30 @@ export default async function handler(req, res) {
             });
           }
 
-          let conflictRow = Array.isArray(conflictExactRows) && conflictExactRows.length > 0 ? conflictExactRows[0] : null;
-          const matchedExact = Boolean(conflictRow);
-
-          if (!conflictRow) {
-            const { data: fallbackRows, error: fallbackErr } = await supabase
-              .from('commander_player_preferences')
-              .select('id, player_id, venue_id, notification_preferences, updated_at')
-              .eq('player_id', userId)
-              .order('updated_at', { ascending: false })
-              .limit(1);
-            if (fallbackErr) {
-              console.error('[player/my-preferences] conflict fallback read error:', fallbackErr.message || fallbackErr);
-              return res.status(500).json({
-                success: false,
-                error: { code: 'DATABASE_ERROR', message: 'Failed To Save Alert Preferences' },
-              });
-            }
-            conflictRow = Array.isArray(fallbackRows) && fallbackRows.length > 0 ? fallbackRows[0] : null;
-          }
-
+          const conflictRow = Array.isArray(conflictExactRows) && conflictExactRows.length > 0 ? conflictExactRows[0] : null;
           if (!conflictRow?.id) {
-            console.error('[player/my-preferences] conflict row missing after 23505');
-            return res.status(500).json({
+            return res.status(409).json({
               success: false,
-              error: { code: 'DATABASE_ERROR', message: 'Failed To Save Alert Preferences' },
+              error: { code: 'PREFERENCES_CHANGED', message: 'Alert Preferences Changed. Reload Before Saving.' },
             });
           }
 
-          finalMergedPrefs = mergeNotificationPreferences(conflictRow.notification_preferences, validated.updates);
+          finalMergedPrefs = mergeWithConsent(conflictRow.notification_preferences);
           const updatePayload = {
             notification_preferences: finalMergedPrefs,
             updated_at: nowIso,
           };
-          if (!matchedExact && venueId !== null) {
-            updatePayload.venue_id = venueId;
-          }
 
-          const { data: conflictUpdated, error: conflictErr } = await supabase
+          let updatingConflict = supabase
             .from('commander_player_preferences')
             .update(updatePayload)
             .eq('id', conflictRow.id)
-            .eq('player_id', userId)
+            .eq('player_id', userId);
+          updatingConflict = conflictRow.notification_preferences == null ? updatingConflict.is('notification_preferences',null) : updatingConflict.eq('notification_preferences',JSON.stringify(conflictRow.notification_preferences));
+          const { data: conflictUpdated, error: conflictErr } = await updatingConflict
             .select('id, player_id, venue_id, notification_preferences, updated_at')
             .maybeSingle();
+          if (!conflictErr && !conflictUpdated) return res.status(409).json({success:false,error:{code:'PREFERENCES_CHANGED',message:'Alert Preferences Changed. Reload Before Saving.'}});
           if (conflictErr) {
             console.error('[player/my-preferences] conflict update error:', conflictErr.message || conflictErr);
             return res.status(500).json({
@@ -395,7 +397,7 @@ export default async function handler(req, res) {
       data: {
         player_id: userId,
         venue_id: savedRow?.venue_id ?? venueId,
-        notification_preferences: normalizeNotificationPreferences(savedRow?.notification_preferences || finalMergedPrefs),
+        notification_preferences: normalizeNotificationPreferences(mergeEffectivePlayerPrefs(globalPrefs, savedRow?.notification_preferences || finalMergedPrefs)),
         webpush_configured: webpushConfigured,
         vapid_public_key: vapidPublicKey,
         active_push_subscriptions: activePushCount,

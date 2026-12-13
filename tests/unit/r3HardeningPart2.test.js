@@ -88,8 +88,8 @@ vi.mock('../../src/lib/commander/venueTimeZone', () => ({
   fetchVenueBusinessContext: async () => ({ ...state.ctx }),
   fetchVenueTimeZone: async () => state.ctx.timeZone,
 }));
-vi.mock('../../src/lib/commander/twilio', () => ({
-  isTwilioConfigured: () => false,
+vi.mock('../../src/lib/commander/sms', () => ({
+  isSmsConfigured: () => false,
   sendSMS: async () => ({ success: false }),
 }));
 vi.mock('../../src/lib/commander/emailSender', () => ({

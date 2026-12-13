@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 123,
+  "tableCount": 126,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -1563,7 +1563,8 @@
       "seated_at": "string | null",
       "status": "string | null",
       "table_number": "number",
-      "venue_id": "number"
+      "venue_id": "number",
+      "vacancy_key": "string | null"
     },
     "commander_table_sessions": {
       "amount_paid": "number",
@@ -1982,11 +1983,6 @@
       "stakes": "string | null",
       "submitted_at": "string | null",
       "venue_id": "number | null"
-    },
-    "commander_waitlist_closed_games": {
-      "closed_at": "string",
-      "game_key": "string[]",
-      "venue_id": "number"
     },
     "commander_waitlist_history": {
       "created_at": "string | null",
@@ -2537,6 +2533,49 @@
       "venue_name": "string | null",
       "venue_type": "string | null",
       "created_at": "string | null"
+    },
+    "commander_seat_open_calls": {
+      "venue_id": "number",
+      "vacancy_key": "string",
+      "table_number": "number",
+      "seat_number": "number",
+      "waitlist_id": "string | null",
+      "called_at": "string | null",
+      "previous_called_at": "string | null",
+      "delivery_started_at": "string | null",
+      "notification_id": "string | null",
+      "sms_status": "string",
+      "reason": "string",
+      "created_at": "string"
+    },
+    "commander_sms_inbound_receipts": {
+      "message_id": "string",
+      "event_id": "string",
+      "venue_id": "number",
+      "state": "string",
+      "reply_id": "string | null",
+      "created_at": "string",
+      "updated_at": "string"
+    },
+    "sms_delivery_receipts": {
+      "sid": "string",
+      "to_number": "string | null",
+      "status": "string",
+      "error_code": "number | null",
+      "error_message": "string | null",
+      "created_at": "string",
+      "updated_at": "string",
+      "provider": "string",
+      "provider_reason": "string | null",
+      "provider_event_id": "string | null",
+      "provider_event_at": "string | null",
+      "provider_next_retry_at": "string | null",
+      "provider_created_event_id": "string | null"
+    },
+    "commander_waitlist_closed_games": {
+      "closed_at": "string",
+      "game_key": "string[]",
+      "venue_id": "number"
     }
   },
   "rpcs": {
@@ -3304,6 +3343,64 @@
         "p_pin_hash"
       ]
     },
+    "commander_claim_seat_open_call": {
+      "params": [
+        "p_venue",
+        "p_table",
+        "p_seat",
+        "p_vacancy"
+      ]
+    },
+    "commander_release_seat_occupancy": {
+      "params": [
+        "p_venue",
+        "p_table",
+        "p_seat",
+        "p_vacancy",
+        "p_expected"
+      ]
+    },
+    "commander_end_session_with_seat": {
+      "params": [
+        "p_session_id",
+        "p_ended_by",
+        "p_venue",
+        "p_expected"
+      ]
+    },
+    "commander_claim_seat_open_sms": {
+      "params": [
+        "p_venue",
+        "p_vacancy",
+        "p_entry",
+        "p_called_at",
+        "p_call_count",
+        "p_notice"
+      ]
+    },
+    "commander_sms_join_waitlist": {
+      "params": [
+        "p_venue",
+        "p_game",
+        "p_phone",
+        "p_name"
+      ],
+      "sourceMigration": "20261213061000_commander_prelude_inbound_receipts.sql"
+    },
+    "commander_record_prelude_suppression": {
+      "params": [
+        "p_phone",
+        "p_reason",
+        "p_message"
+      ],
+      "sourceMigration": "20261213063000_commander_prelude_suppression.sql"
+    },
+    "commander_record_prelude_receipt": {
+      "params": [
+        "p_event"
+      ],
+      "sourceMigration": "20261213063000_commander_prelude_suppression.sql"
+    },
     "commander_waitlist_reorder": {
       "params": [
         "p_actor",
@@ -3319,5 +3416,5 @@
       "sourceMigration": "20261213110100_commander_waitlist_reorder.sql"
     }
   },
-  "rpcCount": 88
+  "rpcCount": 95
 }

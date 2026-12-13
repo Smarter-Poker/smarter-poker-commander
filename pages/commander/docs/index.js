@@ -69,7 +69,7 @@ const CROSS_GUIDE_INDEX = [
   { guide: 'Manager Guide', title: 'Data Exports (CSV, JSON & Hendon Mob)', href: '/commander/docs/manager-guide', keywords: 'export csv json hendon mob reports analytics' },
   { guide: 'Manager Guide', title: 'API Keys, Audit Logs & Multi-Venue Admin', href: '/commander/docs/manager-guide', keywords: 'api keys audit logs admin multi-venue' },
   { guide: 'Troubleshooting', title: 'Realtime WebSocket & Display Sync Issues', href: '/commander/docs/troubleshooting', keywords: 'websocket realtime offline display tv frozen clock' },
-  { guide: 'Troubleshooting', title: 'Twilio SMS & Push Delivery Issues', href: '/commander/docs/troubleshooting', keywords: 'sms twilio push notification phone e164' },
+  { guide: 'Troubleshooting', title: 'Prelude SMS & Push Delivery Issues', href: '/commander/docs/troubleshooting', keywords: 'sms prelude push notification phone e164' },
   { guide: 'Troubleshooting', title: 'Session Expiry (24h Owner / 12h PIN / 30m Admin)', href: '/commander/docs/troubleshooting', keywords: 'session expired 401 token timeout pin logout' },
 ];
 
@@ -166,7 +166,7 @@ export default function DocumentationIndexPage() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search All Guides (Waitlist, PIN, Twilio, Exports, Clock)..."
+                placeholder="Search All Guides (Waitlist, PIN, Prelude, Exports, Clock)..."
                 className="cmd-input w-full pl-10 h-11 text-sm"
               />
             </div>

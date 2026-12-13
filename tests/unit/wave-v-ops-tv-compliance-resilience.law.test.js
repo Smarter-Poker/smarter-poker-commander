@@ -24,8 +24,6 @@ import { join } from 'node:path';
 import {
   normalizePhoneDigits,
   parseSmsReplyCommand,
-  escapeXml,
-  buildTwimlResponse,
 } from '../../src/lib/commander/smsReplyParser.js';
 
 import {
@@ -69,7 +67,7 @@ import {
   sandboxBuildTvBoard,
 } from '../../src/lib/commander/sandboxPreview.js';
 
-import { verifyTwilioRequestSignature } from '../../pages/api/waitlist/sms-reply.js';
+import { verifyPreludeSignature } from '../../src/lib/commander/preludeWebhook.js';
 import { aggregateMultiVenueRollup } from '../../pages/api/analytics/multi-venue-rollup.js';
 import {
   computeDenominationTotal,
@@ -159,20 +157,16 @@ describe('Wave V.2 — Two-Way SMS Waitlist Reply Parser & Webhook', () => {
     expect(normalizePhoneDigits('+1 (512) 555-0199')).toBe('5125550199');
   });
 
-  it('escapes XML safely in TwiML and verifies Twilio HMAC-SHA1 signatures with timingSafeEqual', () => {
-    const xml = buildTwimlResponse('Table <1> & "2" Ready');
-    expect(xml).toContain('<?xml version="1.0" encoding="UTF-8"?>');
-    expect(xml).toContain('Table &lt;1&gt; &amp; &quot;2&quot; Ready');
-    expect(escapeXml("Player's Seat")).toBe('Player&apos;s Seat');
-
-    const token = 'test_twilio_auth_token_123';
-    const url = 'https://commander.smarter.poker/api/commander/waitlist/sms-reply';
-    const params = { Body: 'YES', From: '+15125550199' };
-    const sorted = Object.keys(params).sort().reduce((acc, k) => acc + k + params[k], '');
-    const validSig = crypto.createHmac('sha1', token).update(url + sorted).digest('base64');
-
-    expect(verifyTwilioRequestSignature(token, validSig, [url], params)).toBe(true);
-    expect(verifyTwilioRequestSignature(token, 'spoofed-signature', [url], params)).toBe(false);
+  it('verifies original Prelude bytes with RSA-PSS and rejects a changed body or signature', () => {
+    const pair = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const raw = Buffer.from(JSON.stringify({ id: 'evt_test', type: 'inbound.message.received', payload: {} }));
+    const sig = 'rsassa-pss-sha256=' + crypto.sign('sha256', raw, {
+      key: pair.privateKey, padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
+      saltLength: crypto.constants.RSA_PSS_SALTLEN_MAX_SIGN,
+    }).toString('base64url');
+    expect(verifyPreludeSignature(raw, sig, pair.publicKey)).toBe(true);
+    expect(verifyPreludeSignature(Buffer.from(raw.toString() + ' '), sig, pair.publicKey)).toBe(false);
+    expect(verifyPreludeSignature(raw, 'spoofed-signature', pair.publicKey)).toBe(false);
   });
 });
 
@@ -642,7 +636,7 @@ describe('Wave V.12 — Zero-Leak 60-Second Guided Sandbox Preview', () => {
 describe('Wave V.13 — API Hygiene (0/0/0) & Zero Client Crypto Polyfill Contracts', () => {
   const WAVE_V_ROUTES = [
     'pages/api/notifications/test-push.js',
-    'pages/api/waitlist/sms-reply.js',
+    'src/lib/commander/preludeInbound.js',
     'pages/api/home-games/recurring.js',
     'pages/api/analytics/multi-venue-rollup.js',
     'pages/api/games/interest-trigger.js',

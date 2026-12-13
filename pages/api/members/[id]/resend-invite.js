@@ -31,7 +31,7 @@ import {
   createMemberInviteToken,
   sendMemberClubEmail,
 } from '../../../../src/lib/commander/memberInviteEmail';
-import { sendMemberInviteSms } from '../../../../src/lib/commander/memberInviteSms';
+import { sendMemberInviteSms, reserveMemberInviteSms, failMemberInviteSmsPreparation } from '../../../../src/lib/commander/memberInviteSms';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const HUB_BASE_URL = (process.env.NEXT_PUBLIC_HUB_URL || 'https://smarter.poker').replace(/\/+$/, '');
@@ -263,6 +263,7 @@ export default async function handler(req, res) {
           ? sendMemberInviteSms({
               supabase: sb,
               venueId: venueNum,
+              memberId: member.id,
               phone: trimmedPhone,
               userId: existingUser.id,
               venueName,
@@ -332,6 +333,9 @@ export default async function handler(req, res) {
       });
     }
 
+    const smsReservation = await reserveMemberInviteSms({supabase:sb,venueId:venueNum,memberId:member.id,phone:trimmedPhone,mode:'invite'});
+    if (smsReservation && !smsReservation.ok) return res.status(409).json({success:false,error:{code:'SMS_OUTCOME_UNRESOLVED',message:'The Previous Invite Text Is Still Unresolved. Its Signup Link Has Been Preserved.'}});
+
     const invite = await createMemberInviteToken(sb, {
       venueId: venueNum,
       memberId: member.id,
@@ -340,6 +344,7 @@ export default async function handler(req, res) {
     });
 
     if (!invite.ok) {
+      await failMemberInviteSmsPreparation(sb,smsReservation,'Could Not Create Member Invite');
       return res.status(500).json({
         success: false,
         error: { code: 'INVITE_ERROR', message: 'Could Not Create Member Invite' },
@@ -361,6 +366,8 @@ export default async function handler(req, res) {
         ? sendMemberInviteSms({
             supabase: sb,
             venueId: venueNum,
+            memberId: member.id,
+            reservation: smsReservation,
             phone: trimmedPhone,
             userId: null,
             venueName,
@@ -373,6 +380,10 @@ export default async function handler(req, res) {
           }),
     ]);
 
+    if (!hasDeliverableSms) {
+      const prepared=await failMemberInviteSmsPreparation(sb,smsReservation,smsRes.reason || 'SMS Was Not Requested');
+      if (!prepared.confirmed) smsRes.reason='sms_notice_unconfirmed';
+    }
     const mode = (emailRes.sent || smsRes.sent) ? 'invite_sent' : 'invite_created';
 
     await recordStaffAction({

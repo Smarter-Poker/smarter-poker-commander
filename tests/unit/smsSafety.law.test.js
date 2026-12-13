@@ -1,19 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { isSmsNumberSuppressed, smsStatusCallbackUrl } from '../../src/lib/commander/smsSafety';
+import { isSmsNumberSuppressed } from '../../src/lib/commander/smsSafety';
+
+import { preludeStatusCallbackUrl } from '../../src/lib/commander/sms';
 
 const ROOT = resolve(__dirname, '../..');
 
 describe('Commander SMS suppression and delivery-receipt callback law', () => {
-  it('derives the Twilio status callback URL from env or canonical smarter.poker base', () => {
-    expect(smsStatusCallbackUrl({})).toBe('https://smarter.poker/api/webhooks/twilio-status');
-    expect(smsStatusCallbackUrl({ DIGEST_PUBLIC_BASE_URL: 'https://staging.smarter.poker/' })).toBe(
-      'https://staging.smarter.poker/api/webhooks/twilio-status',
-    );
-    expect(
-      smsStatusCallbackUrl({ TWILIO_STATUS_CALLBACK_URL: 'https://custom.example/cb' }),
-    ).toBe('https://custom.example/cb');
+  it('uses the Commander Prelude callback, without redirecting provider receipts through room or environment input', () => {
+    expect(preludeStatusCallbackUrl({})).toBe('https://commander.smarter.poker/api/webhooks/prelude/notify');
+    expect(preludeStatusCallbackUrl({ PRELUDE_NOTIFY_CALLBACK_URL: 'https://preview.example/api/webhooks/prelude/notify' })).toBe('https://commander.smarter.poker/api/webhooks/prelude/notify');
+    expect(preludeStatusCallbackUrl({ NEXT_PUBLIC_SITE_URL: 'https://smarter.poker' })).toBe('https://commander.smarter.poker/api/webhooks/prelude/notify');
   });
 
   it('calls public.fn_sms_number_is_suppressed and fails open if DB client is unavailable', async () => {
@@ -30,21 +28,20 @@ describe('Commander SMS suppression and delivery-receipt callback law', () => {
     expect(calls[0]).toEqual({ fn: 'fn_sms_number_is_suppressed', args: { p_phone: '+15550003005' } });
   });
 
-  it('enforces suppression and StatusCallback across all Commander Twilio SMS routes', () => {
+  it('routes schedule and seat calls through the suppression-aware Prelude sender', () => {
     const broadcast = readFileSync(resolve(ROOT, 'pages/api/schedule/broadcast.js'), 'utf8');
-    expect(broadcast).toContain('isSmsNumberSuppressed');
-    expect(broadcast).toContain('statusCallback: smsStatusCallbackUrl()');
-
+    expect(broadcast).toContain('sb: getSupabase()');
+    expect(broadcast).toMatch(/sendSMS\(/);
     const waitlistCall = readFileSync(resolve(ROOT, 'pages/api/waitlist/[id]/call.js'), 'utf8');
     expect(waitlistCall).toContain('recordSeatSms(');
     const sender = readFileSync(resolve(ROOT, 'src/lib/commander/waitlistCallDelivery.js'), 'utf8');
-    expect(sender).toContain('await isSmsNumberSuppressed(');
-    expect(sender).toContain('StatusCallback: smsStatusCallbackUrl()');
-
+    expect(sender).toContain('await sendSMS(');
+    const provider = readFileSync(resolve(ROOT, 'src/lib/commander/sms.js'), 'utf8');
+    expect(provider).toContain('await suppressedNumber(');
+    expect(provider).toContain('callback_url: preludeStatusCallbackUrl()');
+    expect(provider).toContain('https://api.prelude.dev/v2/notify');
     const verifySms = readFileSync(resolve(ROOT, 'pages/api/commander/verify-sms.js'), 'utf8');
-    // 2026-12-11: verification codes go through Prelude only (no Twilio
-    // send left to attach a callback to), after the SMS pumping guard.
-    expect(verifySms).not.toMatch(/from 'twilio'|messages\.create\(/);
+    expect(verifySms).not.toMatch(/messages\.create\(/);
     expect(verifySms).toContain('checkSmsDestination(formattedPhone)');
   });
 });

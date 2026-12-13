@@ -320,7 +320,12 @@ describe('LAW Q.2 — Every API Route Enforces try/catch AND Explicit req.method
 
     for (const fullPath of ALL_API_JS_FILES) {
       const rel = relative(ROOT, fullPath);
-      const clean = stripComments(readFileSync(fullPath, 'utf8'));
+      let clean = stripComments(readFileSync(fullPath, 'utf8'));
+      // These front controllers delegate the same method/error boundary, so
+      // audit its maintained source too rather than duplicating the guard.
+      if (/\brunPreludeInbound\(req,\s*res,/.test(clean)) {
+        clean += '\n' + stripComments(read('src/lib/commander/preludeInbound.js'));
+      }
       if (!/\btry\s*\{/.test(clean)) missingTry.push(rel);
       if (!/\breq\.method\b/.test(clean)) missingMethod.push(rel);
     }

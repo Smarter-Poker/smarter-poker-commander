@@ -14,6 +14,7 @@ import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { buildGoLiveReadiness } from '../../src/lib/commander/goLiveReadiness';
+import { isSmsConfigured } from '../../src/lib/commander/sms';
 import { emailConfigured } from '../../src/lib/commander/emailSender';
 
 let _supabase;
@@ -59,12 +60,12 @@ export default async function handler(req, res) {
     const env = process.env;
     const readiness = buildGoLiveReadiness({
       tables, gameTypes, activeStaff, managersWithPin, daysClosed, displays,
-      textsConfigured: Boolean(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && (env.TWILIO_PHONE_NUMBER || env.TWILIO_MESSAGING_SERVICE_SID)),
+      textsConfigured: isSmsConfigured(env),
       cardsConfigured: Boolean(env.STRIPE_SECRET_KEY),
       emailConfigured: emailConfigured(env),
       pushConfigured: Boolean(env.NEXT_PUBLIC_VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY),
     });
-    return res.status(200).json({ success: true, data: readiness });
+    return res.status(200).json({ success: true, data: { ...readiness, sms_configured: isSmsConfigured(env), sms_provider: 'prelude' } });
   } catch (err) {
     try { reportApiError(err, req); } catch (_e) { console.warn('[readiness] report failed:', _e?.message || _e); }
     console.warn('[readiness] error:', err);

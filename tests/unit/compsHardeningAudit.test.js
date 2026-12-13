@@ -46,9 +46,9 @@ vi.mock('../../src/lib/commander/pushNotifications', () => ({
   sendPushNotification: vi.fn(async () => ({})),
   isOneSignalConfigured: () => false,
 }));
-vi.mock('../../src/lib/commander/twilio', () => ({
+vi.mock('../../src/lib/commander/sms', () => ({
   sendSMS: vi.fn(async () => ({ success: false })),
-  isTwilioConfigured: () => false,
+  isSmsConfigured: () => false,
 }));
 vi.mock('../../src/lib/commander/emailSender', () => ({
   sendCommanderEmail: vi.fn(async () => ({ ok: false })),
@@ -1004,6 +1004,10 @@ describe('6. Unified Session-End Auto-Comps, Paused Happy Hour, Close Day & Tour
       if (!s) return { data: null, error: null };
       s.status = 'ended';
       return { data: { ...s }, error: null };
+    };
+    db.rpcHandlers.commander_end_session_with_seat = args => {
+      const result=db.rpcHandlers.commander_end_table_session(args);
+      return {data:{ended_session:result.data,seat_release:{released:false,reason:'occupancy_missing'}},error:result.error};
     };
     return db;
   }

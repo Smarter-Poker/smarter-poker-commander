@@ -99,9 +99,9 @@ vi.mock('../../src/lib/apiErrorHandler', () => ({
   reportApiError: vi.fn()
 }));
 
-vi.mock('../../src/lib/commander/twilio', () => ({
+vi.mock('../../src/lib/commander/sms', () => ({
   sendSMS: vi.fn().mockResolvedValue({ success: true, messageId: 'SM_TEST' }),
-  isTwilioConfigured: () => true
+  isSmsConfigured: () => true
 }));
 
 vi.mock('../../src/lib/commander/notifications', () => ({

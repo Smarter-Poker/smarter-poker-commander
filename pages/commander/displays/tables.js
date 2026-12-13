@@ -1,3 +1,4 @@
+import { playerUnseatIdentity } from '../../../src/lib/commander/playerUnseatIdentity';
 /**
  * Table Status TV Display - With Click-To-Lock Kiosk Mode
  * /commander/displays/tables
@@ -522,6 +523,9 @@ export default function TablesDisplay() {
                 missed_blinds: s.missed_blinds || 0,
                 session_status: s.session_status || s.status || 'active',
                 session_id: s.session_id || s.id,
+                started_at: s.started_at,
+                unseat_occupancy: s.unseat_occupancy,
+                is_untimed_seat: s.is_untimed_seat,
                 status: 'occupied',
               })),
             };
@@ -821,7 +825,7 @@ export default function TablesDisplay() {
       const res = await commanderFetch('/api/commander/dealer/player-unseat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ table_number: lockedTableNum, seat_number: seat.number, venue_id: venueId }),
+        body: JSON.stringify({ ...playerUnseatIdentity(seat.player), table_number: lockedTableNum, seat_number: seat.number, venue_id: venueId }),
       });
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success) {

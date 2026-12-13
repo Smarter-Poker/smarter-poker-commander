@@ -5,8 +5,8 @@
  */
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { normalizePhoneNumber, isSmsConfigured } from '../../../src/lib/commander/notifications';
-import { sendSMS as twilioSendSMS, isTwilioConfigured } from '../../../src/lib/commander/twilio';
+import { normalizePhoneNumber } from '../../../src/lib/commander/notifications';
+import { sendSMS as sendProviderSMS, isSmsConfigured, smsPurposeBlockReason } from '../../../src/lib/commander/sms';
 import { isOneSignalConfigured } from '../../../src/lib/commander/pushNotifications';
 import { isWebPushConfigured, sendWebPushToPlayer } from '../../../src/lib/commander/webPushSender';
 import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
@@ -28,6 +28,7 @@ import {
 import {
   loadEffectivePlayerNotificationPrefs,
   isChannelNotificationOptedOut,
+  playerNotificationPrefsAvailable,
 } from '../../../src/lib/commander/playerNotificationPrefs';
 
 let _supabase = null;
@@ -70,8 +71,8 @@ const MAX_METADATA_TEXT = 200;
 // The dispatchers read these metadata keys as delivery instructions (where
 // to send, what happened). A caller's metadata never supplies them.
 const RESERVED_METADATA_KEYS = new Set([
-  'email', 'phone', 'error', 'message_sid', 'resend_id', 'onesignal_id',
-  'recipients', 'web_push_sent', 'retried_at', 'email_pending',
+  'requested_type', 'email', 'phone', 'error', 'message_sid', 'resend_id', 'onesignal_id',
+  'recipients', 'web_push_sent', 'retried_at', 'email_pending', 'sms_unknown', 'sms_provider', 'retryable', 'attempt', 'sms_outcome', 'prelude_event_id', 'prelude_event_at', 'prelude_status', 'prelude_reason', 'prelude_next_retry_at',
 ]);
 // 2026-12-10 route audit (CMD-J). A typed phone number is texted whatever
 // the room writes, and the only limit was in memory (20 a minute per network
@@ -160,6 +161,9 @@ export function sanitizeNotificationMetadata(raw) {
 const NO_LINKED_IN_APP_REASON = 'No Player Account Linked For In-App Notification';
 
 function isChannelOptedOut(prefs, channel, notificationType) {
+  // Persist lookup failures through the SMS refusal CAS, rather than silently
+  // treating an unavailable preference store as the player's own opt-out.
+  if (channel === 'sms' && !playerNotificationPrefsAvailable(prefs)) return false;
   return isChannelNotificationOptedOut(prefs, channel, notificationType);
 }
 
@@ -475,18 +479,26 @@ export default async function handler(req, res) {
             code: 'USE_WAITLIST_DESK', message: 'Check The Current Seat Call At The Waitlist Desk'
           } });
         }
+        if (existing.channel === 'sms' && existing.metadata?.sms_unknown === true) {
+          return res.status(409).json({ success: false, error: { code: 'SMS_OUTCOME_UNKNOWN', message: 'SMS Acknowledgment Is Unknown; Check Delivery Before Retrying' } });
+        }
         // A retried text to a typed number is another text to that number.
         if ((existing.channel || 'in_app') === 'sms' && existing.metadata?.phone) {
           if (await denyTypedPhoneSms(res, existing.venue_id ?? venue_id, existing.metadata.phone)) return;
         }
 
-        noteWrite(await getSupabase()
-          .from('commander_notifications')
-          .update({
-            status: 'pending',
-            metadata: { ...(existing.metadata || {}), retried_at: new Date().toISOString(), error: null }
-          })
-          .eq('id', existing.id), 'notifications/send:commander_notifications.update');
+        // SMS owns its per-attempt snapshot CAS below. Do not reset its row
+        // here: a concurrent retry or signed callback may already own it.
+        if (existing.channel !== 'sms') {
+          noteWrite(await getSupabase()
+            .from('commander_notifications')
+            .update({
+              status: 'pending',
+              metadata: { ...(existing.metadata || {}), retried_at: new Date().toISOString(), error: null }
+            })
+            .eq('id', existing.id), 'notifications/send:commander_notifications.update');
+
+        }
 
         await processNotification(existing, existing.channel || 'in_app', existing.metadata?.phone || null);
 
@@ -984,106 +996,82 @@ async function processNotification(notification, channel, phone, prefOverride = 
 }
 
 async function sendSmsNotification(notification, phone, preloadedPrefs = null) {
-  if (!isSmsConfigured() && !isTwilioConfigured()) {
-    noteWrite(await getSupabase()
-      .from('commander_notifications')
-      .update({ status: 'pending' })
-      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
-    return { ok: false, status: 'pending', error: 'SMS Provider Not Configured' };
+  if (notification.metadata?.sms_unknown === true || ['sent','delivered'].includes(notification.status)
+      || (notification.metadata?.attempt && notification.status !== 'failed')) {
+    return { ok: false, status: notification.status || 'pending', error: 'SMS Attempt Already Recorded' };
   }
+  const purpose = [notification.notification_type, notification.metadata?.requested_type].some(type => ['promotion','churn_winback'].includes(type)) ? 'marketing' : 'transactional';
+  const purposeError = !playerNotificationPrefsAvailable(preloadedPrefs) ? 'Could Not Check Player Text Preferences'
+    : smsPurposeBlockReason(purpose, process.env, {preferences:preloadedPrefs,phone:phone || preloadedPrefs?.phone || preloadedPrefs?.marketing_sms_consent?.phone,playerId:notification.player_id,venueId:notification.venue_id});
+  if (purposeError) {
+    let refusing = getSupabase().from('commander_notifications').update({status:'failed',
+      metadata:{...(notification.metadata || {}),error:purposeError}}).eq('id',notification.id).eq('status',notification.status);
+    refusing = notification.metadata == null ? refusing.is('metadata',null) : refusing.eq('metadata',JSON.stringify(notification.metadata));
+    const refused = noteWrite(await refusing.select('*').maybeSingle(),'notifications/send:commander_notifications.sms_purpose');
+    if (refused.data) return {ok:false,status:'failed',error:purposeError};
+    const current = await getSupabase().from('commander_notifications').select('*').eq('id',notification.id).maybeSingle();
+    const status = current.data?.status || 'pending';
+    return {ok:['sent','delivered'].includes(status),status,error:current.data?.metadata?.error || 'SMS State Changed Before Refusal'};
+  }
+  if (!isSmsConfigured()) return { ok: false, status: 'pending', error: 'SMS Provider Not Configured' };
+  const attempt = crypto.randomUUID();
+  const metadata = { ...(notification.metadata || {}) };
+  for (const key of ['message_sid','prelude_event_id','prelude_event_at','prelude_status','prelude_reason','prelude_next_retry_at','sms_outcome','sms_unknown','error']) delete metadata[key];
+  Object.assign(metadata, { attempt, sms_outcome:'pending', sms_unknown:true, sms_provider:'prelude' });
+  if (notification.metadata?.attempt) metadata.retried_at = new Date().toISOString();
+  let claiming = getSupabase().from('commander_notifications').update({ status:'pending', sent_at:null, delivered_at:null, metadata })
+    .eq('id',notification.id).eq('status',notification.status);
+  claiming = notification.metadata == null ? claiming.is('metadata',null) : claiming.eq('metadata',JSON.stringify(notification.metadata));
+  const claimed = noteWrite(await claiming.select('*').maybeSingle(),'notifications/send:commander_notifications.claim_sms_attempt');
+  if (claimed.error || !claimed.data) return { ok:false, status:'pending', error:'SMS Attempt Was Not Claimed' };
+  notification = claimed.data;
+  // The provider's signed callback and this acknowledgment compete on the same
+  // attempt. A callback winner is authoritative and cannot be downgraded here.
+  const settle = async (status, extra) => {
+    const result = noteWrite(await getSupabase().from('commander_notifications').update({
+      status, ...(status === 'sent' ? {sent_at:new Date().toISOString()} : {}),
+      metadata:{...metadata,...extra},
+    }).eq('id',notification.id).eq('metadata->>attempt',attempt).is('metadata->>prelude_event_id',null)
+      .select('*').maybeSingle(),'notifications/send:commander_notifications.settle_sms_attempt');
+    let saved = result.data;
+    if (!saved && !result.error) {
+      const current = await getSupabase().from('commander_notifications').select('*').eq('id',notification.id).maybeSingle();
+      saved = current.data;
 
-  let toPhone = phone;
-  if (!toPhone && notification.player_id) {
-    let prefPhone = preloadedPrefs?.phone || null;
-    if (!prefPhone && !preloadedPrefs && notification.venue_id != null) {
-      const prefsMap = await fetchPlayerNotificationPrefsMap(notification.venue_id, [notification.player_id]);
-      prefPhone = prefsMap.get(String(notification.player_id))?.phone || null;
     }
-
-    if (!prefPhone) {
-      const { data: profile, error: profileErr } = await getSupabase()
-        .from('profiles')
-        .select('phone')
-        .eq('id', notification.player_id)
-        .maybeSingle();
-      if (profileErr) {
-        console.error('[notifications/send] profile phone lookup error:', profileErr.message || profileErr);
-      }
-      toPhone = profile?.phone;
-    } else {
-      toPhone = prefPhone;
-    }
-  }
-
-  if (!toPhone) {
-    noteWrite(await getSupabase()
-      .from('commander_notifications')
-      .update({
-        status: 'failed',
-        metadata: { ...(notification.metadata || {}), error: 'No Phone Number Available' }
-      })
-      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
-    return { ok: false, status: 'failed', error: 'No Phone Number Available' };
-  }
-
+    const currentStatus = saved?.status || 'pending';
+    return { ok:['sent','delivered'].includes(currentStatus),status:currentStatus,error:saved?.metadata?.error || (result.error ? 'SMS Outcome Persistence Unconfirmed' : extra.error) };
+  };
+  let providerStarted = false;
   try {
-    const normalizedPhone = normalizePhoneNumber(toPhone);
-    if (!normalizedPhone) {
-      noteWrite(await getSupabase()
-        .from('commander_notifications')
-        .update({
-          status: 'failed',
-          metadata: { ...(notification.metadata || {}), error: 'Invalid Phone Number Format' }
-        })
-        .eq('id', notification.id), 'notifications/send:commander_notifications.update');
-      return { ok: false, status: 'failed', error: 'Invalid Phone Number Format' };
+    let toPhone = phone;
+    if (!toPhone && notification.player_id) {
+      let prefPhone = preloadedPrefs?.phone || null;
+      if (!prefPhone && !preloadedPrefs) {
+        const prefs = (await fetchPlayerNotificationPrefsMap(notification.venue_id, [notification.player_id])).get(String(notification.player_id));
+        if (!playerNotificationPrefsAvailable(prefs)) throw new Error('Could Not Check Player Text Preferences');
+        prefPhone = prefs?.phone || null;
+      }
+      if (!prefPhone) {
+        const profile = await getSupabase().from('profiles').select('phone').eq('id',notification.player_id).maybeSingle();
+        if (profile.error) throw profile.error;
+        toPhone = profile.data?.phone;
+      } else toPhone = prefPhone;
     }
-
-    // Every other Commander SMS path checks the suppression list (numbers that
-    // replied STOP or that carriers refused) before dialing; this one did not.
-    if (await isSmsNumberSuppressed(getSupabase(), normalizedPhone)) {
-      noteWrite(await getSupabase()
-        .from('commander_notifications')
-        .update({
-          status: 'failed',
-          metadata: { ...(notification.metadata || {}), error: 'Number Has Opted Out Of Text Messages' }
-        })
-        .eq('id', notification.id), 'notifications/send:commander_notifications.update');
-      return { ok: false, status: 'failed', error: 'Number Has Opted Out Of Text Messages' };
+    const normalizedPhone = toPhone ? normalizePhoneNumber(toPhone) : null;
+    if (!normalizedPhone) return settle('failed',{sms_unknown:false,sms_outcome:'failed',error:toPhone ? 'Invalid Phone Number Format' : 'No Phone Number Available'});
+    if (await isSmsNumberSuppressed(getSupabase(),normalizedPhone)) {
+      return settle('failed',{sms_unknown:false,sms_outcome:'failed',error:'Number Has Opted Out Of Text Messages'});
     }
-
-    const smsResult = await twilioSendSMS(normalizedPhone, notification.message);
-
-    if (smsResult.success) {
-      noteWrite(await getSupabase()
-        .from('commander_notifications')
-        .update({
-          status: 'sent',
-          sent_at: new Date().toISOString(),
-          metadata: { ...(notification.metadata || {}), message_sid: smsResult.messageId }
-        })
-        .eq('id', notification.id), 'notifications/send:commander_notifications.update');
-      return { ok: true, status: 'sent' };
-    } else {
-      noteWrite(await getSupabase()
-        .from('commander_notifications')
-        .update({
-          status: 'failed',
-          metadata: { ...(notification.metadata || {}), error: smsResult.reason }
-        })
-        .eq('id', notification.id), 'notifications/send:commander_notifications.update');
-      return { ok: false, status: 'failed', error: smsResult.reason || 'SMS Send Failed' };
-    }
+    providerStarted = true;
+    const smsResult = await sendProviderSMS(normalizedPhone,notification.message,{sb:getSupabase(),correlationId:attempt,purpose,marketingPreferences:preloadedPrefs,playerId:notification.player_id,venueId:notification.venue_id});
+    if (smsResult.success) return settle('sent',{message_sid:smsResult.messageId,sms_unknown:false,sms_outcome:'sent'});
+    return settle(smsResult.status === 'unknown' ? 'pending' : 'failed',{
+      sms_unknown:smsResult.status === 'unknown',sms_outcome:smsResult.status || 'failed',error:smsResult.reason || 'SMS Send Failed',
+    });
   } catch (error) {
-    console.warn('Twilio SMS error:', error);
-    noteWrite(await getSupabase()
-      .from('commander_notifications')
-      .update({
-        status: 'failed',
-        metadata: { ...(notification.metadata || {}), error: error.message }
-      })
-      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
-    return { ok: false, status: 'failed', error: error.message || 'SMS Send Failed' };
+    console.warn('SMS error:',error);
+    return settle(providerStarted ? 'pending' : 'failed',{sms_unknown:providerStarted,sms_outcome:providerStarted ? 'unknown' : 'failed',error:error.message || 'SMS Send Failed'});
   }
 }
 

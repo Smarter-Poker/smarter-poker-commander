@@ -87,6 +87,7 @@ async function getProfile(req, res, user) {
       .from('commander_player_preferences')
       .select('*')
       .eq('player_id', user.id)
+      .is('venue_id', null)
       .maybeSingle();
     if (prefsErr) {
       console.error('[profile] preferences lookup error:', prefsErr.message || prefsErr);
@@ -136,7 +137,12 @@ async function getProfile(req, res, user) {
       data: {
         profile: {
           ...profile,
-          preferences: preferences || null,
+          preferences: preferences ? {
+            ...preferences,
+            ...(isPlainObject(preferences.notification_preferences) ? {notification_preferences:
+              Object.fromEntries(Object.entries(preferences.notification_preferences)
+                .filter(([key]) => !['marketing_sms','marketing_sms_consent'].includes(key)))} : {}),
+          } : null,
           favorite_venues: favoriteVenues,
           achievements
         }
@@ -207,6 +213,12 @@ async function updateProfile(req, res, user, token) {
       if (!isPlainObject(preferences)) return refuse(res, 'Invalid Preferences');
       const unknownPrefs = Object.keys(preferences).filter((k) => !PREFERENCE_FIELDS.includes(k));
       if (unknownPrefs.length > 0) return refuse(res, 'That Preference Cannot Be Changed Here');
+      const notificationPrefs = preferences.notification_preferences;
+      if (notificationPrefs != null && !isPlainObject(notificationPrefs)) return refuse(res, 'Invalid Notification Preferences');
+      if (isPlainObject(notificationPrefs) && (Object.hasOwn(notificationPrefs,'marketing_sms_consent')
+          || (Object.hasOwn(notificationPrefs,'marketing_sms') && notificationPrefs.marketing_sms !== false))) {
+        return refuse(res, 'Manage Marketing Text Messages In Alert Preferences');
+      }
       if (JSON.stringify(preferences).length > 20000) return refuse(res, 'Invalid Preferences');
       preferenceUpdates = preferences;
     }
@@ -232,16 +244,46 @@ async function updateProfile(req, res, user, token) {
 
     // Update preferences if provided
     if (preferenceUpdates) {
-      const { error: prefError } = await asCaller
-        .from('commander_player_preferences')
-        .upsert({
-          ...preferenceUpdates,
-          player_id: user.id,
-          updated_at: new Date().toISOString()
-        }, {
-          onConflict: 'player_id'
-        });
-
+      const payload = {...preferenceUpdates, player_id:user.id, venue_id:null, updated_at:new Date().toISOString()};
+      let prefError;
+      if (Object.hasOwn(preferenceUpdates, 'notification_preferences')) {
+        // Profile preferences are global. Merge only this scope and compare the
+        // original JSON so an unrelated save cannot undo a concurrent opt-out.
+        const {data:existing,error:readError} = await asCaller.from('commander_player_preferences')
+          .select('id,notification_preferences').eq('player_id',user.id).is('venue_id',null).maybeSingle();
+        if (readError) throw readError;
+        const previous = isPlainObject(existing?.notification_preferences) ? existing.notification_preferences : {};
+        const patch = preferenceUpdates.notification_preferences || {};
+        const merged = {...previous,...patch};
+        for (const key of ['sms','email','push','promotions','big_wins','high_hands']) {
+          if (Object.hasOwn(patch,key)) {
+            delete merged[`${key}_enabled`];
+            if (key === 'promotions') delete merged.promotional;
+          }
+        }
+        // Reserved consent remains owned by the authenticated receipt producer
+        // and DB guard; ordinary callers may only explicitly withdraw it.
+        delete merged.marketing_sms_consent;
+        if (!Object.hasOwn(patch,'marketing_sms')) delete merged.marketing_sms;
+        payload.notification_preferences = merged;
+        let result;
+        if (existing) {
+          let query = asCaller.from('commander_player_preferences').update(payload)
+            .eq('id',existing.id).eq('player_id',user.id).is('venue_id',null);
+          query = existing.notification_preferences == null
+            ? query.is('notification_preferences',null)
+            : query.eq('notification_preferences',JSON.stringify(existing.notification_preferences));
+          result = await query.select('id').maybeSingle();
+          if (!result.error && !result.data) return res.status(409).json({success:false,error:{code:'PREFERENCES_CHANGED',message:'Preferences Changed; Reload And Try Again'}});
+        } else {
+          result = await asCaller.from('commander_player_preferences').insert(payload).select('id').maybeSingle();
+        }
+        prefError = result.error;
+        if (prefError?.code === '23505') return res.status(409).json({success:false,error:{code:'PREFERENCES_CHANGED',message:'Preferences Changed; Reload And Try Again'}});
+      } else {
+        ({error:prefError} = await asCaller.from('commander_player_preferences')
+          .upsert(payload,{onConflict:'player_id,venue_id'}));
+      }
       if (prefError) throw prefError;
     }
 

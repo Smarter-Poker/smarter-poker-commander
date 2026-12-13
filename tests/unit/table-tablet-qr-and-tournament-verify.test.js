@@ -19,7 +19,8 @@ vi.mock('../../src/lib/commander/pushNotifications', () => ({
   sendPushNotification: vi.fn(async () => {}),
   isOneSignalConfigured: () => false,
 }));
-vi.mock('../../src/lib/commander/twilio', () => ({
+vi.mock('../../src/lib/commander/sms', () => ({
+  isSmsConfigured: () => false,
   sendSeatNotification: vi.fn(async () => {}),
 }));
 vi.mock('../../src/lib/commander/venueTimeZone', () => ({
@@ -348,7 +349,7 @@ function seedFullRoom(overrides = {}) {
     ],
     commander_table_seats: [
       { venue_id: VENUE_A, table_number: 1, seat_number: 1, status: 'occupied', player_name: 'Early Bird', member_id: null },
-      { venue_id: VENUE_A, table_number: 1, seat_number: 2, status: 'occupied', player_name: 'Desk Seated Sam', member_id: null },
+      { venue_id: VENUE_A, table_number: 1, seat_number: 2, status: 'occupied', player_name: 'Desk Seated Sam', member_id: null, seated_at: '2026-12-13T02:00:00Z' },
     ],
     commander_table_sessions: [
       {
@@ -434,11 +435,25 @@ function seedFullRoom(overrides = {}) {
     s.time_added_minutes = (s.time_added_minutes || 0) + p_delta;
     return { data: s.time_added_minutes, error: null };
   };
+  // Production release RPC now owns both seat mirrors under an occupancy CAS.
+  // The exact locking/concurrency SQL is exercised by test-seat-open-calls.mjs.
+  db.rpcHandlers.commander_release_seat_occupancy = ({p_venue,p_table,p_seat,p_vacancy,p_expected}) => {
+    const seat = db.tables.commander_table_seats.find(row => String(row.venue_id)===String(p_venue) && row.table_number===p_table && row.seat_number===p_seat);
+    if (!seat || seat.status!=='occupied' || ['member_id','player_name','seated_at'].some(key => (seat[key] ?? null)!==(p_expected[key] ?? null))) return {data:{released:false,reason:'occupancy_changed'},error:null};
+    Object.assign(seat,{status:'empty',member_id:null,player_name:null,seated_at:null,vacancy_key:p_vacancy});
+    return {data:{released:true,reason:'released'},error:null};
+  };
+  db.rpcHandlers.commander_claim_seat_open_call = () => ({data:{claimed:false,reason:'no_waiting_player'},error:null});
   db.rpcHandlers.commander_end_table_session = ({ p_session_id }) => {
     const s = db.tables.commander_table_sessions.find((x) => x.id === p_session_id && x.status !== 'ended');
     if (!s) return { data: null, error: null };
     s.status = 'ended';
     return { data: { ...s }, error: null };
+  };
+  db.rpcHandlers.commander_end_session_with_seat = args => {
+    const result=db.rpcHandlers.commander_end_table_session(args);
+    const seat_release=result.data && args.p_expected ? db.rpcHandlers.commander_release_seat_occupancy({p_venue:args.p_venue,p_table:result.data.table_number,p_seat:result.data.seat_number,p_vacancy:args.p_session_id,p_expected:args.p_expected}).data : {released:false,reason:'occupancy_missing'};
+    return {data:{ended_session:result.data,seat_release},error:result.error};
   };
   db.rpcHandlers.commander_claim_open_seat = ({ p_entry_id, p_tournament_id }) => {
     const e = db.tables.commander_tournament_entries.find(
@@ -950,7 +965,7 @@ describe('6. Financial, Unseat, Mode-Conflict, Hand-for-Hand & Concierge Hardeni
     const synthSeat = await call(playerUnseat, {
       method: 'POST',
       headers: dealerHeaders,
-      body: { session_id: 'seat-1-2' },
+      body: { session_id: 'seat-1-2', expected_occupancy: db.tables.commander_table_seats.find(s => s.table_number === 1 && s.seat_number === 2) },
     });
     expect(synthSeat.statusCode).toBe(200);
     expect(synthSeat.body.data.player_name).toBe('Desk Seated Sam');
@@ -1464,6 +1479,7 @@ describe('7. Adversarial Security Hardening Regressions (Findings 1-8, 9.2, 9.3)
     expect(devSessions.statusCode).toBe(200);
     expect(devSessions.body.data.length).toBeGreaterThan(0);
     for (const p of devSessions.body.data) {
+      expect(p).not.toHaveProperty('unseat_occupancy');
       expect(p).not.toHaveProperty('member_id');
       expect(p).not.toHaveProperty('member_number');
       expect(p).not.toHaveProperty('time_balance_minutes');
@@ -1490,6 +1506,12 @@ describe('7. Adversarial Security Hardening Regressions (Findings 1-8, 9.2, 9.3)
       expect(s).not.toHaveProperty('member_number');
       expect(s).not.toHaveProperty('time_balance_minutes');
       expect(s).not.toHaveProperty('verified_by');
+    }
+
+    for (const headers of [{}, {'x-device-credential':tokT1}]) {
+      const shaped=await call(tabletData,{method:'GET',query:{table:'1',venue_id:String(VENUE_A)},headers});
+      expect(shaped.statusCode).toBe(200);
+      for(const player of shaped.body.data.players) expect(player).not.toHaveProperty('unseat_occupancy');
     }
 
     // tablet-data VIEW_PUBLIC (anonymous) strips entry_id AND verified_by on tournament table

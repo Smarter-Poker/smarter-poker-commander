@@ -17,7 +17,7 @@ const settingsData = (over: Record<string, unknown> = {}) => ({
   default_game_type: 'NLH', default_stakes: '1/2', max_tables: 20, default_seats_per_table: 9,
   default_starting_chips: 20000, late_reg_levels: 6, house_rules: '', hard_stop_enabled: false, hard_stop_time: '02:00',
   business_day_rollover_hour: 4, sms_notifications_enabled: true, push_notifications_enabled: false,
-  owner_email_reports_enabled: true, owner_report_emails: ['partner@example.com'], email_configured: true, twilio_configured: true,
+  owner_email_reports_enabled: true, owner_report_emails: ['partner@example.com'], email_configured: true, sms_configured: true,
   scheduled_reports: { reports: [], cadence: 'weekly' },
   sms_cooldown_minutes: 5, max_waitlist_size: 50, call_timeout_minutes: 5, default_wait_time_per_player: 15,
   show_player_names_on_display: true, auto_refresh_interval: 30, has_kiosk_exit_pin: false,

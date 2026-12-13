@@ -391,7 +391,7 @@ export default async function handler(req, res) {
           email,
           password,
           email_confirm: false, // Wait for user to verify email
-          phone_confirm: true,  // Phone verified via Twilio in Step 1!
+          phone_confirm: true,  // Phone verified through the signed verification proof.
           user_metadata: {
             full_name: ownerInfo.name,
             phone: ownerInfo.phone,

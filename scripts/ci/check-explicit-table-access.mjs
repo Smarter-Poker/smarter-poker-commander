@@ -76,15 +76,20 @@ export function auditMigration(sql) {
   return issues;
 }
 
+// Installed migrations are immutable. A release may complete an existing
+// boundary in a later forward migration; audit the whole ordered release, not
+// an exemption list. The independent single-migration audit stays strict.
+export function auditMigrationBundle(migrations) {
+  return auditMigration([...migrations].sort((a, b) => a.path.localeCompare(b.path)).map(entry => entry.sql).join('\n'));
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const base = process.argv[2] || process.env.TABLE_ACCESS_BASE || 'origin/main';
   const paths = execFileSync('git', ['diff', '--name-only', '--diff-filter=ACMR', `${base}...HEAD`, '--', 'supabase/migrations'], { encoding: 'utf8' })
     .trim().split('\n').filter(path => path.endsWith('.sql'));
-  let failures = 0;
-  for (const path of paths) {
-    const issues = auditMigration(readFileSync(path, 'utf8'));
-    for (const issue of issues) { console.error(`${path}: ${issue}`); failures++; }
-  }
+  const issues = auditMigrationBundle(paths.map(path => ({ path, sql: readFileSync(path, 'utf8') })));
+  const failures = issues.length;
+  for (const issue of issues) console.error(`Migration release: ${issue}`);
   console.log(`Explicit table access: ${paths.length} changed migration(s), ${failures} finding(s).`);
   process.exitCode = failures ? 1 : 0;
 }

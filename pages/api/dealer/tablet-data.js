@@ -66,7 +66,7 @@ export function shapePlayerForView(player, view) {
         const { member_number: _mn, ...staffView } = player;
         return staffView;
     }
-    const { member_id: _mid, member_number: _mn, ...deviceView } = player;
+    const { member_id: _mid, member_number: _mn, unseat_occupancy: _occupancy, ...deviceView } = player;
     if (view === VIEW_DEVICE) return deviceView;
     const { verified_by: _vb, entry_id: _eid, ...publicView } = deviceView;
     return {

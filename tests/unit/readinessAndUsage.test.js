@@ -33,7 +33,7 @@ describe('go-live readiness', () => {
   it('the route reports only whether a service is connected, never a key', () => {
     const src = fs.readFileSync('pages/api/readiness.js', 'utf8');
     expect(src).toMatch(/guardManager\(req, res\)/);
-    expect(src).toMatch(/textsConfigured: Boolean\(/);
+    expect(src).toMatch(/textsConfigured: isSmsConfigured\(env\)/);
     expect(src).not.toMatch(/json\([^)]*env\./);
   });
 });

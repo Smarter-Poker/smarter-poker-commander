@@ -4,12 +4,14 @@
  * Covers all 15 permanent root-cause fixes across Promotions Compliance,
  * Jackpots, W-2G, Close-Day Tie-Out, Role Matrix Parity, and Domain A hardening.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 import { resetWithExtras } from './helpers/cmdbHarness';
 import { installDeskPatch } from './helpers/cmdRpcHarness';
+
+afterEach(() => vi.useRealTimers());
 
 const ROOT = resolve(__dirname, '../..');
 const readRepoFile = (rel) => readFileSync(resolve(ROOT, rel), 'utf8');

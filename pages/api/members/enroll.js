@@ -44,7 +44,7 @@ import {
   createMemberInviteToken,
   sendMemberClubEmail,
 } from '../../../src/lib/commander/memberInviteEmail';
-import { sendMemberInviteSms } from '../../../src/lib/commander/memberInviteSms';
+import { sendMemberInviteSms, reserveMemberInviteSms, failMemberInviteSmsPreparation } from '../../../src/lib/commander/memberInviteSms';
 
 export const config = {
   api: {
@@ -628,6 +628,7 @@ export default async function handler(req, res) {
             ? sendMemberInviteSms({
                 supabase: sb,
                 venueId: Number(venueId),
+                memberId: createdMember.id,
                 phone: trimmedPhone,
                 userId: connectUserId,
                 venueName,
@@ -650,12 +651,13 @@ export default async function handler(req, res) {
           club_connected: clubConn.venueFollower || clubConn.pageFollower || clubConn.socialPageFollower || clubConn.nearMeFavorite,
         };
       } else {
-        const invite = await createMemberInviteToken(sb, {
+        const smsReservation = await reserveMemberInviteSms({supabase:sb,venueId:Number(venueId),memberId:createdMember.id,phone:trimmedPhone,mode:'invite'});
+        const invite = smsReservation.ok ? await createMemberInviteToken(sb, {
           venueId: Number(venueId),
           memberId: createdMember.id,
           email: trimmedEmail,
           invitedByStaffId: pinStaff.id || staff?.id || null,
-        });
+        }) : {ok:false};
 
         if (invite.ok) {
           const [emailRes, smsRes] = await Promise.all([
@@ -673,6 +675,8 @@ export default async function handler(req, res) {
               ? sendMemberInviteSms({
                   supabase: sb,
                   venueId: Number(venueId),
+                  memberId: createdMember.id,
+                  reservation: smsReservation,
                   phone: trimmedPhone,
                   userId: null,
                   venueName,
@@ -684,6 +688,10 @@ export default async function handler(req, res) {
                   reason: shouldSendSms ? 'missing_phone' : 'skipped_by_staff',
                 }),
           ]);
+          if (!shouldSendSms || !trimmedPhone) {
+            const prepared=await failMemberInviteSmsPreparation(sb,smsReservation,smsRes.reason || 'SMS Was Not Requested');
+            if (!prepared.confirmed) smsRes.reason='sms_notice_unconfirmed';
+          }
           accountLink = {
             status: (emailRes.sent || smsRes.sent) ? 'invite_sent' : 'invite_created',
             email_sent: Boolean(emailRes.sent),
@@ -694,12 +702,13 @@ export default async function handler(req, res) {
             invite_expires_at: invite.expiresAt,
           };
         } else {
+          await failMemberInviteSmsPreparation(sb,smsReservation,'Could Not Create Member Invite');
           accountLink = {
             status: 'invite_failed',
             email_sent: false,
-            reason: 'invite_token_error',
+            reason: smsReservation.reason || 'invite_token_error',
             sms_sent: false,
-            sms_reason: 'invite_token_error',
+            sms_reason: smsReservation.reason || 'invite_token_error',
             sms_suppressed: false,
           };
         }

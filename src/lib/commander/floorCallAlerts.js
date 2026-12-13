@@ -28,9 +28,9 @@ import { FIRST_ALERT_MS, ESCALATION_MS, STALE_AFTER_MS, STAGE_AFTER_MS, dueStage
 import { canRoleAccessRoute } from './roleAccess';
 import { fetchVenueBusinessContext } from './venueTimeZone';
 import { zonedParts } from './businessDate';
-import { sendSMS } from './twilio';
+import { sendSMS, isSmsConfigured } from './sms';
 import { checkSmsDestination, globalSendAllowed } from './smsSendGuard';
-import { isSmsNumberSuppressed, smsStatusCallbackUrl } from './smsSafety';
+import { isSmsNumberSuppressed } from './smsSafety';
 
 export { FIRST_ALERT_MS, ESCALATION_MS, STALE_AFTER_MS, dueStages, nextDueMs };
 
@@ -162,14 +162,6 @@ export function normalizeStaffPhoneE164(raw) {
   if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`;
   if (digits.length >= 10 && digits.length <= 15) return `+${digits}`;
   return null;
-}
-
-export function isTwilioSmsConfigured(env = process.env) {
-  return Boolean(
-    env?.TWILIO_ACCOUNT_SID
-      && env?.TWILIO_AUTH_TOKEN
-      && (env?.TWILIO_PHONE_NUMBER || env?.TWILIO_MESSAGING_SERVICE_SID),
-  );
 }
 
 /** Floor staff phone registrations that name the staff member (since 2026-12-11). */
@@ -378,13 +370,12 @@ async function deliverStage2SmsFallback(sb, call, candidates, {
     return outcome;
   }
 
-  if (!customSmsSender && !isTwilioSmsConfigured(env)) {
-    outcome.skipped_reason = 'twilio_unconfigured';
+  if (!customSmsSender && !isSmsConfigured(env)) {
+    outcome.skipped_reason = 'sms_unconfigured';
     return outcome;
   }
 
   const body = buildSmsAlertMessage(call);
-  const statusCallback = smsStatusCallbackUrl(env);
 
   for (const target of remaining) {
     if (smsQuota && smsQuota.limit > 0 && smsQuota.used >= smsQuota.limit) {
@@ -417,8 +408,6 @@ async function deliverStage2SmsFallback(sb, call, candidates, {
       const result = await sendSms(target.phone, body, {
         sb,
         env,
-        from: env?.TWILIO_PHONE_NUMBER,
-        statusCallback,
       });
       if (result?.success || result?.ok) {
         outcome.sent += 1;
@@ -520,7 +509,7 @@ export async function runFloorCallAlerts(sb, {
   const webPushReady = isWebPushConfigured(env);
   const customSmsSender = typeof sendSms === 'function';
   const smsImpl = customSmsSender ? sendSms : sendSMS;
-  const smsReady = customSmsSender || isTwilioSmsConfigured(env);
+  const smsReady = customSmsSender || isSmsConfigured(env);
 
   if (!webPushReady && !smsReady) return { ...summary, skipped: 'vapid_unconfigured' };
 

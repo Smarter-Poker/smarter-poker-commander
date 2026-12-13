@@ -270,13 +270,13 @@ const DEFAULT_SETTINGS = {
   hard_stop_enabled: false,
   hard_stop_time: '04:00',
   business_day_rollover_hour: 4,
-  // SMS / Twilio
+  // SMS
   sms_cooldown_minutes: 5,
   sms_seat_call_template:
     'Your seat is ready at {{venue}}. Please check in at the brush desk within {{timeout}} minutes.',
   sms_timeout_template:
     'Your seat call at {{venue}} has timed out. Visit the front desk to rejoin the waitlist.',
-  twilio_configured: false,
+  sms_configured: false,
   // Kiosk / Floor calls / Per-game rates / Compliance thresholds
   kiosk_exit_pin: '',
   floor_call_types: DEFAULT_FLOOR_CALL_TYPES,
@@ -498,7 +498,7 @@ export default function CommanderSettingsPage() {
       sms_cooldown_minutes: d.sms_cooldown_minutes ?? 5,
       sms_seat_call_template: d.sms_seat_call_template || DEFAULT_SETTINGS.sms_seat_call_template,
       sms_timeout_template: d.sms_timeout_template || DEFAULT_SETTINGS.sms_timeout_template,
-      twilio_configured: Boolean(d.twilio_configured),
+      sms_configured: Boolean(d.sms_configured),
       kiosk_exit_pin: d.kiosk_exit_pin || '',
       floor_call_types: asArray(d.floor_call_types).length > 0 ? asArray(d.floor_call_types) : DEFAULT_FLOOR_CALL_TYPES,
       game_rate_overrides: hydrateOverrides(d.game_rate_overrides),
@@ -1628,7 +1628,7 @@ export default function CommanderSettingsPage() {
             
 </div>
 <div role="tabpanel" id="settings-panel-alerts" aria-labelledby="settings-tab-alerts" hidden={currentTab.id !== 'alerts'} className="space-y-5">
-{/* Notifications & P1 #4: Twilio Diagnostics, Cooldown, Templates & Test SMS */}
+{/* Notifications & P1 #4: SMS Diagnostics, Cooldown, Templates & Test SMS */}
             <section id="notifications" className="cmd-panel scroll-mt-40">
               <div className="p-4 border-b border-[#445E77]">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1640,12 +1640,12 @@ export default function CommanderSettingsPage() {
                   </div>
                   <span
                     className={`px-2.5 py-1 rounded-full text-xs font-semibold border whitespace-nowrap ${
-                      settings.twilio_configured
+                      settings.sms_configured
                         ? 'bg-[#1054AE]/15 text-[#F2F7FF] border-[#1054AE]/30'
                         : 'bg-[#1054AE]/10 text-[#F2F7FF] border-[#1054AE]/30'
                     }`}
                   >
-                    {settings.twilio_configured ? 'Texting Connected' : 'Texting Not Connected'}
+                    {settings.sms_configured ? 'Texting Connected' : 'Texting Not Connected'}
                   </span>
                 </div>
               </div>
@@ -1744,7 +1744,7 @@ export default function CommanderSettingsPage() {
                   {canManageSettings && (
                     <div className="pt-2 border-t border-[#445E77]">
                       <label htmlFor="test-sms-phone" className="block text-xs text-[#BDD0E2] mb-1.5">Send Test SMS</label>
-                      {!settings.twilio_configured && (
+                      {!settings.sms_configured && (
                         <p className="mb-2 text-xs text-[#F2F7FF]">Text Messaging Is Not Connected For This Room Yet, So A Test Cannot Be Sent.</p>
                       )}
                       <div className="flex flex-col sm:flex-row gap-2">
@@ -1760,7 +1760,7 @@ export default function CommanderSettingsPage() {
                           variant="primary"
                           size="sm"
                           onClick={handleSendTestSms}
-                          disabled={sendingTestSms || !testSmsPhone.trim() || !settings.twilio_configured}
+                          disabled={sendingTestSms || !testSmsPhone.trim() || !settings.sms_configured}
                           className="min-h-[44px] px-4 text-sm font-semibold flex items-center justify-center gap-2"
                         >
                           {sendingTestSms ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
@@ -2004,9 +2004,9 @@ export default function CommanderSettingsPage() {
                 />
                 <SettingToggle
                   label="SMS Fallback On Escalation"
-                  description={settings.twilio_configured
+                  description={settings.sms_configured
                     ? 'Send An SMS Alert To Escalation Staff If A 3-Minute Urgent Call Push Does Not Reach Anyone'
-                    : 'Text Messaging Is Not Connected Yet; Enable Once Twilio Is Connected'}
+                    : 'Text Messaging Is Not Connected Yet; Enable Once Prelude Notify Is Ready'}
                   enabled={settings.urgent_call_sms_fallback === true}
                   onChange={() => handleToggle('urgent_call_sms_fallback')}
                   disabled={controlsDisabled || saving || toggleSaving}

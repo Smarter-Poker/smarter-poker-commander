@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
+import { preludeDelivery } from '../../src/lib/commander/preludeWebhook';
 import { signPhoneProof } from '../../src/lib/commander/phoneProof';
 
 process.env.COMMANDER_SMS_HMAC_SECRET = process.env.COMMANDER_SMS_HMAC_SECRET || 'enhancements-test-sms-secret';
@@ -48,18 +49,16 @@ const {
 } = await import('../../src/lib/commander/memberCardPrint.js');
 const { buildThermalReceiptHtml } = await import('../../src/components/commander/cashier/cashierUtils.js');
 const {
-  RELAY_PURPOSE_SMS,
-  verifyRelayTicket,
-} = await import('../../src/lib/relay/relayTicket.js');
-const {
   formatInviteSmsPhoneE164,
   smsInviteTransport,
   buildMemberInviteSmsBody,
   sendMemberInviteSms,
+  reserveMemberInviteSms,
 } = await import('../../src/lib/commander/memberInviteSms.js');
 const { default: createSubscriptionHandler } = await import('../../pages/api/create-subscription.js');
 const { default: cardHandler } = await import('../../pages/api/members/card.js');
 const { default: enrollHandler } = await import('../../pages/api/members/enroll.js');
+const { memberInviteSmsNote } = await import('../../src/components/commander/members/LinkedPlayerAccountCard.jsx');
 const { default: resendInviteHandler } = await import('../../pages/api/members/[id]/resend-invite.js');
 const { _resetStaffSecondFactorPolicyCacheForTests } = await import('../../src/lib/commander/auth.js');
 
@@ -150,6 +149,8 @@ function setupEnhancementsDb(extra = {}) {
     ...extra,
   });
 
+  db.uniqueKeys = {...db.uniqueKeys,commander_notifications:['id']};
+  db.rpcHandlers.fn_sms_number_is_suppressed = () => ({data:false,error:null});
   installPinLimiter(db);
   db.rpcHandlers.commander_enroll_member_with_payment = (params) => {
     const created = {
@@ -517,212 +518,95 @@ describe('2. CR80 Member Portrait Printing, API Enrichment & Saved Toggle', () =
   });
 });
 
+const PRELUDE_ENV = {PRELUDE_API_KEY:'test-key',PRELUDE_NOTIFY_TEMPLATE_ID:'approved-template',PRELUDE_WEBHOOK_PUBLIC_KEY:'test-public-key'};
+const inviteArgs = db => ({supabase:db.client,venueId:VENUE_ID,phone:'(708) 387-0199',venueName:'Club JAQK',
+  inviteUrl:'https://smarter.poker/club-invite/secret-tok',env:PRELUDE_ENV});
 describe('3. SMS Invite Link Delivery & Guardrails', () => {
-  it('formats phones cleanly, picks direct vs relay vs null transport, and builds <= 320-char TCPA bodies', () => {
+  it('formats phones, requires the common Prelude sender, and preserves concise link bodies', () => {
     expect(formatInviteSmsPhoneE164('(708) 387-0199')).toBe('+17083870199');
     expect(formatInviteSmsPhoneE164('17083870199')).toBe('+17083870199');
     expect(formatInviteSmsPhoneE164('+447911123456')).toBe('+447911123456');
     expect(formatInviteSmsPhoneE164('123')).toBeNull();
-
     expect(smsInviteTransport({})).toBeNull();
-    expect(smsInviteTransport({ SUPABASE_JWT_SECRET: 'sec' })).toBe('relay');
-    expect(smsInviteTransport({
-      TWILIO_ACCOUNT_SID: 'AC123',
-      TWILIO_AUTH_TOKEN: 'tok',
-      TWILIO_PHONE_NUMBER: '+15005550006',
-    })).toBe('direct');
-
-    const inviteBody = buildMemberInviteSmsBody({
-      venueName: 'Very Long Poker Club Name That Could Exceed Normal Character Budgets Easily',
-      mode: 'invite',
-      inviteUrl: 'https://smarter.poker/club-invite/abc123token456',
-    });
-    expect(inviteBody.length).toBeLessThanOrEqual(320);
-    expect(inviteBody).toContain('https://smarter.poker/club-invite/abc123token456');
-    expect(inviteBody.toLowerCase()).toContain('reply stop to opt out.');
-
-    const connectedBody = buildMemberInviteSmsBody({
-      venueName: 'Club JAQK',
-      mode: 'connected',
-      clubUrl: 'https://smarter.poker/hub/social-pages/club-jaqk',
-    });
-    expect(connectedBody.length).toBeLessThanOrEqual(320);
-    expect(connectedBody).toContain('https://smarter.poker/hub/social-pages/club-jaqk');
-    expect(connectedBody.toLowerCase()).toContain('reply stop to opt out.');
-  });
-
-  it('enforces suppression fail-closed, preferences opt-out, durable rate limits, StatusCallback & relay tickets without leaking phone/token', async () => {
-    const db = setupEnhancementsDb({
-      commander_player_preferences: [
-        {
-          venue_id: VENUE_ID,
-          player_id: USER_EXISTING,
-          notification_preferences: { sms: false },
-        },
-      ],
-    });
-    const fetchMock = vi.fn();
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-
-    try {
-      // Blocked country (Bahamas +1242)
-      expect(await sendMemberInviteSms({
-        supabase: db.client,
-        venueId: VENUE_ID,
-        phone: '+12423221234',
-        venueName: 'Club JAQK',
-        inviteUrl: 'https://smarter.poker/club-invite/secret-tok',
-        fetchImpl: fetchMock,
-      })).toEqual({ sent: false, reason: 'destination_blocked' });
-
-      // Carrier suppressed -> blocked
-      db.rpcHandlers.fn_sms_number_is_suppressed = () => ({ data: true, error: null });
-      expect(await sendMemberInviteSms({
-        supabase: db.client,
-        venueId: VENUE_ID,
-        phone: '(708) 387-0199',
-        venueName: 'Club JAQK',
-        inviteUrl: 'https://smarter.poker/club-invite/secret-tok',
-        fetchImpl: fetchMock,
-      })).toEqual({ sent: false, suppressed: true, reason: 'sms_suppressed' });
-
-      // Suppression RPC error -> FAIL CLOSED (never bypasses)
-      db.rpcHandlers.fn_sms_number_is_suppressed = () => ({ data: null, error: { message: 'rpc offline' } });
-      expect(await sendMemberInviteSms({
-        supabase: db.client,
-        venueId: VENUE_ID,
-        phone: '(708) 387-0199',
-        venueName: 'Club JAQK',
-        inviteUrl: 'https://smarter.poker/club-invite/secret-tok',
-        fetchImpl: fetchMock,
-      })).toEqual({ sent: false, reason: 'suppression_check_failed' });
-
-      // Preferences opt-out
-      db.rpcHandlers.fn_sms_number_is_suppressed = () => ({ data: false, error: null });
-      expect(await sendMemberInviteSms({
-        supabase: db.client,
-        venueId: VENUE_ID,
-        phone: '(708) 387-0199',
-        userId: USER_EXISTING,
-        venueName: 'Club JAQK',
-        mode: 'connected',
-        clubUrl: 'https://smarter.poker/hub/social-pages/club-jaqk',
-        fetchImpl: fetchMock,
-      })).toEqual({ sent: false, reason: 'sms_opted_out' });
-
-      // Unconfigured transport
-      expect(await sendMemberInviteSms({
-        supabase: db.client,
-        venueId: VENUE_ID,
-        phone: '(708) 387-0199',
-        venueName: 'Club JAQK',
-        inviteUrl: 'https://smarter.poker/club-invite/secret-tok',
-        env: {},
-        fetchImpl: fetchMock,
-      })).toEqual({ sent: false, reason: 'sms_unconfigured' });
-
-      // World Hub relay dispatch with RELAY_PURPOSE_SMS + statusCallback + 422/503 handling
-      fetchMock.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({ ok: true, sid: 'SM_relay_1' }),
-      });
-      const relaySent = await sendMemberInviteSms({
-        supabase: db.client,
-        venueId: VENUE_ID,
-        phone: '(708) 387-0199',
-        venueName: 'Club JAQK',
-        inviteUrl: 'https://smarter.poker/club-invite/secret-tok',
-        env: { SUPABASE_JWT_SECRET: 'relay-secret-123' },
-        fetchImpl: fetchMock,
-      });
-      expect(relaySent).toEqual({ sent: true, id: 'SM_relay_1', transport: 'relay' });
-      const [relayUrl, relayReq] = fetchMock.mock.calls[0];
-      expect(relayUrl).toBe('https://smarter.poker/api/internal/commander-sms');
-      const relayEnvelope = JSON.parse(relayReq.body);
-      const relayData = JSON.parse(relayEnvelope.payload);
-      expect(relayData.to).toBe('+17083870199');
-      expect(relayData.statusCallback).toBe('https://smarter.poker/api/webhooks/twilio-status');
-      expect(verifyRelayTicket(relayReq.headers['x-relay-ticket'], 'relay-secret-123', RELAY_PURPOSE_SMS, relayEnvelope.payload).ok).toBe(true);
-
-      fetchMock.mockResolvedValueOnce({
-        ok: false,
-        status: 422,
-        json: async () => ({ suppressed: true }),
-      });
-      expect(await sendMemberInviteSms({
-        supabase: db.client,
-        venueId: VENUE_ID,
-        phone: '(708) 387-0199',
-        venueName: 'Club JAQK',
-        inviteUrl: 'https://smarter.poker/club-invite/secret-tok',
-        env: { SUPABASE_JWT_SECRET: 'relay-secret-123' },
-        fetchImpl: fetchMock,
-      })).toEqual({ sent: false, suppressed: true, reason: 'sms_suppressed', transport: 'relay' });
-
-      fetchMock.mockResolvedValueOnce({
-        ok: false,
-        status: 503,
-        json: async () => ({ reason: 'twilio_unconfigured' }),
-      });
-      expect(await sendMemberInviteSms({
-        supabase: db.client,
-        venueId: VENUE_ID,
-        phone: '(708) 387-0199',
-        venueName: 'Club JAQK',
-        inviteUrl: 'https://smarter.poker/club-invite/secret-tok',
-        env: { SUPABASE_JWT_SECRET: 'relay-secret-123' },
-        fetchImpl: fetchMock,
-      })).toEqual({ sent: false, reason: 'sms_unconfigured', transport: 'relay' });
-
-      // Direct Twilio dispatch includes StatusCallback
-      fetchMock.mockResolvedValueOnce({
-        ok: true,
-        status: 201,
-        json: async () => ({ sid: 'SM_direct_1' }),
-      });
-      const directSent = await sendMemberInviteSms({
-        supabase: db.client,
-        venueId: VENUE_ID,
-        phone: '(708) 387-0199',
-        venueName: 'Club JAQK',
-        inviteUrl: 'https://smarter.poker/club-invite/secret-tok',
-        env: {
-          TWILIO_ACCOUNT_SID: 'AC_TEST',
-          TWILIO_AUTH_TOKEN: 'auth_tok',
-          TWILIO_PHONE_NUMBER: '+15005550006',
-        },
-        fetchImpl: fetchMock,
-      });
-      expect(directSent).toEqual({ sent: true, id: 'SM_direct_1', transport: 'direct' });
-      const [twUrl, twReq] = fetchMock.mock.calls.at(-1);
-      expect(twUrl).toBe('https://api.twilio.com/2010-04-01/Accounts/AC_TEST/Messages.json');
-      const twParams = new URLSearchParams(twReq.body);
-      expect(twParams.get('To')).toBe('+17083870199');
-      expect(twParams.get('StatusCallback')).toBe('https://smarter.poker/api/webhooks/twilio-status');
-
-      // Per-phone 5/hr rate limit enforced cleanly on 6th call
-      const phoneHash = crypto.createHash('sha256').update('+17083870199').digest('hex');
-      const rateRes = await sendMemberInviteSms({
-        supabase: db.client,
-        venueId: VENUE_ID,
-        phone: '(708) 387-0199',
-        venueName: 'Club JAQK',
-        inviteUrl: 'https://smarter.poker/club-invite/secret-tok',
-        env: { SUPABASE_JWT_SECRET: 'relay-secret-123' },
-        fetchImpl: fetchMock,
-      });
-      expect(rateRes).toEqual({ sent: false, reason: 'sms_rate_limited' });
-      expect(db.rpcCalls.some((c) => c.fn === 'fn_rate_limit_hit' && c.args.p_identifier === `member-invite-sms|${phoneHash}` && c.args.p_max_requests === 5)).toBe(true);
-      expect(db.rpcCalls.some((c) => c.fn === 'fn_rate_limit_hit' && c.args.p_identifier === `member-invite-sms:venue:${VENUE_ID}` && c.args.p_max_requests === 60)).toBe(true);
-
-      // No warning log leaks phone numbers or invite tokens
-      const loggedText = warnSpy.mock.calls.flat().join(' ');
-      expect(loggedText).not.toContain('7083870199');
-      expect(loggedText).not.toContain('secret-tok');
-    } finally {
-      warnSpy.mockRestore();
+    expect(smsInviteTransport({SUPABASE_JWT_SECRET:'unrelated'})).toBeNull();
+    expect(smsInviteTransport(PRELUDE_ENV)).toBe('prelude');
+    for(const mode of ['invite','connected']) {
+      const body=buildMemberInviteSmsBody({venueName:'Long Club Name '.repeat(10),mode,
+        inviteUrl:'https://smarter.poker/club-invite/token',clubUrl:'https://smarter.poker/hub/social-pages/club'});
+      expect(body.length).toBeLessThanOrEqual(320);expect(body).toContain('https://smarter.poker/');
+      expect(body.toLowerCase()).toContain('reply stop to opt out.');
     }
+  });
+  it('retains destination, suppression failure, preference and durable rate-limit safeguards', async () => {
+    const db=setupEnhancementsDb({commander_player_preferences:[{venue_id:VENUE_ID,player_id:USER_EXISTING,notification_preferences:{sms:false}}]});
+    const fetchImpl=vi.fn();const args={...inviteArgs(db),fetchImpl};
+    expect(await sendMemberInviteSms({...args,phone:'+12423221234'})).toEqual({sent:false,reason:'destination_blocked'});
+    db.rpcHandlers.fn_sms_number_is_suppressed=()=>({data:true,error:null});
+    expect(await sendMemberInviteSms(args)).toEqual({sent:false,suppressed:true,reason:'sms_suppressed'});
+    db.rpcHandlers.fn_sms_number_is_suppressed=()=>({data:null,error:{message:'offline'}});
+    expect(await sendMemberInviteSms(args)).toEqual({sent:false,reason:'suppression_check_failed'});
+    db.rpcHandlers.fn_sms_number_is_suppressed=()=>({data:false,error:null});
+    expect(await sendMemberInviteSms({...args,userId:USER_EXISTING})).toEqual({sent:false,reason:'sms_opted_out'});
+    expect(await sendMemberInviteSms({...args,env:{}})).toEqual({sent:false,reason:'sms_unconfigured'});
+    for(let i=0;i<4;i++) await sendMemberInviteSms({...args,env:{}});
+    expect(await sendMemberInviteSms(args)).toEqual({sent:false,reason:'sms_rate_limited'});
+    const phoneHash=crypto.createHash('sha256').update('+17083870199').digest('hex');
+    expect(db.rpcCalls.some(c=>c.fn==='fn_rate_limit_hit' && c.args.p_identifier===`member-invite-sms|${phoneHash}` && c.args.p_max_requests===5)).toBe(true);
+    expect(db.rpcCalls.some(c=>c.fn==='fn_rate_limit_hit' && c.args.p_identifier===`member-invite-sms:venue:${VENUE_ID}` && c.args.p_max_requests===60)).toBe(true);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+  it('owns a canonical per-attempt notice and uses the common signed delivery callback', async () => {
+    const db=setupEnhancementsDb();const fetchImpl=vi.fn(async()=>({ok:true,status:200,json:async()=>({id:'tx-invite'})}));
+    expect(await sendMemberInviteSms({...inviteArgs(db),fetchImpl})).toEqual({sent:true,id:'tx-invite',transport:'prelude'});
+    const [url,request]=fetchImpl.mock.calls[0];const payload=JSON.parse(request.body);
+    expect(url).toBe('https://api.prelude.dev/v2/notify');
+    expect(payload.callback_url).toBe('https://commander.smarter.poker/api/webhooks/prelude/notify');
+    expect(payload.variables.message).toContain('/club-invite/secret-tok');
+    expect(db.tables.commander_notifications[0]).toMatchObject({status:'sent',metadata:{attempt:payload.correlation_id,message_sid:'tx-invite'}});
+  });
+  it('preserves unknown attempts and does not resend the original invite payload', async () => {
+    const db=setupEnhancementsDb();const fetchImpl=vi.fn(async()=>{throw new Error('response lost');});
+    const args={...inviteArgs(db),fetchImpl};
+    expect(await sendMemberInviteSms(args)).toMatchObject({sent:false,reason:'sms_outcome_unknown'});
+    expect(await sendMemberInviteSms(args)).toMatchObject({sent:false,reason:'sms_outcome_unknown'});
+    expect(fetchImpl).toHaveBeenCalledTimes(1);expect(db.tables.commander_notifications).toHaveLength(1);
+  });
+  it('concurrent identical invitations have one provider attempt and never log destinations or tokens', async () => {
+    const db=setupEnhancementsDb();
+    const fetchImpl=vi.fn(async()=>({ok:true,status:200,json:async()=>({id:'tx-concurrent'})}));
+    const warning=vi.spyOn(console,'warn').mockImplementation(()=>{});
+    try {
+      const results=await Promise.all([sendMemberInviteSms({...inviteArgs(db),fetchImpl}),sendMemberInviteSms({...inviteArgs(db),fetchImpl})]);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);expect(db.tables.commander_notifications).toHaveLength(1);
+      expect(results.some(result=>result.sent)).toBe(true);
+      const logged=warning.mock.calls.flat().join(' ');
+      expect(logged).not.toContain('7083870199');expect(logged).not.toContain('secret-tok');
+    } finally {warning.mockRestore();}
+  });
+  it('an unconfirmed preparation refusal retains its original unknown ownership', async () => {
+    const db=setupEnhancementsDb();
+    const reservation=await reserveMemberInviteSms({supabase:db.client,venueId:VENUE_ID,memberId:'member-preparation',phone:'7083870199'});
+    expect(reservation.ok).toBe(true);
+    const original=JSON.stringify(db.tables.commander_notifications[0]);
+    db.failTables.commander_notifications=true;
+    const fetchImpl=vi.fn();
+    expect(await sendMemberInviteSms({...inviteArgs(db),reservation,phone:'bad',fetchImpl})).toMatchObject({sent:false,reason:'sms_notice_unconfirmed'});
+    expect(JSON.stringify(db.tables.commander_notifications[0])).toBe(original);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+  it('never overwrites an early delivered callback and shows actual template-variable rejection', async () => {
+    const db=setupEnhancementsDb();let finish;
+    const fetchImpl=vi.fn(()=>new Promise(resolve=>{finish=resolve;}));
+    const pending=sendMemberInviteSms({...inviteArgs(db),fetchImpl});
+    await vi.waitFor(()=>expect(fetchImpl).toHaveBeenCalledTimes(1));
+    Object.assign(db.tables.commander_notifications[0],{status:'delivered',metadata:{...db.tables.commander_notifications[0].metadata,
+      prelude_event_id:'early-invite-event',message_sid:'tx-invite',sms_unknown:false,sms_outcome:'delivered'}});
+    finish({ok:true,status:200,json:async()=>({id:'tx-invite'})});
+    expect(await pending).toMatchObject({sent:true,id:'tx-invite'});
+    expect(db.tables.commander_notifications[0]).toMatchObject({status:'delivered',metadata:{prelude_event_id:'early-invite-event'}});
+    const rejected=setupEnhancementsDb();
+    const result=await sendMemberInviteSms({...inviteArgs(rejected),fetchImpl:vi.fn(async()=>({ok:false,status:400,json:async()=>({code:'invalid_template_variables'})}))});
+    expect(result.sent).toBe(false);expect(result.reason).toContain('invalid_template_variables');
   });
 });
 
@@ -742,16 +626,17 @@ describe('4 & 5. POST /api/members/[id]/resend-invite, POST /api/members/enroll 
     sentSms = [];
     process.env.SUPABASE_JWT_SECRET = 'enhancements-relay-secret';
     delete process.env.RESEND_API_KEY;
+    for(const [key,value] of Object.entries(PRELUDE_ENV)) vi.stubEnv(key,value);
     globalThis.fetch = vi.fn(async (url, opts) => {
       if (String(url).includes('/api/internal/commander-email')) {
         const wrapper = JSON.parse(opts.body);
         sentEmails.push(JSON.parse(wrapper.payload));
         return { ok: true, status: 200, json: async () => ({ ok: true, id: 'email_ok' }) };
       }
-      if (String(url).includes('/api/internal/commander-sms')) {
-        const wrapper = JSON.parse(opts.body);
-        sentSms.push(JSON.parse(wrapper.payload));
-        return { ok: true, status: 200, json: async () => ({ ok: true, sid: 'sms_ok' }) };
+      if (String(url)==='https://api.prelude.dev/v2/notify') {
+        const payload=JSON.parse(opts.body);
+        sentSms.push({to:payload.to,body:payload.variables.message});
+        return {ok:true,status:200,json:async()=>({id:'tx-member-invite'})};
       }
       return { ok: true, status: 200, json: async () => ({}) };
     });
@@ -759,6 +644,7 @@ describe('4 & 5. POST /api/members/[id]/resend-invite, POST /api/members/enroll 
 
   afterEach(() => {
     globalThis.fetch = origFetch;
+    vi.unstubAllEnvs();
     if (origJwtSecret === undefined) delete process.env.SUPABASE_JWT_SECRET;
     else process.env.SUPABASE_JWT_SECRET = origJwtSecret;
     if (origResendKey === undefined) delete process.env.RESEND_API_KEY;
@@ -810,6 +696,47 @@ describe('4 & 5. POST /api/members/[id]/resend-invite, POST /api/members/enroll 
     const rPhoneOnly = await call(resendInviteHandler, { method: 'POST', query: { id: 'mem-phone-only' }, headers: cashierHdr });
     expect(rPhoneOnly.statusCode).toBe(400);
     expect(rPhoneOnly.body.error.code).toBe('EMAIL_REQUIRED');
+  });
+
+  it('an unresolved resend owns the member operation before any replacement token or email is issued', async () => {
+    const db=setupEnhancementsDb({commander_members:[{id:'mem-unknown',venue_id:VENUE_ID,first_name:'Jane',last_name:'Doe',
+      email:'brand-new@example.com',phone:'7083870199',membership_status:'active',user_id:null}]});
+    const priorFetch=globalThis.fetch;
+    globalThis.fetch=vi.fn((url,options)=>String(url)==='https://api.prelude.dev/v2/notify'
+      ? Promise.reject(new Error('acknowledgment lost')) : priorFetch(url,options));
+    const request=async send_sms=>call(resendInviteHandler,{method:'POST',query:{id:'mem-unknown'},headers:await staffHeader(CASHIER),body:{send_sms}});
+    const first=await request(true);
+    expect(first.statusCode).toBe(200);expect(first.body.data.sms_sent).toBe(false);
+    expect(first.body.data.sms_reason).toBe('sms_outcome_unknown');expect(sentEmails).toHaveLength(1);
+    const originalInvites=JSON.stringify(db.tables.commander_member_invites);
+    const originalLink=sentEmails[0].html.match(/https:\/\/smarter\.poker\/club-invite\/[A-Za-z0-9_-]+/)[0];
+    const privateToken=originalLink.split('/').at(-1);
+    expect(JSON.stringify(db.tables.commander_notifications)).not.toContain(privateToken);
+    expect(JSON.stringify(db.tables.commander_notifications)).not.toContain('/club-invite/');
+    for(const send_sms of [true,false]) {
+      const duplicate=await request(send_sms);
+      expect(duplicate.statusCode).toBe(409);
+      expect(duplicate.body.error.code).toBe('SMS_OUTCOME_UNRESOLVED');
+      expect(JSON.stringify(db.tables.commander_member_invites)).toBe(originalInvites);
+    }
+    const notice=db.tables.commander_notifications[0];
+    Object.assign(notice,preludeDelivery({id:'scheduled-provider-retry',type:'transactional.message.failed',created_at:new Date().toISOString(),
+      payload:{reason:'network',next_retry_at:new Date(Date.now()+60000).toISOString()}},notice.metadata));
+    expect(notice.status).toBe('sent');
+    const retryOwned=JSON.stringify(notice);
+    const scheduled=await request(true);
+    expect(scheduled.statusCode).toBe(409);
+    expect(JSON.stringify(notice)).toBe(retryOwned);
+    expect(JSON.stringify(db.tables.commander_member_invites)).toBe(originalInvites);
+    expect(sentEmails).toHaveLength(1);
+    expect(globalThis.fetch.mock.calls.filter(([url])=>String(url)==='https://api.prelude.dev/v2/notify')).toHaveLength(1);
+  });
+
+  it('staff invitation feedback shows safe fixed reasons even when email succeeds', () => {
+    expect(memberInviteSmsNote({email_sent:true,sms_reason:'sms_outcome_unknown'})).toContain('Unresolved');
+    expect(memberInviteSmsNote({email_sent:true,sms_reason:'Prelude Rejected Message: invalid_template_variables raw-secret'})).toContain('Template');
+    expect(memberInviteSmsNote({sms_reason:'arbitrary-private-token'})).not.toContain('arbitrary-private-token');
+    expect(memberInviteSmsNote({sms_reason:'sms_unconfigured'})).toContain('Not Connected');
   });
 
   it('POST /api/members/[id]/resend-invite auto-links existing user or dispatches Email + SMS sharing the same invite URL without returning raw token', async () => {

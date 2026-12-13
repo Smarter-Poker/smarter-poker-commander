@@ -295,6 +295,80 @@ test('Player /commander/my-promos renders sign-in gate and full rewards cleanly 
   expect(noHorizontalOverflow).toBe(true);
 });
 
+for (const scenario of [
+  { name: 'no verified phone stays unchecked and disabled', phone: null, consent: false, width: 390, next: null },
+  { name: 'verified player explicitly opts in on phone', phone: '+15025550101', consent: false, width: 390, next: true },
+  { name: 'verified player explicitly opts in on desktop', phone: '+15025550101', consent: false, width: 1440, next: true },
+  { name: 'existing consent remains revocable without a current verified phone', phone: null, consent: true, width: 390, next: false },
+]) {
+  test('Player marketing SMS consent: ' + scenario.name, async ({ page, context, baseURL }) => {
+    const origin = localOrigin(baseURL);
+    await context.routeWebSocket('**/*', socket => socket.close());
+    await context.addInitScript(() => localStorage.setItem('commander_token', 'local-player-consent-fixture-only'));
+    const writes: unknown[] = [];
+    let consent = scenario.consent;
+    let preferenceReads = 0;
+    await context.route('**/*', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin) return route.abort('blockedbyclient');
+      if (url.pathname.startsWith('/api/')) {
+        const apiPath = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+        if (apiPath === '/player/my-promos-comps') return route.fulfill({ json: { success: true, data: {
+          user_id: USER_ALICE, linked_venue_count: 1, total_comp_balance: 0,
+          venues: [{ venue: { id: VENUE_ID, name: 'Austin Card House' }, membership: { id: MEMBER_LINKED },
+            comps: {}, active_promotions: [], current_high_hands: [], leaderboards: [], recent_awards: [], recent_notifications: [] }],
+          recent_notifications: [],
+        } } });
+        if (apiPath === '/player/my-preferences') {
+          if (request.method() === 'GET') {
+            preferenceReads++;
+            expect(url.searchParams.get('venue_id')).toBe(String(VENUE_ID));
+          } else {
+            expect(request.method()).toBe('PUT');
+            const body = request.postDataJSON();
+            writes.push(body);
+            expect(body).toEqual({ venue_id: VENUE_ID, notification_preferences: { marketing_sms: scenario.next } });
+            consent = body.notification_preferences.marketing_sms;
+          }
+          return route.fulfill({ json: { success: true, data: {
+            notification_preferences: { marketing_sms: consent }, marketing_sms_phone: scenario.phone,
+            webpush_configured: false, active_push_subscriptions: 0,
+          } } });
+        }
+        return route.fulfill({ json: { success: true, data: {} } });
+      }
+      return route.continue();
+    });
+    await page.setViewportSize({ width: scenario.width, height: 900 });
+    await page.goto('/commander/my-promos');
+    const checkbox = page.getByTestId('pref-toggle-marketing_sms');
+    await expect.poll(() => preferenceReads).toBeGreaterThan(0);
+    await expect(checkbox).toBeVisible();
+    await expect(checkbox).toHaveAttribute('type', 'checkbox');
+    if (scenario.consent) await expect(checkbox).toBeChecked();
+    else await expect(checkbox).not.toBeChecked();
+    const consentCopy = checkbox.locator('..');
+    await expect(consentCopy.getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('href', 'https://smarter.poker/privacy');
+    await expect(consentCopy.getByRole('link', { name: 'Terms Of Service' })).toHaveAttribute('href', 'https://smarter.poker/terms');
+    await expect(consentCopy).toContainText('Consent Is Optional And Is Not A Condition Of Purchase');
+    if (scenario.phone) await expect(consentCopy).toContainText(scenario.phone);
+    else await expect(consentCopy).toContainText('Verify Your Account Phone Before Enabling Marketing SMS');
+    expect(writes).toEqual([]);
+    if (scenario.next === null) {
+      await expect(checkbox).toBeDisabled();
+    } else {
+      await expect(checkbox).toBeEnabled();
+      await checkbox.setChecked(scenario.next);
+      await expect.poll(() => writes.length).toBe(1);
+      await expect(page.getByTestId('my-promos-prefs-feedback')).toContainText('Alert Preferences Saved');
+      if (scenario.next) await expect(checkbox).toBeChecked();
+      else await expect(checkbox).not.toBeChecked();
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  });
+}
+
 test('Notifications Test Push Delivery panel runs self-test with honest feedback', async ({ page, context, baseURL }) => {
   const origin = localOrigin(baseURL);
   await seedStaffSession(context);

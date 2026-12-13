@@ -34,7 +34,7 @@ const ROUTE_EXT_RE = /\.(js|jsx|ts|tsx)$/;
 // Guards in src/lib/commander/auth.js, adminAuth.js and tableTabletAuth.js that
 // unconditionally call `res.setHeader('Cache-Control', 'private, no-store')`.
 const IMPLICIT_CACHE_CONTROL_GUARDS_RE =
-  /\b(guardStaff|guardManager|guardOwnerStaff|guardUser|requireAuth|requireStaff|requireManager|requireFloor|resolveAdminScope|resolveTableTabletCaller)\s*\(/;
+  /\b(guardStaff|guardManager|guardOwnerStaff|guardUser|requireAuth|requireStaff|requireManager|requireFloor|resolveAdminScope|resolveTableTabletCaller|runPreludeInbound)\s*\(/;
 
 // All server-side authentication / authorization / cryptographic verification patterns.
 const AUTH_GUARD_PATTERNS = [
@@ -61,16 +61,16 @@ const AUTH_GUARD_PATTERNS = [
   { name: 'verifySupabaseJwt', re: /\bverifySupabaseJwt\s*\(/ },
   { name: 'getServerUser', re: /\b(getServerUser|requireServerAuth)\s*\(/ },
   { name: 'probeOrCronSecret', re: /\b(CRON_SECRET|verifyProbeTicket|verifyRelayTicket)\b/ },
-  { name: 'webhookSignature', re: /\b(constructEvent|timingSafeEqual)\b/ },
+  { name: 'webhookSignature', re: /\b(constructEvent|timingSafeEqual|readPreludeEvent|runPreludeInbound)\b/ },
 ];
 
-// Documented rate-limit exemptions (Law 10: Stripe/Twilio webhooks verify
+// Documented rate-limit exemptions (Law 10: Stripe/Prelude webhooks verify
 // cryptographic signatures first and must not reject burst retries with
 // LIMITS.write; /api/health is polled by watchdogs with a 30s DB cache;
 // /api/internal/login-bridge-probe is gated by CRON_SECRET / HMAC ticket).
 const RATE_LIMIT_EXEMPT_ROUTES = new Set([
   'pages/api/webhooks/stripe/events.js',
-  'pages/api/webhooks/twilio/status.js',
+  'pages/api/webhooks/prelude/notify.js',
   'pages/api/health.js',
   'pages/api/internal/login-bridge-probe.js',
 ]);
@@ -307,7 +307,7 @@ export function auditAllApiRoutes(rootDir = ROOT) {
 
     // 2. Rate limiting
     const hasApplyRateLimit = /\bapplyRateLimit\s*\(/.test(src);
-    const hasWrapperRateLimit = /\b(withRateLimit|checkMemoryRateLimit|rateLimit)\s*\(/.test(src);
+    const hasWrapperRateLimit = /\b(withRateLimit|checkMemoryRateLimit|rateLimit|runPreludeInbound)\s*\(/.test(src);
     const isRateLimitExempt = RATE_LIMIT_EXEMPT_ROUTES.has(rel);
     const isRateLimited = hasApplyRateLimit || hasWrapperRateLimit;
 

@@ -53,7 +53,7 @@ export const DEFAULT_PATHS = ['pages', 'src', 'vendor/commander-shared/src'];
  *  - lib/probe/*: login-bridge probe step names, written to
  *    cron_execution_log and read by the hub watchdogs, never shown in the app.
  *  - agentExecution.mjs: agent tooling preview reasons (CI, not UI).
- *  - lib/commander/{twilio,notifications,pushNotifications}.js: SMS and push
+ *  - lib/commander/{sms,notifications,pushNotifications}.js: SMS and push
  *    message bodies composed for a player's phone. They are messages, not
  *    app labels, and stay written as sentences.
  *  - desktopReleaseSource.js: GitHub release-lookup diagnostics; the
@@ -64,6 +64,7 @@ export const NOT_UI_FILES = [
   /^src\/lib\/probe\//,
   /^vendor\/commander-shared\/src\/lib\/agentExecution\.mjs$/,
   /^src\/lib\/commander\/desktopReleaseSource\.js$/,
+  /^src\/lib\/commander\/(sms|notifications)\.js$/,
   /^vendor\/commander-shared\/src\/lib\/commander\/(twilio|notifications|pushNotifications)\.js$/,
 ];
 const EXTS = new Set(['.js', '.jsx', '.mjs', '.ts', '.tsx']);

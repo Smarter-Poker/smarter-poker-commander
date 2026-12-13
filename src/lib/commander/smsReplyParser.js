@@ -1,5 +1,5 @@
 /**
- * Pure Two-Way SMS Waitlist Reply Parser & TwiML Formatter
+ * Pure Two-Way SMS Waitlist Reply Parser
  *
  * Isomorphic (zero Node built-ins) so it is safe in both API routes and unit tests.
  * Supports:
@@ -50,23 +50,4 @@ export function parseSmsReplyCommand(rawBody) {
   return { command: 'unknown', raw };
 }
 
-export function escapeXml(text) {
-  return String(text ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
-
-export function buildTwimlResponse(message) {
-  const safe = escapeXml(String(message || '').trim() || 'Thank You For Messaging Smarter.Poker.');
-  return `<?xml version="1.0" encoding="UTF-8"?><Response><Message>${safe}</Message></Response>`;
-}
-
-export default {
-  normalizePhoneDigits,
-  parseSmsReplyCommand,
-  escapeXml,
-  buildTwimlResponse,
-};
+export default { normalizePhoneDigits, parseSmsReplyCommand };

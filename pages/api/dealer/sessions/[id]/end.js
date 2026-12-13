@@ -9,7 +9,7 @@ import { createClient } from '../../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
-import { releaseGameSeatForTableSeat } from '../../../../../src/lib/commander/tableSeatMirror';
+import { readSeatOccupancy, endSessionWithSeat, finishReleasedSeat, recoverSeatOpenCall } from '../../../../../src/lib/commander/seatOpenCall';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 import {
   seatRateComps,
@@ -64,7 +64,7 @@ export default async function handler(req, res) {
         .from('commander_table_sessions')
         .select('*')
         .eq('id', id)
-        .in('status', ['active', 'paused', 'meal_break'])
+        .in('status', ['active','paused','meal_break','ended'])
         .maybeSingle();
 
       if (fetchError) {
@@ -83,6 +83,8 @@ export default async function handler(req, res) {
       if (denyCrossVenue(res, { venue_id: caller.venueId }, session, 'Table Session')) return;
       if (denyWrongDeviceTable(res, caller, session.table_number)) return;
 
+      if (session.status === 'ended') return res.status(200).json({success:true,data:{session_id:session.id,already_ended:true,unused_minutes_returned:0,comp_earned:0,seat_call:await recoverSeatOpenCall(getSupabase(),session.venue_id,session.id,caller.staff || caller,req)}});
+      const expectedOccupancy = await readSeatOccupancy(getSupabase(), session.venue_id, session.table_number, session.seat_number, session);
       const now = new Date();
       const totalAllocatedSeconds = ((session.time_allocated_minutes || 0) + (session.time_added_minutes || 0)) * 60;
       // Billing freezes while paused / on meal break: subtract accumulated paused
@@ -102,14 +104,14 @@ export default async function handler(req, res) {
       // whichever caller actually performs the active -> ended transition.
       // commander_end_table_session claims that transition
       // (UPDATE ... WHERE status <> 'ended' RETURNING *) and returns NULL to
-      // everyone else, so the loser falls through to the same 404 a sequential
-      // second call has always received, and pays nothing out.
-      const { data: endedSession, error: endError } = await getSupabase()
-        .rpc('commander_end_table_session', { p_session_id: id, p_ended_by: null });
+      // everyone else. Explicit repeats read the original call receipt and
+      // report already_ended, without paying unused time or comps again.
+      const { data: endedResult, error: endError } = await endSessionWithSeat(getSupabase(), session, expectedOccupancy, null);
+      const endedSession = endedResult?.ended_session;
 
       if (endError) throw endError;
       if (!endedSession || !endedSession.id) {
-        return res.status(404).json({ success: false, error: 'Active Session Not Found' });
+        return res.status(200).json({success:true,data:{session_id:session.id,already_ended:true,unused_minutes_returned:0,comp_earned:0,seat_call:await recoverSeatOpenCall(getSupabase(),session.venue_id,session.id,caller.staff || caller,req)}});
       }
 
       // Verify table mode before paying out cash-only unused-time refunds or auto-comps.
@@ -248,29 +250,7 @@ export default async function handler(req, res) {
         }
       }
 
-      // Clear the seat
-      const { error: seatClearErr } = await getSupabase()
-        .from('commander_table_seats')
-        .update({
-          status: 'empty',
-          player_name: null,
-          member_id: null,
-          seated_at: null
-        })
-        .eq('venue_id', session.venue_id)
-        .eq('table_number', session.table_number)
-        .eq('seat_number', session.seat_number);
-      if (seatClearErr) {
-        console.error('[dealer/sessions/end] seat clear warning:', seatClearErr.message || seatClearErr);
-      }
-      const gameSeat = await releaseGameSeatForTableSeat(getSupabase(), {
-        venueId: session.venue_id,
-        tableNumber: session.table_number,
-        seatNumber: session.seat_number,
-      });
-      if (gameSeat.error) {
-        console.error('[dealer/sessions/end] game seat clear warning:', gameSeat.error.message || gameSeat.error);
-      }
+      const release = await finishReleasedSeat(getSupabase(), endedResult?.seat_release, { venueId:session.venue_id, tableNumber:session.table_number, seatNumber:session.seat_number, vacancyKey:session.id, staff:caller.staff || caller, req });
 
       broadcastTableSync({
         venueId: session.venue_id,
@@ -281,6 +261,7 @@ export default async function handler(req, res) {
       return res.status(200).json({
         success: true,
         data: {
+          seat_release: release,
           session_id: id,
           elapsed_minutes: duration.billableMinutes,
           unused_minutes_returned: unusedMinutesReturned,

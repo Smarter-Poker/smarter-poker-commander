@@ -32,7 +32,7 @@ vi.mock('@supabase/auth-helpers-nextjs', () => ({
 }));
 vi.mock('../../src/lib/commander/audit', () => ({ logAction: vi.fn(async () => null), AuditActions: {} }));
 vi.mock('../../src/lib/commander/errorMonitoring', () => ({ captureException: vi.fn() }));
-vi.mock('../../src/lib/commander/twilio', () => ({ isTwilioConfigured: () => false, sendSMS: vi.fn(async () => ({ success: true })) }));
+vi.mock('../../src/lib/commander/sms', () => ({ isSmsConfigured: () => false, sendSMS: vi.fn(async () => ({ success: true })) }));
 
 const load = async (p) => import(routePath(p));
 const { default: publicJoin } = await load('../../pages/api/waitlist/public-join.js');

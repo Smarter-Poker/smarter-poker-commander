@@ -22,7 +22,7 @@ import {
   computeNetHoursWorked,
 } from '../../pages/api/time-clock.js';
 import { shiftsOverlap } from '../../pages/api/schedule/shifts.js';
-import { getTwilioClient } from '../../pages/api/schedule/broadcast.js';
+import { isSmsConfigured } from '../../src/lib/commander/sms';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -191,17 +191,17 @@ describe('Wave 5A - Time Clock & API (TC-P0-1..6, TC-P1)', () => {
 });
 
 describe('Wave 5A - Staff Schedule & APIs (SC-P0-1..7, SC-P1)', () => {
-  const prevSid = process.env.TWILIO_ACCOUNT_SID;
-  const prevToken = process.env.TWILIO_AUTH_TOKEN;
+  const prevSid = process.env.PRELUDE_API_KEY;
+  const prevToken = process.env.PRELUDE_NOTIFY_TEMPLATE_ID;
 
   beforeEach(() => {
-    delete process.env.TWILIO_ACCOUNT_SID;
-    delete process.env.TWILIO_AUTH_TOKEN;
+    delete process.env.PRELUDE_API_KEY;
+    delete process.env.PRELUDE_NOTIFY_TEMPLATE_ID;
   });
 
   afterEach(() => {
-    if (prevSid !== undefined) process.env.TWILIO_ACCOUNT_SID = prevSid;
-    if (prevToken !== undefined) process.env.TWILIO_AUTH_TOKEN = prevToken;
+    if (prevSid !== undefined) process.env.PRELUDE_API_KEY = prevSid;
+    if (prevToken !== undefined) process.env.PRELUDE_NOTIFY_TEMPLATE_ID = prevToken;
   });
 
   it('SC-P0-1: schedule.js completely removes MOCK_STAFF and Club JAQK Demo Staff', () => {
@@ -233,10 +233,11 @@ describe('Wave 5A - Staff Schedule & APIs (SC-P0-1..7, SC-P1)', () => {
     expect(shiftsOverlap('10:00', '14:00', '14:00', '18:00')).toBe(false);
   });
 
-  it('SC-P0-6: broadcast.js lazy-inits Twilio safely when env is unset and tracks unique notified_staff', () => {
-    expect(getTwilioClient()).toBeNull();
+  it('SC-P0-6: broadcast.js checks SMS configuration safely when env is unset and tracks unique notified_staff', () => {
+    expect(isSmsConfigured()).toBe(false);
     const src = read('pages/api/schedule/broadcast.js');
-    expect(src).not.toMatch(/^const twilioClient = twilio\(/m);
+    expect(src).not.toContain('from \'twilio\'');
+    expect(src).toContain('await sendSMS(phone, message, { sb: getSupabase() })');
     expect(src).not.toContain('public, s-maxage=60');
     expect(src).toContain("res.setHeader('Cache-Control', 'private, no-store')");
     expect(src).toContain('notified_staff');

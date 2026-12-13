@@ -13,7 +13,7 @@ import { enqueueSeatChangeReceipts } from '../../../../src/lib/commander/printQu
 import { rowConflict, countCollisions } from '../../../../src/lib/commander/dbErrors';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
-import { sendSMS, isTwilioConfigured } from '../../../../src/lib/commander/twilio';
+import { sendSMS, isSmsConfigured } from '../../../../src/lib/commander/sms';
 import { sendPushNotification, isOneSignalConfigured } from '../../../../src/lib/commander/pushNotifications';
 import { sendWebPushToPlayer } from '../../../../src/lib/commander/webPushSender';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
@@ -22,7 +22,7 @@ import { runInBatches } from '../../../../src/lib/commander/batchAsync';
 
 /**
  * Non-blocking Automated Seat-Move Slip Dispatch for table breaks.
- * Sends SMS (if Twilio is configured and player_phone exists), OneSignal push
+ * Sends SMS (if SMS provider is configured and player_phone exists), OneSignal push
  * (if configured and player_id exists), and records in-app slip notifications.
  * Never throws or blocks table break completion.
  */
@@ -31,7 +31,7 @@ export async function dispatchSeatMoveSlips(supabase, { tournament, tournamentId
     const moves = Array.isArray(movedPlayers) ? movedPlayers : [];
     if (moves.length === 0) return 0;
 
-    const smsReady = isTwilioConfigured();
+    const smsReady = isSmsConfigured();
     const pushReady = isOneSignalConfigured();
     const nowIso = new Date().toISOString();
     const tournamentName = tournament?.name || 'Tournament';
@@ -47,7 +47,7 @@ export async function dispatchSeatMoveSlips(supabase, { tournament, tournamentId
 
       if (smsReady && m.player_phone) {
         deliveryTasks.push(
-          sendSMS(m.player_phone, message)
+          sendSMS(m.player_phone, message, { sb: supabase })
             .then((smsRes) => {
               if (smsRes?.success) dispatchedEntryIds.add(m.entry_id);
             })

@@ -4,7 +4,7 @@
  *
  * Formats a concise Executive Close-Day Digest (Date, Venue Name, Time Revenue,
  * Memberships, Tournament Fees, Comps, Peak/Active Tables, Cage Net), optionally
- * dispatches SMS via Twilio when configured and recipients exist, and always
+ * dispatches SMS via SMS provider when configured and recipients exist, and always
  * records an immutable audit trail entry in commander_activity_log.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -15,7 +15,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
-import { sendSMS, isTwilioConfigured } from '../../../src/lib/commander/twilio';
+import { sendSMS, isSmsConfigured } from '../../../src/lib/commander/sms';
 import { normalizePhoneNumber } from '../../../src/lib/commander/notifications';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/emailSender';
@@ -291,9 +291,9 @@ export default async function handler(req, res) {
     let sentCount = 0;
     let channel = 'log_only';
 
-    if (isTwilioConfigured() && recipientPhones.length > 0) {
+    if (isSmsConfigured() && recipientPhones.length > 0) {
       for (const phone of recipientPhones) {
-        const smsRes = await sendSMS(phone, digestText);
+        const smsRes = await sendSMS(phone, digestText, { sb: supabase });
         if (smsRes?.success) {
           sentCount += 1;
         }

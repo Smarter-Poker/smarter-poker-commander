@@ -89,6 +89,7 @@ export function seatOnlyPlayers(sessionPlayers, heldSeats, tableNum) {
     .filter((seat) => seat && seat.seat_number != null && !taken.has(Number(seat.seat_number)))
     .map((seat) => ({
       session_id: `seat-${tableNum}-${seat.seat_number}`,
+      unseat_occupancy: {member_id:seat.member_id ?? null,player_name:seat.player_name ?? null,seated_at:seat.seated_at ?? null},
       member_id: seat.member_id || null,
       player_name: seat.player_name || 'Seated Player',
       table_number: tableNum,

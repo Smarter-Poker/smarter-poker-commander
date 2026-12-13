@@ -16,7 +16,7 @@ import {
   isOneSignalConfigured
 } from '../../../../../../src/lib/commander/pushNotifications';
 import { claimOpenSeat, LIVE_SEAT_STATUSES } from '../../../../../../src/lib/commander/tournamentSeating';
-import { sendSeatNotification } from '../../../../../../src/lib/commander/twilio';
+import { sendSeatNotification } from '../../../../../../src/lib/commander/sms';
 import { seatConflictResponse, isUniqueViolation, conflictError } from '../../../../../../src/lib/commander/dbErrors';
 import { notifyNextAlternates } from '../../../../../../src/lib/commander/alternateNotifications';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
@@ -222,7 +222,7 @@ export default async function handler(req, res) {
     // 2026-08-20 fix: the first version of this block called
     // sendSeatNotification without importing it, which threw a ReferenceError
     // and 500'd every promotion for a player with a phone. Import added, real
-    // venue name fetched, and the send made fire-and-forget so a Twilio
+    // venue name fetched, and the send made fire-and-forget so a SMS provider
     // outage can never fail the seating itself.
     if (promoted.player_phone) {
       (async () => {
@@ -242,7 +242,7 @@ export default async function handler(req, res) {
           promoted.player_phone,
           venue?.name || 'Your Poker Room',
           `${tournament.name} (Table ${tableNumber}, Seat ${seatNumber})`,
-          { timeout: 5 }
+          { timeout: 5, sb: getSupabase() }
         );
       })().catch(err => console.warn('[promote.js] SMS notification failed:', err?.message || err));
     }

@@ -651,6 +651,7 @@ export default function TabletSeatScanModal({
 
   const handleSeatedQuickAction = async (kind) => {
     if (!transferPrompt || submitting) return;
+    if (kind === 'unseat' && !transferPrompt.sessionId) { setErrorMsg('Session Identity Is Missing. Refresh The Table Before Removing This Player.'); return; }
     if (kind === 'move') {
       await seatByCode(transferPrompt.qrCode, { moveExisting: true });
       return;
@@ -662,9 +663,7 @@ export default function TabletSeatScanModal({
         ? '/api/commander/dealer/player-unseat'
         : '/api/commander/dealer/session-action';
       const body = kind === 'unseat'
-        ? (transferPrompt.sessionId
-            ? { session_id: transferPrompt.sessionId }
-            : { table_number: parseInt(tableNumber, 10), seat_number: transferPrompt.fromSeat, venue_id: venueId })
+        ? { session_id: transferPrompt.sessionId }
         : {
             table_number: parseInt(tableNumber, 10),
             seat_number: transferPrompt.fromSeat,

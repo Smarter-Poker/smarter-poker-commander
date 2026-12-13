@@ -1,6 +1,6 @@
 /**
  * Venue Settings API
- * GET  /api/commander/settings - Get venue settings + room profile + Twilio status
+ * GET  /api/commander/settings - Get venue settings + room profile + SMS status
  * PUT  /api/commander/settings - Update venue settings (security_gate_enabled is OWNER ONLY)
  * POST /api/commander/settings - Execute manager actions (e.g. action: 'test_sms')
  */
@@ -13,6 +13,7 @@ import { normalizeSdColors, normalizeSdDeep, DESK_COLOR_KEYS } from '../../src/l
 import { isValidTimeZone } from '../../src/lib/commander/businessDate';
 import { clearVenueTimeZoneCache, clearVenueRolloverCache } from '../../src/lib/commander/venueTimeZone';
 import { normalizeDualApprovalThresholds } from '../../src/lib/commander/auditChain';
+import { sendSMS, isSmsConfigured } from '../../src/lib/commander/sms';
 import { emailConfigured } from '../../src/lib/commander/emailSender';
 import { normalizeScheduledReports } from '../../src/lib/commander/scheduledReportsConfig';
 import { logAction, AuditActions } from '../../src/lib/commander/audit';
@@ -343,14 +344,6 @@ export function quietHoursSelfOnlyUpdate(updates) {
   return null;
 }
 
-function isTwilioConfigured() {
-  return Boolean(
-    process.env.TWILIO_ACCOUNT_SID &&
-      process.env.TWILIO_AUTH_TOKEN &&
-      (process.env.TWILIO_PHONE_NUMBER || process.env.TWILIO_MESSAGING_SERVICE_SID)
-  );
-}
-
 function settingLabel(key) {
   return String(key).split('_').map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w)).join(' ');
 }
@@ -636,7 +629,8 @@ function hydrateExtendedSettings(row) {
     owner_report_emails: Array.isArray(ext.owner_report_emails) ? ext.owner_report_emails : [],
     scheduled_reports: normalizeScheduledReports(ext.scheduled_reports),
     email_configured: emailConfigured(),
-    twilio_configured: isTwilioConfigured(),
+    sms_configured: isSmsConfigured(),
+    sms_provider: 'prelude',
   };
 }
 
@@ -852,10 +846,10 @@ export default async function handler(req, res) {
         if (cleaned.length < 10) {
           return res.status(400).json({ success: false, error: 'Enter A Valid Phone Number For Test SMS' });
         }
-        if (!isTwilioConfigured()) {
+        if (!isSmsConfigured()) {
           return res.status(400).json({
             success: false,
-            error: 'Twilio SMS Is Not Configured On This Server',
+            error: 'SMS Is Not Configured On This Server',
           });
         }
 
@@ -865,23 +859,12 @@ export default async function handler(req, res) {
             ? `+1${cleaned}`
             : `+${cleaned}`;
 
-        const twilioMod = await import('twilio');
-        const twilioFactory = twilioMod.default || twilioMod;
-        const client = twilioFactory(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN);
-        const msgParams = {
-          to,
-          body: 'Club Commander Test SMS: Your room SMS notifications are configured and working.',
-        };
-        if (process.env.TWILIO_MESSAGING_SERVICE_SID) {
-          msgParams.messagingServiceSid = process.env.TWILIO_MESSAGING_SERVICE_SID;
-        } else {
-          msgParams.from = process.env.TWILIO_PHONE_NUMBER;
-        }
-        const sent = await client.messages.create(msgParams);
+        const sent = await sendSMS(to, 'Club Commander Test SMS: Your room SMS notifications are configured and working.', { sb: supabase });
+        if (!sent?.success) return res.status(502).json({ success: false, error: sent?.reason || 'SMS Delivery Failed' });
         return res.status(200).json({
           success: true,
-          data: { sid: sent?.sid || null, to },
-          message: 'Test SMS Sent Successfully',
+          data: { message_id: sent?.messageId || null, sms_provider: 'prelude', to },
+          message: 'Test SMS Accepted By Provider',
         });
       }
 

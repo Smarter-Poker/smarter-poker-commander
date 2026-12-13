@@ -66,6 +66,7 @@ function formatStatus(status) {
 }
 
 const DEFAULT_PREFS = {
+  marketing_sms: false,
   promotions: true,
   big_wins: true,
   high_hands: true,
@@ -139,6 +140,7 @@ export default function MyPromosPage() {
   // Alerts & Notification Preferences state (Item #4)
   const [prefsLoading, setPrefsLoading] = useState(false);
   const [prefsSavingKey, setPrefsSavingKey] = useState('');
+  const [marketingSmsPhone, setMarketingSmsPhone] = useState(null);
   const [prefs, setPrefs] = useState(DEFAULT_PREFS);
   const [webPushConfigured, setWebPushConfigured] = useState(null);
   const [vapidPublicKey, setVapidPublicKey] = useState('');
@@ -280,6 +282,7 @@ export default function MyPromosPage() {
       const json = await readJson(res);
       if (!res.ok || json?.success === false) return;
       const d = apiData(json);
+      setMarketingSmsPhone(d?.marketing_sms_phone || null);
       if (d?.notification_preferences && typeof d.notification_preferences === 'object') {
         setPrefs({ ...DEFAULT_PREFS, ...d.notification_preferences });
       }
@@ -1174,6 +1177,19 @@ export default function MyPromosPage() {
                 </div>
               )}
 
+              <label className="flex items-start gap-3 rounded-xl border border-[#9FB3C8]/30 p-4 mb-3 text-xs text-[#9FB3C8]">
+                <input type="checkbox" className="mt-1 min-w-5 h-5 accent-[#0C55C0]"
+                  checked={prefs.marketing_sms === true}
+                  disabled={prefsLoading || Boolean(prefsSavingKey) || !activePrefVenueId || (!marketingSmsPhone && prefs.marketing_sms !== true)}
+                  onChange={(event) => handleTogglePreference('marketing_sms', event.target.checked)}
+                  aria-label="Marketing Text Messages" data-testid="pref-toggle-marketing_sms" />
+                <span><strong className="block text-[#F2F7FF] mb-1">Marketing Text Messages</strong>
+                  <span className="block mb-1">{marketingSmsPhone || 'Verify Your Account Phone Before Enabling Marketing SMS'}</span>
+                  I Agree To Receive Marketing And Promotional Texts From Smarter Poker For My Selected Room At My Verified Account Number. Consent Is Optional And Is Not A Condition Of Purchase. Message Frequency Varies. Message And Data Rates May Apply. Reply STOP To Unsubscribe Or HELP For Help.{' '}
+                  <Link href="https://smarter.poker/privacy" className="underline">Privacy Policy</Link>{' '}
+                  <Link href="https://smarter.poker/terms" className="underline">Terms Of Service</Link>
+                </span>
+              </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {[
                   {

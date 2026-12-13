@@ -47,6 +47,28 @@ next to any fail.
 - [ ] Turn the tablet's Wi-Fi off, seat a player, turn Wi-Fi back on: the seat
       appears on the desk within a minute and nothing is duplicated.
 
-## Known not working until keys are added
-- Text messages (seat calls, replies) and card payments: the Commander
-  project has no Twilio or Stripe keys in production.
+## Verify provider readiness before testing
+- Transactional SMS uses Prelude Notify; OTP verification uses Prelude Verify.
+  Verify the configured API access, approved transactional template and its
+  variables, US delivery approval, and webhook verification public key before
+  claiming SMS readiness. Configuration alone does not prove carrier delivery.
+  Never enable room SMS or send a test to a player without the required consent.
+- Verify card-payment readiness independently through the existing Stripe
+  configuration and read-only status checks; do not infer it from SMS status.
+
+### Inbound Prelude SMS
+- Register the room's dedicated receiving number and callback with Prelude.
+  `PRELUDE_INBOUND_VENUE_MAP` is a JSON object mapping each exact receiving
+  E.164 number (or provisioned short-code digits) to its authoritative numeric
+  venue ID. An unmapped number fails closed; the sender never selects a venue.
+- `/api/commander/webhooks/prelude/inbound` supports seat confirm, pass, status,
+  leave and JOIN. `/api/commander/webhooks/prelude/waitlist-reply` preserves
+  online check-in, one 15-minute extension, status and cancellation. Configure
+  only the appropriate callback for each dedicated number. Both share message
+  ownership, so redelivery to another callback cannot repeat an action or reply.
+- Prelude owns SMS STOP/START/HELP before forwarding. Use LEAVE or CANCEL for
+  application waitlist removal; do not promise the application sees STOP.
+- Receipts distinguish actions from reply acknowledgments. A processing or
+  unknown action requires explicit investigation. Never blindly replay it or
+  resend a reply after a timeout. No background repair or cleanup owns this.
+- Both retired Twilio callbacks return 410 and perform no business operation.

@@ -11,6 +11,18 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
 import useDebounce from '../../../hooks/useDebounce';
 
+export function memberInviteSmsNote(data) {
+  if (data.sms_sent || !data.sms_reason) return null;
+  if (data.sms_suppressed) return 'SMS Skipped: Carrier Refused This Number';
+  if (data.sms_reason === 'sms_opted_out') return 'SMS Skipped: Number Opted Out';
+  if (data.sms_reason === 'sms_rate_limited') return 'SMS Skipped: Rate Limit Reached';
+  if (data.sms_reason === 'sms_outcome_unknown') return 'SMS Status Is Unresolved. Check Delivery Before Resending.';
+  if (String(data.sms_reason).includes('invalid_template_variables')) return 'SMS Was Not Sent: The Approved Template Does Not Support This Invitation Link.';
+  if (data.sms_reason === 'sms_unconfigured') return 'SMS Is Not Connected Yet. The Email And Copy Link Remain Available.';
+  if (data.sms_reason === 'skipped_by_staff' || data.sms_reason === 'missing_phone') return null;
+  return 'SMS Was Not Sent. The Email And Copy Link Remain Available.';
+}
+
 function profileTitle(profile) {
   if (!profile) return 'Smarter.Poker Player';
   return profile.display_full_name || profile.full_name || profile.display_name || profile.username || 'Smarter.Poker Player';
@@ -213,7 +225,7 @@ export default function LinkedPlayerAccountCard({
             : data.sms_sent
               ? 'Existing Account Linked & Confirmation Texted'
               : 'Existing Account Linked & Club Added';
-        setInviteFeedback({ tone: 'ok', text: msg });
+        setInviteFeedback({ tone: 'ok', text: msg, note:memberInviteSmsNote(data) });
         if (typeof onUpdated === 'function') {
           onUpdated({
             member: data.member || null,
@@ -234,13 +246,7 @@ export default function LinkedPlayerAccountCard({
           : data.sms_sent
             ? 'Smarter.Poker Invite Texted To Member'
             : 'Invite Refreshed, Delivery Unavailable Right Now';
-      const smsNote = !data.sms_sent && data.sms_suppressed
-        ? 'SMS Skipped: Carrier Refused This Number'
-        : !data.sms_sent && data.sms_reason === 'sms_opted_out'
-          ? 'SMS Skipped: Number Opted Out'
-          : !data.sms_sent && data.sms_reason === 'sms_rate_limited'
-            ? 'SMS Skipped: Rate Limit Reached'
-            : null;
+      const smsNote = memberInviteSmsNote(data);
       setInviteFeedback({
         tone: (data.email_sent || data.sms_sent) ? 'ok' : 'warn',
         text: mainMsg,

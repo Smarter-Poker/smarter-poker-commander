@@ -4,8 +4,8 @@
  *
  * Records a persisted `must_move_notice` inside `commander_games.settings`
  * (preserving all existing settings keys), optionally sends a concise Title Case
- * SMS via Twilio + smsSendGuard + smsSafety suppression check (gracefully
- * degrading if Twilio is unconfigured or the player has no verified phone),
+ * SMS via SMS provider + smsSendGuard + smsSafety suppression check (gracefully
+ * degrading if SMS provider is unconfigured or the player has no verified phone),
  * and logs an entry to `commander_activity_log`.
  *
  * Auth: STAFF (`guardStaff` + `denyCrossVenue` + waitlist/floor permission)
@@ -18,9 +18,9 @@ import { enforceVenueFloorPermission } from '../../../../src/lib/commander/floor
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
-import { sendSMS, isTwilioConfigured } from '../../../../src/lib/commander/twilio';
+import { sendSMS, isSmsConfigured } from '../../../../src/lib/commander/sms';
 import { checkSmsDestination, globalSendAllowed } from '../../../../src/lib/commander/smsSendGuard';
-import { isSmsNumberSuppressed, smsStatusCallbackUrl } from '../../../../src/lib/commander/smsSafety';
+import { isSmsNumberSuppressed } from '../../../../src/lib/commander/smsSafety';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_GRACE_MINUTES = 5;
@@ -306,13 +306,13 @@ export default async function handler(req, res) {
       });
     }
 
-    // 3. Optional SMS delivery via Twilio + smsSendGuard + smsSafety (zero leaked PII)
+    // 3. Optional SMS delivery via SMS provider + smsSendGuard + smsSafety (zero leaked PII)
     let smsSent = false;
     let smsReason = sendSmsRequested ? null : 'SMS Not Requested';
 
     if (sendSmsRequested) {
-      if (!isTwilioConfigured()) {
-        smsReason = 'Twilio SMS Is Not Configured';
+      if (!isSmsConfigured()) {
+        smsReason = 'SMS Provider Is Not Configured';
       } else {
         const phone = await resolveVerifiedPlayerPhone(supabase, {
           venueId: game.venue_id,
@@ -337,7 +337,6 @@ export default async function handler(req, res) {
               const smsText = `Club Commander: ${resolvedPlayerName}, Your Must-Move Seat Is Open At Table ${resolvedDestTable}. Please Move Within ${graceMinutes} ${graceMinutes === 1 ? 'Minute' : 'Minutes'}.`;
               const smsRes = await sendSMS(phone, smsText, {
                 sb: supabase,
-                statusCallback: smsStatusCallbackUrl(),
               });
               if (smsRes?.success) {
                 smsSent = true;

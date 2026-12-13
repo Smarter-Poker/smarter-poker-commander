@@ -22,6 +22,7 @@ globalThis.React = React;
 const h = React.createElement;
 const ROOT = join(__dirname, '..', '..');
 const readSrc = (rel) => readFileSync(join(ROOT, rel), 'utf8');
+import { normalizePreferenceObject, mergeEffectivePlayerPrefs, loadEffectivePlayerNotificationPrefs, isChannelNotificationOptedOut } from '../../src/lib/commander/playerNotificationPrefs';
 
 const testState = vi.hoisted(() => ({
   webPushConfigured: true,
@@ -472,6 +473,7 @@ describe('Item #4: GET & PUT /api/player/my-preferences and /commander/my-promos
     expect(putRes.statusCode).toBe(200);
     expect(putRes.body.data.player_id).toBe(USER_ALICE);
     expect(putRes.body.data.notification_preferences).toEqual({
+      marketing_sms: false,
       promotions: false,
       big_wins: false,
       high_hands: false,
@@ -501,24 +503,68 @@ describe('Item #4: GET & PUT /api/player/my-preferences and /commander/my-promos
     expect(bobRow.notification_preferences.email).toBe(false);
   });
 
+  it('records only explicit verified-player marketing consent, preserves unrelated saves and rejects forged receipts', async () => {
+    const update = (notification_preferences, venue_id = VENUE_A) => call(myPreferencesHandler,{
+      method:'PUT',headers:{authorization:'Bearer token-alice'},body:{venue_id,notification_preferences}});
+    harness.db.tables.profiles = [{id:USER_ALICE}];
+    const profile = harness.db.tables.profiles[0];
+    profile.phone = '+15125550101'; profile.phone_verified = false;
+    expect((await update({marketing_sms:true})).statusCode).toBe(400);
+    expect((await update({marketing_sms_consent:{accepted:true}})).statusCode).toBe(400);
+    expect((await update({marketing_sms:true},null)).statusCode).toBe(400);
+    profile.phone_verified = true;
+    const accepted = await update({marketing_sms:true});
+    expect(accepted.statusCode).toBe(200);
+    expect(accepted.body.data.notification_preferences.marketing_sms).toBe(true);
+    expect(accepted.body.data.notification_preferences.marketing_sms_consent).toBeUndefined();
+    const row = harness.db.tables.commander_player_preferences.find(p=>p.player_id===USER_ALICE);
+    const receipt = structuredClone(row.notification_preferences.marketing_sms_consent);
+    expect(receipt).toMatchObject({accepted:true,phone_verified:true,source:'authenticated_player_preferences',
+      player_id:USER_ALICE,venue_id:VENUE_A,phone:'+15125550101',version:'commander-marketing-sms-v1'});
+    expect(Number.isFinite(Date.parse(receipt.recorded_at))).toBe(true);
+    await update({email:false});
+    expect(row.notification_preferences.marketing_sms_consent).toEqual(receipt);
+    await update({marketing_sms:false});
+    expect(row.notification_preferences.marketing_sms_consent.accepted).toBe(false);
+    expect(row.notification_preferences.marketing_sms).toBe(false);
+  });
+
+  it('a stale unrelated save cannot overwrite a concurrent marketing withdrawal', async () => {
+    const original = {sms:true,marketing_sms:true,marketing_sms_consent:{accepted:true}};
+    const row = {id:'consent-race',player_id:USER_ALICE,venue_id:VENUE_A,notification_preferences:original};
+    harness.db.tables.commander_player_preferences.push(row);
+    const from = harness.db.client.from;
+    harness.db.client.from = (table) => {
+      const query = from(table);
+      if (table === 'commander_player_preferences') {
+        const update = query.update;
+        query.update = (payload) => {
+          row.notification_preferences = {...original,marketing_sms:false,marketing_sms_consent:{accepted:false}};
+          return update(payload);
+        };
+      }
+      return query;
+    };
+    const response = await call(myPreferencesHandler,{method:'PUT',headers:{authorization:'Bearer token-alice'},
+      body:{venue_id:VENUE_A,notification_preferences:{email:false}}});
+    expect(response.statusCode).toBe(409);
+    expect(row.notification_preferences.marketing_sms).toBe(false);
+    expect(row.notification_preferences.marketing_sms_consent.accepted).toBe(false);
+  });
+
   it('validates preference helpers cleanly', () => {
     expect(normalizeNotificationPreferences({ sms_enabled: false, push: false }).sms).toBe(false);
     expect(normalizeNotificationPreferences({ sms_enabled: false, push: false }).push).toBe(false);
     expect(mergeNotificationPreferences({ sms_enabled: false, phone: '+15551234567' }, { sms: true })).toEqual({
       phone: '+15551234567',
-      promotions: true,
-      big_wins: true,
-      high_hands: true,
       sms: true,
-      email: true,
-      push: true,
     });
     expect(validatePreferenceUpdates(null).ok).toBe(false);
     expect(validatePreferenceUpdates({}).ok).toBe(false);
     expect(validatePreferenceUpdates({ sms: true, email: false })).toEqual({ ok: true, updates: { sms: true, email: false } });
   });
 
-  it('preserves existing opt-outs and phone on single-row-per-player 23505 insert conflict', async () => {
+  it('refuses an unmatched 23505 without moving global opt-outs into a room', async () => {
     harness.db.tables.commander_player_preferences.push({
       id: 'pref-single-alice',
       player_id: USER_ALICE,
@@ -573,27 +619,11 @@ describe('Item #4: GET & PUT /api/player/my-preferences and /commander/my-promos
       body: { venue_id: VENUE_A, notification_preferences: { email: false } },
     });
 
-    expect(res.statusCode).toBe(200);
-    expect(res.body.data.notification_preferences).toEqual({
-      promotions: false,
-      big_wins: true,
-      high_hands: true,
-      sms: false,
-      email: false,
-      push: true,
-    });
-
+    expect(res.statusCode).toBe(409);
     const saved = harness.db.tables.commander_player_preferences.find((r) => r.id === 'pref-single-alice');
-    expect(saved.venue_id).toBe(VENUE_A);
-    expect(saved.notification_preferences.sms).toBe(false);
-    expect(saved.notification_preferences.promotions).toBe(false);
-    expect(saved.notification_preferences.email).toBe(false);
-    expect(saved.notification_preferences.phone).toBe('+15551234567');
-    expect(updateFilters).toHaveLength(1);
-    expect(updateFilters[0]).toEqual([
-      ['id', 'pref-single-alice'],
-      ['player_id', USER_ALICE],
-    ]);
+    expect(saved.venue_id).toBe(null);
+    expect(saved.notification_preferences).toEqual({sms:false,promotions:false,phone:'+15551234567'});
+    expect(updateFilters).toHaveLength(0);
   });
 
   it('scopes composite-key concurrent-insert 23505 recovery to exact venue row without touching sibling venues', async () => {
@@ -688,7 +718,36 @@ describe('Item #4: GET & PUT /api/player/my-preferences and /commander/my-promos
     expect(updateFilters[0]).toEqual([
       ['id', 'pref-alice-venue-a-race'],
       ['player_id', USER_ALICE],
+      ['notification_preferences', JSON.stringify({sms:false,promotions:true,phone:'+15125550101'})],
     ]);
+  });
+
+  it('insert-conflict recovery cannot overwrite a withdrawal after its exact-scope reread', async () => {
+    const original = {sms:true,marketing_sms:true,marketing_sms_consent:{accepted:true}};
+    let raced;
+    const baseFrom = harness.db.client.from;
+    harness.db.client.from = (table) => {
+      const builder = baseFrom(table);
+      if (table !== 'commander_player_preferences') return builder;
+      builder.insert = () => {
+        raced = {id:'insert-race',player_id:USER_ALICE,venue_id:VENUE_A,notification_preferences:original};
+        harness.db.tables.commander_player_preferences.push(raced);
+        const result = {data:null,error:{code:'23505'}};
+        const chain = {select:()=>chain,maybeSingle:async()=>result};
+        return chain;
+      };
+      const update = builder.update;
+      builder.update = payload => {
+        raced.notification_preferences = {...original,marketing_sms:false,marketing_sms_consent:{accepted:false}};
+        return update(payload);
+      };
+      return builder;
+    };
+    const response = await call(myPreferencesHandler,{method:'PUT',headers:{authorization:'Bearer token-alice'},
+      body:{venue_id:VENUE_A,notification_preferences:{email:false}}});
+    expect(response.statusCode).toBe(409);
+    expect(raced.notification_preferences.marketing_sms).toBe(false);
+    expect(raced.notification_preferences.marketing_sms_consent.accepted).toBe(false);
   });
 
   it('clears stale legacy sms_enabled flag when re-enabling sms and removes player from deliverability opt-outs', async () => {
@@ -1478,5 +1537,54 @@ describe('Item #25: Read-only contract probe script and login-bridge-probe.yml w
       expect(src, `${f} must not contain em-dash`).not.toContain('\u2014');
       expect(src, `${f} must not contain en-dash`).not.toContain('\u2013');
     }
+  });
+});
+
+// Global defaults must remain defaults, rather than silently becoming room opt-ins.
+describe('global and room notification preference integration', () => {
+  it.each([{sms:true,sms_enabled:false},{promotions:true,promotional:false}])('retains a false legacy veto within its own preference layer: %j', raw => {
+    const normalized = normalizePreferenceObject(raw);
+    expect(isChannelNotificationOptedOut(normalized,'sms','promotion')).toBe(true);
+    expect(mergeEffectivePlayerPrefs(raw,{sms:true,promotions:true})).toMatchObject({sms:true,promotions:true});
+  });
+
+  it('GET All Rooms reads only the global row and room reads inherit unspecified global keys', async () => {
+    harness.db.tables.commander_player_preferences.push(
+      {id:'global-scope',player_id:USER_ALICE,venue_id:null,notification_preferences:{sms:false,email:false}},
+      {id:'selected-room',player_id:USER_ALICE,venue_id:VENUE_A,notification_preferences:{push:false}},
+      {id:'other-room',player_id:USER_ALICE,venue_id:VENUE_B,updated_at:'2099-01-01',notification_preferences:{sms:true,email:true}});
+    const get = venue_id => call(myPreferencesHandler,{method:'GET',headers:{authorization:'Bearer token-alice'},query:venue_id?{venue_id}:{}});
+    const global = await get(null);
+    expect(global.body.data.venue_id).toBeNull();
+    expect(global.body.data.notification_preferences).toMatchObject({sms:false,email:false});
+    const room = await get(VENUE_A);
+    expect(room.body.data.notification_preferences).toMatchObject({sms:false,email:false,push:false});
+  });
+
+  it('an unrelated room save stores only explicit room overrides and returns effective global defaults', async () => {
+    harness.db.tables.commander_player_preferences.push({id:'global-scope',player_id:USER_ALICE,venue_id:null,notification_preferences:{sms:false,promotions:false}});
+    const response = await call(myPreferencesHandler,{method:'PUT',headers:{authorization:'Bearer token-alice'},body:{venue_id:VENUE_A,notification_preferences:{push:false}}});
+    expect(response.statusCode).toBe(200);
+    expect(response.body.data.notification_preferences).toMatchObject({sms:false,promotions:false,push:false});
+    const row = harness.db.tables.commander_player_preferences.find(p => p.player_id===USER_ALICE && p.venue_id===VENUE_A);
+    expect(row.notification_preferences).toEqual({push:false});
+  });
+
+  it.each(['global','room'])('a required %s lookup failure blocks SMS while preserving available non-SMS preferences', async scope => {
+    harness.db.tables.commander_player_preferences.push({id:'room-positive',player_id:USER_ALICE,venue_id:VENUE_A,notification_preferences:{sms:true,email:true,promotions:true}});
+    const originalFrom = harness.db.client.from;
+    harness.db.client.from = table => {
+      const query = originalFrom(table);
+      if(table!=='commander_player_preferences') return query;
+      let kind='room';
+      const is = query.is;
+      query.is=(column,value)=>{if(column==='venue_id'&&value===null)kind='global';return is(column,value);};
+      const then=query.then.bind(query);
+      query.then=(resolve,reject)=>kind===scope?Promise.resolve({data:null,error:{message:'Preference Store Unavailable'}}).then(resolve,reject):then(resolve,reject);
+      return query;
+    };
+    const map = await loadEffectivePlayerNotificationPrefs(harness.client(),VENUE_A,[USER_ALICE]);
+    expect(isChannelNotificationOptedOut(map.get(USER_ALICE),'sms','promotion')).toBe(true);
+    if(scope==='global')expect(isChannelNotificationOptedOut(map.get(USER_ALICE),'email','promotion')).toBe(false);
   });
 });
