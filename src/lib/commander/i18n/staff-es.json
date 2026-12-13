@@ -13987,7 +13987,7 @@
   "No Active Jackpot Pools Configured": "No Hay Pozos De Jackpot Activos Configurados",
   "Add A Progressive Jackpot Or Record Reserve Drops To Activate Pool Forecasts": "Agregue Un Jackpot Progresivo O Registre Drops De Reserva Para Activar Los Pronósticos",
   "Pool Reserve Forecasts": "Pronósticos De Reserva Por Pozo",
-  "Drops: {{1}}": "Drops: {{1}}",
+  "Drops: {{1}}": "Aportes: {{1}}",
   "Daily Velocity: {{1}}": "Velocidad Diaria: {{1}}",
   "Seed Recovery: No Drop Velocity": "Recuperación De Semilla: Sin Velocidad De Drop",
   "Seed Recovery: Funded": "Recuperación De Semilla: Financiado",
