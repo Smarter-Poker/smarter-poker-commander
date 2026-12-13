@@ -203,7 +203,14 @@ async function updatePromotion(req, res, id, staff) {
 
     if (error) throw error;
     if (!promotion && expectedUpdatedAt) {
-      return sendConcurrentModification(res, null);
+      const { data: freshRow, error: freshErr } = await getSupabase()
+        .from('commander_promotions')
+        .select('updated_at')
+        .eq('id', id)
+        .eq('venue_id', existing.venue_id)
+        .maybeSingle();
+      if (freshErr) console.warn('[promotions/[id]] CAS readback failed:', freshErr.message || freshErr);
+      return sendConcurrentModification(res, freshRow?.updated_at || null);
     }
 
     return res.status(200).json({

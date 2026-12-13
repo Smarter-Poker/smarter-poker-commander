@@ -307,7 +307,12 @@ describe('Wave 4C — High Hands P0 Fixes & P1 Upgrades', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body.success).toBe(true);
     expect(res.body.high_hand.is_paid).toBe(true);
-    expect(state.inserts.some(i => i.table === 'commander_promotion_awards')).toBe(true);
+    expect(res.body.award).toBeTruthy();
+    expect(
+      (state.tables.commander_promotion_awards || []).some(
+        (a) => a.promotion_id === 'promo-hh' && a.metadata?.high_hand_id === 'hh-10'
+      )
+    ).toBe(true);
   });
 
   it('high-hands.js preserves allowlisted DB strings and uses venue businessDateKey for Previous Hands (HH-P0-1)', () => {
