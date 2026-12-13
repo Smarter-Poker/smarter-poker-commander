@@ -26,6 +26,8 @@ import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/comm
 import { useConfirmAction } from "../../src/components/commander/shared/ConfirmModal";
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
+import SeatPortrait from '../../src/components/commander/tablets/SeatPortrait';
+import { computeSeatPositions } from '../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray, readJson, apiError } from '../../src/lib/commander/apiShape';
 import { playSuccess, playClockWarning } from '../../src/lib/commander/soundEngine';
@@ -329,50 +331,6 @@ function haptic(intensity = 'medium') {
             navigator.vibrate(ms);
         }
     } catch (e) { console.warn("[table-tablets.js]", e); }
-}
-
-// Arc-length parameterized ellipse for equal visual spacing - matches tables.js
-const _seatPositionsCache = {};
-function computeSeatPositions(maxSeats) {
-    if (_seatPositionsCache[maxSeats]) return _seatPositionsCache[maxSeats];
-    const rx = 47, ry = 22, cxE = 50, cyE = 50;
-    const STEPS = 360;
-    const startAngle = Math.PI / 2;
-    const cumArc = [0];
-    for (let i = 1; i <= STEPS; i++) {
-        const t0 = startAngle + ((i - 1) / STEPS) * 2 * Math.PI;
-        const t1 = startAngle + (i / STEPS) * 2 * Math.PI;
-        const dx = rx * (Math.cos(t1) - Math.cos(t0));
-        const dy = ry * (Math.sin(t1) - Math.sin(t0));
-        cumArc.push(cumArc[i - 1] + Math.sqrt(dx * dx + dy * dy));
-    }
-    const totalArc = cumArc[STEPS];
-    const totalSlots = maxSeats + 1; // +1 for dealer
-    const allPos = [];
-    for (let p = 0; p < totalSlots; p++) {
-        const target = (p / totalSlots) * totalArc;
-        let idx = 1;
-        while (idx <= STEPS && cumArc[idx] < target) idx++;
-        const angle = startAngle + (idx / STEPS) * 2 * Math.PI;
-        allPos.push({
-            top: `${cyE + ry * Math.sin(angle)}%`,
-            left: `${cxE + rx * Math.cos(angle)}%` });
-    }
-    const dealerPos = allPos[0];
-    const seatPositions = allPos.slice(1);
-    seatPositions.forEach(p => { const t = parseFloat(p.top); if (t < 30) p.top = '30%'; });
-    // Per-seat vertical nudges (seats are 1-indexed, array is 0-indexed)
-    // Seats 3 & 7 down toward middle, Seats 2 & 8 up toward middle - fills the side gap
-    const nudge = { 2: -3, 3: 3, 7: 3, 8: -3 };
-    Object.entries(nudge || {}).forEach(([seat, offset]) => {
-        const idx = parseInt(seat) - 1;
-        if (seatPositions[idx]) {
-            seatPositions[idx].top = `${parseFloat(seatPositions[idx].top) + offset}%`;
-        }
-    });
-    const _seatResult = { dealerPos, seatPositions };
-    _seatPositionsCache[maxSeats] = _seatResult;
-    return _seatResult;
 }
 
 export default function TableTabletsPage() {
@@ -803,6 +761,7 @@ export default function TableTabletsPage() {
                                     return {
                                         seat_number: p.seat_number,
                                         player_name: p.player_name,
+                                        avatar_url: p.avatar_url,
                                         entry_id: p.entry_id,
                                         tournament_id: tData.tournament_id,
                                         current_chips: p.current_chips,
@@ -828,6 +787,7 @@ export default function TableTabletsPage() {
                             seats: tableSessions.map(s => ({
                                 seat_number: s.seat_number,
                                 player_name: s.player_name,
+                                avatar_url: s.avatar_url,
                                 member_id: s.member_id,
                                 membership_tier: s.membership_tier,
                                 membership_status: s.membership_status,
@@ -876,6 +836,7 @@ export default function TableTabletsPage() {
                     if (r.table_number && !r.ended_at) {
                         map[r.table_number] = {
                             name: r.dealer_name || r.commander_dealers?.name || 'Dealer',
+                            avatar_url: r.commander_dealers?.photo_url || null,
                             dealer_id: r.dealer_id || r.commander_dealers?.id || null
                         };
                     }
@@ -2498,14 +2459,14 @@ const headers = { 'Content-Type': 'application/json' };
         const nameMaxWidth = sp(isFullscreen ? 140 : 110, 40);
 
         return (
-            <div data-dark-surface="true" style={clubArenaRoomStyle({ position: 'relative', width: '100%', paddingBottom: isFullscreen ? '52%' : '64%', overflow: isFullscreen ? 'visible' : 'hidden', borderRadius: isFullscreen ? 0 : 12 })}>
-                <div className={SEAT_BOX_CLASS} style={{ ...SEAT_BOX_STYLE, position: 'absolute', top: 0, left: 0, right: 0, aspectRatio: '1 / 1', marginTop: isFullscreen ? '-20%' : '-16%' }}>
+            <div className={isFullscreen ? "tt-landscape" : "tt-landscape tt-mini"} data-dark-surface="true" style={clubArenaRoomStyle({ position: 'relative', width: '100%', paddingBottom: '64%', overflow: isFullscreen ? 'visible' : 'hidden', borderRadius: isFullscreen ? 0 : 12 })}>
+                <div className={SEAT_BOX_CLASS} style={{ ...SEAT_BOX_STYLE, position: 'absolute', top: 0, left: 0, right: 0, aspectRatio: '1 / 1', marginTop: '-18%' }}>
                     {/* Club Arena table skin (felt + rail) */}
                     <ClubArenaTableFelt />
 
                     {/* Game info in center */}
                     <div className="ca-seat-center" style={{
-                        position: 'absolute', top: '48%', left: '50%',
+                        position: 'absolute', top: '50%', left: '50%',
                         transform: 'translate(-50%, -50%)', zIndex: 5, textAlign: 'center' }}>
                         <div style={{ fontSize: sp(isFullscreen ? 16 : 13, 9), fontWeight: 600, color: 'rgba(255,255,255,0.5)', textTransform: 'uppercase', letterSpacing: 1.5, marginBottom: 4 }}>
                             {venueName || ''}{venueName ? ' · ' : ''}TABLE {tNum}
@@ -2518,11 +2479,16 @@ const headers = { 'Content-Type': 'application/json' };
                         <div style={{ fontSize: sp(isFullscreen ? 22 : 18, 12), fontWeight: 800, color: 'rgba(255,255,255,0.85)', letterSpacing: 0.5 }}>
                             {isTournamentTable(table) && !game?.game_type && !table.game_type ? 'Tournament' : getFullGameName(game?.game_type || table.game_type)}
                         </div>
-                        <div style={{ fontSize: sp(isFullscreen ? 20 : 16, 10), color: 'rgba(255,255,255,0.7)', marginTop: 2, fontWeight: 700 }}>
+                        {!isTourn && <div style={{ fontSize: sp(isFullscreen ? 20 : 16, 10), color: 'rgba(255,255,255,0.7)', marginTop: 2, fontWeight: 700 }}>
                             {formatStakes(game?.stakes || table.stakes)}
-                        </div>
+                        </div>}
+                        {isFullscreen && !lockedTable && seatArr.some(s => !s.taken) && (
+                            <SatinButton variant="primary" size="lg" onClick={() => openSeatScanner(tNum, seatArr.find(s => !s.taken).number)}>
+                                Open Camera
+                            </SatinButton>
+                        )}
                         {table.table_purpose && (
-                            <div style={{ fontSize: sp(isFullscreen ? 11 : 9, 8), fontWeight: 800, marginTop: 6, padding: '2px 10px', borderRadius: 4, display: 'inline-block', letterSpacing: 1.5, textTransform: 'uppercase', background: isTournamentTable(table) ? 'rgba(16, 84, 174,0.25)' : table.table_purpose === 'must_move' ? 'rgba(16, 84, 174,0.3)' : 'rgba(16, 84, 174,0.25)', color: isTournamentTable(table) ? '#1054AE' : table.table_purpose === 'must_move' ? '#1054AE' : '#1054AE', border: `1px solid ${isTournamentTable(table) ? 'rgba(16, 84, 174,0.5)' : table.table_purpose === 'must_move' ? 'rgba(16, 84, 174,0.5)' : 'rgba(16, 84, 174,0.4)'}` }}>
+                            <div style={{ fontSize: sp(isFullscreen ? 11 : 9, 8), fontWeight: 800, marginTop: 6, padding: '2px 10px', borderRadius: 4, display: 'inline-block', letterSpacing: 1.5, textTransform: 'uppercase', background: isTournamentTable(table) ? 'rgba(16, 84, 174,0.25)' : table.table_purpose === 'must_move' ? 'rgba(16, 84, 174,0.3)' : 'rgba(16, 84, 174,0.25)', color: '#F2F7FF', border: `1px solid ${isTournamentTable(table) ? 'rgba(16, 84, 174,0.5)' : table.table_purpose === 'must_move' ? 'rgba(16, 84, 174,0.5)' : 'rgba(16, 84, 174,0.4)'}` }}>
                                 {isTournamentTable(table) ? 'Tournament' : table.table_purpose === 'must_move' ? 'Must Move' : 'Main Game'}
                             </div>
                         )}
@@ -2551,7 +2517,7 @@ const headers = { 'Content-Type': 'application/json' };
                                     minWidth: sp(isFullscreen ? 80 : 70, 30) }}>
                                     {/* D avatar circle */}
                                     <div className="ca-seat__avatar" style={clubArenaDealerPuckStyle(avatarSize)}>
-                                        D
+                                        <SeatPortrait player={dealerMap[tNum]} />
                                     </div>
                                     {/* Name + DEALER label */}
                                     <div className="ca-seat__text" style={{ overflow: 'hidden' }}>
@@ -2579,19 +2545,12 @@ const headers = { 'Content-Type': 'application/json' };
                         const isPendingVerify = isOccupied && isTourn && isTournamentSeatPendingVerification(seat.taken);
                         const isIncomingMove = isOccupied && isTourn && Boolean(seat.taken?.incoming_move);
                         const isBlindedOff = isOccupied && isTourn && Boolean(seat.taken?.absent_marked);
-                        const firstName = seat.taken?.player_name?.split(' ')[0] || '';
                         const fullName = seat.taken?.player_name || '';
                         const memberActive = seat.taken?.membership_status === 'active';
 
                         const leftPct = parseFloat(pos.left);
-                        const isLeftSide = leftPct < 25;
-                        const isRightSide = leftPct > 75;
-                        const badgeTransform = isLeftSide
-                            ? `translate(calc(-1 * ${sp(17)}), -50%)`
-                            : isRightSide
-                                ? `translate(calc(-100% + ${sp(17)}), -50%)`
-                                : 'translate(-50%, -50%)';
-                        const badgeDirection = isRightSide ? 'row-reverse' : 'row';
+                        const badgeTransform = 'translate(-50%, -50%)';
+                        const badgeDirection = 'column';
 
                         // Timer computation - live 1-second countdown (FREEZE when paused/meal_break)
                         let timerText = null, timerColor = null;
@@ -2606,7 +2565,7 @@ const headers = { 'Content-Type': 'application/json' };
 
                         return (
                             <div key={seat.number}
-                                className={seatClass(leftPct)}
+                                className={seatClass(leftPct)} data-seat={seat.number}
                                 onClick={isFullscreen ? () => {
                                     haptic('light');
                                     if (movingPlayer && !isOccupied) {
@@ -2668,7 +2627,7 @@ const headers = { 'Content-Type': 'application/json' };
                                         : 'rgba(62,64,66,0.5)'}`,
                                     overflow: 'visible' }}>
                                     {isOccupied ? (
-                                        <span style={{ fontSize: sp(isFullscreen ? 24 : 20, 9), fontWeight: 800, color: '#fff' }}>{firstName.charAt(0).toUpperCase()}</span>
+                                        <SeatPortrait player={seat.taken} seat={seat.number} />
                                     ) : (
                                         <span style={{ fontSize: sp(isFullscreen ? 18 : 16, 8), fontWeight: 600, color: movingPlayer && isFullscreen ? '#F2F7FF' : '#BDD0E2' }}>{seat.number}</span>
                                     )}
@@ -2689,7 +2648,7 @@ const headers = { 'Content-Type': 'application/json' };
                                     )}
                                 </div>
                                 {/* Name + Timer / Tournament Chips & Verification */}
-                                <div className="ca-seat__text" style={{ overflow: 'hidden', textAlign: isRightSide ? 'right' : 'left' }}>
+                                <div className="ca-seat__text" style={{ overflow: 'hidden', textAlign: 'center' }}>
                                     <div className="ca-seat__name" style={{
                                         fontSize, fontWeight: 600, lineHeight: 1.2,
                                         color: isOccupied ? '#F2F7FF' : (movingPlayer && isFullscreen ? '#F2F7FF' : '#BDD0E2'),
@@ -3087,7 +3046,7 @@ const headers = { 'Content-Type': 'application/json' };
                                     <h2 style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF', textTransform: 'uppercase', letterSpacing: 1, margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: 8 }}>
                                         <Trophy size={20} /> Tournament Tables ({activeTournamentTables.length})
                                     </h2>
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(400px, 100%), 1fr))', gap: 8, marginBottom: 16 }}>
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(510px, 100%), 1fr))', gap: 18, marginBottom: 22 }}>
                                         {activeTournamentTables.map(table => {
                                             const tNum = table.table_number || table.number;
                                             const maxSeats = table.max_seats || 9;
@@ -3099,7 +3058,7 @@ const headers = { 'Content-Type': 'application/json' };
                                                     data-dark-surface="true"
                                                     onClick={() => setFullscreenTable(table)}
                                                     style={{
-                                                        background: '#1a1a2e', border: '2px solid rgba(16, 84, 174,0.5)', borderRadius: 16,
+                                                        background: 'var(--sd-navy)', boxShadow: 'var(--sd-panel-depth)', border: '1px solid #527698', borderRadius: 16,
                                                         cursor: 'pointer', overflow: 'hidden', transition: 'border-color 0.2s, transform 0.2s' }}>
 
                                                     {/* Tournament table heading */}
@@ -3152,7 +3111,7 @@ const headers = { 'Content-Type': 'application/json' };
                                     <h2 style={{ fontSize: 14, fontWeight: 700, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: 1, margin: '0 0 12px', display: 'flex', alignItems: 'center', gap: 8 }}>
                                         <Timer size={14} /> Active Cash Tables ({activeCashTables.length})
                                     </h2>
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(400px, 100%), 1fr))', gap: 12, marginBottom: 24 }}>
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(380px, 100%), 1fr))', gap: 18, marginBottom: 24 }}>
                                         {activeCashTables.map(table => {
                                             const tNum = table.table_number || table.number;
                                             const maxSeats = table.max_seats || 9;
@@ -3164,7 +3123,7 @@ const headers = { 'Content-Type': 'application/json' };
                                                     data-dark-surface="true"
                                                     onClick={() => setFullscreenTable(table)}
                                                     style={{
-                                                        background: '#1a1a2e', border: '2px solid rgba(16, 84, 174,0.3)', borderRadius: 16,
+                                                        background: 'var(--sd-navy)', boxShadow: 'var(--sd-panel-depth)', border: '1px solid #527698', borderRadius: 16,
                                                         cursor: 'pointer', overflow: 'hidden', transition: 'border-color 0.2s, transform 0.2s' }}>
 
                                                     {/* Table header - game info bar */}
