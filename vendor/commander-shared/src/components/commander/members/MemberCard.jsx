@@ -266,6 +266,38 @@ function clampCopies(copies) {
     return Math.max(1, Math.min(5, Math.round(n)));
 }
 
+function pickEarnedTierFontVw(tier) {
+    const len = String(tier || '').trim().length;
+    if (len <= 6) return '3.6vw';
+    if (len <= 10) return '3.0vw';
+    return '2.5vw';
+}
+
+export function resolveEarnedTierLabel(member, overrideLabel) {
+    const raw = overrideLabel !== undefined && overrideLabel !== null
+        ? overrideLabel
+        : member?.earned_tier_label;
+    const cleaned = String(raw || '')
+        .replace(/[\u0000-\u001F\u007F]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 32);
+    if (!cleaned) return '';
+    const baseTier = String(member?.membership_tier || member?.role || 'Member')
+        .replace(/_/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+    if (cleaned.toLowerCase() === baseTier) return '';
+    return cleaned;
+}
+
+export function sanitizeEarnedTierColor(rawColor) {
+    const trimmed = String(rawColor || '').trim();
+    if (!/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(trimmed)) return '';
+    return trimmed;
+}
+
 /**
  * Build the redesigned full-bleed landscape centered-QR member sticker HTML.
  *
@@ -297,6 +329,9 @@ export function buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, o
     const safeFullName = escapeHtml(rawFullName);
     const rawTier = String(member.membership_tier || member.role || 'MEMBER').replace(/_/g, ' ').trim().toUpperCase() || 'MEMBER';
     const safeTier = escapeHtml(rawTier);
+    const rawEarnedTier = resolveEarnedTierLabel(member, options.earnedTierLabel);
+    const safeEarnedTier = rawEarnedTier ? escapeHtml(rawEarnedTier.toUpperCase()) : '';
+    const safeEarnedColor = sanitizeEarnedTierColor(options.earnedTierColor !== undefined ? options.earnedTierColor : member.earned_tier_color);
     const rawMemberNumber = String(member.member_number || getMemberCardQrPayload(member) || '').trim();
     const safeMemberNumber = escapeHtml(rawMemberNumber);
     const safeQrSrc = sanitizeImageUrl(resolvedQrUrl);
@@ -309,12 +344,19 @@ export function buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, o
     const nameSize = pickNameFontVw(rawFullName);
     const clubSize = pickClubFontVw(clubLines);
     const tierSize = pickTierFontVw(rawTier);
+    const earnedTierSize = pickEarnedTierFontVw(rawEarnedTier);
     const idSize = pickIdFontVw(rawMemberNumber);
 
     const bg = isDark ? '#000' : '#fff';
     const fg = isDark ? '#fff' : '#000';
     const qrPaddingCss = isDark ? 'padding: 0.8mm; border-radius: 1.5mm;' : '';
-    const colorAdjustCss = isDark ? '-webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;' : '';
+    const useColorAccent = format === 'cr80' && Boolean(safeEarnedColor);
+    const colorAdjustCss = (isDark || useColorAccent) ? '-webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;' : '';
+    const cardAccentCss = useColorAccent ? `box-shadow: inset 0 0 0 1.1mm ${safeEarnedColor};` : '';
+    const earnedTierBorder = useColorAccent ? safeEarnedColor : fg;
+    const earnedTierBg = useColorAccent ? bg : fg;
+    const earnedTierFg = useColorAccent ? fg : bg;
+    const earnedTierMarkup = safeEarnedTier ? `<div class="earned-tier">${safeEarnedTier}</div>` : '';
     const strokeCss = isDark
         ? (density === 'bold' ? '-webkit-text-stroke: 0.45px #fff;' : (density === 'crisp' ? '-webkit-text-stroke: 0.22px #fff;' : ''))
         : (density === 'bold' ? '-webkit-text-stroke: 0.3px #000;' : '');
@@ -331,6 +373,7 @@ export function buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, o
         <div class="flank-right flank-right--stacked">
           <div class="club-stack">${clubMarkup}</div>
           <div class="tier">${safeTier}</div>
+          ${earnedTierMarkup}
         </div>
       </div>
       <div class="member-number">${safeMemberNumber}</div>
@@ -340,7 +383,7 @@ export function buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, o
       <div class="mid-row">
         <div class="flank-left">${clubMarkup}</div>
         <div class="qr">${qrMarkup}</div>
-        <div class="flank-right"><div class="tier">${safeTier}</div></div>
+        <div class="flank-right${safeEarnedTier ? ' flank-right--stacked' : ''}"><div class="tier">${safeTier}</div>${earnedTierMarkup}</div>
       </div>
       <div class="member-number">${safeMemberNumber}</div>
     </div>`;
@@ -355,7 +398,7 @@ export function buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, o
       @page { size: ${pageSize}; margin: 0; }
       * { box-sizing: border-box; margin: 0; padding: 0; ${colorAdjustCss} }
       html, body { width: 100%; height: auto; margin: 0; padding: 0; background: ${bg}; color: ${fg}; font-family: Arial, Helvetica, sans-serif; }
-      .card { width: 100vw; height: 100vh; padding: 3.2mm 2mm; display: flex; flex-direction: column; justify-content: space-between; text-align: center; background: ${bg}; color: ${fg}; overflow: hidden; page-break-after: always; break-after: page; }
+      .card { width: 100vw; height: 100vh; padding: 3.2mm 2mm; display: flex; flex-direction: column; justify-content: space-between; text-align: center; background: ${bg}; color: ${fg}; ${cardAccentCss} overflow: hidden; page-break-after: always; break-after: page; }
       .card:last-child { page-break-after: auto; break-after: auto; }
       .top-name { font-size: ${nameSize}; font-weight: 900; text-transform: uppercase; line-height: 0.96; letter-spacing: 0.2px; color: ${fg}; ${strokeCss} border-bottom: 2px solid ${fg}; padding-bottom: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .mid-row { flex: 1; min-height: 0; width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; gap: 1.2mm; padding: 0.8mm 0; }
@@ -369,6 +412,7 @@ export function buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, o
       .portrait-wrap { width: 100%; max-width: 24mm; height: 44vh; max-height: 24mm; border: 1.5px solid ${fg}; background: ${bg}; border-radius: 1.5mm; overflow: hidden; display: flex; align-items: center; justify-content: center; }
       .portrait { width: 100%; height: 100%; object-fit: cover; object-position: center top; display: block; }
       .tier { display: inline-block; width: 100%; max-width: 100%; font-size: ${tierSize}; font-weight: 900; text-transform: uppercase; letter-spacing: 0.2px; line-height: 1; padding: 1.5mm 0.8mm; border: 2px solid ${fg}; border-radius: 2.5px; background: ${bg}; color: ${fg}; ${strokeCss} text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .earned-tier { display: inline-block; width: 100%; max-width: 100%; font-size: ${earnedTierSize}; font-weight: 900; text-transform: uppercase; letter-spacing: 0.25px; line-height: 1; padding: 1.1mm 0.7mm; border: 1.5px solid ${earnedTierBorder}; border-radius: 2.5px; background: ${earnedTierBg}; color: ${earnedTierFg}; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .member-number { font-family: 'Courier New', Courier, monospace; font-size: ${idSize}; font-weight: 900; line-height: 1; letter-spacing: ${idLetterSpacing}; color: ${fg}; ${strokeCss} border-top: 2px solid ${fg}; padding-top: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     </style>
   </head>
@@ -389,6 +433,8 @@ export default function MemberCard({
     cardDensity = 'crisp',
     copies = 1,
     includePhoto = false,
+    earnedTierLabel,
+    earnedTierColor,
 }) {
     const cardRef = useRef(null);
     const token = getMemberCardQrPayload(member);
@@ -397,6 +443,10 @@ export default function MemberCard({
     const isDark = resolvedTheme === 'dark';
     const resolvedDensity = normalizeCardDensity(cardDensity);
     const resolvedCopies = clampCopies(copies);
+    const resolvedEarnedTierLabel = resolveEarnedTierLabel(member, earnedTierLabel);
+    const resolvedEarnedTierColor = sanitizeEarnedTierColor(
+        earnedTierColor !== undefined ? earnedTierColor : member?.earned_tier_color,
+    );
     const portraitUrl = useMemo(
         () => (isCr80 && includePhoto ? resolveCardPortraitUrl(member) : ''),
         [isCr80, includePhoto, member],
@@ -423,6 +473,8 @@ export default function MemberCard({
                 density: resolvedDensity,
                 copies: resolvedCopies,
                 includePhoto: Boolean(includePhoto),
+                earnedTierLabel: resolvedEarnedTierLabel,
+                earnedTierColor: resolvedEarnedTierColor,
             });
             return;
         }
@@ -434,6 +486,8 @@ export default function MemberCard({
             density: resolvedDensity,
             copies: resolvedCopies,
             includePhoto: Boolean(includePhoto),
+            earnedTierLabel: resolvedEarnedTierLabel,
+            earnedTierColor: resolvedEarnedTierColor,
         });
         if (!html) return;
 
@@ -499,6 +553,15 @@ export default function MemberCard({
     const displayTier = String(member.membership_tier || member.role || 'Member').replace(/_/g, ' ');
     const previewBg = isDark ? '#000000' : '#FFFFFF';
     const previewFg = isDark ? '#FFFFFF' : '#000000';
+    const earnedAccent = resolvedEarnedTierColor || '#1054AE';
+    const previewCardStyle = {
+        background: previewBg,
+        color: previewFg,
+        fontFamily: 'Arial, Helvetica, sans-serif',
+        ...(resolvedEarnedTierLabel && resolvedEarnedTierColor
+            ? { borderColor: resolvedEarnedTierColor, boxShadow: `inset 0 0 0 2px ${resolvedEarnedTierColor}` }
+            : {}),
+    };
 
     return (
         <div className="inline-block w-full max-w-[340px]">
@@ -507,8 +570,9 @@ export default function MemberCard({
                 ref={cardRef}
                 data-card-theme={resolvedTheme}
                 data-card-format={isCr80 ? 'cr80' : '80mm'}
+                data-earned-tier={resolvedEarnedTierLabel || undefined}
                 className={`w-full ${isCr80 ? 'aspect-[86/54]' : 'aspect-[62/48]'} rounded-xl overflow-hidden shadow-2xl border-2 border-[#445E77] px-3 py-3 flex flex-col justify-between text-center`}
-                style={{ background: previewBg, color: previewFg, fontFamily: 'Arial, Helvetica, sans-serif' }}
+                style={previewCardStyle}
             >
                 {/* Full-Width Member Name */}
                 <div
@@ -571,15 +635,41 @@ export default function MemberCard({
                             >
                                 {displayTier}
                             </div>
+                            {resolvedEarnedTierLabel ? (
+                                <div
+                                    data-testid="member-card-earned-tier"
+                                    className="w-full text-[9px] font-black uppercase tracking-wide py-0.5 px-1 rounded text-center truncate"
+                                    style={{
+                                        border: `1.5px solid ${earnedAccent}`,
+                                        background: isDark ? '#0A1829' : '#F2F7FF',
+                                        color: previewFg,
+                                    }}
+                                >
+                                    {resolvedEarnedTierLabel}
+                                </div>
+                            ) : null}
                         </div>
                     ) : (
-                        <div className="w-full min-w-0 overflow-hidden flex items-center justify-center">
+                        <div className={`w-full min-w-0 overflow-hidden flex ${resolvedEarnedTierLabel ? 'flex-col gap-1.5' : ''} items-center justify-center`}>
                             <div
                                 className="w-full text-[11px] font-black uppercase tracking-wide py-1.5 px-1 rounded text-center truncate"
                                 style={{ border: `2px solid ${previewFg}`, color: previewFg }}
                             >
                                 {displayTier}
                             </div>
+                            {resolvedEarnedTierLabel ? (
+                                <div
+                                    data-testid="member-card-earned-tier"
+                                    className="w-full text-[9px] font-black uppercase tracking-wide py-1 px-1 rounded text-center truncate"
+                                    style={{
+                                        border: `1.5px solid ${earnedAccent}`,
+                                        background: isDark ? '#0A1829' : '#F2F7FF',
+                                        color: previewFg,
+                                    }}
+                                >
+                                    {resolvedEarnedTierLabel}
+                                </div>
+                            ) : null}
                         </div>
                     )}
                 </div>

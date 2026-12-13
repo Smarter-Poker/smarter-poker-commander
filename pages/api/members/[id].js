@@ -334,7 +334,7 @@ async function handleGet(req, res, id, staff) {
       member: {
         ...safeMember,
         effective_photo_url: effectivePhotoUrl,
-        ...(earned_rewards ? { earned_tier_label: earned_rewards.tier_label } : {}),
+        ...(earned_rewards ? { earned_tier_label: earned_rewards.tier_label, earned_tier_color: earned_rewards.tier_color } : {}),
       },
       ...(earned_rewards ? { earned_rewards } : {}),
       linked_profile,
