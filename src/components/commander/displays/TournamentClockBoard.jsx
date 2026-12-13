@@ -34,23 +34,27 @@ function ordinal(value) {
 // Presentation only: the owning clock supplies its confirmed time and amounts.
 // Identical markup is used by the real TV and the saved-theme preview.
 export default function TournamentClockBoard({ countdown, level, status, totalEntries, playersRemaining,
-  averageStack, totalChips, blinds, ante, nextRound, registration, progress = 0,
+  averageStack, totalChips, blinds, ante, nextRound, nextRoundTitle, registration, progress = 0,
   prizePool, payouts = [], nextBreak, colorUp, leaders = [], qr, onTimerClick,
   showPrizePool = true, showPayouts = true, denominations, payoutPage = 0, tr = (s) => s }) {
   const top10 = leaders.slice(0, 10);
+  const timerText = String(countdown);
+  // Allocate room for the wide tabular digits and colons in longer times.
+  const timerWidth = [...timerText].reduce((width, char) => width + (char === ':' ? 0.35 : 0.62), 0);
+  const longTimer = timerText.length >= 5;
   const anteLabel = typeof ante === 'string' ? (/^BBA\s+/.test(ante) ? <><span>{tr('Big Blind Ante')}</span> {ante.replace(/^BBA\s+/, '')}</> : ante) : ante;
   return <>
     <div className={styles.main} data-clock-board="premium">
       <aside className={styles.stats} aria-label="Tournament Statistics">
         {[['Total Entries', chips(totalEntries)], ['Players Remaining', chips(playersRemaining)], ['Average Stack', chips(averageStack)], ['Chips In Play', chips(totalChips)]].map(([label, value]) =>
-          <div className={styles.stat} key={label}><span>{tr(label)}</span><strong style={value.length > 9 ? { fontSize: `min(${32 / value.length}em, calc((100cqh - 2.28em) / 1.15))` } : undefined}>{value}</strong></div>)}
+          <div className={styles.stat} key={label}><span>{tr(label)}</span><strong style={value.length > 9 ? { fontSize: `min(${32 / value.length}em, calc((100cqh - 2.28em) / 1.02))` } : undefined}>{value}</strong></div>)}
       </aside>
       <section className={styles.center} aria-label="Clock And Current Blinds">
         <div className={styles.timeFrame} data-clock-section="timer">
           <div className={styles.level}>{tr(`Level ${level}`)}</div>
           {status && <div className={styles.status}>{status}</div>}
-          <div className={styles.timerWindow} style={String(countdown).length >= 5 ? { fontSize: `${87.5 / String(countdown).length}cqw` } : undefined}>
-            <div role="timer" aria-label="Tournament Countdown" className={styles.timer} onClick={onTimerClick}>{countdown}</div>
+          <div className={styles.timerWindow} style={longTimer ? { fontSize: `${87.5 / timerText.length}cqw` } : undefined}>
+            <div role="timer" aria-label="Tournament Countdown" className={styles.timer} style={longTimer ? { '--countdown-fit': `${100 / timerWidth}cqw` } : undefined} onClick={onTimerClick}>{countdown}</div>
           </div>
           {registration && <div className={styles.registration}>{registration}</div>}
           <div className={styles.progress} aria-label="Level Progress"><span style={{ width: `${Math.max(0, Math.min(100, progress))}%` }} /></div>
@@ -58,7 +62,7 @@ export default function TournamentClockBoard({ countdown, level, status, totalEn
         <div className={styles.blindsFrame} data-clock-section="blinds">
           <h2>{tr('Current Blinds')}</h2><strong className={styles.blinds} style={String(blinds).length > 11 ? { fontSize: `min(${68 / String(blinds).length}em, 38cqh)` } : undefined}>{blinds}</strong>
           {anteLabel && <div className={styles.ante}>{anteLabel}</div>}
-          {nextRound && <div className={styles.nextRound}>{nextRound}</div>}
+          {nextRound && <div className={styles.nextRound}>{nextRoundTitle && <h3>{nextRoundTitle}</h3>}{nextRound}</div>}
           {denominations}
         </div>
       </section>
@@ -91,7 +95,7 @@ export function ClockThemePreview({ theme, displayOptions = {}, venueName = 'Clu
   return <div className={styles.preview} style={{ ...clockThemeStyle(theme), ...(displayOptions.background_image_url ? { backgroundImage: `url(${displayOptions.background_image_url})`, backgroundSize: 'cover' } : {}) }} aria-label="Clock Theme Preview">
     <ClockDisplayHeader venueName={venueName} title="Tournament Preview" logo={venueLogo} fallbackLogo={venueFallbackLogo} />
     <TournamentClockBoard countdown="15:00" level={1} registration="Registration Open" totalEntries={128} playersRemaining={64} averageStack={30000} totalChips={1920000}
-      blinds="100 / 200" ante="BBA 200" nextRound={displayOptions.show_next_round === false ? null : 'Next Level 150 / 300 · BBA 300'} progress={25}
+      blinds="100 / 200" ante="BBA 200" nextRound={displayOptions.show_next_round === false ? null : '150 / 300 · BBA 300'} nextRoundTitle="Next Level" progress={25}
       prizePool={5000} payouts={[{place:1,amount:2500},{place:2,amount:1500},{place:3,amount:1000}]} nextBreak="60:00"
       showPrizePool={displayOptions.show_prize_pool !== false} showPayouts={displayOptions.show_payouts !== false}
       leaders={[{name:'Sample Player',chips:45000},{name:'Next Player',chips:40000}]} />
