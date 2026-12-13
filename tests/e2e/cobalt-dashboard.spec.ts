@@ -1929,7 +1929,7 @@ test.describe('shared Smarter.Poker header', () => {
         await drawer.locator('.cmd-menu-close, .standalone-approved-menu__close').click();
         await expect(drawer).toBeHidden();
       }
-      for (const path of ['/commander/kiosk?lock=1', '/commander/check-in/example', '/commander/waitlist/status/example', '/commander/tournaments/example/public']) {
+      for (const path of ['/commander/check-in/example', '/commander/waitlist/status/example', '/commander/tournaments/example/public']) {
         await page.goto(path, { waitUntil: 'domcontentloaded' });
         await expect(header).toHaveCount(1);
         await expect(header).toHaveAttribute('data-public-commander-header', '');
@@ -1939,6 +1939,7 @@ test.describe('shared Smarter.Poker header', () => {
       }
     }
     for (const path of [
+      '/commander/kiosk?lock=1',
       '/commander/displays/cashier-customer?venue_id=990001',
       '/commander/displays/tables?preview=1',
       '/commander/tournaments/example/clock-display?preview=1',
