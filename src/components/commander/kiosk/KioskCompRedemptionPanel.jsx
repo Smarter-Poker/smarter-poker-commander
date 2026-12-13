@@ -80,7 +80,7 @@ export default function KioskCompRedemptionPanel({
   staffHeader = '',
   venueName = '',
   onBack,
-  onStartCamera, cameraActive, videoRef, onStopCamera,
+  onStartCamera, cameraActive, cameraError, videoRef, onStopCamera,
 }) {
   const [scanInput, setScanInput] = useState('');
   const [lookingUp, setLookingUp] = useState(false);
@@ -126,6 +126,7 @@ export default function KioskCompRedemptionPanel({
   const handleLookup = useCallback(async (overrideRaw) => {
     const raw = parseCardPayload(overrideRaw !== undefined ? overrideRaw : scanInput);
     if (!raw || !venueId) return;
+    onStopCamera?.();
     setLookingUp(true);
     setError('');
     try {
@@ -154,7 +155,7 @@ export default function KioskCompRedemptionPanel({
     } finally {
       setLookingUp(false);
     }
-  }, [scanInput, venueId, authHeaders]);
+  }, [scanInput, venueId, authHeaders, onStopCamera]);
 
   const availableBalance = Math.round(asNumber(member?.comp_balance, 0) * 100) / 100;
   const parsedAmount = Math.round((parseFloat(amountInput) || 0) * 100) / 100;
@@ -358,9 +359,9 @@ export default function KioskCompRedemptionPanel({
         <div className="w-12 shrink-0" />
       </div>
 
-      {error && (
+      {(error || cameraError) && (
         <div role="alert" className="p-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/40 text-sm text-[#FCA5A5]">
-          {error}
+          {error || cameraError}
         </div>
       )}
 

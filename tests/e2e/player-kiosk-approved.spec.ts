@@ -158,4 +158,7 @@ test('account failure, denied camera and idle privacy recovery', async ({ page, 
   await page.clock.fastForward(61000);
   await expect(page.getByRole('heading', { name: 'Welcome To Club JAQK' })).toBeVisible();
   await expect(page.getByText('Alex Morgan')).toHaveCount(0);
+  await page.getByRole('button', { name: /^Redeem Points/ }).click();
+  await page.getByRole('button', { name: 'Scan Player Card', exact: true }).click();
+  await expect(page.locator('[data-player-kiosk]').getByRole('alert')).toContainText('Camera Access Denied');
 });

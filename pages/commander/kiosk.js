@@ -1341,6 +1341,7 @@ export default function MembershipKiosk() {
               onBack={reset}
               onStartCamera={startCameraScan}
               cameraActive={cameraActive}
+              cameraError={scanError}
               videoRef={videoRef}
               onStopCamera={stopCamera}
             />
