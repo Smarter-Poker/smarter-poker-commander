@@ -80,6 +80,7 @@ export async function sendMemberClubEmail({
   venueState = '',
   mode = 'invite',
   inviteUrl = '',
+  digitalPassUrl = '',
   clubUrl = `${HUB_BASE_URL}/hub/social-pages?tab=following`,
   profileEditUrl = `${HUB_BASE_URL}/hub/profile-edit`,
   sendEmailFn = sendCommanderEmail,
@@ -107,6 +108,16 @@ export async function sendMemberClubEmail({
   const safeCtaUrl = escapeHtml(ctaUrl);
   const safeClubUrl = escapeHtml(clubUrl);
   const safeProfileUrl = escapeHtml(profileEditUrl);
+  const cleanDigitalPassUrl = typeof digitalPassUrl === 'string' && /^https?:\/\/[^\s<>'"]+$/i.test(digitalPassUrl.trim())
+    ? digitalPassUrl.trim()
+    : '';
+  const safeDigitalPassUrl = cleanDigitalPassUrl ? escapeHtml(cleanDigitalPassUrl) : '';
+  const passBlockHtml = safeDigitalPassUrl
+    ? `\n      <div style="margin:18px 0 0;padding:14px 18px;background:#040D18;border:1px solid #445E77;border-radius:10px;text-align:center;">
+        <div style="font-size:12px;letter-spacing:0.8px;text-transform:uppercase;color:#9FB3C8;font-weight:700;margin-bottom:8px;">DIGITAL CLUB MEMBER PASS</div>
+        <a href="${safeDigitalPassUrl}" style="display:inline-block;padding:10px 20px;background:#1A365D;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:14px;border-radius:8px;border:1px solid #445E77;">Open Your Digital Member Pass</a>
+      </div>`
+    : '';
 
   const bodyCopy = isInvite
     ? `Welcome To <strong>${safeClub}</strong>${safeLocation ? ` (${safeLocation})` : ''}! Your Club Membership Is Active. Create Your Free Smarter.Poker Account Using The Link Below To Stay Automatically Connected To <strong>${safeClub}</strong>, Receive Live Waitlist &amp; Tournament Alerts, And Customize Your Profile Picture Anytime.`
@@ -126,7 +137,7 @@ export async function sendMemberClubEmail({
       <p style="margin:0 0 22px;font-size:15px;line-height:1.6;color:#BDD0E2;">${bodyCopy}</p>
       <div style="margin:24px 0;text-align:center;">
         <a href="${safeCtaUrl}" style="display:inline-block;padding:13px 26px;background:#0C55C0;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:15px;border-radius:10px;">${ctaLabel}</a>
-      </div>
+      </div>${passBlockHtml}
       <div style="margin-top:18px;padding-top:16px;border-top:1px solid #445E77;font-size:13px;color:#9FB3C8;line-height:1.6;">
         ${isInvite
           ? `After Creating Your Account You Will Automatically Be Connected To <strong>${safeClub}</strong> And Can Change Your Profile Picture At <a href="${safeProfileUrl}" style="color:#F2F7FF;">Smarter.Poker Profile Settings</a>.`
@@ -140,9 +151,10 @@ export async function sendMemberClubEmail({
 </body>
 </html>`;
 
+  const passLineText = cleanDigitalPassUrl ? `\nDigital Member Pass: ${cleanDigitalPassUrl}` : '';
   const text = isInvite
-    ? `Hi ${firstName || 'Player'},\n\nWelcome To ${venueName || 'Your Poker Club'}! Your Club Membership Is Active.\n\nCreate Your Free Smarter.Poker Account To Auto-Connect To ${venueName || 'Your Club'} And Update Your Profile Picture:\n${ctaUrl}\n`
-    : `Hi ${firstName || 'Player'},\n\n${venueName || 'Your Poker Club'} Has Been Automatically Added To Your Smarter.Poker Account.\n\nUpdate Your Profile Picture: ${profileEditUrl}\nView Your Clubs: ${clubUrl}\n`;
+    ? `Hi ${firstName || 'Player'},\n\nWelcome To ${venueName || 'Your Poker Club'}! Your Club Membership Is Active.\n\nCreate Your Free Smarter.Poker Account To Auto-Connect To ${venueName || 'Your Club'} And Update Your Profile Picture:\n${ctaUrl}${passLineText}\n`
+    : `Hi ${firstName || 'Player'},\n\n${venueName || 'Your Poker Club'} Has Been Automatically Added To Your Smarter.Poker Account.\n\nUpdate Your Profile Picture: ${profileEditUrl}\nView Your Clubs: ${clubUrl}${passLineText}\n`;
 
   try {
     const senderOptions = {};
@@ -179,4 +191,12 @@ export async function sendMemberClubEmail({
     console.warn('[memberInviteEmail] email request failed:', err?.message || err);
     return { sent: false, reason: 'email_network_error' };
   }
+}
+
+export async function sendMemberWelcomeEmail(params = {}) {
+  return sendMemberClubEmail({ ...params, mode: 'invite' });
+}
+
+export async function sendMemberAccountConnectedEmail(params = {}) {
+  return sendMemberClubEmail({ ...params, mode: 'connected' });
 }

@@ -486,6 +486,7 @@ describe('Wave J.4 — Repo-Wide API Security, Rate-Limit, Cache-Control & Dead-
     'pages/api/onboarding/request.js',
     'pages/api/promotions/active.js',
     'pages/api/public/embed-feed.js',
+    'pages/api/public/member-prefill.js',
     'pages/api/public/stream-table.js',
     'pages/api/public/venue-live-snapshot.js',
     'pages/api/public/venue-offerings.js',

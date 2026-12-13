@@ -18,3 +18,26 @@ export function startingMembershipTier(rawTier, expiresAt) {
   if (TIME_PLAN_TIERS.has(tier) && expiresAt) return tier;
   return NO_PLAN_TIER;
 }
+
+// Account standing also governs non-plan activities. A usable account alone
+// does not establish a current membership period.
+export function membershipPlanStatus(member, now = Date.now()) {
+  const status = member?.membership_status;
+  if (status !== 'active') return status;
+  const tier = member.membership_tier;
+  if (!TIME_PLAN_TIERS.has(tier) && tier !== 'vip') return null;
+  if (member.membership_expires) {
+    const end = Date.parse(member.membership_expires);
+    if (!Number.isFinite(end)) return 'inactive';
+    if (end <= now) return 'expired';
+  } else if (TIME_PLAN_TIERS.has(tier)) {
+    return 'inactive';
+  }
+  return 'active';
+}
+
+export function filterCurrentPlans(query, nowIso, expiringSoon) {
+  const plans = query.eq('membership_status', 'active').in('membership_tier', [...TIME_PLAN_TIERS, 'vip']);
+  if (expiringSoon) return plans.gt('membership_expires', nowIso);
+  return plans.or(`membership_expires.gt.${nowIso},and(membership_expires.is.null,membership_tier.eq.vip)`);
+}

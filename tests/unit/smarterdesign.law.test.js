@@ -38,7 +38,7 @@ const route = (file) => '/' + relative('pages', file).replace(/\.js$/, '').repla
 // tablets, public check-in / tournament screens, sign-in and onboarding.
 const HEADERLESS = new Set([
   '/commander', '/commander/login', '/commander/choose-club', '/commander/register', '/commander/onboarding',
-  '/commander/kiosk', '/commander/lobby', '/commander/tv', '/commander/check-in/[code]', '/commander/my-promos', '/commander/verify-receipt', '/commander/pass/[token]',
+  '/commander/kiosk', '/commander/lobby', '/commander/tv', '/commander/check-in/[code]', '/commander/my-promos', '/commander/verify-receipt', '/commander/pass/[token]', '/commander/prefill',
   '/commander/dealer/[tableNumber]', '/commander/player/[tableNumber]',
   '/commander/tablet/[tableNumber]', '/commander/table/[id]',
   '/commander/waitlist/status/[id]',
@@ -89,7 +89,7 @@ describe('#SMARTERDESIGN image headers', () => {
     }
     expect(PAGE_HEADERS['/commander/table-assignments'].toolSeal).toBe('table-assignments');
     expect(PAGE_HEADERS['/commander/displays'].toolSealByTitle['Tournament Clocks']).toBe('displays-filter-clock');
-    expect(PAGE_HEADERS['/commander/leagues'].toolSealByTitle['Free Rolls']).toBe('leagues-tab-freerolls');
+    expect(PAGE_HEADERS['/commander/freerolls'].toolSeal).toBe('leagues-tab-freerolls');
     for (const route of ['members', 'cashier']) expect(PAGE_HEADERS['/commander/' + route].toolSeal).toBeUndefined();
   });
 

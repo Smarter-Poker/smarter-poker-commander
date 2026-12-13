@@ -25,3 +25,21 @@ describe('member directory reads and exports', () => {
     await expect(collectMemberExport(fetchPage, 2)).rejects.toThrow('Roster Changed');
   });
 });
+
+describe('membership badges', () => {
+  it.each([
+    ['standard', 'active', null, null],
+    ['standard', 'active', '2099-01-01', null],
+    ['standard', 'suspended', null, 'suspended'],
+    ['standard', 'banned', null, 'banned'],
+    ['weekly', 'active', null, 'inactive'],
+    ['monthly', 'active', '2026-01-01', 'expired'],
+    ['monthly', 'active', '2026-02-01', 'active'],
+    ['vip', 'active', null, 'active'],
+    ['gold', 'active', null, null],
+  ])('%s account %s expiring %s', async (tier, status, expires, expected) => {
+    const { membershipPlanStatus } = await import('../../src/lib/commander/memberDefaults');
+    const member = { membership_status: status, membership_tier: tier, membership_expires: expires };
+    expect(membershipPlanStatus(member, Date.parse('2026-01-01'))).toBe(expected);
+  });
+});

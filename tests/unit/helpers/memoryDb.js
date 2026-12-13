@@ -55,7 +55,67 @@ export function createMemoryDb(seed = {}) {
   installTournamentPayouts(db);
   installPhase4AtomicRpcs(db);
 
-  const matches = (row, filters) => filters.every(([kind, col, val]) => {
+function splitPostgrestList(expr) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < expr.length; i += 1) {
+    const ch = expr[i];
+    if (ch === '(') depth += 1;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (ch === ',' && depth === 0) {
+      parts.push(expr.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  const tail = expr.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+function evalPostgrestAtom(row, atom) {
+  const trimmed = String(atom || '').trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('and(') && trimmed.endsWith(')')) {
+    return splitPostgrestList(trimmed.slice(4, -1)).every((sub) => evalPostgrestAtom(row, sub));
+  }
+  if (trimmed.startsWith('or(') && trimmed.endsWith(')')) {
+    return splitPostgrestList(trimmed.slice(3, -1)).some((sub) => evalPostgrestAtom(row, sub));
+  }
+  const [c, op, ...rest] = trimmed.split('.');
+  if (op === 'not' && rest.length >= 2) {
+    const negOp = rest[0];
+    const negVal = rest.slice(1).join('.');
+    return !evalPostgrestAtom(row, `${c}.${negOp}.${negVal}`);
+  }
+  const v = rest.join('.');
+  if (op === 'eq') return String(row[c]) === v;
+  if (op === 'neq') return row[c] != null && String(row[c]) !== v;
+  if (op === 'like' || op === 'ilike') {
+    if (row[c] == null) return false;
+    const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.');
+    const re = new RegExp(`^${escaped}$`, op === 'ilike' ? 'i' : '');
+    return re.test(String(row[c]));
+  }
+  if (op === 'gt') return row[c] != null && row[c] > v;
+  if (op === 'gte') return row[c] != null && row[c] >= v;
+  if (op === 'lt') return row[c] != null && row[c] < v;
+  if (op === 'lte') return row[c] != null && row[c] <= v;
+  if (op === 'is' && v === 'null') return row[c] === null || row[c] === undefined;
+  return false;
+}
+
+function evalPgImatch(cell, pattern) {
+  if (cell === null || cell === undefined) return false;
+  const normalizedPattern = String(pattern || '').replace(/\[\[:space:\]\]/g, '\\s').replace(/\[:space:\]/g, '\\s');
+  try {
+    return new RegExp(normalizedPattern, 'i').test(String(cell));
+  } catch {
+    return String(cell).toLowerCase() === String(pattern).toLowerCase();
+  }
+}
+
+  const matches = (row, filters) => filters.every(([kind, col, val, extra]) => {
     const cell = typeof col === 'string' && col.startsWith('metadata->>')
       ? row.metadata?.[col.slice(11)]
       : typeof col === 'string' && col.startsWith('config->>')
@@ -74,24 +134,14 @@ export function createMemoryDb(seed = {}) {
     if (kind === 'gte') return cell >= val;
     if (kind === 'lte') return cell != null && cell <= val;
     if (kind === 'lt') return cell < val;
+    if (kind === 'filter') {
+      if (val === 'imatch') return evalPgImatch(cell, extra);
+      if (val === 'eq') return cell !== null && cell !== undefined && String(cell) === String(extra);
+      if (val === 'ilike') return typeof cell === 'string' && cell.toLowerCase() === String(extra).toLowerCase();
+      return true;
+    }
     if (kind === 'or') {
-      return String(col).split(',').some((part) => {
-        const [c, op, ...rest] = part.split('.');
-        const v = rest.join('.');
-        if (op === 'eq') return String(row[c]) === v;
-        if (op === 'like' || op === 'ilike') {
-          if (row[c] == null) return false;
-          const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.');
-          const re = new RegExp(`^${escaped}$`, op === 'ilike' ? 'i' : '');
-          return re.test(String(row[c]));
-        }
-        if (op === 'gt') return row[c] != null && row[c] > v;
-        if (op === 'gte') return row[c] != null && row[c] >= v;
-        if (op === 'lt') return row[c] != null && row[c] < v;
-        if (op === 'lte') return row[c] != null && row[c] <= v;
-        if (op === 'is' && v === 'null') return row[c] === null || row[c] === undefined;
-        return false;
-      });
+      return splitPostgrestList(String(col)).some((part) => evalPostgrestAtom(row, part));
     }
     return true;
   });
@@ -174,6 +224,7 @@ export function createMemoryDb(seed = {}) {
       eq(c, v) { ctx.filters.push(['eq', c, v]); return b; },
       neq(c, v) { ctx.filters.push(['neq', c, v]); return b; },
       ilike(c, v) { ctx.filters.push(['ilike', c, v]); return b; },
+      filter(c, op, v) { ctx.filters.push(['filter', c, op, v]); return b; },
       in(c, v) { ctx.filters.push(['in', c, v]); return b; },
       is(c, v) { ctx.filters.push(['is', c, v]); return b; },
       or(v) { ctx.filters.push(['or', v]); return b; },

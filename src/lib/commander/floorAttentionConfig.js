@@ -10,6 +10,12 @@ export function extractTabletOps(source) {
   return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
 }
 
+export function extractIdSecurity(source) {
+  if (!source || typeof source !== 'object') return null;
+  const raw = source.id_security ?? source.desk_customization?.id_security;
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+}
+
 // Per-room switches (Settings, Waitlist & Floor). A switch that was never
 // saved is ON. Floor Calls, Dealer Coverage and Must-Move are always on.
 export const FLOOR_ALERT_SWITCHES = [

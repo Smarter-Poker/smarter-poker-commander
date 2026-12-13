@@ -7,7 +7,8 @@ async function directoryFixture(context: BrowserContext, baseURL: string | undef
   if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin)) throw Error('Members tests require a local application');
   const rows = Array.from({ length: 50 }, (_, index) => ({
     id: String(index + 1), first_name: 'Alexandria', last_name: 'MontgomeryWorthington' + index,
-    membership_status: 'active', membership_tier: 'yearly', member_number: 'QA-' + index,
+    membership_status: 'active', membership_tier: index === 0 ? 'standard' : 'yearly',
+    membership_expires: index === 0 ? null : '2099-01-01T00:00:00Z', member_number: 'QA-' + index,
     time_balance_minutes: 326041, comp_balance: 1234567.89,
   }));
   const queries: string[] = [];
@@ -65,7 +66,8 @@ test('a failed roster read shows Retry, recovers, and respects the staff role', 
   await expect(page.getByRole('button', { name: 'Add Member', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'More Tools' }).click();
   await expect(page.getByRole('button', { name: 'Import CSV' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Counter Pre-Fill QR' })).toBeVisible();
 });
 
 // A sticky toolbar can make Playwright scroll a control further before the
@@ -90,6 +92,9 @@ for (const width of [320, 390, 1440]) {
       const url = new URL(response.url());
       return url.pathname === '/api/commander/members' && url.searchParams.get('search') === 'Alexandria';
     });
+    const noPlan = page.locator(width < 768 ? '[data-member-card="1"]' : '[data-member-row="1"]');
+    await expect(noPlan.getByText('No Plan', { exact: true })).toBeVisible();
+    await expect(noPlan.getByText('Active', { exact: true })).toHaveCount(0);
     await search.fill('Alexandria');
     await searched;
     const active = page.getByLabel('Member View');
@@ -112,6 +117,7 @@ for (const width of [320, 390, 1440]) {
     }
     await active.selectOption('active');
     await expect.poll(() => new URLSearchParams(queries.at(-1)).get('status')).toBe('active');
+    expect(new URLSearchParams(queries.at(-1)).get('current_plan')).toBe('true');
     await expect.poll(() => new URLSearchParams(queries.at(-1)).get('search')).toBe('Alexandria');
     await page.getByLabel('Filter Test Data').selectOption('hide');
     await page.getByRole('button', { name: 'Next', exact: true }).click();
