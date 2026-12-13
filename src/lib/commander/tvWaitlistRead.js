@@ -1,0 +1,58 @@
+import { activeDeskWaitlist } from './activeDeskWaitlist';
+import { deadlineElapsed } from './waitlistDeadline';
+import { withCalledTables } from './waitlistCalledTables';
+import { withLiveWaits } from './waitEstimate';
+import { remoteHoldMinutes, isRemoteHoldOverdue, withHoldExpiry, entrySource } from './remoteHold';
+import { hasPublicWaitlist } from './publicWaitlistAccess';
+import { shortDisplayName } from './deviceCredential';
+import { annotateRunningNow, onlyRunningWindowed } from './promotionSchedule';
+import { venueTimeZone } from './businessDate';
+
+const DESK_DISPLAY_KEYS = ['headerColor', 'accentColor', 'bgColor', 'cardBgColor', 'textColor', 'borderColor', 'logoUrl', 'tickerMessage', 'gameTypes', 'playerFontSize', 'waitlistTheme'];
+const QUEUE_DISPLAY_KEYS = ['id', 'game_type', 'stakes', 'position', 'status', 'signup_method', 'created_at', 'called_at', 'last_called_at', 'call_count', 'call_expires_at', 'checked_in_at', 'hold_expires_at', 'called_table_number', 'place_in_line', 'live_wait_minutes'];
+const pick = (row, keys) => Object.fromEntries(keys.filter(key => row?.[key] !== undefined).map(key => [key, row[key]]));
+
+/** Read-only projection for a verified, same-room TV. Never returns staff settings or player contacts. */
+export async function readTvWaitlistSettings(db, venueId) {
+  const [settings, venue] = await Promise.all([
+    db.from('commander_venue_settings').select('show_player_names_on_display, auto_refresh_interval, desk_customization').eq('venue_id', venueId).maybeSingle(),
+    db.from('poker_venues').select('id, name, timezone, is_active, is_suppressed, canonical_venue_id').eq('id', venueId).maybeSingle(),
+  ]);
+  if (settings.error) throw settings.error;
+  if (venue.error) throw venue.error;
+  if (!venue.data) throw new Error('TV Venue Not Found');
+  const row = settings.data || {};
+  return {
+    settings: {
+      venue_profile: { id: venue.data.id, name: venue.data.name, public_waitlist_available: hasPublicWaitlist(venue.data) },
+      show_player_names_on_display: row.show_player_names_on_display === true,
+      auto_refresh_interval: row.auto_refresh_interval,
+      desk_customization: pick(row.desk_customization || {}, DESK_DISPLAY_KEYS),
+    },
+    holdMinutes: remoteHoldMinutes(row),
+    timeZone: venueTimeZone(venue.data),
+  };
+}
+
+export async function readTvWaitlistBoard(db, venueId) {
+  const [{ settings, holdMinutes, timeZone }, tables, list, promotions, announcements] = await Promise.all([
+    readTvWaitlistSettings(db, venueId),
+    db.from('commander_tables').select('id, table_number, game_type, stakes, status, current_game_id').eq('venue_id', venueId).order('table_number'),
+    activeDeskWaitlist(db, venueId),
+    db.from('commander_promotions').select('*').eq('venue_id', venueId).eq('status', 'active').limit(100),
+    db.from('commander_club_announcements').select('id, title, message, starts_at, expires_at, target_all').eq('venue_id', venueId).order('created_at', { ascending: false }).limit(100),
+  ]);
+  for (const result of [tables, list, promotions, announcements]) if (result.error) throw result.error;
+  const now = Date.now();
+  const active = (list.data || []).filter(row => !deadlineElapsed(row, now) && !isRemoteHoldOverdue(row, holdMinutes, now));
+  const rows = withHoldExpiry(await withCalledTables(db, venueId, await withLiveWaits(db, venueId, active)), holdMinutes);
+  return {
+    settings,
+    tables: tables.data || [],
+    waitlist: rows.map(row => ({ ...pick(row, QUEUE_DISPLAY_KEYS), signup_method: entrySource(row), player_name: settings.show_player_names_on_display ? row.player_name : shortDisplayName(row.player_name) })),
+    promotions: onlyRunningWindowed(annotateRunningNow(promotions.data || [], new Date(now), timeZone))
+      .filter(row => row.is_active !== false && !['ended', 'not_started'].includes(row.window?.reason))
+      .map(row => pick(row, ['id', 'name', 'promotion_type', 'prize_value', 'status', 'is_active'])),
+    announcements: (announcements.data || []).filter(row => row.target_all !== false && (!row.starts_at || Date.parse(row.starts_at) <= now) && (!row.expires_at || Date.parse(row.expires_at) > now)),
+  };
+}

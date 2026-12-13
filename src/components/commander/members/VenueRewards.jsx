@@ -17,12 +17,14 @@ const TIER_PLATE = {
 
 function TierPlate({ tier, detail }) {
   const plate = TIER_PLATE[tier] || TIER_PLATE.Standard;
+  const isDarkPlate = tier !== 'Standard';
   return (
     <li
       className="min-w-0 rounded-md border border-[#445E77] px-3 py-2 text-center"
-      style={{ background: plate.background, boxShadow: 'var(--sd-key-depth)', color: plate.color }}
+      data-dark-surface={isDarkPlate ? '' : undefined}
+      style={{ background: plate.background, boxShadow: 'var(--sd-key-depth)', color: isDarkPlate ? plate.color : 'var(--sd-text, #BDD0E2)' }}
     >
-      <span className="block text-lg font-bold uppercase tracking-wider" style={{ fontFamily: 'var(--sd-type)', textShadow: '0 1px 0 #01050D' }}>{tier}</span>
+      <span className="block text-lg font-bold uppercase tracking-wider" style={{ fontFamily: 'var(--sd-type)', textShadow: isDarkPlate ? '0 1px 0 #01050D' : 'var(--sd-text-shadow, 0 1px 0 #01050D)' }}>{tier}</span>
       {detail && <span className="block text-xs font-semibold">{detail}</span>}
     </li>
   );

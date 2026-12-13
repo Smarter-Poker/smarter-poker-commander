@@ -802,4 +802,223 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
 
     expect(pageErrors, 'uncaught page errors across pop-ups').toEqual([]);
   });
+
+  test('verifies Light Mode toggle in both hamburger drawers, sign-up preview, TV isolation, and WCAG contrast', async ({ page }) => {
+    test.setTimeout(120_000);
+    await seedMockStaffAndApis(page);
+
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(`${page.url()}: ${err.message}`));
+
+    if (AUDIT_SHOTS_DIR) mkdirSync(AUDIT_SHOTS_DIR, { recursive: true });
+
+    // 1. Toggle Light Mode via CommanderLayout hamburger drawer on Dashboard + verify persistence on reload
+    await page.goto('/commander/dashboard', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(400);
+    expect(await page.evaluate(() => document.documentElement.dataset.sdTheme)).toBe('dark');
+
+    const dashMenuBtn = page.locator('header.approved-global-header button[aria-label*="Menu" i]').first();
+    await expect(dashMenuBtn).toBeVisible({ timeout: 5_000 });
+    await dashMenuBtn.click();
+    const drawerToggle = page.locator('[data-theme-toggle]').first();
+    await expect(drawerToggle, 'ThemeModeToggle inside CommanderLayout hamburger menu').toBeVisible({ timeout: 5_000 });
+    if (AUDIT_SHOTS_DIR) {
+      await page.screenshot({ path: join(AUDIT_SHOTS_DIR, 'light_01_dark_drawer_toggle.png') });
+    }
+    await drawerToggle.locator('[data-theme-option="light"]').click();
+    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.sdTheme)).toBe('light');
+    expect(await page.evaluate(() => localStorage.getItem('smarter-poker-theme'))).toBe('light');
+    expect(await page.evaluate(() => document.querySelector('meta[name="theme-color"]')?.getAttribute('content'))).toBe('#E6EDF5');
+    // Verify instant crisp dark navy ink on inactive CommanderLayout drawer items (no white-on-white transition lag)
+    const drawerItemColor = await page.locator('.cmd-menu-panel .cmd-menu-item:not(.active):not(.danger)').first().evaluate((el) => getComputedStyle(el).color);
+    expect(drawerItemColor, 'CommanderLayout inactive menu item ink in Light Mode').toBe('rgb(11, 28, 46)');
+    if (AUDIT_SHOTS_DIR) {
+      await page.screenshot({ path: join(AUDIT_SHOTS_DIR, 'light_02_light_drawer_toggle.png') });
+    }
+    await page.keyboard.press('Escape');
+
+    // Reload and confirm zero-FOUC persistence in Light Mode
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(350);
+    expect(await page.evaluate(() => document.documentElement.dataset.sdTheme)).toBe('light');
+
+    // 2. Verify StandaloneGlobalHeader hamburger drawer also mounts ThemeModeToggle & toggles live
+    await page.goto('/commander/waitlist/desk', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(400);
+    expect(await page.evaluate(() => document.documentElement.dataset.sdTheme)).toBe('light');
+    const standaloneMenuBtn = page.locator('header.approved-global-header button[aria-label*="Menu" i]').first();
+    await expect(standaloneMenuBtn).toBeVisible({ timeout: 5_000 });
+    await standaloneMenuBtn.click();
+    const standaloneToggle = page.locator('[data-theme-toggle]').first();
+    await expect(standaloneToggle, 'ThemeModeToggle inside StandaloneGlobalHeader hamburger menu').toBeVisible({ timeout: 5_000 });
+    await standaloneToggle.locator('[data-theme-option="dark"]').click();
+    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.sdTheme)).toBe('dark');
+    await standaloneToggle.locator('[data-theme-option="light"]').click();
+    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.sdTheme)).toBe('light');
+    if (AUDIT_SHOTS_DIR) {
+      await page.screenshot({ path: join(AUDIT_SHOTS_DIR, 'light_03_standalone_drawer.png') });
+    }
+    await page.keyboard.press('Escape');
+
+    // 3. Light Mode visual + contrast contract across representative staff & public pages
+    const lightRoutes = [
+      '/commander/dashboard',
+      '/commander/members',
+      '/commander/membership-plans',
+      '/commander/waitlist/desk',
+      '/commander/tables',
+      '/commander/table-assignments',
+      '/commander/cashier',
+      '/commander/settings',
+      '/commander/room-presets',
+      '/commander/tournaments',
+      '/commander/dealers',
+      '/commander/register',
+    ];
+
+    const contrastFailures: string[] = [];
+    const lightVisualFailures: string[] = [];
+
+    for (const route of lightRoutes) {
+      await page.goto(route, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      await page.waitForTimeout(350);
+      const remindLater = page.getByRole('button', { name: 'Remind Me Later' });
+      if (await remindLater.isVisible().catch(() => false)) {
+        await remindLater.click().catch(() => {});
+      }
+
+      const activeTheme = await page.evaluate(() => document.documentElement.dataset.sdTheme);
+      expect(activeTheme, `${route} should render in Light Mode`).toBe('light');
+
+      const expectsHeader = Boolean(PAGE_HEADERS[route]) && !page.url().includes('/pin-entry');
+      const audit = await runVisualAuditOnPage(page, `${route}#light`, expectsHeader, expectsNoGlobalHeader(route));
+      if (audit.babyBlueViolations.length > 0) lightVisualFailures.push(`${route} [light] baby-blue: ${JSON.stringify(audit.babyBlueViolations)}`);
+      if (audit.gradientViolations.length > 0) lightVisualFailures.push(`${route} [light] 2-stop gradient: ${JSON.stringify(audit.gradientViolations)}`);
+      if (audit.compositeInputViolations.length > 0) lightVisualFailures.push(`${route} [light] composite input: ${JSON.stringify(audit.compositeInputViolations)}`);
+      if (audit.pulseSeamViolations.length > 0) lightVisualFailures.push(`${route} [light] pulse seam: ${JSON.stringify(audit.pulseSeamViolations)}`);
+
+      // Automated Light Mode text contrast audit (catches invisible white-on-light or dark-on-dark text)
+      const invisibleHits = await page.evaluate(() => {
+        function parseRgb(str: string): [number, number, number, number] | null {
+          const m = str && str.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/);
+          if (!m) return null;
+          return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] !== undefined ? Number(m[4]) : 1];
+        }
+        function relLum(r: number, g: number, b: number): number {
+          const toLin = (c: number) => {
+            const s = c / 255;
+            return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+          };
+          return 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+        }
+        function effectiveBg(el: Element): [number, number, number] | null {
+          let cur: Element | null = el;
+          while (cur) {
+            const st = getComputedStyle(cur);
+            if (st.backgroundImage && st.backgroundImage.includes('linear-gradient')) {
+              // Sample the center stop (solid body of a satin control/panel) rather than the 0% top specular highlight
+              const allRgbs = [...st.backgroundImage.matchAll(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/g)]
+                .map((m) => [Number(m[1]), Number(m[2]), Number(m[3]), m[4] !== undefined ? Number(m[4]) : 1] as [number, number, number, number])
+                .filter((c) => c[3] >= 0.5);
+              if (allRgbs.length > 0) {
+                const mid = allRgbs[Math.floor(allRgbs.length / 2)];
+                return [mid[0], mid[1], mid[2]];
+              }
+            }
+            const bg = parseRgb(st.backgroundColor);
+            if (bg && bg[3] >= 0.7) return [bg[0], bg[1], bg[2]];
+            cur = cur.parentElement;
+          }
+          return [228, 236, 245];
+        }
+
+        const hits: Array<{ text: string; tag: string; cls: string; fg: string; bg: string; ratio: string }> = [];
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        let node: Node | null;
+        while ((node = walker.nextNode())) {
+          const text = (node.nodeValue || '').trim();
+          if (text.length < 2) continue;
+          const el = node.parentElement;
+          if (!el) continue;
+          if (el.closest('header.approved-global-header, .cmd-sd-header, [data-dark-surface], [aria-hidden="true"], .sr-only')) continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.width < 2 || rect.height < 2) continue;
+          const st = getComputedStyle(el);
+          if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) < 0.2) continue;
+          const fg = parseRgb(st.color);
+          const bg = effectiveBg(el);
+          if (!fg || !bg || fg[3] < 0.4) continue;
+          const lf = relLum(fg[0], fg[1], fg[2]);
+          const lb = relLum(bg[0], bg[1], bg[2]);
+          const ratio = (Math.max(lf, lb) + 0.05) / (Math.min(lf, lb) + 0.05);
+          // Flag hard contrast failures (< 3.0) where white text leaked onto a light surface or dark text onto dark surface
+          if (ratio < 3.0 && hits.length < 12) {
+            hits.push({
+              text: text.slice(0, 40),
+              tag: el.tagName.toLowerCase(),
+              cls: (typeof el.className === 'string' ? el.className : '').slice(0, 60),
+              fg: st.color,
+              bg: `rgb(${bg[0]}, ${bg[1]}, ${bg[2]})`,
+              ratio: ratio.toFixed(2),
+            });
+          }
+        }
+        return hits;
+      });
+      if (invisibleHits.length > 0) {
+        contrastFailures.push(`${route} [light] low-contrast text: ${JSON.stringify(invisibleHits)}`);
+      }
+
+      if (AUDIT_SHOTS_DIR) {
+        const slug = route.replace(/^\//, '').replace(/[^a-zA-Z0-9-]+/g, '_');
+        await page.screenshot({ path: join(AUDIT_SHOTS_DIR, `light_page_${slug}.png`), fullPage: false });
+      }
+    }
+
+    // 4. Light Mode interactive Room Tools modal + Add Member modal screenshots & checks
+    await page.goto('/commander/dashboard', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(350);
+    const waitBtn = page.getByRole('button', { name: 'Open Waiting List & Player Management Tools', exact: true });
+    if (await waitBtn.isVisible().catch(() => false)) {
+      await waitBtn.click();
+      const dialog = page.getByRole('dialog', { name: 'Waiting List & Player Management', exact: true });
+      await expect(dialog).toBeVisible({ timeout: 5_000 });
+      if (AUDIT_SHOTS_DIR) {
+        await page.screenshot({ path: join(AUDIT_SHOTS_DIR, 'light_popup_room_tools_waitlist.png') });
+      }
+      await dialog.getByRole('button', { name: 'Close Tools' }).click();
+    }
+
+    // 5. Sign-Up (/commander/register) quick toggle switches Dark <-> Light live
+    await page.goto('/commander/register', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(300);
+    const regDarkBtn = page.locator('[data-register-theme-quick="dark"]');
+    const regLightBtn = page.locator('[data-register-theme-quick="light"]');
+    await expect(regDarkBtn).toBeVisible({ timeout: 5_000 });
+    await regDarkBtn.click();
+    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.sdTheme)).toBe('dark');
+    await regLightBtn.click();
+    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.sdTheme)).toBe('light');
+
+    // 6. TV Display isolation: defaults Dark even while staff device is Light, unless ?theme=light
+    await page.goto('/commander/displays/waitlist', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => document.documentElement.dataset.sdTheme)).toBe('dark');
+    await page.goto('/commander/displays/waitlist?theme=light', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => document.documentElement.dataset.sdTheme)).toBe('light');
+
+    // 7. Mobile 390px Light Mode screenshot on Dashboard
+    if (AUDIT_SHOTS_DIR) {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto('/commander/dashboard', { waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(350);
+      await page.screenshot({ path: join(AUDIT_SHOTS_DIR, 'light_mobile_390_dashboard.png'), fullPage: false });
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+
+    expect(lightVisualFailures, 'Light Mode visual contract failures').toEqual([]);
+    expect(contrastFailures, 'Light Mode contrast failures').toEqual([]);
+    expect(pageErrors, 'Light Mode uncaught page errors').toEqual([]);
+  });
 });

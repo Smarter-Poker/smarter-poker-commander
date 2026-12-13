@@ -10,6 +10,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Flame, ArrowRightLeft, Tag, Trophy } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { deviceCredentialHeaders } from '../../../lib/commander/deviceCredentialClient';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 
 export default function RoomBoardTickerStrip({ venueId, displayedHighHand = false, displayedJackpot = null }) {
@@ -18,8 +19,11 @@ export default function RoomBoardTickerStrip({ venueId, displayedHighHand = fals
   const load = useCallback(async () => {
     if (!venueId) return;
     try {
-      const res = await commanderFetch(`/api/commander/displays/room-board?venue_id=${encodeURIComponent(venueId)}`);
+      const headers = deviceCredentialHeaders(venueId, null);
+      const section = headers['x-device-credential'] ? '&section=supplement' : '';
+      const res = await commanderFetch(`/api/commander/displays/room-board?venue_id=${encodeURIComponent(venueId)}${section}`, { headers });
       const json = await res.json().catch(() => null);
+      if ([401, 403].includes(res.status)) setBoard(null);
       if (res.ok && json?.success) {
         const payload = apiData(json);
         if (payload && typeof payload === 'object' && !Array.isArray(payload)) {

@@ -3,10 +3,16 @@ import { createClient } from '../../src/lib/supabaseServerClient';
 import Stripe from 'stripe';
 import { checkMemoryRateLimit } from '../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
+import { normalizeThemeChoice, normalizeVenueThemeConfig } from '@smarter-poker/commander-shared/lib/commander/themeMode';
+
+export function buildInitialVenueThemeConfig(rawTheme) {
+  return normalizeVenueThemeConfig({ default_theme: normalizeThemeChoice(rawTheme) });
+}
 import { COMMANDER_FREE_MODE } from '../../src/lib/commander/tierConfig';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { signupNetworkRefusal } from '../../src/lib/commander/signupNetwork';
 import { noteWrite } from '../../src/lib/commander/writeGuard';
+import { setDeskKey } from '../../src/lib/commander/deskCustomizationWrite';
 import { callBilling } from '../../src/lib/commander/billingRelay';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { verifyPhoneProof } from '../../src/lib/commander/phoneProof';
@@ -141,7 +147,7 @@ export async function resolveVenueClaim(sb, { name, address, callerId }) {
 // exhausted the function's memory. The Register page offers 1 to 200 tables.
 export const MAX_REGISTER_TABLES = 200;
 const REGISTER_TEXT_LIMITS = Object.freeze({
-  name: 120, address: 200, city: 80, state: 40, zip: 20, phone: 40, email: 254, website: 300,
+  name: 120, address: 200, city: 80, state: 40, zip: 20, phone: 40, email: 254, website: 300, defaultTheme: 16,
 });
 
 /** Error message for an out-of-bounds registration form, or null. Pure. */
@@ -717,6 +723,30 @@ export default async function handler(req, res) {
           }
         } catch (e) {
           console.warn('Table auto-provision error (non-critical):', e.message);
+        }
+      }
+
+      // ─── 5.6 Initial venue appearance / theme preference (best-effort) ──
+      // Only seed theme_config when creating or claiming a new room; never
+      // overwrite an already-owned room's saved theme/kiosk/display/schedule
+      // overrides on re-registration. Writes go through the row-locked atomic
+      // fn_commander_desk_patch RPC (setDeskKey) so sibling desk_customization
+      // keys (credentials, pins, vault/markers/fills) can never be clobbered.
+      const isExistingOwnedVenue = Boolean(existingVenue && claim?.owned);
+      const rawDefaultTheme = typeof clubInfo?.defaultTheme === 'string' ? clubInfo.defaultTheme.trim() : '';
+      if (!isExistingOwnedVenue && rawDefaultTheme && venueId) {
+        try {
+          const requestedDefaultTheme = normalizeThemeChoice(rawDefaultTheme);
+          const initialThemeConfig = buildInitialVenueThemeConfig(requestedDefaultTheme);
+          const themeWriteResult = await setDeskKey(getSupabase(), {
+            venueId,
+            path: ['tc_config', 'theme_config'],
+            value: initialThemeConfig,
+            updatedBy: userId,
+          });
+          noteWrite(themeWriteResult, 'create-subscription:commander_venue_settings.theme_config', { venueId });
+        } catch (e) {
+          console.warn('[create-subscription] theme_config init failed (non-critical):', e?.message || e);
         }
       }
 

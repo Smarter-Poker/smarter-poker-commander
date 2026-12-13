@@ -53,7 +53,8 @@ const TOURNAMENT_COLUMNS = [
   'guaranteed_pool', 'actual_start', 'scheduled_start', 'payout_structure',
   'bounty_amount', 'actual_prizepool', 'paying_places', 'max_entries',
   'blind_structure', 'settings', 'current_level',
-  'is_multi_day', 'total_days', 'current_day', 'flight_label', 'resume_time'
+  'is_multi_day', 'total_days', 'current_day', 'flight_label', 'resume_time',
+  'poker_venues(name)'
 ].join(', ');
 
 const ENTRY_COLUMNS = [
@@ -730,6 +731,7 @@ export default async function handler(req, res) {
       data.tournament = {
             id: tournament.id,
             venue_id: tournament.venue_id,
+            venue_name: tournament.poker_venues?.name || '',
             name: tournament.name,
             status: tournament.status,
             tournament_type: tournament.tournament_type,

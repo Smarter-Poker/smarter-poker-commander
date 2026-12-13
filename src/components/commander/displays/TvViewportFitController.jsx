@@ -32,6 +32,7 @@ import {
   classifyTvRemoteKey,
   computeOverflowSafeScale,
   computeTvViewportFit,
+  measureTvVisibleViewport,
   isFullscreenActive,
   isNativeTvKiosk,
   isPreviewQuery,
@@ -51,6 +52,8 @@ import {
   resolveKeepAwakeMediaUrls,
 } from '../../../lib/commander/tvKeepAwake';
 
+import { shouldPreserveTvDocument } from '../../../lib/commander/tvFullscreenPolicy';
+
 const PROMPT_AUTO_HIDE_MS = 12000;
 const BLOCKED_NOTICE_HIDE_MS = 8000;
 const SETTLE_REFIT_DELAYS_MS = [150, 500];
@@ -62,16 +65,19 @@ function readLiveViewportSize(viewportEl) {
   if (typeof window === 'undefined') return { width: 0, height: 0 };
   const rect = viewportEl?.getBoundingClientRect?.();
   const vv = window.visualViewport;
-  return resolveVisibleViewportSize({
-    rectWidth: rect?.width || 0,
-    rectHeight: rect?.height || 0,
+  const visible = resolveVisibleViewportSize({
     visualWidth: vv?.width || 0,
     visualHeight: vv?.height || 0,
     innerWidth: window.innerWidth || 0,
     innerHeight: window.innerHeight || 0,
     clientWidth: document.documentElement?.clientWidth || 0,
     clientHeight: document.documentElement?.clientHeight || 0,
-    isBelowHeader: viewportEl?.dataset?.tvStageViewport === 'below-header',
+  });
+  return measureTvVisibleViewport(rect, {
+    width: visible.width,
+    height: visible.height,
+    offsetLeft: vv?.offsetLeft || 0,
+    offsetTop: vv?.offsetTop || 0,
   });
 }
 
@@ -241,8 +247,7 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
     if (window.scrollX !== 0 || window.scrollY !== 0) {
       try { window.scrollTo(0, 0); } catch { /* ignore */ }
     }
-
-    const { width, height } = readLiveViewportSize(viewportEl);
+    const { width, height, offsetX, offsetY } = readLiveViewportSize(viewportEl);
     if (width <= 0 || height <= 0) return;
 
     const orientation = readOrientation(canvasEl, queryOrientation);
@@ -251,7 +256,9 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
     const overscanPct = queryOverscan ? normalizeOverscanPct(queryOverscan) : meta.overscanPct;
     const isBelowHeader = viewportEl.dataset.tvStageViewport === 'below-header';
 
-    const fit = isBelowHeader && width >= 1920 && rotDeg === 0 && overscanPct === 0
+    const responsivePortrait = height > width && rotDeg === 0 && orientation !== 'portrait';
+    const safeInsetPx = isPreview || responsivePortrait ? 0 : 4 * Math.max(1, width / 1920, height / 1080);
+    const fit = isBelowHeader && safeInsetPx === 0 && width >= 1920 && rotDeg === 0 && overscanPct === 0
       ? {
           mode: 'native',
           scale: 1,
@@ -268,6 +275,7 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
           orientation,
           rotationDeg: rotDeg,
           overscanPct,
+          safeInsetPx,
           enabled: true,
         });
 
@@ -294,7 +302,7 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
       canvasEl.style.setProperty('--commander-public-viewport', `${fit.stageHeight}px`);
       canvasEl.style.width = `${fit.stageWidth}px`;
       canvasEl.style.height = `${fit.stageHeight}px`;
-      canvasEl.style.transform = fit.transform || `scale(${fit.scale})`;
+      canvasEl.style.transform = `translate(${offsetX}px, ${offsetY}px) ${fit.transform || `scale(${fit.scale})`}`;
       canvasEl.style.transformOrigin = '0 0';
     } else {
       canvasEl.style.removeProperty('--commander-public-viewport');
@@ -320,6 +328,7 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
         viewportWidth: width,
         viewportHeight: height,
         overscanPct: fit.overscanPct || 0,
+        safeInsetPx,
       });
       if (safe) {
         finalScale = safe.scale;
@@ -330,7 +339,7 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
         canvasEl.style.setProperty('--commander-public-viewport', `${safe.stageHeight}px`);
         canvasEl.style.width = `${safe.stageWidth}px`;
         canvasEl.style.height = `${safe.stageHeight}px`;
-        canvasEl.style.transform = safe.transform;
+        canvasEl.style.transform = `translate(${offsetX}px, ${offsetY}px) ${safe.transform}`;
         canvasEl.style.transformOrigin = '0 0';
       }
     }
@@ -354,6 +363,7 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
         scale: finalScale,
         rotationDeg: fit.rotationDeg || 0,
         overscanPct: fit.overscanPct || 0,
+        safeInsetPx,
         wakeLock: html.dataset.tvWakeLock || prev.wakeLock,
         lowPower,
         online: typeof navigator === 'undefined' ? true : navigator.onLine !== false,
@@ -367,7 +377,7 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
       viewport_w: width,
       viewport_h: height,
     });
-  }, [queryOrientation, queryRotation, queryOverscan, publishTelemetry]);
+  }, [queryOrientation, queryRotation, queryOverscan, publishTelemetry, isPreview]);
 
   const performAudioUnlock = useCallback(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -418,8 +428,8 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
       scheduleSettledFit();
       return true;
     }
-    const ok = await requestElementFullscreen(document.documentElement);
-    const nowFull = ok || isFullscreenActive(document, window);
+    await requestElementFullscreen(document.documentElement);
+    const nowFull = isFullscreenActive(document, window);
     if (nowFull) {
       markFullscreenLocked();
       setIsFullscreen(true);
@@ -503,7 +513,7 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
           isQuiet: !hasTakeover,
           dimmed: nextMeta.dimmed,
         });
-        if (check.shouldRefresh && check.dateKey) {
+        if (check.shouldRefresh && check.dateKey && !shouldPreserveTvDocument(document, window)) {
           try { localStorage.setItem(OVERNIGHT_REFRESH_STORAGE_KEY, check.dateKey); } catch { /* ignore */ }
           window.location.reload();
         }
@@ -745,6 +755,7 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
     const syncFullscreenState = () => {
       const full = isFullscreenActive(document, window);
       const exitedFromFullscreen = wasFullscreenRef.current && !full;
+      publishTelemetry({ fullscreen_recovery_required: !full && fullscreenLockedRef.current });
       setIsFullscreen(full);
       html.dataset.tvFullscreenState = full ? 'fullscreen' : 'windowed';
       if (full) {
