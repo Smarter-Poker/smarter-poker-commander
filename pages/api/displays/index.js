@@ -9,6 +9,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { denyUnlessRole, DISPLAY_ROLES } from '../../../src/lib/commander/roleGuard';
 import { cleanDeviceType, cleanDisplayMode, cleanRotationScreens, cleanDeviceName } from '../../../src/lib/commander/displayRegistration';
+import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -87,12 +88,14 @@ async function handleGet(req, res, staff) {
     if (error) throw error;
 
     const TWO_MINUTES = 2 * 60 * 1000;
-    const enriched = (displays || []).map(d => ({
-      ...d,
-      is_online: Boolean(
-        d.is_online && d.last_heartbeat && (Date.now() - new Date(d.last_heartbeat).getTime()) < TWO_MINUTES
-      )
-    }));
+    const enriched = (displays || [])
+      .filter((d) => !isInternalPairingRow(d))
+      .map(d => ({
+        ...d,
+        is_online: Boolean(
+          d.is_online && d.last_heartbeat && (Date.now() - new Date(d.last_heartbeat).getTime()) < TWO_MINUTES
+        )
+      }));
 
     return res.status(200).json({
       success: true,

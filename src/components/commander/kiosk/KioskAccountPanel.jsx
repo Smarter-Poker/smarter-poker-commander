@@ -7,6 +7,7 @@ import { SatinButton } from '../shared/Satin';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 
 const TABS = ['Overview', 'Visit History', 'Transactions', 'Personal Info'];
+const tabArt = { Overview: 'account-title', 'Visit History': 'history-companion', Transactions: 'transactions-companion', 'Personal Info': 'personal-companion' };
 const date = value => value ? new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Not Recorded';
 const number = value => Number.isFinite(Number(value)) ? Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 }) : 'Unavailable';
 const duration = value => { const minutes = Math.max(0, Number(value) || 0); return `${Math.floor(minutes / 60)} Hr ${Math.floor(minutes % 60)} Min`; };
@@ -52,19 +53,23 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, onF
   const edit = (key, value) => setProfile(current => ({ ...current, [key]: value }));
   return <div>
     <KioskIcon name="balances" className="kiosk-heading-icon" />
-    <h2 className="text-center font-bold">Check Balances</h2>
+    <h2 className={'reference-title ' + (error && !member ? 'unavailable-exception' : tabArt[tab])}>{error && !member ? 'Account Unavailable' : tab === 'Overview' ? 'Check Balances' : tab}</h2>
     {busy && !member && <p role="status" className="kiosk-message">Opening Your Account...</p>}
     {error && <p role="alert" className="kiosk-message">{error}</p>}
     {!member && !busy && <SatinButton variant="primary" className="w-full py-4" onClick={onRescan}>Scan Again</SatinButton>}
     {member && <>
-      <p className="text-center text-xl mt-4">{member.first_name} {member.last_name} · {member.member_number}</p>
-      <p className="text-center text-[#BDD0E2] mt-2">{member.membership_active ? 'Membership Active' : member.membership_payment_required ? 'Membership Payment Required' : `Membership ${titleCase(String(member.membership_status || 'inactive').replace(/_/g, ' '))}`}{member.membership_expires ? ` · Expires ${date(member.membership_expires)}` : ''}</p>
+      <div className="kiosk-identity"><p>{member.first_name} {member.last_name} · {member.member_number}</p>
+      <p>{member.membership_active ? 'Membership Active' : member.membership_payment_required ? 'Membership Payment Required' : `Membership ${titleCase(String(member.membership_status || 'inactive').replace(/_/g, ' '))}`}{member.membership_expires ? ` · Expires ${date(member.membership_expires)}` : ''}</p></div>
+      {tab === 'Overview' && <div className="kiosk-stats">{[['Prepaid Time Remaining', duration(member.time_balance_minutes)], ['Hours Played', number(data.rewards?.hours ?? member.total_hours_played) + ' Hr'], ['Reward Points', data.rewards ? number(data.rewards.points) : 'Unavailable'], ['Last Visit', member.last_visit ? new Date(member.last_visit).toLocaleDateString(undefined, { dateStyle: 'medium' }) : 'Not Recorded']].map(([label, value]) => <div key={label} className="kiosk-readout"><span>{label}</span><strong>{value}</strong></div>)}</div>}
       <div className="kiosk-tabs" role="tablist" aria-label="Account Sections">{TABS.map(label => <button key={label} type="button" role="tab" aria-selected={tab === label} aria-pressed={tab === label} id={`kiosk-tab-${label.replace(/ /g, '-')}`} aria-controls="kiosk-account-section" onClick={() => { setTab(label); setNotice(''); }}>{label}</button>)}</div>
       <section role="tabpanel" id="kiosk-account-section" aria-labelledby={`kiosk-tab-${tab.replace(/ /g, '-')}`}>
         {tab === 'Overview' && <>
-          <div className="kiosk-stats">{[['Prepaid Time Remaining', duration(member.time_balance_minutes)], ['Hours Played', number(data.rewards?.hours ?? member.total_hours_played) + ' Hr'], ['Reward Points', data.rewards ? number(data.rewards.points) : 'Unavailable'], ['Reward Credit Balance', '$' + number(member.comp_balance)], ['Last Visit', date(member.last_visit)], ['Total Visits', number(member.total_visits)], ['Member Since', date(member.created_at)]].map(([label, value]) => <div key={label} className="kiosk-readout"><span>{label}</span><strong>{value}</strong></div>)}</div>
+
           {data.sessions?.filter(session => ['active','paused','meal_break'].includes(session.status)).map(session => <div className="kiosk-readout" key={session.id}><span>Current Table {session.table_number} · Seat {session.seat_number}</span><strong>{session.status.replace(/_/g, ' ')} · {classifySeatTimeState(session).remaining_minutes == null ? 'Open Session' : duration(classifySeatTimeState(session).remaining_minutes) + ' Remaining'}</strong><p>Started {date(session.started_at)}. The Table Clock Shows Your Live Remaining Time.</p></div>)}
-          <SatinButton variant="primary" className="w-full py-4 mt-4" onClick={() => setTab('Personal Info')}>Edit Personal Info</SatinButton>
+          <h3 className="font-bold">Recent Visits</h3>
+          {data.visits?.length ? <ul className="kiosk-history">{data.visits.slice(0, 2).map(visit => <li key={visit.id} className="kiosk-readout">{date(visit.checked_in_at)}</li>)}</ul> : <p>{data.visits === null ? 'Visit History Is Unavailable' : 'No Check-Ins Recorded'}</p>}
+          <p className="kiosk-lifetime">Reward Credit Balance: ${number(member.comp_balance)} · Total Visits: {number(member.total_visits)} · Member Since: {date(member.created_at)}</p>
+
         </>}
         {tab === 'Visit History' && <>
           <h3 className="text-xl font-bold">Recent Visits And Table Sessions</h3>
@@ -85,7 +90,8 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, onF
       </section>
       {data.unavailable?.length > 0 && <p className="kiosk-message" role="status">Some History Is Unavailable: {data.unavailable.join(', ')}. Please See The Desk For More Details.</p>}
       {notice && <p role="status" className="kiosk-message">{notice}</p>}
-      <SatinButton variant="secondary" className="w-full py-4 mt-6" onClick={onFinish}>Finish And Sign Out</SatinButton>
+      <div className="kiosk-account-actions">{tab === 'Overview' && <SatinButton variant="primary" onClick={() => setTab('Personal Info')}>Edit Personal Info</SatinButton>}
+      <SatinButton variant="secondary" className="py-4" onClick={onFinish}>Finish And Sign Out</SatinButton></div>
     </>}
   </div>;
 }

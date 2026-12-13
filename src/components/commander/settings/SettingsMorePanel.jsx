@@ -2,7 +2,10 @@
  * SettingsMorePanel
  * Dynamically loaded (ssr: false) on the "Related Pages" tab of /commander/settings.
  */
+import dynamic from 'next/dynamic';
 import { ChevronRight } from 'lucide-react';
+
+const ScannerHardwarePanel = dynamic(() => import('./ScannerHardwarePanel'), { ssr: false });
 
 const RELATED_PAGES = [
   { label: 'Membership Plans', sub: 'Pricing For Daily, Weekly, Monthly And Yearly Access', href: '/commander/membership-plans' },
@@ -21,21 +24,24 @@ const RELATED_PAGES = [
 
 export default function SettingsMorePanel({ router, linkGridClass, linkTileClass }) {
   return (
-    <div className={linkGridClass}>
-      {RELATED_PAGES.map((item) => (
-        <button
-          type="button"
-          key={item.href}
-          onClick={() => router.push(item.href)}
-          className={`cmd-btn-secondary ${linkTileClass}`}
-        >
-          <span className="min-w-0">
-            <span className="block font-semibold text-white">{item.label}</span>
-            <span className="block text-xs text-[#BDD0E2]">{item.sub}</span>
-          </span>
-          <ChevronRight className="w-5 h-5 shrink-0 text-[#F2F7FF]" aria-hidden="true" />
-        </button>
-      ))}
-    </div>
+    <>
+      <div className={linkGridClass}>
+        {RELATED_PAGES.map((item) => (
+          <button
+            type="button"
+            key={item.href}
+            onClick={() => router.push(item.href)}
+            className={`cmd-btn-secondary ${linkTileClass}`}
+          >
+            <span className="min-w-0">
+              <span className="block font-semibold text-white">{item.label}</span>
+              <span className="block text-xs text-[#BDD0E2]">{item.sub}</span>
+            </span>
+            <ChevronRight className="w-5 h-5 shrink-0 text-[#F2F7FF]" aria-hidden="true" />
+          </button>
+        ))}
+      </div>
+      <ScannerHardwarePanel />
+    </>
   );
 }

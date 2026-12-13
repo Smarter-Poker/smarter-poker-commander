@@ -825,12 +825,13 @@ export default function CompSystem() {
     setSearchQuery, searching, searchResults, searchedQuery, setSearchResults, clearSelectedMember, selectedCategory,
     setSelectedCategory, compAmount, setCompAmount, membershipCost, setMembershipCost, timeMinutes, setTimeMinutes,
     membershipPlans, compLocation, setCompLocation, compNotes, setCompNotes, openPinModal, issueDisabled, awarding,
-    redeemError, setRedeemError, redeemedVoucher, printRedemptionVoucher, memberCompBalance, redeemCategory, setRedeemCategory,
+    redeemError, setRedeemError, redeemedVoucher, setRedeemedVoucher, printRedemptionVoucher, memberCompBalance, redeemCategory, setRedeemCategory,
     redeemAmount, setRedeemAmount, parsedRedeemAmt, redeemExceedsBalance, cashTimeUnavailable, redeemLocation, setRedeemLocation,
     redeemNotes, setRedeemNotes, redeemDisabled, redeeming, logSearch, setLogSearch, logDateFrom, setLogDateFrom, logDateTo,
     setLogDateTo, exportLogCsv, compLog, logFilter, setLogFilter, logTotal, voidedIdsSet, voidingId, logLimit, setLogLimit,
     router, setRateForm, setRateModalOpen, ratesLoading, compRates, venueTimeZone, successOverlay, pinContext, pinModalMeta,
     pinCode, setPinCode, pinError, setPinError, verifying, setPinContext, handlePinAuthorize, rateModalOpen, rateForm, rateSaving,
+    syncVenueId, fetchData, setToast,
   };
 
   return (

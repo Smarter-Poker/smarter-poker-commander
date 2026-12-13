@@ -47,6 +47,8 @@ import useClientNow from '../../src/hooks/useClientNow';
 import useDebounce from '../../src/hooks/useDebounce';
 import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
+import dynamic from 'next/dynamic';
+const TimeScanActionBar = dynamic(() => import('../../src/components/commander/time/TimeScanActionBar'), { ssr: false });
 
 const ACTIVE_STATUSES = ['active', 'paused', 'meal_break'];
 
@@ -155,6 +157,7 @@ export default function TimeBilling() {
   const [memberSearching, setMemberSearching] = useState(false);
   const [showMemberDropdown, setShowMemberDropdown] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [scannedTimeMember, setScannedTimeMember] = useState(null);
   const debouncedPlayerQuery = useDebounce(startForm.player_name, 250);
 
   const [now, setNow] = useClientNow({ asNumber: true });
@@ -231,6 +234,7 @@ export default function TimeBilling() {
         const scanned = apiData(json).member;
         if (res.ok && json?.success && scanned?.id) {
           const fullName = `${scanned.first_name || ''} ${scanned.last_name || ''}`.trim() || 'Member';
+          setScannedTimeMember(scanned);
           setStartForm((prev) => ({
             ...prev,
             player_name: fullName,
@@ -1158,6 +1162,25 @@ export default function TimeBilling() {
               </div>
             )}
           </div>
+
+          {/* 2-Second Exit Checkout & Quick Top-Up Bar on QR Scan */}
+          {scannedTimeMember && (
+            <TimeScanActionBar
+              scannedMember={scannedTimeMember}
+              activeSession={activeSessions.find((s) =>
+                (s.member_id && String(s.member_id) === String(scannedTimeMember.id)) ||
+                (String(s.player_name || '').trim().toLowerCase() === `${scannedTimeMember.first_name || ''} ${scannedTimeMember.last_name || ''}`.trim().toLowerCase())
+              ) || null}
+              busy={Boolean(actionBusyId || stopping)}
+              onStopSession={(s) => requestPinFor('stop', s)}
+              onPauseOrResume={(s, act) => handleSessionAction(s, act)}
+              onAddSixtyMinutes={(s) => handleSessionAction(s, 'add_time', {
+                minutes: 60,
+                deduct_prepaid: Boolean(s.member_id && (Number(s.time_allocated_minutes) > 0 || Number(s.member_time_balance_minutes) > 0)),
+              })}
+              onDismiss={() => setScannedTimeMember(null)}
+            />
+          )}
 
           {/* Active / Completed filter */}
           <div className="flex gap-2">

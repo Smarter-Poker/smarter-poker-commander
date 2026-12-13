@@ -6,7 +6,8 @@ import { advanceDealerString } from './push-string';
  * GET  /api/commander/dealers/rotations - Get current (and optional today history) rotations
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardWriteStaff, guardStaff } from '../../../src/lib/commander/auth';
+import { guardWriteStaff } from '../../../src/lib/commander/auth';
+import { guardStaffOrTvRead } from '../../../src/lib/commander/deviceCredential';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -63,7 +64,7 @@ async function getRotations(req, res) {
     });
   }
 
-  const staff = await guardStaff(req, res);
+  const staff = await guardStaffOrTvRead(req, res, getSupabase);
   if (!staff) return;
 
   if (denyCrossVenue(res, staff, { venue_id }, 'Dealer Rotations')) return;

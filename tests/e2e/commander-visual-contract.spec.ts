@@ -874,6 +874,7 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
       '/commander/tournaments',
       '/commander/dealers',
       '/commander/register',
+      '/commander/lobby',
     ];
 
     const contrastFailures: string[] = [];
@@ -1007,6 +1008,107 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
     await page.goto('/commander/displays/waitlist?theme=light', { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(300);
     expect(await page.evaluate(() => document.documentElement.dataset.sdTheme)).toBe('light');
+
+    // 6b. Public /commander/login in Light Mode (unauthenticated context so it does not auto-redirect)
+    //     Audits the frosted sign-in card inside the dark entry hero so labels, OAuth button, and inputs keep crisp contrast.
+    const loginCtx = await page.context().browser()!.newContext({
+      baseURL: new URL(page.url()).origin,
+      viewport: { width: 1440, height: 900 },
+    });
+    try {
+      await loginCtx.addInitScript(() => {
+        try {
+          window.localStorage.setItem('smarter-poker-theme', 'light');
+          window.localStorage.setItem('smarter-poker-theme-preference', 'light');
+          window.sessionStorage.setItem('commander_explicit_logout', '1');
+          window.sessionStorage.setItem('commander_auto_bridge_ts', String(Date.now()));
+        } catch {
+          // ignore
+        }
+      });
+      const loginPage = await loginCtx.newPage();
+      await loginPage.route('**/api/commander/staff/session**', async (route) => {
+        await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ success: false }) });
+      });
+      await loginPage.goto('/commander/login', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      const loginPanel = loginPage.locator('section[aria-labelledby="commander-login-title"]');
+      await expect(loginPanel).toBeVisible({ timeout: 10_000 });
+      expect(await loginPage.evaluate(() => document.documentElement.dataset.sdTheme)).toBe('light');
+      const loginContrastHits = await loginPanel.evaluate((panelEl) => {
+        function parseRgb(str: string): [number, number, number, number] | null {
+          const m = str && str.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/);
+          if (!m) return null;
+          return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] !== undefined ? Number(m[4]) : 1];
+        }
+        function relLum(r: number, g: number, b: number): number {
+          const toLin = (c: number) => {
+            const s = c / 255;
+            return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+          };
+          return 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+        }
+        function effectiveBg(el: Element): [number, number, number] {
+          let cur: Element | null = el;
+          while (cur) {
+            const st = getComputedStyle(cur);
+            if (st.backgroundImage && st.backgroundImage.includes('linear-gradient')) {
+              const allRgbs = [...st.backgroundImage.matchAll(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/g)]
+                .map((m) => [Number(m[1]), Number(m[2]), Number(m[3]), m[4] !== undefined ? Number(m[4]) : 1] as [number, number, number, number])
+                .filter((c) => c[3] >= 0.5);
+              if (allRgbs.length > 0) {
+                const mid = allRgbs[Math.floor(allRgbs.length / 2)];
+                return [mid[0], mid[1], mid[2]];
+              }
+            }
+            const bg = parseRgb(st.backgroundColor);
+            if (bg && bg[3] >= 0.7) return [bg[0], bg[1], bg[2]];
+            cur = cur.parentElement;
+          }
+          return [244, 248, 252];
+        }
+        const hits: Array<{ text: string; fg: string; bg: string; ratio: string }> = [];
+        const walker = document.createTreeWalker(panelEl, NodeFilter.SHOW_TEXT);
+        let node: Node | null;
+        while ((node = walker.nextNode())) {
+          const text = (node.nodeValue || '').trim();
+          if (text.length < 2) continue;
+          const el = node.parentElement;
+          if (!el) continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.width < 2 || rect.height < 2) continue;
+          const st = getComputedStyle(el);
+          if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) < 0.2) continue;
+          const fg = parseRgb(st.color);
+          const bg = effectiveBg(el);
+          if (!fg || fg[3] < 0.4) continue;
+          const lf = relLum(fg[0], fg[1], fg[2]);
+          const lb = relLum(bg[0], bg[1], bg[2]);
+          const ratio = (Math.max(lf, lb) + 0.05) / (Math.min(lf, lb) + 0.05);
+          if (ratio < 4.5) {
+            hits.push({ text: text.slice(0, 40), fg: st.color, bg: `rgb(${bg[0]}, ${bg[1]}, ${bg[2]})`, ratio: ratio.toFixed(2) });
+          }
+        }
+        // Also assert email/password inputs render light background with dark ink
+        const emailInput = panelEl.querySelector('#commander-login-email');
+        if (emailInput) {
+          const st = getComputedStyle(emailInput);
+          const bg = parseRgb(st.backgroundColor);
+          const fg = parseRgb(st.color);
+          if (!bg || relLum(bg[0], bg[1], bg[2]) < 0.7 || !fg || relLum(fg[0], fg[1], fg[2]) > 0.15) {
+            hits.push({ text: '#commander-login-email', fg: st.color, bg: st.backgroundColor, ratio: 'input-mismatch' });
+          }
+        }
+        return hits;
+      });
+      if (loginContrastHits.length > 0) {
+        contrastFailures.push(`/commander/login [light] panel contrast: ${JSON.stringify(loginContrastHits)}`);
+      }
+      if (AUDIT_SHOTS_DIR) {
+        await loginPage.screenshot({ path: join(AUDIT_SHOTS_DIR, 'light_page_commander_login.png'), fullPage: false });
+      }
+    } finally {
+      await loginCtx.close();
+    }
 
     // 7. Mobile 390px Light Mode screenshot on Dashboard
     if (AUDIT_SHOTS_DIR) {
