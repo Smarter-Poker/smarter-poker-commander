@@ -1355,6 +1355,7 @@ export default function AddMemberModal({
       if (prefs.mode === 'print_station' && canQueuePrintStation()) {
         const thermalPayload = buildCashierThermalPayload(enrollmentComplete.receiptTx, {
           venueName: enrollmentComplete.venueName,
+          isReprint: true,
         });
         printed = await queueToPrintStation({
           receipt_kind: 'cashier_receipt',
@@ -1366,6 +1367,7 @@ export default function AddMemberModal({
       if (!printed) {
         printed = await autoPrintThermalReceipt(enrollmentComplete.receiptTx, {
           venueName: enrollmentComplete.venueName,
+          isReprint: true,
         });
       }
       if (printed) {

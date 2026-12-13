@@ -79,9 +79,11 @@ const PROGRESSIVE_EVENT = {
 };
 
 const SOURCE_KEY_RE = /\[Source:\s*([^\]]+)\]/i;
+const RECORD_ID_RE = /\[RECORD_ID:\s*([^\]]+)\]/i;
 
 function unfiledTaxIndex(taxEvents = []) {
   const bySource = new Map();
+  const byRecordId = new Map();
   const unfiledList = [];
   for (const ev of taxEvents || []) {
     if (!ev || ev.w2g_generated === true) continue;
@@ -92,7 +94,8 @@ function unfiledTaxIndex(taxEvents = []) {
       gross_amount: round2(ev.gross_amount),
       notes: ev.notes || '',
     });
-    const m = String(ev.notes || '').match(SOURCE_KEY_RE);
+    const notesStr = String(ev.notes || '');
+    const m = notesStr.match(SOURCE_KEY_RE);
     if (m && m[1]) {
       const src = m[1].trim();
       bySource.set(src, ev.id);
@@ -100,13 +103,18 @@ function unfiledTaxIndex(taxEvents = []) {
       const base = src.replace(/:(loser|winner)$/i, '');
       if (base !== src && !bySource.has(base)) bySource.set(base, ev.id);
     }
+    const mRec = notesStr.match(RECORD_ID_RE);
+    if (mRec && mRec[1]) {
+      byRecordId.set(mRec[1].trim(), ev.id);
+    }
   }
-  return { bySource, unfiledList };
+  return { bySource, byRecordId, unfiledList };
 }
 
 export function payoutSource(idempotencyKey) {
   const k = String(idempotencyKey || '');
   if (k.startsWith('promo-payout:bbj:')) return 'bad_beat';
+  if (k.startsWith('promo-payout:pool-payout:')) return 'jackpot_pool';
   if (k.startsWith('promo-payout:high-hand:')) return 'high_hand';
   if (k.startsWith('promo-payout:award:')) return 'award';
   return 'other';
@@ -114,6 +122,7 @@ export function payoutSource(idempotencyKey) {
 
 const SOURCE_LABEL = {
   bad_beat: 'Bad Beat Jackpot',
+  jackpot_pool: 'Jackpot Pool',
   high_hand: 'High Hand',
   award: 'Promotion Award',
   other: 'Promotion',
@@ -139,13 +148,17 @@ export function buildPromotionsLedger({
   progressiveEntries = [], taxEvents = [], itemizedSince = null,
 }) {
   const who = (id, fallback = '') => (id && staffNames.get(id)) || fallback;
-  const { bySource: unfiledTaxBySource, unfiledList: unfiledW2gEvents } = unfiledTaxIndex(taxEvents);
+  const {
+    bySource: unfiledTaxBySource,
+    byRecordId: unfiledTaxByRecordId,
+    unfiledList: unfiledW2gEvents,
+  } = unfiledTaxIndex(taxEvents);
   const rows = [];
 
   for (const a of awards) {
     const promo = promoNames.get(a.promotion_id) || a.prize_description || 'Promotion';
     const proofPhoto = a.metadata?.proof_photo_url || a.game_details?.proof_photo_url || null;
-    const taxEventId = unfiledTaxBySource.get(`award:${a.id}`) || null;
+    const taxEventId = unfiledTaxBySource.get(`award:${a.id}`) || unfiledTaxByRecordId.get(String(a.id)) || null;
     const base = {
       player: a.player_name || '',
       source: `Award: ${promo}`,
@@ -202,7 +215,7 @@ export function buildPromotionsLedger({
     const at = h.paid_at || h.updated_at;
     if (!inRange(at, startIso, endIso)) continue;
     const proofPhoto = h.proof_photo_url || extractProofPhotoTag(h.notes);
-    const taxEventId = unfiledTaxBySource.get(`high-hand:${h.id}`) || null;
+    const taxEventId = unfiledTaxBySource.get(`high-hand:${h.id}`) || unfiledTaxByRecordId.get(String(h.id)) || null;
     rows.push({
       at,
       event: 'High Hand Paid',
@@ -230,7 +243,9 @@ export function buildPromotionsLedger({
             : t === 'payout'
               ? 'Jackpot Pool Payout'
               : 'Jackpot Transfer';
-    const taxEventId = t === 'payout' ? (unfiledTaxBySource.get(`pool-payout:${e.id}`) || null) : null;
+    const taxEventId = t === 'payout'
+      ? (unfiledTaxBySource.get(`pool-payout:${e.id}`) || unfiledTaxByRecordId.get(String(e.id)) || null)
+      : null;
     rows.push({
       at: e.at,
       event: label,

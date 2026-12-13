@@ -219,8 +219,8 @@ export default function TdQrActionBar({
         staffName: staffMeta.name || staffMeta.display_name || '',
         timestamp: new Date().toISOString(),
       };
-      const html = buildBuyinReceiptHtml(receiptData, 'PLAYER COPY');
-      const thermalReceipts = [buildBuyinThermalPayload(receiptData, 'PLAYER COPY')];
+      const html = buildBuyinReceiptHtml(receiptData, 'PLAYER COPY', { isReprint: true });
+      const thermalReceipts = [buildBuyinThermalPayload(receiptData, 'PLAYER COPY', { isReprint: true })];
       if (html) {
         autoPrintReceipt({
           html,

@@ -1028,12 +1028,13 @@ export default async function handler(req, res) {
             filtered.desk_customization && typeof filtered.desk_customization === 'object'
               ? normalizeSdDeep(normalizeSdColors(filtered.desk_customization, DESK_COLOR_KEYS))
               : {};
-          // Preserve nested tc_config, tax_payer, floor_alerts, and report_presets unless explicitly merged
+          // Preserve nested tc_config, tax_payer, floor_alerts, report_presets, and staff_theme_prefs unless explicitly merged
           const {
             tc_config: _omitTc,
             tax_payer: _omitTax,
             floor_alerts: _omitFa,
             report_presets: _omitRp,
+            staff_theme_prefs: _omitStp,
             ...incomingDeskColors
           } = incomingDeskRaw;
 

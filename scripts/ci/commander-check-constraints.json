@@ -124,6 +124,9 @@
     "commander_print_jobs": {
       "status": ["queued", "printing", "printed", "voided"],
       "job_type": ["seat_change", "table_break", "buyin", "rebuy", "addon", "payout", "chip_race", "custom"]
+    },
+    "commander_tax_events": {
+      "tin_status": ["on_file", "refused"]
     }
   }
 }
