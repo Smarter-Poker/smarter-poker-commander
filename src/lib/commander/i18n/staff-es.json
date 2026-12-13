@@ -1,4 +1,12 @@
 {
+  "Could Not Confirm Opening The Waitlist Game": "No se pudo confirmar la apertura de la partida",
+  "Is Already Open": "Ya está abierta",
+  "Game Closed": "Partida cerrada",
+  "Close {{1}}": "Cerrar {{1}}",
+  "This Game Is Running. The Dealer Must End It At The Table Tablet Before It Can Leave The Board": "Esta partida está en curso. El crupier debe finalizarla desde la tableta de la mesa para retirarla del tablero.",
+  "Are You Sure You Want To Close This Game": "¿Seguro que quieres cerrar esta partida?",
+  "Anyone Waiting For This Game Will Be Removed From Its List": "Se retirará de la lista a todas las personas que esperan esta partida.",
+  "Could Not Close Game. Please Try Again": "No se pudo cerrar la partida. Inténtalo de nuevo.",
   "Sort Order": "Orden De Clasificación",
   "Newest Members First": "Miembros Más Nuevos Primero",
   "Name A To Z": "Nombre De A A Z",

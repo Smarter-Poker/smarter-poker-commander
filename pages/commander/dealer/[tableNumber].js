@@ -41,6 +41,7 @@ import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { floorOperationKey, finishFloorOperation } from '../../../src/lib/commander/floorOperationKey';
 import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
@@ -1911,6 +1912,40 @@ export default function DealerTablet() {
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
+  const [endGameReview, setEndGameReview] = useState(null);
+  const cashGameId = table?.game?.id || table?.current_game_id;
+  const endCashGame = async () => {
+    if (closingTable || !endGameReview || isPreview) return;
+    const { venue, ...intent } = endGameReview;
+    if (tournamentMode || seatedPlayers.length || table?.id !== intent.table_id || cashGameId !== intent.game_id || String(effectiveVenueId) !== String(venue)) {
+      setEndGameReview(null);
+      setToast({ type: 'error', text: 'The Game Changed. Review The Table Again.' });
+      return;
+    }
+    setClosingTable(true);
+    try {
+      const action = 'tablet-end-cash-game';
+      const res = await createDealerFetch(venue)('/api/commander/dealer/end-game', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...intent, request_id: floorOperationKey(venue, action, intent) }),
+      });
+      const json = await readJson(res);
+      const result = apiData(json);
+      if (!res.ok || json?.success !== true || result.closed !== true || result.game_id !== intent.game_id || result.table_id !== intent.table_id) {
+        setToast({ type: 'error', text: apiMessage(json, 'Could Not Confirm Game Closure. Refresh And Retry.') });
+        return;
+      }
+      finishFloorOperation(venue, action);
+      setEndGameReview(null);
+      broadcastChange('tables');
+      broadcastChange('games');
+      broadcastChange('waitlist');
+      clearKioskPinHandoff();
+      router.push('/commander/poker-room');
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Confirm Game Closure. Check Your Connection And Retry.' });
+    } finally { setClosingTable(false); }
+  };
   const closeTableAction = async () => {
     if (isPreview) return;
     if (tournamentMode && seatedPlayers.length > 0) {
@@ -3370,13 +3405,23 @@ export default function DealerTablet() {
             </SatinButton>
           )}
 
-          {/* Cash game: Close Table when NO players left */}
           {seatedPlayers.length === 0 && !tournamentMode && table?.mode === 'cash' && (
-            <SatinButton variant="secondary" onClick={closeTableAction} disabled={closingTable}
+            <SatinButton variant="secondary" disabled={isPreview || closingTable}
+              onClick={() => cashGameId ? setEndGameReview({ venue: effectiveVenueId, table_id: table.id, table_number: Number(tableNumber), game_id: cashGameId }) : closeTableAction()}
               className="w-full py-3 rounded-xl border border-[#5A7590] text-[#BDD0E2] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
-              {closingTable ? <Loader2 className="w-4 h-4 animate-spin" /> : <Power className="w-4 h-4" />}
-              {closingTable ? 'Closing...' : 'Close Table'}
+              <Power className="w-4 h-4" /> {cashGameId ? 'End Game' : 'Close Table'}
             </SatinButton>
+          )}
+          {endGameReview && (
+            <SatinDialog id="dealer-end-cash-game" open label="End Game" onDismiss={() => !closingTable && setEndGameReview(null)}
+              sheetClassName="w-full max-w-sm rounded-xl p-5 space-y-4">
+              <h2 className="text-xl font-bold">End Game At Table {endGameReview.table_number}?</h2>
+              <p>If This Is The Last Table For This Game And Stakes, Its Waiting List Will Close And Waiting Players Will Be Removed.</p>
+              <div className="flex gap-2">
+                <SatinButton variant="secondary" disabled={closingTable} onClick={() => setEndGameReview(null)}>Cancel</SatinButton>
+                <SatinButton variant="primary" disabled={closingTable} onClick={endCashGame}>{closingTable ? 'Ending…' : 'End Game'}</SatinButton>
+              </div>
+            </SatinDialog>
           )}
 
           <div className="flex gap-2">
