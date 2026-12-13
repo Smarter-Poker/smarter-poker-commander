@@ -31,6 +31,7 @@ function getSupabase() {
 }
 
 const VALID_CATEGORIES = new Set(['all', 'cashier', 'time_billing', 'comps', 'audit']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Decode legacy CHECK-constraint fallback prefixes written by /api/cashier (S2-P1-01)
 function classifyCashTxType(row) {
@@ -215,16 +216,17 @@ export default async function handler(req, res) {
       auditsRes.warning
     ].filter(Boolean);
 
-    // Enrich comp entries with member names and resolve staff names from real processed_by / authorized_by / staff_id columns
+    // Enrich comp entries with member names and resolve staff names from UUID-validated processed_by / staff_id columns
+    // (authorized_by on commander_member_comp_log holds free-text labels like 'Auto-Comp' or 'Kiosk Self-Service').
     const compMemberIds = Array.from(
       new Set((compsRes.data || []).map((c) => c.member_id).filter(Boolean).map(String))
     );
     const staffIds = Array.from(
       new Set([
         ...(cashierRes.data || []).map((r) => r.processed_by),
-        ...(compsRes.data || []).map((r) => r.authorized_by),
+        ...(compsRes.data || []).map((r) => r.processed_by),
         ...(auditsRes.data || []).map((r) => r.staff_id)
-      ].filter(Boolean).map(String))
+      ].filter((id) => typeof id === 'string' && UUID_RE.test(id)))
     );
     const memberNameMap = {};
     const staffNameMap = {};
@@ -353,16 +355,22 @@ export default async function handler(req, res) {
     // Normalize Comp Ledger entries
     const compEntries = (compsRes.data || []).map((row) => {
       const compType = String(row.type || 'award').toLowerCase();
+      const isExpired = compType === 'expired' || compType === 'expire';
       const actionType = compType === 'void'
         ? 'comp_void'
         : compType === 'redeem'
           ? 'comp_redeem'
-          : compType === 'auto_hourly'
-            ? 'comp_auto_hourly'
-            : 'comp_award';
+          : isExpired
+            ? 'comp_expired'
+            : compType === 'auto_hourly'
+              ? 'comp_auto_hourly'
+              : 'comp_award';
       const rawAmt = Number(row.amount);
       const amount = Number.isFinite(rawAmt) ? Math.abs(rawAmt) : 0;
       const isVoided = compType === 'void' || voidedCompIds.has(String(row.id));
+      const resolvedStaffName = (row.processed_by && staffNameMap[String(row.processed_by)])
+        ? staffNameMap[String(row.processed_by)]
+        : (row.authorized_by ? (staffNameMap[String(row.authorized_by)] || String(row.authorized_by)) : null);
 
       return {
         id: `comp-${row.id}`,
@@ -372,11 +380,11 @@ export default async function handler(req, res) {
         action_label: titleCaseToken(actionType),
         created_at: row.created_at || null,
         actor_name: memberNameMap[String(row.member_id)] || 'Club Member',
-        staff_name: row.authorized_by ? (staffNameMap[String(row.authorized_by)] || String(row.authorized_by)) : null,
+        staff_name: resolvedStaffName,
         table_label: 'Comps Desk',
         seat_number: null,
         amount,
-        direction: isVoided ? 'neutral' : compType === 'redeem' ? 'out' : 'in',
+        direction: isVoided ? 'neutral' : (compType === 'redeem' || isExpired) ? 'out' : 'in',
         voided: isVoided,
         payment_method: row.comp_category ? titleCaseToken(row.comp_category) : 'Comp',
         details: {
@@ -431,7 +439,7 @@ export default async function handler(req, res) {
       0
     );
     const compsIssued = compEntries
-      .filter((e) => !e.voided && e.action_type !== 'comp_redeem' && e.action_type !== 'comp_void')
+      .filter((e) => !e.voided && e.action_type !== 'comp_redeem' && e.action_type !== 'comp_void' && e.action_type !== 'comp_expired')
       .reduce((sum, e) => sum + e.amount, 0);
 
     // Combine, deduplicate, sort newest-first, and filter

@@ -13890,5 +13890,12 @@
   "Seat In Cash Game": "Sentar En Mesa Cash",
   "Could Not Print Member Club Card": "No Se Pudo Imprimir La Tarjeta Del Club Del Miembro",
   "Member Club Card Auto-Printed On {{1}}": "Tarjeta Del Club Del Miembro Autoimpresa En {{1}}",
-  "Smarter.Poker Club Commander": "Club Commander De Smarter.Poker"
+  "Smarter.Poker Club Commander": "Club Commander De Smarter.Poker",
+  "Comp Liability Report Unavailable ({{1}}": "Informe De Pasivo De Comps No Disponible ({{1}}",
+  "All Games (Or E.g. NLH, PLO": "Todos Los Juegos (O Ej. NLH, PLO",
+  "Additional Schedule Window": "Ventana De Horario Adicional",
+  "Preserved On Save": "Conservado Al Guardar",
+  "Loading Comp Liability Aging Report": "Cargando Informe De Antigüedad De Comps",
+  "Policy Saved, But Aging Report Exceeded Row Limit": "Política Guardada, Pero El Informe De Antigüedad Excedió El Límite De Filas",
+  "Manager Access Required For Comp Liability & Aging Report": "Se Requiere Acceso De Gerente Para El Informe De Pasivo Y Antigüedad De Comps"
 }

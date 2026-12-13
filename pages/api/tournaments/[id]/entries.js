@@ -26,7 +26,7 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { denyUnlessRole, hasRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
-import { awardTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
+import { awardTournamentEntryComp, voidTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
 
 
 // 2026-12-10 route audit (CMD-B). Staff who cancel a registration before the
@@ -312,7 +312,7 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
     // 2026-12-12 (R6-2): use checkPlayerSelfExclusion (avoiding broken PostgREST
     // `.gt.now()` syntax) and fail closed (503) if either exclusion or spending
     // limit verification is unavailable.
-    const requestedMemberId = req.body?.member_id || null;
+    const requestedMemberId = isStaffCaller ? (req.body?.member_id || null) : null;
     if (effectivePlayerId || requestedMemberId || player_phone) {
       const [exclusionVerdict, limitsResult] = await Promise.all([
         checkPlayerSelfExclusion(getSupabase(), {
@@ -477,17 +477,24 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
       }
     }
 
-    // --- Tournament Comp Rate Award (Idempotent Per Entry) ---
+    // --- Tournament Comp Rate Award (Staff-Confirmed Or Paid Entries Only; Member-Scoped For Self-Reg) ---
+    // Non-staff callers can never steer comps to an arbitrary member_id, and unpaid
+    // self-service app registrations do not mint comp dollars before payment/confirmation.
+    // Note: Do NOT inspect entry.total_invested here -- Postgres trigger
+    // entry_investment_trigger unconditionally populates total_invested on insert.
     let compAwarded = 0;
-    if (entry?.id) {
+    const entryPaidOrConfirmed = isStaffCaller
+      || Boolean(entry?.payment_method || entry?.cashier_staff_id);
+    if (entry?.id && entryPaidOrConfirmed) {
       try {
         const compRes = await awardTournamentEntryComp(getSupabase(), {
           tournament,
           entry,
-          memberId: req.body?.member_id || null,
+          memberId: isStaffCaller ? (req.body?.member_id || null) : null,
           playerId: effectivePlayerId,
           processedBy: auth.staff?.id || null,
           authorizedBy: auth.staff?.display_name || 'Auto-Comp',
+          scopeByMember: !isStaffCaller,
         });
         if (compRes && compRes.awarded > 0) compAwarded = compRes.awarded;
       } catch (compErr) {
@@ -656,6 +663,24 @@ async function unregisterPlayer(req, res, tournamentId, auth = {}) {
         });
       } catch (refundErr) {
         console.error('[entries.js] unregister refund failed', refundErr?.message || refundErr);
+      }
+    }
+
+    // Reverse any tournament entry comp awarded for this cancelled entry so
+    // repeated register -> cancel -> register cycles cannot farm comps.
+    if (entry.status !== 'cancelled') {
+      try {
+        await voidTournamentEntryComp(getSupabase(), {
+          tournamentId,
+          venueId: tournament.venue_id,
+          entry,
+          playerId: entry.player_id || null,
+          processedBy: refundVoidedBy,
+          authorizedBy: auth.staff?.display_name || linkedStaff?.display_name || 'Auto-Comp',
+          reason: 'Tournament Registration Cancelled',
+        });
+      } catch (compVoidErr) {
+        console.warn('[entries.js] Tournament comp reversal skipped:', compVoidErr?.message || compVoidErr);
       }
     }
 
