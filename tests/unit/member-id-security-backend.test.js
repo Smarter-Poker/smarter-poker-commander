@@ -11,10 +11,14 @@ process.env.COMMANDER_SMS_HMAC_SECRET = process.env.COMMANDER_SMS_HMAC_SECRET ||
 
 const logAuditMock = vi.fn(async () => null);
 const logActionMock = vi.fn(async () => null);
+const applyRateLimitMock = vi.fn(() => true);
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
-vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {} } }));
+vi.mock('../../src/lib/apiRateLimit', () => ({
+  applyRateLimit: applyRateLimitMock,
+  LIMITS: { read: { kind: 'read' }, write: { kind: 'write' } },
+}));
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
 vi.mock('../../src/lib/commander/audit', () => ({
   logAudit: logAuditMock,
@@ -33,11 +37,19 @@ const { default: idImagesHandler } = await import('../../pages/api/members/[id]/
 const { default: lawfulErasureHandler } = await import('../../pages/api/compliance/lawful-erasure.js');
 const { default: exportAuditHandler } = await import('../../pages/api/members/export-audit.js');
 const { default: settingsHandler } = await import('../../pages/api/settings.js');
-const { verifyMemberPassToken } = await import('../../src/lib/commander/memberPassToken.js');
+const { default: publicMemberPassHandler } = await import('../../pages/api/public/member-pass.js');
+const { default: walletPassHandler } = await import('../../pages/api/members/wallet-pass.js');
+const { default: resendInviteHandler } = await import('../../pages/api/members/[id]/resend-invite.js');
+const { default: rotateQrHandler } = await import('../../pages/api/members/[id]/rotate-qr.js');
+const { createMemberPassToken, verifyMemberPassToken } = await import('../../src/lib/commander/memberPassToken.js');
 const { buildMemberInviteSmsBody } = await import('../../src/lib/commander/memberInviteSms.js');
 const { computeAgeYears, isIsoDateInPast } = await import('../../src/lib/commander/idSecurityConfig.js');
 const { _resetStaffSecondFactorPolicyCacheForTests } = await import('../../src/lib/commander/auth.js');
 const { MEMBER_ID_BUCKET } = await import('../../src/lib/commander/memberIdStorage.js');
+const { buildStaffActivityRow } = await import('../../src/lib/commander/staffAudit.js');
+const { memberRowFor } = await import('../../src/lib/commander/memberPrivacy.js');
+const nextConfigModule = await import('../../next.config.js');
+const nextConfig = nextConfigModule.default || nextConfigModule;
 
 const VENUE_ID = 1996;
 const OTHER_VENUE_ID = 2099;
@@ -58,10 +70,17 @@ const MEM_4 = '44444444-4444-4444-8444-444444444444';
 
 function installMemoryStorage(db) {
   const objects = new Map();
+  const uploaded = [];
   const removed = [];
-  const state = { objects, removed, failPaths: new Set() };
+  const state = { objects, uploaded, removed, failPaths: new Set() };
   db.client.storage = {
     from: (bucket) => ({
+      upload: async (path, body, opts) => {
+        const key = `${bucket}/${path}`;
+        objects.set(key, { body: Buffer.from(body), contentType: opts?.contentType });
+        uploaded.push(key);
+        return { data: { path }, error: null };
+      },
       remove: async (paths) => {
         for (const p of paths) {
           if (state.failPaths.has(p)) {
@@ -204,6 +223,7 @@ beforeEach(() => {
   _resetStaffSecondFactorPolicyCacheForTests();
   logAuditMock.mockClear();
   logActionMock.mockClear();
+  applyRateLimitMock.mockClear();
   origFetch = globalThis.fetch;
   vi.stubEnv('SUPABASE_JWT_SECRET', 'id-security-suite-jwt-secret');
   vi.stubEnv('RESEND_API_KEY', 're_test_id_security');
@@ -269,6 +289,7 @@ describe('1. POST /api/members/pre-check (Duplicate, RG Fail-Closed & Policy)', 
     expect(cross.statusCode).toBe(403);
 
     // Duplicate match by id_number (case-insensitive) — NEVER leaks raw id_number!
+    // L1: Cashier (non-supervisor) does NOT receive match_reason; Supervisor (FLOOR) does.
     const byId = await call(preCheckHandler, {
       method: 'POST',
       headers: await staffHeader(CASHIER),
@@ -280,19 +301,27 @@ describe('1. POST /api/members/pre-check (Duplicate, RG Fail-Closed & Policy)', 
       member_number: 'CLUB-00001',
       first_name: 'Sam',
       last_name: 'Rivera',
-      match_reason: 'id_number',
       total_visits: 12,
     });
+    expect(byId.body.data.duplicate_member.match_reason).toBeUndefined();
     expect(byId.body.data.duplicate_member.id_number).toBeUndefined();
     expect(JSON.stringify(byId.body)).not.toContain('DL-998877');
     expect(byId.body.data.excluded).toBe(false);
     expect(byId.body.data.id_security).toMatchObject({ minimum_age: 21, waiver_version: 'v2' });
     expect(byId.body.data.house_rules).toContain('valid photo ID');
 
+    const byIdFloor = await call(preCheckHandler, {
+      method: 'POST',
+      headers: await staffHeader(FLOOR),
+      body: { venue_id: VENUE_ID, id_number: 'dl-998877', id_state: 'KY' },
+    });
+    expect(byIdFloor.statusCode).toBe(200);
+    expect(byIdFloor.body.data.duplicate_member.match_reason).toBe('id_number');
+
     // Duplicate match by name + DOB when id_number omitted, plus banned detection
     const byNameDobBanned = await call(preCheckHandler, {
       method: 'POST',
-      headers: await staffHeader(CASHIER),
+      headers: await staffHeader(FLOOR),
       body: { venue_id: VENUE_ID, first_name: 'banned', last_name: 'player', date_of_birth: '1985-07-04' },
     });
     expect(byNameDobBanned.statusCode).toBe(200);
@@ -373,7 +402,7 @@ describe('2. Lobby / Counter QR Self-Pre-Fill APIs (/api/public/member-prefill &
     expect(consumed.statusCode).toBe(200);
     expect(consumed.body.data).toEqual({
       email: 'lobby.player@example.com',
-      phone: '(502) 555-0144',
+      phone: '+15025550144',
       first_name: 'Taylor',
       last_name: 'Brooks',
     });
@@ -520,7 +549,9 @@ describe('3. GET/POST /api/compliance/id-retention-purge (Manager-Only Purge & A
     expect(floorPin.statusCode).toBe(403);
     expect(floorPin.body.code).toBe('FORBIDDEN_PIN_ROLE');
 
-    // POST with Owner PIN purges MEM_1, fails closed on MEM_2, leaves MEM_3 (active) untouched
+    // POST with Owner PIN claims DB CAS FIRST then deletes Storage:
+    // MEM_1 succeeds cleanly; MEM_2 claims DB CAS then logs structured error & increments failed_count when Storage errors; MEM_3 (active) untouched.
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const purgeRes = await call(retentionPurgeHandler, {
       method: 'POST',
       headers: await staffHeader(OWNER),
@@ -529,7 +560,13 @@ describe('3. GET/POST /api/compliance/id-retention-purge (Manager-Only Purge & A
     expect(purgeRes.statusCode).toBe(200);
     expect(purgeRes.body.data.purged_count).toBe(1);
     expect(purgeRes.body.data.failed_count).toBe(1);
+    expect(purgeRes.body.data.skipped_count).toBe(0);
     expect(purgeRes.body.data.remaining_eligible).toBe(1);
+    expect(errSpy).toHaveBeenCalledWith(
+      expect.stringContaining('storage delete failed after DB CAS claim'),
+      expect.objectContaining({ member_id: MEM_2, venue_id: VENUE_ID }),
+    );
+    errSpy.mockRestore();
 
     const m1 = db.tables.commander_members.find((m) => m.id === MEM_1);
     expect(m1.id_front_storage_path).toBeNull();
@@ -538,9 +575,9 @@ describe('3. GET/POST /api/compliance/id-retention-purge (Manager-Only Purge & A
     expect(m1.comp_balance).toBe(50); // financial/membership history untouched!
     expect(storage.removed).toEqual(expect.arrayContaining([`${MEMBER_ID_BUCKET}/${front1}`, `${MEMBER_ID_BUCKET}/${back1}`]));
 
-    // MEM_2 failed Storage removal -> DB columns NOT cleared (fail-closed!)
+    // MEM_2 was claimed via DB CAS before Storage deletion was attempted (C1: never delete Storage before DB CAS)
     const m2 = db.tables.commander_members.find((m) => m.id === MEM_2);
-    expect(m2.id_front_storage_path).toBe(front2);
+    expect(m2.id_front_storage_path).toBeNull();
 
     // MEM_3 active -> untouched!
     const m3 = db.tables.commander_members.find((m) => m.id === MEM_3);
@@ -894,25 +931,31 @@ describe('6. Security Review Hardening Regressions (H1-H7, M1-M8, L1-L3)', () =>
     expect(excludedByEmailWithPhone.statusCode).toBe(403);
     expect(excludedByEmailWithPhone.body.code).toBe('MEMBER_RESTRICTED');
 
-    // H7 + L2: TD1 id_card succeeds 201 AND when post-RPC compliance patch finds 0 rows, response sets compliance_patch_warning without spoofing waiver_signed_at
-    db.rpcHandlers.commander_enroll_member_with_payment = (params) => ({
-      data: {
-        member: {
-          id: '88888888-8888-4888-8888-888888888888',
-          venue_id: params.p_venue,
-          ...params.p_member,
-          membership_tier: 'monthly',
-          membership_status: 'active',
-          membership_expires: '2027-01-12T00:00:00.000Z',
+    // H7 + H1 atomic compliance: TD1 id_card succeeds 201 and passes waiver fields atomically inside p_member
+    // with ZERO non-atomic post-RPC commander_members.update calls!
+    let capturedRpcMember = null;
+    db.rpcHandlers.commander_enroll_member_with_payment = (params) => {
+      capturedRpcMember = params.p_member;
+      return {
+        data: {
+          member: {
+            id: '88888888-8888-4888-8888-888888888888',
+            venue_id: params.p_venue,
+            ...params.p_member,
+            membership_tier: 'monthly',
+            membership_status: 'active',
+            membership_expires: '2027-01-12T00:00:00.000Z',
+          },
+          transaction: { id: 'tx-td1', amount: 25, payment_method: 'cash' },
+          member_id: '88888888-8888-4888-8888-888888888888',
+          plan_name: 'Monthly Membership',
+          expires_at: '2027-01-12T00:00:00.000Z',
+          replayed: false,
         },
-        transaction: { id: 'tx-td1', amount: 25, payment_method: 'cash' },
-        member_id: '88888888-8888-4888-8888-888888888888',
-        plan_name: 'Monthly Membership',
-        expires_at: '2027-01-12T00:00:00.000Z',
-        replayed: false,
-      },
-      error: null,
-    });
+        error: null,
+      };
+    };
+    const writesBeforeTd1 = db.writes.length;
     const td1Res = await call(enrollHandler, {
       method: 'POST',
       headers: cashierHdr,
@@ -920,8 +963,15 @@ describe('6. Security Review Hardening Regressions (H1-H7, M1-M8, L1-L3)', () =>
     });
     expect(td1Res.statusCode).toBe(201);
     expect(td1Res.body.data.member.id_type).toBe('id_card');
-    expect(td1Res.body.data.compliance_patch_warning).toBe(true);
-    expect(td1Res.body.data.member.waiver_signed_at).toBeUndefined();
+    expect(capturedRpcMember.waiver_signed_at).toBeTruthy();
+    expect(capturedRpcMember.waiver_version).toBe('v2');
+    expect(capturedRpcMember.waiver_signer_name).toBe('Fresh Applicant');
+    expect(td1Res.body.data.member.waiver_signed_at).toBe(capturedRpcMember.waiver_signed_at);
+    expect(td1Res.body.data.compliance_patch_warning).toBeUndefined();
+    const postRpcMemberUpdates = db.writes
+      .slice(writesBeforeTd1)
+      .filter((w) => w.table === 'commander_members' && w.op === 'update');
+    expect(postRpcMemberUpdates).toHaveLength(0);
   });
 
   it('H2 + M2 + M4: cashier cannot overwrite existing signed waiver, id_number exact-match oracle is closed, and DELETE ?side=front preserves sibling columns', async () => {
@@ -1036,18 +1086,25 @@ describe('6. Security Review Hardening Regressions (H1-H7, M1-M8, L1-L3)', () =>
     expect(getRes.statusCode).toBe(200);
     expect(getRes.body.data.eligible_count).toBe(1);
 
-    // Simulate concurrent renewal changing DB pointers right when Storage delete runs
+    // Simulate concurrent renewal changing DB pointers right BEFORE DB CAS update runs (C1: DB CAS first, Storage second!)
     const newFront = `${VENUE_ID}/${MEM_2}/front-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg`;
-    const origRemove = db.client.storage.from(MEMBER_ID_BUCKET).remove;
-    db.client.storage = {
-      from: (bucket) => ({
-        remove: async (paths) => {
-          const row = db.tables.commander_members.find((m) => m.id === MEM_2);
-          row.id_front_storage_path = newFront;
-          row.id_images_captured_at = new Date().toISOString();
-          return origRemove(paths);
-        },
-      }),
+    const origFrom = db.client.from.bind(db.client);
+    let injectedRenewal = false;
+    db.client.from = (table) => {
+      const builder = origFrom(table);
+      if (table === 'commander_members' && !injectedRenewal) {
+        const origUpdate = builder.update.bind(builder);
+        builder.update = (payload) => {
+          if (!injectedRenewal) {
+            injectedRenewal = true;
+            const row = db.tables.commander_members.find((m) => m.id === MEM_2);
+            row.id_front_storage_path = newFront;
+            row.id_images_captured_at = new Date().toISOString();
+          }
+          return origUpdate(payload);
+        };
+      }
+      return builder;
     };
 
     const postRes = await call(retentionPurgeHandler, {
@@ -1056,9 +1113,13 @@ describe('6. Security Review Hardening Regressions (H1-H7, M1-M8, L1-L3)', () =>
       body: { pin: '9911' },
     });
     expect(postRes.statusCode).toBe(200);
-    // Concurrent renewal protected: purged_count = 0 and new front photo preserved!
+    // Concurrent renewal protected: DB CAS rejected -> purged_count = 0, skipped_count = 1,
+    // remaining_eligible = 0, new front photo preserved, AND Storage.remove was NEVER called!
     expect(postRes.body.data.purged_count).toBe(0);
+    expect(postRes.body.data.skipped_count).toBe(1);
+    expect(postRes.body.data.remaining_eligible).toBe(0);
     expect(db.tables.commander_members.find((m) => m.id === MEM_2).id_front_storage_path).toBe(newFront);
+    expect(storage.removed).toHaveLength(0);
   });
 
   it('M1 + M7 + L1 + L3: public prefill enforces durable Postgres rate limit & lawful erasure purges prefills; POST /api/members enforces age/RG/expired-ID; missing_id excludes passports; invalid calendar dates rejected', async () => {
@@ -1156,7 +1217,7 @@ describe('6. Security Review Hardening Regressions (H1-H7, M1-M8, L1-L3)', () =>
     const exclCreate = await call(membersIndexHandler, {
       method: 'POST',
       headers: cashierHdr,
-      body: { venue_id: VENUE_ID, first_name: 'Self', last_name: 'Excl', notes: '[SELF_EXCLUSION:2099-01-01]' },
+      body: { venue_id: VENUE_ID, first_name: 'Self', last_name: 'Excl', notes: '[SELF_EXCLUSION:2099-01-01]', waiver_accepted: true },
     });
     expect(exclCreate.statusCode).toBe(403);
     expect(exclCreate.body.code).toBe('MEMBER_RESTRICTED');
@@ -1176,5 +1237,979 @@ describe('6. Security Review Hardening Regressions (H1-H7, M1-M8, L1-L3)', () =>
     });
     expect(eraseRes.statusCode).toBe(200);
     expect(db.tables.commander_member_prefills).toHaveLength(0);
+  });
+});
+
+describe('7. Forensic Hardening Round 2 (C1, H1-H5, M1-M5, L1-L5, World Hub H1-H2/M1/L1-L2)', () => {
+  const TINY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+  it('Backend C1 + M2: retention purge pins membership_status/active/expires in DB CAS before Storage delete, enriches Path-2 Owner actor_name, preserves fallback compliance keys, and returns 500 if both audit tables fail', async () => {
+    const oldCaptured = '2025-01-15T12:00:00.000Z';
+    const oldExpired = '2025-06-01T00:00:00.000Z';
+    const frontPath = `${VENUE_ID}/${MEM_1}/front-11111111-1111-4111-8111-111111111111.jpg`;
+    const { db, storage } = setupDb({
+      profiles: [
+        { id: USER_LINKED, full_name: 'Patty PathTwoOwner', display_name: 'Patty Owner' },
+      ],
+      commander_members: [
+        {
+          id: MEM_1,
+          venue_id: VENUE_ID,
+          first_name: 'Renewed',
+          last_name: 'MidPurge',
+          membership_status: 'expired',
+          membership_active: false,
+          membership_expires: oldExpired,
+          id_front_storage_path: frontPath,
+          id_back_storage_path: null,
+          id_images_captured_at: oldCaptured,
+        },
+      ],
+      commander_audit_logs: [
+        {
+          id: 'audit-path2',
+          venue_id: VENUE_ID,
+          staff_id: null,
+          user_id: USER_LINKED,
+          actor_name: null,
+          action: 'id_image_viewed',
+          target_type: 'member',
+          target_id: MEM_1,
+          target_name: 'Renewed MidPurge',
+          metadata: { side: 'front', verifier_id: OWNER.id, verifier_name: 'Olivia Owner' },
+          created_at: '2026-12-13T10:00:00.000Z',
+        },
+        {
+          id: 'audit-deleted-staff',
+          venue_id: VENUE_ID,
+          staff_id: 'deleted-staff-uuid',
+          user_id: null,
+          actor_name: 'Former Floor',
+          action: 'id_image_viewed',
+          target_type: 'member',
+          target_id: MEM_1,
+          target_name: null,
+          metadata: { target_name: 'Meta Target Name', side: 'back' },
+          created_at: '2026-12-13T09:00:00.000Z',
+        },
+      ],
+    });
+    storage.objects.set(`${MEMBER_ID_BUCKET}/${frontPath}`, true);
+
+    // M2: GET enriches Path-2 subscription-only owner from profiles and deleted staff from actor_name,
+    // and falls back target_name to metadata.target_name
+    const getRes = await call(retentionPurgeHandler, {
+      method: 'GET',
+      headers: await staffHeader(OWNER),
+    });
+    expect(getRes.statusCode).toBe(200);
+    const logs = getRes.body.data.audit_logs;
+    expect(logs).toHaveLength(2);
+    expect(logs[0]).toMatchObject({
+      id: 'audit-path2',
+      actor_name: 'Patty Owner',
+      target_name: 'Renewed MidPurge',
+      side: 'front',
+      verifier_name: 'Olivia Owner',
+    });
+    expect(logs[1]).toMatchObject({
+      id: 'audit-deleted-staff',
+      actor_name: 'Former Floor',
+      target_name: 'Meta Target Name',
+      side: 'back',
+    });
+
+    // M2: buildStaffActivityRow preserves safe compliance keys for commander_activity_log fallback
+    const actRow = buildStaffActivityRow({
+      venueId: VENUE_ID,
+      staffId: FLOOR.id,
+      userId: USER_LINKED,
+      action: 'id_image_viewed',
+      targetType: 'member',
+      targetId: MEM_1,
+      targetName: 'Renewed MidPurge',
+      metadata: { side: 'front', verifier_id: OWNER.id, verifier_name: 'Olivia Owner', secret_blob: 'dropped' },
+    });
+    expect(actRow.metadata).toMatchObject({
+      target_name: 'Renewed MidPurge',
+      side: 'front',
+      verifier_id: OWNER.id,
+      verifier_name: 'Olivia Owner',
+    });
+    expect(actRow.metadata.secret_blob).toBeUndefined();
+
+    // M2: If BOTH commander_audit_logs and commander_activity_log fail -> GET fails closed with HTTP 500
+    db.failTables.commander_audit_logs = true;
+    db.failTables.commander_activity_log = true;
+    const bothErr = await call(retentionPurgeHandler, {
+      method: 'GET',
+      headers: await staffHeader(OWNER),
+    });
+    expect(bothErr.statusCode).toBe(500);
+    expect(bothErr.body.error).toMatch(/Audit Logs/i);
+    delete db.failTables.commander_audit_logs;
+    delete db.failTables.commander_activity_log;
+
+    // C1: Simulate concurrent renewal that ONLY flips membership_status='active' & membership_active=true
+    // (leaving id_front_storage_path & id_images_captured_at identical!) right before DB CAS runs.
+    // DB CAS MUST reject (pinning membership_status/active/expires), skip row, and NEVER delete Storage!
+    const origFrom = db.client.from.bind(db.client);
+    let flipped = false;
+    db.client.from = (table) => {
+      const b = origFrom(table);
+      if (table === 'commander_members' && !flipped) {
+        const origUpdate = b.update.bind(b);
+        b.update = (payload) => {
+          if (!flipped) {
+            flipped = true;
+            const row = db.tables.commander_members.find((m) => m.id === MEM_1);
+            row.membership_status = 'active';
+            row.membership_active = true;
+            row.membership_expires = '2028-01-01T00:00:00.000Z';
+          }
+          return origUpdate(payload);
+        };
+      }
+      return b;
+    };
+
+    const purgeRes = await call(retentionPurgeHandler, {
+      method: 'POST',
+      headers: await staffHeader(OWNER),
+      body: { pin: '9911' },
+    });
+    expect(purgeRes.statusCode).toBe(200);
+    expect(purgeRes.body.data.purged_count).toBe(0);
+    expect(purgeRes.body.data.skipped_count).toBe(1);
+    expect(purgeRes.body.data.remaining_eligible).toBe(0);
+    expect(storage.removed).toHaveLength(0);
+    expect(db.tables.commander_members[0].id_front_storage_path).toBe(frontPath);
+  });
+
+  it('Backend H1 + H2 + H4 + L2: enroll fail-closed settings/DOB/ID gates & atomic exception fields; index fail-closed settings, waiver enforcement, sanitized replayCreate, and tombstone-excluding compliance filters', async () => {
+    const { db, rpcCalls } = setupDb({
+      commander_members: [
+        {
+          id: MEM_1,
+          venue_id: VENUE_ID,
+          first_name: 'REDACTED',
+          last_name: 'ERASURE',
+          id_number: null,
+          id_front_storage_path: null,
+          id_back_storage_path: null,
+          user_id: null,
+          membership_status: 'inactive',
+          notes: '[LAWFUL-ERASURE-TOMBSTONE:2026-12-01T00:00:00.000Z]',
+        },
+        {
+          id: MEM_2,
+          venue_id: VENUE_ID,
+          first_name: 'Empty',
+          last_name: 'IdRow',
+          id_number: '',
+          id_front_storage_path: `${VENUE_ID}/${MEM_2}/front-11111111-1111-4111-8111-111111111111.jpg`,
+          id_back_storage_path: `${VENUE_ID}/${MEM_2}/back-22222222-2222-4222-8222-222222222222.jpg`,
+          user_id: null,
+          membership_status: 'active',
+          notes: null,
+        },
+      ],
+    });
+    const cashierHdr = await staffHeader(CASHIER);
+    const floorHdr = await staffHeader(FLOOR);
+
+    // H4: Fail-closed 503 when commander_venue_settings query errors (enroll.js, GET index.js missing_id, POST index.js)
+    db.failTables.commander_venue_settings = true;
+    const enrollSettingsDown = await call(enrollHandler, {
+      method: 'POST',
+      headers: cashierHdr,
+      body: validEnrollPayload(),
+    });
+    expect(enrollSettingsDown.statusCode).toBe(503);
+    expect(enrollSettingsDown.body.code).toBe('VENUE_SETTINGS_UNAVAILABLE');
+
+    const listSettingsDown = await call(membersIndexHandler, {
+      method: 'GET',
+      headers: floorHdr,
+      query: { venue_id: String(VENUE_ID), filter: 'missing_id' },
+    });
+    expect(listSettingsDown.statusCode).toBe(503);
+    expect(listSettingsDown.body.code).toBe('VENUE_SETTINGS_UNAVAILABLE');
+
+    const createSettingsDown = await call(membersIndexHandler, {
+      method: 'POST',
+      headers: cashierHdr,
+      body: { venue_id: VENUE_ID, first_name: 'Test', last_name: 'User', waiver_accepted: true },
+    });
+    expect(createSettingsDown.statusCode).toBe(503);
+    expect(createSettingsDown.body.code).toBe('VENUE_SETTINGS_UNAVAILABLE');
+    delete db.failTables.commander_venue_settings;
+
+    // H4: enroll.js requires date_of_birth unconditionally (minimum_age cannot be bypassed)
+    const noDob = await call(enrollHandler, {
+      method: 'POST',
+      headers: cashierHdr,
+      body: validEnrollPayload({ date_of_birth: '' }),
+    });
+    expect(noDob.statusCode).toBe(400);
+    expect(noDob.body.code).toBe('DATE_OF_BIRTH_REQUIRED');
+
+    // H4: enroll.js requires valid id_number (normalizeIdNumberToken >= 4) when require_front_and_back !== false unless Supervisor PIN exception approved
+    const noId = await call(enrollHandler, {
+      method: 'POST',
+      headers: cashierHdr,
+      body: validEnrollPayload({ id_number: '' }),
+    });
+    expect(noId.statusCode).toBe(400);
+    expect(noId.body.code).toBe('ID_REQUIRED_OR_EXCEPTION');
+
+    const punctOnlyId = await call(enrollHandler, {
+      method: 'POST',
+      headers: cashierHdr,
+      body: validEnrollPayload({ id_number: '----' }),
+    });
+    expect(punctOnlyId.statusCode).toBe(400);
+    expect(punctOnlyId.body.code).toBe('ID_REQUIRED_OR_EXCEPTION');
+
+    // H1: With Supervisor PIN-verified exception, enroll.js passes all 6 compliance columns atomically inside p_member to RPC
+    const writesBeforeExc = db.writes.length;
+    const excRes = await call(enrollHandler, {
+      method: 'POST',
+      headers: cashierHdr,
+      body: validEnrollPayload({
+        id_number: '',
+        id_exception_reason: 'Temporary paper renewal receipt verified',
+        id_exception_pin: '5544', // FLOOR supervisor PIN
+        send_sms: false,
+      }),
+    });
+    expect(excRes.statusCode).toBe(201);
+    expect(rpcCalls).toHaveLength(1);
+    expect(rpcCalls[0].p_member).toMatchObject({
+      waiver_version: 'v2',
+      waiver_signer_name: 'Jordan Vega',
+      id_exception_reason: 'Temporary paper renewal receipt verified',
+      id_exception_approved_by: FLOOR.id,
+    });
+    expect(rpcCalls[0].p_member.waiver_signed_at).toBeTruthy();
+    expect(rpcCalls[0].p_member.id_exception_approved_at).toBeTruthy();
+    expect(db.writes.slice(writesBeforeExc).filter((w) => w.table === 'commander_members' && w.op === 'update')).toHaveLength(0);
+
+    // H4: Legacy POST /api/members enforces waiver_accepted when require_waiver_on_enroll !== false
+    const noWaiverLegacy = await call(membersIndexHandler, {
+      method: 'POST',
+      headers: cashierHdr,
+      body: { venue_id: VENUE_ID, first_name: 'No', last_name: 'Waiver' },
+    });
+    expect(noWaiverLegacy.statusCode).toBe(400);
+    expect(noWaiverLegacy.body.code).toBe('WAIVER_REQUIRED');
+
+    // H2: POST /api/members persists waiver fields AND Idempotency-Key replay as CASHIER transforms via memberRowFor (never leaks raw id_number!)
+    const idemKey = '12345678-1234-4123-8123-1234567890ab';
+    const legacyPayload = {
+      venue_id: VENUE_ID,
+      first_name: 'Idem',
+      last_name: 'Cashier',
+      id_number: 'SECRET-CASHIER-9999',
+      waiver_accepted: true,
+      waiver_signer_name: 'Idem Cashier',
+    };
+    const firstCreate = await call(membersIndexHandler, {
+      method: 'POST',
+      headers: { ...cashierHdr, 'idempotency-key': idemKey },
+      body: legacyPayload,
+    });
+    expect(firstCreate.statusCode).toBe(201);
+    expect(firstCreate.body.data.member.id_number).toBeUndefined();
+    expect(firstCreate.body.data.member.waiver_signed_at).toBeTruthy();
+    expect(firstCreate.body.data.member.waiver_version).toBe('v2');
+    expect(firstCreate.body.data.member.waiver_signer_name).toBe('Idem Cashier');
+
+    // Replay with identical Idempotency-Key as CASHIER -> 200 AND MUST STILL NOT LEAK id_number!
+    const replayCreateRes = await call(membersIndexHandler, {
+      method: 'POST',
+      headers: { ...cashierHdr, 'idempotency-key': idemKey },
+      body: legacyPayload,
+    });
+    expect(replayCreateRes.statusCode).toBe(200);
+    expect(replayCreateRes.body.data.member.id).toBe(firstCreate.body.data.member.id);
+    expect(replayCreateRes.body.data.member.id_number).toBeUndefined();
+    expect(JSON.stringify(replayCreateRes.body)).not.toContain('SECRET-CASHIER-9999');
+
+    // L2: GET ?filter=missing_id and ?filter=unlinked exclude lawfully erased tombstones, keep notes=null rows, and catch empty-string id_number
+    const missingList = await call(membersIndexHandler, {
+      method: 'GET',
+      headers: floorHdr,
+      query: { venue_id: String(VENUE_ID), filter: 'missing_id' },
+    });
+    expect(missingList.statusCode).toBe(200);
+    const missingIds = missingList.body.data.members.map((m) => m.id);
+    expect(missingIds).not.toContain(MEM_1);
+    expect(missingIds).toContain(MEM_2);
+
+    const unlinkedList = await call(membersIndexHandler, {
+      method: 'GET',
+      headers: cashierHdr,
+      query: { venue_id: String(VENUE_ID), filter: 'unlinked' },
+    });
+    expect(unlinkedList.statusCode).toBe(200);
+    const unlinkedIds = unlinkedList.body.data.members.map((m) => m.id);
+    expect(unlinkedIds).not.toContain(MEM_1);
+    expect(unlinkedIds).toContain(MEM_2);
+  });
+
+  it('Backend H5 + L1: RG completeness across pre-check, enroll, and index (normalized id_number token, email profile network exclusion, multi-candidate scan, and non-supervisor id_number rate limit)', async () => {
+    const EXCL_PROFILE_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const { db } = setupDb({
+      profiles: [
+        { id: EXCL_PROFILE_ID, email: 'network.excluded@example.com', full_name: 'Net Excluded' },
+      ],
+      commander_members: [
+        {
+          id: MEM_1,
+          venue_id: VENUE_ID,
+          first_name: 'Clean',
+          last_name: 'Duplicate',
+          date_of_birth: '1980-01-01',
+          id_number: 'DL-CLEAN-1111',
+          membership_status: 'active',
+          membership_active: true,
+          user_id: null,
+          notes: '',
+        },
+        {
+          id: MEM_2,
+          venue_id: VENUE_ID,
+          first_name: 'Hidden',
+          last_name: 'DbExcluded',
+          date_of_birth: '1982-02-02',
+          id_number: 'DL-OTHER-2222',
+          membership_status: 'active', // DB-only self-exclusion (no note/status tag!)
+          membership_active: true,
+          user_id: null,
+          notes: '',
+        },
+      ],
+      commander_self_exclusions: [
+        {
+          id: 'se-net-email',
+          player_id: EXCL_PROFILE_ID,
+          member_id: null,
+          venue_id: null,
+          scope: 'network',
+          exclusion_type: 'self_exclusion',
+          exclusion_status: 'active',
+          reason: 'Network RG Self-Exclusion',
+        },
+        {
+          id: 'se-db-mem2',
+          player_id: null,
+          member_id: MEM_2,
+          venue_id: VENUE_ID,
+          scope: 'venue',
+          exclusion_type: 'self_exclusion',
+          exclusion_status: 'active',
+          reason: 'Venue DB Self-Exclusion',
+        },
+      ],
+    });
+    const cashierHdr = await staffHeader(CASHIER);
+    const floorHdr = await staffHeader(FLOOR);
+
+    // L1: Non-supervisor (CASHIER) submitting id_number hits stricter LIMITS.write (:id-lookup) bucket;
+    // Supervisor (FLOOR) uses LIMITS.read
+    applyRateLimitMock.mockClear();
+    await call(preCheckHandler, {
+      method: 'POST',
+      headers: cashierHdr,
+      body: { venue_id: VENUE_ID, id_number: 'DL-CLEAN-1111' },
+    });
+    expect(applyRateLimitMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ kind: 'write', scope: ':id-lookup' }),
+    );
+
+    applyRateLimitMock.mockClear();
+    await call(preCheckHandler, {
+      method: 'POST',
+      headers: floorHdr,
+      body: { venue_id: VENUE_ID, id_number: 'DL-CLEAN-1111' },
+    });
+    expect(applyRateLimitMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ kind: 'read' }),
+    );
+
+    // H5: Punctuation-only id_number ("----") does NOT falsely trigger id_number match
+    const punctCheck = await call(preCheckHandler, {
+      method: 'POST',
+      headers: floorHdr,
+      body: { venue_id: VENUE_ID, id_number: '----' },
+    });
+    expect(punctCheck.statusCode).toBe(200);
+    expect(punctCheck.body.data.duplicate_member).toBeNull();
+
+    // H5: pre-check evaluates BOTH id_number AND name+dob candidates — even when id_number matches
+    // clean MEM_1 first, name+dob matches DB-self-excluded MEM_2 -> excluded: true!
+    const multiCand = await call(preCheckHandler, {
+      method: 'POST',
+      headers: floorHdr,
+      body: {
+        venue_id: VENUE_ID,
+        id_number: 'DL-CLEAN-1111',
+        first_name: 'Hidden',
+        last_name: 'DbExcluded',
+        date_of_birth: '1982-02-02',
+      },
+    });
+    expect(multiCand.statusCode).toBe(200);
+    expect(multiCand.body.data.excluded).toBe(true);
+    expect(multiCand.body.data.exclusion_reason).toContain('Venue DB Self-Exclusion');
+
+    // H5: pre-check & index.js catch first-time visitor with network-excluded Smarter.Poker email
+    const preNetExcl = await call(preCheckHandler, {
+      method: 'POST',
+      headers: cashierHdr,
+      body: { venue_id: VENUE_ID, email: 'Network.Excluded@Example.com' },
+    });
+    expect(preNetExcl.statusCode).toBe(200);
+    expect(preNetExcl.body.data.excluded).toBe(true);
+    expect(preNetExcl.body.data.exclusion_reason).toContain('Network RG Self-Exclusion');
+
+    const idxNetExcl = await call(membersIndexHandler, {
+      method: 'POST',
+      headers: cashierHdr,
+      body: {
+        venue_id: VENUE_ID,
+        first_name: 'First',
+        last_name: 'Visitor',
+        email: 'Network.Excluded@Example.com',
+        waiver_accepted: true,
+      },
+    });
+    expect(idxNetExcl.statusCode).toBe(403);
+    expect(idxNetExcl.body.code).toBe('MEMBER_RESTRICTED');
+
+    // H5: pre-check & index.js fail closed 503 if profiles lookup errors when email supplied
+    db.failTables.profiles = true;
+    const preProfileErr = await call(preCheckHandler, {
+      method: 'POST',
+      headers: cashierHdr,
+      body: { venue_id: VENUE_ID, email: 'someone@example.com' },
+    });
+    expect(preProfileErr.statusCode).toBe(503);
+    expect(preProfileErr.body.code).toBe('ACCOUNT_LOOKUP_UNAVAILABLE');
+
+    const idxProfileErr = await call(membersIndexHandler, {
+      method: 'POST',
+      headers: cashierHdr,
+      body: {
+        venue_id: VENUE_ID,
+        first_name: 'Fail',
+        last_name: 'Closed',
+        email: 'someone@example.com',
+        waiver_accepted: true,
+      },
+    });
+    expect(idxProfileErr.statusCode).toBe(503);
+    expect(idxProfileErr.body.code).toBe('ACCOUNT_LOOKUP_UNAVAILABLE');
+    delete db.failTables.profiles;
+
+    // H5: enroll.js checks DB self-exclusions on ALL matched duplicates BEFORE returning 409 DUPLICATE_MEMBER
+    const enrollDbExcl = await call(enrollHandler, {
+      method: 'POST',
+      headers: cashierHdr,
+      body: validEnrollPayload({
+        id_number: 'DL-CLEAN-1111', // matches clean MEM_1 first
+        first_name: 'Hidden',
+        last_name: 'DbExcluded',
+        date_of_birth: '1982-02-02', // matches DB-self-excluded MEM_2 second
+        email: 'fresh.nonexcluded@example.com',
+      }),
+    });
+    expect(enrollDbExcl.statusCode).toBe(403);
+    expect(enrollDbExcl.body.code).toBe('MEMBER_RESTRICTED');
+  });
+
+  it('World Hub H1/M1/L2 + Backend H3: public/member-pass blocks erased tombstones (404), DB self-exclusions (qr_code empty), fails closed 503 on RG/signing outage, and both pass endpoints read desk_customization.member_card_theme fallback', async () => {
+    const { db } = setupDb({
+      commander_venue_settings: [
+        {
+          venue_id: VENUE_ID,
+          desk_customization: {
+            member_card_theme: 'dark', // No tc_config.member_card_theme -> must fall back here!
+          },
+        },
+      ],
+      commander_members: [
+        {
+          id: MEM_1,
+          venue_id: VENUE_ID,
+          user_id: null,
+          first_name: 'Active',
+          last_name: 'Passholder',
+          member_number: 'JAQK-1001',
+          qr_code: 'CMD-JAQK-1001',
+          card_version: 2,
+          membership_tier: 'monthly',
+          membership_status: 'active',
+          membership_expires: '2028-01-01T00:00:00.000Z',
+          notes: '',
+        },
+        {
+          id: MEM_2,
+          venue_id: VENUE_ID,
+          user_id: null,
+          first_name: 'REDACTED',
+          last_name: 'ERASURE',
+          member_number: 'JAQK-ERASED',
+          qr_code: null,
+          card_version: 1,
+          membership_tier: 'standard',
+          membership_status: 'inactive',
+          notes: '[LAWFUL-ERASURE-TOMBSTONE:2026-12-10T00:00:00.000Z]',
+        },
+        {
+          id: MEM_3,
+          venue_id: VENUE_ID,
+          user_id: USER_LINKED,
+          first_name: 'DbExcl',
+          last_name: 'Passholder',
+          member_number: 'JAQK-3003',
+          qr_code: 'CMD-JAQK-3003',
+          card_version: 1,
+          membership_tier: 'monthly',
+          membership_status: 'active',
+          membership_expires: '2028-01-01T00:00:00.000Z',
+          notes: '',
+        },
+      ],
+      commander_self_exclusions: [
+        {
+          id: 'se-pass-3',
+          player_id: USER_LINKED,
+          member_id: MEM_3,
+          venue_id: VENUE_ID,
+          scope: 'venue',
+          exclusion_type: 'self_exclusion',
+          exclusion_status: 'active',
+          reason: 'Self Excluded At Desk',
+        },
+      ],
+    });
+
+    const tokActive = createMemberPassToken({ memberId: MEM_1, venueId: VENUE_ID, cardVersion: 2 });
+    const tokErased = createMemberPassToken({ memberId: MEM_2, venueId: VENUE_ID, cardVersion: 1 });
+    const tokExcl = createMemberPassToken({ memberId: MEM_3, venueId: VENUE_ID, cardVersion: 1 });
+
+    // Valid active pass returns desk_customization.member_card_theme fallback ('dark')
+    const okPass = await call(publicMemberPassHandler, { method: 'GET', query: { token: tokActive } });
+    expect(okPass.statusCode).toBe(200);
+    expect(okPass.body.data.valid).toBe(true);
+    expect(okPass.body.data.qr_code).toBe('CMD-JAQK-1001');
+    expect(okPass.body.data.card_theme).toBe('dark');
+
+    // Wallet-pass also uses desk_customization.member_card_theme fallback ('dark')
+    const walletRes = await call(walletPassHandler, {
+      method: 'GET',
+      headers: await staffHeader(CASHIER),
+      query: { memberId: MEM_1 },
+    });
+    expect(walletRes.statusCode).toBe(200);
+    expect(walletRes.body.data.card_theme).toBe('dark');
+    expect(walletRes.body.data.card_theme_pref).toBe('dark');
+
+    // Erased tombstone returns 404 PASS_NOT_FOUND with zero member metadata
+    const erasedRes = await call(publicMemberPassHandler, { method: 'GET', query: { token: tokErased } });
+    expect(erasedRes.statusCode).toBe(404);
+    expect(erasedRes.body.code).toBe('PASS_NOT_FOUND');
+    expect(erasedRes.body.data).toBeUndefined();
+    expect(JSON.stringify(erasedRes.body)).not.toContain('ERASURE');
+    expect(JSON.stringify(erasedRes.body)).not.toContain('JAQK-ERASED');
+
+    // DB self-excluded active member is blocked with empty qr_code and status='self_excluded'
+    const exclRes = await call(publicMemberPassHandler, { method: 'GET', query: { token: tokExcl } });
+    expect(exclRes.statusCode).toBe(200);
+    expect(exclRes.body.data.valid).toBe(false);
+    expect(exclRes.body.data.status).toBe('self_excluded');
+    expect(exclRes.body.data.qr_code).toBe('');
+
+    // Fail-closed 503 when commander_self_exclusions is unreachable
+    db.failTables.commander_self_exclusions = true;
+    const rgOutage = await call(publicMemberPassHandler, { method: 'GET', query: { token: tokActive } });
+    expect(rgOutage.statusCode).toBe(503);
+    expect(rgOutage.body.code).toBe('EXCLUSION_CHECK_UNAVAILABLE');
+    delete db.failTables.commander_self_exclusions;
+
+    // Missing signing secret returns HTTP 503 (not 400)
+    vi.stubEnv('COMMANDER_STAFF_SESSION_SECRET', '');
+    vi.stubEnv('SUPABASE_JWT_SECRET', '');
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', '');
+    const sigDown = await call(publicMemberPassHandler, { method: 'GET', query: { token: tokActive } });
+    vi.stubEnv('COMMANDER_STAFF_SESSION_SECRET', 'w2c-test-staff-session-secret');
+    vi.stubEnv('SUPABASE_JWT_SECRET', 'id-security-suite-jwt-secret');
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'w2c-test-service-key');
+    expect(sigDown.statusCode).toBe(503);
+    expect(sigDown.body.code).toBe('PASS_VERIFICATION_UNAVAILABLE');
+  });
+
+  it('World Hub H2 / Backend L4: resend-invite passes signed digitalPassUrl (with card_version) to BOTH email and SMS in invite AND connected modes', async () => {
+    const sentEmails = [];
+    const sentSms = [];
+    globalThis.fetch = vi.fn(async (url, opts) => {
+      const u = String(url);
+      if (u.includes('api.resend.com/emails')) {
+        sentEmails.push(JSON.parse(opts.body));
+        return { ok: true, status: 200, json: async () => ({ id: 'em_ri' }), text: async () => '{}' };
+      }
+      if (u.includes('api.twilio.com')) {
+        sentSms.push(Object.fromEntries(new URLSearchParams(opts.body).entries()));
+        return { ok: true, status: 201, json: async () => ({ sid: 'SM_ri' }), text: async () => '{}' };
+      }
+      return { ok: true, status: 200, json: async () => ({}), text: async () => '{}' };
+    });
+    vi.stubEnv('TWILIO_ACCOUNT_SID', 'ACtest0000000000000000000000000000');
+    vi.stubEnv('TWILIO_AUTH_TOKEN', 'auth-token-test');
+    vi.stubEnv('TWILIO_PHONE_NUMBER', '+15025550100');
+
+    setupDb({
+      profiles: [
+        { id: USER_LINKED, email: 'existing.sp@example.com', full_name: 'Existing User' },
+      ],
+      commander_members: [
+        {
+          id: MEM_1,
+          venue_id: VENUE_ID,
+          user_id: null,
+          first_name: 'Invite',
+          last_name: 'Member',
+          email: 'new.invite@example.com',
+          phone: '(502) 555-0191',
+          member_number: 'JAQK-5001',
+          card_version: 3,
+          membership_status: 'active',
+        },
+        {
+          id: MEM_2,
+          venue_id: VENUE_ID,
+          user_id: null,
+          first_name: 'Existing',
+          last_name: 'User',
+          email: 'existing.sp@example.com',
+          phone: '(502) 555-0192',
+          member_number: 'JAQK-5002',
+          card_version: 4,
+          membership_status: 'active',
+        },
+      ],
+    });
+    const cashierHdr = await staffHeader(CASHIER);
+
+    // 1. Invite mode -> signed digitalPassUrl (cardVersion=3) in BOTH email and SMS
+    const inviteRes = await call(resendInviteHandler, {
+      method: 'POST',
+      headers: cashierHdr,
+      query: { id: MEM_1 },
+      body: { send_sms: true },
+    });
+    expect(inviteRes.statusCode).toBe(200);
+    expect(sentEmails).toHaveLength(1);
+    expect(sentSms).toHaveLength(1);
+    const invEmailPass = sentEmails[0].html.match(/https:\/\/commander\.smarter\.poker\/commander\/pass\/([A-Za-z0-9._-]+)/);
+    const invSmsPass = sentSms[0].Body.match(/https:\/\/commander\.smarter\.poker\/commander\/pass\/([A-Za-z0-9._-]+)/);
+    expect(invEmailPass).toBeTruthy();
+    expect(invSmsPass).toBeTruthy();
+    expect(invEmailPass[0]).toBe(invSmsPass[0]);
+    const invVerified = verifyMemberPassToken(invEmailPass[1]);
+    expect(invVerified).toMatchObject({ valid: true, memberId: MEM_1, venueId: VENUE_ID, cardVersion: 3 });
+
+    // 2. Connected (auto-linked) mode -> signed digitalPassUrl (cardVersion=4) in BOTH email and SMS
+    sentEmails.length = 0;
+    sentSms.length = 0;
+    const connRes = await call(resendInviteHandler, {
+      method: 'POST',
+      headers: cashierHdr,
+      query: { id: MEM_2 },
+      body: { send_sms: true },
+    });
+    expect(connRes.statusCode).toBe(200);
+    expect(sentEmails).toHaveLength(1);
+    expect(sentSms).toHaveLength(1);
+    const connEmailPass = sentEmails[0].html.match(/https:\/\/commander\.smarter\.poker\/commander\/pass\/([A-Za-z0-9._-]+)/);
+    const connSmsPass = sentSms[0].Body.match(/https:\/\/commander\.smarter\.poker\/commander\/pass\/([A-Za-z0-9._-]+)/);
+    expect(connEmailPass).toBeTruthy();
+    expect(connSmsPass).toBeTruthy();
+    expect(connEmailPass[0]).toBe(connSmsPass[0]);
+    const connVerified = verifyMemberPassToken(connEmailPass[1]);
+    expect(connVerified).toMatchObject({ valid: true, memberId: MEM_2, venueId: VENUE_ID, cardVersion: 4 });
+  });
+
+  it('Backend M1 + M3 + M4 + M5 + L3 + L5 + Shared C2 + World Hub L1: id-images DB-first DELETE & cashier waiver race, members/[id] override wipe protection & id_type validation, rotate-qr terminalStaff privacy, lawful-erasure phone variants & 42703 retry, public prefill inactive/suppressed/canonical guards & global sweep, has_waiver_signature, settings id_security CAS, and next.config X-Robots-Tag', async () => {
+    const frontPath = `${VENUE_ID}/${MEM_1}/front-11111111-1111-4111-8111-111111111111.jpg`;
+    const newFrontPath = `${VENUE_ID}/${MEM_1}/front-99999999-9999-4999-8999-999999999999.jpg`;
+    const waiverPath = `${VENUE_ID}/${MEM_1}/waiver-33333333-3333-4333-8333-333333333333.png`;
+    const { db, storage } = setupDb({
+      poker_venues: [
+        { id: VENUE_ID, name: 'Club JAQK', city: 'Louisville', state: 'KY', commander_enabled: true, is_active: true, is_suppressed: false, canonical_venue_id: null },
+        { id: 3001, name: 'Inactive Club', commander_enabled: true, is_active: false, is_suppressed: false, canonical_venue_id: null },
+        { id: 3002, name: 'Suppressed Club', commander_enabled: true, is_active: true, is_suppressed: true, canonical_venue_id: null },
+        { id: 3003, name: 'Duplicate Alias Club', commander_enabled: true, is_active: true, is_suppressed: false, canonical_venue_id: VENUE_ID },
+      ],
+      commander_venue_settings: [
+        {
+          venue_id: VENUE_ID,
+          room_open: true,
+          updated_at: '2026-12-13T12:00:00.000Z',
+          desk_customization: {
+            id_security: {
+              minimum_age: 21,
+              require_front_and_back: true,
+              require_waiver_on_enroll: true,
+              waiver_version: 'v2',
+              waiver_text: 'House rules.',
+              id_retention_days: 90,
+            },
+          },
+        },
+      ],
+      commander_members: [
+        {
+          id: MEM_1,
+          venue_id: VENUE_ID,
+          first_name: 'Guard',
+          last_name: 'Target',
+          phone: '(502) 555-0909',
+          email: 'guard.target@example.com',
+          id_type: 'drivers_license',
+          id_number: 'DL-KEEP-ME-7777',
+          id_front_storage_path: frontPath,
+          id_back_storage_path: null,
+          waiver_signature_storage_path: null,
+          card_version: 1,
+          qr_code: 'CMD-GUARD-1',
+          membership_status: 'active',
+          notes: '',
+        },
+      ],
+      commander_member_prefills: [
+        {
+          id: 'pf-other-expired',
+          venue_id: OTHER_VENUE_ID,
+          code: 'OLD999',
+          email: 'expired.other@example.com',
+          phone: '+15025550000',
+          expires_at: '2020-01-01T00:00:00.000Z',
+          consumed_at: null,
+        },
+        {
+          id: 'pf-erase-e164',
+          venue_id: VENUE_ID,
+          code: 'KEEPE1',
+          email: 'different.email@example.com',
+          phone: '+15025550909',
+          expires_at: new Date(Date.now() + 600_000).toISOString(),
+          consumed_at: null,
+        },
+      ],
+    });
+    storage.objects.set(`${MEMBER_ID_BUCKET}/${frontPath}`, true);
+
+    const cashierHdr = await staffHeader(CASHIER);
+    const ownerHdr = await staffHeader(OWNER);
+    const cashierWithOwnerOverride = { ...cashierHdr, 'x-staff-override': ownerHdr['x-staff-session'] };
+
+    // M1 (DELETE): DB CAS runs FIRST -> concurrent path replacement causes 409 CONCURRENT_UPDATE and NEVER calls Storage.remove!
+    const origFrom = db.client.from.bind(db.client);
+    let racedDelete = false;
+    db.client.from = (table) => {
+      const b = origFrom(table);
+      if (table === 'commander_members' && !racedDelete) {
+        const origUpdate = b.update.bind(b);
+        b.update = (payload) => {
+          if (!racedDelete && payload && payload.id_front_storage_path === null) {
+            racedDelete = true;
+            db.tables.commander_members[0].id_front_storage_path = newFrontPath;
+          }
+          return origUpdate(payload);
+        };
+      }
+      return b;
+    };
+    const racedDelRes = await call(idImagesHandler, {
+      method: 'DELETE',
+      query: { id: MEM_1, side: 'front' },
+      headers: ownerHdr,
+    });
+    expect(racedDelRes.statusCode).toBe(409);
+    expect(racedDelRes.body.code).toBe('CONCURRENT_UPDATE');
+    expect(storage.removed).toHaveLength(0);
+    expect(db.tables.commander_members[0].id_front_storage_path).toBe(newFrontPath);
+    db.client.from = origFrom;
+
+    // M1 (POST cashier waiver race): if waiver_signature_storage_path becomes non-null before DB update,
+    // DB .is('waiver_signature_storage_path', null) matches 0 rows -> newly uploaded blob cleaned up & 403 FORBIDDEN!
+    let racedWaiver = false;
+    db.client.from = (table) => {
+      const b = origFrom(table);
+      if (table === 'commander_members' && !racedWaiver) {
+        const origUpdate = b.update.bind(b);
+        b.update = (payload) => {
+          if (!racedWaiver && payload && payload.waiver_signature_storage_path) {
+            racedWaiver = true;
+            db.tables.commander_members[0].waiver_signature_storage_path = waiverPath;
+          }
+          return origUpdate(payload);
+        };
+      }
+      return b;
+    };
+    const racedWaiverRes = await call(idImagesHandler, {
+      method: 'POST',
+      query: { id: MEM_1 },
+      headers: cashierHdr,
+      body: { waiver: { data: TINY_PNG } },
+    });
+    expect(racedWaiverRes.statusCode).toBe(403);
+    expect(racedWaiverRes.body.code).toBe('FORBIDDEN');
+    expect(storage.uploaded).toHaveLength(1);
+    expect(storage.removed).toEqual([storage.uploaded[0]]);
+    expect(db.tables.commander_members[0].waiver_signature_storage_path).toBe(waiverPath);
+    db.client.from = origFrom;
+
+    // Shared C2 + L5 (members/[id].js): cashier terminal WITH manager override sending id_number: '' preserves existing id_number;
+    // invalid id_type rejected 400 INVALID_ID_TYPE
+    const badIdType = await call(memberByIdHandler, {
+      method: 'PUT',
+      query: { id: MEM_1 },
+      headers: ownerHdr,
+      body: { id_type: 'library_card' },
+    });
+    expect(badIdType.statusCode).toBe(400);
+    expect(badIdType.body.code).toBe('INVALID_ID_TYPE');
+
+    const overridePreserve = await call(memberByIdHandler, {
+      method: 'PUT',
+      query: { id: MEM_1 },
+      headers: cashierWithOwnerOverride,
+      body: { id_number: '', first_name: 'GuardUpdated' },
+    });
+    expect(overridePreserve.statusCode).toBe(200);
+    expect(db.tables.commander_members[0].id_number).toBe('DL-KEEP-ME-7777');
+    expect(overridePreserve.body.data.member.id_number).toBeUndefined();
+
+    // M3 (rotate-qr.js): cashier terminal WITH manager override returns memberRowFor(terminalStaff, updated) without raw id_number or Storage paths
+    const rotRes = await call(rotateQrHandler, {
+      method: 'POST',
+      query: { id: MEM_1 },
+      headers: cashierWithOwnerOverride,
+      body: { reason: 'lost_card' },
+    });
+    expect(rotRes.statusCode).toBe(200);
+    expect(rotRes.body.data.member.id_number).toBeUndefined();
+    expect(rotRes.body.data.member.id_front_storage_path).toBeUndefined();
+    expect(JSON.stringify(rotRes.body)).not.toContain('DL-KEEP-ME-7777');
+    expect(JSON.stringify(rotRes.body)).not.toContain('front-99999999');
+
+    // L3 (memberPrivacy.js): has_waiver_signature emitted for both supervisors and capture-only cashiers, omitted for dealers
+    const supView = memberRowFor(OWNER, db.tables.commander_members[0]);
+    const cashView = memberRowFor(CASHIER, db.tables.commander_members[0]);
+    const dealerView = memberRowFor(DEALER, db.tables.commander_members[0]);
+    expect(supView.has_waiver_signature).toBe(true);
+    expect(cashView.has_waiver_signature).toBe(true);
+    expect(dealerView.has_waiver_signature).toBeUndefined();
+
+    // M5 (public/member-prefill.js): inactive, suppressed, and canonical alias venues return 404 on BOTH GET and POST;
+    // valid POST normalizes phone to E.164 AND sweeps expired prefill rows from OTHER venues globally
+    for (const badVenueId of [3001, 3002, 3003]) {
+      expect((await call(publicPrefillHandler, { method: 'GET', query: { venue: String(badVenueId) } })).statusCode).toBe(404);
+      expect((await call(publicPrefillHandler, {
+        method: 'POST',
+        body: { venue_id: badVenueId, email: 'a@b.com', phone: '(502) 555-0199' },
+      })).statusCode).toBe(404);
+    }
+    const pfOk = await call(publicPrefillHandler, {
+      method: 'POST',
+      body: { venue_id: VENUE_ID, email: 'Norm@Example.com', phone: '(502) 555-0188' },
+    });
+    expect(pfOk.statusCode).toBe(201);
+    expect(db.tables.commander_member_prefills.some((r) => r.id === 'pf-other-expired')).toBe(false);
+    const createdPf = db.tables.commander_member_prefills.find((r) => r.email === 'norm@example.com');
+    expect(createdPf.phone).toBe('+15025550188');
+
+    // M4 (lawful-erasure.js): deletes commander_member_prefills matching E.164 variant of member phone '(502) 555-0909' -> '+15025550909'
+    // AND strips all optional columns on 42703 retry!
+    vi.stubEnv('COMMANDER_WITNESS_SECRET', 'witness-test-secret-for-erasure');
+    let failed42703Once = false;
+    const origFromForErase = db.client.from.bind(db.client);
+    db.client.from = (table) => {
+      const b = origFromForErase(table);
+      if (table === 'commander_members' && !failed42703Once) {
+        const origUpdate = b.update.bind(b);
+        b.update = (payload) => {
+          if (!failed42703Once && payload && 'id_exception_approved_at' in payload) {
+            failed42703Once = true;
+            const errResult = { data: null, error: { code: '42703', message: 'column id_exception_approved_at does not exist' } };
+            const chain = {
+              eq: () => chain,
+              select: () => chain,
+              single: () => ({ then: (ok, bad) => Promise.resolve(errResult).then(ok, bad) }),
+              maybeSingle: () => ({ then: (ok, bad) => Promise.resolve(errResult).then(ok, bad) }),
+              then: (ok, bad) => Promise.resolve(errResult).then(ok, bad),
+            };
+            return chain;
+          }
+          return origUpdate(payload);
+        };
+      }
+      return b;
+    };
+    const eraseRes = await call(lawfulErasureHandler, {
+      method: 'POST',
+      headers: ownerHdr,
+      body: {
+        venue_id: VENUE_ID,
+        member_id: MEM_1,
+        legal_basis: 'gdpr',
+        reason: 'Formal GDPR erasure request verified.',
+        owner_pin: '9911',
+      },
+    });
+    db.client.from = origFromForErase;
+    expect(eraseRes.statusCode).toBe(200);
+    expect(failed42703Once).toBe(true);
+    expect(db.tables.commander_member_prefills.some((r) => r.id === 'pf-erase-e164')).toBe(false);
+
+    // L5 (settings.js): desk_customization.id_security uses CAS patchDeskKeyIfUnchanged (passes non-null p_expected_updated_at & returns 409 DESK_CHANGED on conflict)
+    const deskPatchCalls = [];
+    db.rpcHandlers.fn_commander_desk_patch = (params) => {
+      deskPatchCalls.push(params);
+      if (params.p_path?.[0] === 'id_security') {
+        return { data: { ok: false, reason: 'desk_changed' }, error: null };
+      }
+      return { data: { ok: true, updated_at: new Date().toISOString() }, error: null };
+    };
+    const conflictRes = await call(settingsHandler, {
+      method: 'PUT',
+      headers: ownerHdr,
+      body: { desk_customization: { id_security: { minimum_age: 18 } } },
+    });
+    expect(conflictRes.statusCode).toBe(409);
+    expect(conflictRes.body.code).toBe('DESK_CHANGED');
+    expect(deskPatchCalls).toHaveLength(1);
+    expect(deskPatchCalls[0].p_path).toEqual(['id_security']);
+    expect(deskPatchCalls[0].p_expected_updated_at).toBe('2026-12-13T12:00:00.000Z');
+
+    // World Hub L1 (next.config.js): X-Robots-Tag: noindex, nofollow on /commander/pass/:path* and /commander/prefill
+    const headersList = await nextConfig.headers();
+    const passHeaderRule = headersList.find((h) => h.source === '/commander/pass/:path*');
+    const prefillHeaderRule = headersList.find((h) => h.source === '/commander/prefill');
+    expect(passHeaderRule?.headers).toEqual(
+      expect.arrayContaining([{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }]),
+    );
+    expect(prefillHeaderRule?.headers).toEqual(
+      expect.arrayContaining([{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }]),
+    );
   });
 });

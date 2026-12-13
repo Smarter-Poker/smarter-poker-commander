@@ -1040,7 +1040,8 @@
       "waiver_signer_name": "string | null",
       "waiver_signature_storage_path": "string | null",
       "id_exception_reason": "string | null",
-      "id_exception_approved_by": "string | null"
+      "id_exception_approved_by": "string | null",
+      "id_exception_approved_at": "string | null"
     },
     "commander_membership_plans": {
       "color": "string | null",

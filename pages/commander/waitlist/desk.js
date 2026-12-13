@@ -204,6 +204,8 @@ export default function WaitlistDesk() {
   const [smsStatus, setSmsStatus] = useState(null);
   const [showAddWalkIn, setShowAddWalkIn] = useState(false);
   const [addDefaultSource, setAddDefaultSource] = useState('walk_in');
+  const [addPlayerPrefill, setAddPlayerPrefill] = useState({ name: '', phone: '' });
+  const addPrefillLookupCtrlRef = useRef(null);
   const [showTableChanges, setShowTableChanges] = useState(false);
   const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
   const [showFairnessAudit, setShowFairnessAudit] = useState(false);
@@ -331,6 +333,50 @@ export default function WaitlistDesk() {
     })();
     return () => controller.abort();
   }, [router]);
+
+  useEffect(() => () => {
+    addPrefillLookupCtrlRef.current?.abort();
+    addPrefillLookupCtrlRef.current = null;
+  }, []);
+
+  // Member enrollment / scan handoff (?addMember=<id>&name=<name> or ?member_id=<id>&member=<name>)
+  useEffect(() => {
+    if (!router.isReady) return;
+    const rawMemberId = router.query?.addMember ?? router.query?.member_id;
+    const rawName = router.query?.name ?? router.query?.member;
+    const memberId = String(Array.isArray(rawMemberId) ? rawMemberId[0] : (rawMemberId || '')).trim();
+    const nameParam = String(Array.isArray(rawName) ? rawName[0] : (rawName || '')).trim();
+    if (!memberId && !nameParam) return;
+
+    setAddPlayerPrefill({ name: nameParam, phone: '' });
+    setAddDefaultSource('walk_in');
+    setAddGameType('');
+    setShowAddWalkIn(true);
+    router.replace('/commander/waitlist/desk', undefined, { shallow: true }).catch(() => {});
+
+    if (memberId) {
+      addPrefillLookupCtrlRef.current?.abort();
+      const controller = new AbortController();
+      addPrefillLookupCtrlRef.current = controller;
+      commanderFetch(`/api/commander/members/${encodeURIComponent(memberId)}`, { signal: controller.signal })
+        .then(async (res) => {
+          const json = await readJson(res);
+          if (controller.signal.aborted || !res.ok || json?.success === false) return;
+          const payload = apiData(json);
+          const m = payload.member || payload;
+          if (!m || typeof m !== 'object') return;
+          const resolvedName = `${m.first_name || ''} ${m.last_name || ''}`.trim();
+          const resolvedPhone = String(m.phone || '').trim();
+          if (resolvedName || resolvedPhone) {
+            setAddPlayerPrefill((prev) => ({
+              name: prev.name || resolvedName,
+              phone: prev.phone || resolvedPhone,
+            }));
+          }
+        })
+        .catch(() => { /* best-effort member phone prefill without blocking modal */ });
+    }
+  }, [router.isReady, router.query?.addMember, router.query?.member_id, router.query?.name, router.query?.member, router]);
 
   const saveCustomization = async (newCustom, changedSettings = newCustom) => {
     if (!club.current()) {
@@ -557,6 +603,8 @@ export default function WaitlistDesk() {
         cancelPendingShortcut();
         if (addPlayerBusyRef.current || addGameRef.current) return;
         setSeatModal(null);
+        addPrefillLookupCtrlRef.current?.abort();
+        setAddPlayerPrefill({ name: '', phone: '' });
         setShowAddWalkIn(false);
         setShowAddGame(false);
         setEditGame(null);
@@ -590,6 +638,8 @@ export default function WaitlistDesk() {
         pendingShortcutTimer = setTimeout(() => {
           pendingShortcutTimer = null;
           if (typeof window !== 'undefined' && Date.now() <= Number(window.__commanderWedgeBurstUntil || 0)) return;
+          addPrefillLookupCtrlRef.current?.abort();
+          setAddPlayerPrefill({ name: '', phone: '' });
           setAddDefaultSource('walk_in');
           setAddGameType('');
           setShowAddWalkIn(true);
@@ -1021,6 +1071,8 @@ export default function WaitlistDesk() {
     }
     if (results.length === 1 && results[0].status === 'Added' && !playerData.partial) {
       showBanner('sent', `${titleCase(playerData.player_name)} Added To ${results[0].label}`);
+      addPrefillLookupCtrlRef.current?.abort();
+      setAddPlayerPrefill({ name: '', phone: '' });
       setShowAddWalkIn(false);
     }
     return results;
@@ -1366,6 +1418,8 @@ export default function WaitlistDesk() {
     mobile: searchLower ? gameEntries.flatMap(([, entries]) => entries) : gameEntries.find(([label]) => label === mobileGame)?.[1] || [],
   };
   const openAddPlayer = (label = '', source = 'walk_in') => {
+    addPrefillLookupCtrlRef.current?.abort();
+    setAddPlayerPrefill({ name: '', phone: '' });
     setAddGameType(label);
     setAddDefaultSource(source);
     setShowAddWalkIn(true);
@@ -1881,6 +1935,8 @@ export default function WaitlistDesk() {
             entries={activeWaitlist}
             holdMinutes={holdMinutes}
             onOpenEntry={(entry) => {
+              addPrefillLookupCtrlRef.current?.abort();
+              setAddPlayerPrefill({ name: '', phone: '' });
               setShowAddWalkIn(false);
               setSearchQuery('');
               setSourceFilter('all');
@@ -1889,7 +1945,11 @@ export default function WaitlistDesk() {
               setSelectedPlayer(entry);
               requestAnimationFrame(() => document.getElementById(`wl-entry-${entry.id}`)?.scrollIntoView({ block: 'center' }));
             }}
-            onClose={() => setShowAddWalkIn(false)}
+            onClose={() => {
+              addPrefillLookupCtrlRef.current?.abort();
+              setAddPlayerPrefill({ name: '', phone: '' });
+              setShowAddWalkIn(false);
+            }}
             boardGames={Object.keys(waitlistByGame)}
             excludedGameKeys={cashProjection.excludedGameKeys}
             submittingRef={addPlayerBusyRef}
@@ -1897,6 +1957,8 @@ export default function WaitlistDesk() {
             custom={custom}
             defaultGame={addGameType}
             defaultSource={addDefaultSource}
+            initialName={addPlayerPrefill.name}
+            initialPhone={addPlayerPrefill.phone}
             deskFilter={
               <label className="wl-desk-filter">
                 Source Filter

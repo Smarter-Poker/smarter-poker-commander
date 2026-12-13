@@ -13,7 +13,12 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
-import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
+import {
+  hasRole,
+  denyUnlessRole,
+  CASHIER_VIEW_ROLES,
+  ID_DOCUMENT_VIEW_ROLES,
+} from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -21,13 +26,14 @@ import { coerceDateField } from './index';
 import {
   normalizeIdSecurityConfig,
   computeAgeYears,
+  normalizeIdNumberToken,
   buildNormalizedIdNumberPattern,
 } from '../../../src/lib/commander/idSecurityConfig';
 import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { findExistingSmarterPokerUserByEmail } from '../../../src/lib/commander/clubAccountLink';
 import {
   evaluateMemberExclusionRecord,
-  exclusionAppliesToVenue,
   checkPlayerSelfExclusion,
   EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
 } from '../../../src/lib/commander/selfExclusionGuard';
@@ -97,6 +103,11 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Input Exceeds Maximum Allowed Length' });
     }
 
+    const canSeeIdDocs = hasRole(staff, ID_DOCUMENT_VIEW_ROLES);
+    if (trimmedIdNumber && !canSeeIdDocs) {
+      if (!applyRateLimit(req, res, { ...LIMITS.write, scope: ':id-lookup' })) return;
+    }
+
     const dobResult = coerceDateField(body.date_of_birth);
     if (!dobResult.ok) {
       return res.status(400).json({ success: false, error: 'Invalid Date Of Birth Format' });
@@ -121,11 +132,23 @@ export default async function handler(req, res) {
     const { timeZone: venueTz } = await fetchVenueBusinessContext(sb, venueId);
     const venueTodayDateKey = businessDateKey(new Date(), venueTz, 0);
 
-    // 2. Check same-venue duplicate existing member
+    // 2. Check same-venue duplicate existing members across BOTH id_number and name+dob
     let matchedMember = null;
     let matchReason = null;
+    const candidates = [];
+    const seenCandidateIds = new Set();
+    const collectCandidates = (rows) => {
+      for (const r of Array.isArray(rows) ? rows : []) {
+        if (!r?.id) continue;
+        const key = String(r.id);
+        if (!seenCandidateIds.has(key)) {
+          seenCandidateIds.add(key);
+          candidates.push(r);
+        }
+      }
+    };
 
-    if (trimmedIdNumber.length >= 4) {
+    if (normalizeIdNumberToken(trimmedIdNumber).length >= 4) {
       const idPattern = buildNormalizedIdNumberPattern(trimmedIdNumber);
       let idQuery = sb
         .from('commander_members')
@@ -136,12 +159,13 @@ export default async function handler(req, res) {
       } else {
         idQuery = idQuery.ilike('id_number', escapeIlike(trimmedIdNumber));
       }
-      const { data: idMatches, error: idErr } = await idQuery.limit(5);
+      const { data: idMatches, error: idErr } = await idQuery.limit(10);
 
       if (idErr) {
         console.warn('[members/pre-check] id_number lookup error:', idErr.message || idErr);
         return res.status(500).json({ success: false, error: 'Could Not Check Existing Members' });
       }
+      collectCandidates(idMatches);
       if (Array.isArray(idMatches) && idMatches.length > 0) {
         matchedMember = (trimmedIdState
           ? idMatches.find((m) => String(m.id_state || '').trim().toUpperCase() === trimmedIdState)
@@ -150,7 +174,7 @@ export default async function handler(req, res) {
       }
     }
 
-    if (!matchedMember && trimmedFirst && trimmedLast && dobResult.value) {
+    if (trimmedFirst && trimmedLast && dobResult.value) {
       const { data: nameDobMatches, error: nameDobErr } = await sb
         .from('commander_members')
         .select(PRE_CHECK_MEMBER_SELECT)
@@ -158,75 +182,92 @@ export default async function handler(req, res) {
         .ilike('first_name', escapeIlike(trimmedFirst))
         .ilike('last_name', escapeIlike(trimmedLast))
         .eq('date_of_birth', dobResult.value)
-        .limit(5);
+        .limit(10);
 
       if (nameDobErr) {
         console.warn('[members/pre-check] name+dob lookup error:', nameDobErr.message || nameDobErr);
         return res.status(500).json({ success: false, error: 'Could Not Check Existing Members' });
       }
-      if (Array.isArray(nameDobMatches) && nameDobMatches.length > 0) {
+      collectCandidates(nameDobMatches);
+      if (!matchedMember && Array.isArray(nameDobMatches) && nameDobMatches.length > 0) {
         matchedMember = nameDobMatches[0];
         matchReason = 'name_dob';
       }
     }
 
     // 3. Fail-closed Responsible Gaming / ban / suspension / self-exclusion check
+    //    across EVERY deduplicated candidate row + resolved Smarter.Poker email account.
     let excluded = false;
     let exclusionReason = null;
 
-    if (matchedMember) {
-      const memberVerdict = evaluateMemberExclusionRecord({ member: matchedMember });
+    for (const candidate of candidates) {
+      const memberVerdict = evaluateMemberExclusionRecord({ member: candidate });
       if (memberVerdict.excluded) {
         excluded = true;
         exclusionReason = memberVerdict.reason || 'Member Is Restricted Or Self-Excluded';
+        break;
       }
     }
 
-    if (!excluded && matchedMember?.id) {
-      const { data: memberExRows, error: memberExErr } = await sb
-        .from('commander_self_exclusions')
-        .select('id, player_id, member_id, venue_id, scope, exclusion_type, exclusion_status, reason, expires_at, lifted_at')
-        .eq('member_id', matchedMember.id)
-        .is('lifted_at', null)
-        .limit(10);
-
-      if (memberExErr) {
-        console.warn('[members/pre-check] member self-exclusion lookup failed:', memberExErr.message || memberExErr);
-        return res.status(503).json({
-          success: false,
-          code: 'EXCLUSION_CHECK_UNAVAILABLE',
-          error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+    if (!excluded) {
+      for (const candidate of candidates) {
+        const candRg = await checkPlayerSelfExclusion(sb, {
+          venueId,
+          memberId: candidate.id,
+          playerId: candidate.user_id || null,
         });
-      }
-      for (const row of Array.isArray(memberExRows) ? memberExRows : []) {
-        if (!exclusionAppliesToVenue(row, venueId)) continue;
-        const v = evaluateMemberExclusionRecord({ exclusionRow: row });
-        if (v.excluded) {
+        if (candRg?.unavailable) {
+          return res.status(503).json({
+            success: false,
+            code: 'EXCLUSION_CHECK_UNAVAILABLE',
+            error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+          });
+        }
+        if (candRg?.excluded) {
           excluded = true;
-          exclusionReason = v.reason || 'Active Self-Exclusion On File';
+          exclusionReason = candRg.reason || 'Active Self-Exclusion On File';
           break;
         }
       }
     }
 
     if (!excluded) {
-      const rgCheck = await checkPlayerSelfExclusion(sb, {
-        venueId,
-        playerId: matchedMember?.user_id || null,
-        memberId: matchedMember?.id || null,
-        playerPhone: trimmedPhone || null,
-        playerEmail: trimmedEmail || null,
-      });
-      if (rgCheck?.unavailable) {
-        return res.status(503).json({
-          success: false,
-          code: 'EXCLUSION_CHECK_UNAVAILABLE',
-          error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
-        });
+      let emailUserId = null;
+      const hasResolvedUserId = candidates.some((c) => Boolean(c.user_id));
+      if (trimmedEmail && !hasResolvedUserId) {
+        const foundByEmail = await findExistingSmarterPokerUserByEmail(sb, trimmedEmail);
+        if (foundByEmail?.error) {
+          console.warn('[members/pre-check] email account lookup failed:', foundByEmail.error?.message || 'unknown');
+          return res.status(503).json({
+            success: false,
+            code: 'ACCOUNT_LOOKUP_UNAVAILABLE',
+            error: 'Could Not Verify Smarter.Poker Account Right Now. Please Try Again.',
+          });
+        }
+        if (foundByEmail?.profile?.id) {
+          emailUserId = foundByEmail.profile.id;
+        }
       }
-      if (rgCheck?.excluded) {
-        excluded = true;
-        exclusionReason = rgCheck.reason || 'Active Responsible Gaming Exclusion On File';
+
+      if (emailUserId || trimmedPhone || trimmedEmail) {
+        const rgCheck = await checkPlayerSelfExclusion(sb, {
+          venueId,
+          playerId: emailUserId || matchedMember?.user_id || null,
+          memberId: matchedMember?.id || null,
+          playerPhone: trimmedPhone || null,
+          playerEmail: trimmedEmail || null,
+        });
+        if (rgCheck?.unavailable) {
+          return res.status(503).json({
+            success: false,
+            code: 'EXCLUSION_CHECK_UNAVAILABLE',
+            error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+          });
+        }
+        if (rgCheck?.excluded) {
+          excluded = true;
+          exclusionReason = rgCheck.reason || 'Active Responsible Gaming Exclusion On File';
+        }
       }
     }
 
@@ -242,7 +283,7 @@ export default async function handler(req, res) {
           membership_active: Boolean(matchedMember.membership_active),
           total_visits: Number(matchedMember.total_visits) || 0,
           user_id: matchedMember.user_id || null,
-          match_reason: matchReason,
+          ...(canSeeIdDocs ? { match_reason: matchReason } : {}),
         }
       : null;
 

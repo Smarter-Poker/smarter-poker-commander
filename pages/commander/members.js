@@ -494,6 +494,7 @@ export default function MembersPage() {
         source: 'scanner',
         ...(idImages ? { idImages } : {}),
         ...(extra?.portraitPhotoUrl ? { portraitPhotoUrl: extra.portraitPhotoUrl } : {}),
+        ...(extra?.portraitQuality ? { portraitQuality: extra.portraitQuality } : {}),
         ...(extra?.flatbedSide ? { flatbedSide: extra.flatbedSide } : {}),
       });
       setShowAddModal(true);
@@ -561,7 +562,16 @@ export default function MembersPage() {
       }
       let flatbedImages = null;
       let portraitPhotoUrl = null;
-      const sideKey = (decoded.via === 'face' || decoded.mode === 'face') ? 'front' : 'back';
+      const isBackMrzIdCard = Boolean(
+        (decoded.detectedSide === 'back' && decoded.mode === 'mrz')
+        || (decoded.fields?.id_type === 'id_card' && (decoded.mode === 'mrz' || decoded.meta?.source === 'mrz'))
+      );
+      const detectedSide = isBackMrzIdCard
+        ? 'back'
+        : (decoded.detectedSide || ((decoded.via === 'face' || decoded.mode === 'face') ? 'front' : 'back'));
+      const sideKey = (!isBackMrzIdCard && (detectedSide === 'front' || detectedSide === 'passport' || decoded.via === 'face' || decoded.mode === 'face'))
+        ? 'front'
+        : 'back';
       if (rgbaSnapshot && frame.width > 0 && frame.height > 0) {
         const rendered = renderM280FrameToCanvases(
           rgbaSnapshot,
@@ -588,6 +598,7 @@ export default function MembersPage() {
       }
       await handleScannedIdFields(decoded.fields, decoded.meta || {}, flatbedImages, {
         portraitPhotoUrl,
+        portraitQuality: decoded.portraitQuality || null,
         flatbedSide: sideKey,
       });
     } finally {
@@ -1104,20 +1115,25 @@ export default function MembersPage() {
         const savedLabel = mod.getSavedLabelPrinter?.() || '';
         const brotherHost = mod.getSavedBrotherQlHost?.() || '';
         if (!active) return;
-        const receiptReady = Boolean(directInfo?.connected || bridgeInfo?.available || savedSys);
+        const bridgeAvailable = Boolean(bridgeInfo?.available);
+        const receiptReady = Boolean(directInfo?.connected || bridgeAvailable);
         const receiptLabel = directInfo?.connected
           ? (directInfo.name || 'Star TSP100III Direct')
-          : bridgeInfo?.available
+          : bridgeAvailable
             ? (savedSys ? `Desktop Bridge (${savedSys})` : 'Desktop Bridge Ready')
-            : (savedSys ? `OS Printer (${savedSys})` : 'Browser Print');
-        const stickerReady = Boolean(brotherHost || savedLabel || bridgeInfo?.available);
-        const stickerLabel = brotherHost
-          ? `Brother QL (${brotherHost})`
-          : savedLabel
-            ? `Label (${savedLabel})`
-            : bridgeInfo?.available
-              ? 'Desktop Bridge Ready'
-              : 'Standby';
+            : (savedSys ? `Bridge Offline (${savedSys})` : 'Browser Print');
+        const stickerReady = Boolean(bridgeAvailable);
+        const stickerLabel = bridgeAvailable
+          ? (brotherHost
+            ? `Brother QL (${brotherHost})`
+            : savedLabel
+              ? `Label (${savedLabel})`
+              : 'Desktop Bridge Ready')
+          : (brotherHost
+            ? `Bridge Offline (${brotherHost})`
+            : savedLabel
+              ? `Bridge Offline (${savedLabel})`
+              : 'Standby');
         setHardwareStatus((prev) => {
           const next = {
             ...prev,
@@ -1148,53 +1164,71 @@ export default function MembersPage() {
       const savedLabel = mod.getSavedLabelPrinter?.() || '';
       const directInfo = mod.getConnectedPrinterInfo?.();
 
-      const [slotRes, bridgeRes, brotherRes] = await Promise.all([
+      // Probe the local Desktop Print Bridge FIRST before checking Brother QL roll status,
+      // because checkBrotherQlRollStatus depends on the bridge connection discovered by probeLocalPrintBridge.
+      const [slotRes, bridgeRes] = await Promise.all([
         serialState.status === 'connected' && serialScannerRef.current?.pingESeek
           ? serialScannerRef.current.pingESeek().catch(() => ({ ok: false }))
           : Promise.resolve(null),
         mod.probeLocalPrintBridge?.({ force: true }).catch(() => ({ available: false })),
-        brotherHost && mod.checkBrotherQlRollStatus
-          ? mod.checkBrotherQlRollStatus({ host: brotherHost }).catch(() => ({ ok: false }))
-          : Promise.resolve(null),
       ]);
+      const bridgeAvailable = Boolean(bridgeRes?.available);
+      const brotherRes = bridgeAvailable && brotherHost && mod.checkBrotherQlRollStatus
+        ? await mod.checkBrotherQlRollStatus({ host: brotherHost }).catch(() => ({ ok: false }))
+        : null;
 
+      let hardwareFailed = false;
       const parts = [];
       if (flatbedState.status === 'connected' || flatbedState.status === 'scanning') {
         parts.push('Scanner: M280v2 Ready');
       } else if (slotRes) {
+        if (!slotRes.ok) hardwareFailed = true;
         parts.push(slotRes.ok ? 'Scanner: Slot OK' : 'Scanner: No Reply');
       } else {
         parts.push('Scanner: Not Paired');
       }
 
-      const receiptReady = Boolean(directInfo?.connected || bridgeRes?.available || savedSys);
+      const receiptReady = Boolean(directInfo?.connected || bridgeAvailable);
       const receiptLabel = directInfo?.connected
         ? (directInfo.name || 'Star TSP100III Direct')
-        : bridgeRes?.available
+        : bridgeAvailable
           ? (savedSys ? `Desktop Bridge (${savedSys})` : 'Desktop Bridge Ready')
-          : (savedSys ? `OS Printer (${savedSys})` : 'Browser Print');
-      parts.push(`Receipt: ${receiptReady ? 'Ready' : 'Browser Fallback'}`);
+          : (savedSys ? `Bridge Offline (${savedSys})` : 'Browser Print');
+      if (!receiptReady && savedSys) hardwareFailed = true;
+      parts.push(`Receipt: ${receiptReady ? 'Ready' : (savedSys ? 'Bridge Offline' : 'Browser Fallback')}`);
 
-      let stickerReady = Boolean(brotherHost || savedLabel || bridgeRes?.available);
-      let stickerLabel = brotherHost
-        ? `Brother QL (${brotherHost})`
-        : savedLabel
-          ? `Label (${savedLabel})`
-          : bridgeRes?.available
-            ? 'Desktop Bridge Ready'
-            : 'Standby';
+      let stickerReady = Boolean(bridgeAvailable);
+      let stickerLabel = bridgeAvailable
+        ? (brotherHost
+          ? `Brother QL (${brotherHost})`
+          : savedLabel
+            ? `Label (${savedLabel})`
+            : 'Desktop Bridge Ready')
+        : (brotherHost
+          ? `Bridge Offline (${brotherHost})`
+          : savedLabel
+            ? `Bridge Offline (${savedLabel})`
+            : 'Standby');
       let stickerWarning = '';
       if (brotherRes) {
         if (brotherRes.ok && brotherRes.is62mm === false) {
           stickerWarning = String(brotherRes.warning || 'Non-62mm Tape Roll Loaded').replace(/[\u2013\u2014]/g, '-');
+          hardwareFailed = true;
           parts.push(`Sticker: ${brotherRes.mediaWidthMm || '?'}mm Roll Warning`);
         } else if (brotherRes.ok) {
           stickerReady = true;
           stickerLabel = `Brother QL 62mm OK (${brotherHost})`;
           parts.push('Sticker: 62mm Roll OK');
         } else {
+          stickerReady = false;
+          stickerWarning = String(brotherRes.error || 'Brother QL Unreachable').replace(/[\u2013\u2014]/g, '-');
+          hardwareFailed = true;
           parts.push('Sticker: Check Brother QL');
         }
+      } else if (!bridgeAvailable && (brotherHost || savedLabel)) {
+        stickerReady = false;
+        hardwareFailed = true;
+        parts.push('Sticker: Bridge Offline');
       } else {
         parts.push(`Sticker: ${stickerReady ? 'Ready' : 'Standby'}`);
       }
@@ -1212,7 +1246,7 @@ export default function MembersPage() {
       cachedHardwareStatus = nextStatus;
       setHardwareStatus(nextStatus);
       setToast({
-        type: stickerWarning ? 'error' : 'success',
+        type: stickerWarning ? 'error' : (hardwareFailed ? 'warning' : 'success'),
         text: stickerWarning ? `${summary} (${stickerWarning})` : summary,
       });
     } catch {
@@ -1245,12 +1279,14 @@ export default function MembersPage() {
   }, [prefillShareUrl]);
 
   const handlePrintCounterPrefillSign = useCallback(() => {
+    const validQrDataUrl = /^(?:data:image\/(?:png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+|data:image\/svg\+xml;charset=utf-8,%3Csvg[\s\S]+%3C%2Fsvg%3E)$/i;
     if (
       !prefillShareUrl
       || !prefillQrDataUrl
-      || !/^data:image\/(png|svg\+xml|jpeg|webp);base64,/i.test(prefillQrDataUrl)
+      || !validQrDataUrl.test(prefillQrDataUrl)
       || typeof document === 'undefined'
     ) {
+      setToast({ type: 'error', text: 'Could Not Prepare Counter Pre-Fill Sign For Printing' });
       return;
     }
     const esc = (s) => String(s || '')
@@ -1297,9 +1333,11 @@ export default function MembersPage() {
         }, 250);
       } else {
         cleanup();
+        setToast({ type: 'error', text: 'Could Not Prepare Counter Pre-Fill Sign For Printing' });
       }
     } catch {
       cleanup();
+      setToast({ type: 'error', text: 'Could Not Prepare Counter Pre-Fill Sign For Printing' });
     }
   }, [prefillShareUrl, prefillQrDataUrl, venueName]);
 
@@ -1637,7 +1675,9 @@ export default function MembersPage() {
                   selected={complianceFilter === 'unlinked'}
                   data-testid="filter-chip-pending-invite"
                   onClick={() => {
-                    setComplianceFilter((prev) => (prev === 'unlinked' ? '' : 'unlinked'));
+                    const next = complianceFilter === 'unlinked' ? '' : 'unlinked';
+                    setComplianceFilter(next);
+                    if (next === 'unlinked') setLinkedFilter('all');
                     setPage(1);
                   }}
                   className="min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
@@ -1741,7 +1781,11 @@ export default function MembersPage() {
                     </select>
                   </label>
                   <label>Player Account
-                    <select aria-label="Player Account" value={linkedFilter} onChange={(event) => { setLinkedFilter(event.target.value); setPage(1); }}>
+                    <select aria-label="Player Account" value={linkedFilter} onChange={(event) => {
+                      setLinkedFilter(event.target.value);
+                      if (complianceFilter === 'unlinked') setComplianceFilter('');
+                      setPage(1);
+                    }}>
                       {ACCOUNT_OPTIONS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
                     </select>
                   </label>
@@ -2120,6 +2164,14 @@ export default function MembersPage() {
               setPendingScannedId(null);
               setOpenAddWithScanner(false);
               if (existing) openMemberDetail(existing);
+            }}
+            onHandoffNavigate={(url) => {
+              setShowAddModal(false);
+              setPendingScannedId(null);
+              setOpenAddWithScanner(false);
+              setTimeout(() => {
+                router.push(url).catch(() => {});
+              }, 0);
             }}
             venueId={venueId}
             venueName={venueName}

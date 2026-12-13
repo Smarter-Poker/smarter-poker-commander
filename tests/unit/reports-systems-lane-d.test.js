@@ -10,6 +10,7 @@ const read = (p) => fs.readFileSync(p, 'utf8');
 const settings = read('pages/commander/settings.js');
 const settingsBilling = read('src/components/commander/settings/SettingsBillingPanel.jsx');
 const settingsTabletOps = read('src/components/commander/settings/SettingsTabletOpsPanel.jsx');
+const settingsIdSecurity = read('src/components/commander/settings/IdSecuritySettingsPanel.jsx');
 const css = read('src/components/commander/settings/SettingsPage.module.css');
 const closeDay = [
   'pages/commander/close-day.js',
@@ -30,10 +31,10 @@ describe('Settings is tabbed and every old section link still lands', () => {
   it('maps each pre-tab anchor to a tab that exists, and keeps the anchor on its section', () => {
     const map = settings.match(/SETTINGS_HASH_TO_TAB = \{([\s\S]*?)\};/)[1];
     const pairs = [...map.matchAll(/'?([a-z-]+)'?: '([a-z]+)'/g)].map((m) => [m[1], m[2]]);
-    expect(pairs.length).toBe(12);
+    expect(pairs.length).toBe(13);
     for (const [anchor, tab] of pairs) {
       expect(tabIds).toContain(tab);
-      expect(`${settings}\n${settingsBilling}\n${settingsTabletOps}`).toContain(`id="${anchor}"`);
+      expect(`${settings}\n${settingsBilling}\n${settingsTabletOps}\n${settingsIdSecurity}`).toContain(`id="${anchor}"`);
     }
   });
   it('renders one panel per tab and leaves the plan panel to owners', () => {

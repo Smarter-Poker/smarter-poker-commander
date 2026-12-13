@@ -122,6 +122,7 @@ export const SETTINGS_HASH_TO_TAB = {
   branding: 'room', 'room-profile': 'room', 'business-day': 'schedule', notifications: 'alerts',
   waitlist: 'floor', display: 'floor', 'kiosk-floor': 'floor', 'tablet-ops': 'floor',
   'floor-attention-alerts': 'floor', 'floor-role-permissions': 'floor', 'time-billing': 'billing', 'time-packages': 'billing',
+  'id-security': 'security',
 };
 
 export const GAME_TYPE_CHOICES = [
@@ -418,13 +419,15 @@ export default function CommanderSettingsPage() {
   const [savedSnapshot, setSavedSnapshot] = useState({ settings: DEFAULT_SETTINGS, profile: DEFAULT_PROFILE });
 
   const isDirtyRef = useRef(false);
+  const tabletOpsDirtyRef = useRef(false);
+  const idSecurityDirtyRef = useRef(false);
   useEffect(() => { isDirtyRef.current = isDirty; }, [isDirty]);
 
   // Warn on navigation away with unsaved edits
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const onBeforeUnload = (e) => {
-      if (!isDirtyRef.current) return;
+      if (!isDirtyRef.current && !idSecurityDirtyRef.current && !tabletOpsDirtyRef.current) return;
       e.preventDefault();
       e.returnValue = '';
     };
@@ -637,8 +640,6 @@ export default function CommanderSettingsPage() {
   }, [venueId, fetchSettings]);
 
   const lastLocalSubpanelSaveAtRef = useRef(0);
-  const tabletOpsDirtyRef = useRef(false);
-  const idSecurityDirtyRef = useRef(false);
 
   // Cross-tab + cross-device sync — NEVER silently clobber unsaved edits!
   const syncSettings = useCallback(() => {

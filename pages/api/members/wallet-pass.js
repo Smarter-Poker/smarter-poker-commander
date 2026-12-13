@@ -125,8 +125,9 @@ export default async function handler(req, res) {
       console.warn('[members/wallet-pass] settings lookup warning:', settingsErr.message || settingsErr);
     }
 
-    const tc = settingsRow?.desk_customization?.tc_config || {};
-    const themePref = tc.member_card_theme || 'light';
+    const themePref = settingsRow?.desk_customization?.tc_config?.member_card_theme
+      || settingsRow?.desk_customization?.member_card_theme
+      || 'light';
     const effectiveTheme = resolveEffectiveCardTheme(member, themePref);
     const cardVersion = Math.max(1, Number(member.card_version) || 1);
 

@@ -28,6 +28,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { resolveWitnessSigningSecret } from '../../../src/lib/commander/auditWitness';
 import { sanitizeIpAddress } from '../../../src/lib/commander/exportPermissions';
 import { isMemberIdObjectPathForVenue, removeMemberIdImages } from '../../../src/lib/commander/memberIdStorage';
+import { buildPhoneLookupVariants } from '../../../src/lib/commander/selfExclusionGuard';
 
 export const LAWFUL_ERASURE_ROLES = Object.freeze(['owner']);
 export const VALID_LEGAL_BASES = Object.freeze([
@@ -57,6 +58,7 @@ export const REDACTED_MEMBER_FIELDS = Object.freeze([
   'waiver_signature_storage_path',
   'id_exception_reason',
   'id_exception_approved_by',
+  'id_exception_approved_at',
   'photo_url',
   'qr_code',
   'previous_qr_codes',
@@ -187,7 +189,7 @@ export default async function handler(req, res) {
 
     let { data: member, error: memberErr } = await supabase
       .from('commander_members')
-      .select('id, venue_id, member_number, first_name, last_name, email, phone, address, date_of_birth, id_type, id_number, id_state, id_expiry, id_front_storage_path, id_back_storage_path, id_images_captured_at, waiver_signed_at, waiver_version, waiver_signer_name, waiver_signature_storage_path, id_exception_reason, id_exception_approved_by, photo_url, qr_code, previous_qr_codes, notes, membership_status, membership_active')
+      .select('id, venue_id, member_number, first_name, last_name, email, phone, address, date_of_birth, id_type, id_number, id_state, id_expiry, id_front_storage_path, id_back_storage_path, id_images_captured_at, waiver_signed_at, waiver_version, waiver_signer_name, waiver_signature_storage_path, id_exception_reason, id_exception_approved_by, id_exception_approved_at, photo_url, qr_code, previous_qr_codes, notes, membership_status, membership_active')
       .eq('id', memberId)
       .maybeSingle();
 
@@ -297,20 +299,26 @@ export default async function handler(req, res) {
       }
     }
     if (prefillPhone) {
-      const { error: prefillPhoneErr } = await supabase
-        .from('commander_member_prefills')
-        .delete()
-        .eq('venue_id', venueId)
-        .eq('phone', prefillPhone);
-      if (prefillPhoneErr) {
-        console.error('[compliance/lawful-erasure] prefill phone purge failed:', prefillPhoneErr.message || prefillPhoneErr);
-        return res.status(500).json({
-          success: false,
-          error: {
-            code: 'PREFILL_ERASURE_FAILED',
-            message: 'Could Not Erase Member Pre-Fill Records; No Tombstone Was Written',
-          },
-        });
+      const phoneVariants = buildPhoneLookupVariants(prefillPhone);
+      if (phoneVariants.length > 0) {
+        let prefillPhoneQuery = supabase
+          .from('commander_member_prefills')
+          .delete()
+          .eq('venue_id', venueId);
+        prefillPhoneQuery = phoneVariants.length > 1 && typeof prefillPhoneQuery.in === 'function'
+          ? prefillPhoneQuery.in('phone', phoneVariants)
+          : prefillPhoneQuery.eq('phone', phoneVariants[0]);
+        const { error: prefillPhoneErr } = await prefillPhoneQuery;
+        if (prefillPhoneErr) {
+          console.error('[compliance/lawful-erasure] prefill phone purge failed:', prefillPhoneErr.message || prefillPhoneErr);
+          return res.status(500).json({
+            success: false,
+            error: {
+              code: 'PREFILL_ERASURE_FAILED',
+              message: 'Could Not Erase Member Pre-Fill Records; No Tombstone Was Written',
+            },
+          });
+        }
       }
     }
 
@@ -427,6 +435,7 @@ export default async function handler(req, res) {
       waiver_signature_storage_path: null,
       id_exception_reason: null,
       id_exception_approved_by: null,
+      id_exception_approved_at: null,
       photo_url: null,
       qr_code: null,
       previous_qr_codes: [],
@@ -447,7 +456,17 @@ export default async function handler(req, res) {
       .maybeSingle();
 
     if (redactErr && String(redactErr.code || '') === '42703') {
-      const { previous_qr_codes: _omitPrev, ...legacyPatch } = memberRedactionPatch;
+      const {
+        previous_qr_codes: _omitPrev,
+        waiver_signed_at: _omitWaiverAt,
+        waiver_version: _omitWaiverVer,
+        waiver_signer_name: _omitWaiverSigner,
+        waiver_signature_storage_path: _omitWaiverPath,
+        id_exception_reason: _omitExcReason,
+        id_exception_approved_by: _omitExcBy,
+        id_exception_approved_at: _omitExcAt,
+        ...legacyPatch
+      } = memberRedactionPatch;
       const retryRedact = await supabase
         .from('commander_members')
         .update(legacyPatch)

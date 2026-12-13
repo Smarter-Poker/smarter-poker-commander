@@ -38,6 +38,7 @@ export const MEMBER_ID_DOCUMENT_FIELDS = Object.freeze([
   'waiver_signer_name',
   'id_exception_reason',
   'id_exception_approved_by',
+  'id_exception_approved_at',
 ]);
 
 /** Return '••••' + last 4 characters for length > 4, '••••' for non-empty <= 4, or null when empty. */
@@ -66,6 +67,7 @@ export function memberRowFor(staff, row) {
   const hasIdFront = Boolean(row.id_front_storage_path);
   const hasIdBack = Boolean(row.id_back_storage_path);
   const hasIdOnFile = Boolean(row.id_number || row.id_front_storage_path || row.id_back_storage_path);
+  const hasWaiverSignature = Boolean(row.waiver_signature_storage_path);
   const maskedId = maskIdNumber(row.id_number);
 
   if (maySeeMemberIdDocuments(staff)) {
@@ -74,6 +76,7 @@ export function memberRowFor(staff, row) {
       has_id_front: hasIdFront,
       has_id_back: hasIdBack,
       has_id_on_file: hasIdOnFile,
+      has_waiver_signature: hasWaiverSignature,
       id_number_masked: maskedId,
     };
   }
@@ -85,6 +88,7 @@ export function memberRowFor(staff, row) {
     out.has_id_on_file = hasIdOnFile;
     out.has_id_front = hasIdFront;
     out.has_id_back = hasIdBack;
+    out.has_waiver_signature = hasWaiverSignature;
     return out;
   }
 

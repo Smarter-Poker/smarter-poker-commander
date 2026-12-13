@@ -262,7 +262,7 @@ export default async function handler(req, res) {
     }
     const effectivePhotoUrl = resolveEffectiveMemberPhoto(linkedAvatarUrl, updated.photo_url || updated.avatar_url || null);
     const safeUpdated = {
-      ...memberRowFor(staff, updated),
+      ...memberRowFor(terminalStaff, updated),
       effective_photo_url: effectivePhotoUrl,
     };
 

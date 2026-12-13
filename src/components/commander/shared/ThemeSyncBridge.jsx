@@ -53,7 +53,7 @@ import { installVersionSkewRecovery } from '../../../lib/commander/versionSkew';
 export function classifyAppThemeRoute(pathname) {
   const p = String(pathname || '');
   if (p === '/tv' || p === '/commander/tv') return 'tv';
-  if (p === '/commander/pass/[token]' || p.startsWith('/commander/pass/')) return 'public';
+  if (p === '/commander/pass/[token]' || p.startsWith('/commander/pass/') || p === '/commander/prefill') return 'public';
   return classifyThemeRoute(p);
 }
 

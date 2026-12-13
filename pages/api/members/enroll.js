@@ -38,6 +38,7 @@ import {
   normalizeIdSecurityConfig,
   computeAgeYears,
   isIsoDateInPast,
+  normalizeIdNumberToken,
   buildNormalizedIdNumberPattern,
 } from '../../../src/lib/commander/idSecurityConfig';
 import { coerceDateField, DUPLICATE_MEMBER_SELECT } from './index';
@@ -302,6 +303,13 @@ export default async function handler(req, res) {
     if (!dobResult.ok || !idExpiryResult.ok) {
       return res.status(400).json({ success: false, error: 'Invalid Date Format' });
     }
+    if (!dobResult.value) {
+      return res.status(400).json({
+        success: false,
+        code: 'DATE_OF_BIRTH_REQUIRED',
+        error: 'Date Of Birth Is Required To Verify Minimum Age Eligibility',
+      });
+    }
 
     if (typeof plan_id !== 'string' || !UUID_RE.test(plan_id.trim())) {
       return res.status(400).json({ success: false, error: 'Please Select A Membership Plan To Continue' });
@@ -338,42 +346,53 @@ export default async function handler(req, res) {
 
     const sb = getSupabase();
 
-    // 0. Load venue ID security policy & saved member card theme before any DB writes.
+    // 0. Load venue ID security policy & saved member card theme before any DB writes (fail closed 503).
     let idSecurity = normalizeIdSecurityConfig(null);
     let memberCardTheme = 'light';
+    let venueSettingsRow = null;
     try {
-      const { data: venueSettingsRow, error: venueSettingsErr } = await sb
+      const { data, error: venueSettingsErr } = await sb
         .from('commander_venue_settings')
         .select('desk_customization')
         .eq('venue_id', Number(venueId))
         .maybeSingle();
       if (venueSettingsErr) {
-        console.warn('[members/enroll] venue settings lookup warning:', venueSettingsErr.message || 'unknown');
-      } else if (venueSettingsRow?.desk_customization) {
-        idSecurity = normalizeIdSecurityConfig(venueSettingsRow.desk_customization.id_security);
-        const rawCardTheme = venueSettingsRow.desk_customization?.tc_config?.member_card_theme
-          ?? venueSettingsRow.desk_customization?.member_card_theme;
-        if (String(rawCardTheme || '').trim().toLowerCase() === 'dark') {
-          memberCardTheme = 'dark';
-        }
+        console.warn('[members/enroll] venue settings lookup failed:', venueSettingsErr.message || 'unknown');
+        return res.status(503).json({
+          success: false,
+          code: 'VENUE_SETTINGS_UNAVAILABLE',
+          error: 'Could Not Load Club ID Security Policy. Please Try Again.',
+        });
       }
+      venueSettingsRow = data || null;
     } catch (_settingsErr) {
-      console.warn('[members/enroll] venue settings lookup warning:', _settingsErr?.message || 'unknown');
+      console.warn('[members/enroll] venue settings lookup threw:', _settingsErr?.message || 'unknown');
+      return res.status(503).json({
+        success: false,
+        code: 'VENUE_SETTINGS_UNAVAILABLE',
+        error: 'Could Not Load Club ID Security Policy. Please Try Again.',
+      });
+    }
+    if (venueSettingsRow?.desk_customization) {
+      idSecurity = normalizeIdSecurityConfig(venueSettingsRow.desk_customization.id_security);
+      const rawCardTheme = venueSettingsRow.desk_customization?.tc_config?.member_card_theme
+        ?? venueSettingsRow.desk_customization?.member_card_theme;
+      if (String(rawCardTheme || '').trim().toLowerCase() === 'dark') {
+        memberCardTheme = 'dark';
+      }
     }
 
     const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, venueId);
     const venueTodayDateKey = businessDateKey(new Date(), timeZone, 0);
 
-    // 0a. Minimum age gate (enforced server-side against venue id_security.minimum_age in venue local time).
-    if (dobResult.value) {
-      const ageYears = computeAgeYears(dobResult.value, venueTodayDateKey);
-      if (ageYears !== null && ageYears < idSecurity.minimum_age) {
-        return res.status(400).json({
-          success: false,
-          code: 'UNDER_MINIMUM_AGE',
-          error: `Player Must Be At Least ${idSecurity.minimum_age} Years Old To Enroll`,
-        });
-      }
+    // 0a. Minimum age gate (enforced unconditionally server-side in venue local time).
+    const ageYears = computeAgeYears(dobResult.value, venueTodayDateKey);
+    if (ageYears === null || ageYears < idSecurity.minimum_age) {
+      return res.status(400).json({
+        success: false,
+        code: 'UNDER_MINIMUM_AGE',
+        error: `Player Must Be At Least ${idSecurity.minimum_age} Years Old To Enroll`,
+      });
     }
 
     // 0b. Club waiver validation (strictly require waiver_accepted === true when enabled).
@@ -445,6 +464,7 @@ export default async function handler(req, res) {
     // 0d. Missing-ID / single-side exception requires Owner or Supervisor PIN approval.
     let idExceptionReason = null;
     let idExceptionApprovedBy = null;
+    let idExceptionApprovedAt = null;
     let idExceptionStaff = null;
     const trimmedExceptionReason = typeof id_exception_reason === 'string' ? id_exception_reason.trim() : '';
     if (trimmedExceptionReason) {
@@ -485,7 +505,21 @@ export default async function handler(req, res) {
       }
       idExceptionReason = trimmedExceptionReason;
       idExceptionApprovedBy = excStaff.id || null;
+      idExceptionApprovedAt = new Date().toISOString();
       idExceptionStaff = excStaff;
+    }
+
+    // 0e. Require valid government ID number (>= 4 normalized chars) unless Supervisor PIN exception was verified.
+    if (
+      idSecurity.require_front_and_back !== false &&
+      normalizeIdNumberToken(trimmedIdNumber).length < 4 &&
+      !idExceptionStaff
+    ) {
+      return res.status(400).json({
+        success: false,
+        code: 'ID_REQUIRED_OR_EXCEPTION',
+        error: 'A Valid Government ID Number (At Least 4 Characters) Or Supervisor-Approved ID Exception Is Required To Enroll',
+      });
     }
 
     // 1. Verify employee PIN server-side BEFORE touching any member or ledger table.
@@ -569,48 +603,46 @@ export default async function handler(req, res) {
     // name, or email in same venue before atomic insert for brand-new operations;
     // replays are verified strictly inside the SQL RPC.
     if (!isExistingOperationReplay) {
-      const checkDuplicateOrRestricted = (match, message) => {
-        const status = String(match?.membership_status || '').trim().toLowerCase();
-        const excl = evaluateMemberExclusionRecord({ member: match });
-        if (excl?.excluded || status === 'banned' || status === 'suspended') {
-          return res.status(403).json({
-            success: false,
-            code: 'MEMBER_RESTRICTED',
-            error: 'Cannot Enroll A Banned, Suspended, Or Self-Excluded Player',
-          });
+      const duplicateCandidates = [];
+      const seenDupIds = new Set();
+      let firstDuplicate = null;
+      const collectDuplicates = (rows, message) => {
+        if (!Array.isArray(rows) || rows.length === 0) return;
+        if (!firstDuplicate) {
+          firstDuplicate = { match: rows[0], message };
         }
-        return res.status(409).json({
-          success: false,
-          code: 'DUPLICATE_MEMBER',
-          error: message,
-          data: { member: memberRowFor(staff, match) },
-        });
+        for (const row of rows) {
+          if (!row?.id) continue;
+          const key = String(row.id);
+          if (!seenDupIds.has(key)) {
+            seenDupIds.add(key);
+            duplicateCandidates.push(row);
+          }
+        }
       };
 
-      if (trimmedIdNumber.length >= 4) {
+      if (normalizeIdNumberToken(trimmedIdNumber).length >= 4) {
         const idPattern = buildNormalizedIdNumberPattern(trimmedIdNumber);
         let idQuery = sb
           .from('commander_members')
-          .select(`${DUPLICATE_MEMBER_SELECT}, membership_status, notes`)
+          .select(`${DUPLICATE_MEMBER_SELECT}, user_id, notes`)
           .eq('venue_id', venueId);
         if (idPattern && typeof idQuery.filter === 'function') {
           idQuery = idQuery.filter('id_number', 'imatch', idPattern);
         } else {
           idQuery = idQuery.ilike('id_number', escapeIlike(trimmedIdNumber));
         }
-        const { data: idMatches, error: idErr } = await idQuery.limit(5);
+        const { data: idMatches, error: idErr } = await idQuery.limit(10);
         if (idErr) {
           console.warn('[members/enroll] duplicate id_number check failed:', idErr.message || idErr);
           return res.status(500).json({ success: false, error: 'Could Not Check Existing Members' });
         }
-        if (Array.isArray(idMatches) && idMatches.length > 0) {
-          return checkDuplicateOrRestricted(idMatches[0], 'A Member With This ID Number Already Exists At This Club');
-        }
+        collectDuplicates(idMatches, 'A Member With This ID Number Already Exists At This Club');
       }
 
       const { data: nameMatches, error: nameErr } = await sb
         .from('commander_members')
-        .select(`${DUPLICATE_MEMBER_SELECT}, membership_status, notes`)
+        .select(`${DUPLICATE_MEMBER_SELECT}, user_id, notes`)
         .eq('venue_id', venueId)
         .ilike('first_name', escapeIlike(trimmedFirst))
         .ilike('last_name', escapeIlike(trimmedLast));
@@ -619,13 +651,11 @@ export default async function handler(req, res) {
         console.warn('[members/enroll] duplicate name check failed:', nameErr.message || nameErr);
         return res.status(500).json({ success: false, error: 'Could Not Check Existing Members' });
       }
-      if (Array.isArray(nameMatches) && nameMatches.length > 0) {
-        return checkDuplicateOrRestricted(nameMatches[0], `Member "${trimmedFirst} ${trimmedLast}" Already Exists At This Club`);
-      }
+      collectDuplicates(nameMatches, `Member "${trimmedFirst} ${trimmedLast}" Already Exists At This Club`);
 
       const { data: emailMatches, error: emailErr } = await sb
         .from('commander_members')
-        .select(`${DUPLICATE_MEMBER_SELECT}, membership_status, notes`)
+        .select(`${DUPLICATE_MEMBER_SELECT}, user_id, notes`)
         .eq('venue_id', venueId)
         .ilike('email', escapeIlike(trimmedEmail));
 
@@ -633,8 +663,48 @@ export default async function handler(req, res) {
         console.warn('[members/enroll] duplicate email check failed:', emailErr.message || emailErr);
         return res.status(500).json({ success: false, error: 'Could Not Check Existing Members' });
       }
-      if (Array.isArray(emailMatches) && emailMatches.length > 0) {
-        return checkDuplicateOrRestricted(emailMatches[0], `Member With Email "${trimmedEmail}" Already Exists At This Club`);
+      collectDuplicates(emailMatches, `Member With Email "${trimmedEmail}" Already Exists At This Club`);
+
+      if (duplicateCandidates.length > 0) {
+        // Evaluate ALL matched duplicate rows against BOTH member-level status/notes
+        // AND commander_self_exclusions (DB-only exclusions) BEFORE returning 409.
+        for (const match of duplicateCandidates) {
+          const status = String(match?.membership_status || '').trim().toLowerCase();
+          const excl = evaluateMemberExclusionRecord({ member: match });
+          if (excl?.excluded || status === 'banned' || status === 'suspended') {
+            return res.status(403).json({
+              success: false,
+              code: 'MEMBER_RESTRICTED',
+              error: 'Cannot Enroll A Banned, Suspended, Or Self-Excluded Player',
+            });
+          }
+          const dupRg = await checkPlayerSelfExclusion(sb, {
+            venueId: Number(venueId),
+            memberId: match.id,
+            playerId: match.user_id || null,
+          });
+          if (dupRg?.unavailable) {
+            return res.status(503).json({
+              success: false,
+              code: 'EXCLUSION_CHECK_UNAVAILABLE',
+              error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+            });
+          }
+          if (dupRg?.excluded) {
+            return res.status(403).json({
+              success: false,
+              code: 'MEMBER_RESTRICTED',
+              error: 'Cannot Enroll A Banned, Suspended, Or Self-Excluded Player',
+            });
+          }
+        }
+
+        return res.status(409).json({
+          success: false,
+          code: 'DUPLICATE_MEMBER',
+          error: firstDuplicate.message,
+          data: { member: memberRowFor(staff, firstDuplicate.match) },
+        });
       }
     }
 
@@ -781,6 +851,12 @@ export default async function handler(req, res) {
       member_type: 'player',
       user_id: targetUserId,
       created_by: pinStaff.id || staff?.id || null,
+      waiver_signed_at: waiverSignedAt,
+      waiver_version: waiverVersion,
+      waiver_signer_name: waiverSignerName,
+      id_exception_reason: idExceptionReason,
+      id_exception_approved_by: idExceptionApprovedBy,
+      id_exception_approved_at: idExceptionApprovedAt,
     };
 
     // 6. Execute ACID atomic enrollment + payment RPC (retries only on auto member_number 23505).
@@ -855,20 +931,25 @@ export default async function handler(req, res) {
       return res.status(500).json({ success: false, error: 'Enrollment Returned Incomplete Result' });
     }
 
-    // Persist waiver & ID-exception columns explicitly onto commander_members
-    // (the atomic payment RPC inserts the core enrollment columns).
-    // L2: Never merge unpersisted fields into the response; surface a warning flag on error.
+    // Waiver & ID-exception compliance columns are persisted atomically inside
+    // `commander_enroll_member_with_payment` on every new enrollment. Only run a
+    // safe idempotent backfill on replay if a pre-migration row is missing them.
     let compliancePatchWarning = false;
-    if (!replayed && (waiverSignedAt || idExceptionReason)) {
+    if (
+      replayed &&
+      ((waiverSignedAt && createdMember.waiver_signed_at == null) ||
+        (idExceptionReason && createdMember.id_exception_reason == null))
+    ) {
       const compliancePatch = {};
-      if (waiverSignedAt) {
+      if (waiverSignedAt && createdMember.waiver_signed_at == null) {
         compliancePatch.waiver_signed_at = waiverSignedAt;
         compliancePatch.waiver_version = waiverVersion;
         compliancePatch.waiver_signer_name = waiverSignerName;
       }
-      if (idExceptionReason) {
+      if (idExceptionReason && createdMember.id_exception_reason == null) {
         compliancePatch.id_exception_reason = idExceptionReason;
         compliancePatch.id_exception_approved_by = idExceptionApprovedBy;
+        compliancePatch.id_exception_approved_at = idExceptionApprovedAt;
       }
       try {
         const { data: patchedRow, error: patchErr } = await sb
@@ -876,17 +957,17 @@ export default async function handler(req, res) {
           .update(compliancePatch)
           .eq('id', createdMember.id)
           .eq('venue_id', Number(venueId))
-          .select('waiver_signed_at, waiver_version, waiver_signer_name, id_exception_reason, id_exception_approved_by')
+          .select('waiver_signed_at, waiver_version, waiver_signer_name, id_exception_reason, id_exception_approved_by, id_exception_approved_at')
           .maybeSingle();
         if (patchErr || !patchedRow) {
           compliancePatchWarning = true;
-          console.warn('[members/enroll] compliance fields persist warning:', patchErr?.message || 'No Row Updated');
+          console.warn('[members/enroll] replay compliance backfill warning:', patchErr?.message || 'No Row Updated');
         } else {
           createdMember = { ...createdMember, ...patchedRow };
         }
       } catch (patchThrown) {
         compliancePatchWarning = true;
-        console.warn('[members/enroll] compliance fields persist warning:', patchThrown?.message || patchThrown);
+        console.warn('[members/enroll] replay compliance backfill warning:', patchThrown?.message || patchThrown);
       }
     }
 

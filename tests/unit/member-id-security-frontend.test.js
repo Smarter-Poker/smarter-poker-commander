@@ -13,7 +13,8 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { missingSpanish } from '../../scripts/staff-spanish-coverage.mjs';
+import { SPANISH_COVERED_FILES, missingSpanish } from '../../scripts/staff-spanish-coverage.mjs';
+import { qrImageUrl } from '../../vendor/commander-shared/src/lib/commander/qrSymbol.js';
 
 const ROOT = path.resolve(__dirname, '../..');
 const readRepo = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -59,7 +60,9 @@ describe('1. AddMemberModal.jsx — Steps 1-4 ID Security, Cross-Check, Waiver &
     expect(src).toContain('useDebounce(preCheckTriggerKey, 350)');
     expect(src).toContain('preCheckSeqRef');
     expect(src).toContain('Player Is Banned Or Self-Excluded - Cannot Enroll');
-    expect(src).toContain('Open Existing Member &amp; Renew Membership');
+    expect(src).toContain('Renew Membership');
+    expect(src).toContain('View Member Profile');
+    expect(src).toContain('/commander/cashier?action=membership&member=');
     expect(src).toContain('onOpenExistingMember');
   });
 
@@ -103,8 +106,8 @@ describe('1. AddMemberModal.jsx — Steps 1-4 ID Security, Cross-Check, Waiver &
     expect(src).toContain('Buy Table Time');
     expect(src).toContain('Register For Tournament');
     expect(src).toContain('/commander/waitlist/desk?addMember=');
-    expect(src).toContain('/commander/cashier?memberId=');
-    expect(src).toContain('/commander/tournaments?memberId=');
+    expect(src).toContain('/commander/cashier?action=addtime&member=');
+    expect(src).toContain('/commander/cashier?action=register_tournament&member=');
   });
 });
 
@@ -182,9 +185,11 @@ describe('4. Mobile Lobby Pre-Fill Page & Public Route Exclusions', () => {
   const prefillSrc = readRepo('pages/commander/prefill.js');
   const registrySrc = readRepo('src/components/commander/shared/staffRouteRegistry.js');
 
-  it('pages/commander/prefill.js is public, noindex, uses Satin Dark palette, typo catcher, and QR code', () => {
+  it('pages/commander/prefill.js is public, noindex via SEOHead (WCAG pinch-zoom), uses Satin Dark palette, typo catcher, and QR code', () => {
     expect(prefillSrc).not.toContain('CommanderLayout');
-    expect(prefillSrc).toContain('content="noindex,nofollow"');
+    expect(prefillSrc).toContain('<SEOHead');
+    expect(prefillSrc).toContain('noindex={true}');
+    expect(prefillSrc).not.toContain('maximum-scale=1');
     expect(prefillSrc).toContain('/api/commander/public/member-prefill');
     expect(prefillSrc).toContain('suggestEmailCorrection');
     expect(prefillSrc).toContain('qrImageUrl');
@@ -224,12 +229,15 @@ describe('5. Lazy-Loaded IdSecuritySettingsPanel.jsx & Settings Integration', ()
 });
 
 describe('6. Spanish Dictionary Coverage Across All Touched Staff Files', () => {
-  it('has 0 missing Spanish entries across all touched member and settings UI files', () => {
+  it('includes vendor IdCaptureModal.jsx in SPANISH_COVERED_FILES and has 0 missing Spanish entries across all touched files', () => {
+    expect(SPANISH_COVERED_FILES).toContain('vendor/commander-shared/src/components/commander/members/IdCaptureModal.jsx');
     const dict = JSON.parse(readRepo('src/lib/commander/i18n/staff-es.json'));
     const touchedFiles = [
+      'vendor/commander-shared/src/components/commander/members/IdCaptureModal.jsx',
       'src/components/commander/members/AddMemberModal.jsx',
       'pages/commander/members.js',
       'pages/commander/members/[id].js',
+      'pages/commander/prefill.js',
       'src/components/commander/settings/IdSecuritySettingsPanel.jsx',
       'pages/commander/settings.js',
     ];
@@ -261,16 +269,183 @@ describe('7. Security Review Frontend Hardening Contracts (H7, M2, M3, M5, M6, M
     expect(detailSrc).toContain("(!canViewClubIdImages || tab !== 'overview')");
     expect(detailSrc).toContain('const deadlineMs = Date.now() + initialSeconds * 1000;');
     expect(detailSrc).toContain('m?.id_front_storage_path || m?.has_id_front');
-    expect(detailSrc).toContain('next.has_id_front = Boolean(metaSource.has_front);');
+    expect(detailSrc).toContain('imageMetaPatch.has_id_front = Boolean(metaSource.has_front);');
     expect(panelSrc).toContain('!sanitizeOptionalText(current.id_number_masked)');
     expect(panelSrc).toContain('const deadlineMs = Date.now() + initialSeconds * 1000;');
     expect(panelSrc).toContain('merged.has_id_front = Boolean(metaSource.has_front);');
   });
 
-  it('M8 + L5: members.js awaits export-audit before downloading CSV and hardens Print Counter Sign escaping + data:image validation', () => {
+  it('M8 + L5 + C2: members.js awaits export-audit before downloading CSV and Print Counter Sign accepts real qrImageUrl SVG output + base64 while rejecting unsafe URLs', () => {
     expect(membersSrc).toContain("const auditRes = await commanderFetch('/api/commander/members/export-audit'");
     expect(membersSrc).toContain('Could Not Record Compliance Export Audit. Export Cancelled.');
     expect(membersSrc).toContain(".replace(/'/g, '&#39;')");
-    expect(membersSrc).toContain('/^data:image\\/(png|svg\\+xml|jpeg|webp);base64,/i.test(prefillQrDataUrl)');
+
+    const regexMatch = membersSrc.match(/const validQrDataUrl = (\/.*\/[gimsuy]*);/);
+    expect(regexMatch).not.toBeNull();
+    const validQrDataUrl = eval(regexMatch[1]);
+    const realSvgQr = qrImageUrl('https://commander.smarter.poker/commander/prefill?venue=42', { quietZone: 2 });
+    expect(realSvgQr.startsWith('data:image/svg+xml;charset=utf-8,%3Csvg')).toBe(true);
+    expect(validQrDataUrl.test(realSvgQr)).toBe(true);
+    expect(validQrDataUrl.test('data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==')).toBe(true);
+    expect(validQrDataUrl.test('javascript:alert(1)')).toBe(false);
+    expect(validQrDataUrl.test('https://evil.example/qr.svg')).toBe(false);
+    expect(membersSrc).toContain("setToast({ type: 'error', text: 'Could Not Prepare Counter Pre-Fill Sign For Printing' })");
+  });
+});
+
+describe('8. Forensic Hardening Contracts (C1-C3, H1-H6, M1-M4, L1)', () => {
+  const modalSrc = readRepo('src/components/commander/members/AddMemberModal.jsx');
+  const membersSrc = readRepo('pages/commander/members.js');
+  const detailSrc = readRepo('pages/commander/members/[id].js');
+  const cashierSrc = readRepo('pages/commander/cashier.js');
+  const deskSrc = readRepo('pages/commander/waitlist/desk.js');
+  const addPlayerSrc = readRepo('src/components/commander/waitlist/AddPlayerModal.jsx');
+  const prefillSrc = readRepo('pages/commander/prefill.js');
+  const idSecPanelSrc = readRepo('src/components/commander/settings/IdSecuritySettingsPanel.jsx');
+  const settingsSrc = readRepo('pages/commander/settings.js');
+
+  it('C1: wires all 3 Step-4 handoff routes end-to-end across AddMemberModal, cashier.js, waitlist/desk.js, and AddPlayerModal', () => {
+    expect(modalSrc).toContain('`/commander/cashier?action=addtime&member=${fullName}&member_id=${memberId}`');
+    expect(modalSrc).toContain('`/commander/cashier?action=register_tournament&member=${fullName}&member_id=${memberId}`');
+    expect(modalSrc).toContain('`/commander/waitlist/desk?addMember=${memberId}&name=${fullName}`');
+    const handoffBlock = modalSrc.slice(
+      modalSrc.indexOf('const handleHandoffNavigation ='),
+      modalSrc.indexOf('const handleClose =')
+    );
+    expect(handoffBlock).not.toContain('onSubmit?.(');
+
+    expect(cashierSrc).toContain('const { action, member, member_id, memberId } = router.query;');
+    expect(cashierSrc).toContain('const resolvedMemberId = Array.isArray(member_id)');
+    expect(cashierSrc).toContain('(member_id || (Array.isArray(memberId) ? memberId[0] : memberId))');
+    expect(cashierSrc).toContain("if (resolvedAction === 'addtime' || resolvedAction === 'buy_time')");
+    expect(cashierSrc).toContain("else if (resolvedAction === 'register_tournament')");
+    expect(cashierSrc).toContain("setSeatOrTournMode('register_tournament');");
+
+    expect(deskSrc).toContain('const rawMemberId = router.query?.addMember ?? router.query?.member_id;');
+    expect(deskSrc).toContain('const rawName = router.query?.name ?? router.query?.member;');
+    expect(deskSrc).toContain("router.replace('/commander/waitlist/desk', undefined, { shallow: true })");
+    expect(deskSrc).toContain('initialName={addPlayerPrefill.name}');
+    expect(deskSrc).toContain('initialPhone={addPlayerPrefill.phone}');
+
+    expect(addPlayerSrc).toContain("initialName = ''");
+    expect(addPlayerSrc).toContain("initialPhone = ''");
+    expect(addPlayerSrc).toContain('nameEditedRef');
+    expect(addPlayerSrc).toContain('phoneEditedRef');
+  });
+
+  it('C3: supports two-sided TD1 Passport Card (id_card) back-side MRZ without treating id_card as single-sided passport', () => {
+    expect(modalSrc).toContain("const isPassport = form.id_type === 'passport';");
+    expect(modalSrc).toContain("decoded.detectedSide === 'back' && decoded.mode === 'mrz'");
+    expect(modalSrc).toContain("decoded.fields?.id_type === 'id_card'");
+    expect(modalSrc).toContain("const isFace = !isBackMrzIdCard && (detectedSide === 'front' || detectedSide === 'passport' || decoded.via === 'face' || decoded.mode === 'face');");
+    expect(modalSrc).toContain("const sideKey = isFace ? 'front' : 'back';");
+    expect(membersSrc).toContain("decoded.detectedSide === 'back' && decoded.mode === 'mrz'");
+    expect(membersSrc).toContain("decoded.fields?.id_type === 'id_card'");
+  });
+
+  it('H1: members/[id].js persists renewed id_expiry & missing metadata via PUT, uses modal requestConfirm, and evaluates require_front_and_back for both supervisors and cashiers', () => {
+    expect(detailSrc).toMatch(/requestConfirm\(\s*'Replace Existing Stored ID Images\?',/);
+    expect(detailSrc).not.toContain('showRescanConfirm');
+    expect(detailSrc).toContain('!currentExpiry || isIsoDateInPast(currentExpiry) || nextExpiry > currentExpiry');
+    expect(detailSrc).toMatch(/!cleanText\(member\.id_number\)\s*&&\s*!cleanText\(member\.id_number_masked\)\s*&&\s*!member\.has_id_on_file/);
+    expect(detailSrc).toContain("method: 'PUT'");
+    expect(detailSrc).toContain('require_front_and_back');
+    expect(detailSrc).toMatch(/const isMissingRequiredIdImages = Boolean\(\s*m\s*&&\s*requireFrontAndBack\s*&&\s*\(canCaptureClubIdImages \|\| canViewClubIdImages\)/);
+  });
+
+  it('H2 + H3 + H4: closes Step 1 pre-check debounce race, fixes supervisor exception deadlock/stale leak, and wires 1-tap Renewal CTA', () => {
+    // H2
+    expect(modalSrc).toContain("resolvedKey: ''");
+    expect(modalSrc).toContain('const preCheckPending = Boolean(preCheckTriggerKey) && !preCheckHasCurrentError && (');
+    expect(modalSrc).toContain('preCheckState.resolvedKey !== preCheckTriggerKey');
+    expect(modalSrc).toContain('!preCheckPending');
+    expect(modalSrc).toContain("setError('Checking Member Eligibility...');");
+    expect(modalSrc).toContain('data-testid="precheck-loading-indicator"');
+
+    // H3
+    expect(modalSrc).toContain('const normalIdCaptureComplete = Boolean(form.id_number.trim()) && hasRequiredIdImages;');
+    expect(modalSrc).toContain('{requireFrontAndBack && !normalIdCaptureComplete && (');
+    expect(modalSrc).toContain('...(requireFrontAndBack && !normalIdCaptureComplete && idExceptionValid ? {');
+    expect(modalSrc).toContain('id_exception_reason: idExceptionReason.trim(),');
+    expect(modalSrc).toContain('id_exception_pin: idExceptionPin.trim(),');
+
+    // H4
+    expect(modalSrc).toContain('function isDuplicateMemberExpiredOrInactive(existing)');
+    expect(modalSrc).toContain('data-testid="open-existing-member-button"');
+    expect(modalSrc).toContain('data-testid="view-existing-member-profile-button"');
+    expect(modalSrc).toContain('/commander/cashier?action=membership&member=');
+  });
+
+  it('H5: hardens Step 3 waiver signature canvas with dynamic DPR sizing, >= 24px stroke threshold, pointer capture, and O(1) incremental drawing', () => {
+    expect(modalSrc).toContain('const MIN_WAIVER_STROKE_PX = 24;');
+    expect(modalSrc).toContain("const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);");
+    expect(modalSrc).toContain('Math.round(cssW * dpr)');
+    expect(modalSrc).toContain('Math.round(cssH * dpr)');
+    expect(modalSrc).toContain('waiverStrokeLengthRef.current >= MIN_WAIVER_STROKE_PX');
+    expect(modalSrc).toContain('waiverLastPointRef.current');
+    expect(modalSrc).toContain('releasePointerCapture');
+    expect(modalSrc).not.toContain('onPointerLeave={handleWaiverPointerEnd}');
+  });
+
+  it('H6: hardens /commander/prefill with SEOHead noindex, 16px inputs, live countdown, expired state + 1-tap regenerate, and transient venue retry', () => {
+    expect(prefillSrc).toContain('<SEOHead');
+    expect(prefillSrc).toContain('noindex={true}');
+    expect(prefillSrc).not.toContain('maximum-scale=1');
+    const inputTags = prefillSrc.match(/<input[\s\S]*?\/>/g) || [];
+    expect(inputTags.length).toBeGreaterThanOrEqual(4);
+    for (const tag of inputTags) {
+      expect(tag).toContain('text-base');
+      expect(tag).not.toContain('text-sm');
+    }
+    expect(prefillSrc).toContain('data-testid="prefill-countdown"');
+    expect(prefillSrc).toContain('Expires In {formatCountdownMMSS(secondsLeft)}');
+    expect(prefillSrc).toContain('data-testid="prefill-expired-card"');
+    expect(prefillSrc).toContain('data-testid="prefill-generate-new-code-button"');
+    expect(prefillSrc).toContain('Generate New Code');
+    expect(prefillSrc).toContain('data-testid="prefill-venue-retry-button"');
+    expect(prefillSrc).toContain('canRetry');
+  });
+
+  it('M1: sequences local print bridge probe before Brother QL check, enforces bridge availability, and surfaces honest failure toasts', () => {
+    const testAllBlock = membersSrc.slice(
+      membersSrc.indexOf('const handleTestAllDeskHardware ='),
+      membersSrc.indexOf('const prefillShareUrl =')
+    );
+    const bridgePos = testAllBlock.indexOf('mod.probeLocalPrintBridge?.({ force: true })');
+    const brotherPos = testAllBlock.indexOf('await mod.checkBrotherQlRollStatus({ host: brotherHost })');
+    expect(bridgePos).toBeGreaterThan(-1);
+    expect(brotherPos).toBeGreaterThan(bridgePos);
+    expect(testAllBlock).toContain('bridgeAvailable && brotherHost');
+    expect(testAllBlock).toContain('stickerReady = false;');
+    expect(testAllBlock).toContain("type: stickerWarning ? 'error' : (hardwareFailed ? 'warning' : 'success')");
+  });
+
+  it('M2: IdSecuritySettingsPanel blocks purge on unsaved retention edits, requires two-step inline confirmation, supports multi-batch continuation; settings.js wires #id-security & beforeunload', () => {
+    expect(idSecPanelSrc).toContain('const hasUnsavedRetentionEdit = isDirty && config.id_retention_days !== savedConfig.id_retention_days;');
+    expect(idSecPanelSrc).toContain('data-testid="id-retention-unsaved-warning"');
+    expect(idSecPanelSrc).toContain('data-testid="id-retention-purge-confirm"');
+    expect(idSecPanelSrc).toContain('Confirm Permanent Purge');
+    expect(idSecPanelSrc).toContain('serverRetentionDays');
+    expect(idSecPanelSrc).toContain('data-testid="id-retention-purge-progress"');
+    expect(idSecPanelSrc).toContain('data-testid="id-retention-purge-continue-button"');
+    expect(idSecPanelSrc).toContain('Already Purged');
+
+    expect(settingsSrc).toContain("'id-security': 'security'");
+    expect(settingsSrc).toContain('!isDirtyRef.current && !idSecurityDirtyRef.current');
+  });
+
+  it('M3 + M4 + L1: enforces prefill double-submit lock, forwards portraitQuality, renders 3-letter ICAO country option, resolves filter conflict, and uses waiver-only retry copy', () => {
+    expect(modalSrc).toContain('const prefillLoadingRef = useRef(false);');
+    expect(modalSrc).toContain('if (!mountedRef.current) return;');
+    expect(modalSrc).toContain('!US_STATES.includes(form.id_state)');
+    expect(modalSrc).toContain('Retry Waiver Upload');
+    expect(modalSrc).toContain('Retrying Waiver Upload...');
+    expect(modalSrc).toContain('Waiver Signature Saved To Club Database.');
+    expect(modalSrc).toContain('Member Created, But Waiver Signature Could Not Be Saved');
+
+    expect(membersSrc).toContain('portraitQuality: decoded.portraitQuality || null');
+    expect(modalSrc).toContain('portraitQuality: initialIdData.portraitQuality || null');
+    expect(membersSrc).toContain("if (next === 'unlinked') setLinkedFilter('all');");
+    expect(membersSrc).toContain("if (complianceFilter === 'unlinked') setComplianceFilter('');");
   });
 });

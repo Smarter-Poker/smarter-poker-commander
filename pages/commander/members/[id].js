@@ -34,7 +34,12 @@ import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { hasRole, CASHIER_VIEW_ROLES, ID_DOCUMENT_VIEW_ROLES, PRINT_QUEUE_ROLES, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
-import { isIsoDateInPast } from '../../../src/lib/commander/idSecurityConfig';
+import {
+  DEFAULT_ID_SECURITY,
+  normalizeIdSecurityConfig,
+  readIdSecurityFromSettings,
+  isIsoDateInPast,
+} from '../../../src/lib/commander/idSecurityConfig';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
@@ -339,7 +344,7 @@ function MemberProfileView({ id, staffSession }) {
   const [idViewPinError, setIdViewPinError] = useState('');
   const [idViewPinLoading, setIdViewPinLoading] = useState(false);
   const [idViewSecondsLeft, setIdViewSecondsLeft] = useState(0);
-  const [showRescanConfirm, setShowRescanConfirm] = useState(false);
+  const [requireFrontAndBack, setRequireFrontAndBack] = useState(DEFAULT_ID_SECURITY.require_front_and_back !== false);
   const frontIdCanvasRef = useRef(null);
   const backIdCanvasRef = useRef(null);
   const idViewTokenRef = useRef(null);
@@ -380,7 +385,6 @@ function MemberProfileView({ id, staffSession }) {
   useEffect(() => {
     clearIdImageViewer();
     setShowIdCapture(false);
-    setShowRescanConfirm(false);
     setIdImagesError('');
   }, [id, clearIdImageViewer]);
 
@@ -461,6 +465,10 @@ function MemberProfileView({ id, staffSession }) {
       setMember(loadedMember);
       setLinkedProfile(apiData(profile.json).linked_profile || null);
       setReceipts(asArray(apiData(profile.json).receipts));
+      if (apiData(profile.json).id_security) {
+        const normalizedPolicy = normalizeIdSecurityConfig(apiData(profile.json).id_security);
+        setRequireFrontAndBack(normalizedPolicy.require_front_and_back !== false);
+      }
 
       const errors = {};
       const rows = (feed, tabId, field, label) => {
@@ -664,11 +672,21 @@ function MemberProfileView({ id, staffSession }) {
     setIdViewPinError('');
     setIdImagesError('');
     if (activeHasFrontId || activeHasBackId || activeIdCapturedAt) {
-      setShowRescanConfirm(true);
+      requestConfirm(
+        'Replace Existing Stored ID Images?',
+        () => {
+          setShowIdCapture(true);
+        },
+        {
+          confirmLabel: 'Confirm Replace',
+          cancelLabel: 'Cancel',
+          variant: 'warning',
+        },
+      );
       return;
     }
     setShowIdCapture(true);
-  }, [canCaptureClubIdImages, activeHasFrontId, activeHasBackId, activeIdCapturedAt]);
+  }, [canCaptureClubIdImages, activeHasFrontId, activeHasBackId, activeIdCapturedAt, requestConfirm]);
 
   // Fetch and render private Club ID Images onto ephemeral watermarked canvases via createImageBitmap
   // (zero object URLs, zero download links) and collapse canvases on hide/unmount/tab change.
@@ -789,64 +807,144 @@ function MemberProfileView({ id, staffSession }) {
     clearIdImageViewer,
   ]);
 
-  const handleIdCaptureComplete = useCallback(async ({ idImages }) => {
-    if (!member?.id) return;
+  const handleIdCaptureComplete = useCallback(async ({ fields = null, idImages = null, portraitPhotoUrl = null } = {}) => {
+    const targetMemberId = member?.id;
+    if (!targetMemberId) return;
     if (!idImages || (!idImages.front && !idImages.back)) {
       setIdImagesError('No ID Images Were Captured. Please Try Again.');
       return;
     }
+
+    const cleanText = (val) => (typeof val === 'string' && val.trim() ? val.trim() : '');
+    const cleanDate = (val) => {
+      const s = cleanText(val).slice(0, 10);
+      return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+    };
+
+    const decodedFields = fields && typeof fields === 'object' ? fields : {};
+    const metadataPatch = {};
+
+    const nextExpiry = cleanDate(decodedFields.id_expiry);
+    const currentExpiry = cleanDate(member.id_expiry);
+    if (
+      nextExpiry
+      && !isIsoDateInPast(nextExpiry)
+      && (!currentExpiry || isIsoDateInPast(currentExpiry) || nextExpiry > currentExpiry)
+    ) {
+      metadataPatch.id_expiry = nextExpiry;
+    }
+    if (!cleanText(member.id_state)) {
+      const nextState = cleanText(decodedFields.id_state);
+      if (nextState) metadataPatch.id_state = nextState;
+    }
+    if (!cleanText(member.id_type)) {
+      const nextType = cleanText(decodedFields.id_type);
+      if (nextType) metadataPatch.id_type = nextType;
+    }
+    if (!cleanDate(member.date_of_birth)) {
+      const nextDob = cleanDate(decodedFields.date_of_birth);
+      if (nextDob) metadataPatch.date_of_birth = nextDob;
+    }
+    if (!cleanText(member.photo_url) && typeof portraitPhotoUrl === 'string' && portraitPhotoUrl.trim()) {
+      metadataPatch.photo_url = portraitPhotoUrl.trim();
+    }
+    if (
+      !cleanText(member.id_number)
+      && !cleanText(member.id_number_masked)
+      && !member.has_id_on_file
+    ) {
+      const nextIdNumber = cleanText(decodedFields.id_number);
+      if (nextIdNumber) metadataPatch.id_number = nextIdNumber;
+    }
+    const hasMetadataPatch = Object.keys(metadataPatch).length > 0;
+
     setUploadingIdImages(true);
     setIdImagesError('');
     try {
       const res = await commanderFetch(
-        `/api/commander/members/${encodeURIComponent(member.id)}/id-images`,
+        `/api/commander/members/${encodeURIComponent(targetMemberId)}/id-images`,
         {
           method: 'POST',
           body: JSON.stringify(idImages),
         },
       );
       const json = await readJson(res);
+      if (!mounted.current || activeMemberIdRef.current !== targetMemberId) return;
       if (!res.ok || !json?.success) {
         setIdImagesError(extractErrText(json, `Failed To Save Club ID Images (${res.status})`));
         return;
       }
       const payload = apiData(json);
       const metaSource = payload.member && typeof payload.member === 'object' ? payload.member : payload;
-      setMember((prev) => {
-        if (!prev) return prev;
-        const next = { ...prev };
-        if (metaSource.id_front_storage_path !== undefined) {
-          next.id_front_storage_path = metaSource.id_front_storage_path;
+      const imageMetaPatch = {};
+      if (metaSource.id_front_storage_path !== undefined) {
+        imageMetaPatch.id_front_storage_path = metaSource.id_front_storage_path;
+      }
+      if (metaSource.id_back_storage_path !== undefined) {
+        imageMetaPatch.id_back_storage_path = metaSource.id_back_storage_path;
+      }
+      if (metaSource.id_images_captured_at !== undefined) {
+        imageMetaPatch.id_images_captured_at = metaSource.id_images_captured_at;
+      }
+      if (metaSource.has_front !== undefined) {
+        imageMetaPatch.has_id_front = Boolean(metaSource.has_front);
+      }
+      if (metaSource.has_back !== undefined) {
+        imageMetaPatch.has_id_back = Boolean(metaSource.has_back);
+      }
+      if (metaSource.has_waiver !== undefined) {
+        imageMetaPatch.has_waiver_signature = Boolean(metaSource.has_waiver);
+      }
+      if (metaSource.has_front || metaSource.has_back) {
+        imageMetaPatch.has_id_on_file = true;
+      }
+
+      let updatedDetailsPatch = {};
+      let detailsWarning = '';
+      if (hasMetadataPatch) {
+        try {
+          const putRes = await commanderFetch(`/api/commander/members/${encodeURIComponent(targetMemberId)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(metadataPatch),
+          });
+          const putJson = await readJson(putRes);
+          if (!mounted.current || activeMemberIdRef.current !== targetMemberId) return;
+          if (putRes.ok && putJson?.success) {
+            const putMember = apiData(putJson).member;
+            updatedDetailsPatch = putMember && typeof putMember === 'object'
+              ? putMember
+              : metadataPatch;
+          } else {
+            detailsWarning = extractErrText(putJson, `Update Failed (${putRes.status})`);
+          }
+        } catch (putErr) {
+          detailsWarning = putErr?.message || 'Network Error';
         }
-        if (metaSource.id_back_storage_path !== undefined) {
-          next.id_back_storage_path = metaSource.id_back_storage_path;
-        }
-        if (metaSource.id_images_captured_at !== undefined) {
-          next.id_images_captured_at = metaSource.id_images_captured_at;
-        }
-        if (metaSource.has_front !== undefined) {
-          next.has_id_front = Boolean(metaSource.has_front);
-        }
-        if (metaSource.has_back !== undefined) {
-          next.has_id_back = Boolean(metaSource.has_back);
-        }
-        if (metaSource.has_waiver !== undefined) {
-          next.has_waiver_signature = Boolean(metaSource.has_waiver);
-        }
-        if (metaSource.has_front || metaSource.has_back) {
-          next.has_id_on_file = true;
-        }
-        return next;
-      });
-      setToast({ type: 'success', text: 'ID Images Saved To Club Database' });
+      }
+
+      if (!mounted.current || activeMemberIdRef.current !== targetMemberId) return;
+      setMember((prev) => (prev ? { ...prev, ...updatedDetailsPatch, ...imageMetaPatch } : prev));
+      if (detailsWarning) {
+        const warnMsg = `Club ID Images Saved, But Missing Details Could Not Be Updated (${detailsWarning})`;
+        setIdImagesError(warnMsg);
+        setToast({ type: 'error', text: warnMsg });
+      } else {
+        setToast({
+          type: 'success',
+          text: hasMetadataPatch ? 'ID Images & Details Saved To Club Database' : 'ID Images Saved To Club Database',
+        });
+      }
       if (showIdImages) {
         setIdImagesReloadKey((k) => k + 1);
       }
       broadcastChange('members');
     } catch (err) {
-      setIdImagesError(err?.message || 'Failed To Save Club ID Images.');
+      if (mounted.current && activeMemberIdRef.current === targetMemberId) {
+        setIdImagesError(err?.message || 'Failed To Save Club ID Images.');
+      }
     } finally {
-      setUploadingIdImages(false);
+      if (mounted.current) setUploadingIdImages(false);
     }
   }, [member, showIdImages]);
 
@@ -1187,6 +1285,8 @@ function MemberProfileView({ id, staffSession }) {
               if (Object.keys(patch).length > 0) {
                 setCardPrintPrefs(mod.setMemberCardPrintPrefs(patch));
               }
+              const normalizedIdSec = readIdSecurityFromSettings(d);
+              setRequireFrontAndBack(normalizedIdSec.require_front_and_back !== false);
             }
           })
           .catch(() => {});
@@ -1512,9 +1612,10 @@ function MemberProfileView({ id, staffSession }) {
   const isMemberIdExpired = Boolean(m?.id_expiry && isIsoDateInPast(String(m.id_expiry).slice(0, 10)));
   const isPassportMember = String(m?.id_type || '').toLowerCase() === 'passport';
   const isMissingRequiredIdImages = Boolean(
-    m && canViewClubIdImages && (
-      isPassportMember ? !hasFrontIdImage : (!hasFrontIdImage || !hasBackIdImage)
-    )
+    m
+    && requireFrontAndBack
+    && (canCaptureClubIdImages || canViewClubIdImages)
+    && (isPassportMember ? !hasFrontIdImage : (!hasFrontIdImage || !hasBackIdImage))
   );
   const displayIdNumber = canViewClubIdImages
     ? (m?.id_number || m?.id_number_masked || (m?.has_id_on_file ? 'ID On File' : null))
@@ -2229,7 +2330,6 @@ function MemberProfileView({ id, staffSession }) {
                               disabled={loadingIdImages || uploadingIdImages}
                               onClick={() => {
                                 setIdImagesError('');
-                                setShowRescanConfirm(false);
                                 if (showIdImages) {
                                   clearIdImageViewer();
                                 } else {
@@ -2262,42 +2362,6 @@ function MemberProfileView({ id, staffSession }) {
                             </SatinButton>
                           )}
                         </div>
-
-                        {showRescanConfirm && (
-                          <div
-                            data-testid="profile-rescan-confirm"
-                            className="p-3 bg-[#040D18] border border-[#445E77] rounded-lg space-y-2.5"
-                          >
-                            <div className="flex items-center gap-2 text-xs font-medium text-[#F2F7FF]">
-                              <AlertTriangle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
-                              <span>Replace Existing Stored ID Images?</span>
-                            </div>
-                            <div className="flex gap-2">
-                              <SatinButton
-                                type="button"
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => setShowRescanConfirm(false)}
-                                className="flex-1 text-xs"
-                              >
-                                Cancel
-                              </SatinButton>
-                              <SatinButton
-                                type="button"
-                                variant="primary"
-                                size="sm"
-                                data-testid="profile-rescan-confirm-button"
-                                onClick={() => {
-                                  setShowRescanConfirm(false);
-                                  setShowIdCapture(true);
-                                }}
-                                className="flex-1 text-xs"
-                              >
-                                Confirm Replace
-                              </SatinButton>
-                            </div>
-                          </div>
-                        )}
 
                         {canViewClubIdImages && showIdViewPin && !showIdImages && (
                           <div
