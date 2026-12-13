@@ -978,18 +978,17 @@ export default async function handler(req, res) {
                   const toTable = incoming.to_table != null ? Number(incoming.to_table) : (entry.table_number != null ? Number(entry.table_number) : null);
                   const toSeat = incoming.to_seat != null ? Number(incoming.to_seat) : (entry.seat_number != null ? Number(entry.seat_number) : null);
                   const fromSeat = incoming.from_seat != null ? Number(incoming.from_seat) : null;
+                  const reference = trusted && createSeatSlipReference({
+                      venueId: resolvedVenueId,
+                      tournamentId: tableData.tournament_id,
+                      entryId: entry.id,
+                      toTable,
+                      toSeat,
+                      movedAt,
+                  });
                   outgoingMoveOrders.push({
-                      ...(trusted ? {
-                          entry_id: entry.id,
-                          seat_slip_reference: createSeatSlipReference({
-                              venueId: resolvedVenueId,
-                              tournamentId: tableData.tournament_id,
-                              entryId: entry.id,
-                              toTable,
-                              toSeat,
-                              movedAt,
-                          }),
-                      } : {}),
+                      ...(trusted ? { entry_id: entry.id } : {}),
+                      ...(reference ? { seat_slip_reference: reference } : {}),
                       player_name: formatName(entry.player_name),
                       from_seat: Number.isFinite(fromSeat) ? fromSeat : null,
                       to_table: Number.isFinite(toTable) ? toTable : null,

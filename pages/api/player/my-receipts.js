@@ -2,6 +2,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardUser } from '../../../src/lib/commander/auth';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { cashierReceiptReference } from '../../../src/lib/commander/cashierReceiptDetails';
 import { isCashTxPaymentMethod } from '../../../src/lib/commander/paymentMethods';
 
 const TYPES = new Set(['buy_in', 'add_on', 'cash_out', 'membership', 'time_purchase']);
@@ -35,7 +36,7 @@ function customerReceipt(row) {
   // Match the receipt number printed at the cage. Expose no internal ledger
   // notes, identities, session keys, tender references, or the raw ledger row.
   return {
-    reference: String(row.id).slice(0, 8).toUpperCase(),
+    reference: cashierReceiptReference(row),
     type: row.type,
     amount,
     payment_method: isCashTxPaymentMethod(row.payment_method) ? row.payment_method : null,

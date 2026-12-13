@@ -85,7 +85,7 @@ export default function DigitalCustomerReceipts({ venues, userId, resolvePlayerT
   return (
     <SatinPanel depth="raised" className="rounded-xl p-4 space-y-3" data-testid="digital-customer-receipts">
       <h2 className="text-base font-semibold">My Receipts</h2>
-      <p className="text-sm text-[#BDD0E2]">View recent cage transactions linked to your club membership.</p>
+      <p className="text-sm text-[#BDD0E2]">View Recent Cage Transactions Linked To Your Club Membership.</p>
       <div className="flex flex-wrap items-end gap-3">
         {rooms.length > 1 && (
           <label className="block text-sm">
@@ -118,7 +118,7 @@ export default function DigitalCustomerReceipts({ venues, userId, resolvePlayerT
                 <p className="font-semibold">{RECEIPT_NAMES[receipt.type]}{receipt.voided ? ' (Voided)' : ''}</p>
                 <p className="font-semibold tabular-nums">{money.format(receipt.amount)}</p>
               </div>
-              <p className="text-sm text-[#BDD0E2]">
+              <p className="break-words text-sm text-[#BDD0E2]">
                 Receipt {receipt.reference} · {formatClientDateTime(receipt.issued_at)}
                 {receipt.payment_method ? ` · ${cashTxPaymentMethodLabel(receipt.payment_method)}` : ''}
               </p>

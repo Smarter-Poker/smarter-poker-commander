@@ -89,7 +89,7 @@ describe('digital customer receipts', () => {
     expect(res.body).toEqual({
       success: true,
       data: { receipts: [{
-        reference: '1234ABCD', type: 'cash_out', amount: 42.15,
+        reference: row.id, type: 'cash_out', amount: 42.15,
         payment_method: 'card', issued_at: RECEIPT_DATE, voided: false,
       }] },
     });
@@ -116,7 +116,7 @@ describe('digital customer receipts', () => {
     ] });
     const res = await call();
     expect(res.body.data.receipts).toEqual([{
-      reference: '1234ABCD', type: 'membership', amount: 42.15,
+      reference: row.id, type: 'membership', amount: 42.15,
       payment_method: null, issued_at: RECEIPT_DATE, voided: true,
     }]);
     expect(JSON.stringify(res.body)).not.toContain('private');

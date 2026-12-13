@@ -48,7 +48,7 @@ export default function SeatSlipVerificationPanel({ reference }) {
           {result ? (
             <>
               <p className="font-semibold">{headings[result.status] || result.message}</p>
-              {result.printed && <p>Printed for Table {result.printed.table}, Seat {result.printed.seat}</p>}
+              {result.printed && <p>Printed For Table {result.printed.table}, Seat {result.printed.seat}</p>}
               {result.current && <p className="text-xl font-bold">Current Table {result.current.table}, Seat {result.current.seat}</p>}
             </>
           ) : <p>Checking The Current Assignment…</p>}
