@@ -82,7 +82,7 @@ export default function PromotionsDisplay() {
   useWakeLock();
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: highHandOnly ? 'high_hand' : 'promotions' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
-  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
+  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual || router.query.lang);
   const tr = bilingual.tr;
   const [publicProfile, setPublicProfile] = useState(null);
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
@@ -154,7 +154,7 @@ export default function PromotionsDisplay() {
             hand: stripPaidTag(nextHh.hand_description || nextHh.notes || '') || nextHh.hand_rank,
             tableNumber: nextHh.table_number,
             prizeAmount: nextHh.prize_amount,
-          }, deviceConfigRef.current);
+          }, deviceConfigRef.current, { timeZone: deviceConfigRef.current?.time_zone });
         }
         setHighHand(nextHh);
         setRecentHighHands(handFeed.recent ?? []);
@@ -611,7 +611,7 @@ export default function PromotionsDisplay() {
       <TvStaleNote label={tr(staleLabel)} />
       <TvDimOverlay config={deviceConfig} venueName={clubName || ''} />
       <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} venueName={clubName || ''} />
+      <TvEmergencyOverlay venueId={venueId} venueName={clubName || ''} deviceConfig={deviceConfig} />
     </>
   );
 

@@ -16,6 +16,7 @@ export const DEVICE_CREDENTIAL_HEADER = 'x-device-credential';
 const STORAGE_KEY = 'commander_device_credentials_v1';
 const TV_STORAGE_KEY = 'commander_tv_credential_v1';
 export const TV_CREDENTIAL_REVOKED_EVENT = 'commander:tv-credential-revoked';
+export const TV_RENEWAL_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 function slot(venueId, tableNumber) {
   if (venueId === undefined || venueId === null || venueId === '') return '';
@@ -274,6 +275,44 @@ export function clearAllTvCredentials(deviceId = null, venueId = null) {
 export function getTvCredentialHeaders(deviceId = null) {
   const entry = getTvCredential(deviceId);
   return entry?.token ? { [DEVICE_CREDENTIAL_HEADER]: entry.token } : {};
+}
+
+/**
+ * True when a stored TV credential's `expires_at` is still valid but falls
+ * within the proactive renewal window (default 30 days before expiry).
+ */
+export function shouldRenewTvCredential(expiresAt, now = Date.now(), windowMs = TV_RENEWAL_WINDOW_MS) {
+  if (!expiresAt) return false;
+  const expMs = typeof expiresAt === 'number' ? expiresAt : Date.parse(String(expiresAt));
+  if (!Number.isFinite(expMs) || expMs <= now) return false;
+  return expMs - now <= windowMs;
+}
+
+/** Compatibility for already-loaded clients; automatic renewal is heartbeat-owned. */
+export async function renewStoredTvCredential({ deviceId = null, venueId = null, now = Date.now(), windowMs = TV_RENEWAL_WINDOW_MS, fetchImpl = null } = {}) {
+  if (typeof window === 'undefined') return { renewed: false };
+  const send = typeof fetchImpl === 'function' ? fetchImpl : (...args) => fetch(...args);
+  const tvEntry = getTvCredential(deviceId) || getTvCredential(null);
+  let targetId = deviceId || tvEntry?.device_id;
+  let targetVenue = venueId || tvEntry?.venue_id;
+  if (!targetId || !targetVenue) {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('commander_paired_tv_v1') || 'null');
+      targetId ||= saved?.device_id;
+      targetVenue ||= saved?.venue_id;
+    } catch { /* malformed legacy storage */ }
+  }
+  const entry = tvEntry || readAll()[slot(targetVenue, null)];
+  if (!targetId || !targetVenue || !entry?.token || !shouldRenewTvCredential(entry.expires_at, now, windowMs)) return { renewed: false };
+  try {
+    const response = await send('/api/commander/displays/renew-credential', { method: 'POST', headers: { 'Content-Type': 'application/json', [DEVICE_CREDENTIAL_HEADER]: entry.token }, body: JSON.stringify({ device_id: targetId }) });
+    if (!response?.ok) return { renewed: false, status: response?.status || 0 };
+    const json = await response.json().catch(() => null);
+    const data = json?.data;
+    if (!json?.success || !data?.device_credential || data.renewed === false) return { renewed: false };
+    const accepted = acceptTvCredentialRenewal(targetId, targetVenue, entry.token, { token: data.device_credential, device_id: data.device_id, venue_id: data.venue_id, expires_at: data.expires_at });
+    return accepted ? { renewed: true, kind: tvEntry ? 'tv' : 'kiosk', expires_at: data.expires_at } : { renewed: false, reason: 'credential_replaced' };
+  } catch { return { renewed: false }; }
 }
 
 function hasDeviceCredentialHeader(headers) {

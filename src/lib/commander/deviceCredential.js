@@ -40,6 +40,7 @@ import { patchDeskKeyIfUnchanged } from './deskCustomizationWrite';
 
 export const DEVICE_CREDENTIAL_HEADER = 'x-device-credential';
 export const DEVICE_CREDENTIAL_TTL_MS = 180 * 24 * 60 * 60 * 1000;
+export const DEVICE_CREDENTIAL_RENEWAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export const DEVICE_KINDS = Object.freeze(['tablet', 'kiosk', 'tv']);
 export const PAIRING_CODE_TTL_SECONDS = 900;
 export const PAIRING_CODE_TTL_MS = PAIRING_CODE_TTL_SECONDS * 1000;
@@ -689,7 +690,7 @@ export async function renewTvHeartbeatCredential(req, caller, deviceId, supabase
   const device = caller.device;
   const bound = device?.kind === 'tv' ? device.device_id
     : device?.kind === 'kiosk' && device.pairing_id?.startsWith('tv-') ? device.pairing_id : null;
-  if (bound !== deviceId || device.table_number !== null || device.expires_at - now > 7 * 86400000) return null;
+  if (bound !== deviceId || device.table_number !== null || device.expires_at - now > DEVICE_CREDENTIAL_RENEWAL_WINDOW_MS) return null;
   const checked = await checkDeviceCredential(headerValue(req, DEVICE_CREDENTIAL_HEADER), supabase, { now });
   if (checked.error) return null;
   const verified = checked.device;
