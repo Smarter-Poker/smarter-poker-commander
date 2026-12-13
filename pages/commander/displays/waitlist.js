@@ -51,7 +51,7 @@ import {
 } from '../../../src/lib/commander/deviceCredentialClient';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import useClientNow from '../../../src/hooks/useClientNow';
-import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
+import useDisplayHeartbeat, { buildScreenUrl } from '../../../src/hooks/useDisplayHeartbeat';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
 import { entrySource } from '../../../src/lib/commander/remoteHold';
 import { displayPlayerName, displayRefreshMs } from '../../../src/lib/commander/displayPrivacy';
@@ -67,7 +67,13 @@ import {
   clearTvSessionCache,
   getPrefetchedScreenData,
 } from '../../../src/lib/commander/tvSessionCache';
-import { resolveWaitlistThemeColors, resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
+import {
+  resolveWaitlistThemeColors,
+  resolveTvOrientation,
+  normalizeWallSlice,
+  partitionItemsForWallSlice,
+  normalizeFallbackScreen,
+} from '../../../src/lib/commander/displayPrefs';
 import { useTvRealtime, broadcastTvSignal } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
 import { resolveSmartTvQr } from '../../../src/lib/commander/tvSmartQr';
@@ -660,7 +666,27 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   }).map(t => t.table_number).sort((a, b) => a - b);
 
   const totalWaiting = cashBoard.waitlist.filter(w => w.status === 'waiting').length;
-  const gameEntries = Object.entries(waitlistByGame);
+  const allGameEntries = Object.entries(waitlistByGame);
+  const rawWallSlice = router.query.wall_slice || deviceConfig?.config?.wall_slice || '';
+  const wallSliceResult = partitionItemsForWallSlice(allGameEntries, rawWallSlice);
+  const gameEntries = wallSliceResult.items;
+  const fallbackScreen = normalizeFallbackScreen(router.query.fallback || deviceConfig?.config?.fallback_screen || '');
+  const showEmptyFallback = Boolean(
+    !isPreview
+    && !loading
+    && boardLoaded
+    && allGameEntries.length === 0
+    && totalWaiting === 0
+    && fallbackScreen
+    && fallbackScreen !== 'waitlist'
+    && venueId
+  );
+  const fallbackUrl = showEmptyFallback
+    ? (() => {
+        const base = buildScreenUrl(fallbackScreen, null, venueId);
+        return base ? `${base}${base.includes('?') ? '&' : '?'}preview=1&muted=1` : '';
+      })()
+    : '';
 
   const boardRef = useRef(null);
   const [capacity, setCapacity] = useState({ columns: 4, rows: 10 });
@@ -859,6 +885,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         className={styles.board}
         data-tv-crowd-mode={crowdDensity.crowdMode ? '1' : '0'}
         data-tv-density-tier={crowdDensity.densityTier}
+        data-tv-wall-slice={wallSliceResult.active ? wallSliceResult.slice : undefined}
         data-reference-palette={isSmarterDesignWaitlistColors(c) ? 'standard' : undefined}
         onClick={goFullscreen}
         style={{
@@ -877,6 +904,11 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
             </div>
             <h1>{tr('Waiting List')}</h1>
             {isPreview && <button onClick={handleBack} aria-label="Back"><ArrowLeft size={18} /></button>}
+            {wallSliceResult.active && (
+              <span data-tv-wall-slice-badge={wallSliceResult.slice} className="text-sm font-extrabold px-2.5 py-1 rounded-full bg-[#132A42] border border-[#1054AE] text-[#F2F7FF]">
+                {`Screen ${wallSliceResult.index} Of ${wallSliceResult.total}`}
+              </span>
+            )}
             {bilingual.badgeLabel && (
               <span data-tv-bilingual-badge={bilingual.mode} className="text-sm font-extrabold px-2.5 py-1 rounded-full bg-[#040D18]/60 border border-[#445E77] text-[#F2F7FF]">
                 {bilingual.badgeLabel}
@@ -915,7 +947,19 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
           {venueId && <button onClick={e => { e.stopPropagation(); fetchData(); }}><RefreshCw size={15} /> Retry</button>}
         </div>}
         <section className={styles.grid} aria-label="Game Queues" ref={boardRef} style={{ '--columns': capacity.columns }}>
-          {gameEntries.length === 0 && <div className={styles.empty}><Users size={36} />
+          {showEmptyFallback && fallbackUrl ? (
+            <div
+              data-tv-smart-fallback={fallbackScreen}
+              style={{ gridColumn: '1 / -1', position: 'relative', width: '100%', height: '100%', minHeight: 360, borderRadius: 16, overflow: 'hidden', border: '1px solid #445E77', background: '#040D18' }}
+            >
+              <iframe
+                src={fallbackUrl}
+                title={`Auto-Fallback: ${fallbackScreen}`}
+                sandbox="allow-same-origin allow-scripts"
+                style={{ width: '100%', height: '100%', border: 0, pointerEvents: 'none' }}
+              />
+            </div>
+          ) : gameEntries.length === 0 && <div className={styles.empty}><Users size={36} />
             <p>{fetchError && !boardLoaded ? 'Waiting For Live Connection' : tr('No Games Currently Running')}</p>
           </div>}
           {visibleGames.map(([label, entries]) => {

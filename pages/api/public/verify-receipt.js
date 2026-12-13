@@ -5,8 +5,8 @@
  *
  * Verifies the HMAC-SHA256 verification token via constant-time comparison,
  * queries the authoritative live database record (commander_high_hands,
- * commander_promotion_awards, commander_member_comp_log, or
- * commander_promotions) and hash-chained commander_audit_logs, and returns
+ * commander_promotion_awards, commander_member_comp_log, commander_promotions,
+ * or commander_jackpot_ledger) and hash-chained commander_audit_logs, and returns
  * authenticity status without exposing sensitive PII (last name masked to
  * initial via publicAlias).
  *
@@ -197,6 +197,40 @@ async function lookupAuthoritativeRecord(supabase, { k, id, v }) {
       recipientMasked: awardRow.player_name ? publicAlias(awardRow.player_name) : null,
       receiptLabel: awardRow.prize_description || 'Promotional Drawing Payout',
       issuedAt: awardRow.paid_at || awardRow.created_at || null,
+    };
+  }
+
+  if (k === 'jackpot') {
+    const { data, error } = await supabase
+      .from('commander_jackpot_ledger')
+      .select('id, venue_id, pool_key, entry_type, amount_cents, notes, created_at')
+      .eq('id', id)
+      .eq('venue_id', v)
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return null;
+
+    const entryTypeLower = String(data.entry_type || 'unknown').trim().toLowerCase();
+    const isPayout = entryTypeLower === 'payout';
+    const voided = VOIDED_STATUSES.has(entryTypeLower) || !isPayout;
+    const JACKPOT_POOL_LABELS = {
+      primary_bbj: 'Primary Bad Beat Jackpot Payout',
+      backup_bbj: 'Backup Seed Pool Payout',
+      high_hand_pool: 'High Hand Pool Payout',
+      splash_pot_pool: 'Splash Pot Pool Payout',
+    };
+    const poolKey = String(data.pool_key || '').trim();
+    const playerMatch = String(data.notes || '').match(/\[Player:\s*([^\]]+)\]/i);
+    const recipientMasked = playerMatch?.[1] ? publicAlias(playerMatch[1].trim()) : null;
+
+    return {
+      found: true,
+      status: isPayout ? 'paid' : entryTypeLower,
+      voided,
+      amountCents: Math.abs(Math.round(Number(data.amount_cents) || 0)),
+      recipientMasked,
+      receiptLabel: JACKPOT_POOL_LABELS[poolKey] || 'Jackpot Pool Payout',
+      issuedAt: data.created_at || null,
     };
   }
 

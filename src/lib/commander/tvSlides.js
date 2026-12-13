@@ -327,6 +327,66 @@ export function mergeSlideImpressions(existing, delta) {
   return Object.fromEntries(entries);
 }
 
+const MAX_DAILY_BUCKETS = 60;
+const ZONE_KEY_RE = /^[a-z0-9_-]{1,32}$/;
+
+/** Merge slide impression deltas into a rolling daily map `{ [YYYY-MM-DD]: { [slideId]: count } }`. */
+export function mergeDailySlideImpressions(existing, delta, dateKey = localDateKey(new Date()), maxDays = MAX_DAILY_BUCKETS) {
+  const base = existing && typeof existing === 'object' && !Array.isArray(existing) ? existing : {};
+  const out = {};
+  for (const [day, map] of Object.entries(base)) {
+    if (!ISO_DATE_RE.test(day) || !map || typeof map !== 'object' || Array.isArray(map)) continue;
+    const cleaned = mergeSlideImpressions(map, null);
+    if (Object.keys(cleaned).length > 0) out[day] = cleaned;
+  }
+  const cleanDay = ISO_DATE_RE.test(String(dateKey || '').trim()) ? String(dateKey).trim() : localDateKey(new Date());
+  if (cleanDay && delta && typeof delta === 'object') {
+    const mergedDay = mergeSlideImpressions(out[cleanDay], delta);
+    if (Object.keys(mergedDay).length > 0) out[cleanDay] = mergedDay;
+  }
+  const sortedDays = Object.keys(out).sort().slice(-Math.max(1, Math.min(MAX_DAILY_BUCKETS, Number(maxDays) || MAX_DAILY_BUCKETS)));
+  const bounded = {};
+  for (const d of sortedDays) bounded[d] = out[d];
+  return bounded;
+}
+
+/** Merge slide impression deltas into a per-zone map `{ [zone]: { [slideId]: count } }`. */
+export function mergeZoneSlideImpressions(existing, delta, zoneRaw = 'unassigned') {
+  const base = existing && typeof existing === 'object' && !Array.isArray(existing) ? existing : {};
+  const out = {};
+  for (const [z, map] of Object.entries(base)) {
+    const cleanZ = String(z || '').trim().toLowerCase();
+    if (!ZONE_KEY_RE.test(cleanZ) || !map || typeof map !== 'object' || Array.isArray(map)) continue;
+    const cleaned = mergeSlideImpressions(map, null);
+    if (Object.keys(cleaned).length > 0) out[cleanZ] = cleaned;
+  }
+  const zoneKey = String(zoneRaw || 'unassigned').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32) || 'unassigned';
+  if (delta && typeof delta === 'object') {
+    const mergedZone = mergeSlideImpressions(out[zoneKey], delta);
+    if (Object.keys(mergedZone).length > 0) out[zoneKey] = mergedZone;
+  }
+  return out;
+}
+
+/** Sum impressions per slide across the last `days` calendar days from a daily bucket map. */
+export function sumRecentDailyImpressions(dailyMap, days = 7, nowDate = new Date()) {
+  const out = {};
+  if (!dailyMap || typeof dailyMap !== 'object') return out;
+  const now = nowDate instanceof Date ? nowDate : new Date(nowDate);
+  const cutoffDate = new Date(now.getTime() - Math.max(0, (Number(days) || 7) - 1) * 86400000);
+  const cutoffKey = localDateKey(cutoffDate);
+  for (const [day, map] of Object.entries(dailyMap)) {
+    if (!ISO_DATE_RE.test(day) || (cutoffKey && day < cutoffKey) || !map || typeof map !== 'object') continue;
+    for (const [sid, val] of Object.entries(map)) {
+      const n = Number(val);
+      if (Number.isFinite(n) && n > 0) {
+        out[sid] = (out[sid] || 0) + Math.round(n);
+      }
+    }
+  }
+  return out;
+}
+
 function escapeCsvCell(raw) {
   const s = String(raw ?? '');
   const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
@@ -335,16 +395,25 @@ function escapeCsvCell(raw) {
 
 /**
  * Build a formula-injection-safe Proof-of-Play CSV report for venue flyers and
- * sponsor slides with aggregated TV impressions.
+ * sponsor slides with aggregated TV impressions, optional 7-day totals, and zone splits.
  */
-export function buildSlideProofOfPlayCsv(slides = [], impressionsBySlide = {}) {
-  const header = ['Slide ID', 'Title', 'Category', 'Active', 'Start Date', 'End Date', 'Duration (Sec)', 'Verified Impressions'];
+export function buildSlideProofOfPlayCsv(slides = [], impressionsBySlide = {}, analytics = null) {
+  const hasAnalytics = Boolean(analytics && typeof analytics === 'object');
+  const last7d = hasAnalytics && analytics.last7dBySlide && typeof analytics.last7dBySlide === 'object'
+    ? analytics.last7dBySlide
+    : null;
+  const byZone = hasAnalytics && analytics.impressionsByZone && typeof analytics.impressionsByZone === 'object'
+    ? analytics.impressionsByZone
+    : null;
+  const header = hasAnalytics
+    ? ['Slide ID', 'Title', 'Category', 'Active', 'Start Date', 'End Date', 'Duration (Sec)', 'Verified Impressions', 'Last 7 Days', 'Zones']
+    : ['Slide ID', 'Title', 'Category', 'Active', 'Start Date', 'End Date', 'Duration (Sec)', 'Verified Impressions'];
   const rows = [header.join(',')];
   const counts = impressionsBySlide && typeof impressionsBySlide === 'object' ? impressionsBySlide : {};
   for (const s of Array.isArray(slides) ? slides : []) {
     const id = String(s?.id || '');
     const count = Math.max(0, Math.round(Number(counts[id]) || 0));
-    rows.push([
+    const cols = [
       escapeCsvCell(id),
       escapeCsvCell(s?.title || ''),
       escapeCsvCell(slideCategoryLabel(s?.category)),
@@ -353,7 +422,20 @@ export function buildSlideProofOfPlayCsv(slides = [], impressionsBySlide = {}) {
       escapeCsvCell(s?.end_date || ''),
       escapeCsvCell(Number(s?.duration_seconds) || DEFAULT_SLIDE_DURATION_SEC),
       escapeCsvCell(count),
-    ].join(','));
+    ];
+    if (hasAnalytics) {
+      const weekCount = Math.max(0, Math.round(Number(last7d?.[id]) || 0));
+      const zoneParts = [];
+      if (byZone) {
+        for (const [z, zMap] of Object.entries(byZone)) {
+          const zVal = Math.round(Number(zMap?.[id]) || 0);
+          if (zVal > 0) zoneParts.push(`${z}:${zVal}`);
+        }
+      }
+      cols.push(escapeCsvCell(weekCount));
+      cols.push(escapeCsvCell(zoneParts.join(' | ')));
+    }
+    rows.push(cols.join(','));
   }
   return rows.join('\n');
 }
@@ -371,6 +453,9 @@ export default {
   validateCouponUrl,
   sanitizeSlideImpressions,
   mergeSlideImpressions,
+  mergeDailySlideImpressions,
+  mergeZoneSlideImpressions,
+  sumRecentDailyImpressions,
   buildSlideProofOfPlayCsv,
   sanitizeDisplaySlide,
   sanitizeDisplaySlides,

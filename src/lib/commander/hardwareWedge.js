@@ -81,9 +81,12 @@ export function isBagTagScan(parsed) {
 }
 
 const SEAT_TRANSFER_RE = /^SEAT-MOVE-(\d{1,12})-(\d{1,4})-(\d{1,4})-(\d{1,2})-([A-Za-z0-9_-]{2,64})$/i;
+const SEAT_TRANSFER_V2_RE = /^SEAT-MOVE-V2-(\d{1,12})-(\d{1,4})-(\d{1,4})-(\d{1,2})-([A-Za-z0-9_-]{2,64})-(\d{9,13})-([a-f0-9]{32,64})$/i;
 
 /**
- * Build a scannable Must-Move / Table-Break Seat Transfer QR payload.
+ * Build a scannable Must-Move / Table-Break Seat Transfer QR payload (unsigned v1 display payload).
+ * Server-side table-tablet authorization requires signed `SEAT-MOVE-V2-...` tokens from
+ * `src/lib/commander/seatTransferToken.js`.
  */
 export function buildSeatTransferToken({ venueId, fromTable, toTable, toSeat = 0, memberId }) {
   const v = Number.parseInt(String(venueId ?? ''), 10);
@@ -97,13 +100,33 @@ export function buildSeatTransferToken({ venueId, fromTable, toTable, toSeat = 0
 
 /**
  * Parse a Must-Move / Table-Break Seat Transfer QR payload.
+ * Supports both HMAC-signed v2 tokens (`SEAT-MOVE-V2-...`, `signed: true`) and
+ * legacy unsigned v1 tokens (`SEAT-MOVE-...`, `signed: false`).
+ * Cryptographic verification MUST be performed server-side via `verifySeatTransferToken`.
  */
 export function parseSeatTransferToken(raw) {
   const value = String(raw || '').replace(/[\x00-\x1F\x7F]+/g, '').trim();
+  const v2Match = value.match(SEAT_TRANSFER_V2_RE);
+  if (v2Match) {
+    return {
+      code: value,
+      version: 2,
+      signed: true,
+      venueId: Number.parseInt(v2Match[1], 10),
+      fromTable: Number.parseInt(v2Match[2], 10),
+      toTable: Number.parseInt(v2Match[3], 10),
+      toSeat: Number.parseInt(v2Match[4], 10) || null,
+      memberId: v2Match[5],
+      exp: Number.parseInt(v2Match[6], 10),
+      sig: v2Match[7].toLowerCase(),
+    };
+  }
   const match = value.match(SEAT_TRANSFER_RE);
   if (!match) return null;
   return {
     code: value,
+    version: 1,
+    signed: false,
     venueId: Number.parseInt(match[1], 10),
     fromTable: Number.parseInt(match[2], 10),
     toTable: Number.parseInt(match[3], 10),
@@ -174,7 +197,7 @@ export function normalizeHardwareToken(raw) {
   let value = String(raw || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/g, '').trim();
   if (!value) return '';
   // Strip stray leading '?' or ']' prefix some scanners inject before structured tokens
-  const strippedNoise = value.replace(/^[?\]~]+(?=(?:https?:\/\/|CMDV2\.|CMD-|STAFF-|DLR-|EMP-|MBR-|SP-|SAT-|BAG-|v1\.))/i, '');
+  const strippedNoise = value.replace(/^[?\]~]+(?=(?:https?:\/\/|CMDV2\.|CMD-|STAFF-|DLR-|EMP-|MBR-|SP-|SAT-|BAG-|SEAT-MOVE-|v1\.))/i, '');
   if (strippedNoise !== value) {
     value = strippedNoise.replace(/[?~]+$/, '').trim();
   }
