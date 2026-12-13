@@ -235,10 +235,10 @@ export function claimTvReload(storage, version) {
   }
 }
 
-/** A takeover, emergency notice, identify banner, or finite animation means "not now". */
+/** A takeover, emergency notice, identify/interrupt/celebration banner, or finite animation means "not now". */
 export function isTvQuiet(doc) {
   try {
-    if (doc.querySelector('.tv-takeover-card, [data-tv-busy], [data-tv-emergency], [data-tv-identify-overlay]')) return false;
+    if (doc.querySelector('.tv-takeover-card, [data-tv-busy], [data-tv-emergency], [data-tv-identify-overlay], [data-tv-seat-call-banner], [data-tv-tournament-moment], [data-tv-celebration-overlay]')) return false;
     const animations = typeof doc.getAnimations === 'function' ? doc.getAnimations() : [];
     return !animations.some(animation => {
       if (animation.playState !== 'running') return false;

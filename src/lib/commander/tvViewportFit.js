@@ -338,6 +338,72 @@ export function resolveWaitlistColumnCount({
 }
 
 /**
+ * Auto-density "Crowd Mode" for Waitlist wall TVs on busy nights.
+ * Smoothly tightens fontScale down to a 0.84 floor (min 22px player names,
+ * min 46px row height) when gameCount >= 8 or maxEntries >= 16 while keeping
+ * large-scale (?scale=large) and staff previews (?preview=1) 100% untouched.
+ */
+export function resolveWaitlistCrowdDensity({
+  gameCount = 0,
+  maxEntries = 0,
+  baseFontPx = 28,
+  isLargeScale = false,
+  isPreview = false,
+} = {}) {
+  const base = Math.max(18, Number(baseFontPx) || 28);
+  if (isLargeScale) {
+    const playerFontPx = Math.round(base * 1.25);
+    const rowHeight = Math.max(56, Math.ceil(playerFontPx * 1.25) + 24);
+    return {
+      crowdMode: false,
+      fontScale: 1.25,
+      playerFontPx,
+      rowHeight,
+      densityTier: 'large',
+    };
+  }
+  if (isPreview) {
+    const playerFontPx = Math.round(base);
+    const rowHeight = Math.max(56, Math.ceil(playerFontPx * 1.25) + 24);
+    return {
+      crowdMode: false,
+      fontScale: 1,
+      playerFontPx,
+      rowHeight,
+      densityTier: 'normal',
+    };
+  }
+
+  const games = Math.max(0, Number(gameCount) || 0);
+  const entries = Math.max(0, Number(maxEntries) || 0);
+  if (games >= 8 || entries >= 16) {
+    const gamePressure = games >= 8 ? Math.min(1, (games - 7) / 5) : 0;
+    const entryPressure = entries >= 16 ? Math.min(1, (entries - 15) / 10) : 0;
+    const pressure = Math.max(gamePressure, entryPressure);
+    const fontScale = Number(Math.max(0.84, 0.94 - pressure * 0.10).toFixed(3));
+    const playerFontPx = Math.max(22, Math.round(base * fontScale));
+    const rowHeight = Math.max(46, Math.ceil(playerFontPx * 1.22) + 16);
+    return {
+      crowdMode: true,
+      fontScale,
+      playerFontPx,
+      rowHeight,
+      densityTier: pressure >= 0.6 ? 'peak' : 'crowd',
+    };
+  }
+
+  const playerFontPx = Math.round(base);
+  const rowHeight = Math.max(56, Math.ceil(playerFontPx * 1.25) + 24);
+  return {
+    crowdMode: false,
+    fontScale: 1,
+    playerFontPx,
+    rowHeight,
+    densityTier: 'normal',
+  };
+}
+
+/**
  * Return the subtle +-4px pixel-orbit offset for a given orbit step index.
  */
 export function computeBurnInOrbit(stepIndex = 0) {
@@ -704,6 +770,7 @@ export default {
   isTvBrowserUserAgent,
   computeTvViewportFit,
   resolveWaitlistColumnCount,
+  resolveWaitlistCrowdDensity,
   computeBurnInOrbit,
   unlockTvAudio,
   shouldRunQuietOvernightRefresh,

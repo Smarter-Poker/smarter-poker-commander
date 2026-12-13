@@ -150,6 +150,8 @@ export function resolveTvOrientation(queryOrientation, deviceConfig) {
 const VIEWPORT_RE = /^\d{2,5}x\d{2,5}$/;
 const UNVERSIONED = new Set(['', 'local', 'dev', 'unknown']);
 const WAKE_LOCK_STATES = new Set(['screen+video', 'screen', 'video', 'pending', 'active', 'none', 'starting', 'failed']);
+const TELEMETRY_HEALTH_STATUSES = new Set(['healthy', 'degraded']);
+const TELEMETRY_DEGRADED_REASONS = new Set(['low_fps', 'high_latency', 'ws_drops', 'low_ram']);
 
 /** Sanitize heartbeat telemetry stored in commander_table_displays.config.telemetry. */
 export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
@@ -184,6 +186,19 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
   const hasFireTv = typeof raw.is_fire_tv === 'boolean';
   const hasAudioUnlocked = typeof raw.audio_unlocked === 'boolean';
 
+  const fpsNum = raw.fps !== undefined && raw.fps !== null && raw.fps !== '' ? Number(raw.fps) : NaN;
+  const fps = Number.isFinite(fpsNum) && fpsNum >= 0 && fpsNum <= 240 ? Number(fpsNum.toFixed(1)) : null;
+  const heapNum = raw.heap_mb !== undefined && raw.heap_mb !== null && raw.heap_mb !== '' ? Number(raw.heap_mb) : NaN;
+  const heapMb = Number.isFinite(heapNum) && heapNum >= 0 && heapNum <= 16384 ? Number(heapNum.toFixed(1)) : null;
+  const wsNum = raw.ws_reconnects !== undefined && raw.ws_reconnects !== null && raw.ws_reconnects !== '' ? Number(raw.ws_reconnects) : NaN;
+  const wsReconnects = Number.isFinite(wsNum) && wsNum >= 0 ? Math.min(9999, Math.floor(wsNum)) : null;
+  const p95Num = raw.api_p95_ms !== undefined && raw.api_p95_ms !== null && raw.api_p95_ms !== '' ? Number(raw.api_p95_ms) : NaN;
+  const apiP95Ms = Number.isFinite(p95Num) && p95Num >= 0 ? Math.min(120000, Math.round(p95Num)) : null;
+  const healthRaw = typeof raw.health_status === 'string' ? raw.health_status.trim().toLowerCase() : '';
+  const healthStatus = TELEMETRY_HEALTH_STATUSES.has(healthRaw) ? healthRaw : '';
+  const reasonRaw = typeof raw.degraded_reason === 'string' ? raw.degraded_reason.trim().toLowerCase() : '';
+  const degradedReason = TELEMETRY_DEGRADED_REASONS.has(reasonRaw) ? reasonRaw : null;
+
   if (
     !versionRaw &&
     !effectiveSha &&
@@ -196,7 +211,13 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
     rotationDeg === null &&
     overscanPct === null &&
     !hasFireTv &&
-    !hasAudioUnlocked
+    !hasAudioUnlocked &&
+    fps === null &&
+    heapMb === null &&
+    wsReconnects === null &&
+    apiP95Ms === null &&
+    !healthStatus &&
+    degradedReason === null
   ) {
     return null;
   }
@@ -215,6 +236,12 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
     ...(overscanPct !== null ? { overscan_pct: overscanPct } : {}),
     ...(hasFireTv ? { is_fire_tv: raw.is_fire_tv } : {}),
     ...(hasAudioUnlocked ? { audio_unlocked: raw.audio_unlocked } : {}),
+    ...(fps !== null ? { fps } : {}),
+    ...(heapMb !== null ? { heap_mb: heapMb } : {}),
+    ...(wsReconnects !== null ? { ws_reconnects: wsReconnects } : {}),
+    ...(apiP95Ms !== null ? { api_p95_ms: apiP95Ms } : {}),
+    ...(healthStatus ? { health_status: healthStatus } : {}),
+    ...(degradedReason !== null ? { degraded_reason: degradedReason } : {}),
     reported_at: nowIso,
   };
 }

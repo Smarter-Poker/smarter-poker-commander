@@ -37,6 +37,7 @@ import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import {
   requestElementFullscreen,
   resolveWaitlistColumnCount,
+  resolveWaitlistCrowdDensity,
 } from '../../../src/lib/commander/tvViewportFit';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import useClientNow from '../../../src/hooks/useClientNow';
@@ -51,10 +52,15 @@ import {
   clearTvBoardSnapshot,
   formatSnapshotAgeLabel,
 } from '../../../src/lib/commander/tvOfflineSnapshot';
-import { setCachedVenueMeta, clearTvSessionCache } from '../../../src/lib/commander/tvSessionCache';
+import {
+  setCachedVenueMeta,
+  clearTvSessionCache,
+  getPrefetchedScreenData,
+} from '../../../src/lib/commander/tvSessionCache';
 import { resolveWaitlistThemeColors, resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
-import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
+import { useTvRealtime, broadcastTvSignal } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
+import { resolveSmartTvQr } from '../../../src/lib/commander/tvSmartQr';
 
 
 const ROTATE_INTERVAL = 10000;
@@ -127,13 +133,40 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const isPreview = router.query.preview === '1';
   const isLargeScale = router.query.scale === 'large';
 
-  const [tables, setTables] = useState([]);
-  const [waitlists, setWaitlists] = useState([]);
-  const [highHand, setHighHand] = useState(null);
+  const prefetchedInit = useMemo(
+    () => (venueId && !isPreview ? getPrefetchedScreenData('waitlist', venueId) : null),
+    [venueId, isPreview]
+  );
+
+  const [tables, setTables] = useState(() => {
+    const ep = prefetchedInit?.endpoints;
+    if (!ep) return [];
+    const tabJson = ep[`/api/commander/tables?venue_id=${encodeURIComponent(venueId)}`];
+    if (!tabJson?.success) return [];
+    const d = apiData(tabJson);
+    return asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tabJson.data);
+  });
+  const [waitlists, setWaitlists] = useState(() => {
+    const ep = prefetchedInit?.endpoints;
+    if (!ep) return [];
+    const wlJson = ep[`/api/commander/waitlist?venue_id=${encodeURIComponent(venueId)}&include_call_tables=1&include_all_active=1`];
+    if (!wlJson?.success) return [];
+    const d = apiData(wlJson);
+    return asArray(d.waitlist).length > 0
+      ? asArray(d.waitlist)
+      : (asArray(d.entries).length > 0 ? asArray(d.entries) : asArray(wlJson.data));
+  });
+  const [highHand, setHighHand] = useState(() => {
+    const ep = prefetchedInit?.endpoints;
+    if (!ep) return null;
+    const hhJson = ep[`/api/commander/high-hands?venue_id=${encodeURIComponent(venueId)}&limit=5`];
+    const feed = hhJson ? readDisplayHighHand(hhJson) : null;
+    return feed?.current ?? null;
+  });
   const [badBeatJackpot, setBadBeatJackpot] = useState(null);
   const [announcements, setAnnouncements] = useState([]);
   const [promotions, setPromotions] = useState([]);
-  const [loading, setLoading] = useState(Boolean(venueId));
+  const [loading, setLoading] = useState(Boolean(venueId && !prefetchedInit));
   const latestBoardRequest = useRef(0);
   const [fetchError, setFetchError] = useState(venueId ? '' : 'Open The Waitlist Display From Your Venue');
   const [publicProfile, setPublicProfile] = useState(null);
@@ -288,11 +321,27 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
             lastHighHandIdRef.current = nextHhId;
           } else if (nextHhId && nextHhId !== lastHighHandIdRef.current) {
             lastHighHandIdRef.current = nextHhId;
+            const hhDesc = stripPaidTag(nextHh.hand_description || nextHh.notes || '') || nextHh.hand_rank;
             triggerTvAudioAlert('high_hand', {
-              hand: stripPaidTag(nextHh.hand_description || nextHh.notes || '') || nextHh.hand_rank,
+              hand: hhDesc,
               tableNumber: nextHh.table_number,
               prizeAmount: nextHh.prize_amount,
             }, deviceConfigRef.current);
+            const celebPayload = {
+              id: nextHhId,
+              hand: hhDesc,
+              player_name: displayPlayerName(nextHh.player_name, false),
+              table_number: nextHh.table_number,
+              prize_amount: nextHh.prize_amount,
+            };
+            broadcastTvSignal(vid, 'high_hand_celebration', celebPayload);
+            if (typeof window !== 'undefined') {
+              try {
+                window.dispatchEvent(new CustomEvent('commander-tv-celebration', {
+                  detail: { ...celebPayload, event: 'high_hand_celebration', audioHandled: true },
+                }));
+              } catch { /* ignore */ }
+            }
           }
           setHighHand(nextHh);
         }
@@ -452,9 +501,17 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const boardRef = useRef(null);
   const [capacity, setCapacity] = useState({ columns: 4, rows: 5 });
   const c = custom;
-  const fontScale = isLargeScale ? 1.25 : 1;
-  const playerFontPx = Math.round((Number(c.playerFontSize) || 28) * fontScale);
-  const rowHeight = Math.max(56, Math.ceil(playerFontPx * 1.25) + 24);
+  const maxEntriesInGame = gameEntries.reduce((max, [, list]) => Math.max(max, list.length), 0);
+  const crowdDensity = resolveWaitlistCrowdDensity({
+    gameCount: gameEntries.length,
+    maxEntries: maxEntriesInGame,
+    baseFontPx: Number(c.playerFontSize) || 28,
+    isLargeScale,
+    isPreview,
+  });
+  const fontScale = crowdDensity.fontScale;
+  const playerFontPx = crowdDensity.playerFontPx;
+  const rowHeight = crowdDensity.rowHeight;
   useIsomorphicLayoutEffect(() => {
     const board = boardRef.current;
     if (!board) return;
@@ -537,9 +594,16 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const slides = [...new Set(messages.map(value => String(value || '').trim()).filter(Boolean))].flatMap(messageSlides);
   const slideIndex = useSlideIndex(slides.length);
   const publicMode = usePublicWaitlistAccess(venueId, publicProfile);
-  const joinQrTarget = publicMode === 'join'
-    ? `https://smarter.poker/hub/commander/waitlist/${encodeURIComponent(venueId)}`
-    : publicMode === 'view' ? `https://smarter.poker/hub/venues/${encodeURIComponent(venueId)}` : '';
+  const smartQr = resolveSmartTvQr({
+    venueId,
+    publicMode,
+    hasActiveWaitlist: totalWaiting > 0 || gameEntries.length > 0,
+    hasActiveTournamentReg: false,
+    deviceId: isPreview ? '' : deviceId,
+    defaultKind: 'waitlist',
+  });
+  const joinQrTarget = smartQr.url;
+  const joinQrLabel = smartQr.label || (publicMode === 'join' ? 'Scan To Join' : 'Scan To View');
 
   if (loading) {
     return (
@@ -552,6 +616,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
           deviceId={deviceId}
           deviceConfig={deviceConfig}
           queryOrientation={router.query.orientation}
+          queryAmbient={router.query.ambient}
           staleLabel=""
           isPreview={isPreview}
         >
@@ -573,11 +638,14 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         deviceId={deviceId}
         deviceConfig={deviceConfig}
         queryOrientation={router.query.orientation}
+        queryAmbient={router.query.ambient}
         staleLabel={fetchError === ACCESS_LOST ? '' : (staleLabel || offlineSnapLabel)}
         isPreview={isPreview}
       >
       <main
         className={styles.board}
+        data-tv-crowd-mode={crowdDensity.crowdMode ? '1' : '0'}
+        data-tv-density-tier={crowdDensity.densityTier}
         onClick={goFullscreen}
         style={{
           '--board-bg': c.bgColor, '--card-bg': c.cardBgColor, '--edge': c.borderColor,
@@ -677,7 +745,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         <footer aria-label="Player Display Footer" className={styles.footer}>
           {slides.length > 0 && <p aria-label="Room Announcement">{slides[slideIndex]}</p>}
           {joinQrTarget ? <a href={joinQrTarget} className={styles.join} onClick={event => event.stopPropagation()}>
-            <span>{publicMode === 'join' ? 'Scan To Join' : 'Scan To View'}</span><WaitlistQr target={joinQrTarget} />
+            <span>{joinQrLabel}</span><WaitlistQr target={joinQrTarget} />
           </a> : <span className={styles.join}>Join At The Desk</span>}
         </footer>
         <FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} showPoweredBy={true} />

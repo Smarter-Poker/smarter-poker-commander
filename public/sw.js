@@ -13,12 +13,34 @@
  *   on sign-out or staff switch.
  */
 
-const CACHE_NAME = 'commander-shell-v3';
+const CACHE_NAME = 'commander-shell-v4';
 const PRECACHE_URLS = [
   '/manifest.json',
+  '/fonts/commander-tv-tabular.woff2',
   '/media/tv-keepawake.mp4',
   '/media/tv-keepawake.webm',
 ];
+
+function isTvDisplayShellPath(pathname) {
+  if (!pathname || typeof pathname !== 'string') return false;
+  if (pathname === '/tv' || pathname === '/commander/tv') return true;
+  if (pathname.startsWith('/commander/displays/')) return true;
+  return /^\/commander\/tournaments\/[^/]+\/(clock-display|seating-display|structure-display)$/.test(pathname);
+}
+
+function storeTvDisplayShell(origin, pathname, response) {
+  if (!response || !response.ok || response.type !== 'basic') return;
+  const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('text/html')) return;
+  const cacheControl = String(response.headers.get('cache-control') || '').toLowerCase();
+  if (cacheControl.includes('private')) return;
+  const copy = response.clone();
+  const shellRequest = new Request(`${origin}${pathname}`);
+  caches
+    .open(CACHE_NAME)
+    .then((cache) => cache.put(shellRequest, copy))
+    .catch(() => {});
+}
 
 const OFFLINE_HTML = `<!DOCTYPE html>
 <html lang="en">
@@ -213,8 +235,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for immutable Next.js static bundles and local TV keep-awake media
-  if (url.pathname.startsWith('/_next/static/') || url.pathname.startsWith('/media/')) {
+  // Cache-first for immutable Next.js static bundles, self-hosted TV fonts, and local TV keep-awake media
+  if (
+    url.pathname.startsWith('/_next/static/') ||
+    url.pathname.startsWith('/fonts/') ||
+    url.pathname.startsWith('/media/')
+  ) {
     event.respondWith(
       caches.match(request).then((cached) => {
         if (cached) return cached;
@@ -235,9 +261,27 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-only for document navigations with dark offline shell fallback.
-  // Never store authenticated HTML pages in Cache Storage on shared floor tablets.
+  // Document navigations:
+  // - Public TV display shells (/tv, /commander/tv, /commander/displays/*,
+  //   excluding ?manage=1) use network-first with cached-shell fallback so a TV
+  //   that loses Wi-Fi AND power-cycles still boots Next.js and renders its
+  //   tvOfflineSnapshot.
+  // - All staff/authenticated pages remain strictly network-only with the dark
+  //   offline fallback so authenticated HTML is NEVER cached across staff shifts.
   if (request.mode === 'navigate') {
+    const isTvNav = isTvDisplayShellPath(url.pathname) && url.searchParams.get('manage') !== '1';
+    if (isTvNav) {
+      const shellKey = new Request(`${url.origin}${url.pathname}`);
+      event.respondWith(
+        fetch(request)
+          .then((response) => {
+            storeTvDisplayShell(url.origin, url.pathname, response);
+            return response;
+          })
+          .catch(() => caches.match(shellKey).then((cached) => cached || buildOfflineResponse()))
+      );
+      return;
+    }
     event.respondWith(
       fetch(request).catch(() => buildOfflineResponse())
     );

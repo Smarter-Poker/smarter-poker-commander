@@ -31,15 +31,21 @@ import usePublicWaitlistAccess from '../../../src/hooks/usePublicWaitlistAccess'
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
-import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
+import { useTvRealtime, broadcastTvSignal } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
+import { displayPlayerName } from '../../../src/lib/commander/displayPrivacy';
+import { resolveSmartTvQr } from '../../../src/lib/commander/tvSmartQr';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import {
   saveTvBoardSnapshot,
   loadTvBoardSnapshot,
   formatSnapshotAgeLabel,
 } from '../../../src/lib/commander/tvOfflineSnapshot';
-import { getCachedVenueMeta, setCachedVenueMeta } from '../../../src/lib/commander/tvSessionCache';
+import {
+  getCachedVenueMeta,
+  setCachedVenueMeta,
+  getPrefetchedScreenData,
+} from '../../../src/lib/commander/tvSessionCache';
 
 const PROMO_TYPE_STYLES = {
   high_hand: { bg: 'from-blue-900/40 to-blue-800/20', accent: '#F2F7FF', label: 'HIGH HAND' },
@@ -88,9 +94,43 @@ export default function PromotionsDisplay() {
   useEffect(() => {
     try {
       const vid = router.query.venue_id || router.query.venue || getVenueId();
-      if (vid) setVenueId(vid);
+      if (vid) {
+        setVenueId(vid);
+        if (!isPreview) {
+          const prefetched = getPrefetchedScreenData(highHandOnly ? 'high_hand' : 'promotions', vid)
+            || getPrefetchedScreenData('promotions', vid);
+          if (prefetched?.endpoints) {
+            const encVid = encodeURIComponent(String(vid));
+            const pJson = prefetched.endpoints[`/api/commander/promotions?venue_id=${encVid}&status=active`];
+            if (pJson?.success) {
+              const d = apiData(pJson);
+              const list = asArray(d.promotions).length > 0 ? asArray(d.promotions) : asArray(pJson.data);
+              setPromotions(
+                list
+                  .filter(p => p.status === 'active')
+                  .sort((a, b) => ((a.settings?.display_order ?? 999) - (b.settings?.display_order ?? 999)))
+              );
+              setLoading(false);
+            }
+            const hJson = prefetched.endpoints[`/api/commander/high-hands?venue_id=${encVid}&limit=5`];
+            const hFeed = hJson ? readDisplayHighHand(hJson) : null;
+            if (hFeed) {
+              setHighHand(hFeed.current ?? null);
+              setRecentHighHands(hFeed.recent ?? []);
+              setLoading(false);
+            }
+            const bJson = prefetched.endpoints[`/api/commander/promotions?venue_id=${encVid}&resource=jackpots`];
+            if (bJson?.success) {
+              const bd = apiData(bJson);
+              const bList = asArray(bd.jackpots).length > 0 ? asArray(bd.jackpots) : asArray(bJson?.jackpots);
+              setJackpots(bList.filter(j => j && (j.status === 'active' || !j.status)));
+              setLoading(false);
+            }
+          }
+        }
+      }
     } catch { /* ignore */ }
-  }, [router.query.venue_id, router.query.venue]);
+  }, [router.query.venue_id, router.query.venue, isPreview, highHandOnly]);
 
   const { clubName, logoUrl: clubLogoUrl } = useClubBranding();
 
@@ -146,11 +186,27 @@ export default function PromotionsDisplay() {
           lastHighHandIdRef.current = nextHhId;
         } else if (nextHhId && nextHhId !== lastHighHandIdRef.current) {
           lastHighHandIdRef.current = nextHhId;
+          const hhDesc = stripPaidTag(nextHh.hand_description || nextHh.notes || '') || nextHh.hand_rank;
           triggerTvAudioAlert('high_hand', {
-            hand: stripPaidTag(nextHh.hand_description || nextHh.notes || '') || nextHh.hand_rank,
+            hand: hhDesc,
             tableNumber: nextHh.table_number,
             prizeAmount: nextHh.prize_amount,
           }, deviceConfigRef.current);
+          const celebPayload = {
+            id: nextHhId,
+            hand: hhDesc,
+            player_name: displayPlayerName(nextHh.player_name, false),
+            table_number: nextHh.table_number,
+            prize_amount: nextHh.prize_amount,
+          };
+          broadcastTvSignal(vid, 'high_hand_celebration', celebPayload);
+          if (typeof window !== 'undefined') {
+            try {
+              window.dispatchEvent(new CustomEvent('commander-tv-celebration', {
+                detail: { ...celebPayload, event: 'high_hand_celebration', audioHandled: true },
+              }));
+            } catch { /* ignore */ }
+          }
         }
         setHighHand(nextHh);
         setRecentHighHands(handFeed.recent ?? []);
@@ -228,8 +284,16 @@ export default function PromotionsDisplay() {
     return () => { controller.abort(); clearInterval(timer); };
   }, [venueId]);
   const publicMode = usePublicWaitlistAccess(venueId ? String(venueId) : '', publicProfile);
-  const promotionsQrTarget = venueId && publicMode !== 'desk'
-    ? `https://smarter.poker/hub/venues/${encodeURIComponent(venueId)}` : '';
+  const smartPromoQr = resolveSmartTvQr({
+    venueId: venueId ? String(venueId) : '',
+    publicMode,
+    hasActiveWaitlist: false,
+    hasActiveTournamentReg: false,
+    deviceId: isPreview ? '' : deviceId,
+    defaultKind: 'promotions',
+  });
+  const promotionsQrTarget = smartPromoQr.url;
+  const promotionsQrLabel = smartPromoQr.label || 'Scan For Promotions';
 
   const activeJackpot = useMemo(() => {
     if (jackpots.length === 0) return null;
@@ -404,6 +468,7 @@ export default function PromotionsDisplay() {
         deviceId={deviceId}
         deviceConfig={deviceConfig}
         queryOrientation={router.query.orientation}
+        queryAmbient={router.query.ambient}
         staleLabel={tr(staleLabel) || offlineSnapLabel}
         isPreview={isPreview}
       >
@@ -638,7 +703,7 @@ export default function PromotionsDisplay() {
           <span>{tr('Powered By Smarter.Poker')}</span>
           {promotionsQrTarget && (
             <a href={promotionsQrTarget} onClick={e => e.stopPropagation()} className="inline-flex items-center gap-4 text-2xl font-bold text-[#F2F7FF] no-underline">
-              <span>{tr('Scan For Promotions')}</span>
+              <span>{tr(promotionsQrLabel)}</span>
               <WaitlistQr target={promotionsQrTarget} />
             </a>
           )}

@@ -45,6 +45,13 @@ import {
   createTvKeepAwake,
   resolveKeepAwakeMediaUrls,
 } from '../../../lib/commander/tvKeepAwake';
+import {
+  classifyTvHealth,
+  collectRecentApiLatencies,
+  computeLatencyPercentile,
+} from '../../../lib/commander/tvDiagnostics';
+
+const DIAGNOSTICS_INIT_DELAY_MS = 1500;
 
 const PROMPT_AUTO_HIDE_MS = 12000;
 const BLOCKED_NOTICE_HIDE_MS = 8000;
@@ -650,6 +657,110 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
       window.removeEventListener('pointerdown', armIdle);
     };
   }, [isPreview]);
+
+  // 5. Passive Hardware & Wi-Fi self-diagnostics telemetry (disabled during preview & webdriver soak runs).
+  useEffect(() => {
+    if (
+      isPreview ||
+      typeof window === 'undefined' ||
+      typeof navigator === 'undefined' ||
+      navigator.webdriver === true
+    ) {
+      return undefined;
+    }
+
+    let wsReconnects = 0;
+    let cancelled = false;
+    let fpsRafId = 0;
+    let initTimer = null;
+
+    const sampleDiagnostics = () => {
+      if (cancelled || document.visibilityState === 'hidden') return;
+      if (fpsRafId) {
+        cancelAnimationFrame(fpsRafId);
+        fpsRafId = 0;
+      }
+
+      const started = performance.now();
+      let frames = 0;
+
+      const finishSample = (fpsVal) => {
+        if (cancelled) return;
+        let heapMb = null;
+        try {
+          const usedBytes = performance?.memory?.usedJSHeapSize;
+          if (Number.isFinite(usedBytes) && usedBytes > 0) {
+            heapMb = Number((usedBytes / (1024 * 1024)).toFixed(1));
+          }
+        } catch { /* non-Chromium browsers */ }
+
+        const latencies = collectRecentApiLatencies(performance, 20);
+        const apiP95Ms = computeLatencyPercentile(latencies, 95);
+        const health = classifyTvHealth({
+          fps: fpsVal,
+          heapMb,
+          wsReconnects,
+          apiLatencyP95Ms: apiP95Ms,
+        });
+
+        publishTelemetry({
+          ...(fpsVal !== null ? { fps: fpsVal } : {}),
+          ...(heapMb !== null ? { heap_mb: heapMb } : {}),
+          ws_reconnects: wsReconnects,
+          ...(apiP95Ms !== null ? { api_p95_ms: apiP95Ms } : {}),
+          health_status: health.status,
+          degraded_reason: health.reason,
+        });
+      };
+
+      const step = () => {
+        if (cancelled) return;
+        frames += 1;
+        const elapsed = performance.now() - started;
+        if (frames >= 10 || elapsed >= 450) {
+          fpsRafId = 0;
+          const fpsVal = elapsed > 0 ? Number(Math.min(240, (frames * 1000) / elapsed).toFixed(1)) : null;
+          finishSample(fpsVal);
+          return;
+        }
+        fpsRafId = requestAnimationFrame(step);
+      };
+
+      if (typeof requestAnimationFrame === 'function') {
+        fpsRafId = requestAnimationFrame(step);
+      } else {
+        finishSample(null);
+      }
+    };
+
+    const onWsReconnect = () => {
+      wsReconnects += 1;
+      sampleDiagnostics();
+    };
+    const onHeartbeatConfig = () => {
+      sampleDiagnostics();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') sampleDiagnostics();
+    };
+
+    window.addEventListener('commander-tv-ws-reconnect', onWsReconnect);
+    window.addEventListener('commander-tv-config', onHeartbeatConfig);
+    document.addEventListener('visibilitychange', onVisibility);
+    initTimer = setTimeout(() => {
+      initTimer = null;
+      sampleDiagnostics();
+    }, DIAGNOSTICS_INIT_DELAY_MS);
+
+    return () => {
+      cancelled = true;
+      if (initTimer) clearTimeout(initTimer);
+      if (fpsRafId) cancelAnimationFrame(fpsRafId);
+      window.removeEventListener('commander-tv-ws-reconnect', onWsReconnect);
+      window.removeEventListener('commander-tv-config', onHeartbeatConfig);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [isPreview, publishTelemetry]);
 
   // Auto-focus the fullscreen trigger pill on Fire TV so a single remote OK press activates fullscreen + unlocks audio.
   useEffect(() => {

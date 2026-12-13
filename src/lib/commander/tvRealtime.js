@@ -22,6 +22,11 @@ export const TV_REALTIME_EVENTS = Object.freeze([
   'dealer_rotation',
   'force_reload',
   'identify',
+  'seat_call',
+  'must_move_call',
+  'tournament_moment',
+  'high_hand_celebration',
+  'jackpot_hit',
 ]);
 
 export const TV_REALTIME_DEBOUNCE_MS = 500;
@@ -119,7 +124,16 @@ function subscribeVenueChannel(venueId, listener, onStatus) {
         }
         ch.subscribe((status) => {
           const isSub = status === 'SUBSCRIBED';
+          const wasConnected = entry.connected;
           entry.connected = isSub;
+          if (
+            typeof window !== 'undefined' &&
+            (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || (wasConnected && status === 'CLOSED'))
+          ) {
+            try {
+              window.dispatchEvent(new CustomEvent('commander-tv-ws-reconnect', { detail: { venueId: key, status } }));
+            } catch { /* ignore */ }
+          }
           entry.statusWatchers.forEach((w) => {
             try { w(isSub); } catch { /* ignore */ }
           });

@@ -988,6 +988,75 @@ html[data-tv-remote-scale="1.25"] [data-tv-stage-canvas] {
   line-height: 2.25rem !important;
 }
 
+@font-face {
+  font-family: 'CommanderTvTabular';
+  src: url('/fonts/commander-tv-tabular.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font-inter: 'Inter', -apple-system, 'Segoe UI', sans-serif;
+}
+
+/* ============================================================================
+   Wave A TV Runtime: Ambient Luminance Curves, Celebration Motion & Tabular Numerals
+   ============================================================================ */
+[data-tv-ambient="day"] {
+  --tv-ambient-brightness: 1.03;
+  --tv-ambient-contrast: 1.03;
+  --tv-ambient-saturate: 1.04;
+  filter: brightness(var(--tv-ambient-brightness)) contrast(var(--tv-ambient-contrast)) saturate(var(--tv-ambient-saturate));
+}
+
+[data-tv-ambient="night"] {
+  --tv-ambient-brightness: 0.92;
+  --tv-ambient-contrast: 1.02;
+  --tv-ambient-saturate: 0.96;
+  filter: brightness(var(--tv-ambient-brightness)) contrast(var(--tv-ambient-contrast)) saturate(var(--tv-ambient-saturate));
+}
+
+html[data-tv-low-power="1"] [data-tv-ambient="day"],
+html[data-tv-low-power="1"] [data-tv-ambient="night"] {
+  filter: none;
+}
+
+@keyframes cmdTvCelebrationPop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.cmd-tv-celebration-card {
+  animation: cmdTvCelebrationPop 280ms ease-out both;
+}
+
+html[data-tv-low-power="1"] .cmd-tv-celebration-card {
+  animation: none !important;
+  transform: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmd-tv-celebration-card {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
+.cmd-tv-tabular,
+html[data-tv-display-active="1"] .tabular-nums,
+html[data-tv-display-active="1"] time {
+  font-family: 'CommanderTvTabular', 'Inter', -apple-system, 'Segoe UI', sans-serif;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
 @media print {
   html[data-tv-display-active="1"],
   html[data-tv-display-active="1"] body {

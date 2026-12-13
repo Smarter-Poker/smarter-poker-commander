@@ -395,6 +395,34 @@ export default function MustMoveManager() {
       // Reset selections for this game
       setTargetSeatByGame(prev => ({ ...prev, [mustMoveGameId]: null }));
       setSelectedPlayerByGame(prev => ({ ...prev, [mustMoveGameId]: null }));
+      if (venueId) {
+        const allGames = (Array.isArray(data?.must_move_groups) ? data.must_move_groups : [])
+          .flatMap((g) => (Array.isArray(g.games) ? g.games : []));
+        const srcGame = allGames.find((g) => String(g.id) === String(mustMoveGameId));
+        const dstGame = allGames.find((g) => String(g.id) === String(targetGameId));
+        const moveRes = apiData(json);
+        const fromTable = moveRes?.from_table ?? srcGame?.table_number ?? null;
+        const toTable = moveRes?.to_table ?? dstGame?.table_number ?? null;
+        const gameLabel = srcGame
+          ? `${String(srcGame.game_type || '').toUpperCase()} ${srcGame.stakes || ''}`.trim()
+          : '';
+        Promise.all([
+          import('../../src/lib/commander/tvRealtime'),
+          import('../../src/lib/commander/displayPrivacy'),
+        ])
+          .then(([rt, priv]) => {
+            const maskedName = seat?.player_name && priv.displayPlayerName
+              ? priv.displayPlayerName(seat.player_name, false)
+              : '';
+            rt.broadcastTvSignal?.(venueId, 'must_move_call', {
+              from_table: fromTable,
+              to_table: toTable,
+              player_name: maskedName,
+              game_label: gameLabel,
+            });
+          })
+          .catch(() => {});
+      }
       await fetchData(undefined, true);
       broadcastChange('games');
       broadcastChange('tables');
@@ -581,6 +609,25 @@ export default function MustMoveManager() {
         type: 'success',
         text: `${payload?.message || 'Player Notified'}${smsNote}`,
       });
+      if (venueId) {
+        const gameLabel = `${String(game.game_type || '').toUpperCase()} ${game.stakes || ''}`.trim();
+        Promise.all([
+          import('../../src/lib/commander/tvRealtime'),
+          import('../../src/lib/commander/displayPrivacy'),
+        ])
+          .then(([rt, priv]) => {
+            const maskedName = seat?.player_name && priv.displayPlayerName
+              ? priv.displayPlayerName(seat.player_name, false)
+              : '';
+            rt.broadcastTvSignal?.(venueId, 'must_move_call', {
+              from_table: game.table_number ?? null,
+              to_table: destinationTableNumber,
+              player_name: maskedName,
+              game_label: gameLabel,
+            });
+          })
+          .catch(() => {});
+      }
       await fetchData(undefined, true);
       broadcastChange('games');
     } catch (err) {

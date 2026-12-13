@@ -27,6 +27,7 @@ import { useTvRealtime } from '../lib/commander/tvRealtime';
 import {
   getCachedDeviceConfig,
   setCachedDeviceConfig,
+  prefetchNextTvScreenData,
 } from '../lib/commander/tvSessionCache';
 
 const HEARTBEAT_INTERVAL_MS = 45000;
@@ -310,6 +311,12 @@ export default function useDisplayHeartbeat({
               ...(tvTele && Number.isFinite(tvTele.overscan_pct) ? { overscan_pct: tvTele.overscan_pct } : {}),
               ...(tvTele && typeof tvTele.is_fire_tv === 'boolean' ? { is_fire_tv: tvTele.is_fire_tv } : {}),
               ...(tvTele && typeof tvTele.audio_unlocked === 'boolean' ? { audio_unlocked: tvTele.audio_unlocked } : {}),
+              ...(tvTele && Number.isFinite(tvTele.fps) ? { fps: tvTele.fps } : {}),
+              ...(tvTele && Number.isFinite(tvTele.heap_mb) ? { heap_mb: tvTele.heap_mb } : {}),
+              ...(tvTele && Number.isFinite(tvTele.ws_reconnects) ? { ws_reconnects: tvTele.ws_reconnects } : {}),
+              ...(tvTele && Number.isFinite(tvTele.api_p95_ms) ? { api_p95_ms: tvTele.api_p95_ms } : {}),
+              ...(tvTele && tvTele.health_status ? { health_status: tvTele.health_status } : {}),
+              ...(tvTele && tvTele.degraded_reason ? { degraded_reason: tvTele.degraded_reason } : {}),
             }),
             signal: controller.signal,
           });
@@ -461,22 +468,42 @@ export default function useDisplayHeartbeat({
   const rotationStreamOverlayKey = rotationStreamOverlay ? JSON.stringify(rotationStreamOverlay) : '';
 
   // Identical config readbacks must not restart the countdown every 45 seconds.
+  // 5 seconds prior to rotation, prefetch the next board's primary read-only JSON
+  // endpoints (bounded, abort-safe) so rotation renders with 0ms data delay on cycle 1.
   useEffect(() => {
     if (disabled || isPreview || !deviceId || rotationMode !== 'rotation') return undefined;
     const nextScreen = nextRotationScreen(playlist, currentScreen);
     if (!nextScreen) return undefined;
     const streamOverlayExtra = rotationStreamOverlayKey ? JSON.parse(rotationStreamOverlayKey) : null;
+    const target = buildScreenUrl(
+      nextScreen,
+      deviceId,
+      rotationVenue,
+      rotationTournament,
+      streamOverlayExtra
+    );
+    const totalMs = intervalSec * 1000;
+    const prefetchDelayMs = Math.max(0, totalMs - 5000);
+    const prefetchController = new AbortController();
+
+    const prefetchTimer = setTimeout(() => {
+      if (target && typeof router.prefetch === 'function') {
+        Promise.resolve(router.prefetch(target)).catch(() => {});
+      }
+      prefetchNextTvScreenData(nextScreen, rotationVenue, rotationTournament, {
+        signal: prefetchController.signal,
+      }).catch(() => {});
+    }, prefetchDelayMs);
+
     const timer = setTimeout(() => {
-      const target = buildScreenUrl(
-        nextScreen,
-        deviceId,
-        rotationVenue,
-        rotationTournament,
-        streamOverlayExtra
-      );
       if (target) router.replace(target).catch(() => {});
-    }, intervalSec * 1000);
-    return () => clearTimeout(timer);
+    }, totalMs);
+
+    return () => {
+      clearTimeout(prefetchTimer);
+      clearTimeout(timer);
+      prefetchController.abort();
+    };
   }, [disabled, isPreview, deviceId, rotationMode, playlist, intervalSec, currentScreen, rotationVenue, rotationTournament, rotationStreamOverlayKey, router]);
 
   return { deviceId, deviceConfig };
