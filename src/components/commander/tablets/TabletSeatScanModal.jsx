@@ -1119,7 +1119,7 @@ export default function TabletSeatScanModal({
                     seatByCode((e.currentTarget?.value ?? manualCode).trim());
                   }
                 }}
-                placeholder="CMD-1996-ABC12345 Or STAFF Badge"
+                placeholder="CMD-1996-ABC12345 Or Member / STAFF Card Code"
                 className="flex-1 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
               />
               <SatinButton
