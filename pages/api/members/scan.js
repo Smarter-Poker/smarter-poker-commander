@@ -16,6 +16,10 @@ import {
   lookupVenueMemberByScan,
   checkMemberScanEligibility,
 } from '../../../src/lib/commander/memberQrLookup';
+import {
+  evaluateAndAwardMemberMilestones,
+  attributeFrontDeskWinBackReturn,
+} from '../../../src/lib/commander/playerMilestones';
 
 export { parseScanPayload };
 
@@ -97,6 +101,9 @@ export default async function handler(req, res) {
 
     const nowIso = new Date().toISOString();
     const nextVisits = (member.total_visits || 0) + 1;
+    let milestonesAwarded = [];
+    let winbackRedeemed = null;
+    let latestCompBalance = member.comp_balance;
 
     if (record_visit !== false) {
       noteWrite(await getSupabase()
@@ -107,14 +114,43 @@ export default async function handler(req, res) {
           updated_at: nowIso,
         })
         .eq('id', member.id), 'members/scan:commander_members.update');
+
+      // Non-blocking player milestone evaluation & win-back return attribution (safe-caught, never breaks scan)
+      const visitedMember = { ...member, last_visit: nowIso, total_visits: nextVisits };
+      try {
+        const [milestoneRes, winbackRes] = await Promise.all([
+          evaluateAndAwardMemberMilestones(getSupabase(), {
+            venueId: effectiveVenueId,
+            member: visitedMember,
+            now: new Date(nowIso),
+            processedBy: _authResult?.id || null,
+          }),
+          attributeFrontDeskWinBackReturn(getSupabase(), {
+            venueId: effectiveVenueId,
+            member: visitedMember,
+            now: new Date(nowIso),
+            source: 'front_desk_scan',
+          }),
+        ]);
+        if (Array.isArray(milestoneRes?.awarded)) {
+          milestonesAwarded = milestoneRes.awarded;
+          const lastWithBal = [...milestonesAwarded].reverse().find((a) => a.new_comp_balance !== undefined);
+          if (lastWithBal) latestCompBalance = lastWithBal.new_comp_balance;
+        }
+        if (winbackRes?.redeemed_offer) winbackRedeemed = winbackRes.redeemed_offer;
+      } catch (rewardErr) {
+        console.warn('[members/scan] milestone/winback evaluation warning:', rewardErr?.message || rewardErr);
+      }
     }
 
     return res.status(200).json({
       success: true,
       data: {
         member: memberRowFor(_authResult, record_visit !== false
-          ? { ...member, last_visit: nowIso, total_visits: nextVisits }
+          ? { ...member, last_visit: nowIso, total_visits: nextVisits, comp_balance: latestCompBalance }
           : member),
+        milestones_awarded: milestonesAwarded,
+        winback_redeemed: winbackRedeemed,
       },
     });
   } catch (err) {

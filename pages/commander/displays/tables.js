@@ -7,7 +7,8 @@
  * players seated, open seats (with open-seat pulse), auto-pagination (>20 tables),
  * optional Table Vibe badges, and PIN-protected locked table kiosk mode.
  */
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Lock, Unlock, Users, Armchair, ScanLine, Camera, Loader2, Delete, AlertTriangle, Sparkles, Monitor } from 'lucide-react';
@@ -256,8 +257,10 @@ export default function TablesDisplay() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Mount: read localStorage for staff session, lock state, and vibe badge preference
-  useEffect(() => {
+  // Mount: read localStorage for staff session, lock state, and vibe badge
+  // synchronously before paint so table-locked displays never flash the full
+  // room wallboard header first.
+  useIsomorphicLayoutEffect(() => {
     try {
       const staff = getStaffData();
       setHasStaffSession(Boolean(staff));
@@ -1583,13 +1586,13 @@ export default function TablesDisplay() {
             <h1 className="text-3xl font-bold tracking-wide">TABLE STATUS</h1>
             <div className="flex gap-4">
               <span className="text-lg text-[#F2F7FF]">
-                <strong>{allTables.length}</strong> Tables
+                <strong>{loading ? '--' : allTables.length}</strong> Tables
               </span>
               <span className="text-lg text-[#F2F7FF]">
-                <strong>{totalSeated}</strong> Playing
+                <strong>{loading ? '--' : totalSeated}</strong> Playing
               </span>
               <span className="text-lg text-[#F2F7FF]">
-                <strong className={totalOpen > 0 ? 'text-[#F2F7FF]' : ''}>{totalOpen}</strong> Open
+                <strong className={!loading && totalOpen > 0 ? 'text-[#F2F7FF]' : ''}>{loading ? '--' : totalOpen}</strong> Open
               </span>
               {waitlists.length > 0 && (
                 <span className="text-lg text-[#F2F7FF]">

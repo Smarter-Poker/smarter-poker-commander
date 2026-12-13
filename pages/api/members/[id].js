@@ -14,6 +14,11 @@ import { isDateKey } from '../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { hasRole, CASHIER_VIEW_ROLES, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { memberRowFor, maySeeMemberIdDocuments, MEMBER_ID_DOCUMENT_FIELDS } from '../../../src/lib/commander/memberPrivacy';
+import {
+  formatBirthMonthYear,
+  resolveProfileFullName,
+  connectUserToClub,
+} from '../../../src/lib/commander/clubAccountLink';
 
 const { guardStaff } = commanderAuth;
 const PROTECTED_STATUSES = new Set(['banned', 'self_excluded']);
@@ -86,7 +91,7 @@ const DATE_FIELDS = new Set(['date_of_birth', 'id_expiry', 'membership_expires']
 const NULLABLE_TEXT_FIELDS = new Set(['email', 'phone', 'id_number', 'id_state', 'notes', 'photo_url']);
 const VALID_STATUSES = new Set(['active', 'suspended', 'expired', 'banned']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const LINKED_PROFILE_SELECT = 'id, username, display_name, full_name, avatar_url';
+const LINKED_PROFILE_SELECT = 'id, username, display_name, full_name, first_name, last_name, avatar_url, birthday, birth_year';
 
 async function fetchLinkedProfile(userId) {
   if (!userId) return { profile: null, error: null };
@@ -96,7 +101,19 @@ async function fetchLinkedProfile(userId) {
     .eq('id', userId)
     .maybeSingle();
   if (error) return { profile: null, error };
-  return { profile: data || null, error: null };
+  if (!data) return { profile: null, error: null };
+  return {
+    profile: {
+      id: data.id,
+      username: data.username || null,
+      display_name: data.display_name || null,
+      full_name: data.full_name || null,
+      display_full_name: resolveProfileFullName(data),
+      avatar_url: data.avatar_url || null,
+      birth_month_year: formatBirthMonthYear(data.birthday, data.birth_year),
+    },
+    error: null,
+  };
 }
 
 function coerceDateValue(raw) {
@@ -131,7 +148,7 @@ export default async function handler(req, res) {
     // Venue ownership: the member must belong to the caller's venue.
     const { data: owner, error: ownerErr } = await getSupabase()
       .from('commander_members')
-      .select('id, venue_id, time_balance_minutes, date_of_birth, id_number, membership_status, membership_tier, notes, first_name, last_name')
+      .select('id, venue_id, user_id, time_balance_minutes, date_of_birth, id_number, membership_status, membership_tier, notes, first_name, last_name')
       .eq('id', id)
       .maybeSingle();
 
@@ -194,9 +211,19 @@ async function handleGet(req, res, id, staff) {
     }
   }
 
+  const safeMember = memberRowFor(staff, member);
+  const effectivePhotoUrl = linked_profile?.avatar_url || safeMember?.photo_url || null;
+
   return res.status(200).json({
     success: true,
-    data: { member: memberRowFor(staff, member), linked_profile, receipts },
+    data: {
+      member: {
+        ...safeMember,
+        effective_photo_url: effectivePhotoUrl,
+      },
+      linked_profile,
+      receipts,
+    },
   });
 }
 
@@ -440,16 +467,30 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 
+  if (updates.user_id && String(updates.user_id) !== String(existingMember.user_id || '')) {
+    await connectUserToClub(getSupabase(), {
+      userId: updates.user_id,
+      venueId: existingMember.venue_id,
+      dateOfBirth: member?.date_of_birth || existingMember.date_of_birth || null,
+    });
+  }
+
   let linked_profile = resolvedLinkedProfile;
   if (linked_profile === undefined && member?.user_id) {
     const profRes = await fetchLinkedProfile(member.user_id);
     if (!profRes.error) linked_profile = profRes.profile;
   }
 
+  const safeUpdated = memberRowFor(terminalStaff, member);
+  const effectivePhotoUrl = linked_profile?.avatar_url || safeUpdated?.photo_url || null;
+
   return res.status(200).json({
     success: true,
     data: {
-      member: memberRowFor(terminalStaff, member),
+      member: {
+        ...safeUpdated,
+        effective_photo_url: effectivePhotoUrl,
+      },
       ...(linked_profile !== undefined ? { linked_profile } : {}),
     },
   });

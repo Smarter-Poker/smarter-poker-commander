@@ -12,7 +12,7 @@ import {
   Monitor, Tv, ExternalLink, Copy, CheckCircle2, Clock, Users, Trophy,
   Megaphone, Loader2, Timer, Wifi, WifiOff, Plus, Trash2, RefreshCw,
   LayoutGrid, Sparkles, Sliders, Radio, XCircle, RotateCw, ShieldAlert,
-  Volume2, VolumeX, Smartphone
+  Volume2, VolumeX, Smartphone, Globe, Eye
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
@@ -32,13 +32,46 @@ import { SendToTvControl, TvScheduleEditor, modeLabel } from '../../../src/compo
 import { isTvDevice, standardFor } from '../../../src/lib/commander/tvSchedule';
 import useVenueTimeZone from '../../../src/hooks/useVenueTimeZone';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
-import { MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
+import { MANAGER_ROLES, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
-import { tvVersionStatus, isTvVersionOutdated } from '../../../src/lib/commander/displayPrefs';
+import { tvVersionStatus, isTvVersionOutdated, saveDisplayPrefs } from '../../../src/lib/commander/displayPrefs';
+import { BILINGUAL_TV_OPTIONS, normalizeBilingualTvMode } from '../../../src/lib/commander/tvBilingual';
 import { COMMANDER_HEALTH_PATH, extractVerifiedHealthVersion } from '../../../src/lib/commander/versionSkew';
 import { broadcastTvSignal } from '../../../src/lib/commander/tvRealtime';
 import WaitlistThemeSwatchPreview from '../../../src/components/commander/displays/WaitlistThemeSwatchPreview';
 import PublicEmbedSnippetCard from '../../../src/components/commander/displays/PublicEmbedSnippetCard';
+
+const TvAudioProfileEditor = dynamic(
+  () => import('../../../src/components/commander/displays/TvAudioProfileEditor'),
+  { ssr: false }
+);
+
+const EMERGENCY_PRESETS = [
+  {
+    category: 'weather',
+    label: 'Severe Weather',
+    headline: 'Severe Weather Shelter Advisory',
+    message: 'Please Pause Action And Follow Floor Staff To Designated Safe Areas.',
+  },
+  {
+    category: 'evacuation',
+    label: 'Evacuation',
+    headline: 'Building Evacuation Notice',
+    message: 'Please Leave Chips On The Table And Exit Immediately Via Marked Exits.',
+  },
+  {
+    category: 'security',
+    label: 'Security Alert',
+    headline: 'Security Hold In Effect',
+    message: 'All Tables Please Hold Play And Remain Seated Until Floor Staff Clears The Room.',
+  },
+  {
+    category: 'power',
+    label: 'Power Outage',
+    headline: 'Temporary Power Interruption',
+    message: 'Hands In Progress Will Be Resolved By Floor Staff. Please Remain At Your Table.',
+  },
+];
 
 const TvSlidesManager = dynamic(
   () => import('../../../src/components/commander/displays/TvSlidesManager'),
@@ -137,7 +170,9 @@ export default function DisplayManagement() {
   const [takeoverBusy, setTakeoverBusy] = useState(null);
   const [showCustomAlert, setShowCustomAlert] = useState(false);
   const [showEmergencyForm, setShowEmergencyForm] = useState(false);
-  const [emergencyDraft, setEmergencyDraft] = useState({ headline: '', message: '' });
+  const [emergencyDraft, setEmergencyDraft] = useState({ headline: '', message: '', category: 'general' });
+  const [bilingualMode, setBilingualMode] = useState('off');
+  const [savingBilingual, setSavingBilingual] = useState(false);
   const [serverVersion, setServerVersion] = useState('');
   const [reloadingOutdated, setReloadingOutdated] = useState(false);
   const [customAlert, setCustomAlert] = useState({
@@ -231,6 +266,9 @@ export default function DisplayManagement() {
         const td = apiData(takeoverJson);
         setActiveTakeover(td.active_takeover || null);
         setActiveEmergency(td.active_emergency || td.emergency_notice || null);
+        if (td.bilingual_tv_mode) {
+          setBilingualMode(normalizeBilingualTvMode(td.bilingual_tv_mode));
+        }
       }
 
       if (tournJson?.success) {
@@ -438,6 +476,8 @@ export default function DisplayManagement() {
         body: JSON.stringify({
           venue_id: venueId,
           priority: 'emergency',
+          type: 'emergency',
+          category: emergencyDraft.category || 'general',
           headline: cleanTitle,
           subtext: cleanMessage,
         }),
@@ -449,7 +489,7 @@ export default function DisplayManagement() {
         const td = apiData(json);
         setActiveEmergency(td.active_emergency || td.emergency_notice || null);
         setShowEmergencyForm(false);
-        setEmergencyDraft({ headline: '', message: '' });
+        setEmergencyDraft({ headline: '', message: '', category: 'general' });
         broadcastChange('displays');
         broadcastTvSignal(venueId, 'emergency', { active: true });
         setToast({ type: 'success', text: `Emergency Room Notice Active: ${cleanTitle}` });
@@ -463,6 +503,10 @@ export default function DisplayManagement() {
 
   const handleClearEmergency = async () => {
     if (!venueId || takeoverBusy) return;
+    if (staffRole && !SUPERVISOR_ROLES.includes(staffRole)) {
+      setToast({ type: 'error', text: 'Manager, Owner, Or Floor Role Required To Clear Emergency Notice' });
+      return;
+    }
     setTakeoverBusy('clear_emergency');
     try {
       const res = await commanderFetch(
@@ -482,6 +526,38 @@ export default function DisplayManagement() {
       setToast({ type: 'error', text: 'Network Error Clearing Emergency Notice' });
     } finally {
       setTakeoverBusy(null);
+    }
+  };
+
+  const handleBilingualModeChange = async (nextRaw) => {
+    const nextMode = normalizeBilingualTvMode(nextRaw);
+    if (!venueId || savingBilingual) return;
+    setSavingBilingual(true);
+    try {
+      const res = await commanderFetch('/api/commander/displays/takeover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'set_bilingual_mode',
+          bilingual_tv_mode: nextMode,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Save Bilingual TV Setting') });
+        return;
+      }
+      setBilingualMode(nextMode);
+      saveDisplayPrefs({ bilingualTvMode: nextMode }, 'tv-bilingual');
+      broadcastChange('displays');
+      broadcastTvSignal(venueId, 'config', { bilingual_tv_mode: nextMode });
+      const chosen = BILINGUAL_TV_OPTIONS.find((o) => o.value === nextMode)?.label || nextMode;
+      setToast({ type: 'success', text: `Bilingual TV Display Set To ${chosen}` });
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Saving Bilingual TV Setting' });
+    } finally {
+      setSavingBilingual(false);
     }
   };
 
@@ -614,11 +690,16 @@ export default function DisplayManagement() {
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
-        const message = extractError(json, 'Failed To Save Schedule');
+        const message = extractError(json, 'Failed To Save TV Settings');
         setToast({ type: 'error', text: message });
         return { ok: false, message };
       }
-      setToast({ type: 'success', text: updates.tv_schedule ? 'TV Schedule Saved' : 'TV Schedule Cleared' });
+      const successMsg = updates.audio_profile
+        ? 'TV Audio Profile Saved'
+        : (updates.tv_schedule ? 'TV Schedule Saved' : 'TV Schedule Cleared');
+      setToast({ type: 'success', text: successMsg });
+      broadcastChange('displays');
+      broadcastTvSignal(venueId, 'config', { device_id: deviceId });
       await fetchData();
       return { ok: true };
     } catch {
@@ -851,7 +932,7 @@ export default function DisplayManagement() {
                 <SatinButton
                   variant="danger"
                   size="sm"
-                  disabled={Boolean(takeoverBusy)}
+                  disabled={Boolean(takeoverBusy) || Boolean(staffRole && !SUPERVISOR_ROLES.includes(staffRole))}
                   onClick={handleClearEmergency}
                   className="min-h-[44px] px-4 text-xs font-bold flex items-center gap-1.5"
                 >
@@ -1006,6 +1087,35 @@ export default function DisplayManagement() {
                     </select>
                   </div>
                 </div>
+                {/* Live Alert Banner Preview matching TvTakeoverOverlay TV typography */}
+                <div
+                  data-testid="live-alert-banner-preview"
+                  className="rounded-2xl border-2 border-[#1054AE] bg-[#0A1829] overflow-hidden text-center"
+                >
+                  <div className="w-full h-1.5 bg-[#132A42]">
+                    <div className="h-full w-3/4 bg-[#1054AE]" />
+                  </div>
+                  <div className="px-4 py-4 flex flex-col items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1054AE]/20 border border-[#1054AE] text-[11px] font-extrabold uppercase tracking-[0.2em] text-[#F2F7FF]">
+                      <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                      Live TV Alert Preview
+                    </span>
+                    <p className="text-xl sm:text-2xl font-black text-[#F2F7FF] leading-tight break-words max-w-full">
+                      {customAlert.headline.trim() || 'Seat Open On Table 4'}
+                    </p>
+                    {customAlert.amount.trim() && (
+                      <span className="inline-flex items-center px-4 py-1 rounded-xl bg-[#132A42] border border-[#1054AE] text-xl font-black tabular-nums text-[#FFFFFF]">
+                        {customAlert.amount.trim()}
+                      </span>
+                    )}
+                    <p className="text-xs sm:text-sm font-semibold text-[#BDD0E2] max-w-xl break-words">
+                      {customAlert.subtext.trim() || 'Please Check In At The Brush Desk'}
+                    </p>
+                    <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-[#DCE8F5] tabular-nums">
+                      Returning To Live Board In {Number(customAlert.duration_seconds) || 15}s
+                    </span>
+                  </div>
+                </div>
                 <div className="flex justify-end gap-2 pt-1">
                   <SatinButton variant="secondary"
                     type="button"
@@ -1068,6 +1178,23 @@ export default function DisplayManagement() {
                   aria-label="Emergency Room Notice Form"
                   className="bg-[#2A0A0A]/80 rounded-xl border border-[#EF4444]/60 p-3 space-y-2.5"
                 >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-[#F2F7FF] mr-1">Quick Presets:</span>
+                    {EMERGENCY_PRESETS.map((preset) => (
+                      <SatinChip
+                        key={preset.category}
+                        selected={emergencyDraft.category === preset.category}
+                        onClick={() => setEmergencyDraft({
+                          category: preset.category,
+                          headline: preset.headline,
+                          message: preset.message,
+                        })}
+                        className="min-h-[34px] px-2.5 text-[11px] font-bold"
+                      >
+                        {preset.label}
+                      </SatinChip>
+                    ))}
+                  </div>
                   <div>
                     <label htmlFor="emergency-notice-title" className="block text-xs font-semibold text-[#F2F7FF] mb-1">
                       Emergency Notice Title
@@ -1096,6 +1223,23 @@ export default function DisplayManagement() {
                       className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#EF4444]/50 text-xs text-[#FFFFFF]"
                     />
                   </div>
+                  {/* Live Emergency Banner Preview */}
+                  <div
+                    data-testid="live-emergency-banner-preview"
+                    className="rounded-2xl border-2 border-[#EF4444] bg-[#2A0A0A] overflow-hidden text-center"
+                  >
+                    <div className="px-3 py-1.5 bg-[#EF4444] text-[11px] font-black uppercase tracking-[0.2em] text-[#FFFFFF]">
+                      Emergency Room Override Preview
+                    </div>
+                    <div className="px-4 py-3 space-y-1">
+                      <p className="text-lg font-black text-[#FFFFFF] break-words">
+                        {emergencyDraft.headline.trim() || 'Severe Weather Shelter Advisory'}
+                      </p>
+                      <p className="text-xs font-bold text-[#F2F7FF] break-words">
+                        {emergencyDraft.message.trim() || 'Please Pause Action And Follow Floor Staff To Designated Safe Areas.'}
+                      </p>
+                    </div>
+                  </div>
                   <div className="flex justify-end gap-2">
                     <SatinButton
                       variant="secondary"
@@ -1118,6 +1262,34 @@ export default function DisplayManagement() {
                   </div>
                 </form>
               )}
+            </div>
+
+            <div className="pt-2 border-t border-[#445E77]/40 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Globe className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />
+                  <div>
+                    <label htmlFor="bilingual-tv-display-select" className="block text-xs font-bold text-[#F2F7FF]">
+                      Bilingual TV Display (EN / ES)
+                    </label>
+                    <p className="text-[11px] text-[#9FB3C8]">
+                      Rotates Or Shows Dual English And Spanish Labels Across Room TV Displays.
+                    </p>
+                  </div>
+                </div>
+                <select
+                  id="bilingual-tv-display-select"
+                  aria-label="Bilingual TV Display (EN / ES)"
+                  value={bilingualMode}
+                  disabled={!venueId || savingBilingual}
+                  onChange={(e) => handleBilingualModeChange(e.target.value)}
+                  className="px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] min-h-[44px]"
+                >
+                  {BILINGUAL_TV_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <div className="pt-2 border-t border-[#445E77]/40 space-y-2">
@@ -1327,7 +1499,10 @@ export default function DisplayManagement() {
                   dev.config?.stream_overlay || null
                 );
                 const telemetry = dev.config?.telemetry && typeof dev.config.telemetry === 'object' ? dev.config.telemetry : null;
-                const verState = tvVersionStatus(telemetry?.app_version, serverVersion);
+                const reportedSha = telemetry?.build_sha || telemetry?.app_version || '';
+                const shortSha = reportedSha ? String(reportedSha).slice(0, 8) : '';
+                const renderedScreenLabel = telemetry?.rendered_screen || dev.reported_screen || dev.display_mode || '';
+                const verState = tvVersionStatus(reportedSha, serverVersion);
                 const tvOrient = String(dev.config?.orientation || telemetry?.orientation || 'landscape').toLowerCase() === 'portrait' ? 'portrait' : 'landscape';
                 const audioChimesOn = dev.config?.audio_chimes === true;
                 const voiceCalloutsOn = dev.config?.voice_callouts === true;
@@ -1350,6 +1525,15 @@ export default function DisplayManagement() {
                             {isTv && verState === 'outdated' && (
                               <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#EF4444]">
                                 Update Available
+                              </span>
+                            )}
+                            {isTv && (renderedScreenLabel || shortSha) && (
+                              <span
+                                data-testid="tv-screen-sha-badge"
+                                className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-[#132A42] border border-[#445E77]/70 text-[#DCE8F5]"
+                              >
+                                {renderedScreenLabel ? `Screen: ${renderedScreenLabel.startsWith('/') ? renderedScreenLabel : modeLabel(renderedScreenLabel)}` : 'Screen: Unknown'}
+                                {shortSha ? ` | SHA: ${shortSha}` : ''}
                               </span>
                             )}
                             {isTv && telemetry?.is_fire_tv === true && (
@@ -1599,6 +1783,7 @@ export default function DisplayManagement() {
                       );
                     })()}
 
+                    {isTv && <TvAudioProfileEditor device={dev} disabled={isBusy} onSave={patchDeviceQuiet} />}
                     {isTv && <TvScheduleEditor device={dev} timeZone={timeZone} disabled={isBusy} onSave={patchDeviceQuiet} />}
                   </div>
                 );

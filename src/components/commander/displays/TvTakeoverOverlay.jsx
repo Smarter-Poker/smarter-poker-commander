@@ -9,7 +9,7 @@
  *   voice callouts when enabled, and auto-dismisses at expires_at.
  */
 import { useState, useEffect, useRef } from 'react';
-import { Trophy, Sparkles, Clock, Megaphone } from 'lucide-react';
+import { Trophy, Sparkles, Clock, Megaphone, ShieldAlert } from 'lucide-react';
 import { useCommanderSync } from '../../../lib/commander/useCommanderSync';
 import { useTvRealtime } from '../../../lib/commander/tvRealtime';
 import {
@@ -20,7 +20,33 @@ import { playUrgentFloorCall, playLevelEnd } from '../../../lib/commander/soundE
 import { triggerTvAudioAlert } from '../../../lib/commander/tvAudio';
 import InlineStyle from '../shared/InlineStyle';
 
+export const TV_TAKEOVER_EMERGENCY_Z_INDEX = 110;
+
+export function isEmergencyTakeover(takeover) {
+  if (!takeover || typeof takeover !== 'object') return false;
+  const priority = String(takeover.priority || '').trim().toLowerCase();
+  const type = String(takeover.type || '').trim().toLowerCase();
+  const kind = String(takeover.kind || '').trim().toLowerCase();
+  return priority === 'emergency' || type === 'emergency' || kind === 'emergency';
+}
+
+const EMERGENCY_CATEGORY_LABELS = {
+  weather: 'Severe Weather Alert',
+  evacuation: 'Evacuation Notice',
+  security: 'Security Alert',
+  power: 'Power Outage Notice',
+  general: 'Emergency Room Override',
+};
+
 const KIND_THEMES = {
+  emergency: {
+    label: 'Emergency Room Override',
+    accent: '#EF4444',
+    border: '#EF4444',
+    badgeBg: 'rgba(239, 68, 68, 0.25)',
+    glow: '0 0 96px rgba(239, 68, 68, 0.5)',
+    Icon: ShieldAlert,
+  },
   high_hand: {
     label: 'High Hand Winner',
     accent: '#1054AE',
@@ -86,8 +112,17 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
           if (playedIdRef.current !== active.id) {
             playedIdRef.current = active.id;
             if (deviceConfigRef.current) {
+              const audioEvent = isEmergencyTakeover(active)
+                ? 'emergency'
+                : active.kind === 'bbj'
+                  ? 'bbj'
+                  : active.kind === 'high_hand'
+                    ? 'high_hand'
+                    : active.kind === 'table_break'
+                      ? 'table_break'
+                      : 'announcement';
               triggerTvAudioAlert(
-                active.kind === 'bbj' ? 'bbj' : active.kind === 'high_hand' ? 'high_hand' : 'announcement',
+                audioEvent,
                 {
                   hand: active.headline,
                   prizeAmount: active.amount,
@@ -148,8 +183,12 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
 
   if (!takeover || remainingMs <= 0) return null;
 
-  const theme = KIND_THEMES[takeover.kind] || KIND_THEMES.announcement;
+  const isEmergency = isEmergencyTakeover(takeover);
+  const theme = isEmergency ? KIND_THEMES.emergency : (KIND_THEMES[takeover.kind] || KIND_THEMES.announcement);
   const Icon = theme.Icon;
+  const badgeLabel = isEmergency
+    ? (EMERGENCY_CATEGORY_LABELS[String(takeover.category || 'general').toLowerCase()] || theme.label)
+    : theme.label;
   const totalMs = Math.max(1000, (Number(takeover.duration_seconds) || 15) * 1000);
   const progressPct = Math.max(0, Math.min(100, (remainingMs / totalMs) * 100));
   const secondsLeft = Math.max(1, Math.ceil(remainingMs / 1000));
@@ -166,13 +205,15 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
       <div
         role="alert"
         aria-live="assertive"
+        data-tv-emergency={isEmergency ? 'true' : undefined}
         onClick={(e) => e.stopPropagation()}
-        className="fixed inset-0 z-[90] flex items-center justify-center p-6 sm:p-10 bg-[#040D18]/95 backdrop-blur-md font-sans select-none"
+        style={isEmergency ? { zIndex: TV_TAKEOVER_EMERGENCY_Z_INDEX } : undefined}
+        className={`fixed inset-0 ${isEmergency ? 'z-[110] bg-[#040D18]' : 'z-[90] bg-[#040D18]/95 backdrop-blur-md'} flex items-center justify-center p-6 sm:p-10 font-sans select-none`}
       >
         <div
-          className="tv-takeover-card relative w-full max-w-5xl rounded-3xl bg-[#0A1829] overflow-hidden text-center"
+          className={`tv-takeover-card relative w-full max-w-5xl rounded-3xl ${isEmergency ? 'bg-[#2A0A0A]' : 'bg-[#0A1829]'} overflow-hidden text-center`}
           style={{
-            border: `3px solid ${theme.border}`,
+            border: `${isEmergency ? 4 : 3}px solid ${theme.border}`,
             boxShadow: theme.glow,
           }}
         >
@@ -200,7 +241,7 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
               <span
                 className="text-lg font-extrabold uppercase tracking-[0.2em] text-[#F2F7FF]"
               >
-                {theme.label}
+                {badgeLabel}
               </span>
             </div>
 

@@ -24,6 +24,8 @@ export const DEFAULT_OVERLAY_CONFIG = {
   rtmpIngestUrl: '',
   obsWsUrl: '',
   overlayTheme: 'smarterdesign_dark',
+  autoSwitchLobbyTv: false,
+  lobbyTvDeviceId: '',
 };
 
 export const DELAY_PRESETS = [
@@ -87,6 +89,10 @@ export function mergeOverlayConfig(raw) {
     obs_ws_url: rawWsUrl,
     overlayTheme: normalizeOverlayTheme(rawTheme),
     overlay_theme: normalizeOverlayTheme(rawTheme),
+    autoSwitchLobbyTv: Boolean(obj.autoSwitchLobbyTv ?? obj.auto_switch_lobby_tv),
+    lobbyTvDeviceId: typeof (obj.lobbyTvDeviceId || obj.lobby_tv_device_id) === 'string'
+      ? String(obj.lobbyTvDeviceId || obj.lobby_tv_device_id).trim().slice(0, 128)
+      : '',
   };
 }
 

@@ -123,7 +123,9 @@ async function installStaffSession(context: BrowserContext, { withMockStarPrinte
 
     if (mockLanStar) {
       const lanLog: Array<{ host: string; port: number; headerHex: string; trailerHex: string; length: number }> = [];
+      const silentLog: Array<{ deviceName: string; htmlLen: number }> = [];
       (window as unknown as Record<string, unknown>).__starLanLog = lanLog;
+      (window as unknown as Record<string, unknown>).__desktopSilentLog = silentLog;
       const starLanPrinter = {
         host: '192.168.1.50',
         port: 9100,
@@ -138,8 +140,9 @@ async function installStaffSession(context: BrowserContext, { withMockStarPrinte
       (window as unknown as Record<string, unknown>).clubCommanderDesktop = {
         isDesktopApp: true,
         platform: 'darwin',
-        appVersion: '1.1.3',
+        appVersion: '1.1.4',
         lanPrinterSupported: true,
+        silentPrintSupported: true,
       };
       (window as unknown as Record<string, unknown>).clubCommanderLanPrinter = {
         async discover() {
@@ -172,6 +175,19 @@ async function installStaffSession(context: BrowserContext, { withMockStarPrinte
             length: arr.length,
           });
           return { ok: true, printed: true, bytesWritten: arr.length, host, port };
+        },
+        async listSystemPrinters() {
+          return {
+            ok: true,
+            printers: [
+              { name: 'Star_TSP143III', displayName: 'Star TSP100III (System)', isDefault: false, isStarTsp100: true, isThermalReceiptPrinter: true },
+              { name: 'Brother_QL_820NWB', displayName: 'Brother QL-820NWB', isDefault: true, isStarTsp100: false, isThermalReceiptPrinter: false },
+            ],
+          };
+        },
+        async printSilent(html: string, deviceName?: string) {
+          silentLog.push({ deviceName: deviceName || '', htmlLen: String(html || '').length });
+          return { ok: true, printed: true, deviceName: deviceName || '' };
         },
       };
     }
@@ -500,4 +516,10 @@ test('Print Station in Desktop app auto-discovers router Star TSP100III (TSP143I
   await page.getByTestId('lan-printer-ip-input').fill('192.168.1.77');
   await page.getByTestId('connect-lan-printer-btn').click();
   await expect(page.getByTestId('thermal-printer-status')).toContainText('LAN 192.168.1.77:9100, Star Graphic');
+
+  // Silent Desktop OS printer selector is visible and persists choice
+  const silentSelect = page.getByTestId('desktop-silent-printer-select');
+  await expect(silentSelect).toBeVisible();
+  await silentSelect.selectOption('Star_TSP143III');
+  await expect(silentSelect).toHaveValue('Star_TSP143III');
 });
