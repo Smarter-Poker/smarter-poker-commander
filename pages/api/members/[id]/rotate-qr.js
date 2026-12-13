@@ -52,6 +52,8 @@ function appendRevokedQrTag(existingNotes, oldQr) {
   return trimmedBase ? `${trimmedBase} ${tag}` : tag;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -71,9 +73,10 @@ export default async function handler(req, res) {
       });
     }
 
-    const { id } = req.query;
-    if (!id || typeof id !== 'string') {
-      return res.status(400).json({ success: false, error: 'Member ID Is Required' });
+    const rawId = Array.isArray(req.query.id) ? req.query.id[0] : req.query.id;
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!id || !UUID_RE.test(id)) {
+      return res.status(400).json({ success: false, error: 'Valid Member ID Is Required' });
     }
 
     const supabase = getSupabase();

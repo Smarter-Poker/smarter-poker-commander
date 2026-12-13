@@ -393,17 +393,6 @@ async function handleSubscriptionCancelled(subscription) {
     throw venueError;
   }
 
-  if (status === 'active' || status === 'trialing') {
-    try {
-      const socialRes = await ensureVenueSocialPage(getSupabase(), { venueId: Number(metadata.venue_id) });
-      if (socialRes && !socialRes.ok && socialRes.error) {
-        console.warn('[stripe-webhook] venue social page ensure warning:', socialRes.error.message || socialRes.error);
-      }
-    } catch (socialErr) {
-      console.warn('[stripe-webhook] venue social page ensure warning:', socialErr?.message || socialErr);
-    }
-  }
-
   const cancelPayload = {
     status: 'canceled',
     updated_at: new Date().toISOString(),

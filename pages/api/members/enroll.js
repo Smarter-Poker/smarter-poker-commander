@@ -45,6 +45,11 @@ import {
   sendMemberClubEmail,
 } from '../../../src/lib/commander/memberInviteEmail';
 import { sendMemberInviteSms } from '../../../src/lib/commander/memberInviteSms';
+import {
+  evaluateMemberExclusionRecord,
+  checkPlayerSelfExclusion,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
 
 export const config = {
   api: {
@@ -58,6 +63,20 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const HUB_BASE_URL = (process.env.NEXT_PUBLIC_HUB_URL || 'https://smarter.poker').replace(/\/+$/, '');
 const ALLOWED_ID_TYPES = new Set(['drivers_license', 'state_id', 'passport', 'military_id', 'tribal_id', 'other']);
+const SAFE_EMAIL_REASONS = new Set([
+  'missing_email',
+  'email_unconfigured',
+  'email_send_failed',
+  'email_network_error',
+  'email_rate_limited',
+  'rate_limit_unavailable',
+]);
+
+function sanitizeEmailReason(reason) {
+  if (!reason) return null;
+  const normalized = String(reason).trim();
+  return SAFE_EMAIL_REASONS.has(normalized) ? normalized : 'email_send_failed';
+}
 
 function buildLinkedProfileDto(prof, fallbackDob = null) {
   if (!prof?.id) return null;
@@ -444,7 +463,15 @@ export default async function handler(req, res) {
       linkedProfile = buildLinkedProfileDto(profData, dobResult.value ?? null);
     } else {
       const foundByEmail = await findExistingSmarterPokerUserByEmail(sb, trimmedEmail);
-      if (foundByEmail.profile?.id) {
+      if (!isExistingOperationReplay && foundByEmail?.error) {
+        console.warn('[members/enroll] email account lookup failed:', foundByEmail.error?.message || 'unknown');
+        return res.status(503).json({
+          success: false,
+          code: 'ACCOUNT_LOOKUP_UNAVAILABLE',
+          error: 'Could Not Verify Smarter.Poker Account Right Now. Please Try Again.',
+        });
+      }
+      if (foundByEmail?.profile?.id) {
         targetUserId = foundByEmail.profile.id;
         linkedProfile = buildLinkedProfileDto(foundByEmail.profile, dobResult.value ?? null);
       }
@@ -479,6 +506,39 @@ export default async function handler(req, res) {
         existingUnlinkableUserId = targetUserId;
         targetUserId = null;
         linkedProfile = null;
+      }
+    }
+
+    // 4b. Responsible Gaming / self-exclusion enforcement BEFORE creating any
+    //     paid member or cash ledger entry (fail closed 503 on DB lookup error).
+    if (!isExistingOperationReplay) {
+      const noteExcl = evaluateMemberExclusionRecord({ member: { notes: trimmedNotes } });
+      if (noteExcl?.excluded) {
+        return res.status(403).json({
+          success: false,
+          code: 'MEMBER_RESTRICTED',
+          error: 'Cannot Enroll A Self-Excluded Player',
+        });
+      }
+      const rgCheck = await checkPlayerSelfExclusion(sb, {
+        venueId: Number(venueId),
+        playerId: targetUserId || existingUnlinkableUserId || null,
+        playerPhone: trimmedPhone || null,
+        playerEmail: trimmedEmail || null,
+      });
+      if (rgCheck?.unavailable) {
+        return res.status(503).json({
+          success: false,
+          code: 'EXCLUSION_CHECK_UNAVAILABLE',
+          error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+        });
+      }
+      if (rgCheck?.excluded) {
+        return res.status(403).json({
+          success: false,
+          code: 'MEMBER_RESTRICTED',
+          error: 'Cannot Enroll A Self-Excluded Player',
+        });
       }
     }
 
@@ -723,7 +783,7 @@ export default async function handler(req, res) {
         accountLink = {
           status: 'linked_existing',
           email_sent: Boolean(emailRes.sent),
-          reason: emailRes.reason || null,
+          reason: sanitizeEmailReason(emailRes.reason),
           sms_sent: Boolean(smsRes.sent),
           sms_reason: smsRes.reason || null,
           sms_suppressed: Boolean(smsRes.suppressed),
@@ -776,14 +836,28 @@ export default async function handler(req, res) {
                   reason: shouldSendSms ? 'missing_phone' : 'skipped_by_staff',
                 }),
           ]);
+          const delivered = Boolean(emailRes.sent || smsRes.sent);
+          if (!delivered && invite.inviteId) {
+            try {
+              const { error: expireErr } = await sb
+                .from('commander_member_invites')
+                .update({ expires_at: new Date().toISOString() })
+                .eq('id', invite.inviteId);
+              if (expireErr) {
+                console.warn('[members/enroll] undelivered invite cleanup warning:', expireErr.message || 'unknown');
+              }
+            } catch (cleanupErr) {
+              console.warn('[members/enroll] undelivered invite cleanup warning:', cleanupErr?.message || 'unknown');
+            }
+          }
           accountLink = {
-            status: (emailRes.sent || smsRes.sent) ? 'invite_sent' : 'invite_created',
+            status: delivered ? 'invite_sent' : 'invite_created',
             email_sent: Boolean(emailRes.sent),
-            reason: emailRes.reason || null,
+            reason: sanitizeEmailReason(emailRes.reason),
             sms_sent: Boolean(smsRes.sent),
             sms_reason: smsRes.reason || null,
             sms_suppressed: Boolean(smsRes.suppressed),
-            invite_expires_at: invite.expiresAt,
+            invite_expires_at: delivered ? invite.expiresAt : null,
           };
         } else {
           accountLink = {

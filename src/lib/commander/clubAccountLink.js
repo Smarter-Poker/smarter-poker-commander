@@ -20,7 +20,24 @@ const RASTER_DATA_URL_RE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]
 const MAX_PHOTO_DATA_URL_LEN = 1_500_000;
 const MAX_HTTPS_URL_LEN = 2048;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const CONTROL_CHAR_RE = /[\r\n\0\\]/;
+const RAW_CONTROL_CHAR_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\r\n\\]/;
+const INNER_CTRL_OR_WS_RE = /[\u0000-\u001f\u007f\\\s]/;
+
+function isPrivateOrReservedIpv4Octets(a, b, c, d) {
+  if (
+    !Number.isInteger(a) || !Number.isInteger(b) || !Number.isInteger(c) || !Number.isInteger(d) ||
+    a < 0 || a > 255 || b < 0 || b > 255 || c < 0 || c > 255 || d < 0 || d > 255
+  ) {
+    return true;
+  }
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true; // Link-local / cloud metadata 169.254.0.0/16
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918 172.16.0.0/12
+  if (a === 192 && b === 168) return true; // RFC1918 192.168.0.0/16
+  if (a === 198 && (b === 18 || b === 19)) return true; // Benchmark/internal 198.18.0.0/15
+  return false;
+}
 
 function isPrivateOrLoopbackHost(hostname) {
   const raw = String(hostname || '').trim().toLowerCase();
@@ -29,8 +46,11 @@ function isPrivateOrLoopbackHost(hostname) {
   if (!host) return true;
   if (
     host === 'localhost' ||
+    host === 'localhost.localdomain' ||
     host.endsWith('.localhost') ||
+    host.endsWith('.localhost.localdomain') ||
     host.endsWith('.local') ||
+    host.endsWith('.internal') ||
     host === '0.0.0.0' ||
     host === '::' ||
     host === '::1'
@@ -38,16 +58,20 @@ function isPrivateOrLoopbackHost(hostname) {
     return true;
   }
 
+  // Block single-label internal hostnames (e.g. "intranet", "metadata")
+  if (!host.includes('.') && !host.includes(':')) {
+    return true;
+  }
+
   // IPv4 literal check (URL parser normalizes decimal/hex/octal IPv4 to dotted quad)
   const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipv4Match) {
-    const a = Number(ipv4Match[1]);
-    const b = Number(ipv4Match[2]);
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    return false;
+    return isPrivateOrReservedIpv4Octets(
+      Number(ipv4Match[1]),
+      Number(ipv4Match[2]),
+      Number(ipv4Match[3]),
+      Number(ipv4Match[4]),
+    );
   }
 
   // IPv6 literal check (loopback, link-local, unique-local, IPv4-mapped private/loopback)
@@ -58,12 +82,13 @@ function isPrivateOrLoopbackHost(hostname) {
     const mappedHex = host.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
     if (mappedHex) {
       const hi = parseInt(mappedHex[1], 16);
-      const a = (hi >> 8) & 0xff;
-      const b = hi & 0xff;
-      if (a === 0 || a === 10 || a === 127) return true;
-      if (a === 169 && b === 254) return true;
-      if (a === 192 && b === 168) return true;
-      if (a === 172 && b >= 16 && b <= 31) return true;
+      const lo = parseInt(mappedHex[2], 16);
+      return isPrivateOrReservedIpv4Octets(
+        (hi >> 8) & 0xff,
+        hi & 0xff,
+        (lo >> 8) & 0xff,
+        lo & 0xff,
+      );
     }
     const mappedDotted = host.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i);
     if (mappedDotted) {
@@ -92,17 +117,18 @@ function escapeIlike(val) {
 /**
  * Validate a member `photo_url` value against Commander's safe allowlist:
  * empty/null (clears photo), public HTTPS URL (<= 2048 chars, no credentials,
- * no loopback/link-local/RFC1918 private hosts, no control chars), or base64
- * JPEG/PNG/WebP data URI (<= 1.5MB). Rejects `javascript:`, `http:`,
- * `data:image/svg+xml`, etc.
+ * no loopback/link-local/RFC1918/CGNAT/internal hosts, no control chars or
+ * embedded whitespace), or base64 JPEG/PNG/WebP data URI (<= 1.5MB). Rejects
+ * `javascript:`, `http:`, `data:image/svg+xml`, etc.
  */
 export function validateMemberPhotoUrl(raw) {
   if (raw === undefined || raw === null || String(raw).trim() === '') {
     return { ok: true, value: null };
   }
   if (typeof raw !== 'string') return { ok: false, value: null };
-  if (CONTROL_CHAR_RE.test(raw)) return { ok: false, value: null };
+  if (RAW_CONTROL_CHAR_RE.test(raw)) return { ok: false, value: null };
   const trimmed = raw.trim();
+  if (INNER_CTRL_OR_WS_RE.test(trimmed)) return { ok: false, value: null };
   if (RASTER_DATA_URL_RE.test(trimmed)) {
     return trimmed.length <= MAX_PHOTO_DATA_URL_LEN
       ? { ok: true, value: trimmed }
@@ -131,13 +157,15 @@ export function validateMemberPhotoUrl(raw) {
  * resolve to the World Hub origin (`https://smarter.poker/avatars/...`) instead
  * of 404ing on `commander.smarter.poker`. Rejects unsafe schemes (`javascript:`,
  * `http:`, `data:image/svg+xml` legacy monograms, protocol-relative `//`,
- * URL credentials, loopback/RFC1918 hosts, etc.).
+ * tab/control-char origin escapes, URL credentials, loopback/RFC1918/internal
+ * hosts, etc.).
  */
 export function normalizeHubAvatarUrl(url, hubBaseUrl = HUB_BASE_URL) {
   if (typeof url !== 'string') return null;
-  if (CONTROL_CHAR_RE.test(url)) return null;
+  if (RAW_CONTROL_CHAR_RE.test(url)) return null;
   const trimmed = url.trim();
   if (!trimmed || trimmed.length > MAX_HTTPS_URL_LEN) return null;
+  if (INNER_CTRL_OR_WS_RE.test(trimmed)) return null;
   if (/^data:image\/svg\+xml/i.test(trimmed)) return null;
 
   if (trimmed.startsWith('/')) {
@@ -145,8 +173,25 @@ export function normalizeHubAvatarUrl(url, hubBaseUrl = HUB_BASE_URL) {
     if (/\/(?:\.\.|\.)(?:\/|$)/.test(trimmed)) return null;
     const base = String(hubBaseUrl || HUB_BASE_URL).replace(/\/+$/, '');
     try {
-      const resolved = new URL(trimmed, `${base}/`);
-      if (resolved.protocol !== 'https:') return null;
+      const baseUrl = new URL(`${base}/`);
+      if (
+        baseUrl.protocol !== 'https:' ||
+        baseUrl.username ||
+        baseUrl.password ||
+        isPrivateOrLoopbackHost(baseUrl.hostname)
+      ) {
+        return null;
+      }
+      const resolved = new URL(trimmed, baseUrl);
+      if (
+        resolved.protocol !== 'https:' ||
+        resolved.origin !== baseUrl.origin ||
+        resolved.username ||
+        resolved.password ||
+        isPrivateOrLoopbackHost(resolved.hostname)
+      ) {
+        return null;
+      }
       return resolved.toString();
     } catch {
       return null;

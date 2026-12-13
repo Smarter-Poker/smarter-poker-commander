@@ -11,6 +11,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import Stripe from 'stripe';
 import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
 import { translateString } from '../../src/lib/commander/staffTranslate.js';
 import { missingSpanish } from '../../scripts/staff-spanish-coverage.mjs';
@@ -34,6 +36,7 @@ vi.mock('../../src/lib/commander/audit', () => ({
 
 const {
   validateMemberPhotoUrl,
+  normalizeHubAvatarUrl,
   buildCanonicalSocialPagePath,
   isReservedOrUnsafeSocialSlug,
   findLinkedSocialPage,
@@ -68,6 +71,7 @@ const { default: resendInviteHandler } = await import('../../pages/api/members/[
 const { default: rotateQrHandler } = await import('../../pages/api/members/[id]/rotate-qr.js');
 const { default: cardHandler } = await import('../../pages/api/members/card.js');
 const { default: searchHandler } = await import('../../pages/api/members/search.js');
+const { default: stripeWebhookHandler } = await import('../../pages/api/webhooks/stripe/events.js');
 const { config: printJobsConfig } = await import('../../pages/api/print-jobs/index.js');
 const { _resetStaffSecondFactorPolicyCacheForTests } = await import('../../src/lib/commander/auth.js');
 
@@ -322,7 +326,7 @@ describe('Track 1 — Venue Social Pages & Provisioning Hardening', () => {
     expect(db.tables.social_pages[0].owner_id).not.toBe(MANAGER.id);
   });
 
-  it('P1-7 & P2-2: Stripe webhook provisions venue social page, create-subscription removes dead fallback, and migration SQL is committed', () => {
+  it('P1-7 & P2-2: Stripe webhook provisions venue social page on activation, cancels cleanly without ReferenceError, create-subscription removes dead fallback, and migration SQL is committed', async () => {
     const stripeSrc = readRepo('pages/api/webhooks/stripe/events.js');
     expect(stripeSrc).toContain('ensureVenueSocialPage');
     const createSubSrc = readRepo('pages/api/create-subscription.js');
@@ -330,6 +334,90 @@ describe('Track 1 — Venue Social Pages & Provisioning Hardening', () => {
     const migSql = readRepo('supabase/migrations/20261213082433_commander_home_game_social_url_sync.sql');
     expect(migSql).toContain("SET social_hub_page_url = '/hub/home-games/' || sp.slug");
     expect(migSql).toContain("AND sp.page_type = 'home_game'");
+
+    // Execute handleSubscriptionCancelled via real signed customer.subscription.deleted webhook event
+    const db = setupForensicDb({
+      commander_subscriptions: [
+        {
+          id: 'sub-row-1',
+          venue_id: VENUE_ID,
+          stripe_subscription_id: 'sub_cancel_test_1',
+          tier: 'home_game',
+          status: 'active',
+        },
+      ],
+    });
+    db.rpcHandlers.claim_stripe_webhook_event = () => ({ data: { claimed: true, state: 'processing' }, error: null });
+    db.rpcHandlers.complete_stripe_webhook_event = () => ({ data: { ok: true }, error: null });
+
+    const origStripeKey = process.env.STRIPE_SECRET_KEY;
+    const origWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+    const testWebhookSecret = 'synthetic_commander_cancel_webhook_secret';
+    process.env.STRIPE_SECRET_KEY = 'synthetic_commander_cancel_api_key';
+    process.env.STRIPE_WEBHOOK_SECRET = testWebhookSecret;
+    try {
+      const payload = JSON.stringify({
+        id: 'evt_cancel_forensic_1',
+        type: 'customer.subscription.deleted',
+        data: {
+          object: {
+            id: 'sub_cancel_test_1',
+            metadata: { venue_id: String(VENUE_ID) },
+          },
+        },
+      });
+      const sig = Stripe.webhooks.generateTestHeaderString({ payload, secret: testWebhookSecret });
+      const req = new EventEmitter();
+      req.method = 'POST';
+      req.headers = { 'stripe-signature': sig };
+      req.destroy = () => {};
+      const res = {
+        statusCode: 200,
+        headers: {},
+        body: null,
+        setHeader(k, v) { this.headers[k.toLowerCase()] = v; },
+        status(code) { this.statusCode = code; return this; },
+        json(obj) { this.body = obj; return this; },
+      };
+      const donePromise = stripeWebhookHandler(req, res);
+      req.emit('data', Buffer.from(payload, 'utf8'));
+      req.emit('end');
+      await donePromise;
+
+      expect(res.statusCode).toBe(200);
+      expect(db.tables.poker_venues[0].commander_enabled).toBe(false);
+      expect(db.tables.commander_subscriptions[0].status).toBe('canceled');
+    } finally {
+      if (origStripeKey === undefined) delete process.env.STRIPE_SECRET_KEY;
+      else process.env.STRIPE_SECRET_KEY = origStripeKey;
+      if (origWebhookSecret === undefined) delete process.env.STRIPE_WEBHOOK_SECRET;
+      else process.env.STRIPE_WEBHOOK_SECRET = origWebhookSecret;
+    }
+  });
+
+  it('Security review #2: photo URL validators block tab/control-char origin escapes, .internal/single-label, and CGNAT/reserved IPs', () => {
+    // Tab/control-char relative-path origin escapes in normalizeHubAvatarUrl
+    expect(normalizeHubAvatarUrl('/\t/169.254.169.254/latest/meta-data/')).toBeNull();
+    expect(normalizeHubAvatarUrl('/\t/user:pass@127.0.0.1/x.png')).toBeNull();
+    expect(normalizeHubAvatarUrl('/\t/evil.com/x.png')).toBeNull();
+    expect(normalizeHubAvatarUrl('/avatars/safe-player.jpg')).toBe(`${HUB_BASE_URL}/avatars/safe-player.jpg`);
+
+    // Metadata, single-label, CGNAT, benchmark, multicast, and control-char URLs in validateMemberPhotoUrl
+    for (const bad of [
+      'https://metadata.google.internal/computeMetadata/v1/',
+      'https://intranet/admin.png',
+      'https://100.64.0.1/x.png',
+      'https://198.18.0.1/x.png',
+      'https://224.0.0.1/x.png',
+      'https://example.com/\x01a.png',
+      'https://example.com/\ta.png',
+      'https://example.com/a b.png',
+      'https://localhost.localdomain/a.png',
+    ]) {
+      expect(validateMemberPhotoUrl(bad).ok, bad).toBe(false);
+      expect(normalizeHubAvatarUrl(bad), bad).toBeNull();
+    }
+    expect(validateMemberPhotoUrl(SAFE_HTTPS)).toEqual({ ok: true, value: SAFE_HTTPS });
   });
 });
 
@@ -573,6 +661,171 @@ describe('Track 2 — SMS Invite Delivery & Enrollment Hardening', () => {
     expect(logActionMock).toHaveBeenCalled();
     expect(JSON.stringify(logActionMock.mock.calls)).not.toContain('/club-invite/');
   });
+
+  it('Security review #3 & #5: enroll.js fails closed on email lookup error (503), enforces self-exclusion (403/503), sanitizes email_reason, and expires undelivered invites', async () => {
+    const hdr = await staffHeader(CASHIER);
+    const makeEnrollBody = (overrides = {}) => ({
+      venue_id: VENUE_ID,
+      first_name: 'Ace',
+      last_name: 'Player',
+      email: 'newplayer@example.com',
+      phone: '(708) 387-0199',
+      plan_id: PLAN_ID,
+      payment_method: 'cash',
+      amount_collected: 25,
+      staff_pin: '1234',
+      operation_id: OP_REPLAY_ID,
+      send_sms: false,
+      ...overrides,
+    });
+
+    const injectTableSelectError = (db, tableName, message) => {
+      const origFrom = db.client.from;
+      db.client.from = (name) => {
+        if (name === tableName) {
+          const failResult = { data: null, error: { message } };
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            ilike: () => chain,
+            is: () => chain,
+            in: () => chain,
+            or: () => chain,
+            order: () => chain,
+            limit: () => chain,
+            maybeSingle: () => ({ then: (ok, bad) => Promise.resolve(failResult).then(ok, bad) }),
+            single: () => ({ then: (ok, bad) => Promise.resolve(failResult).then(ok, bad) }),
+            then: (ok, bad) => Promise.resolve(failResult).then(ok, bad),
+          };
+          return chain;
+        }
+        return origFrom(name);
+      };
+    };
+
+    // 1. Fail closed (503) when email account lookup errors (never invokes enrollment RPC)
+    const dbLookupErr = setupForensicDb();
+    let rpcCalled = false;
+    dbLookupErr.rpcHandlers.commander_enroll_member_with_payment = () => {
+      rpcCalled = true;
+      return { data: null, error: { message: 'should_not_run' } };
+    };
+    injectTableSelectError(dbLookupErr, 'profiles', 'db timeout');
+    const resLookupErr = await call(enrollHandler, {
+      method: 'POST',
+      headers: hdr,
+      body: makeEnrollBody(),
+    });
+    expect(resLookupErr.statusCode).toBe(503);
+    expect(resLookupErr.body.code).toBe('ACCOUNT_LOOKUP_UNAVAILABLE');
+    expect(rpcCalled).toBe(false);
+
+    // 2. Self-excluded player in commander_self_exclusions -> 403 before enrollment RPC
+    const dbExcluded = setupForensicDb({
+      commander_self_exclusions: [
+        {
+          id: 'excl-net-1',
+          player_id: USER_EXISTING,
+          venue_id: null,
+          exclusion_type: 'self_exclusion',
+          exclusion_status: 'active',
+          scope: 'network',
+          reason: 'Network Self Exclusion',
+          expires_at: null,
+          lifted_at: null,
+        },
+      ],
+    });
+    rpcCalled = false;
+    dbExcluded.rpcHandlers.commander_enroll_member_with_payment = () => {
+      rpcCalled = true;
+      return { data: null, error: { message: 'should_not_run' } };
+    };
+    const resExcl = await call(enrollHandler, {
+      method: 'POST',
+      headers: hdr,
+      body: makeEnrollBody({ email: 'ace@example.com' }),
+    });
+    expect(resExcl.statusCode).toBe(403);
+    expect(resExcl.body.code).toBe('MEMBER_RESTRICTED');
+    expect(rpcCalled).toBe(false);
+
+    // 3. Active [SELF_EXCLUSION:...] note tag -> 403 before enrollment RPC
+    const dbNoteExcl = setupForensicDb();
+    rpcCalled = false;
+    dbNoteExcl.rpcHandlers.commander_enroll_member_with_payment = () => {
+      rpcCalled = true;
+      return { data: null, error: { message: 'should_not_run' } };
+    };
+    const resNoteExcl = await call(enrollHandler, {
+      method: 'POST',
+      headers: hdr,
+      body: makeEnrollBody({ notes: '[SELF_EXCLUSION:type=self_exclusion;until=permanent]' }),
+    });
+    expect(resNoteExcl.statusCode).toBe(403);
+    expect(resNoteExcl.body.code).toBe('MEMBER_RESTRICTED');
+    expect(rpcCalled).toBe(false);
+
+    // 4. Exclusion DB lookup failure -> 503 fail closed before enrollment RPC
+    const dbRgErr = setupForensicDb();
+    rpcCalled = false;
+    dbRgErr.rpcHandlers.commander_enroll_member_with_payment = () => {
+      rpcCalled = true;
+      return { data: null, error: { message: 'should_not_run' } };
+    };
+    injectTableSelectError(dbRgErr, 'commander_self_exclusions', 'rg lookup down');
+    const resRgErr = await call(enrollHandler, {
+      method: 'POST',
+      headers: hdr,
+      body: makeEnrollBody({ email: 'ace@example.com' }),
+    });
+    expect(resRgErr.statusCode).toBe(503);
+    expect(resRgErr.body.code).toBe('EXCLUSION_CHECK_UNAVAILABLE');
+    expect(rpcCalled).toBe(false);
+
+    // 5. Raw email error reason sanitized + undelivered invite token immediately expired
+    const dbUndel = setupForensicDb({ commander_member_invites: [] });
+    dbUndel.rpcHandlers.commander_enroll_member_with_payment = (params) => {
+      const created = {
+        id: MEM_A,
+        venue_id: params.p_venue,
+        ...params.p_member,
+        user_id: null,
+        membership_tier: 'monthly',
+        membership_status: 'active',
+        membership_expires: '2027-01-12T00:00:00.000Z',
+      };
+      dbUndel.tables.commander_members.push(created);
+      return {
+        data: {
+          member: created,
+          transaction: { id: 'tx-undel', venue_id: params.p_venue, type: 'membership', amount: 25 },
+          member_id: created.id,
+          plan_name: 'Monthly Membership',
+          expires_at: created.membership_expires,
+          replayed: false,
+        },
+        error: null,
+      };
+    };
+    globalThis.fetch = vi.fn(async () => ({
+      ok: false,
+      status: 500,
+      json: async () => ({ error: 'RAW_SENSITIVE_SMTP_TRACE_ENROLL' }),
+    }));
+    const resUndel = await call(enrollHandler, {
+      method: 'POST',
+      headers: hdr,
+      body: makeEnrollBody({ email: 'brandnew@example.com', send_sms: false }),
+    });
+    expect(resUndel.statusCode).toBe(201);
+    expect(resUndel.body.data.account_link.email_sent).toBe(false);
+    expect(resUndel.body.data.account_link.reason).toBe('email_send_failed');
+    expect(JSON.stringify(resUndel.body)).not.toContain('RAW_SENSITIVE_SMTP_TRACE_ENROLL');
+    expect(resUndel.body.data.account_link.invite_expires_at).toBeNull();
+    expect(dbUndel.tables.commander_member_invites).toHaveLength(1);
+    expect(new Date(dbUndel.tables.commander_member_invites[0].expires_at).getTime()).toBeLessThanOrEqual(Date.now() + 5000);
+  });
 });
 
 describe('Track 3 — Resend Invite API, Rotate QR, UI & Spanish i18n Hardening', () => {
@@ -712,7 +965,8 @@ describe('Track 3 — Resend Invite API, Rotate QR, UI & Spanish i18n Hardening'
     expect(new Date(priorRow.expires_at).getTime()).toBeLessThanOrEqual(Date.now() + 5000);
   });
 
-  it('P1-8: rotate-qr returns effective_photo_url on rotated member', async () => {
+  it('P1-8 & Security review #4: rotate-qr validates UUID (400) before DB query and returns effective_photo_url on rotated member', async () => {
+    const hdr = await staffHeader(CASHIER);
     setupForensicDb({
       commander_members: [
         {
@@ -728,10 +982,18 @@ describe('Track 3 — Resend Invite API, Rotate QR, UI & Spanish i18n Hardening'
         },
       ],
     });
+    const badId = await call(rotateQrHandler, {
+      method: 'POST',
+      query: { id: 'not-a-valid-uuid' },
+      headers: hdr,
+      body: { reason: 'Lost Card' },
+    });
+    expect(badId.statusCode).toBe(400);
+
     const res = await call(rotateQrHandler, {
       method: 'POST',
       query: { id: MEM_A },
-      headers: await staffHeader(CASHIER),
+      headers: hdr,
       body: { reason: 'Lost Card' },
     });
     expect(res.statusCode).toBe(200);
