@@ -171,7 +171,6 @@ function formatTier(val) {
 }
 
 export default function MemberProfile() {
-  const { logoUrl: venueReceiptLogo } = useClubBranding();
   useEffect(() => { busEmit.sessionStart('commander-members-id'); }, []);
   const router = useRouter();
   const { id } = router.query;
@@ -204,6 +203,7 @@ export default function MemberProfile() {
 }
 
 function MemberProfileView({ id, staffSession }) {
+  const { logoUrl: venueReceiptLogo } = useClubBranding();
   const router = useRouter();
   const venueId = staffSession?.venue_id;
   const venueName = staffSession?.venue_name || '';
