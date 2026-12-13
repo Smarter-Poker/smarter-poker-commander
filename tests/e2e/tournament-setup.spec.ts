@@ -115,7 +115,7 @@ test('browse 50-template library by tour, open simulator and reverse structure b
             return route.fulfill({ status: 200, headers, json: { success: true, data } });
         }
         if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ json: url.pathname.endsWith('/poker_venues') ? { timezone: 'America/Chicago' } : [] });
-        if (url.origin !== origin) return route.abort();
+        if (url.origin !== origin) return route.fulfill({ status: 204, body: '' });
         return route.continue();
     });
 
