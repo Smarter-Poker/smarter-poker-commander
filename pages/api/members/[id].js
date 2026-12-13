@@ -257,13 +257,40 @@ async function handleGet(req, res, id, staff) {
   const safeMember = memberRowFor(staff, member);
   const effectivePhotoUrl = resolveEffectiveMemberPhoto(linked_profile?.avatar_url, safeMember?.photo_url);
 
+  // Best-effort earned rewards badge (only surfaced when configured & enabled).
+  let earned_rewards = null;
+  if (typeof getSupabase().rpc === 'function' && member.venue_id && member.id) {
+    try {
+      const { data: rewardRow, error: rewardErr } = await getSupabase().rpc('commander_member_play_rewards', {
+        p_venue: Number(member.venue_id),
+        p_member: member.id,
+      });
+      if (!rewardErr && rewardRow) {
+        const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
+        if (earned && typeof earned === 'object' && earned.configured === true && earned.enabled === true) {
+          earned_rewards = {
+            configured: true,
+            enabled: true,
+            program_name: earned.program_name || 'Earned Venue Rewards',
+            tier: earned.tier || 'Standard',
+            tier_label: earned.tier_label || earned.tier || 'Standard',
+            tier_color: earned.tier_color || '#1054AE',
+            points: Number(earned.points || 0),
+          };
+        }
+      }
+    } catch { /* non-fatal */ }
+  }
+
   return res.status(200).json({
     success: true,
     data: {
       member: {
         ...safeMember,
         effective_photo_url: effectivePhotoUrl,
+        ...(earned_rewards ? { earned_tier_label: earned_rewards.tier_label } : {}),
       },
+      ...(earned_rewards ? { earned_rewards } : {}),
       linked_profile,
       receipts,
     },

@@ -37,6 +37,7 @@ import {
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 import {
+  DEFAULT_MEMBERSHIP_PLAN_PRICES,
   buildRewardRulesFromTemplate,
   buildRewardRulesPayload,
   parseRewardRules,
@@ -87,6 +88,7 @@ const GAMES_LIST = ['NLH', 'PLO', 'PLO8', 'Limit HE', 'Stud', 'Mixed', 'Tourname
 
 const SETUP_CHECKLIST = [
   { label: 'Confirm Venue Timezone & Operating Hours', href: '/commander/settings' },
+  { label: 'Review Membership Plans & Earned Rewards', href: '/commander/membership-plans' },
   { label: 'Verify Auto-Provisioned Poker Tables', href: '/commander/tables' },
   { label: 'Configure Default Game Types & Stakes', href: '/commander/game-types' },
   { label: 'Set Up Your First Staff PIN', href: '/commander/admin/pin-entry?next=%2Fcommander%2Fadmin%3Fsetup%3Dstaff-pin' },
@@ -189,9 +191,25 @@ export default function RegisterPage() {
   const [wantRewards, setWantRewards] = useState(false);
   const [rewardsDraft, setRewardsDraft] = useState(() => buildRewardRulesFromTemplate('classic_club'));
 
+  // Step 2: Paid Membership Plans opt-in + customizable starting prices (default ON for Club, OFF for Home Game / Charity)
+  const [paidMembershipsEnabled, setPaidMembershipsEnabled] = useState((lockedTier || 'home_game') === 'club');
+  const [paidMembershipsTouched, setPaidMembershipsTouched] = useState(false);
+  const [planPrices, setPlanPrices] = useState({
+    daily: String(DEFAULT_MEMBERSHIP_PLAN_PRICES.daily),
+    weekly: String(DEFAULT_MEMBERSHIP_PLAN_PRICES.weekly),
+    monthly: String(DEFAULT_MEMBERSHIP_PLAN_PRICES.monthly),
+    yearly: String(DEFAULT_MEMBERSHIP_PLAN_PRICES.yearly),
+  });
+
   // Step 3: Plan & Terms
   const [selectedTier, setSelectedTier] = useState(lockedTier || 'home_game');
   const [agreedToTerms, setAgreedToTerms] = useState(false);
+
+  useEffect(() => {
+    if (!paidMembershipsTouched) {
+      setPaidMembershipsEnabled(selectedTier === 'club');
+    }
+  }, [selectedTier, paidMembershipsTouched]);
 
   const isAddressRequired = selectedTier === 'club';
 
@@ -616,6 +634,15 @@ export default function RegisterPage() {
           rewardsSetup: wantRewards
             ? { wantRewards: true, rules: buildRewardRulesPayload({ ...rewardsDraft, enabled: true }) }
             : { wantRewards: false },
+          membershipPlansSetup: {
+            paidMembershipsEnabled,
+            prices: {
+              daily: Number(planPrices.daily),
+              weekly: Number(planPrices.weekly),
+              monthly: Number(planPrices.monthly),
+              yearly: Number(planPrices.yearly),
+            },
+          },
         }),
         signal: abortController.signal,
       });
@@ -1313,6 +1340,88 @@ export default function RegisterPage() {
                       onChange={setRewardsDraft}
                       showEnableToggle={false}
                     />
+                  </div>
+                )}
+              </div>
+
+              {/* Optional Paid Membership Plans Setup */}
+              <div className="pt-4 border-t border-[#445E77]/70 space-y-3">
+                <div>
+                  <label className="block text-sm font-semibold text-[#F2F7FF] mb-1">
+                    Will Your Room Offer Paid Access Memberships?
+                  </label>
+                  <p className="text-xs text-[#9FB3C8]">
+                    Club Rooms Typically Sell Daily, Weekly, Monthly, And Yearly Passes. Home Games And Charity Rooms Can Keep Paid Memberships Off And Enable Them Anytime Later.
+                  </p>
+                </div>
+                <div
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                  role="radiogroup"
+                  aria-label="Paid Membership Plans Option"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={!paidMembershipsEnabled}
+                    data-register-paid-plans-choice="no"
+                    onClick={() => { setPaidMembershipsTouched(true); setPaidMembershipsEnabled(false); }}
+                    className={`p-3.5 rounded-xl border-2 text-left transition-all ${
+                      !paidMembershipsEnabled
+                        ? 'border-[#1054AE] ring-2 ring-[#1054AE]/30'
+                        : 'border-[#445E77] hover:border-[#5A7590]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-[#F2F7FF]">No Paid Memberships</span>
+                      {!paidMembershipsEnabled && <Check className="w-4 h-4 text-[#1054AE] shrink-0" aria-hidden="true" />}
+                    </div>
+                    <p className="text-xs text-[#9FB3C8] mt-1">
+                      Skip Paid Membership Passes For Now. Ideal For Free Home Games And Charity Events.
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={paidMembershipsEnabled}
+                    data-register-paid-plans-choice="yes"
+                    onClick={() => { setPaidMembershipsTouched(true); setPaidMembershipsEnabled(true); }}
+                    className={`p-3.5 rounded-xl border-2 text-left transition-all ${
+                      paidMembershipsEnabled
+                        ? 'border-[#1054AE] ring-2 ring-[#1054AE]/30'
+                        : 'border-[#445E77] hover:border-[#5A7590]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-[#F2F7FF]">Yes, Set Starting Plan Prices</span>
+                      {paidMembershipsEnabled && <Check className="w-4 h-4 text-[#1054AE] shrink-0" aria-hidden="true" />}
+                    </div>
+                    <p className="text-xs text-[#9FB3C8] mt-1">
+                      Pre-Seed Your Daily, Weekly, Monthly ($30 Default), And Yearly Passes Ready On Day One.
+                    </p>
+                  </button>
+                </div>
+
+                {paidMembershipsEnabled && (
+                  <div className="p-4 rounded-xl border border-[#445E77] bg-[#040D18]/70 grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    {[
+                      { key: 'daily', label: 'Daily ($)' },
+                      { key: 'weekly', label: 'Weekly ($)' },
+                      { key: 'monthly', label: 'Monthly ($)' },
+                      { key: 'yearly', label: 'Yearly ($)' },
+                    ].map(({ key, label }) => (
+                      <label key={key} className="block text-xs text-[#BDD0E2]">
+                        {label}
+                        <input
+                          type="number"
+                          min="0"
+                          max="1000000"
+                          step="0.01"
+                          value={planPrices[key]}
+                          onChange={(e) => setPlanPrices((prev) => ({ ...prev, [key]: e.target.value }))}
+                          className="mt-1 w-full rounded-md border border-[#445E77] bg-[#0A1829] px-3 py-2 text-sm text-white"
+                        />
+                      </label>
+                    ))}
                   </div>
                 )}
               </div>

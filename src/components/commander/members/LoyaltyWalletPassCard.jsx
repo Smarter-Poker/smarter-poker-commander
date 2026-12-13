@@ -227,7 +227,20 @@ export default function LoyaltyWalletPassCard({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {loyaltyData?.earnedRewards?.configured && loyaltyData?.earnedRewards?.enabled && (
+            <span
+              data-testid="wallet-pass-earned-tier-badge"
+              className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full border border-[#445E77] bg-[#132A42] text-[#F2F7FF]"
+            >
+              <span
+                className="w-2 h-2 rounded-full"
+                style={{ backgroundColor: loyaltyData.earnedRewards.tier_color || '#1054AE' }}
+                aria-hidden="true"
+              />
+              {loyaltyData.earnedRewards.tier_label || loyaltyData.earnedRewards.tier} · {Number(loyaltyData.earnedRewards.points || 0).toLocaleString('en-US')} Pts
+            </span>
+          )}
           {tierInfo && (
             <span
               className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full border border-[#1054AE]/40"

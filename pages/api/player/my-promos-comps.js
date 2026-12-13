@@ -241,6 +241,33 @@ export default async function handler(req, res) {
       });
     }
 
+    // Fetch per-venue Earned Rewards progress for each linked member (non-blocking;
+    // returns null whenever the venue has not configured or enabled rewards).
+    const playRewardsByVenue = new Map();
+    if (typeof supabase.rpc === 'function' && memberships.length > 0) {
+      const rewardChecks = await Promise.all(
+        memberships.map(async (m) => {
+          try {
+            const { data: rewData, error: rewErr } = await supabase.rpc('commander_member_play_rewards', {
+              p_venue: Number(m.venue_id),
+              p_member: m.id,
+            });
+            if (rewErr || !rewData) return [String(m.venue_id), null];
+            const earned = Array.isArray(rewData) ? rewData[0] : rewData;
+            if (!earned || earned.configured !== true || earned.enabled !== true) {
+              return [String(m.venue_id), null];
+            }
+            return [String(m.venue_id), earned];
+          } catch {
+            return [String(m.venue_id), null];
+          }
+        })
+      );
+      for (const [vidKey, earned] of rewardChecks) {
+        playRewardsByVenue.set(vidKey, earned);
+      }
+    }
+
     const venueById = new Map((venuesRes.data || []).map((v) => [String(v.id), v]));
     const memberByVenue = new Map(memberships.map((m) => [String(m.venue_id), m]));
     const compByVenue = new Map(compBalances.map((cb) => [String(cb.venue_id), cb]));
@@ -383,6 +410,7 @@ export default async function handler(req, res) {
         recent_awards: venueAwards,
         recent_notifications: venueNotifications,
         milestones: milestoneProgress,
+        play_rewards: playRewardsByVenue.get(key) || null,
       };
     });
 

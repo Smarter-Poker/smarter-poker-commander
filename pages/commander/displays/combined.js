@@ -36,7 +36,11 @@ import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote'
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
-import TvSlideRotation, { useVenueDisplaySlides } from '../../../src/components/commander/displays/TvSlideRotation';
+import TvSlideRotation, {
+  TvRewardsLadderSlide,
+  useVenueDisplaySlides,
+  useVenueRewardsLadder,
+} from '../../../src/components/commander/displays/TvSlideRotation';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
@@ -140,6 +144,7 @@ export default function CombinedDisplay() {
   const tr = bilingual.tr;
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
   const customSlides = useVenueDisplaySlides(venueId, deviceConfig);
+  const rewardsLadder = useVenueRewardsLadder(venueId);
   const lastHighHandIdRef = useRef(undefined);
   const deviceConfigRef = useRef(deviceConfig);
   deviceConfigRef.current = deviceConfig;
@@ -449,7 +454,7 @@ export default function CombinedDisplay() {
                 case 'tables':
                   return <TablesPanel key="tables" tables={tables} tr={tr} />;
                 case 'promotions':
-                  return <PromotionsPanel key="promotions" promotions={promotions} customSlides={customSlides} tr={tr} />;
+                  return <PromotionsPanel key="promotions" promotions={promotions} customSlides={customSlides} rewardsLadder={rewardsLadder} tr={tr} />;
                 case 'high_hand':
                   return <HighHandPanel key="high_hand" highHand={highHand} recent={recentHighHands} tr={tr} />;
                 default:
@@ -725,7 +730,7 @@ function TablesPanel({ tables, tr = (s) => s }) {
   );
 }
 
-function PromotionsPanel({ promotions, customSlides = [], tr = (s) => s }) {
+function PromotionsPanel({ promotions, customSlides = [], rewardsLadder = null, tr = (s) => s }) {
   const deck = useMemo(() => {
     const items = asArray(promotions).map((promo, i) => ({
       kind: 'promo',
@@ -741,8 +746,16 @@ function PromotionsPanel({ promotions, customSlides = [], tr = (s) => s }) {
         durationMs: Math.max(5000, Math.min(120000, (Number(slide?.duration_seconds) || 10) * 1000)),
       });
     });
+    if (rewardsLadder && Array.isArray(rewardsLadder.tiers) && rewardsLadder.tiers.length > 0) {
+      items.push({
+        kind: 'rewards_ladder',
+        id: `rewards-ladder-${rewardsLadder.venue_id || 'venue'}`,
+        ladder: rewardsLadder,
+        durationMs: 10000,
+      });
+    }
     return items;
-  }, [promotions, customSlides]);
+  }, [promotions, customSlides, rewardsLadder]);
 
   const [idx, setIdx] = useState(0);
 
@@ -763,6 +776,13 @@ function PromotionsPanel({ promotions, customSlides = [], tr = (s) => s }) {
     return (
       <div className="cmd-tv-panel p-4 flex flex-col items-center justify-center overflow-hidden text-center">
         <TvSlideRotation slide={activeItem.slide} compact />
+      </div>
+    );
+  }
+  if (activeItem?.kind === 'rewards_ladder') {
+    return (
+      <div className="cmd-tv-panel p-4 flex flex-col items-center justify-center overflow-hidden text-center">
+        <TvRewardsLadderSlide ladder={activeItem.ladder} compact />
       </div>
     );
   }

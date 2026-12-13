@@ -12,6 +12,7 @@ migration='supabase/migrations/20261211152000_commander_venue_membership_rewards
 cap_migration='supabase/migrations/20261211190000_commander_rewards_session_cap_and_expired_play.sql'
 optin_migration='supabase/migrations/20261213064500_commander_rewards_opt_in_and_templates.sql'
 monthly_migration='supabase/migrations/20261213064600_commander_monthly_plan_default_30.sql'
+v2_migration='supabase/migrations/20261213110000_commander_rewards_engine_v2_and_plans_hardening.sql'
 "${psql[@]}" -f tests/fixtures/venue-membership-rewards.sql -f "$migration" -f tests/fixtures/venue-membership-rewards-proof.sql
 predicate=$(sed -n '1s/^-- @live-proof: //p' "$migration")
 [[ -n "$predicate" && "$("${psql[@]}" -c "select $predicate")" = t ]]
@@ -29,8 +30,32 @@ predicate=$(sed -n '1s/^-- @live-proof: //p' "$migration")
     raise exception 'Customized monthly plan was unexpectedly overwritten';
   end if;
 end \$\$;"
-for installed in "$migration" "$cap_migration" "$optin_migration" "$monthly_migration"; do
+"${psql[@]}" -c "
+  alter table public.commander_members
+    add column if not exists user_id uuid,
+    add column if not exists first_name text,
+    add column if not exists last_name text,
+    add column if not exists member_number text,
+    add column if not exists membership_status text default 'active';
+  create table if not exists public.commander_tournaments (
+    id uuid primary key,
+    venue_id bigint not null
+  );
+  create table if not exists public.commander_tournament_entries (
+    id uuid primary key,
+    tournament_id uuid not null references public.commander_tournaments(id),
+    player_id uuid,
+    status text default 'registered',
+    cancelled_at timestamptz,
+    registered_at timestamptz,
+    created_at timestamptz default now(),
+    metadata jsonb
+  );
+  grant select on public.commander_tournaments, public.commander_tournament_entries to service_role;
+"
+"${psql[@]}" -f "$v2_migration" -f tests/fixtures/venue-membership-rewards-v2-proof.sql
+for installed in "$migration" "$cap_migration" "$optin_migration" "$monthly_migration" "$v2_migration"; do
   predicate=$(sed -n '1s/^-- @live-proof: //p' "$installed")
   [[ -n "$predicate" && "$("${psql[@]}" -c "select $predicate")" = t ]]
 done
-printf '%s\n' 'Passed venue membership sale separation, eligible play time, expired sessions, session caps, opt-in templates, $30 monthly default, tier thresholds and privileges.'
+printf '%s\n' 'Passed venue membership sale separation, eligible play time, expired sessions, session caps, opt-in templates, $30 monthly default, v2 rewards engine, grandfathering, summary/preview and privileges.'

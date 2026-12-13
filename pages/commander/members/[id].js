@@ -1042,6 +1042,15 @@ function MemberProfileView({ id, staffSession }) {
                 <span className="text-xs font-bold px-2.5 py-1 rounded" style={{ backgroundColor: `${tierColor}20`, color: tierColor }}>
                   {formatTier(m.membership_tier)}
                 </span>
+                {m.earned_tier_label && (
+                  <span
+                    data-testid="member-profile-earned-tier-pill"
+                    className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded bg-[#1054AE]/25 border border-[#1054AE]/60 text-[#F2F7FF]"
+                  >
+                    <Award className="w-3.5 h-3.5" aria-hidden="true" />
+                    {m.earned_tier_label}
+                  </span>
+                )}
                 <span className="text-xs font-bold px-2.5 py-1 rounded" style={{ backgroundColor: `${statusColor}20`, color: statusColor }}>
                   {formatStatus(m.membership_status)}
                 </span>
@@ -1744,7 +1753,14 @@ function MemberProfileView({ id, staffSession }) {
               </div>
               <div className="flex justify-center">
                 <MemberCard
-                  member={{ ...m, membership_tier: m.membership_tier || formatTier(m.membership_tier) }}
+                  member={{
+                    ...m,
+                    membership_tier: m.earned_tier_label
+                      ? (m.membership_tier && m.membership_tier !== 'standard'
+                        ? `${formatTier(m.membership_tier)} · ${m.earned_tier_label}`
+                        : m.earned_tier_label)
+                      : (m.membership_tier || formatTier(m.membership_tier)),
+                  }}
                   venueName={venueName}
                   onPrint={handlePrintCard}
                   printFormat={cardPrintPrefs.format}

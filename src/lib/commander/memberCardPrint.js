@@ -212,6 +212,20 @@ function buildInlineQrBlock(qrPayload, { quietZone = 1 } = {}) {
  * @param {object|string} [optionsOrVenue]
  * @returns {string|null}
  */
+function resolvePrintableTierLabel(member, options = {}) {
+  const earnedRaw = typeof options.earnedTierLabel === 'string'
+    ? options.earnedTierLabel.trim()
+    : (typeof member?.earned_tier_label === 'string' ? member.earned_tier_label.trim() : '');
+  const baseTier = formatTierLabel(member?.membership_tier);
+  if (!earnedRaw) return baseTier;
+  const earnedUpper = earnedRaw.toUpperCase();
+  const baseNorm = String(member?.membership_tier || '').trim().toLowerCase();
+  if (!baseNorm || baseNorm === 'standard' || baseNorm === 'none' || baseTier === earnedUpper) {
+    return earnedUpper;
+  }
+  return `${baseTier} · ${earnedUpper}`;
+}
+
 export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
   if (!member || typeof member !== 'object') return null;
   const options = typeof optionsOrVenue === 'string'
@@ -233,7 +247,7 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
     `${member.first_name || ''} ${member.last_name || ''}`.trim() ||
     'Member';
   const displayId = String(member.member_number || qrPayload).trim();
-  const tierLabel = formatTierLabel(member.membership_tier);
+  const tierLabel = resolvePrintableTierLabel(member, options);
   const clubLines = splitClubLines(venueName);
 
   const safeName = escapeHtml(rawName);
@@ -310,7 +324,7 @@ export function buildMemberCardThermalPayload(member, options = {}) {
     `${member.first_name || ''} ${member.last_name || ''}`.trim() ||
     'Member';
   const displayId = member.member_number || qrPayload;
-  const tierLabel = formatTierLabel(member.membership_tier);
+  const tierLabel = resolvePrintableTierLabel(member, options);
 
   return {
     venueName,

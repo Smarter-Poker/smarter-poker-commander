@@ -24,6 +24,8 @@ import {
   toVenueIdInt,
 } from '../../../src/lib/commander/dedicatedLedgerAdapter';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { DEFAULT_REWARD_RULES, getActiveRewardTierFields } from '../../../src/lib/commander/venueRewards';
+import { normalizeSdColor } from '../../../src/lib/commander/sdPalette';
 import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
 import { isTvDevice, standardFor } from '../../../src/lib/commander/tvSchedule';
 import { normalizeTvZone, matchesTvZone } from '../../../src/lib/commander/tvZones';
@@ -303,6 +305,41 @@ export default async function handler(req, res) {
       });
       const activeTakeover = resolveActiveTakeover(dedicatedRead, rawTakeover, prevReloadNonce);
       const activeEmergency = resolveActiveEmergency(dedicatedRead, rawEmergency);
+
+      // Attach Earned Venue Rewards ladder for TV slide rotation ONLY when configured & enabled.
+      let rewardsLadder = null;
+      try {
+        const { data: rewRow, error: rewErr } = await supabase
+          .from('commander_venue_reward_rules')
+          .select('*')
+          .eq('venue_id', venue_id)
+          .maybeSingle();
+        if (!rewErr && rewRow && rewRow.enabled === true) {
+          const merged = { ...DEFAULT_REWARD_RULES, ...rewRow };
+          const fields = getActiveRewardTierFields(merged.tier_count);
+          rewardsLadder = {
+            venue_id: Number(venue_id),
+            program_name: merged.program_name || 'Earned Venue Rewards',
+            points_per_hour: Number(merged.points_per_hour || 10),
+            points_per_tournament: Number(merged.points_per_tournament || 0),
+            promo_multiplier: Number(merged.promo_multiplier || 1),
+            promo_multiplier_label: merged.promo_multiplier_label || '',
+            reset_cadence: merged.reset_cadence || 'lifetime',
+            tier_count: Number(merged.tier_count || 4),
+            tiers: fields.map((f) => ({
+              tier: f.tier,
+              label: merged[f.labelKey] || f.defaultLabel,
+              points: f.pointsKey ? Number(merged[f.pointsKey]) : 0,
+              perk: merged[f.perkKey] || '',
+              color: normalizeSdColor(merged[f.colorKey], '#1054AE'),
+              comp_multiplier: f.compMultKey ? Number(merged[f.compMultKey] || 1) : 1,
+              seat_fee_discount_pct: f.seatDiscKey ? Number(merged[f.seatDiscKey] || 0) : 0,
+              priority_waitlist: f.priorityKey ? Boolean(merged[f.priorityKey]) : false,
+            })),
+          };
+        }
+      } catch { /* non-fatal: TV continues rotating without rewards slide */ }
+
       return res.status(200).json({
         success: true,
         data: {
@@ -314,6 +351,7 @@ export default async function handler(req, res) {
           display_slides: displaySlides,
           bilingual_tv_mode: bilingualTvMode,
           tv_automation: tvAutomation,
+          rewards_ladder: rewardsLadder,
         },
       });
     }

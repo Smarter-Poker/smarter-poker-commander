@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 122,
+  "tableCount": 124,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -1022,7 +1022,9 @@
       "tier": "string",
       "tournament_discount_pct": "number | null",
       "updated_at": "string | null",
-      "venue_id": "number"
+      "venue_id": "number",
+      "price_change_policy": "string",
+      "price_history": "Json"
     },
     "commander_notification_log": {
       "announcement_id": "string | null",
@@ -1895,7 +1897,33 @@
       "venue_id": "number",
       "vip_label": "string",
       "vip_perk": "string",
-      "vip_points": "number"
+      "vip_points": "number",
+      "tier_count": "number",
+      "tier5_label": "string",
+      "tier5_points": "number",
+      "tier5_perk": "string",
+      "standard_color": "string",
+      "gold_color": "string",
+      "platinum_color": "string",
+      "vip_color": "string",
+      "tier5_color": "string",
+      "gold_comp_multiplier": "number",
+      "platinum_comp_multiplier": "number",
+      "vip_comp_multiplier": "number",
+      "tier5_comp_multiplier": "number",
+      "gold_seat_discount_pct": "number",
+      "platinum_seat_discount_pct": "number",
+      "vip_seat_discount_pct": "number",
+      "tier5_seat_discount_pct": "number",
+      "gold_priority_waitlist": "boolean",
+      "platinum_priority_waitlist": "boolean",
+      "vip_priority_waitlist": "boolean",
+      "tier5_priority_waitlist": "boolean",
+      "reset_cadence": "string",
+      "points_per_tournament": "number",
+      "promo_multiplier": "number",
+      "promo_multiplier_label": "string",
+      "publish_on_public_page": "boolean"
     },
     "commander_venue_settings": {
       "auto_comp_rate": "number | null",
@@ -2528,6 +2556,31 @@
       "venue_name": "string | null",
       "venue_type": "string | null",
       "created_at": "string | null"
+    },
+    "commander_reward_point_adjustments": {
+      "id": "string",
+      "venue_id": "number",
+      "member_id": "string",
+      "points_delta": "number",
+      "floor_tier": "string | null",
+      "floor_expires_at": "string | null",
+      "source": "string",
+      "reason": "string",
+      "created_by_staff_id": "string | null",
+      "created_by_name": "string | null",
+      "created_at": "string"
+    },
+    "commander_reward_tier_events": {
+      "id": "string",
+      "venue_id": "number",
+      "member_id": "string",
+      "previous_tier": "string",
+      "new_tier": "string",
+      "new_tier_label": "string",
+      "points_at_event": "number",
+      "cadence_bucket": "string",
+      "acknowledged_at": "string | null",
+      "created_at": "string"
     }
   },
   "rpcs": {
@@ -3259,7 +3312,14 @@
         "p_user_id",
         "p_pin_hash"
       ]
+    },
+    "commander_venue_rewards_summary": {
+      "params": [
+        "p_venue",
+        "p_preview"
+      ],
+      "sourceMigration": "20261213110000_commander_rewards_engine_v2_and_plans_hardening.sql"
     }
   },
-  "rpcCount": 84
+  "rpcCount": 85
 }

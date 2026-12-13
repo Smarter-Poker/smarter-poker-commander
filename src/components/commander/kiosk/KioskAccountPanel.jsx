@@ -86,6 +86,19 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab
     }
   }
   transactions.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const rewardsHidden = data?.rewards?.configured === false || data?.rewards?.enabled === false;
+  const rewardsActive = Boolean(data?.rewards && !rewardsHidden);
+  const overviewStats = [
+    ['Prepaid Time Remaining', duration(member?.time_balance_minutes)],
+    ['Hours Played', number(data?.rewards?.hours ?? member?.total_hours_played) + ' Hr'],
+    ...(!rewardsHidden
+      ? [['Reward Points', data?.rewards ? number(data.rewards.points) : 'Unavailable']]
+      : []),
+    ['Last Visit', member?.last_visit ? new Date(member.last_visit).toLocaleDateString(undefined, { dateStyle: 'medium' }) : 'Not Recorded'],
+  ];
+  const visitRecordTabs = rewardsHidden
+    ? ['Recent Visits', 'Table Sessions', 'Summary']
+    : ['Recent Visits', 'Table Sessions', 'Rewards', 'Summary'];
   const edit = (key, value) => setProfile(current => ({ ...current, [key]: value }));
   return <div>
     <KioskIcon name="balances" className="kiosk-heading-icon" />
@@ -96,11 +109,20 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab
     {member && <>
       {tab === 'Overview' && <div className="kiosk-identity"><p>{member.first_name} {member.last_name} · {member.member_number}</p>
       <p>{member.membership_active ? 'Membership Active' : member.membership_payment_required ? 'Membership Payment Required' : `Membership ${titleCase(String(member.membership_status || 'inactive').replace(/_/g, ' '))}`}{member.membership_expires ? ` · Expires ${date(member.membership_expires)}` : ''}</p></div>}
-      {tab === 'Overview' && <div className="kiosk-stats">{[['Prepaid Time Remaining', duration(member.time_balance_minutes)], ['Hours Played', number(data.rewards?.hours ?? member.total_hours_played) + ' Hr'], ['Reward Points', data.rewards ? number(data.rewards.points) : 'Unavailable'], ['Last Visit', member.last_visit ? new Date(member.last_visit).toLocaleDateString(undefined, { dateStyle: 'medium' }) : 'Not Recorded']].map(([label, value]) => <div key={label} className="kiosk-readout"><span>{label}</span><strong>{value}</strong></div>)}</div>}
+      {tab === 'Overview' && <div className="kiosk-stats">{overviewStats.map(([label, value]) => <div key={label} className="kiosk-readout"><span>{label}</span><strong>{value}</strong></div>)}</div>}
       {tab === 'Overview' && <div className="kiosk-tabs" role="tablist" aria-label="Account Sections">{TABS.map(label => <button key={label} type="button" role="tab" aria-selected={tab === label} aria-pressed={tab === label} id={`kiosk-tab-${label.replace(/ /g, '-')}`} aria-controls="kiosk-account-section" onClick={() => { setTab(label); setNotice(''); }}>{label}</button>)}</div>}
       <section role="tabpanel" id="kiosk-account-section" aria-label={tab}>
         {tab === 'Overview' && <>
-
+          {rewardsActive && data.rewards?.configured === true && (
+            <div className="kiosk-readout" data-testid="kiosk-earned-rewards-summary">
+              <span>{data.rewards.program_name || 'Earned Venue Rewards'}</span>
+              <strong>{data.rewards.tier_label || data.rewards.tier || 'Standard'} · {number(data.rewards.points)} Points</strong>
+              {data.rewards.tier_perk && <p>{data.rewards.tier_perk}</p>}
+              {data.rewards.next_tier_label && Number(data.rewards.points_to_next) > 0 && (
+                <p>{number(data.rewards.points_to_next)} Points To {data.rewards.next_tier_label}</p>
+              )}
+            </div>
+          )}
           {data.sessions?.filter(session => ['active','paused','meal_break'].includes(session.status)).map(session => <div className="kiosk-readout" key={session.id}><span>Current Table {session.table_number} · Seat {session.seat_number}</span><strong>{session.status.replace(/_/g, ' ')} · {classifySeatTimeState(session).remaining_minutes == null ? 'Open Session' : duration(classifySeatTimeState(session).remaining_minutes) + ' Remaining'}</strong><p>Started {date(session.started_at)}. The Table Clock Shows Your Live Remaining Time.</p></div>)}
           <h3 className="font-bold">Recent Visits</h3>
           {data.visits?.length ? <ul className="kiosk-history">{data.visits.slice(0, 2).map(visit => <li key={visit.id} className="kiosk-readout">{date(visit.checked_in_at)}</li>)}</ul> : <p>{data.visits === null ? 'Visit History Is Unavailable' : 'No Check-Ins Recorded'}</p>}
@@ -108,10 +130,18 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab
 
         </>}
         {tab === 'Visit History' && <>
-          <div className="kiosk-tabs" aria-label="Visit Records">{['Recent Visits', 'Table Sessions', 'Rewards', 'Summary'].map(label => <button type="button" key={label} aria-pressed={historySection === label} onClick={() => setHistorySection(label)}>{label}</button>)}</div>
+          <div className="kiosk-tabs" aria-label="Visit Records">{visitRecordTabs.map(label => <button type="button" key={label} aria-pressed={historySection === label} onClick={() => setHistorySection(label)}>{label}</button>)}</div>
           {historySection === 'Recent Visits' && <RecordTable headings={['Date', 'Time In', 'Time Out', 'Table', 'Game']} rows={(data.visits || []).map(v => ({ id: v.id, cells: [day(v.checked_in_at), time(v.checked_in_at), null, null, null] }))} empty={data.visits === null ? 'Visit History Is Unavailable' : 'No Check-Ins Recorded'} />}
           {historySection === 'Table Sessions' && <RecordTable headings={['Date', 'Time In', 'Time Out', 'Table', 'Game']} rows={(data.sessions || []).map(v => ({ id: v.id, cells: [day(v.started_at), time(v.started_at), time(v.ended_at), v.table_number, v.game_type] }))} empty={data.sessions === null ? 'Table Session History Is Unavailable' : 'No Table Sessions Recorded'} />}
-          {historySection === 'Rewards' && <div className="kiosk-readout"><span>Reward Points</span><strong>{data.rewards ? number(data.rewards.points) : 'Unavailable'}</strong></div>}
+          {!rewardsHidden && historySection === 'Rewards' && (
+            <div className="kiosk-readout">
+              <span>{data.rewards?.program_name || 'Reward Points'}</span>
+              <strong>{data.rewards ? number(data.rewards.points) : 'Unavailable'}</strong>
+              {rewardsActive && (data.rewards?.tier_label || data.rewards?.tier) && (
+                <p>Tier: {data.rewards.tier_label || data.rewards.tier}{data.rewards.tier_perk ? ` · ${data.rewards.tier_perk}` : ''}</p>
+              )}
+            </div>
+          )}
           {historySection === 'Summary' && <div className="kiosk-readout"><span>Total Visits</span><strong>{number(member.total_visits)}</strong><span>Hours Played</span><strong>{number(data.rewards?.hours ?? member.total_hours_played)}</strong></div>}
         </>}
         {tab === 'Transactions' && <>

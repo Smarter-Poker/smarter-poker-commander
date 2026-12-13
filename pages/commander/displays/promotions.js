@@ -29,7 +29,11 @@ import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote'
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
-import TvSlideRotation, { useVenueDisplaySlides } from '../../../src/components/commander/displays/TvSlideRotation';
+import TvSlideRotation, {
+  TvRewardsLadderSlide,
+  useVenueDisplaySlides,
+  useVenueRewardsLadder,
+} from '../../../src/components/commander/displays/TvSlideRotation';
 import WaitlistQr from '../../../src/components/commander/displays/WaitlistQr';
 import usePublicWaitlistAccess from '../../../src/hooks/usePublicWaitlistAccess';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
@@ -88,6 +92,7 @@ export default function PromotionsDisplay() {
   const [publicProfile, setPublicProfile] = useState(null);
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
   const customSlides = useVenueDisplaySlides(venueId, deviceConfig);
+  const rewardsLadder = useVenueRewardsLadder(venueId);
   const lastHighHandIdRef = useRef(undefined);
   const deviceConfigRef = useRef(deviceConfig);
   deviceConfigRef.current = deviceConfig;
@@ -273,8 +278,16 @@ export default function PromotionsDisplay() {
         durationMs: Math.max(5000, Math.min(120000, (Number(slide.duration_seconds) || 10) * 1000)),
       });
     });
+    if (rewardsLadder && Array.isArray(rewardsLadder.tiers) && rewardsLadder.tiers.length > 0) {
+      deck.push({
+        kind: 'rewards_ladder',
+        id: `rewards-ladder-${rewardsLadder.venue_id || 'venue'}`,
+        ladder: rewardsLadder,
+        durationMs: 12000,
+      });
+    }
     return deck;
-  }, [highHand, highHandOnly, recentHighHands, activeJackpot, promotions, customSlides]);
+  }, [highHand, highHandOnly, recentHighHands, activeJackpot, promotions, customSlides, rewardsLadder]);
 
   const badBeatPromo = useMemo(() => {
     if (activeJackpot) {
@@ -599,6 +612,8 @@ export default function PromotionsDisplay() {
             </div>
           ) : currentSlide?.kind === 'custom_slide' && currentSlide?.slide ? (
             <TvSlideRotation key={currentSlide.id} slide={currentSlide.slide} />
+          ) : currentSlide?.kind === 'rewards_ladder' && currentSlide?.ladder ? (
+            <TvRewardsLadderSlide key={currentSlide.id} ladder={currentSlide.ladder} />
           ) : null}
         </div>
 

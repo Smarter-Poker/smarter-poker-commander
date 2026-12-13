@@ -144,6 +144,10 @@ const EXTENDED_CONFIG_KEYS = [
   'theme_config',
   // Member card printed sticker style ('light' = white bg / black text, 'dark' = black bg / white text)
   'member_card_theme',
+  // Paid Membership Plans toggle (allows Home Game / Charity rooms to opt in or out)
+  'paid_memberships_enabled',
+  // Opt-in public Poker Near Me / Club Page listing for membership plans
+  'publish_membership_plans',
 ];
 
 const FLOOR_ALERT_KEYS = new Set([
@@ -508,6 +512,14 @@ function validateSettingsPayload(updates) {
     }
   }
 
+  if (updates.paid_memberships_enabled !== undefined && typeof updates.paid_memberships_enabled !== 'boolean') {
+    return 'Paid Memberships Enabled Must Be True Or False';
+  }
+
+  if (updates.publish_membership_plans !== undefined && typeof updates.publish_membership_plans !== 'boolean') {
+    return 'Publish Membership Plans Must Be True Or False';
+  }
+
   if (updates.staff_quiet_hours !== undefined) {
     const qhErr = validateStaffQuietHours(updates.staff_quiet_hours);
     if (qhErr) return qhErr;
@@ -599,6 +611,8 @@ function hydrateExtendedSettings(row) {
     floor_role_permissions: normalizeFloorRolePermissions(ext.floor_role_permissions),
     theme_config: normalizeVenueThemeConfig(ext.theme_config),
     member_card_theme: String(ext.member_card_theme || '').trim().toLowerCase() === 'dark' ? 'dark' : 'light',
+    paid_memberships_enabled: ext.paid_memberships_enabled !== false,
+    publish_membership_plans: ext.publish_membership_plans === true,
     staff_theme_prefs: (custom.staff_theme_prefs && typeof custom.staff_theme_prefs === 'object' && !Array.isArray(custom.staff_theme_prefs))
       ? custom.staff_theme_prefs
       : {},
@@ -1036,6 +1050,14 @@ export default async function handler(req, res) {
             }
             if (extKey === 'member_card_theme') {
               nextTcConfig[extKey] = String(updates[extKey] || '').trim().toLowerCase() === 'dark' ? 'dark' : 'light';
+              continue;
+            }
+            if (extKey === 'paid_memberships_enabled') {
+              nextTcConfig[extKey] = updates[extKey] !== false;
+              continue;
+            }
+            if (extKey === 'publish_membership_plans') {
+              nextTcConfig[extKey] = updates[extKey] === true;
               continue;
             }
             if (FLOOR_ALERT_KEYS.has(extKey)) {

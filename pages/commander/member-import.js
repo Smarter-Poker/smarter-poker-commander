@@ -47,6 +47,7 @@ const FIELD_OPTIONS = [
   { key: 'date_of_birth', label: 'Date Of Birth (DOB)' },
   { key: 'time_balance_minutes', label: 'Time Balance (Minutes)' },
   { key: 'comp_balance', label: 'Comp Balance ($)' },
+  { key: 'starting_reward_points', label: 'Starting Reward Points' },
   { key: 'notes', label: 'Notes' },
   { key: 'address', label: 'Street Address' },
   { key: 'city', label: 'City' },
@@ -126,6 +127,7 @@ export function guessMapping(header) {
   if (h.includes('dob') || h.includes('birth')) return 'date_of_birth';
   if (h.includes('time') || h.includes('minute')) return 'time_balance_minutes';
   if (h.includes('comp')) return 'comp_balance';
+  if (h.includes('rewardpoint') || h.includes('loyaltypoint') || h.includes('startingpoint') || h === 'points' || h === 'rewardpts') return 'starting_reward_points';
   if (h.includes('note') || h.includes('comment')) return 'notes';
   if (h.includes('addr') || h.includes('street')) return 'address';
   if (h.includes('city')) return 'city';
@@ -247,17 +249,17 @@ export default function MemberImport() {
   const downloadSampleCSV = () => {
     const headers = [
       'First Name', 'Last Name', 'Phone', 'Email', 'Member Number',
-      'Membership Tier', 'Membership Expires', 'Membership Status', 'DOB', 'Time Balance', 'Comp Balance',
+      'Membership Tier', 'Membership Expires', 'Membership Status', 'DOB', 'Time Balance', 'Comp Balance', 'Starting Reward Points',
       'Address', 'City', 'State', 'ZIP', 'Notes',
     ];
     const sample1 = [
       'Jordan', 'Taylor', '555-234-5678', 'jordan.taylor@example.com', 'CLUB-10001',
-      'monthly', '2027-01-31', 'active', '1988-05-14', '120', '25.00',
+      'monthly', '2027-01-31', 'active', '1988-05-14', '120', '25.00', '150',
       '100 Main St', 'Austin', 'TX', '78701', 'VIP Regular',
     ];
     const sample2 = [
       'Morgan', 'Reed', '555-987-6543', 'morgan.reed@example.com', 'CLUB-10002',
-      'yearly', '2027-12-31', 'active', '1991-11-02', '60', '10.50',
+      'yearly', '2027-12-31', 'active', '1991-11-02', '60', '10.50', '500',
       '200 Oak Ave', 'Dallas', 'TX', '75201', 'Prefers 2/5 NLH',
     ];
     const csv = [headers, sample1, sample2].map((r) => r.map(escapeCsvCell).join(',')).join('\r\n');

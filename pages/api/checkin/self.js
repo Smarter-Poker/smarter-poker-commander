@@ -34,6 +34,7 @@ import {
   parseScanPayload,
   escapeIlikeExact,
 } from '../../../src/lib/commander/memberQrLookup';
+import { syncMemberTierMilestone } from '../../../src/lib/commander/rewardTierEvents';
 
 let _supabase = null;
 function getSupabase() {
@@ -386,14 +387,29 @@ export default async function handler(req, res) {
         } else {
           const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
           if (earned && typeof earned === 'object') {
+            const recentTierUp = await syncMemberTierMilestone(getSupabase(), {
+              venueId: member.venue_id,
+              memberId: member.id,
+              earned,
+            });
             data.play_rewards = {
               configured: earned.configured !== false,
               enabled: earned.enabled !== false,
               tier: earned.tier || 'Standard',
               tier_label: earned.tier_label || earned.tier || 'Standard',
+              tier_perk: earned.tier_perk || '',
+              tier_color: earned.tier_color || '#1054AE',
+              next_tier: earned.next_tier || null,
+              next_tier_label: earned.next_tier_label || null,
+              points_to_next: Number(earned.points_to_next || 0),
+              hours_to_next: Number(earned.hours_to_next || 0),
               program_name: earned.program_name || 'Earned Venue Rewards',
               points: Number(earned.points || 0),
               hours_played: Number(earned.hours ?? earned.hours_played ?? 0),
+              reset_cadence: earned.reset_cadence || 'lifetime',
+              promo_multiplier: Number(earned.promo_multiplier || 1),
+              promo_multiplier_label: earned.promo_multiplier_label || '',
+              ...(recentTierUp ? { recent_tier_up: recentTierUp } : {}),
             };
           }
         }

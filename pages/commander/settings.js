@@ -92,7 +92,7 @@ export const SETTINGS_TABS = [
   { id: 'floor', label: 'Waitlist & Floor', title: 'Waitlist & Floor', sub: 'Waitlist Rules, Public Screens, Kiosk Lock, Floor Call Categories And Needs Attention Alerts',
     keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'theme_config', 'member_card_theme', 'kiosk_exit_pin', 'floor_call_types', 'floor_role_permissions', 'seat_hold_alert_minutes', 'meal_break_alert_minutes', 'runner_sla_alert_minutes'], profile: [] },
   { id: 'billing', label: 'Time Billing', title: 'Time Billing & Comps', sub: 'Hourly Rates, Comp Earn Rate, Per-Game Overrides And Bulk Time Packages',
-    keys: ['venue_type', 'time_billing_rate', 'auto_comp_rate', 'game_rate_overrides', 'bulk_time_packages'], profile: [] },
+    keys: ['venue_type', 'time_billing_rate', 'auto_comp_rate', 'game_rate_overrides', 'bulk_time_packages', 'paid_memberships_enabled', 'publish_membership_plans'], profile: [] },
   { id: 'security', label: 'Security & Approvals', title: 'Security & Approvals', sub: 'Your Two-Factor Sign In, PIN Gate For Sensitive Pages And Dollar Limits That Need A Second Sign-Off',
     keys: ['dual_approval_thresholds'], profile: [] },
   { id: 'plan', label: 'Plan & Billing', title: 'Plan & Billing', sub: 'Your Club Commander Plan', ownerOnly: true, keys: [], profile: [] },
@@ -291,6 +291,8 @@ const DEFAULT_SETTINGS = {
   floor_role_permissions: DEFAULT_FLOOR_ROLE_PERMISSIONS,
   theme_config: DEFAULT_THEME_CONFIG,
   member_card_theme: 'light',
+  paid_memberships_enabled: true,
+  publish_membership_plans: false,
 };
 
 /**
@@ -517,6 +519,8 @@ export default function CommanderSettingsPage() {
           }
         : DEFAULT_THEME_CONFIG,
       member_card_theme: d.member_card_theme === 'dark' ? 'dark' : 'light',
+      paid_memberships_enabled: d.paid_memberships_enabled !== false,
+      publish_membership_plans: d.publish_membership_plans === true,
     };
     import('../../src/lib/commander/memberCardPrint')
       .then((mod) => mod.setMemberCardPrintPrefs({ theme: nextSettings.member_card_theme }))
@@ -785,6 +789,8 @@ export default function CommanderSettingsPage() {
         dual_approval_thresholds: hydrateDualApprovalThresholds(settings.dual_approval_thresholds),
         theme_config: settings.theme_config || DEFAULT_THEME_CONFIG,
         member_card_theme: settings.member_card_theme === 'dark' ? 'dark' : 'light',
+        paid_memberships_enabled: settings.paid_memberships_enabled !== false,
+        publish_membership_plans: settings.publish_membership_plans === true,
         venue_profile: venueProfile,
       };
       if (staff?.role === 'owner') {

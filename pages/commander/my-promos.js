@@ -779,6 +779,60 @@ export default function MyPromosPage() {
                       </div>
                     )}
 
+                    {/* Earned Venue Rewards Card (only shown when room has configured & enabled rewards) */}
+                    {room.play_rewards?.configured && room.play_rewards?.enabled && (() => {
+                      const pr = room.play_rewards;
+                      const goal = Number(pr.points || 0) + Number(pr.points_to_next || 0);
+                      const pct = pr.next_tier && goal > 0
+                        ? Math.max(0, Math.min(100, Math.round((Number(pr.points || 0) / goal) * 100)))
+                        : 100;
+                      return (
+                        <SatinPanel
+                          depth="inset"
+                          className="rounded-xl p-4 space-y-2.5 min-w-0"
+                          data-testid={`venue-earned-rewards-card-${venue.id}`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h3 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-1.5">
+                              <Sparkles className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
+                              <span>{pr.program_name || 'Earned Venue Rewards'}</span>
+                            </h3>
+                            <span
+                              className="text-xs font-bold px-2.5 py-0.5 rounded-full border border-[#445E77] bg-[#132A42] text-[#F2F7FF] inline-flex items-center gap-1.5"
+                            >
+                              <span
+                                className="w-2 h-2 rounded-full"
+                                style={{ backgroundColor: pr.tier_color || '#1054AE' }}
+                                aria-hidden="true"
+                              />
+                              <span>{pr.tier_label || pr.tier}</span>
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+                            <span className="font-bold text-[#F2F7FF]">
+                              {Number(pr.points || 0).toLocaleString()} Points
+                            </span>
+                            <span className="text-[#BDD0E2]">
+                              {pr.next_tier_label
+                                ? `${Number(pr.points_to_next || 0).toLocaleString()} Points To ${pr.next_tier_label}`
+                                : 'Top Rewards Tier Reached'}
+                            </span>
+                          </div>
+                          <div className="h-2 rounded-full bg-[#040D18] overflow-hidden border border-[#2A4560]">
+                            <div
+                              className="h-full rounded-full"
+                              style={{ width: `${pct}%`, backgroundColor: pr.tier_color || '#1054AE' }}
+                            />
+                          </div>
+                          {pr.tier_perk && (
+                            <p className="text-xs text-[#BDD0E2]">
+                              Current Tier Perk: {pr.tier_perk}
+                            </p>
+                          )}
+                        </SatinPanel>
+                      );
+                    })()}
+
                     {/* Player Milestone Progress & Birthday Card */}
                     {room.milestones && (
                       <SatinPanel

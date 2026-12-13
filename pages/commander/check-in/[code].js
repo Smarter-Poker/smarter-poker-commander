@@ -356,6 +356,32 @@ export default function PlayerCheckIn() {
           </div>
         </div>
 
+        {/* Tier-Up Milestone Celebration Banner */}
+        {playRewards?.configured && playRewards?.enabled && playRewards?.recent_tier_up && (
+          <div
+            role="status"
+            data-testid="checkin-tier-up-banner"
+            className="rounded-2xl p-4 mb-3 border border-[#1054AE] bg-[#1054AE]/20"
+          >
+            <div className="flex items-start gap-3">
+              <Sparkles className="w-6 h-6 text-[#F2F7FF] shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#BDD0E2]">
+                  {playRewards.program_name || 'Earned Venue Rewards'} Milestone
+                </p>
+                <p className="text-base font-bold text-white mt-0.5">
+                  Congratulations! You Reached {playRewards.recent_tier_up.new_tier_label || playRewards.tier_label}
+                </p>
+                {playRewards.tier_perk && (
+                  <p className="text-xs text-[#DCE8F5] mt-1">
+                    Unlocked Perk: {playRewards.tier_perk}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Membership Status */}
         <div className={`rounded-2xl p-4 mb-3 border ${membershipActive
           ? 'bg-[#1054AE]/10 border-[#1054AE]/30'

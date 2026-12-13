@@ -83,7 +83,8 @@ export default function PrintMemberCardModal({
     if (String(selectedMember.id).startsWith('wl-')) return;
     const needsQr = !selectedMember.qr_code;
     const needsPhoto = selectedMember.effective_photo_url === undefined && selectedMember.photo_url === undefined;
-    if (!needsQr && !needsPhoto) return;
+    const needsEarned = selectedMember.earned_tier_label === undefined;
+    if (!needsQr && !needsPhoto && !needsEarned) return;
     if (hydratedIdsRef.current.has(selectedMember.id) && !needsQr) return;
     hydratedIdsRef.current.add(selectedMember.id);
 
@@ -107,6 +108,7 @@ export default function PrintMemberCardModal({
                   qr_code: full.qr_code || prev.qr_code || null,
                   member_number: full.member_number || prev.member_number || null,
                   membership_tier: full.membership_tier || prev.membership_tier || null,
+                  earned_tier_label: full.earned_tier_label || payload.earned_rewards?.tier_label || null,
                   phone: full.phone || prev.phone || null,
                   photo_url: full.photo_url ?? prev.photo_url ?? null,
                   effective_photo_url: full.effective_photo_url ?? prev.effective_photo_url ?? null,
@@ -411,7 +413,11 @@ export default function PrintMemberCardModal({
                   {venueName || 'Club Commander'}
                 </span>
                 <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded border border-[#1054AE] text-[#F2F7FF]">
-                  {selectedMember.membership_tier || 'Member'}
+                  {selectedMember.earned_tier_label
+                    ? (selectedMember.membership_tier && selectedMember.membership_tier !== 'standard'
+                      ? `${selectedMember.membership_tier} · ${selectedMember.earned_tier_label}`
+                      : selectedMember.earned_tier_label)
+                    : (selectedMember.membership_tier || 'Member')}
                 </span>
               </div>
 

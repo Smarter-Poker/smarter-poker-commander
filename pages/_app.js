@@ -59,7 +59,7 @@ const VenuePushBridge = dynamic(
   () => import('../src/components/commander/shared/VenuePushBridge'),
   { ssr: false }
 );
-const VENUE_PUSH_EXCLUDED_ROUTES = new Set(['/commander/choose-club', '/commander/login', '/commander/register', '/commander/install', '/commander/downloads', '/commander/verify-receipt']);
+const VENUE_PUSH_EXCLUDED_ROUTES = new Set(['/commander/choose-club', '/commander/login', '/commander/register', '/commander/install', '/commander/downloads', '/commander/verify-receipt', '/commander/rewards/[venueId]']);
 function shouldMountVenuePush(pathname) {
   return Boolean(pathname) && pathname.startsWith('/commander/') && !VENUE_PUSH_EXCLUDED_ROUTES.has(pathname);
 }
@@ -96,6 +96,7 @@ const STAFF_LANGUAGE_EXCLUDED_ROUTES = new Set([
   '/commander/kiosk',
   '/commander/lobby',
   '/commander/my-promos',
+  '/commander/rewards/[venueId]',
   '/commander/verify-receipt',
   '/commander/check-in/[code]',
   '/commander/waitlist/status/[id]',
@@ -140,6 +141,7 @@ const PUBLIC_SCREEN_ROUTES = new Set([
   '/commander/kiosk',
   '/commander/lobby',
   '/commander/my-promos',
+  '/commander/rewards/[venueId]',
   '/commander/verify-receipt',
   '/commander/check-in/[code]',
   '/commander/waitlist/status/[id]',

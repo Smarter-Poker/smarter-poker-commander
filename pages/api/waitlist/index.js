@@ -12,6 +12,7 @@ import { denyUnlessAnyPermission, WAITLIST_FLOOR_KEYS } from '../../../src/lib/c
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { resolveEffectiveMemberPerks } from '../../../src/lib/commander/rewardTierEvents';
 import { withCalledTables } from '../../../src/lib/commander/waitlistCalledTables';
 import { activeDeskWaitlist } from '../../../src/lib/commander/activeDeskWaitlist';
 import { withCallDelivery } from '../../../src/lib/commander/waitlistCallDelivery';
@@ -349,12 +350,31 @@ export default async function handler(req, res) {
         });
       }
 
+      // Check whether this member qualifies for Priority Waitlist (Earned Rewards tier or active paid plan).
+      let priorityWaitlist = false;
+      let prioritySource = null;
+      const memberForPerks = resolvedMember?.member || null;
+      if (memberForPerks?.id) {
+        try {
+          const perks = await resolveEffectiveMemberPerks(getSupabase(), {
+            venueId: venue_id,
+            memberId: memberForPerks.id,
+            membershipTier: memberForPerks.membership_tier,
+          });
+          if (perks.priority_waitlist === true) {
+            priorityWaitlist = true;
+            prioritySource = perks.sources.priority_waitlist;
+          }
+        } catch { /* non-fatal: fall back to standard FIFO */ }
+      }
+
       // Compute next position using normalized stakes so "$1/$3" and "1/3" never collide
       let position = 1;
+      let rowsToShiftDown = [];
       try {
         const { data: existingList, error: listErr } = await getSupabase()
           .from('commander_waitlist')
-          .select('position, stakes')
+          .select('id, position, stakes, status, notes')
           .eq('venue_id', venue_id)
           .ilike('game_type', game_type)
           .in('status', ['waiting', 'called']);
@@ -362,9 +382,22 @@ export default async function handler(req, res) {
         if (listErr) {
           console.warn('Waitlist position scan warning:', listErr?.message || listErr);
         } else {
-          const sameGame = (existingList || []).filter(r => normalizeStakes(r.stakes) === normTargetStakes);
+          const sameGame = (existingList || [])
+            .filter((r) => normalizeStakes(r.stakes) === normTargetStakes)
+            .sort((a, b) => (Number(a.position) || 0) - (Number(b.position) || 0));
           if (sameGame.length > 0) {
-            normNextPos = Math.max(...sameGame.map(r => Number(r.position) || 0)) + 1;
+            normNextPos = Math.max(...sameGame.map((r) => Number(r.position) || 0)) + 1;
+            if (priorityWaitlist) {
+              const firstRegular = sameGame.find(
+                (r) => r.status === 'waiting' && !String(r.notes || '').includes('[PRIORITY]')
+              );
+              if (firstRegular && Number.isFinite(Number(firstRegular.position))) {
+                normNextPos = Number(firstRegular.position);
+                rowsToShiftDown = sameGame
+                  .filter((r) => Number(r.position) >= normNextPos && r.id)
+                  .sort((a, b) => Number(b.position) - Number(a.position));
+              }
+            }
           }
         }
         position = normNextPos;
@@ -377,6 +410,22 @@ export default async function handler(req, res) {
 
       // Reuse the verified cash game, never the first same-stakes tournament.
       const activeGame = admission.activeGame;
+      const finalNotes = priorityWaitlist
+        ? (notes ? (String(notes).includes('[PRIORITY]') ? notes : `[PRIORITY] ${notes}`) : '[PRIORITY]')
+        : notes;
+
+      if (rowsToShiftDown.length > 0) {
+        for (const row of rowsToShiftDown) {
+          const { error: shiftErr } = await getSupabase()
+            .from('commander_waitlist')
+            .update({ position: (Number(row.position) || 0) + 1 })
+            .eq('id', row.id)
+            .eq('venue_id', venue_id);
+          if (shiftErr) {
+            console.warn('[waitlist] priority shift warning:', shiftErr.message || shiftErr);
+          }
+        }
+      }
 
       const insertPayload = {
         ...(clientId ? { id: clientId } : {}),
@@ -392,7 +441,7 @@ export default async function handler(req, res) {
         status: 'waiting',
         estimated_wait_minutes
       };
-      if (notes) insertPayload.notes = notes;
+      if (finalNotes) insertPayload.notes = finalNotes;
 
       let { data: entry, error: insertError } = await getSupabase()
         .from('commander_waitlist')
@@ -494,7 +543,8 @@ export default async function handler(req, res) {
           // players and a usable phone is on file (QA wave 2 A20: the kiosk
           // promised SMS alerts in a room with texting off).
           sms_alerts: venue.auto_text_enabled !== false
-            && String(effectivePlayerPhone || '').replace(/\D/g, '').length >= 10
+            && String(effectivePlayerPhone || '').replace(/\D/g, '').length >= 10,
+          ...(priorityWaitlist ? { priority_waitlist: true, priority_source: prioritySource } : {}),
         }
       });
     } catch (error) {
