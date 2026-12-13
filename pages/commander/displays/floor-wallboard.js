@@ -33,6 +33,7 @@ import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow'
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import { URGENT_ALERT_RING_CSS, useUrgentAlertCue } from '../../../src/lib/commander/floorUrgentAlertCue';
 
 const TvTakeoverOverlay = dynamic(
@@ -462,8 +463,7 @@ export default function FloorWallboardDisplay() {
         const p = document.exitFullscreen?.();
         if (p && typeof p.catch === 'function') p.catch(() => {});
       } else {
-        const p = document.documentElement?.requestFullscreen?.();
-        if (p && typeof p.catch === 'function') p.catch(() => {});
+        requestElementFullscreen(document.documentElement);
       }
     } catch { /* ignore */ }
   };
@@ -577,7 +577,7 @@ export default function FloorWallboardDisplay() {
         data-wallboard-density={density}
         onMouseMove={revealTvControls}
         onTouchStart={revealTvControls}
-        className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none flex flex-col"
+        className="h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none overflow-hidden flex flex-col"
       >
         {/* Top Command Header */}
         <header className="bg-[#0A1829] border-b border-[#445E77] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
@@ -695,9 +695,9 @@ export default function FloorWallboardDisplay() {
         )}
 
         {/* Main 10-Foot Podium Grid */}
-        <main className="flex-1 p-4 sm:p-6 grid grid-cols-1 xl:grid-cols-12 gap-4 min-h-0">
+        <main className="flex-1 p-4 sm:p-6 grid grid-cols-1 xl:grid-cols-12 cmd-tv-landscape-wallboard gap-4 min-h-0 overflow-hidden">
           {loading ? (
-            <div className="xl:col-span-12 flex items-center justify-center py-20">
+            <div className="xl:col-span-12 cmd-tv-landscape-col-12 flex items-center justify-center py-20">
               <Loader2 className="w-12 h-12 text-[#F2F7FF] animate-spin" aria-hidden="true" />
             </div>
           ) : (
@@ -706,7 +706,7 @@ export default function FloorWallboardDisplay() {
               {showTables && (
                 <section
                   aria-label="Active Tables And Dealer Push Countdowns"
-                  className={`${activeView === 'tables' ? 'xl:col-span-12' : 'xl:col-span-8'} rounded-2xl border border-[#2A4560] bg-[#0A1829] p-4 flex flex-col`}
+                  className={`${activeView === 'tables' ? 'xl:col-span-12 cmd-tv-landscape-col-12' : 'xl:col-span-8 cmd-tv-landscape-col-8'} rounded-2xl border border-[#2A4560] bg-[#0A1829] p-4 flex flex-col min-h-0 overflow-hidden`}
                 >
                   <div className="mb-3 flex items-center justify-between gap-2">
                     <h2 className="text-base sm:text-lg font-extrabold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-2">
@@ -806,7 +806,7 @@ export default function FloorWallboardDisplay() {
 
               {/* Right Column: Active Floor Calls + Waitlist Depth By Stakes */}
               {(showCalls || showWaitlist) && (
-                <div className={`${activeView === 'all' ? 'xl:col-span-4' : 'xl:col-span-12'} flex flex-col gap-4`}>
+                <div className={`${activeView === 'all' ? 'xl:col-span-4 cmd-tv-landscape-col-4' : 'xl:col-span-12 cmd-tv-landscape-col-12'} flex flex-col gap-4 min-h-0 overflow-hidden`}>
                   {showCalls && (
                     <section
                       aria-label="Active Floor Calls"

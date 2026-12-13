@@ -34,6 +34,7 @@ import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote'
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import useClientNow from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
@@ -439,10 +440,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   }, [totalPages, currentPage]);
 
   const goFullscreen = () => {
-    try {
-      const p = document.documentElement?.requestFullscreen?.();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch { /* ignore unsupported browsers */ }
+    requestElementFullscreen(document.documentElement);
   };
 
   const handleBack = (e) => {
@@ -583,13 +581,13 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
             </article>;
           })}
         </section>
-        <div><FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} />
         <footer aria-label="Player Display Footer" className={styles.footer}>
           {slides.length > 0 && <p aria-label="Room Announcement">{slides[slideIndex]}</p>}
           {joinQrTarget ? <a href={joinQrTarget} className={styles.join} onClick={event => event.stopPropagation()}>
             <span>{publicMode === 'join' ? 'Scan To Join' : 'Scan To View'}</span><WaitlistQr target={joinQrTarget} />
           </a> : <span className={styles.join}>Join At The Desk</span>}
-        </footer></div>
+        </footer>
+        <FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} showPoweredBy={true} />
       </main>
       </TvOrientationFrame>
       <TvStaleNote label={fetchError === ACCESS_LOST ? '' : staleLabel} />
