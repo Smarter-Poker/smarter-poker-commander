@@ -39,6 +39,7 @@ const providerState = vi.hoisted(() => ({
   webPushSent: 1,
   webPushCalls: [],
   smsCalls: [],
+  smsHook: null,
   emailCalls: [],
   completeCommanderLoginCalls: [],
   routerQuery: {},
@@ -207,11 +208,11 @@ vi.mock('../../src/lib/commander/webPushSender', () => ({
   }),
   sendWebPushToVenue: vi.fn(async () => ({ sent: 0, failed: 0 })),
 }));
-vi.mock('../../src/lib/commander/twilio', () => ({
-  isTwilioConfigured: () => true,
-  sendSMS: vi.fn(async (to, body) => {
+vi.mock('../../src/lib/commander/sms', () => ({
+  isSmsConfigured: () => true,
+  sendSMS: vi.fn(async (to, body, options) => {
     providerState.smsCalls.push({ to, body });
-    return { success: true, messageId: 'SM_h4_1' };
+    return providerState.smsHook ? providerState.smsHook(options) : { success: true, messageId: 'SM_h4_1' };
   }),
 }));
 vi.mock('../../src/lib/commander/notifications', () => ({
@@ -278,6 +279,7 @@ beforeEach(() => {
   providerState.webPushSent = 1;
   providerState.webPushCalls.length = 0;
   providerState.smsCalls.length = 0;
+  providerState.smsHook = null;
   providerState.emailCalls.length = 0;
   providerState.completeCommanderLoginCalls.length = 0;
   providerState.routerQuery = {};
@@ -927,6 +929,21 @@ describe('7. Churn win-back attribution, contact fallback, unlinked in_app, $0 i
     expect(unlinkedRes.body.data.sent_count).toBe(0);
     expect(unlinkedRes.body.data.failed_count).toBe(1);
     expect(harness.db.tables.commander_notifications.length).toBe(beforeCount);
+  });
+
+  it('churn send acknowledgment cannot overwrite its early delivered callback', async () => {
+    let finish;let correlation;
+    providerState.smsHook=options=>{correlation=options.correlationId;return new Promise(resolve=>{finish=resolve;});};
+    const pending=call(churnWinback,{method:'POST',headers:await staffHeader(MANAGER),body:{venue_id:VENUE_ID,member_id:MEMBER_LINKED,comp_amount:0,message:'We Miss You',channels:['sms']}});
+    await vi.waitFor(()=>expect(providerState.smsCalls).toHaveLength(1));
+    const notice=harness.db.tables.commander_notifications.find(n=>n.channel==='sms');
+    Object.assign(notice,{status:'delivered',metadata:{...notice.metadata,message_sid:'churn-notify',prelude_event_id:'churn-delivered',sms_outcome:'delivered',sms_unknown:false}});
+    finish({success:true,messageId:'churn-notify',status:'sent'});
+    const response=await pending;
+    expect(response.statusCode).toBe(201);
+    expect(harness.db.tables.commander_notifications.find(n=>n.id===notice.id)).toMatchObject({status:'delivered',metadata:{attempt:correlation,prelude_event_id:'churn-delivered'}});
+    expect(correlation).toMatch(/^[a-f0-9-]{36}$/);
+    expect(correlation).not.toBe(notice.id);
   });
 
   it('prevents concurrent $0 comp win-back requests from double-sending SMS/email via request-level idempotency', async () => {

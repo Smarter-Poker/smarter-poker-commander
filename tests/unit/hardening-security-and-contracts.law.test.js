@@ -270,7 +270,7 @@ describe('Law 10: Admin PIN overwrite guard, webhook retry & escrow financial in
     expect(genLinkIdx).toBeGreaterThan(getUserIdx);
   });
 
-  it('Stripe & Twilio webhooks verify signatures before rate-limiting, return 500 on DB errors, and preserve JSONB metadata', () => {
+  it('Stripe & Prelude webhooks verify signatures before rate-limiting, return 500 on DB errors, and preserve JSONB metadata', () => {
     const stripeSrc = read('pages/api/webhooks/stripe/events.js');
     expect(stripeSrc).not.toMatch(/applyRateLimit\(req,\s*res,\s*LIMITS\.write\)/);
     expect(stripeSrc).toMatch(/constructEvent/);
@@ -281,12 +281,18 @@ describe('Law 10: Admin PIN overwrite guard, webhook retry & escrow financial in
     expect(stripeSrc).toMatch(/status\(500\)/);
     expect(stripeSrc).not.toMatch(/\.in\(\s*['"]status['"]\s*,\s*\[\s*['"]active['"]\s*,\s*['"]trialing['"]\s*,\s*['"]past_due['"]\s*\]\s*\)/);
 
-    const twilioSrc = read('pages/api/webhooks/twilio/status.js');
-    expect(twilioSrc).not.toMatch(/applyRateLimit\(req,\s*res,\s*LIMITS\.write\)/);
-    expect(twilioSrc).toMatch(/timingSafeEqual/);
-    expect(twilioSrc).toMatch(/select\(\s*['"]id,\s*metadata['"]\s*\)/);
-    expect(twilioSrc).toMatch(/\.\.\.existingMeta/);
-    expect(twilioSrc).toMatch(/status\(500\)/);
+    const preludeSrc = read('pages/api/webhooks/prelude/notify.js');
+    const signature = read('src/lib/commander/preludeWebhook.js');
+    expect(preludeSrc).not.toMatch(/applyRateLimit\(req,\s*res,\s*LIMITS\.write\)/);
+    expect(preludeSrc).toContain('await readPreludeEvent(req, res)');
+    expect(signature).toContain('RSA_PKCS1_PSS_PADDING');
+    expect(signature).toContain('RSA_PSS_SALTLEN_AUTO');
+    expect(preludeSrc).toContain("select('id,status,metadata')");
+    expect(signature).toContain('...previous');
+    expect(preludeSrc).toContain('status(500)');
+    expect(preludeSrc).toContain("'metadata->>prelude_event_id'");
+    expect(read('pages/api/webhooks/twilio/status.js')).toContain('status(410)');
+
   });
 
   it('Escrow routes use guardUser, authoritative DB escrow.amount, atomic held release, and real Stripe refunds', () => {

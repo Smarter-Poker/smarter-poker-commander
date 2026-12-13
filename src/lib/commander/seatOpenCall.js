@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { deliverClaimedSeatCall } from '../../../pages/api/waitlist/[id]/call';
 import { sendVenuePush } from './venuePush';
+import { isSmsConfigured } from './sms';
 
 // Persisted only by the winning occupied-to-empty transaction. Even legacy
 // null timestamps get a fresh generation when the same player returns.
@@ -12,6 +13,8 @@ export function seatVacancyKey() {
  * No worker, retry loop or client timer can initiate player notifications.
  */
 export async function notifySeatOpened(db, { venueId, tableNumber, seatNumber, vacancyKey, staff, req, committedClaim = null }) {
+  const smsReady = isSmsConfigured();
+  if (!committedClaim && !smsReady) return { reason: 'sms_provider_unconfigured', sms_status: 'not_called' };
   let claim;
   let delivery = null;
   let outcomeChanged = false;
@@ -21,6 +24,7 @@ export async function notifySeatOpened(db, { venueId, tableNumber, seatNumber, v
     });
     claim = result.data;
     if (result.error) throw result.error;
+    if (claim?.claimed && !smsReady) return { reason: 'sms_provider_unconfigured', sms_status: 'unknown' };
     if (claim?.claimed) {
       const { data: row, error: readError } = await db.from('commander_waitlist')
         .select('*,poker_venues(id,name,auto_text_enabled)').eq('venue_id',venueId).eq('id',claim.updated_entry.id)
@@ -73,7 +77,7 @@ export async function releaseSeatAndNotify(db, { expected, ...context }) {
   if(!expected) return { released:false,reason:'occupancy_missing' };
   const { data,error } = await db.rpc('commander_release_seat_occupancy', {
     p_venue:context.venueId,p_table:context.tableNumber,p_seat:context.seatNumber,p_vacancy:context.vacancyKey,
-    p_expected:{member_id:expected.member_id ?? null,player_name:expected.player_name ?? null,seated_at:expected.seated_at ?? null},
+    p_expected:{member_id:expected.member_id ?? null,player_name:expected.player_name ?? null,seated_at:expected.seated_at ?? null,sms_ready:isSmsConfigured()},
   });
   if(error) throw error;
   if(data?.released) {
@@ -90,7 +94,7 @@ async function publishCommittedSeat(venueId, release) {
 export async function endSessionWithSeat(db, session, expected, endedBy) {
   const result = await db.rpc('commander_end_session_with_seat', {
     p_session_id:session.id,p_ended_by:endedBy,p_venue:session.venue_id,
-    p_expected:expected ? {member_id:expected.member_id ?? null,player_name:expected.player_name ?? null,seated_at:expected.seated_at ?? null} : null,
+    p_expected:expected ? {member_id:expected.member_id ?? null,player_name:expected.player_name ?? null,seated_at:expected.seated_at ?? null,sms_ready:isSmsConfigured()} : null,
   });
   // Await a bounded server broadcast immediately after the transaction commits,
   // before the caller can start refunds, comps or external SMS work.

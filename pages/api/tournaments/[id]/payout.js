@@ -19,7 +19,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { isUniqueViolation } from '../../../../src/lib/commander/dbErrors';
 import { businessDateKey } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
-import { sendSMS, isTwilioConfigured } from '../../../../src/lib/commander/twilio';
+import { sendSMS, isSmsConfigured } from '../../../../src/lib/commander/sms';
 import { sendPushNotification, isOneSignalConfigured } from '../../../../src/lib/commander/pushNotifications';
 import { publishVenueSocialEvent } from '../../../../src/lib/commander/socialAutoPost';
 import {
@@ -41,7 +41,7 @@ const PAYOUT_WRITE_ROLES = CASHIER_VIEW_ROLES;
 
 /**
  * Non-blocking Automated ITM Payout Cage-Window Slip Dispatch.
- * Sends SMS (when Twilio is configured and entry has player_phone), push
+ * Sends SMS (when SMS provider is configured and entry has player_phone), push
  * (when OneSignal is configured and entry has player_id), and records in-app
  * notification rows for cashable finishes. Never throws or blocks payouts.
  */
@@ -54,7 +54,7 @@ export async function dispatchPayoutSlips(supabase, { tournament, tournamentId, 
     });
     if (list.length === 0) return 0;
 
-    const smsReady = isTwilioConfigured();
+    const smsReady = isSmsConfigured();
     const pushReady = isOneSignalConfigured();
     const nowIso = new Date().toISOString();
     const tournamentName = tournament?.name || 'Tournament';
@@ -72,7 +72,7 @@ export async function dispatchPayoutSlips(supabase, { tournament, tournamentId, 
 
       if (smsReady && e.player_phone) {
         deliveryTasks.push(
-          sendSMS(e.player_phone, message)
+          sendSMS(e.player_phone, message, { sb: supabase })
             .then((smsRes) => {
               if (smsRes?.success) dispatchedIds.add(entryKey);
             })

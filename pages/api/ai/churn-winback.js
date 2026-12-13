@@ -38,8 +38,8 @@ import {
   exclusionAppliesToVenue,
   EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
 } from '../../../src/lib/commander/selfExclusionGuard';
-import { normalizePhoneNumber, isSmsConfigured } from '../../../src/lib/commander/notifications';
-import { sendSMS as twilioSendSMS, isTwilioConfigured } from '../../../src/lib/commander/twilio';
+import { normalizePhoneNumber } from '../../../src/lib/commander/notifications';
+import { sendSMS as sendProviderSMS, isSmsConfigured } from '../../../src/lib/commander/sms';
 import { isSmsNumberSuppressed } from '../../../src/lib/commander/smsSafety';
 import { isWebPushConfigured, sendWebPushToPlayer } from '../../../src/lib/commander/webPushSender';
 import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/emailSender';
@@ -713,38 +713,42 @@ export default async function handler(req, res) {
           failedCount += 1;
           continue;
         }
-        if (!isSmsConfigured() && !isTwilioConfigured()) {
+        if (!isSmsConfigured()) {
           deliveries.push({ channel, ok: false, status: 'pending', error: 'SMS Provider Not Configured' });
           failedCount += 1;
           continue;
         }
-        const smsRes = await twilioSendSMS(normalizedPhone, trimmedMessage);
-        if (smsRes?.success) {
-          noteWrite(await supabase
-              .from('commander_notifications')
-              .update({
-                status: 'sent',
-                sent_at: new Date().toISOString(),
-                metadata: { ...(notifRow.metadata || {}), message_sid: smsRes.messageId || null },
-              })
-              .eq('id', notifRow.id),
-            'ai/churn-winback:commander_notifications.sms_sent'
-          );
-          deliveries.push({ channel, ok: true, status: 'sent', notification_id: notifRow.id });
-          sentCount += 1;
-        } else {
-          noteWrite(await supabase
-              .from('commander_notifications')
-              .update({
-                status: 'failed',
-                metadata: { ...(notifRow.metadata || {}), error: smsRes?.reason || 'SMS Delivery Failed' },
-              })
-              .eq('id', notifRow.id),
-            'ai/churn-winback:commander_notifications.sms_failed'
-          );
-          deliveries.push({ channel, ok: false, status: 'failed', error: smsRes?.reason || 'SMS Delivery Failed' });
+        const attempt = crypto.randomUUID();
+        const attemptMetadata = {...(notifRow.metadata || {})};
+        for (const key of ['message_sid','prelude_event_id','prelude_event_at','prelude_status','prelude_reason','prelude_next_retry_at','sms_outcome','sms_unknown','error']) delete attemptMetadata[key];
+        Object.assign(attemptMetadata,{attempt,sms_outcome:'pending',sms_unknown:true,sms_provider:'prelude'});
+        let claiming = supabase.from('commander_notifications').update({status:'pending',metadata:attemptMetadata})
+          .eq('id',notifRow.id).eq('status',notifRow.status);
+        claiming = notifRow.metadata == null ? claiming.is('metadata',null) : claiming.eq('metadata',JSON.stringify(notifRow.metadata));
+        const claimed = noteWrite(await claiming.select('id').maybeSingle(),'ai/churn-winback:commander_notifications.claim_sms_attempt');
+        if (claimed.error || !claimed.data) {
+          deliveries.push({channel,ok:false,status:'pending',error:'SMS Attempt Was Not Claimed'});
           failedCount += 1;
+          continue;
         }
+        const smsRes = await sendProviderSMS(normalizedPhone, trimmedMessage, { sb: supabase, correlationId: attempt });
+        const sent = smsRes?.success === true;
+        const nextStatus = sent ? 'sent' : smsRes?.status === 'unknown' ? 'pending' : 'failed';
+        const result = noteWrite(await supabase.from('commander_notifications').update({
+          status:nextStatus,...(sent ? {sent_at:new Date().toISOString()} : {}),
+          metadata:{...attemptMetadata,...(sent ? {message_sid:smsRes.messageId || null} : {error:smsRes?.reason || 'SMS Delivery Failed'}),
+            sms_unknown:smsRes?.status === 'unknown',sms_outcome:sent ? 'sent' : smsRes?.status || 'failed'},
+        }).eq('id',notifRow.id).eq('metadata->>attempt',attempt).is('metadata->>prelude_event_id',null)
+          .select('id,status,metadata').maybeSingle(),'ai/churn-winback:commander_notifications.sms_result');
+        let saved = result.data;
+        if (!saved && !result.error) {
+          const current = await supabase.from('commander_notifications').select('id,status,metadata').eq('id',notifRow.id).maybeSingle();
+          saved = current.data;
+        }
+        const delivered = ['sent','delivered'].includes(saved?.status);
+        deliveries.push({channel,ok:delivered,status:saved?.status || 'pending',notification_id:notifRow.id,
+          ...(!delivered ? {error:saved?.metadata?.error || smsRes?.reason || 'SMS Outcome Unconfirmed'} : {})});
+        if (delivered) sentCount += 1; else failedCount += 1;
         continue;
       }
 

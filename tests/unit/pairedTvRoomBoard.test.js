@@ -39,6 +39,20 @@ describe('paired TV room-board reads', () => {
     expect(settings.statusCode).toBe(200);
     expect(settings.body.data.desk_customization).toEqual({gameTypes:['NLH 1/2'],tickerMessage:'Room Notice'});
   });
+  it('preserves table status and game-only labels without exposing table or game internals', async () => {
+    harness.db.tables.commander_tables = [{
+      id:'game-only-table',venue_id:42,table_number:14,status:'in_use',
+      game_type:null,stakes:null,private_table_note:'private-table',
+      commander_games:[{id:'game-14',game_type:'PLO',stakes:'5/10',status:'active',settings:{secret:'private-game'}}],
+    }, {id:'maintenance-table',venue_id:42,table_number:15,status:'maintenance',commander_games:[]}];
+    const result = await call(handler,{method:'GET',query:query('waitlist'),headers:device()});
+    expect(result.statusCode).toBe(200);
+    expect(result.body.data.tables[0]).toMatchObject({table_number:14,status:'in_use',commander_games:[{game_type:'PLO',stakes:'5/10',status:'active'}]});
+    expect(result.body.data.tables[1].status).toBe('maintenance');
+    const serialized = JSON.stringify(result.body);
+    for (const secret of ['private-table','private-game','game-14']) expect(serialized).not.toContain(secret);
+    expect(harness.db.writes).toEqual([]);
+  });
   it('preserves remote arrival deadlines and source labels without exposing private notes', async () => {
     harness.db.tables.commander_venue_settings[0].desk_customization.tc_config.call_in_hold_minutes = 30;
     const row = harness.db.tables.commander_waitlist[0];

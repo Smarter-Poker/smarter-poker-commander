@@ -111,8 +111,8 @@ vi.mock('../../src/lib/apiErrorHandler', () => ({
   reportApiError: vi.fn(),
 }));
 
-vi.mock('../../src/lib/commander/twilio', () => ({
-  isTwilioConfigured: () => false,
+vi.mock('../../src/lib/commander/sms', () => ({
+  isSmsConfigured: () => false,
   sendSeatNotification: vi.fn(async () => ({ success: false, reason: 'no_config' })),
 }));
 

@@ -39,7 +39,7 @@ vi.mock('../../src/lib/commander/dedicatedLedgerAdapter', () => ({
   toVenueIdInt: (v) => Number(v),
   toUuidOrNull: (v) => v || null,
 }));
-vi.mock('../../src/lib/commander/twilio', () => ({ sendSMS: vi.fn(), isTwilioConfigured: () => false }));
+vi.mock('../../src/lib/commander/sms', () => ({ sendSMS: vi.fn(), isSmsConfigured: () => false }));
 vi.mock('../../src/lib/commander/pushNotifications', () => ({ sendPushNotification: vi.fn(), isOneSignalConfigured: () => false }));
 vi.mock('../../src/lib/commander/socialAutoPost', () => ({ publishVenueSocialEvent: vi.fn() }));
 vi.mock('../../src/lib/commander/leagueStandings', () => ({ applyTournamentToLeagues: vi.fn() }));

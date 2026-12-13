@@ -115,7 +115,7 @@ export const COMMANDER_ROUTE_CATALOG = [
   { label: 'High Hands', href: '/commander/high-hands', group: 'Displays & Comms', keywords: 'jackpot bbj splash' },
   { label: 'Promotions', href: '/commander/promotions', group: 'Displays & Comms', keywords: 'bonuses specials' },
   { label: 'Announcements', href: '/commander/announcements', group: 'Displays & Comms', keywords: 'pa broadcast alerts' },
-  { label: 'Notifications & SMS', href: '/commander/notifications', group: 'Displays & Comms', keywords: 'text push twilio' },
+  { label: 'Notifications & SMS', href: '/commander/notifications', group: 'Displays & Comms', keywords: 'text push prelude' },
   { label: 'Print Station', href: '/commander/print-station', group: 'Displays & Comms', keywords: 'thermal receipts tickets w2g' },
   { label: 'QR Code & Check-In Poster', href: '/commander/qr-code', group: 'Displays & Comms', keywords: 'scan lobby kiosk' },
   { label: 'Table Vibes & Ratings', href: '/commander/table-vibes', group: 'Displays & Comms', keywords: 'atmosphere action pace' },

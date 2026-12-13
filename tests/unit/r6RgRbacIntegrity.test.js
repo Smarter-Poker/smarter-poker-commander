@@ -233,8 +233,8 @@ vi.mock('../../src/lib/commander/auth', () => ({
     return true;
   },
 }));
-vi.mock('../../src/lib/commander/twilio', () => ({
-  isTwilioConfigured: () => false,
+vi.mock('../../src/lib/commander/sms', () => ({
+  isSmsConfigured: () => false,
   sendSMS: async () => ({ success: false }),
 }));
 vi.mock('../../src/lib/commander/emailSender', () => ({

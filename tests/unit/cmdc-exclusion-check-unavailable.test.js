@@ -23,7 +23,7 @@ vi.mock('../../src/lib/commander/remoteHold', () => ({
   loadRemoteHoldMinutes: async () => 60,
   expireRemoteHolds: async () => null,
 }));
-vi.mock('../../src/lib/commander/twilio', () => ({ sendSMS: vi.fn(), isTwilioConfigured: () => false, sendSeatNotification: vi.fn() }));
+vi.mock('../../src/lib/commander/sms', () => ({ sendSMS: vi.fn(), isSmsConfigured: () => false, sendSeatNotification: vi.fn() }));
 vi.mock('../../src/lib/commander/pushNotifications', () => ({ sendPushNotification: vi.fn(), isOneSignalConfigured: () => false }));
 
 const { checkPlayerSelfExclusion } = await import('../../src/lib/commander/selfExclusionGuard.js');

@@ -1,6 +1,6 @@
 import { loadVenueSettings } from './venueSettings';
 import { planTimeoutSms } from './seatCallNotify';
-import { sendSMS, isTwilioConfigured } from './twilio';
+import { sendSMS, isSmsConfigured } from './sms';
 
 export async function notifyWaitlistTimeout(db, row) {
   // A late first read can reconcile a historic row, but an old or undated
@@ -17,8 +17,8 @@ export async function notifyWaitlistTimeout(db, row) {
       console.warn('[waitlistTimeout] Venue name lookup failed:', venueErr.message || venueErr);
     }
     const plan = planTimeoutSms({ settings, previousStatus: 'called', nextStatus: 'no_show', phone: row.player_phone, venueName: venue?.name });
-    if (!plan.send || !isTwilioConfigured()) return { success: false, reason: plan.reason || 'Twilio not configured' };
-    return await sendSMS(row.player_phone, plan.body);
+    if (!plan.send || !isSmsConfigured()) return { success: false, reason: plan.reason || 'SMS not configured' };
+    return await sendSMS(row.player_phone, plan.body, { sb: db });
   } catch (error) {
     console.warn('Waitlist timeout SMS failed:', error?.message);
     return { success: false, reason: 'timeout_notification_failed' };

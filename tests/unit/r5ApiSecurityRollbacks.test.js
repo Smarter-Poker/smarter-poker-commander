@@ -78,9 +78,9 @@ vi.mock('../../src/lib/commander/venueTimeZone', () => ({
   clearVenueRolloverCache: () => {},
   clearVenueTimeZoneCache: () => {},
 }));
-vi.mock('../../src/lib/commander/twilio', () => ({
+vi.mock('../../src/lib/commander/sms', () => ({
   sendSMS: vi.fn(async () => ({ success: false })),
-  isTwilioConfigured: () => false,
+  isSmsConfigured: () => false,
 }));
 vi.mock('../../src/lib/commander/pushNotifications', () => ({
   sendPushNotification: vi.fn(async () => ({ success: false })),

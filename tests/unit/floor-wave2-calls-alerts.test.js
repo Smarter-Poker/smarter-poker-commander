@@ -109,9 +109,9 @@ const {
 const ENV_PUSH = { NEXT_PUBLIC_VAPID_PUBLIC_KEY: 'pub', VAPID_PRIVATE_KEY: 'priv' };
 const ENV_BOTH = {
   ...ENV_PUSH,
-  TWILIO_ACCOUNT_SID: 'AC00000000000000000000000000000001',
-  TWILIO_AUTH_TOKEN: 'test-token',
-  TWILIO_PHONE_NUMBER: '+15125550199',
+  PRELUDE_API_KEY: 'test-prelude-key',
+  PRELUDE_NOTIFY_TEMPLATE_ID: 'test-template',
+  PRELUDE_WEBHOOK_PUBLIC_KEY: 'test-public-key',
 };
 
 const FLOOR_ON = '22222222-2222-4222-8222-222222222201';
@@ -404,7 +404,7 @@ describe('1. Urgent call SMS fallback, owner delegation & quiet hours', () => {
     expect(out.alerts[0].owner_delegated).toBe(true);
   });
 
-  it('enforces SMS pumping country filter, suppression, global ceiling, monthly quota, and handles unconfigured Twilio cleanly', async () => {
+  it('enforces SMS pumping country filter, suppression, global ceiling, monthly quota, and handles unconfigured SMS cleanly', async () => {
     const now = Date.parse('2026-12-12T20:00:00Z');
     const sendSmsMock = vi.fn(async () => ({ success: true, messageId: 'SM999' }));
 
@@ -470,8 +470,8 @@ describe('1. Urgent call SMS fallback, owner delegation & quiet hours', () => {
     expect(sendSmsMock).not.toHaveBeenCalled();
     expect(rQuota.alerts[0].sms_skipped_reason).toBe('quota_exceeded');
 
-    // 4. Missing Twilio config does not crash sweep
-    const dbNoTwilio = makeDb({
+    // 4. Missing SMS config does not crash sweep
+    const dbNoSMS = makeDb({
       commander_floor_calls: [{
         id: CALL_1, venue_id: 9, table_number: 5, reason: 'dispute',
         priority: 'urgent', status: 'pending', created_at: new Date(now - 200_000).toISOString(), urgent_alert_stage: 1,
@@ -484,9 +484,9 @@ describe('1. Urgent call SMS fallback, owner delegation & quiet hours', () => {
       commander_time_clock: [],
       commander_subscriptions: [],
     });
-    const rNoTwilio = await runFloorCallAlerts(dbNoTwilio, { now, env: ENV_PUSH });
-    expect(rNoTwilio.sms_sent).toBe(0);
-    expect(rNoTwilio.alerts[0].sms_skipped_reason).toBe('twilio_unconfigured');
+    const rNoSMS = await runFloorCallAlerts(dbNoSMS, { now, env: ENV_PUSH });
+    expect(rNoSMS.sms_sent).toBe(0);
+    expect(rNoSMS.alerts[0].sms_skipped_reason).toBe('sms_unconfigured');
   });
 
   it('skips staff in quiet hours or muted_venue on both Stage 1 and Stage 2 and records skipped_quiet', async () => {

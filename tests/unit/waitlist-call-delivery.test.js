@@ -16,7 +16,8 @@ const send = async () => call(retry, { method: 'POST', headers: await staffHeade
   body: { notification_id: 'n', retry_key: 'initial' } });
 beforeEach(() => {
   resetWithExtras({ commander_staff: [staff], commander_waitlist: [called], commander_notifications: [original] });
-  for (const name of ['TWILIO_ACCOUNT_SID','TWILIO_AUTH_TOKEN','TWILIO_PHONE_NUMBER']) vi.stubEnv(name,'unit-test');
+  harness.db.rpcHandlers.fn_sms_number_is_suppressed = () => ({ data: false });
+  for (const name of ['PRELUDE_API_KEY','PRELUDE_NOTIFY_TEMPLATE_ID','PRELUDE_WEBHOOK_PUBLIC_KEY']) vi.stubEnv(name,'unit-test');
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 describe('seat text delivery', () => {
@@ -34,13 +35,13 @@ describe('seat text delivery', () => {
   });
 
   it('two simultaneous retries send once and preserve the call and deadline', async () => {
-    const provider = vi.fn(async () => new Response(JSON.stringify({ sid: 'SM-test' })));
+    const provider = vi.fn(async () => new Response(JSON.stringify({ id: 'tx-test' })));
     vi.stubGlobal('fetch', provider);
     const responses = await Promise.all([send(),send()]);
     expect(responses.map(r => r.statusCode).sort()).toEqual([200,409]);
     expect(provider).toHaveBeenCalledTimes(1);
     expect(harness.db.tables.commander_waitlist).toEqual([called]);
-    expect(harness.db.tables.commander_notifications[0]).toMatchObject({status:'sent',metadata:{message_sid:'SM-test'}});
+    expect(harness.db.tables.commander_notifications[0]).toMatchObject({status:'sent',metadata:{message_sid:'tx-test'}});
   });
   it('a lost carrier response stays unknown and cannot be retried', async () => {
     vi.stubGlobal('fetch',vi.fn().mockRejectedValue(new Error('transport')));
@@ -66,6 +67,7 @@ describe('seat text delivery', () => {
     expect(callDelivery(called,sent,{sid:'B',status:'delivered'}).sms_status).toBe('sent');
     expect(callDelivery(called,sent,{sid:'A',status:'delivered'}).sms_status).toBe('delivered');
     expect(callDelivery(called,sent,{sid:'A',status:'undelivered',error_code:30005})).toMatchObject({sms_status:'suppressed',retryable:false});
+    expect(callDelivery(called,sent,{sid:'A',status:'failed',error_code:null,provider:'prelude',provider_reason:'unknown_recipient'})).toMatchObject({sms_status:'suppressed',retryable:false});
   });
   it('honors suppression and records staff-disabled SMS without contacting the provider', async () => {
     vi.stubGlobal('fetch',vi.fn());

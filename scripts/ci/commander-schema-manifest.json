@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 123,
+  "tableCount": 125,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -2533,6 +2533,30 @@
       "sms_status": "string",
       "reason": "string",
       "created_at": "string"
+    },
+    "commander_sms_inbound_receipts": {
+      "message_id": "string",
+      "event_id": "string",
+      "venue_id": "number",
+      "state": "string",
+      "reply_id": "string | null",
+      "created_at": "string",
+      "updated_at": "string"
+    },
+    "sms_delivery_receipts": {
+      "sid": "string",
+      "to_number": "string | null",
+      "status": "string",
+      "error_code": "number | null",
+      "error_message": "string | null",
+      "created_at": "string",
+      "updated_at": "string",
+      "provider": "string",
+      "provider_reason": "string | null",
+      "provider_event_id": "string | null",
+      "provider_event_at": "string | null",
+      "provider_next_retry_at": "string | null",
+      "provider_created_event_id": "string | null"
     }
   },
   "rpcs": {
@@ -3227,7 +3251,30 @@
         "p_call_count",
         "p_notice"
       ]
+    },
+    "commander_sms_join_waitlist": {
+      "params": [
+        "p_venue",
+        "p_game",
+        "p_phone",
+        "p_name"
+      ],
+      "sourceMigration": "20261213061000_commander_prelude_inbound_receipts.sql"
+    },
+    "commander_record_prelude_suppression": {
+      "params": [
+        "p_phone",
+        "p_reason",
+        "p_message"
+      ],
+      "sourceMigration": "20261213063000_commander_prelude_suppression.sql"
+    },
+    "commander_record_prelude_receipt": {
+      "params": [
+        "p_event"
+      ],
+      "sourceMigration": "20261213063000_commander_prelude_suppression.sql"
     }
   },
-  "rpcCount": 83
+  "rpcCount": 86
 }

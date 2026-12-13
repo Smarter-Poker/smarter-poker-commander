@@ -23,7 +23,7 @@ vi.mock('../../src/lib/commander/rateLimit', () => ({ checkMemoryRateLimit: () =
 vi.mock('@supabase/auth-helpers-nextjs', () => ({
   createPagesServerClient: () => ({ auth: { getUser: async () => ({ data: { user: null } }) } }),
 }));
-vi.mock('../../src/lib/commander/twilio', () => ({ sendSMS: vi.fn(), isTwilioConfigured: () => false, sendSeatNotification: vi.fn() }));
+vi.mock('../../src/lib/commander/sms', () => ({ sendSMS: vi.fn(), isSmsConfigured: () => false, sendSeatNotification: vi.fn() }));
 vi.mock('../../src/lib/commander/pushNotifications', () => ({ sendPushNotification: vi.fn(), isOneSignalConfigured: () => false }));
 vi.mock('../../src/lib/commander/audit', () => ({ logAction: vi.fn(async () => null), AuditActions: {} }));
 vi.mock('../../src/lib/commander/alternateNotifications', () => ({ notifyNextAlternates: vi.fn(), notifyAlternates: vi.fn() }));

@@ -121,8 +121,8 @@ vi.mock('../../src/lib/commander/venueTimeZone', () => ({
   fetchVenueTimeZone: vi.fn(async () => 'America/Chicago'),
 }));
 
-vi.mock('../../src/lib/commander/twilio', () => ({
-  isTwilioConfigured: () => mockState.twilioConfigured,
+vi.mock('../../src/lib/commander/sms', () => ({
+  isSmsConfigured: () => mockState.twilioConfigured,
   sendSMS: vi.fn(async (to, body, opts) => {
     mockState.smsCalls.push({ to, body, opts });
     return mockState.smsResult;
@@ -674,7 +674,7 @@ describe('POST /api/games/[id]/must-move-notify', () => {
     expect(rDegraded.res.statusCode).toBe(200);
     expect(rDegraded.res.body.data.notified).toBe(true);
     expect(rDegraded.res.body.data.sms_sent).toBe(false);
-    expect(rDegraded.res.body.data.reason).toContain('Twilio');
+    expect(rDegraded.res.body.data.reason).toContain('SMS Provider');
     expect(savedSettings.must_move_priority).toBe(2);
     expect(savedSettings.straddle).toBe(true);
     expect(savedSettings.must_move_notice.grace_minutes).toBe(5);

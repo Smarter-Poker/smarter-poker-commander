@@ -4,6 +4,7 @@ const mocks=vi.hoisted(()=>({push:vi.fn(async()=>true),deliver:vi.fn()}));
 vi.mock('../../src/lib/supabaseServerClient',()=>({createClient:()=>harness.client()}));
 vi.mock('../../src/lib/apiRateLimit',()=>({applyRateLimit:()=>true,LIMITS:{write:{}}}));
 vi.mock('../../src/lib/apiErrorHandler',()=>({reportApiError:vi.fn()}));
+vi.mock('../../src/lib/commander/sms',()=>({isSmsConfigured:()=>true}));
 vi.mock('../../src/lib/commander/venuePush',()=>({sendVenuePush:mocks.push}));
 vi.mock('../../pages/api/waitlist/[id]/call',()=>({deliverClaimedSeatCall:mocks.deliver}));
 vi.mock('../../src/lib/commander/tableTabletAuth',()=>({resolveTableTabletCaller:async()=>({ok:true,venueId:7,staff:{id:'staff',venue_id:7}}),denyWrongDeviceTable:()=>false,isTournamentTableRow:()=>false,broadcastTableSync:vi.fn()}));
@@ -43,7 +44,7 @@ describe('real dealer APIs keep the pre-billing occupancy identity',()=>{
    const {db,release,claim}=seed({race:true});
    const res=await call(handler,{method:'POST',query:{id:'session'},body:{session_id:'session',venue_id:7}});
    expect(res.statusCode).toBe(200);expect(release).toHaveBeenCalledTimes(1);
-   expect(release.mock.calls[0][0].p_expected).toEqual({member_id:old.member_id,player_name:old.player_name,seated_at:old.seated_at});
+   expect(release.mock.calls[0][0].p_expected).toEqual({member_id:old.member_id,player_name:old.player_name,seated_at:old.seated_at,sms_ready:true});
    expect(db.tables.commander_table_seats[0]).toEqual(replacement);
    expect(res.body.data.seat_release.released).toBe(false);expect(claim).not.toHaveBeenCalled();expect(mocks.deliver).not.toHaveBeenCalled();
   });
@@ -88,7 +89,7 @@ describe('real dealer APIs keep the pre-billing occupancy identity',()=>{
  it('untimed removal also carries member/name identity when its timestamp is null',async()=>{
   const {db,release,claim}=seed({timed:false,race:true});db.tables.commander_table_seats[0].seated_at=null;
   const res=await call(unseat,{method:'POST',body:{venue_id:7,table_number:1,seat_number:2}});
-  expect(res.statusCode).toBe(409);expect(release.mock.calls[0][0].p_expected).toEqual({member_id:'member-a',player_name:'Original',seated_at:null});
+  expect(res.statusCode).toBe(409);expect(release.mock.calls[0][0].p_expected).toEqual({member_id:'member-a',player_name:'Original',seated_at:null,sms_ready:true});
   expect(db.tables.commander_table_seats[0].player_name).toBe('Replacement');expect(claim).not.toHaveBeenCalled();
  });
 });

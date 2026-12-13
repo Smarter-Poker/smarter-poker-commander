@@ -19,7 +19,8 @@ vi.mock('../../src/lib/commander/pushNotifications', () => ({
   sendPushNotification: vi.fn(async () => {}),
   isOneSignalConfigured: () => false,
 }));
-vi.mock('../../src/lib/commander/twilio', () => ({
+vi.mock('../../src/lib/commander/sms', () => ({
+  isSmsConfigured: () => false,
   sendSeatNotification: vi.fn(async () => {}),
 }));
 vi.mock('../../src/lib/commander/venueTimeZone', () => ({

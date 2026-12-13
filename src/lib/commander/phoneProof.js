@@ -22,7 +22,6 @@ function proofKey() {
   const base = process.env.COMMANDER_SMS_HMAC_SECRET
     || process.env.SMS_VERIFICATION_SECRET
     || process.env.COMMANDER_STAFF_SESSION_SECRET
-    || process.env.TWILIO_AUTH_TOKEN
     || process.env.SUPABASE_JWT_SECRET;
   if (!base) return null;
   return crypto.createHmac('sha256', base).update('commander:phone-proof:v1').digest();

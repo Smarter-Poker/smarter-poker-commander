@@ -48,8 +48,8 @@ vi.mock('../../src/lib/commander/webPushSender', () => ({
     return { sent: 1, failed: 0, expired_removed: 0 };
   }),
 }));
-vi.mock('../../src/lib/commander/twilio', () => ({
-  isTwilioConfigured: () => true,
+vi.mock('../../src/lib/commander/sms', () => ({
+  isSmsConfigured: () => true,
   sendSMS: vi.fn(async (to, body) => {
     smsCalls.push({ to, body });
     return { success: true, messageId: 'SM_winback_1' };

@@ -22,7 +22,7 @@ const settingsData = {
   max_tables: 20, default_seats_per_table: 9, default_starting_chips: 20000, late_reg_levels: 6, house_rules: 'English Only At The Table.',
   hard_stop_enabled: true, hard_stop_time: '02:00', business_day_rollover_hour: 4, sms_notifications_enabled: true,
   push_notifications_enabled: false, owner_email_reports_enabled: true, owner_report_emails: ['partner@example.com'],
-  email_configured: true, twilio_configured: true, sms_cooldown_minutes: 5, max_waitlist_size: 50, call_timeout_minutes: 5,
+  email_configured: true, sms_configured: true, sms_cooldown_minutes: 5, max_waitlist_size: 50, call_timeout_minutes: 5,
   default_wait_time_per_player: 15, show_player_names_on_display: true, auto_refresh_interval: 30, has_kiosk_exit_pin: true,
   floor_call_types: ['Floor', 'Brush'], venue_type: 'texas', time_billing_rate: 12, auto_comp_rate: 1,
   game_rate_overrides: [{ id: 'o1', game: 'PLO', stakes: '2/5', time_rate: 15, comp_rate: 2 }], bulk_time_packages: [{ id: 'p1', name: 'Ten Hour Pass', hours: 10, price: 100, active: true }],

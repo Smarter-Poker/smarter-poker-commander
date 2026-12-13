@@ -46,6 +46,7 @@ export function createMemoryDb(seed = {}) {
     if (kind === 'neq') return String(cell) !== String(val);
     if (kind === 'ilike') return typeof cell === 'string' && cell.toLowerCase() === String(val).toLowerCase();
     if (kind === 'in') return val.map(String).includes(String(cell));
+    if (kind === 'contains') return cell != null && Object.entries(val).every(([key, value]) => isDeepStrictEqual(cell[key], value));
     if (kind === 'is') return val === null ? (cell === null || cell === undefined) : cell === val;
     if (kind === 'gt') return cell > val;
     if (kind === 'gte') return cell >= val;
@@ -135,6 +136,7 @@ export function createMemoryDb(seed = {}) {
       ilike(c, v) { ctx.filters.push(['ilike', c, v]); return b; },
       in(c, v) { ctx.filters.push(['in', c, v]); return b; },
       is(c, v) { ctx.filters.push(['is', c, v]); return b; },
+      contains(c, v) { ctx.filters.push(['contains', c, v]); return b; },
       or(v) { ctx.filters.push(['or', v]); return b; },
       gt(c, v) { ctx.filters.push(['gt', c, v]); return b; },
       gte(c, v) { ctx.filters.push(['gte', c, v]); return b; },

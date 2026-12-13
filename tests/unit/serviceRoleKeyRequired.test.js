@@ -24,7 +24,7 @@ const OWNED = [
   'pages/api/staff/verify-pin.js',
   'pages/api/staff/[id].js',
   'pages/api/staff/generate-claim.js',
-  'pages/api/waitlist/sms-reply.js',
+  'src/lib/commander/preludeInbound.js',
   'pages/api/webhooks/stripe/events.js',
 ];
 

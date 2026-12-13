@@ -60,8 +60,8 @@ const GUIDE_SECTIONS = [
       {
         title: 'SMS & Push Notifications',
         steps: [
-          'Open Settings At /commander/settings > Notifications & Twilio SMS',
-          'Check The Live Twilio Connection Badge And Toggle SMS / Push Alerts',
+          'Open Settings At /commander/settings > Text Messages & Alerts',
+          'Check Texting Connection Status And Toggle SMS / Push Alerts',
           'Configure SMS Cooldown Minutes And Customize Seat-Call / Timeout Templates',
           'Use "Send Test SMS" To Verify Carrier Delivery Directly To Your Phone',
         ],

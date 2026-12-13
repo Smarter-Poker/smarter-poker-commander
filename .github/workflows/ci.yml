@@ -306,6 +306,8 @@ jobs:
           node scripts/ci/test-room-opening-invariants.mjs
           node scripts/ci/test-waitlist-deadlines.mjs
           node scripts/ci/test-seat-open-calls.mjs
+          node scripts/ci/test-prelude-suppression.mjs
+          node scripts/ci/test-prelude-inbound-receipts.mjs
           bash scripts/ci/test-floor-operations.sh
           bash scripts/ci/test-floor-call-alerts.sh
           bash scripts/ci/test-floor-sandbox.sh

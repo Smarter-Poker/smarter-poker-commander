@@ -46,9 +46,9 @@ vi.mock('../../src/lib/commander/pushNotifications', () => ({
   sendPushNotification: vi.fn(async () => ({})),
   isOneSignalConfigured: () => false,
 }));
-vi.mock('../../src/lib/commander/twilio', () => ({
+vi.mock('../../src/lib/commander/sms', () => ({
   sendSMS: vi.fn(async () => ({ success: false })),
-  isTwilioConfigured: () => false,
+  isSmsConfigured: () => false,
 }));
 vi.mock('../../src/lib/commander/emailSender', () => ({
   sendCommanderEmail: vi.fn(async () => ({ ok: false })),

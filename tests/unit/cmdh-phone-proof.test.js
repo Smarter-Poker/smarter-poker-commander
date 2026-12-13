@@ -46,6 +46,14 @@ const register = (ownerExtra) => call(createSubscription, {
   },
 });
 
+describe('phone proof signing authority', () => {
+  it('does not use the retired SMS provider token as a proof signing secret', () => {
+    for (const key of ['COMMANDER_SMS_HMAC_SECRET','SMS_VERIFICATION_SECRET','COMMANDER_STAFF_SESSION_SECRET','SUPABASE_JWT_SECRET']) vi.stubEnv(key, '');
+    vi.stubEnv('TWILIO_AUTH_TOKEN', 'retired-test-only-token');
+    try { expect(signPhoneProof('7025550123')).toBeNull(); } finally { vi.unstubAllEnvs(); }
+  });
+});
+
 describe('POST /api/create-subscription needs a verified phone for a new account', () => {
   it('restricted: no proof, no account', async () => {
     const res = await register({});

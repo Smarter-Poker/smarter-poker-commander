@@ -21,7 +21,7 @@ import {
 } from '../../src/lib/commander/accountingExport.js';
 import { buildEscPosReceipt } from '../../src/lib/commander/escposPrinter.js';
 import { parseCardPayload } from '../../src/lib/commander/nfcReader.js';
-import { parseInboundSmsCommand, buildTwimlResponse } from '../../pages/api/webhooks/twilio/inbound.js';
+import { parseInboundSmsCommand } from '../../pages/api/webhooks/prelude/inbound.js';
 import { DICTIONARY, t } from '../../src/lib/commander/i18n.js';
 import {
   getSandboxSnapshot,
@@ -87,9 +87,9 @@ describe('Wave E — End-to-End Poker Room Lifecycle Integration', () => {
     // 2. Player texts "1" to confirm seat via 2-way Twilio SMS webhook
     const smsCmd = parseInboundSmsCommand('1');
     expect(smsCmd.action).toBe('confirm');
-    const twiml = buildTwimlResponse('Confirmed! Table 4 Seat 7 Is Ready <VIP>.');
-    expect(twiml).toContain('&lt;VIP&gt;');
-    expect(twiml).toContain('<Response><Message>');
+    const transport = read('src/lib/commander/preludeInbound.js');
+    expect(transport).toContain('reply_to: id');
+    expect(transport).toContain('to: fromPhone');
 
     // 3. Floor heatmap evaluates open seats & urgent floor calls
     const callHeat = getTableHeatmapStyle('floor_calls', { status: 'in_use', floorCallCount: 2, openSeats: 1, occupiedSeats: 8, maxSeats: 9, lowTimeCount: 0 });
@@ -221,13 +221,13 @@ describe('Wave E — Permanent Platform-Wide Regression Laws', () => {
       'pages/api/promotions/jackpot-ledger.js',
       'pages/api/notifications/eod-digest.js',
       'pages/api/displays/takeover.js',
-      'pages/api/webhooks/twilio/inbound.js',
+      'src/lib/commander/preludeInbound.js',
     ];
     for (const r of newRoutes) {
       const src = read(r);
       expect(src, `${r} missing no-store`).toContain("res.setHeader('Cache-Control', 'private, no-store')");
-      if (r.includes('webhooks/twilio')) {
-        expect(src, `${r} missing timingSafeEqual`).toContain('timingSafeEqual');
+      if (r.includes('preludeInbound')) {
+        expect(src, `${r} missing signed raw-byte boundary`).toContain('readPreludeEvent(req, res)');
       } else {
         expect(src, `${r} missing guardStaff/guardManager`).toMatch(/guard(?:Staff|Manager)\(/);
         expect(src, `${r} missing denyCrossVenue`).toContain('denyCrossVenue');

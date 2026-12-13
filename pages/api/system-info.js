@@ -4,9 +4,10 @@
  *
  * Wave 5E hardening:
  *  - Enforces guardStaff (supports PIN terminals + multi-club owners using x-staff-session venue_id)
- *  - Reports live package.json version, commit SHA, real DB/API/Display/Print/Twilio checks
+ *  - Reports live package.json version, commit SHA, real DB/API/Display/Print/SMS checks
  */
 import pkg from '../../package.json';
+import { isSmsConfigured } from '../../src/lib/commander/sms';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../src/lib/commander/auth';
 import { denyUnlessRole, MANAGER_ROLES } from '../../src/lib/commander/roleGuard';
@@ -149,16 +150,13 @@ export default async function handler(req, res) {
         detail: `${pendingPrints} Queued, ${failedPrints} Voided`,
       };
 
-      // Twilio SMS configuration status
-      const twilioConfigured = Boolean(
-        process.env.TWILIO_ACCOUNT_SID &&
-          process.env.TWILIO_AUTH_TOKEN &&
-          (process.env.TWILIO_PHONE_NUMBER || process.env.TWILIO_MESSAGING_SERVICE_SID)
-      );
+      // Provider configuration is reported without exposing credentials.
       healthChecks.sms_provider = {
-        status: twilioConfigured ? 'healthy' : 'warning',
+        status: isSmsConfigured() ? 'healthy' : 'warning',
         latency_ms: 0,
-        detail: twilioConfigured ? 'Twilio Configured' : 'Twilio Not Configured',
+        sms_configured: isSmsConfigured(),
+        sms_provider: 'prelude',
+        detail: isSmsConfigured() ? 'SMS Configured' : 'SMS Not Configured',
       };
 
       // Real API handler elapsed latency

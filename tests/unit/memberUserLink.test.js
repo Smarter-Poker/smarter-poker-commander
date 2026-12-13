@@ -32,8 +32,8 @@ vi.mock('../../src/lib/commander/emailSender', () => ({
   emailConfigured: () => true,
   sendCommanderEmail: vi.fn(async () => ({ ok: true, id: 're_link' })),
 }));
-vi.mock('../../src/lib/commander/twilio', () => ({
-  isTwilioConfigured: () => true,
+vi.mock('../../src/lib/commander/sms', () => ({
+  isSmsConfigured: () => true,
   sendSMS: vi.fn(async () => ({ success: true, messageId: 'SM_link' })),
 }));
 

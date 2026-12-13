@@ -3,20 +3,19 @@
  * Sends the week's schedule to all scheduled staff via SMS and/or email.
  * Security & Reliability:
  * - private, no-store cache header
- * - Lazy-initializes Twilio ONLY when sending SMS (never crashes email broadcasts if Twilio env is unset)
+ * - Checks SMS configuration only for SMS delivery; email broadcasts work independently
  * - Accurate unique staff notification counting (no double-counting when channel === 'both')
  * - Raised shift/staff query limit to 1000
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { verifyManagerSession } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
-import twilio from 'twilio';
+import { sendSMS, isSmsConfigured } from '../../../src/lib/commander/sms';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { addDaysToKey, formatDateKey, isDateKey } from '../../../src/lib/commander/businessDate';
 import { escapeHtml } from '../../../src/lib/commander/reportExport';
 import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/emailSender';
-import { isSmsNumberSuppressed, smsStatusCallbackUrl } from '../../../src/lib/commander/smsSafety';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -27,16 +26,6 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
-}
-
-let _twilioClient = null;
-export function getTwilioClient() {
-  if (_twilioClient) return _twilioClient;
-  const sid = process.env.TWILIO_ACCOUNT_SID;
-  const token = process.env.TWILIO_AUTH_TOKEN;
-  if (!sid || !token) return null;
-  _twilioClient = twilio(sid, token);
-  return _twilioClient;
 }
 
 export default async function handler(req, res) {
@@ -127,11 +116,10 @@ export default async function handler(req, res) {
       const wantSms = channel === 'sms' || channel === 'both';
       const wantEmail = channel === 'email' || channel === 'both';
 
-      const smsClient = wantSms ? getTwilioClient() : null;
-      const twilioFrom = process.env.TWILIO_PHONE_NUMBER || null;
+      const smsReady = wantSms && isSmsConfigured();
       const resendKey = emailConfigured();
 
-      if (channel === 'sms' && (!smsClient || !twilioFrom)) {
+      if (channel === 'sms' && !smsReady) {
         return res.status(503).json({
           success: false,
           error: { message: 'SMS Messaging Is Not Configured For This Environment' },
@@ -145,7 +133,7 @@ export default async function handler(req, res) {
         });
       }
 
-      if (channel === 'both' && (!smsClient || !twilioFrom) && !resendKey) {
+      if (channel === 'both' && !smsReady && !resendKey) {
         return res.status(503).json({
           success: false,
           error: { message: 'Neither SMS Nor Email Delivery Is Configured For This Environment' },
@@ -183,17 +171,13 @@ export default async function handler(req, res) {
         let memberNotified = false;
         let memberAttempted = false;
 
-        if (wantSms && member.phone && smsClient && twilioFrom) {
+        if (wantSms && member.phone && smsReady) {
           const phone = normalizePhone(member.phone);
-          if (phone && !(await isSmsNumberSuppressed(getSupabase(), phone))) {
+          if (phone) {
             memberAttempted = true;
             try {
-              await smsClient.messages.create({
-                body: message,
-                to: phone,
-                from: twilioFrom,
-                statusCallback: smsStatusCallbackUrl(),
-              });
+              const result = await sendSMS(phone, message, { sb: getSupabase() });
+              if (!result?.success) throw new Error(result?.reason || 'SMS delivery failed');
               sentSms += 1;
               memberNotified = true;
             } catch (smsErr) {

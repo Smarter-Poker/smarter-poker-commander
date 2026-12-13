@@ -29,6 +29,7 @@ try {
   await file('supabase/migrations/20261213044000_commander_automatic_seat_call_sms_opt_in.sql');
   assert.equal(await sql("select has_table_privilege('service_role','commander_seat_open_calls','DELETE')"),'t','fixture reproduces inherited broad service grants before forward correction');
   await file('supabase/migrations/20261213053000_commander_seat_open_call_privileges.sql');
+  await file('supabase/migrations/20261213060000_commander_seat_open_sms_readiness.sql');
   assert.equal(await sql("select string_agg(privilege_type,',' order by privilege_type) from information_schema.role_table_grants where table_name='commander_seat_open_calls' and grantee='service_role'"),'INSERT,SELECT,UPDATE','effective service role has exactly the required operations');
   for(const role of ['anon','authenticated']) assert.equal(await sql("select count(*) from information_schema.role_table_grants where table_name='commander_seat_open_calls' and grantee='"+role+"'"),'0');
   await reset();
@@ -67,14 +68,14 @@ try {
   assert.equal((await release({member_id:null,player_name:'Old Player',seated_at:'2026-12-13T03:00:00Z'})).released,false);
   assert.equal(await sql("select player_name from commander_table_seats where table_number=1 and seat_number=1"),'New Player');
   assert.equal(await sql("select player_name from commander_seats where seat_number=1"),'New Player');
-  const expected={member_id:'00000000-0000-0000-0000-000000000010',player_name:'New Player',seated_at:'2026-12-13T04:00:00Z'};
+  const expected={sms_ready:true,member_id:'00000000-0000-0000-0000-000000000010',player_name:'New Player',seated_at:'2026-12-13T04:00:00Z'};
   const releases=await Promise.all([release(expected),release(expected)]);
   assert.equal(releases.filter(x=>x.released).length,1);
   assert.equal(await sql("select status from commander_table_seats where table_number=1 and seat_number=1"),'empty');
   assert.equal(await sql("select status from commander_seats where seat_number=1"),'empty');
   await reset();
   const sid='00000000-0000-0000-0000-000000000020';
-  const original={member_id:null,player_name:'Original',seated_at:'2026-12-13T02:00:00Z'};
+  const original={sms_ready:true,member_id:null,player_name:'Original',seated_at:'2026-12-13T02:00:00Z'};
   await sql(`insert into commander_table_sessions(id,venue_id,table_number,seat_number,status,player_name) values('${sid}',7,1,1,'active','Original'); update commander_table_seats set status='occupied',player_name='Original',seated_at='${original.seated_at}' where seat_number=1; update commander_seats set status='occupied',player_name='Original' where seat_number=1; create function fixture_reject_release() returns trigger language plpgsql as $$ begin raise exception 'Injected release failure'; end $$; create trigger fixture_reject_release before update on commander_table_seats for each row execute function fixture_reject_release();`);
   const ending=()=>sql(`select commander_end_session_with_seat('${sid}','tablet',7,'${JSON.stringify(original)}')`).then(JSON.parse);
   await assert.rejects(ending(),/Injected release failure/);
@@ -104,7 +105,7 @@ try {
   // must clear both, while automatic seat calls remain running-game only.
   await reset();
   await sql("update commander_games set status='waiting',current_players=1 where id='00000000-0000-0000-0000-000000000002'; update commander_table_seats set status='occupied',player_name='Waiting Player',seated_at='2026-12-13T02:00:00Z' where table_number=1 and seat_number=1; update commander_seats set status='occupied',player_name='Waiting Player' where game_id='00000000-0000-0000-0000-000000000002' and seat_number=1");
-  const waitingRelease=JSON.parse(await sql(`select commander_release_seat_occupancy(7,1,1,'waiting-vacancy','{"member_id":null,"player_name":"Waiting Player","seated_at":"2026-12-13T02:00:00Z"}')`));
+  const waitingRelease=JSON.parse(await sql(`select commander_release_seat_occupancy(7,1,1,'waiting-vacancy','{"sms_ready":true,"member_id":null,"player_name":"Waiting Player","seated_at":"2026-12-13T02:00:00Z"}')`));
   assert.equal(waitingRelease.released,true);
   assert.equal(waitingRelease.seat_call_claim.claimed,false);
   assert.equal(waitingRelease.seat_call_claim.reason,'no_running_game');
@@ -123,7 +124,28 @@ try {
   assert.equal(await sql('select count(*) from commander_seat_open_calls'),'0');
   await reset();await sql("insert into commander_venue_settings(venue_id,sms_notifications_enabled) values(7,true)");
   assert.equal((await call(1,'a')).entry.player_name,'First','explicit enabled flags preserve FIFO');
-  for(const migration of ['20261213043000_commander_seat_open_calls.sql','20261213044000_commander_automatic_seat_call_sms_opt_in.sql','20261213053000_commander_seat_open_call_privileges.sql']) {
+  // Server readiness is separate from room opt-in. Both missing and false
+  // must free the real chair without moving anybody's queue position/status.
+  for (const smsReady of [undefined,false]) {
+    await reset();
+    await sql("update commander_games set status='running',current_players=1; update commander_table_seats set status='occupied',player_name='Not Ready',seated_at='2026-12-13T02:00:00Z' where table_number=1 and seat_number=1; update commander_seats set status='occupied',player_name='Not Ready' where seat_number=1");
+    const snapshot={member_id:null,player_name:'Not Ready',seated_at:'2026-12-13T02:00:00Z',sms_ready:smsReady};
+    let released;
+    if(smsReady === undefined) {
+      await sql(`insert into commander_table_sessions(id,venue_id,table_number,seat_number,status,player_name) values('${sid}',7,1,1,'active','Not Ready')`);
+      const result=JSON.parse(await sql(`select commander_end_session_with_seat('${sid}','tablet',7,'${JSON.stringify(snapshot)}')`));
+      assert.equal(result.ended_session.status,'ended','missing readiness cannot block the original session end');
+      released=result.seat_release;
+    } else released=JSON.parse(await sql(`select commander_release_seat_occupancy(7,1,1,'not-ready','${JSON.stringify(snapshot)}')`));
+    assert.equal(released.released,true);
+    assert.deepEqual(released.seat_call_claim,{claimed:false,reason:'sms_provider_unconfigured'});
+    assert.equal(await sql("select status from commander_table_seats where table_number=1 and seat_number=1"),'empty');
+    assert.equal(await sql("select status from commander_seats where game_id='00000000-0000-0000-0000-000000000002' and seat_number=1"),'empty');
+    assert.equal(await sql("select current_players from commander_games where id='00000000-0000-0000-0000-000000000002'"),'0');
+    assert.equal(await sql("select count(*) from commander_waitlist where venue_id=7 and status='waiting'"),'2');
+    assert.equal(await sql('select count(*) from commander_seat_open_calls'),'0');
+  }
+  for(const migration of ['20261213043000_commander_seat_open_calls.sql','20261213044000_commander_automatic_seat_call_sms_opt_in.sql','20261213053000_commander_seat_open_call_privileges.sql','20261213060000_commander_seat_open_sms_readiness.sql']) {
     const liveProof=readFileSync('supabase/migrations/'+migration,'utf8').split('\n')[0].replace('-- @live-proof: ','');
     assert.equal(await sql('select '+liveProof),'t','the maintained canonical migration proof passes: '+migration);
   }

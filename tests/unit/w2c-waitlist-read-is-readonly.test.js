@@ -18,7 +18,7 @@ vi.mock('../../src/lib/commander/audit', () => ({ logAction: vi.fn(async () => {
 vi.mock('../../src/lib/commander/waitEstimate', async (orig) => ({ ...(await orig()), estimateWaitMinutes: () => 10, venueMinutesPerPosition: async () => 10 }));
 
 const timeoutSms = vi.hoisted(() => vi.fn(async () => ({ success: true })));
-vi.mock('../../src/lib/commander/twilio', () => ({ isTwilioConfigured: () => true, sendSMS: timeoutSms }));
+vi.mock('../../src/lib/commander/sms', () => ({ isSmsConfigured: () => true, sendSMS: timeoutSms }));
 
 const { default: venueList } = await import(process.env.W2C_WL_VENUE || '../../pages/api/waitlist/venue/[venueId].js');
 const { default: entry } = await import(process.env.W2C_WL_ID || '../../pages/api/waitlist/[id].js');

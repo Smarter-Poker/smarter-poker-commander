@@ -1,7 +1,8 @@
 import { describe,it,expect,vi,beforeEach } from 'vitest';
-const mocks=vi.hoisted(()=>({ deliver:vi.fn(),push:vi.fn() }));
+const mocks=vi.hoisted(()=>({ deliver:vi.fn(),push:vi.fn(),smsReady:true }));
 vi.mock('../../pages/api/waitlist/[id]/call',()=>({deliverClaimedSeatCall:mocks.deliver}));
 vi.mock('../../src/lib/commander/waitlistCallDelivery',()=>({withCallDelivery:async(_db,_venue,rows)=>rows.map(row=>({...row,call_delivery:{sms_status:'unknown'}}))}));
+vi.mock('../../src/lib/commander/sms',()=>({isSmsConfigured:()=>mocks.smsReady}));
 vi.mock('../../src/lib/commander/venuePush',()=>({sendVenuePush:mocks.push}));
 import { notifySeatOpened,seatVacancyKey,recoverSeatOpenCall,releaseSeatAndNotify,endSessionWithSeat } from '../../src/lib/commander/seatOpenCall';
 import { planSeatCallNotifications } from '../../src/lib/commander/seatCallNotify';
@@ -11,7 +12,7 @@ function db(claim,rowResult=row) {
  const query={update:vi.fn().mockReturnThis(),is:vi.fn().mockReturnThis(),select:vi.fn().mockReturnThis(),eq:vi.fn().mockReturnThis(),maybeSingle:vi.fn(async()=>({data:rowResult,error:null}))};
  return {rpc:vi.fn(async()=>({data:claim,error:null})),from:vi.fn(()=>query),query};
 }
-beforeEach(()=>{vi.clearAllMocks();mocks.deliver.mockResolvedValue({call_delivery:{sms_status:'unknown'}});mocks.push.mockResolvedValue(true);});
+beforeEach(()=>{vi.clearAllMocks();mocks.smsReady=true;mocks.deliver.mockResolvedValue({call_delivery:{sms_status:'unknown'}});mocks.push.mockResolvedValue(true);});
 describe('request-owned seat-open call delivery',()=>{
  it('delivers only a committed exact call, retaining pre-call cooldown inputs and guarded venue',async()=>{
   const before={...row,status:'waiting',last_called_at:null,call_count:0};
@@ -68,6 +69,22 @@ describe('request-owned seat-open call delivery',()=>{
   expect((await recoverSeatOpenCall(client,7,'session-a',args.staff,args.req)).sms_status).toBe('unknown');
   expect(client.rpc).toHaveBeenCalledTimes(1);
   expect(client.rpc.mock.calls[0][0]).toBe('commander_claim_seat_open_sms');
+ });
+ it('never advances fallback allocation without provider readiness, but preserves an existing unknown call',async()=>{
+  mocks.smsReady=false;
+  const client=db({claimed:true,reason:'called',entry:{},updated_entry:row});
+  expect(await notifySeatOpened(client,args)).toEqual({reason:'sms_provider_unconfigured',sms_status:'not_called'});
+  expect(client.rpc).not.toHaveBeenCalled();
+  expect(await notifySeatOpened(client,{...args,committedClaim:{claimed:true,updated_entry:row}})).toEqual({reason:'sms_provider_unconfigured',sms_status:'unknown'});
+  expect(mocks.deliver).not.toHaveBeenCalled();expect(client.rpc).not.toHaveBeenCalled();
+ });
+ it('passes service-owned readiness in both untimed and timed occupancy snapshots',async()=>{
+  mocks.smsReady=false;
+  const client=db({released:false});
+  await releaseSeatAndNotify(client,{...args,expected:{player_name:'Original',sms_ready:true}});
+  expect(client.rpc.mock.calls[0][1].p_expected).toMatchObject({player_name:'Original',sms_ready:false});
+  await endSessionWithSeat(client,{id:'s',venue_id:7},{player_name:'Original'},'staff');
+  expect(client.rpc.mock.calls[1][1].p_expected).toMatchObject({player_name:'Original',sms_ready:false});
  });
  it('keeps existing SMS disable/no-phone/cooldown rules',()=>{
   const plan=(settings,entry)=>planSeatCallNotifications({settings,entry,venueName:'Fixture',timeoutMinutes:5,nowMs:Date.parse('2026-12-13T04:00:00Z')});
