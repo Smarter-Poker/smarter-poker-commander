@@ -358,21 +358,27 @@ export default function TDRegisterPlayer() {
             ]);
             ensureQrFallbackInstalled();
             const tick = async () => {
-                if (!qrStreamRef.current || !qrVideoRef.current) return;
-                try {
-                    const decoded = await decodeQrFromSource(qrVideoRef.current);
-                    if (decoded?.ok && decoded.value) {
-                        stopCameraQrScan();
-                        const outcome = await scanMemberByQr(decoded.value);
-                        if (!outcome.matched && !outcome.terminal) {
-                            setMessage({ type: 'error', text: 'Member Card Not Found At This Club.' });
+                if (!qrStreamRef.current) return;
+                if (qrVideoRef.current && qrVideoRef.current.srcObject !== qrStreamRef.current) {
+                    qrVideoRef.current.srcObject = qrStreamRef.current;
+                    qrVideoRef.current.play().catch(() => {});
+                }
+                if (qrVideoRef.current && qrVideoRef.current.readyState >= 2) {
+                    try {
+                        const decoded = await decodeQrFromSource(qrVideoRef.current);
+                        if (decoded?.ok && decoded.value) {
+                            stopCameraQrScan();
+                            const outcome = await scanMemberByQr(decoded.value);
+                            if (!outcome.matched && !outcome.terminal) {
+                                setMessage({ type: 'error', text: 'Member Card Not Found At This Club.' });
+                            }
+                            return;
                         }
-                        return;
-                    }
-                } catch { /* keep scanning */ }
+                    } catch { /* keep scanning */ }
+                }
                 if (qrStreamRef.current) qrScanTimerRef.current = setTimeout(tick, 180);
             };
-            qrScanTimerRef.current = setTimeout(tick, 300);
+            qrScanTimerRef.current = setTimeout(tick, 180);
         } catch {
             stopCameraQrScan();
             setMessage({ type: 'error', text: 'Camera Access Denied. Use USB Scanner Or Search Below.' });
@@ -616,7 +622,7 @@ export default function TDRegisterPlayer() {
                 text: isAlternate
                     ? `${playerName} Added To The Alternates List. Field Is Full.`
                     : tableNumber && seatNumber
-                        ? `${playerName} ${reentryOf ? 'Re-Entered' : 'Registered'} — Auto-Added To Table ${tableNumber}, Seat ${seatNumber} — Awaiting Dealer Verification`
+                        ? `${playerName} ${reentryOf ? 'Re-Entered' : 'Registered'} - Auto-Added To Table ${tableNumber}, Seat ${seatNumber} - Awaiting Dealer Verification`
                         : `${playerName} ${reentryOf ? 'Re-Entered' : 'Registered'}${buyin > 0 ? `, $${buyin.toLocaleString()} Buy-In` : ''}`
             });
 
@@ -939,7 +945,7 @@ export default function TDRegisterPlayer() {
                                             border: '1px solid rgba(242, 247, 255, 0.45)',
                                             color: '#F2F7FF', fontSize: 12, fontWeight: 700, textAlign: 'center',
                                         }}>
-                                            Auto-Added To Table {lastResult.tableNumber}, Seat {lastResult.seatNumber} — Awaiting Dealer Verification
+                                            Auto-Added To Table {lastResult.tableNumber}, Seat {lastResult.seatNumber} - Awaiting Dealer Verification
                                         </span>
                                     </div>
                                 )}

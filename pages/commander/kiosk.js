@@ -40,6 +40,7 @@ import { formatPhone, titleCase } from '../../src/lib/commander/formatters';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, t } from '../../src/lib/commander/i18n';
 import { isWebNfcSupported, startNfcScan, parseCardPayload } from '../../src/lib/commander/nfcReader';
+import { attachWindowHardwareWedge, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
 import {
   buildEscPosReceipt,
   isDirectPrintSupported,
@@ -799,6 +800,11 @@ export default function MembershipKiosk() {
       ]);
       ensureQrFallbackInstalled();
       scanIntervalRef.current = setInterval(async () => {
+        if (!streamRef.current) return;
+        if (videoRef.current && videoRef.current.srcObject !== streamRef.current) {
+          videoRef.current.srcObject = streamRef.current;
+          videoRef.current.play().catch(() => {});
+        }
         if (!videoRef.current || videoRef.current.readyState < 2) return;
         try {
           const decoded = await decodeQrFromSource(videoRef.current);
@@ -808,12 +814,26 @@ export default function MembershipKiosk() {
             onDetected(decoded.value);
           }
         } catch { /* ignore transient frame errors */ }
-      }, 260);
+      }, 220);
     } catch {
       stopCamera();
       setScanError('Camera Access Denied. Please Use Scanner Or Type Card Number.');
     }
   };
+
+  // Standalone Bluetooth / USB hardware-wedge scanner support on Kiosk (PowerHost is excluded on /commander/kiosk)
+  const kioskWedgeHandlerRef = useRef(null);
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const detach = attachWindowHardwareWedge({
+      onScan: (parsed) => {
+        if (!isMemberCardScan(parsed)) return;
+        const code = parsed.code || parsed.raw;
+        if (code) kioskWedgeHandlerRef.current?.(code);
+      },
+    });
+    return () => detach();
+  }, [venueId]);
 
   // ── SCAN CARD: Check In ──
   const handleScanCheckIn = async (overrideCode) => {
@@ -1212,6 +1232,19 @@ export default function MembershipKiosk() {
       setScanError('Scan Failed. Please Try Again.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  kioskWedgeHandlerRef.current = (code) => {
+    if (submitting) return;
+    setScanQR(code);
+    if (mode === 'buy_time_scan') {
+      handleScanBuyTime(code);
+    } else if (mode === 'scan_join') {
+      handleScanJoinWaitlist(code);
+    } else if (mode === 'checkin_scan' || mode === 'checkin_pick' || mode === 'home') {
+      setMode('checkin_scan');
+      handleScanCheckIn(code);
     }
   };
 

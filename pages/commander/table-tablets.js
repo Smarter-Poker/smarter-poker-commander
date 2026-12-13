@@ -211,7 +211,7 @@ function formatTime(seconds) {
 export function getTimerColor(seconds) {
     if (seconds <= 0) return '#EF4444';
     if (seconds <= 300) return '#EF4444';   // < 5 min - red
-    if (seconds <= 900) return '#F59E0B';   // < 15 min - amber warning
+    if (seconds <= 900) return '#FCA5A5';   // < 15 min - low-time warning (SMARTERDESIGN alert frost)
     return '#1054AE';                       // normal cobalt
 }
 
@@ -2246,7 +2246,7 @@ const headers = { 'Content-Type': 'application/json' };
                                     borderRadius: sp(12, 6),
                                     padding: `${sp(5, 2)} ${sp(10, 4)} ${sp(5, 2)} ${sp(5, 2)}`,
                                     border: `2px solid ${isOccupied
-                                        ? (isPendingVerify ? 'rgba(245, 158, 11, 0.85)' : memberActive ? 'rgba(16, 84, 174,0.7)' : seat.taken?.membership_status ? 'rgba(239,68,68,0.5)' : 'rgba(16, 84, 174,0.5)')
+                                        ? (isPendingVerify ? 'rgba(239, 68, 68, 0.85)' : memberActive ? 'rgba(16, 84, 174,0.7)' : seat.taken?.membership_status ? 'rgba(239,68,68,0.5)' : 'rgba(16, 84, 174,0.5)')
                                         : 'rgba(62,64,66,0.6)'}`,
                                     backdropFilter: 'blur(6px)',
                                     minWidth: sp(isFullscreen ? 80 : 70, 30) }}>
@@ -2259,7 +2259,7 @@ const headers = { 'Content-Type': 'application/json' };
                                         ? 'var(--sd-cobalt, #1054AE)'
                                         : 'rgba(255,255,255,0.06)',
                                     border: `2px solid ${isOccupied
-                                        ? (isPendingVerify ? '#F59E0B' : memberActive ? '#1054AE' : seat.taken?.membership_status ? '#EF4444' : '#1054AE')
+                                        ? (isPendingVerify ? '#EF4444' : memberActive ? '#1054AE' : seat.taken?.membership_status ? '#EF4444' : '#1054AE')
                                         : 'rgba(62,64,66,0.5)'}`,
                                     overflow: 'visible' }}>
                                     {isOccupied ? (
@@ -2273,7 +2273,7 @@ const headers = { 'Content-Type': 'application/json' };
                                             position: 'absolute', top: -4, right: -4,
                                             width: sp(isFullscreen ? 22 : 18, 10), height: sp(isFullscreen ? 22 : 18, 10),
                                             borderRadius: '50%',
-                                            background: (seat.taken.missed_blinds >= 2) ? '#EF4444' : '#F59E0B',
+                                            background: (seat.taken.missed_blinds >= 2) ? '#EF4444' : '#1054AE',
                                             border: '2px solid #0A1829',
                                             display: 'flex', alignItems: 'center', justifyContent: 'center',
                                             fontSize: sp(isFullscreen ? 10 : 8, 6), fontWeight: 900, color: '#fff',
@@ -2298,7 +2298,7 @@ const headers = { 'Content-Type': 'application/json' };
                                         <div className="ca-seat__meta" style={{
                                             fontSize: sp(isFullscreen ? 12 : 11, 8),
                                             fontWeight: 700,
-                                            color: '#22C55E',
+                                            color: '#F2F7FF',
                                             fontFamily: 'monospace',
                                             lineHeight: 1.2 }}>
                                             {Number(seat.taken.current_chips).toLocaleString()} Chips
@@ -2321,9 +2321,9 @@ const headers = { 'Content-Type': 'application/json' };
                                                     borderRadius: sp(999, 999),
                                                     fontSize: sp(isFullscreen ? 10 : 9, 7),
                                                     fontWeight: 800,
-                                                    background: 'rgba(245, 158, 11, 0.2)',
-                                                    border: '1px solid rgba(245, 158, 11, 0.75)',
-                                                    color: '#F59E0B',
+                                                    background: 'rgba(239, 68, 68, 0.18)',
+                                                    border: '1px solid rgba(239, 68, 68, 0.75)',
+                                                    color: '#FCA5A5',
                                                     lineHeight: 1.2,
                                                     whiteSpace: 'nowrap' }}
                                             >
@@ -2359,7 +2359,7 @@ const headers = { 'Content-Type': 'application/json' };
                                     )}
                                     {/* Session Status (Paused / Meal Break only - never defaults unknown/tournament status) */}
                                     {isOccupied && (seat.taken?.session_status === 'paused' || seat.taken?.session_status === 'meal_break') && (
-                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), fontWeight: 700, color: '#F59E0B', lineHeight: 1.2 }}>
+                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), fontWeight: 700, color: '#FCA5A5', lineHeight: 1.2 }}>
                                             {seat.taken.session_status === 'paused' ? 'Paused' : 'Meal Break'}
                                         </div>
                                     )}

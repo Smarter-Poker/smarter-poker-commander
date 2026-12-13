@@ -348,8 +348,8 @@ describe('5. pages/commander/tablet/[tableNumber].js — Verification UX, Lazy Q
     expect(src).not.toContain("'#F2F7FF' : '#F2F7FF'");
     expect(src).toContain('useTabletOnlineStatus({\n        onReconnect:');
     expect(src).not.toContain("window.addEventListener('online', reconnect)");
-    expect(src).toContain('role="button"');
-    expect(src).toContain('tabIndex={isOccupied || !preview ? 0 : -1}');
+    expect(src).toContain("role={isPendingVerify ? 'group' : 'button'}");
+    expect(src).toContain('tabIndex={!isPendingVerify && (isOccupied || !preview) ? 0 : -1}');
   });
 });
 

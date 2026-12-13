@@ -344,7 +344,7 @@ describe('3. TableTabletModals Hardening (Cross-Table Move, Verify Active, 0-Chi
         seatCameraFacing: 'environment',
       }))
     );
-    expect(tournScanHtml).toContain('Scan Player QR — Register, Seat &amp; Verify');
+    expect(tournScanHtml).toContain('Scan Player QR - Register, Seat &amp; Verify');
     expect(tournScanHtml).toContain('Rear Camera (Switch To Front)');
     expect(tournScanHtml).toContain('Hardware Wedge Ready');
     expect(tournScanHtml).toContain('Seat &amp; Verify');
@@ -355,7 +355,7 @@ describe('3. TableTabletModals Hardening (Cross-Table Move, Verify Active, 0-Chi
         seatCameraFacing: 'user',
       }))
     );
-    expect(cashScanHtml).toContain('Scan Player QR — Seat &amp; Start Session');
+    expect(cashScanHtml).toContain('Scan Player QR - Seat &amp; Start Session');
     expect(cashScanHtml).toContain('Front Camera (Switch To Rear)');
   });
 
@@ -391,11 +391,11 @@ describe('4. table-tablets.js Pure Helpers, Recovery, Verification & Hardening C
     expect(formatOrdinal(121)).toBe('121st');
   });
 
-  it('getTimerColor returns red <= 5m, amber warning <= 15m (#F59E0B), and cobalt > 15m (#1054AE)', () => {
+  it('getTimerColor returns red <= 5m, alert warning <= 15m (#FCA5A5), and cobalt > 15m (#1054AE)', () => {
     expect(getTimerColor(0)).toBe('#EF4444');
     expect(getTimerColor(300)).toBe('#EF4444');
-    expect(getTimerColor(301)).toBe('#F59E0B');
-    expect(getTimerColor(900)).toBe('#F59E0B');
+    expect(getTimerColor(301)).toBe('#FCA5A5');
+    expect(getTimerColor(900)).toBe('#FCA5A5');
     expect(getTimerColor(901)).toBe('#1054AE');
   });
 

@@ -171,12 +171,12 @@ export default function TableTabletModals({
                                 return (
                                     <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
                                         {taken.current_chips != null && (
-                                            <span style={{ padding: '3px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700, background: 'rgba(34, 197, 94, 0.16)', border: '1px solid rgba(34, 197, 94, 0.5)', color: '#22C55E', fontFamily: 'monospace' }}>
+                                            <span style={{ padding: '3px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700, background: 'rgba(16, 84, 174, 0.22)', border: '1px solid rgba(16, 84, 174, 0.6)', color: '#F2F7FF', fontFamily: 'monospace' }}>
                                                 {Number(taken.current_chips).toLocaleString()} Chips
                                             </span>
                                         )}
                                         {pendingVerify && (
-                                            <span style={{ padding: '3px 10px', borderRadius: 999, fontSize: 12, fontWeight: 800, background: 'rgba(245, 158, 11, 0.18)', border: '1px solid rgba(245, 158, 11, 0.7)', color: '#F59E0B' }}>
+                                            <span style={{ padding: '3px 10px', borderRadius: 999, fontSize: 12, fontWeight: 800, background: 'rgba(239, 68, 68, 0.18)', border: '1px solid rgba(239, 68, 68, 0.7)', color: '#FCA5A5' }}>
                                                 Pending Verify
                                             </span>
                                         )}
@@ -255,7 +255,7 @@ export default function TableTabletModals({
                                                 onClick={() => { haptic('heavy'); onVerifyTournamentPlayer(showPlayerMenu); }}
                                                 style={{ width: '100%', minHeight: 50, justifyContent: 'flex-start', padding: '14px 16px', gap: 10, fontSize: 15, fontWeight: 800 }}
                                             >
-                                                <CheckCircle size={18} color="#22C55E" aria-hidden="true" />
+                                                <CheckCircle size={18} color="#F2F7FF" aria-hidden="true" />
                                                 <span>Verify Player Active</span>
                                             </SatinButton>
                                         )}
@@ -429,7 +429,7 @@ export default function TableTabletModals({
                         <div style={{ textAlign: 'center', marginBottom: 14, maxWidth: 440 }}>
                             <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'center' }}><ScanLine size={36} color="#1054AE" /></div>
                             <h3 style={{ fontSize: 20, fontWeight: 800, color: '#F2F7FF', margin: 0 }}>
-                                {isScannerTourn ? 'Scan Player QR — Register, Seat & Verify' : 'Scan Player QR — Seat & Start Session'}
+                                {isScannerTourn ? 'Scan Player QR - Register, Seat & Verify' : 'Scan Player QR - Seat & Start Session'}
                             </h3>
                             <p style={{ fontSize: 13, color: '#9FB3C8', margin: '6px 0 0' }}>
                                 Table {seatScanner.tableNumber} · Seat {seatScanner.seatNumber} · Use Camera, USB / Bluetooth Scanner, Or Enter Member Number Below

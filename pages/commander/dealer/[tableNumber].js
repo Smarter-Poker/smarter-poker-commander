@@ -19,7 +19,11 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import { AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, ShieldOff, Timer, Plus, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Users, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand, Radio, Wifi, WifiOff, MessageSquare } from 'lucide-react';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { startNfcScan, isWebNfcSupported, parseCardPayload } from '../../../src/lib/commander/nfcReader';
-import { HARDWARE_SCAN_EVENT } from '../../../src/lib/commander/hardwareWedge';
+import {
+  HARDWARE_SCAN_EVENT,
+  attachWindowHardwareWedge,
+  isMemberCardScan,
+} from '../../../src/lib/commander/hardwareWedge';
 import { supabase } from '../../../src/lib/supabase';
 import { subscribeTableSync } from '../../../src/lib/commander/tabletBroadcastClient';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
@@ -761,6 +765,8 @@ export default function DealerTablet() {
     setNfcListening(false);
   };
 
+  const [cameraFacingMode, setCameraFacingMode] = useState('user');
+
   const openScanner = (seatNum, { tournamentScan = false } = {}) => {
     setTournamentPlayerScanMode(Boolean(tournamentScan));
     setDealerScanMode(false);
@@ -811,7 +817,9 @@ export default function DealerTablet() {
     );
   };
 
-  const startCamera = async () => {
+  const startCamera = async (preferredFacing) => {
+    const targetFacing = preferredFacing || cameraFacingMode;
+    stopCamera();
     setScanError(''); setScannedMember(null);
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       setScanError('Camera Access Is Unavailable On This Device. Enter Member Code Or QR Below.');
@@ -821,11 +829,11 @@ export default function DealerTablet() {
       let stream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } }
+          video: { facingMode: { ideal: targetFacing }, width: { ideal: 640 }, height: { ideal: 480 } }
         });
       } catch {
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
+          video: { width: { ideal: 640 }, height: { ideal: 480 } }
         });
       }
       streamRef.current = stream;
@@ -835,9 +843,7 @@ export default function DealerTablet() {
       ]);
       ensureQrFallbackInstalled();
       detectorRef.current = decodeQrFromSource;
-      if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
       setScanning(true);
-      detectQR();
     } catch { setScanError('Camera Access Denied. Use Manual Entry Below.'); }
   };
 
@@ -860,7 +866,7 @@ export default function DealerTablet() {
         if (normalized) {
           stopCamera();
           stopNfc();
-          submitScannedPayload(normalized);
+          submitScannedPayloadRef.current(normalized);
           return;
         }
       }
@@ -870,22 +876,47 @@ export default function DealerTablet() {
     });
   };
 
-  // Hardware USB/Bluetooth QR wedge support whenever the dealer scanner modal is open
+  // Attach MediaStream reliably once <video> mounts after setScanning(true)
+  useEffect(() => {
+    if (!scanning || !streamRef.current || !videoRef.current) return undefined;
+    let cancelled = false;
+    const videoEl = videoRef.current;
+    videoEl.srcObject = streamRef.current;
+    videoEl.play().catch(() => {}).finally(() => {
+      if (!cancelled && streamRef.current) detectQR();
+    });
+    return () => { cancelled = true; };
+  }, [scanning]);
+
+  // Auto-start the tablet camera as soon as the Sit Player scanner opens
+  useEffect(() => {
+    if (!scannerOpen || scannedMember || scanLoading) return undefined;
+    startCamera();
+    return () => stopCamera();
+  }, [scannerOpen]);
+
+  // Hardware USB/Bluetooth QR wedge support on Dealer Tablet (both via PowerHost event and standalone wedge)
   // Uses submitScannedPayloadRef so dealerScanMode / tournamentMode never stale-close.
   useEffect(() => {
     if (!scannerOpen) return undefined;
-    const onHardwareScan = (event) => {
-      const parsed = event?.detail;
-      if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id')) return;
+    const handleParsed = (parsed) => {
+      if (!isMemberCardScan(parsed)) return false;
       const code = parsed.code || parsed.raw;
-      if (!code) return;
-      event.preventDefault();
+      if (!code) return false;
       stopCamera();
       stopNfc();
       submitScannedPayloadRef.current(code);
+      return true;
+    };
+    const onHardwareScan = (event) => {
+      if (handleParsed(event?.detail)) event.preventDefault();
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    const detachWedge = attachWindowHardwareWedge({ onScan: handleParsed });
+    return () => {
+      window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+      detachWedge();
+    };
   }, [scannerOpen]);
 
   // Dealer scan-in handler
@@ -2243,7 +2274,7 @@ export default function DealerTablet() {
                     </SatinButton>
                   ) : (
                     <SatinButton variant={seatVariant}
-                      aria-label={`Seat ${pos.seat} - ${player.player_name || 'Player'}${isPendingVerify ? ' - Pending Verify' : isMealBreak ? ' - Meal Break' : isPaused ? ' - Paused' : ''}`}
+                      aria-label={`Seat ${pos.seat} - ${player.player_name || 'Player'}${isPendingVerify ? ' - Awaiting Arrival Check' : isMealBreak ? ' - Meal Break' : isPaused ? ' - Paused' : ''}`}
                       style={isPendingVerify ? { borderColor: '#FCA5A5', boxShadow: '0 0 0 2px rgba(239,68,68,0.55)' } : undefined}
                       onPointerDown={() => {
                         if (tournamentMode) {
@@ -2704,10 +2735,23 @@ export default function DealerTablet() {
                           <div className="absolute inset-0 flex items-center justify-center pointer-events-none"><div className="w-48 h-48 border-2 border-[#1054AE] rounded-xl animate-pulse" /></div>
                         </div>
                         <p className="text-center text-sm text-[#BDD0E2]">Hold QR Code In View</p>
-                        <SatinButton variant="secondary" onClick={stopCamera} className="w-full py-2.5 text-[#BDD0E2] rounded-lg text-sm font-medium active:bg-[#1B3753]">Stop Camera</SatinButton>
+                        <div className="grid grid-cols-2 gap-2">
+                          <SatinButton
+                            variant="secondary"
+                            onClick={() => {
+                              const next = cameraFacingMode === 'user' ? 'environment' : 'user';
+                              setCameraFacingMode(next);
+                              startCamera(next);
+                            }}
+                            className="w-full py-2.5 text-[#F2F7FF] rounded-lg text-sm font-medium active:bg-[#1B3753]"
+                          >
+                            Flip Camera
+                          </SatinButton>
+                          <SatinButton variant="secondary" onClick={stopCamera} className="w-full py-2.5 text-[#BDD0E2] rounded-lg text-sm font-medium active:bg-[#1B3753]">Stop Camera</SatinButton>
+                        </div>
                       </div>
                     ) : (
-                      <button onClick={startCamera} className="w-full py-10 border-2 border-dashed border-[#445E77] rounded-xl flex flex-col items-center gap-3 active:border-[#1054AE]">
+                      <button onClick={() => startCamera()} className="w-full py-10 border-2 border-dashed border-[#445E77] rounded-xl flex flex-col items-center gap-3 active:border-[#1054AE]">
                         <Camera className="w-10 h-10 text-[#BDD0E2]" />
                         <span className="text-sm font-medium text-[#F2F7FF]">Open Camera To Scan</span>
                       </button>

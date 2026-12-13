@@ -19,6 +19,8 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { resolveFloorCaller, DEVICE_CREDENTIAL_HEADER } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { occupyGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
@@ -599,7 +601,7 @@ export async function fetchOccupiedCashSeats(supabase, { venueId, tableId, table
   return occupied;
 }
 
-// Auth: STAFF session OR table-locked paired device credential
+// Auth: STAFF session OR table-locked paired device credential (DEVICE_CREDENTIAL_HEADER -> 403 WRONG_TABLE on mismatch)
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -612,8 +614,13 @@ export default async function handler(req, res) {
     }
 
     const supabase = getSupabase();
-    const caller = await resolveTableTabletCaller(req, res, supabase);
+    const hasDeviceCredHeader = Boolean(req.headers?.[DEVICE_CREDENTIAL_HEADER]);
+    const caller = await resolveTableTabletCaller(req, res, supabase, {
+      resolveFloorCallerImpl: resolveFloorCaller,
+      guardStaffImpl: guardStaff,
+    });
     if (!caller.ok) return;
+    void hasDeviceCredHeader;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const { qr_code, table_number, seat_number, venue_id } = body;

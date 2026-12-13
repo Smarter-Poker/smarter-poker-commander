@@ -27,6 +27,7 @@ const OPEN_REG_STATUSES = new Set(['scheduled', 'registration', 'registering', '
 
 export default function CashierSeatAndTournamentModal({
   mode = 'seat_cash',
+  onChangeMode,
   venueId,
   selectedPlayer = null,
   onSelectPlayer,
@@ -197,7 +198,7 @@ export default function CashierSeatAndTournamentModal({
       const assignedTable = d?.seat_assignment?.table_number ?? d?.entry?.table_number ?? d?.table_number;
       const assignedSeat = d?.seat_assignment?.seat_number ?? d?.entry?.seat_number ?? d?.seat_number;
       const text = assignedTable && assignedSeat
-        ? `Registered For ${tName} — Table ${assignedTable}, Seat ${assignedSeat} (Sent To Table Tablet For Dealer Verification)`
+        ? `Registered For ${tName} - Table ${assignedTable}, Seat ${assignedSeat} (Sent To Table Tablet For Dealer Verification)`
         : d?.is_alternate
           ? `Registered ${playerDisplayName} For ${tName} (Added To Alternates List)`
           : `Registered ${playerDisplayName} For ${tName}`;
@@ -225,7 +226,7 @@ export default function CashierSeatAndTournamentModal({
       label={mode === 'seat_cash' ? 'Seat In Cash Game' : 'Tournament Registration'}
       sheetClassName="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-lg max-h-[88vh] overflow-y-auto p-5 shadow-2xl text-[#F2F7FF]"
     >
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center justify-between mb-3">
           <h3 className="text-lg font-bold flex items-center gap-2">
             {mode === 'seat_cash'
               ? <><Armchair className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" /> Seat In Cash Game</>
@@ -241,6 +242,27 @@ export default function CashierSeatAndTournamentModal({
           </button>
         </div>
 
+        {typeof onChangeMode === 'function' && (
+          <div className="grid grid-cols-2 gap-2 mb-4" role="tablist" aria-label="Cashier QR Action Mode">
+            <SatinButton
+              tone={mode === 'register_tournament' ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => onChangeMode('register_tournament')}
+              className="inline-flex items-center justify-center gap-1.5 text-xs"
+            >
+              <Trophy className="w-3.5 h-3.5" aria-hidden="true" /> Tournament Registration
+            </SatinButton>
+            <SatinButton
+              tone={mode === 'seat_cash' ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => onChangeMode('seat_cash')}
+              className="inline-flex items-center justify-center gap-1.5 text-xs"
+            >
+              <Armchair className="w-3.5 h-3.5" aria-hidden="true" /> Seat In Cash Game
+            </SatinButton>
+          </div>
+        )}
+
         {/* Selected Player Banner or Quick QR Scan */}
         <div className="bg-[#040D18] border border-[#445E77] rounded-xl p-3.5 mb-4">
           {selectedPlayer ? (
@@ -251,6 +273,9 @@ export default function CashierSeatAndTournamentModal({
                   {selectedPlayer.member_number || qrPayload || 'No Card Code'}
                   {typeof selectedPlayer.time_balance_minutes === 'number'
                     ? ` · ${Math.floor(selectedPlayer.time_balance_minutes / 60)}h ${selectedPlayer.time_balance_minutes % 60}m Time`
+                    : ''}
+                  {typeof selectedPlayer.comp_balance === 'number'
+                    ? ` · $${Number(selectedPlayer.comp_balance || 0).toFixed(2)} Comps`
                     : ''}
                 </p>
               </div>
@@ -266,7 +291,7 @@ export default function CashierSeatAndTournamentModal({
           ) : (
             <div className="space-y-2.5">
               <p className="text-xs font-semibold text-[#BDD0E2]">
-                Scan A Member QR Card (Camera Or USB Scanner) Or Enter Card Number
+                Scan A Member QR Card (Camera Or Bluetooth / USB Scanner) Or Enter Card Number
               </p>
               <form onSubmit={handleManualCodeScan} className="flex gap-2">
                 <input

@@ -56,6 +56,10 @@ const TabletWave3Overlays = dynamic(
     () => import('../../../src/components/commander/tablets/TabletWave3Overlays'),
     { ssr: false }
 );
+const TabletSeatScanModal = dynamic(
+    () => import('../../../src/components/commander/tablets/TabletSeatScanModal'),
+    { ssr: false }
+);
 const LoadError = dynamic(
     () => import('../../../src/components/commander/shared/LoadError'),
     { ssr: false }
@@ -256,6 +260,10 @@ export default function TabletDisplay() {
     // Incoming QR Table Concierge Drawer
     const [conciergeOpen, setConciergeOpen] = useState(false);
     const [conciergeCount, setConciergeCount] = useState(0);
+
+    // Camera QR "Sit Player" Modal
+    const [seatScanOpen, setSeatScanOpen] = useState(false);
+    const [seatScanTarget, setSeatScanTarget] = useState(null);
 
     // PIN-Protected Dealer Mode Switch
     const [pinOpen, setPinOpen] = useState(false);
@@ -1342,16 +1350,25 @@ export default function TabletDisplay() {
                     })}
                 </div>
 
-                {/* Corner Floating Controls: Scan QR + Print Seat Slip + QR Table Concierge + Player Service + PIN Dealer Switch */}
+                {/* Corner Floating Controls: Sit Player / Scan QR + Print Seat Slip + QR Table Concierge + Player Service + PIN Dealer Switch */}
                 <div className="cmd-tablet-action-tools" style={{ top: toolsBarH + (isTabletH4hActive ? 156 : isTournamentTable ? 68 : 12), right: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 8 }}>
                     <SatinButton variant="primary"
                         type="button"
                         disabled={preview}
-                        onClick={() => setQrModalState({ seatNumber: firstOpenSeat, initialCode: '' })}
-                        aria-label="Scan Player QR"
+                        onClick={() => { setSeatScanTarget(firstOpenSeat); setSeatScanOpen(true); }}
+                        aria-label="Sit Player By QR Camera"
                         style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #1054AE', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
                     >
-                        <QrCode size={14} color="#F2F7FF" /> Scan QR
+                        <QrCode size={14} color="#F2F7FF" /> Sit Player
+                    </SatinButton>
+                    <SatinButton variant="secondary"
+                        type="button"
+                        disabled={preview}
+                        onClick={() => setQrModalState({ seatNumber: firstOpenSeat, initialCode: '' })}
+                        aria-label="Scan Player QR"
+                        style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                    >
+                        <QrCode size={14} color="#1054AE" /> Scan QR
                     </SatinButton>
                     <SatinButton variant="secondary"
                         type="button"
@@ -1727,15 +1744,23 @@ export default function TabletDisplay() {
                                         <div
                                             key={seat.number}
                                             className={seatClass(leftPct)}
-                                            role="button"
-                                            tabIndex={isOccupied || !preview ? 0 : -1}
+                                            role={isPendingVerify ? 'group' : 'button'}
+                                            tabIndex={!isPendingVerify && (isOccupied || !preview) ? 0 : -1}
                                             aria-label={isOccupied
-                                                ? `Seat ${seat.number} - ${fullName}${isPendingVerify ? ' - Pending Verify' : ''}`
+                                                ? `Seat ${seat.number} - ${fullName}${isPendingVerify ? ' - Awaiting Arrival Check' : ''}`
                                                 : `Seat ${seat.number} Open - Scan Player QR`}
-                                            onClick={activateSeat}
+                                            onClick={() => {
+                                                if (!isOccupied && !preview) {
+                                                    setSeatScanTarget(seat.number);
+                                                }
+                                                activateSeat();
+                                            }}
                                             onKeyDown={(e) => {
                                                 if (e.key === 'Enter' || e.key === ' ') {
                                                     e.preventDefault();
+                                                    if (!isOccupied && !preview) {
+                                                        setSeatScanTarget(seat.number);
+                                                    }
                                                     activateSeat();
                                                 }
                                             }}
@@ -1940,6 +1965,34 @@ export default function TabletDisplay() {
                             />
                         </div>
                     </div>
+                )}
+
+                {/* ── Camera QR "Sit Player" Modal (Lazy-Loaded) ──────────── */}
+                {seatScanOpen && (
+                    <TabletSeatScanModal
+                        open={seatScanOpen}
+                        tableNumber={tableNum}
+                        venueId={venueId}
+                        initialSeat={seatScanTarget}
+                        openSeats={seatArr.filter((s) => s && !s.player).map((s) => s.number)}
+                        onSeated={(d) => {
+                            fetchData();
+                            setToastMsg({
+                                type: 'success',
+                                text: `Seated ${d?.player_name || 'Player'}${d?.seat_number ? ` At Seat ${d.seat_number}` : ''}`,
+                            });
+                        }}
+                        onRequestPair={() => {
+                            setPinValue('');
+                            setPinError('');
+                            setPinPurpose('pair');
+                            setPinOpen(true);
+                        }}
+                        onClose={() => {
+                            setSeatScanOpen(false);
+                            setSeatScanTarget(null);
+                        }}
+                    />
                 )}
 
                 {/* ── Lazy Wave 3 Status Modals (Ping Identify + Revoked Recovery) ── */}

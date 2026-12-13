@@ -89,6 +89,7 @@ export function denyWrongDeviceTable(res, caller, targetTableNumber) {
   ) {
     res.status(403).json({
       success: false,
+      code: 'WRONG_TABLE',
       error: {
         code: 'TABLE_MISMATCH',
         message: 'Device Credential Is Locked To Another Table',
@@ -118,14 +119,16 @@ export async function resolveTableTabletCaller(req, res, supabase, options = {})
     res.setHeader('Cache-Control', 'private, no-store');
   }
 
-  let caller = await resolveFloorCaller(req, supabase);
+  const floorCallerFn = options.resolveFloorCallerImpl || resolveFloorCaller;
+  const staffGuardFn = options.guardStaffImpl || guardStaff;
+  let caller = await floorCallerFn(req, supabase);
 
   // Compatibility bridge for unit test suites that mock `guardStaff` without
   // supplying `x-staff-session` headers (in production, `guardStaff` delegates
   // to `verifyStaffSession` and fails closed returning null when no valid
   // `x-staff-session` header is present).
   const hasDeviceHeader = Boolean(readHeaderCaseInsensitive(req, DEVICE_CREDENTIAL_HEADER));
-  if (!hasDeviceHeader && caller.kind === 'none' && typeof guardStaff === 'function') {
+  if (!hasDeviceHeader && caller.kind === 'none' && typeof staffGuardFn === 'function') {
     const safeReq = req?.headers ? req : { ...(req || {}), headers: {} };
     const probeRes = {
       headersSent: false,
@@ -134,7 +137,7 @@ export async function resolveTableTabletCaller(req, res, supabase, options = {})
       json() { this.headersSent = true; return this; },
     };
     try {
-      const mockedStaff = await guardStaff(safeReq, probeRes);
+      const mockedStaff = await staffGuardFn(safeReq, probeRes);
       if (mockedStaff && typeof mockedStaff === 'object' && mockedStaff.venue_id !== undefined) {
         caller = { kind: 'staff', staff: mockedStaff, venue_id: mockedStaff.venue_id };
       }
