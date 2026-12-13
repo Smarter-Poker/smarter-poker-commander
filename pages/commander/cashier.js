@@ -665,7 +665,7 @@ export default function Cashier() {
       if (scanRes.ok) {
         const scannedMember = apiData(scanJson).member;
         if (scanJson?.success && scannedMember) {
-          selectMember(scannedMember);
+          selectMember(scannedMember, { fromQrScan: true });
           return;
         }
       }
@@ -703,7 +703,7 @@ export default function Cashier() {
   }, [venueId]);
 
   // Select a member from search results or scan
-  const selectMember = (member) => {
+  const selectMember = (member, { fromQrScan = false } = {}) => {
     if (member._is_staff && member._staff_id === member.id && !member.member_number) {
       setMessage({ type: 'error', text: 'This Staff Record Has No Linked Member Card' });
       return;
@@ -742,6 +742,16 @@ export default function Cashier() {
     else if (pendingModalRef.current === 'membership') {
       setSelectedTier(null);
       setShowMembership(true);
+    } else if (
+      fromQrScan
+      && !showBuyIn
+      && !showAddTime
+      && !showMembership
+      && !cageOpMode
+      && !seatOrTournMode
+    ) {
+      // QR scan on Cashier pulls the player's account and opens Tournament Registration immediately
+      setSeatOrTournMode('register_tournament');
     }
     pendingModalRef.current = null;
   };
@@ -1934,6 +1944,7 @@ export default function Cashier() {
         {seatOrTournMode && (
           <CashierSeatAndTournamentModal
             mode={seatOrTournMode}
+            onChangeMode={setSeatOrTournMode}
             venueId={venueId}
             selectedPlayer={selectedPlayer}
             onSelectPlayer={selectMember}

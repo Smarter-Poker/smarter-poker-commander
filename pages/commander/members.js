@@ -601,19 +601,20 @@ export default function MembersPage() {
       }
       const scanned = apiData(json).member;
       if (scanned) {
+        setShowScanModal(false);
         setSearchInput('');
         setSearch('');
-        setToast({ type: 'success', text: `Checked In ${scanned.first_name || ''} ${scanned.last_name || ''}`.trim() });
-        openMemberDetail(scanned);
+        setToast({ type: 'success', text: `Opening ${scanned.first_name || ''} ${scanned.last_name || ''}`.trim() });
         fetchMembers();
         broadcastChange('members');
+        router.push(`/commander/members/${encodeURIComponent(scanned.id)}`);
       }
     } catch {
       setToast({ type: 'error', text: 'Scan Failed. Please Try Again.' });
     } finally {
       setWedgeScanning(false);
     }
-  }, [venueId, openMemberDetail, fetchMembers]);
+  }, [venueId, fetchMembers, router]);
 
   // Scan-anywhere hardware wedge listener on Members Desk (pulls up account info directly)
   useEffect(() => {
@@ -656,6 +657,14 @@ export default function MembersPage() {
     e.preventDefault();
     await scanMemberByCode(raw);
   };
+
+  const handleScanMemberFound = useCallback((m) => {
+    if (!m?.id) return;
+    setShowScanModal(false);
+    setSearchInput('');
+    setSearch('');
+    router.push(`/commander/members/${encodeURIComponent(m.id)}`);
+  }, [router]);
 
   // ScanMemberModal real action callbacks
   const handleScanCheckIn = useCallback(async (m) => {
@@ -1329,6 +1338,7 @@ export default function MembersPage() {
           isOpen={showScanModal}
           onClose={() => setShowScanModal(false)}
           venueId={venueId}
+          onMemberFound={handleScanMemberFound}
           onCheckIn={handleScanCheckIn}
           onAddToWaitlist={handleScanWaitlist}
           onViewProfile={handleScanViewProfile}

@@ -14,6 +14,7 @@
  *  9. Role Matrix (admin allowed on drawing.draw / drawing.pay / award.pay, floor refused on leaderboard.entries & money actions)
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { businessDateKey } from '../../src/lib/commander/businessDate';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 import { resetWithExtras } from './helpers/cmdbHarness';
 import { installDeskPatch } from './helpers/cmdRpcHarness';
@@ -793,7 +794,7 @@ describe('8. Close-Day Promo & Jackpot Tie-Out', () => {
 
     const startIso = new Date(Date.now() - 3600000).toISOString();
     const endIso = new Date(Date.now() + 3600000).toISOString();
-    const todayKey = new Date().toISOString().slice(0, 10);
+    const todayKey = businessDateKey(new Date(), 'America/Chicago', 0);
 
     const tieOut = await computeDayPromotionsTieOut(harness.client(), VENUE, todayKey, {
       timeZone: 'America/Chicago',
