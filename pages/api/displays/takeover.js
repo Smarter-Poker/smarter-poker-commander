@@ -225,7 +225,7 @@ export default async function handler(req, res) {
 
     const staff =
       req.method === 'GET'
-        ? await resolveTvOrStaffRead(req, res, getSupabase())
+        ? await resolveTvOrStaffRead(req, res, getSupabase)
         : await guardManager(req, res);
     if (!staff) return;
 

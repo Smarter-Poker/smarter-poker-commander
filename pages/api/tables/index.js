@@ -76,7 +76,7 @@ export default async function handler(req, res) {
     // without verifying anything - the table list embeds occupied seats with
     // player_name, so any venue's floor and seated players were public.
     const _authResult = req.method === 'GET'
-      ? await resolveTvOrStaffRead(req, res, getSupabase())
+      ? await resolveTvOrStaffRead(req, res, getSupabase)
       : await guardStaff(req, res);
     if (!_authResult) return;
 

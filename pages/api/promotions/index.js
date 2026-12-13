@@ -59,7 +59,7 @@ export default async function handler(req, res) {
 
     const isTvAllowedRead = req.method === 'GET' && req.query?.resource !== 'settings';
     const _g = isTvAllowedRead
-      ? await resolveTvOrStaffRead(req, res, getSupabase())
+      ? await resolveTvOrStaffRead(req, res, getSupabase)
       : await guardStaff(req, res);
     if (!_g) return;
 

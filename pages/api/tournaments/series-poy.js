@@ -52,7 +52,7 @@ export default async function handler(req, res) {
       });
     }
 
-    const staff = await resolveTvOrStaffRead(req, res, getSupabase());
+    const staff = await resolveTvOrStaffRead(req, res, getSupabase);
     if (!staff) return;
 
     const venueId = firstQueryParam(req.query.venue_id || req.query.venueId) || staff.venue_id;

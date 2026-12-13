@@ -33,7 +33,7 @@ export default async function handler(req, res) {
     // without verifying anything - the league list (organizer ids, member
     // venues, prize pools) was public.
     const _g = req.method === 'GET'
-      ? await resolveTvOrStaffRead(req, res, getSupabase())
+      ? await resolveTvOrStaffRead(req, res, getSupabase)
       : await guardStaff(req, res);
     if (!_g) return;
     res.setHeader('Cache-Control', 'private, no-store');

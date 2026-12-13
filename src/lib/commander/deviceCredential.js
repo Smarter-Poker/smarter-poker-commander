@@ -541,7 +541,7 @@ export async function resolveFloorCaller(req, supabase) {
  *   - Returned device caller carries `{ venue_id, role: 'tv_display', isDeviceCredential: true, device }`
  *     so `denyCrossVenue` enforces venue isolation and staff role guards fail closed.
  */
-export async function resolveTvOrStaffRead(req, res, supabase, { allowTablet = false } = {}) {
+export async function resolveTvOrStaffRead(req, res, supabaseOrFactory, { allowTablet = false } = {}) {
   if (req?.method !== 'GET') {
     return guardStaff(req, res);
   }
@@ -550,6 +550,7 @@ export async function resolveTvOrStaffRead(req, res, supabase, { allowTablet = f
     return guardStaff(req, res);
   }
 
+  const supabase = typeof supabaseOrFactory === 'function' ? supabaseOrFactory() : supabaseOrFactory;
   const caller = await resolveFloorCaller(req, supabase);
   if (caller.kind === 'staff') {
     return caller.staff;

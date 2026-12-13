@@ -34,6 +34,7 @@ vi.mock('@supabase/auth-helpers-nextjs', () => ({
 
 import {
   DEVICE_CREDENTIAL_HEADER,
+  resolveTvOrStaffRead,
   signDeviceCredential,
 } from '../../src/lib/commander/deviceCredential';
 import {
@@ -627,5 +628,51 @@ describe('3. Instant Realtime Broadcast Contract (Client ack: true + Server HTTP
     expect(read('pages/api/displays/[deviceId]/config.js')).toContain('broadcastTvSignalServer(');
     expect(read('pages/api/displays/takeover.js')).toContain('broadcastTvSignalServer(');
     expect(read('pages/api/displays/slides.js')).toContain('broadcastTvSignalServer(');
+  });
+
+  it('resolveTvOrStaffRead rejects unsigned staff sessions with 401 WITHOUT eagerly invoking getSupabase()', async () => {
+    const throwingFactory = vi.fn(() => {
+      throw new Error('SUPABASE_SERVICE_ROLE_KEY missing');
+    });
+    let statusCode = 0;
+    let body = null;
+    const res = {
+      status(code) { statusCode = code; return this; },
+      json(payload) { body = payload; return this; },
+      setHeader() {},
+    };
+    const staff = await resolveTvOrStaffRead(
+      { method: 'GET', headers: { 'x-staff-session': JSON.stringify({ venue_id: 42, role: 'manager' }) } },
+      res,
+      throwingFactory
+    );
+    expect(staff).toBeNull();
+    expect(statusCode).toBe(401);
+    expect(body?.success).toBe(false);
+    expect(throwingFactory).not.toHaveBeenCalled();
+
+    // Ensure no API route calls resolveTvOrStaffRead(..., getSupabase()) eagerly
+    for (const rel of [
+      'pages/api/settings.js',
+      'pages/api/displays/takeover.js',
+      'pages/api/displays/room-board.js',
+      'pages/api/displays/slides.js',
+      'pages/api/waitlist/index.js',
+      'pages/api/tables/index.js',
+      'pages/api/high-hands/index.js',
+      'pages/api/promotions/index.js',
+      'pages/api/announcements.js',
+      'pages/api/dealers/index.js',
+      'pages/api/dealers/rotations.js',
+      'pages/api/dealers/push-string.js',
+      'pages/api/leaderboards/index.js',
+      'pages/api/leaderboards/[id]/entries.js',
+      'pages/api/leagues/index.js',
+      'pages/api/leagues/[id]/standings.js',
+      'pages/api/tournaments/series-poy.js',
+      'pages/api/members/hours.js',
+    ]) {
+      expect(read(rel)).not.toMatch(/resolveTvOrStaffRead\([^)]*getSupabase\(\)/);
+    }
   });
 });

@@ -56,7 +56,7 @@ export default async function handler(req, res) {
     // Staff auth is required on writes; paired Wall TV kiosks may perform scoped,
     // PII-redacted GET reads of the live active waitlist board.
     const _authResult = req.method === 'GET'
-      ? await resolveTvOrStaffRead(req, res, getSupabase())
+      ? await resolveTvOrStaffRead(req, res, getSupabase)
       : await guardStaff(req, res);
     if (!_authResult) return;
 

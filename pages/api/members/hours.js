@@ -34,7 +34,7 @@ export default async function handler(req, res) {
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
-      const _g = await resolveTvOrStaffRead(req, res, getSupabase()); if (!_g) return;
+      const _g = await resolveTvOrStaffRead(req, res, getSupabase); if (!_g) return;
 
       res.setHeader('Cache-Control', 'private, no-store');
 
