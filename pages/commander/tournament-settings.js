@@ -794,7 +794,7 @@ export default function TournamentSettingsPage() {
                         <TemplateComparison templates={[...venueTemplates, ...library]} onLaunch={openLaunchModal} />
                     )}
                     {tab === 'library' && (
-                        <TemplateGallery templates={library} onLaunch={openLaunchModal} onEdit={openCreateTemplate} onPrint={handlePrintTemplate} />
+                        <TemplateGallery templates={library} onLaunch={openLaunchModal} onEdit={openCreateTemplate} />
                     )}
                     {tab === 'venue' && !templatesError && (templatesLoading
                         ? <div role="status" className="text-center p-6">Loading Venue Templates…</div>
@@ -946,6 +946,8 @@ export default function TournamentSettingsPage() {
                                 <X className="w-4 h-4" />
                             </SatinButton>
                         </div>
+
+                        {!review && <SatinButton onClick={() => handlePrintTemplate(launchTemplate)}>Print Structure Sheet</SatinButton>}
 
                         {review ? <TournamentSetupReview template={launchTemplate} form={launchForm} timeZone={timeZone}
                             presetName={clockPresets.find(p => String(p.id) === String(launchForm.clock_preset_id))?.name}

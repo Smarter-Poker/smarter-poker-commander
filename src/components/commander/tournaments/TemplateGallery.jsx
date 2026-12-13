@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Edit2, Layers, Lock, Play, Printer, Search, SlidersHorizontal, Star, Trash2, Unlock } from 'lucide-react';
+import { Edit2, Layers, Lock, Play, Printer, Search, SlidersHorizontal, Star, Trash2, Unlock } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import { GAME_VARIANTS, TEMPLATE_CATEGORIES, TOURNAMENT_TYPES, formatChips } from './tournamentTemplates';
 import { cardArt, cardFormat, cardGame, cardTitle, matchingTemplates } from './templateCatalog';
@@ -8,6 +8,9 @@ import { normalizeStructure } from '../../../lib/commander/structureValidation';
 import styles from './TemplateGallery.module.css';
 
 const PAGE_SIZE = 4;
+const dollars = new Intl.NumberFormat('en-US', {
+    style: 'currency', currency: 'USD', minimumFractionDigits: 0, maximumFractionDigits: 2,
+});
 const ASSETS = (process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '') + '/images/commander/template-gallery/';
 
 function Card({ template, venue, onLaunch, onEdit, onDelete, onPrint, onFavorite, onLock }) {
@@ -20,11 +23,13 @@ function Card({ template, venue, onLaunch, onEdit, onDelete, onPrint, onFavorite
     const min = Math.min(...durations);
     const max = Math.max(...durations);
     const stack = Number(template.starting_chips);
-    const opening = Number(levels[0]?.big_blind);
+    const format = template.tournament_type === 'bounty' && Number(template.bounty_amount) > 0
+        ? dollars.format(template.bounty_amount) + ' Knockout'
+        : cardFormat(template);
     const stats = [
+        ['Buy-In + Fee', dollars.format(template.buyin_amount || 0) + ' + ' + dollars.format(template.buyin_fee || 0)],
         ['Stack', stack ? formatChips(stack) : 'N/A'],
-        ['Depth', opening > 0 && stack ? Math.round(stack / opening) + ' BB' : 'N/A'],
-        ['Level Time', durations.length ? (min === max ? min : min + '–' + max) + ' Min' : 'N/A'],
+        ['Level Time', durations.length ? (min === max ? min : min + '–' + max) + ' min' : 'N/A'],
     ];
     return <article aria-label={title} className={styles.frame}>
         <SatinPanel className={styles.card}>
@@ -33,8 +38,12 @@ function Card({ template, venue, onLaunch, onEdit, onDelete, onPrint, onFavorite
                 <div className={styles.copy}>
                     <div className={styles.game}>{cardGame(template)}</div>
                     <h2 className={title.length > 23 ? styles.longTitle : undefined}>{title}</h2>
-                    <div className={styles.format}>{cardFormat(template)}</div>
+                    <div className={styles.format}>
+                        {format}{levels.length > 0 && <> · {levels.length} Levels</>}
+                    </div>
                 </div>
+                <button type="button" className={styles.sceneLink} aria-label={'Set Up ' + title}
+                    onClick={() => onLaunch(template)} />
             </div>
             <dl className={styles.stats}>
                 {stats.map(([label, value]) => <div key={label}>
@@ -50,8 +59,6 @@ function Card({ template, venue, onLaunch, onEdit, onDelete, onPrint, onFavorite
                     {venue ? 'Edit' : 'Customize'}
                 </SatinButton>
                 <SatinButton onClick={() => onEdit(template, true)}><Layers aria-hidden="true" />Levels</SatinButton>
-                <SatinButton className={styles.print} aria-label="Print Structure Sheet" title="Print Structure Sheet"
-                    onClick={() => onPrint(template)}><Printer aria-hidden="true" /></SatinButton>
             </div>
             {venue && <div className={styles.venueTools}>
                 <div className="flex-1">
@@ -67,6 +74,8 @@ function Card({ template, venue, onLaunch, onEdit, onDelete, onPrint, onFavorite
                 <SatinButton aria-label={lock} title={lock} pressed={Boolean(template.is_locked)} onClick={() => onLock(template)}>
                     {template.is_locked ? <Lock aria-hidden="true" /> : <Unlock aria-hidden="true" />}
                 </SatinButton>
+                <SatinButton aria-label="Print Structure Sheet" title="Print Structure Sheet"
+                    onClick={() => onPrint(template)}><Printer aria-hidden="true" /></SatinButton>
                 <SatinButton variant="danger" aria-label={'Delete ' + title} onClick={() => onDelete(template)}>
                     <Trash2 aria-hidden="true" />
                 </SatinButton>
@@ -123,13 +132,11 @@ export default function TemplateGallery({ templates, venue, ...actions }) {
             </>}
         </SatinPanel>}
         {total > 1 && <nav className={styles.pager} aria-label="Template Pages">
-            <SatinButton aria-label="Previous Page" disabled={page === 1} onClick={() => go(page - 1)}><ChevronLeft /></SatinButton>
             {pages.map((n, i) => <span key={n}>
                 {n > pages[i - 1] + 1 && <span aria-hidden="true">…</span>}
                 <SatinButton variant={page === n ? 'primary' : 'ghost'} aria-label={'Page ' + n}
                     aria-current={page === n ? 'page' : undefined} onClick={() => go(n)}>{n}</SatinButton>
             </span>)}
-            <SatinButton aria-label="Next Page" disabled={page === total} onClick={() => go(page + 1)}><ChevronRight /></SatinButton>
         </nav>}
     </section>;
 }
