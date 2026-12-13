@@ -94,7 +94,7 @@ export function routeForPageFile(file) {
  * The id is the SatinDialog `id` prop, rendered as data-satin-dialog.
  */
 export const SATIN_DIALOG_IDS = {
-  'tournament-template-editor': 'pages/commander/tournament-settings.js',
+  'tournament-manager-details': 'pages/commander/tournaments/index.js',
   'confirm-action': 'src/components/commander/shared/ConfirmSheet.jsx',
   'staff-pin-verify': 'src/components/commander/shared/StaffPinModal.jsx',
   'accounting-account-map': 'src/components/commander/exports/AccountingConnections.jsx',
@@ -162,6 +162,7 @@ export const SATIN_DIALOG_IDS = {
   'comps-rate-editor': 'src/components/commander/comps/tabs/CompsModals.jsx',
   'high-hands-record-modal': 'src/components/commander/high-hands/HighHandsPayoutModal.jsx',
   'leaderboard-board-form': 'pages/commander/leaderboard-builder.js',
+  'tournament-template-editor': 'pages/commander/tournament-settings.js',
   'tournament-maint-reschedule': 'pages/commander/tournament-maintenance.js',
   'tournament-maint-clone': 'pages/commander/tournament-maintenance.js',
   'td-color-up-apply-confirm': 'pages/commander/td/[tournamentId]/color-up.js',

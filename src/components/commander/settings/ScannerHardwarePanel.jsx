@@ -9,7 +9,7 @@
  *  - Scannable Club Commander Test QR (`CMD-DIAG-TEST-0001`) for instant verification
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import QRCode from 'qrcode';
+import { qrImageUrl } from '../../../lib/commander/qrSymbol';
 import {
   Activity,
   AlertTriangle,
@@ -123,7 +123,6 @@ export default function ScannerHardwarePanel() {
   const [directSerialStatus, setDirectSerialStatus] = useState('idle');
   const [directSerialError, setDirectSerialError] = useState('');
   const directDisconnectRef = useRef(null);
-  const [testQrUrl, setTestQrUrl] = useState('');
   const [diagLog, setDiagLog] = useState([]);
   const [liveListening, setLiveListening] = useState(true);
   const [telemetry, setTelemetry] = useState(null);
@@ -200,20 +199,12 @@ export default function ScannerHardwarePanel() {
     []
   );
 
-  useEffect(() => {
-    let active = true;
-    QRCode.toDataURL(DIAGNOSTIC_TEST_QR, {
-      width: 180,
-      margin: 2,
-      color: { dark: '#000000', light: '#FFFFFF' },
-    })
-      .then((url) => {
-        if (active) setTestQrUrl(url);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
+  const testQrUrl = useMemo(() => {
+    try {
+      return qrImageUrl(DIAGNOSTIC_TEST_QR, { quietZone: 2 });
+    } catch {
+      return '';
+    }
   }, []);
 
   useEffect(() => {
