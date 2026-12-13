@@ -667,7 +667,7 @@ export default function TvDisplayShell({
           <TvStaleNote label={staleLabel} />
           <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
           {venueId && <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />}
-          {venueId && <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />}
+          {venueId && <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} deviceConfig={deviceConfig} />}
           {venueId && <TvCommissioningOverlay venueId={venueId} deviceId={resolvedDeviceId} deviceConfig={deviceConfig} screenName={screenName} isPreview={isPreview} />}
         </>
       )}

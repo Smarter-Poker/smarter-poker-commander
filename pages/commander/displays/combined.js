@@ -128,7 +128,7 @@ export default function CombinedDisplay() {
   const { clubName, logoUrl: clubLogoUrl } = useClubBranding();
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: rawLayout === 'clock' ? 'clock' : 'combined', tournamentId: clockData?.tournament?.id || null });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
-  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
+  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual || router.query.lang);
   const tr = bilingual.tr;
   const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
   const boardLoadedRef = useRef(false);
@@ -293,7 +293,7 @@ export default function CombinedDisplay() {
                   hand: stripPaidTag(nextHh.hand_description || nextHh.notes || '') || nextHh.hand_rank,
                   tableNumber: nextHh.table_number,
                   prizeAmount: nextHh.prize_amount,
-                }, deviceConfigRef.current);
+                }, deviceConfigRef.current, { timeZone: deviceConfigRef.current?.time_zone });
               }
               setHighHand(nextHh);
               setRecentHighHands(nextRecentHh);

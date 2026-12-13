@@ -184,11 +184,12 @@ const OUTPUT_ONLY_ROUTES = new Set([
 ]);
 export function isOutputOnlyScreen(pathname, query = {}) {
   if (OUTPUT_ONLY_ROUTES.has(pathname)) return true;
-  if (
-    pathname === '/commander/displays/tables'
-    && ['1', 'true'].includes(String(query.overlay || '').toLowerCase())
-  ) {
-    return true;
+  if (pathname === '/commander/displays/tables') {
+    const ov = String(query.overlay || '').trim().toLowerCase();
+    const bg = String(query.bg || '').trim().toLowerCase();
+    if (ov === '1' || ov === 'true' || bg === 'transparent' || bg === 'chroma') {
+      return true;
+    }
   }
   return false;
 }
@@ -247,7 +248,7 @@ export default function CommanderApp({ Component, pageProps }) {
   return (
     <PageHelpHost>
       <PageHeaderSlotContext.Provider value={renderPageHeader}>
-        <div className={`smarterdesign cmd-sd ${rajdhani.variable}${usePublicStage ? ' commander-public-screen' : ''}${showPublicHeader ? ' commander-public-screen--with-header' : ''}`} data-commander-sd="" data-staff-workspace={staffWorkspace ? '' : undefined} data-standalone-material={standaloneMaterial ? '' : undefined}>
+        <div className={`smarterdesign cmd-sd ${rajdhani.variable}${usePublicStage ? ' commander-public-screen' : ''}${showPublicHeader ? ' commander-public-screen--with-header' : ''}${useTvViewportStage && !showPublicHeader ? ' commander-public-screen--tv-stage' : ''}`} data-commander-sd="" data-staff-workspace={staffWorkspace ? '' : undefined} data-standalone-material={standaloneMaterial ? '' : undefined}>
           {needsAppHeader && <StandaloneGlobalHeader />}
           {/* Standalone staff routes do not render CommanderLayout, so the
               image header comes from here (no entry = no header). */}

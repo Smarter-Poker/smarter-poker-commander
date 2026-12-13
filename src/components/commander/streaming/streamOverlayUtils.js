@@ -1,7 +1,7 @@
 /**
  * Shared helpers and constants for Feature Table Streaming & OBS / vMix Overlay controls.
  */
-import { asObject } from '../../../lib/commander/apiShape';
+import { asArray, asObject } from '../../../lib/commander/apiShape';
 
 export const OVERLAY_THEME_OPTIONS = [
   { id: 'smarterdesign_dark', label: 'SmarterDesign Navy' },
@@ -46,16 +46,35 @@ export function extractApiError(json, fallback) {
   return fallback;
 }
 
-export function validateObsWsUrl(rawUrl) {
+export function validateObsWsUrl(rawUrl, { pageProtocol = null } = {}) {
   const value = String(rawUrl || '').trim();
-  if (!value) return { ok: true, value: '' };
+  if (!value) return { ok: true, value: '', warning: '' };
   if (value.length > 240) {
     return { ok: false, error: 'OBS WebSocket URL Must Be 240 Characters Or Fewer.' };
   }
-  if (!/^wss?:\/\/[^\s]+$/i.test(value)) {
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return { ok: false, error: 'Enter A Valid OBS WebSocket URL Such As ws://127.0.0.1:4455.' };
+  }
+  if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') {
     return { ok: false, error: 'OBS WebSocket URL Must Start With ws:// Or wss://.' };
   }
-  return { ok: true, value };
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: 'Remove Credentials From The OBS WebSocket URL And Use The Password Field.' };
+  }
+  const host = String(parsed.hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) {
+    return { ok: false, error: 'OBS WebSocket URL Must Include A Valid Hostname.' };
+  }
+  const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  const effectiveProto = pageProtocol
+    || (typeof window !== 'undefined' && window.location ? window.location.protocol : '');
+  const warning = parsed.protocol === 'ws:' && !isLoopback && effectiveProto === 'https:'
+    ? 'HTTPS Pages Block Unencrypted ws:// To Remote LAN Hosts. Use wss:// Or Run OBS Locally (ws://127.0.0.1:4455).'
+    : '';
+  return { ok: true, value, warning };
 }
 
 export function normalizeOverlayTheme(theme) {
@@ -149,4 +168,78 @@ export function buildTournamentStreamOverlayPath({ tournamentId, venueId, bg = '
   params.set('bg', bg === 'chroma' ? 'chroma' : 'transparent');
   params.set('position', position === 'top' ? 'top' : 'bottom');
   return `/commander/displays/stream-overlay?${params.toString()}`;
+}
+
+export function formatPublicPlayerAlias(rawName) {
+  const cleaned = String(rawName || '')
+    .replace(/\S+@\S+\.\S+/g, '')
+    .replace(/\+?\d[\d\s().-]{6,}\d/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return 'Player';
+  const parts = cleaned.split(' ').filter(Boolean);
+  if (parts.length === 1) return parts[0];
+  const first = parts[0];
+  const lastInitial = parts[parts.length - 1].charAt(0).toUpperCase();
+  return lastInitial ? `${first} ${lastInitial}.` : first;
+}
+
+const CASH_HOUSE_RULE_LABELS = {
+  straddle: 'Straddle',
+  bomb_pots: 'Bomb Pots',
+  run_it_twice: 'Run It Twice',
+  kill_pot: 'Kill Pot',
+  no_chop: 'No Chop',
+  mississippi_straddle: 'Mississippi Straddle',
+  double_board_bomb_pot: 'Double-Board Bomb Pot',
+  seven_two_game: '7-2 Bounty Game',
+  ante_rock: 'Button Ante Or Rock',
+};
+
+/** Normalize public cash feature-table stream payload for transparent broadcast rendering. */
+export function formatCashFeatureTableSummary(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const tbl = asObject(payload.table);
+  const venue = asObject(payload.venue);
+  const stream = asObject(payload.stream);
+  const overlayCfg = asObject(stream.overlay_config);
+  const tableNumber = Number(tbl.table_number);
+  if (!Number.isInteger(tableNumber) || tableNumber < 1) return null;
+  const gameType = String(tbl.game_type || 'NLH').toUpperCase();
+  const stakes = String(tbl.stakes || '').trim();
+  const maxSeats = Math.max(2, Math.min(12, Number(tbl.max_seats) || 9));
+  const seats = asArray(tbl.seats)
+    .filter((s) => s && Number.isInteger(Number(s.seat_number)))
+    .map((s) => ({
+      seatNumber: Number(s.seat_number),
+      alias: formatPublicPlayerAlias(s.player_name),
+    }))
+    .sort((a, b) => a.seatNumber - b.seatNumber);
+  const houseRules = asArray(tbl.house_rules)
+    .map((k) => CASH_HOUSE_RULE_LABELS[String(k || '').trim().toLowerCase()])
+    .filter(Boolean);
+  const defaultTitle = tbl.table_name
+    ? `${tbl.table_name} - ${gameType}${stakes ? ` ${stakes}` : ''}`
+    : `Feature Table ${tableNumber} - ${gameType}${stakes ? ` ${stakes}` : ''}`;
+
+  return {
+    venueName: String(venue.name || 'Poker Room'),
+    tableNumber,
+    tableLabel: tbl.table_name ? String(tbl.table_name) : `Table ${tableNumber}`,
+    streamTitle: typeof overlayCfg.streamTitle === 'string' && overlayCfg.streamTitle.trim()
+      ? overlayCfg.streamTitle.trim()
+      : defaultTitle,
+    gameType,
+    stakes,
+    gameLine: [gameType, stakes].filter(Boolean).join(' '),
+    maxSeats,
+    seatedCount: seats.length,
+    dealerAlias: tbl.dealer_name ? formatPublicPlayerAlias(tbl.dealer_name) : '',
+    streamStatus: String(stream.status || 'offline').toLowerCase() === 'live' ? 'Live' : 'Standby',
+    delayMinutes: Number.isFinite(Number(stream.delay_minutes)) ? Math.max(0, Number(stream.delay_minutes)) : 0,
+    showPlayerNames: overlayCfg.showPlayerNames !== false,
+    showBlinds: overlayCfg.showBlinds !== false,
+    houseRules,
+    seats,
+  };
 }

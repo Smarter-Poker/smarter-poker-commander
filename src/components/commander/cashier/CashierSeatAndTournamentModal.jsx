@@ -333,19 +333,53 @@ export default function CashierSeatAndTournamentModal({
   const maybePrintSeatReceipt = async (tournament, entryData, actionLabel) => {
     if (!autoPrintSeatCard) return;
     try {
-      const { autoPrintReceipt, buildBuyinReceiptHtml } = await import('../../../lib/commander/receiptTemplates');
+      const {
+        autoPrintReceipt,
+        buildBuyinReceiptHtml,
+        buildBuyinThermalPayload,
+      } = await import('../../../lib/commander/receiptTemplates');
+      let staffMeta = {};
+      let venueMeta = {};
+      try { staffMeta = JSON.parse(localStorage.getItem('commander_staff') || '{}') || {}; } catch { /* ignore */ }
+      try { venueMeta = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; } catch { /* ignore */ }
       const seatAssign = entryData?.seat_assignment || entryData?.entry || entryData || {};
-      const html = buildBuyinReceiptHtml({
+      const entryRow = entryData?.entry || {};
+      const copyLabel = actionLabel === 'Tournament Re-Entry' ? 'RE-ENTRY COPY' : 'PLAYER COPY';
+      const receiptData = {
+        venueName: staffMeta.venue_name || venueMeta.name || '',
+        venueLogoUrl: venueMeta.logo_url || staffMeta.venue_logo_url || '',
+        venueCity: staffMeta.venue_city || venueMeta.city || '',
+        venueState: staffMeta.venue_state || venueMeta.state || '',
         tournamentName: tournament.name || 'Tournament',
+        flightName: tournament.flight_label || tournament.flight_name || '',
+        scheduledStart: tournament.scheduled_start || null,
+        startingChips: Number(tournament.starting_chips) || 0,
         playerName: playerDisplayName,
         playerId: selectedPlayer?.member_number || selectedPlayer?.id || '',
         tableNumber: seatAssign.table_number || entryData?.table_number || '',
         seatNumber: seatAssign.seat_number || entryData?.seat_number || '',
+        isAlternate: Boolean(entryData?.is_alternate),
+        alternateNumber: entryRow.queue_position ?? entryData?.alternate_number ?? '',
+        entryNumber: entryRow.entry_number || (entryRow.id ? String(entryRow.id).slice(-5).toUpperCase() : ''),
         buyinAmount: Number(tournament.buyin_amount) || 0,
         buyinFee: Number(tournament.buyin_fee) || 0,
-      }, actionLabel === 'Tournament Re-Entry' ? 'RE-ENTRY COPY' : 'PLAYER COPY');
+        dealerAddon: Number(tournament.dealer_addon || tournament.staff_bonus) || 0,
+        buyinMethod: String(payMethod || 'CASH').toUpperCase(),
+        staffName: staffMeta.name || staffMeta.display_name || '',
+        timestamp: new Date().toISOString(),
+      };
+      const html = buildBuyinReceiptHtml(receiptData, copyLabel);
+      const thermalReceipts = [buildBuyinThermalPayload(receiptData, copyLabel)];
       if (html) {
-        autoPrintReceipt({ html, title: `${actionLabel} - ${playerDisplayName}` });
+        autoPrintReceipt({
+          html,
+          thermalReceipts,
+          title: `${actionLabel} - ${playerDisplayName}`,
+          role: 'cage',
+          receiptKind: 'buyin',
+          playerName: playerDisplayName,
+          dedupeKey: entryRow.id ? `cage-buyin:${entryRow.id}` : '',
+        });
       }
     } catch {
       // printing is best-effort

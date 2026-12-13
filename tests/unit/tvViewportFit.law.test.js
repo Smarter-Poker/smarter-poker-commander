@@ -117,12 +117,17 @@ describe('computeTvViewportFit — real-time TV scaling across hardware viewport
 });
 
 describe('isTvViewportRoute & TV browser fullscreen helpers', () => {
-  it('matches all 17 full-screen TV display routes and excludes staff/manage/embed/stream routes', () => {
-    expect(TV_VIEWPORT_ROUTES.length).toBe(17);
+  it('matches all 18 full-screen TV display routes and excludes staff/manage/embed/stream/overlay routes', () => {
+    expect(TV_VIEWPORT_ROUTES.length).toBe(18);
+    expect(TV_VIEWPORT_ROUTES).toContain('/commander/displays/l-bar');
+    expect(TV_VIEWPORT_ROUTES).toContain('/commander/displays/pair');
     for (const route of TV_VIEWPORT_ROUTES) {
       expect(isTvViewportRoute(route)).toBe(true);
     }
     expect(isTvViewportRoute('/commander/displays/announcements', { manage: '1' })).toBe(false);
+    expect(isTvViewportRoute('/commander/displays/tables', { overlay: '1' })).toBe(false);
+    expect(isTvViewportRoute('/commander/displays/tables', { bg: 'transparent' })).toBe(false);
+    expect(isTvViewportRoute('/commander/displays/tables', { bg: 'chroma' })).toBe(false);
     expect(isTvViewportRoute('/commander/displays')).toBe(false);
     expect(isTvViewportRoute('/commander/displays/embed')).toBe(false);
     expect(isTvViewportRoute('/commander/displays/stream-overlay')).toBe(false);
@@ -192,6 +197,24 @@ describe('TV fullscreen & viewport fit source contracts', () => {
     expect(app).toContain('export function isTvViewportRoute');
     expect(app).toContain('data-tv-stage-viewport');
     expect(app).toContain('data-tv-stage-canvas');
+    expect(app).toContain('commander-public-screen--tv-stage');
+    expect(app).toContain("bg === 'transparent' || bg === 'chroma'");
+  });
+
+  it('gives .commander-public-screen--tv-stage explicit viewport height and preserves TV stage backdrop/light selectors', () => {
+    const smarterCss = read('styles/commander-smarterdesign.css');
+    expect(smarterCss).toContain('.commander-public-screen--tv-stage');
+    expect(smarterCss).toContain('.commander-public-screen:has(> [data-tv-stage-viewport="active"])');
+    expect(smarterCss).toMatch(/\.commander-public-screen--tv-stage[\s\S]*?height:\s*100vh;[\s\S]*?height:\s*100dvh;/);
+    expect(smarterCss).toContain('html[data-tv-display-active="1"] #__next');
+
+    const materialsCss = read('styles/commander-device-materials.css');
+    expect(materialsCss).toContain('.commander-public-screen [data-tv-stage-canvas] > .bg-black');
+    expect(materialsCss).toContain('.commander-public-screen [data-tv-stage-canvas] > [data-tv-orientation] > .bg-black');
+
+    const lightCss = read('styles/commander-light-mode.css');
+    expect(lightCss).toContain('[data-tv-stage-canvas] > .bg-black');
+    expect(lightCss).toContain('[data-tv-stage-canvas] > [data-tv-orientation] > .bg-black');
   });
 
   it('pages/_document.js and public/manifest.json declare fullscreen-capable PWA metadata', () => {

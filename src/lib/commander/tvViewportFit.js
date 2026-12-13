@@ -42,6 +42,7 @@ export const TV_VIEWPORT_ROUTES = Object.freeze([
   '/commander/displays/cashier-customer',
   '/commander/displays/live-clock',
   '/commander/displays/l-bar',
+  '/commander/displays/pair',
   '/commander/tournaments/[id]/clock-display',
   '/commander/tournaments/[id]/seating-display',
   '/commander/tournaments/[id]/structure-display',
@@ -143,6 +144,13 @@ export function isTvViewportRoute(pathname, query = {}) {
   }
   if (pathname === '/commander/displays/tables' && isOverlayQuery(query)) {
     return false;
+  }
+  if (pathname === '/commander/displays/tables') {
+    const ov = String(query?.overlay || '').trim().toLowerCase();
+    const bg = String(query?.bg || '').trim().toLowerCase();
+    if (ov === '1' || ov === 'true' || bg === 'transparent' || bg === 'chroma') {
+      return false;
+    }
   }
   return true;
 }

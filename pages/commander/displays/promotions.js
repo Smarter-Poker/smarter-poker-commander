@@ -80,7 +80,7 @@ export default function PromotionsDisplay() {
   useWakeLock();
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: highHandOnly ? 'high_hand' : 'promotions' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
-  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
+  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual || router.query.lang);
   const tr = bilingual.tr;
   const [publicProfile, setPublicProfile] = useState(null);
   const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
@@ -194,7 +194,7 @@ export default function PromotionsDisplay() {
             hand: hhDesc,
             tableNumber: nextHh.table_number,
             prizeAmount: nextHh.prize_amount,
-          }, deviceConfigRef.current);
+          }, deviceConfigRef.current, { timeZone: deviceConfigRef.current?.time_zone });
           const celebPayload = {
             id: nextHhId,
             hand: hhDesc,

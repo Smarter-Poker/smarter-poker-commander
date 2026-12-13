@@ -118,7 +118,7 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
                   ? 'bbj'
                   : active.kind === 'high_hand'
                     ? 'high_hand'
-                    : active.kind === 'table_break'
+                    : (active.kind === 'break' || active.kind === 'table_break')
                       ? 'table_break'
                       : 'announcement';
               triggerTvAudioAlert(
@@ -130,7 +130,8 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
                   amount: active.amount,
                   message: active.subtext,
                 },
-                deviceConfigRef.current
+                deviceConfigRef.current,
+                { timeZone: deviceConfigRef.current?.time_zone }
               );
             } else if (active.kind === 'break') {
               playLevelEnd();

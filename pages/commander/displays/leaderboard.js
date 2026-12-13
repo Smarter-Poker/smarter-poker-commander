@@ -131,7 +131,7 @@ export default function LeaderboardDisplay() {
   useWakeLock();
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'leaderboard' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
-  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
+  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual || router.query.lang);
   const tr = bilingual.tr;
   const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
   const boardLoadedRef = useRef(false);

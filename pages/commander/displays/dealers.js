@@ -106,7 +106,7 @@ export default function DealerRotationDisplay() {
   const wakeLockRef = useRef(null);
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'dealers' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
-  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
+  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual || router.query.lang);
   const tr = bilingual.tr;
   const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
   const boardLoadedRef = useRef(false);
@@ -273,7 +273,7 @@ export default function DealerRotationDisplay() {
       return;
     }
     if (isDue && !lastPushDueRef.current) {
-      triggerTvAudioAlert('dealer_push', {}, deviceConfig);
+      triggerTvAudioAlert('dealer_push', {}, deviceConfig, { timeZone: deviceConfig?.time_zone });
     }
     lastPushDueRef.current = isDue;
   }, [minutesUntilNextPush, deviceConfig]);
