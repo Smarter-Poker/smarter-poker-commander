@@ -19,6 +19,7 @@ import { apiData, asArray } from '../../../lib/commander/apiShape';
 import { playSuccess } from '../../../lib/commander/soundEngine';
 import { HARDWARE_SCAN_EVENT, classifyHardwareScan, isMemberCardScan } from '../../../lib/commander/hardwareWedge';
 import { parseCardPayload } from '../../../lib/commander/nfcReader';
+import { SatinButton } from '../shared/Satin';
 
 export function extractApiError(json, fallback = 'Action Failed. Please Try Again.') {
   if (!json) return fallback;
@@ -93,6 +94,7 @@ export default function SeatActionDrawer({
   const [qrInput, setQrInput] = useState('');
   const [qrScanning, setQrScanning] = useState(false);
   const [qrCameraFacing, setQrCameraFacing] = useState('environment');
+  const [qrTransferPrompt, setQrTransferPrompt] = useState(null);
   const qrVideoRef = useRef(null);
   const qrStreamRef = useRef(null);
   const qrTimerRef = useRef(null);
@@ -286,11 +288,12 @@ export default function SeatActionDrawer({
     setQrScanning(false);
   }, []);
 
-  const handleSeatByQr = useCallback(async (rawCode) => {
+  const handleSeatByQr = useCallback(async (rawCode, { moveExisting = false } = {}) => {
     const code = parseCardPayload(rawCode) || String(rawCode || '').trim();
     if (!code || tableNum == null) return;
     stopQrCamera();
     setBusy(true);
+    setQrTransferPrompt(null);
     try {
       const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
         method: 'POST',
@@ -300,9 +303,19 @@ export default function SeatActionDrawer({
           table_number: table?.table_number ?? tableNum,
           seat_number: seatNumber,
           ...(venueId ? { venue_id: venueId } : {}),
+          ...(moveExisting ? { move_existing: true } : {}),
         }),
       });
       const json = await res.json().catch(() => ({}));
+      if (res.status === 400 && json?.error_code === 'ALREADY_SEATED') {
+        setQrTransferPrompt({
+          qrCode: code,
+          playerName: json.member_name || 'Player',
+          fromTable: json.current_table_number || null,
+          fromSeat: json.current_seat_number || null,
+        });
+        return;
+      }
       if (!res.ok || json.success === false) {
         emitError(extractApiError(json, 'Could Not Seat Player From QR Code'));
         return;
@@ -310,7 +323,10 @@ export default function SeatActionDrawer({
       const d = apiData(json);
       setQrInput('');
       playSuccess();
-      emitSuccess(`Seated ${d.player_name || 'Player'} At Table ${tableNum} Seat ${d.seat_number || seatNumber}`, ['tables', 'waitlist', 'games', 'members']);
+      const msg = d.moved
+        ? `Moved ${d.player_name || 'Player'} From Table ${d.from_table} Seat ${d.from_seat} To Table ${tableNum} Seat ${d.seat_number || seatNumber}`
+        : `Seated ${d.player_name || 'Player'} At Table ${tableNum} Seat ${d.seat_number || seatNumber}`;
+      emitSuccess(msg, ['tables', 'waitlist', 'games', 'members']);
       onClose();
     } catch {
       emitError('Network Error Seating Player');
@@ -1183,6 +1199,26 @@ export default function SeatActionDrawer({
                 <span style={{ fontSize: 13, fontWeight: 800, color: '#F2F7FF', display: 'flex', alignItems: 'center', gap: 6 }}>
                   <QrCode size={14} color="#F2F7FF" /> Sit Player By Member QR
                 </span>
+                {qrTransferPrompt && (
+                  <div
+                    role="region"
+                    aria-label="Move Already Seated Player"
+                    style={{ background: '#040D18', border: '1px solid #1054AE', borderRadius: 10, padding: 10, marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}
+                  >
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}>
+                      {qrTransferPrompt.playerName} Is At Table {qrTransferPrompt.fromTable} Seat {qrTransferPrompt.fromSeat}
+                    </div>
+                    <SatinButton
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => handleSeatByQr(qrTransferPrompt.qrCode, { moveExisting: true })}
+                    >
+                      Move To Table {tableNum} Seat {seatNumber} (Keep Clock)
+                    </SatinButton>
+                  </div>
+                )}
                 {qrScanning ? (
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button

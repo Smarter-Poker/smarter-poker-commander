@@ -74,7 +74,13 @@ describe('POST /api/kiosk/member-signup', () => {
     expect(res.statusCode).toBe(201);
     expect(res.body.data.member).toMatchObject({ first_name: 'New', last_name: 'Person' });
     const made = members().find((m) => m.email === 'new.person@example.com');
+    expect(made.notes).toContain('Optional Promotions: Not Requested');
     expect(made).toMatchObject({ venue_id: 12, phone: '7735550199', membership_active: false, time_balance_minutes: 0 });
+  });
+
+  it('records optional promotions only when the player checks that box', async () => {
+    await post({ promotions: true });
+    expect(members().find(m => m.phone === '7735550199').notes).toContain('Optional Promotions: Opted In');
   });
 
   it('allowed: an email already registered in the room is still not duplicated', async () => {

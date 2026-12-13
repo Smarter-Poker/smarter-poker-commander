@@ -30,6 +30,7 @@ import {
   extractVerifiedHealthVersion,
 } from '../lib/commander/versionSkew';
 import { useTvRealtime } from '../lib/commander/tvRealtime';
+import { getTvCredential, TV_CREDENTIAL_REVOKED_EVENT } from '../lib/commander/deviceCredentialClient';
 
 const HEARTBEAT_INTERVAL_MS = 45000;
 const FORCE_RELOAD_RETRY_MS = 5000;
@@ -224,6 +225,8 @@ export default function useDisplayHeartbeat({
 } = {}) {
   const router = useRouter();
   const [deviceConfig, setDeviceConfig] = useState(null);
+  const [credentialRevoked, setCredentialRevoked] = useState(false);
+  const [storedTv, setStoredTv] = useState(null);
   const onConfigRef = useRef(onConfig);
   onConfigRef.current = onConfig;
   const deviceConfigRef = useRef(null);
@@ -234,10 +237,37 @@ export default function useDisplayHeartbeat({
   const syncNowRef = useRef(null);
 
   const rawQueryDeviceId = router?.query?.device_id;
-  const deviceId = typeof rawQueryDeviceId === 'string' && rawQueryDeviceId.trim()
+  const queryDeviceId = typeof rawQueryDeviceId === 'string' && rawQueryDeviceId.trim()
     ? rawQueryDeviceId.trim()
     : '';
+  const deviceId = queryDeviceId || storedTv?.device_id || '';
+  const effectiveVenueId = venueId || storedTv?.venue_id || null;
   const isPreview = router?.query?.preview === '1';
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const refresh = () => {
+      try {
+        setStoredTv(getTvCredential(queryDeviceId || null));
+      } catch {
+        setStoredTv(null);
+      }
+    };
+    const onRevoked = () => {
+      setCredentialRevoked(true);
+      setDeviceConfig(null);
+      refresh();
+      if (!isPreview && !disabled) {
+        const pairTarget = effectiveVenueId
+          ? `/commander/displays/pair?unpaired=1&venue=${encodeURIComponent(effectiveVenueId)}`
+          : '/commander/displays/pair?unpaired=1';
+        router.replace(pairTarget).catch(() => {});
+      }
+    };
+    refresh();
+    window.addEventListener(TV_CREDENTIAL_REVOKED_EVENT, onRevoked);
+    return () => window.removeEventListener(TV_CREDENTIAL_REVOKED_EVENT, onRevoked);
+  }, [queryDeviceId, isPreview, disabled, effectiveVenueId, router]);
 
   const scheduleForceReload = useCallback((id, nonce) => {
     if (typeof window === 'undefined') return;
@@ -270,7 +300,7 @@ export default function useDisplayHeartbeat({
     const syncDevice = async () => {
       if (cancelled) return;
 
-      const resolvedVenue = venueId || deviceConfigRef.current?.venue_id;
+      const resolvedVenue = effectiveVenueId || deviceConfigRef.current?.venue_id;
       const credHeaders = deviceCredentialHeaders(resolvedVenue, null);
       const useDirectDeviceFetch = Boolean(credHeaders[DEVICE_CREDENTIAL_HEADER]) && !getStaffSession();
       const sendTvReq = (url, init) => (useDirectDeviceFetch ? fetch(url, init) : commanderFetch(url, init));
@@ -285,7 +315,7 @@ export default function useDisplayHeartbeat({
       };
 
       // 1. Send heartbeat with live fleet telemetry (rendered_screen, build_sha, viewport, orientation, Fire TV state)
-      if (venueId && screenReady) {
+      if (effectiveVenueId && screenReady) {
         try {
           const buildSha = await resolveAppVersion(controller.signal);
           const viewport = typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0
@@ -303,7 +333,7 @@ export default function useDisplayHeartbeat({
             headers: { 'Content-Type': 'application/json', ...credHeaders },
             body: JSON.stringify({
               device_id: deviceId,
-              venue_id: venueId,
+              venue_id: effectiveVenueId,
               screen: currentScreen || undefined,
               rendered_screen: renderedScreen,
               tournament_id: tournamentId,
@@ -404,7 +434,7 @@ export default function useDisplayHeartbeat({
           const target = buildScreenUrl(
             mode,
             deviceId,
-            venueId || display.venue_id,
+            effectiveVenueId || display.venue_id,
             display.clock_tournament_id,
             display.config?.stream_overlay || null
           );
@@ -439,10 +469,10 @@ export default function useDisplayHeartbeat({
         forceReloadRetryRef.current = null;
       }
     };
-  }, [disabled, deviceId, venueId, currentScreen, tournamentId, screenReady, isPreview, router, scheduleForceReload]);
+  }, [disabled, deviceId, effectiveVenueId, currentScreen, tournamentId, screenReady, isPreview, router, scheduleForceReload]);
 
   // React immediately (<1s) to remote config, identify, or force_reload broadcast signals
-  useTvRealtime(venueId, (batch) => {
+  useTvRealtime(effectiveVenueId, (batch) => {
     const events = Array.isArray(batch?.events) ? batch.events : (batch?.event ? [batch.event] : []);
     if (events.includes('identify') && typeof window !== 'undefined') {
       try {
@@ -454,7 +484,7 @@ export default function useDisplayHeartbeat({
     }
   }, {
     events: ['config', 'force_reload', 'identify'],
-    enabled: Boolean(!disabled && !isPreview && deviceId && venueId),
+    enabled: Boolean(!disabled && !isPreview && deviceId && effectiveVenueId),
   });
 
   const rotationMode = String(deviceConfig?.display_mode || '').toLowerCase();
@@ -462,7 +492,7 @@ export default function useDisplayHeartbeat({
     .map(s => String(s || '').trim().toLowerCase())
     .filter(s => Boolean(SCREEN_TO_PATH[s])).join(',');
   const intervalSec = Math.min(300, Math.max(10, Number(deviceConfig?.rotation_interval) || 30));
-  const rotationVenue = venueId || deviceConfig?.venue_id;
+  const rotationVenue = effectiveVenueId || deviceConfig?.venue_id;
   const rotationTournament = deviceConfig?.clock_tournament_id;
   const rotationStreamOverlay = deviceConfig?.config?.stream_overlay && typeof deviceConfig.config.stream_overlay === 'object'
     ? deviceConfig.config.stream_overlay
@@ -488,5 +518,5 @@ export default function useDisplayHeartbeat({
     return () => clearTimeout(timer);
   }, [disabled, isPreview, deviceId, rotationMode, playlist, intervalSec, currentScreen, rotationVenue, rotationTournament, rotationStreamOverlayKey, router]);
 
-  return { deviceId, deviceConfig };
+  return { deviceId, deviceConfig, credentialRevoked };
 }
