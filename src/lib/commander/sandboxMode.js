@@ -392,6 +392,7 @@ function heuristicFallbackField(norm) {
   if (norm.includes('phone') || norm.includes('mobile') || norm.includes('cell')) return 'phone';
   if (norm.includes('email') || norm.includes('mail')) return 'email';
   if ((norm.includes('member') && (norm.includes('num') || norm.includes('id'))) || norm === 'cardnumber' || norm === 'bravoid' || norm === 'patronnumber') return 'member_number';
+  if (/^(membership|member|plan)(expires|expiry|expiration)(date)?$/.test(norm)) return 'membership_expires';
   if (norm.includes('status')) return 'membership_status';
   if (norm.includes('tier') || norm.includes('level') || norm.includes('plan')) return 'membership_tier';
   if (norm.includes('dob') || norm.includes('birth')) return 'date_of_birth';

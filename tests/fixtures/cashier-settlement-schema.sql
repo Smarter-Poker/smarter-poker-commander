@@ -95,3 +95,7 @@ VALUES
   ('20000000-0000-4000-8000-000000000002', 2, 'Venue 2 Weekly', 'weekly', true, NULL, 25, NULL, NULL),
   ('20000000-0000-4000-8000-000000000003', 1, 'Regulars Club', 'regulars', true, NULL, 10, 40, NULL),
   ('20000000-0000-4000-8000-000000000004', 1, 'Inactive Promo', 'monthly', false, NULL, NULL, 50, NULL);
+
+CREATE TABLE public.commander_table_sessions (
+  id uuid PRIMARY KEY, venue_id bigint NOT NULL, member_id uuid
+);

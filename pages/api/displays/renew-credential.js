@@ -14,20 +14,17 @@
  * - Confirms the target `commander_table_displays` row still exists in the
  *   caller's venue and is not an internal pairing beacon.
  * - Mints a fresh 180-day credential bound to the exact same `(venue_id, device_id)`.
- * - For `kind: 'tv'` tokens, rotates `config.pairing_id` and revokes the
- *   superseded previous `pairing_id` so old tokens cannot linger.
+ * - Preserves the original pairing identity and credential version; never
+ *   revokes an acknowledged-or-lost token or overwrites display settings.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import {
-  DEVICE_CREDENTIAL_TTL_MS,
   resolveFloorCaller,
-  readDeviceCredentialVersion,
-  signDeviceCredential,
-  parseDeviceCredential,
-  revokeSingleDeviceCredential,
+  DEVICE_CREDENTIAL_RENEWAL_WINDOW_MS,
+  renewTvHeartbeatCredential,
 } from '../../../src/lib/commander/deviceCredential';
 import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 
@@ -113,104 +110,21 @@ export default async function handler(req, res) {
       });
     }
 
-    const revState = await readDeviceCredentialVersion(supabase, venueId);
-    if (revState.error) {
-      return res.status(503).json({
-        success: false,
-        error: { code: 'DEVICE_CHECK_UNAVAILABLE', message: 'Could Not Renew Credential Right Now - Try Again' },
-      });
-    }
-
-    const nowMs = Date.now();
-    const rawRev = revState?.revoked_device_ids?.[display.device_id];
-    const revTs = typeof rawRev === 'number' ? rawRev : (rawRev ? Date.parse(String(rawRev)) : NaN);
-    const issueMs = Number.isFinite(revTs) && revTs >= nowMs ? revTs + 1 : nowMs;
-    const nowIso = new Date(nowMs).toISOString();
-
-    let nextToken;
-    let parsedNext;
-    try {
-      nextToken = isDedicatedTv
-        ? signDeviceCredential({
-            kind: 'tv',
-            venue_id: venueId,
-            device_id: display.device_id,
-            version: revState.version,
-            issued_at: issueMs,
-          })
-        : signDeviceCredential({
-            kind: 'kiosk',
-            venue_id: venueId,
-            table_number: null,
-            version: revState.version,
-            issued_at: issueMs,
-            pairing_id: display.device_id,
-          });
-      parsedNext = parseDeviceCredential(nextToken, issueMs);
-    } catch (signErr) {
-      console.warn('[displays/renew-credential] sign error:', signErr?.message || signErr);
-      return res.status(503).json({
-        success: false,
-        error: { code: 'SIGNING_UNAVAILABLE', message: 'Could Not Sign Renewed Credential Right Now' },
-      });
-    }
-
-    const newPairingId = parsedNext?.credential?.pairing_id || null;
-    const expiresAt = new Date(nowMs + DEVICE_CREDENTIAL_TTL_MS).toISOString();
-    const baseCfg = display.config && typeof display.config === 'object' && !Array.isArray(display.config)
-      ? { ...display.config }
-      : {};
-    const previousPairingId = isDedicatedTv && typeof baseCfg.pairing_id === 'string' && baseCfg.pairing_id.trim()
-      ? baseCfg.pairing_id.trim()
-      : null;
-
-    if (isDedicatedTv && newPairingId) {
-      baseCfg.pairing_id = newPairingId;
-    }
-    baseCfg.renewed_at = nowIso;
-
-    const { error: updErr } = await supabase
-      .from('commander_table_displays')
-      .update({
-        is_online: true,
-        last_heartbeat: nowIso,
-        config: baseCfg,
-      })
-      .eq('id', display.id)
-      .eq('venue_id', venueId);
-
-    if (updErr) {
-      console.warn('[displays/renew-credential] display update error:', updErr.message || updErr);
-      return res.status(500).json({
-        success: false,
-        error: { code: 'SERVER_ERROR', message: 'Could Not Persist Renewed Credential' },
-      });
-    }
-
-    // Revoke the superseded per-session pairing_id for dedicated TV tokens so
-    // an older token cannot remain usable alongside the newly rotated session.
-    if (previousPairingId && previousPairingId !== newPairingId && previousPairingId !== display.device_id) {
-      try {
-        const rev = await revokeSingleDeviceCredential(supabase, venueId, previousPairingId, { now: nowMs });
-        if (rev?.error) {
-          console.warn('[displays/renew-credential] old pairing_id revoke warning:', rev.error?.message || rev.error);
-        }
-      } catch (revErr) {
-        console.warn('[displays/renew-credential] old pairing_id revoke exception:', revErr?.message || revErr);
+    // Compatibility for already-loaded clients. The registered heartbeat owns
+    // automatic renewal; both entry points use the same original identity.
+    const latest = await resolveFloorCaller(req, getSupabase);
+    if (latest.kind === 'error') return res.status(latest.error.status).json({ success: false, error: latest.error });
+    if (latest.kind !== 'device') return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'A Paired Wall TV Credential Is Required' } });
+    const renewal = await renewTvHeartbeatCredential(req, latest, targetDeviceId, supabase);
+    if (!renewal) {
+      if (dev.expires_at - Date.now() <= DEVICE_CREDENTIAL_RENEWAL_WINDOW_MS) {
+        return res.status(503).json({ success: false, error: { code: 'DEVICE_CHECK_UNAVAILABLE', message: 'Credential Renewal Was Not Confirmed' } });
       }
+      return res.status(200).json({ success: true, data: { renewed: false, reason: 'not_due', device_id: targetDeviceId, venue_id: venueId, expires_at: new Date(dev.expires_at).toISOString() } });
     }
-
     return res.status(200).json({
       success: true,
-      data: {
-        device_credential: nextToken,
-        device_id: display.device_id,
-        venue_id: venueId,
-        device_name: display.device_name || '',
-        kind: isDedicatedTv ? 'tv' : 'kiosk',
-        expires_at: expiresAt,
-        renewed_at: nowIso,
-      },
+      data: { renewed: true, device_credential: renewal.token, device_id: renewal.device_id, venue_id: renewal.venue_id, device_name: display.device_name || '', kind: dev.kind, expires_at: renewal.expires_at },
     });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

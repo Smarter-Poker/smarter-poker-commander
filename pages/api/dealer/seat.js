@@ -15,6 +15,7 @@
  *
  * Body: { member_id, table_number, seat_number }
  */
+import { recordMemberVisit } from '../../../src/lib/commander/recordMemberVisit';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -254,16 +255,13 @@ export default async function handler(req, res) {
       }
 
       // Visit tracking
-      const { error: visitError } = await supabase
-        .from('commander_members')
-        .update({
-          last_visit: nowIso,
-          total_visits: (member.total_visits || 0) + 1,
-          updated_at: nowIso,
-        })
-        .eq('id', member.id);
-
-      if (visitError) console.warn('Visit tracking error:', visitError);
+      try {
+        await recordMemberVisit(supabase, member, nowIso);
+      } catch (error) {
+        // The seat/session already committed. Surface the tracking failure
+        // through the existing recorder without inviting a second seat write.
+        noteWrite({ error }, 'dealer:record_member_visit', { venueId: member.venue_id });
+      }
 
       // Update table seat status & mirror game seat
       noteWrite(await supabase

@@ -18,9 +18,10 @@ import FloorStatusStrip from '../../../../src/components/commander/displays/Floo
  * - Shared soundEngine singleton (zero leaks) honoring sound_pack & edge-detected break/final-table alerts
  * - Supports ?muted=1&preview=1 (for embedded TD Clock preview) and ?preset=<id>
  */
-import { useQrImage } from '../../../../src/lib/commander/useQrImage';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
+// Three physical pixels/module survive the clock stage compositor at short Fire TV viewports.
+const ClockQr = dynamic(() => import('../../../../src/components/commander/displays/WaitlistQr'), { ssr: false });
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import { calculateICM, calculateChipChop } from '../../../../src/lib/commander/icm-utils';
@@ -508,6 +509,7 @@ export default function ClockDisplay() {
           setLoadError(rehearsalScene === 'break' ? 'This Tournament Has No Scheduled Break.' : 'This Tournament Has No Blind Levels.');
           return;
         }
+        setVenueId(event.venue_id || null);
         setData(preview);
         setLoadError(null);
         const remaining = preview.clock.clock_state.remaining_seconds;
@@ -1042,7 +1044,6 @@ export default function ClockDisplay() {
   const publicPageUrl = publicOrigin && id
     ? `${publicOrigin}/commander/tournaments/${id}/public`
     : '';
-  const qrImageUrl = useQrImage(publicPageUrl);
 
   if (loadError && (!data || data.tournament?.id !== id)) {
     return (
@@ -1464,7 +1465,7 @@ export default function ClockDisplay() {
             leaders={chipLeaders} payoutPage={payoutPage}
             tr={tr}
             denominations={displayOpts.show_chip_colors && chipDenoms.length > 0 ? <div style={{ display: 'flex', gap: 8, fontSize: '1cqw' }}>{chipDenoms.map((ch, i) => <span key={i}><i style={{ display: 'inline-block', width: '.7em', height: '.7em', borderRadius: '50%', marginRight: 4, background: normalizeSdColor(ch.color, '#1054AE') }} />{ch.label || formatChipCount(ch.value)}</span>)}</div> : null}
-            qr={showQr && !previewParam && qrImageUrl ? <><img src={qrImageUrl} alt="Live Tournament Public Page QR Code" /><span>{tr('Live Updates')}</span></> : null}
+            qr={showQr && !previewParam && publicPageUrl ? <><ClockQr target={publicPageUrl} minModulePixels={3} label="Live Tournament Public Page QR Code" /><span>{tr('Live Updates')}</span></> : null}
           />
 
         )}

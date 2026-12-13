@@ -351,8 +351,8 @@ export default function ClockSetup() {
     };
 
     const openLiveClockPreview = (presetId) => {
-        if (!previewTournamentId) return;
-        const params = new URLSearchParams({ preview: '1', muted: '1', scene: previewScene });
+        if (!previewTournamentId || !staff?.venue_id) return;
+        const params = new URLSearchParams({ preview: '1', muted: '1', scene: previewScene, venue_id: String(staff.venue_id) });
         const event = previewEvents.find(item => item.id === previewTournamentId);
         const selectedPreset = presetId || event?.settings?.clock_preset_id;
         if (selectedPreset) params.set('preset', selectedPreset);

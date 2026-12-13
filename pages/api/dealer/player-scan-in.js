@@ -16,6 +16,7 @@
  *
  * Body: { qr_code, table_number, seat_number?, venue_id? }
  */
+import { recordMemberVisit } from '../../../src/lib/commander/recordMemberVisit';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -1282,14 +1283,13 @@ export default async function handler(req, res) {
       }
 
       // ── 7. Visit tracking ──
-      noteWrite(await supabase
-        .from('commander_members')
-        .update({
-          last_visit: nowIso,
-          total_visits: (member.total_visits || 0) + 1,
-          updated_at: nowIso,
-        })
-        .eq('id', member.id), 'dealer/player-scan-in:commander_members.update');
+      try {
+        await recordMemberVisit(supabase, member, nowIso);
+      } catch (error) {
+        // The seat/session already committed. Surface the tracking failure
+        // through the existing recorder without inviting a second seat write.
+        noteWrite({ error }, 'dealer:record_member_visit', { venueId: member.venue_id });
+      }
 
       // ── 8. Update table seat status & mirror game seat ──
       try {

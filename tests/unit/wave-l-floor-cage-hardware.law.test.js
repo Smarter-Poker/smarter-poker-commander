@@ -201,6 +201,15 @@ describe('Wave L.1 — Table-Change Seat-Preference Board & Pre-Waitlist Priorit
     expect(t3s8Max8.map((r) => r.id)).toEqual(['req-end-t3', 'req-late']);
     expect(findMatchingTableChangeRequests(requests, { tableNumber: 3, seatNumber: 9, maxSeats: 8 })).toEqual([]);
 
+    for (const maxSeats of [2, 6, 10, 12]) {
+      const exactSeat = { id: 'last', target_table: 3, seat_preference: maxSeats, status: 'waiting' };
+      const lastSeatMatches = findMatchingTableChangeRequests([...requests, exactSeat], { tableNumber: 3, seatNumber: maxSeats, maxSeats });
+      expect(lastSeatMatches.map(r => r.id)).toContain('last');
+      expect(lastSeatMatches.map(r => r.id)).toContain('req-end-t3');
+      expect(lastSeatMatches.map(r => r.id)).not.toContain('req-middle-any');
+      expect(findMatchingTableChangeRequests(requests, { tableNumber: 3, seatNumber: maxSeats + 1, maxSeats })).toEqual([]);
+    }
+
     // Table 3 Seat 5 (middle + exact seat 5): FIFO order Seat 5 (10:02) -> Middle Any (10:10) -> Late (10:30)
     const t3s5 = findMatchingTableChangeRequests(requests, { tableNumber: 3, seatNumber: 5, maxSeats: 9 });
     expect(t3s5.map((r) => r.id)).toEqual(['req-seat5-t3', 'req-middle-any', 'req-late']);
