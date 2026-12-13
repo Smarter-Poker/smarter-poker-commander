@@ -1879,7 +1879,7 @@ test.describe('approved waiting-list reference geometry', () => {
   });
 });
 
-test('desk centers the waiting count and the mean estimated wait at three quarters of the title size', async ({ page, context, baseURL }) => {
+test('desk centers title and wait metrics between matching controls', async ({ page, context, baseURL }) => {
   const queue = [entry('first', 'Fixture One', games[0], 1), entry('second', 'Fixture Two', games[0], 2)];
   await room(page, context, baseURL, queue);
   await page.route('**/api/commander/waitlist?**', route => route.fulfill({
@@ -1887,19 +1887,35 @@ test('desk centers the waiting count and the mean estimated wait at three quarte
   }));
   await page.goto('/commander/waitlist/desk');
   const header = page.getByRole('region', { name: games[0], exact: true }).locator('.wl-card-heading');
-  for (const width of [1440, 390]) {
+  for (const width of [1457, 1024, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(header.getByText('2 Waiting', { exact: true })).toBeVisible();
     await expect(header.getByText('45 Min Avg', { exact: true })).toBeVisible();
+    await header.screenshot({ path: test.info().outputPath(`desk-heading-${width}.png`) });
     const sizes = await header.evaluate(el => {
       const count = el.querySelector('.wl-count')!;
       const title = el.querySelector('.wl-game-title')!;
-      const card = el.getBoundingClientRect();
+      const left = el.querySelector('.wl-game-close')!;
+      const right = el.querySelector('.wl-game-add')!;
+      const control = (button: Element) => {
+        const style = getComputedStyle(button);
+        const icon = button.querySelector('svg')!.getBoundingClientRect();
+        const { width, height } = button.getBoundingClientRect();
+        return { width, height, background: style.background, color: style.color, icon: [icon.width, icon.height] };
+      };
+      const label = title.getBoundingClientRect();
       const metric = count.getBoundingClientRect();
-      return { offset: Math.abs(metric.x + metric.width / 2 - card.x - card.width / 2),
+      const start = left.getBoundingClientRect().right;
+      const end = right.getBoundingClientRect().left;
+      return { offset: Math.abs((label.left + metric.right - start - end) / 2),
+        clear: label.left > start && label.right < metric.left && metric.right < end,
+        left: control(left), right: control(right),
         ratio: parseFloat(getComputedStyle(count).fontSize) / parseFloat(getComputedStyle(title).fontSize) };
     });
     expect(sizes.offset).toBeLessThan(1);
+    expect(sizes.clear).toBe(true);
+    expect(sizes.left).toEqual(sizes.right);
+    expect(sizes.left).toMatchObject({ width: 32, height: 36, icon: [18, 18] });
     expect(sizes.ratio).toBeCloseTo(0.75, 2);
   }
 });

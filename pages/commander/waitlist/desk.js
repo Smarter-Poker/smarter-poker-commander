@@ -16,7 +16,7 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import {
   Loader2, Users, ArrowRight, ArrowRightLeft,
-  MessageSquare, Phone, Plus, CheckCircle,
+  MessageSquare, Phone, Plus, X, CheckCircle,
   Search, Clock, AlertTriangle, RefreshCw,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
@@ -1579,17 +1579,17 @@ export default function WaitlistDesk() {
                 <section key={gameLabel} aria-label={cardTitle} className="wl-game" data-selected={Boolean(searchLower) || gameLabel === mobileGame}>
                   <div className="wl-card" style={{ borderColor: c.borderColor }}>
                     <div className="wl-card-heading" style={{ background: headerGradient, borderBottom: headerBorderBottom }}>
+                      <button type="button" className="wl-game-control wl-game-close" aria-label={`Close ${cardTitle}`} onClick={() => handleRemoveGame(gameLabel)}><X size={18} strokeWidth={2.4} /></button>
                       <div className="wl-game-identity">
-                      <button type="button" className="wl-game-close" aria-label={`Close ${cardTitle}`} onClick={() => handleRemoveGame(gameLabel)}>×</button>
-                      <button type="button" className="wl-game-title" aria-label={`Edit ${cardTitle}`}
-                        onClick={() => {
-                          const parsed = parseGameLabel(gameLabel);
-                          setEditGame({ oldLabel: gameLabel, gameType: parsed.gameType, stakes: parsed.stakes });
-                        }}>{cardTitle}</button>
+                        <button type="button" className="wl-game-title" aria-label={`Edit ${cardTitle}`}
+                          onClick={() => {
+                            const parsed = parseGameLabel(gameLabel);
+                            setEditGame({ oldLabel: gameLabel, gameType: parsed.gameType, stakes: parsed.stakes });
+                          }}>{cardTitle}</button>
+                        <span className="wl-count"><span>{waiting.length} Waiting</span>{waitMinutes !== null && <span>{waitMinutes} Min Avg</span>}</span>
                       </div>
-                      <span className="wl-count"><span>{waiting.length} Waiting</span>{waitMinutes !== null && <span>{waitMinutes} Min Avg</span>}</span>
-                      <button type="button" className="wl-game-add" aria-label={`Add Player To ${cardTitle}`} onClick={() => openAddPlayer(gameLabel)}>
-                        <Plus size={17} />
+                      <button type="button" className="wl-game-control wl-game-add" aria-label={`Add Player To ${cardTitle}`} onClick={() => openAddPlayer(gameLabel)}>
+                        <Plus size={18} strokeWidth={2.4} />
                       </button>
                     </div>
 
@@ -2050,7 +2050,7 @@ export default function WaitlistDesk() {
         .wl-toolbar,.wl-tools,.wl-game-selector,.wl-row-actions,.wl-card-heading { display:flex; align-items:center; gap:8px; }
         .wl-toolbar,.wl-tools { padding:10px 16px; background:var(--sd-surface, #091827); flex-wrap:wrap; }
         .wl-tools { border-top:1px solid var(--sd-border, #324a61); }
-        .wl-toolbar button,.wl-tools button,.wl-toolbar select,.wl-game-selector select,.wl-row-actions button,.wl-game-add,.wl-close {
+        .wl-toolbar button,.wl-tools button,.wl-toolbar select,.wl-game-selector select,.wl-row-actions button,.wl-game-control,.wl-close {
           display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:40px; padding:7px 12px;
           color:var(--sd-text, #eaf6ff); background:var(--sd-surface-elevated, #11283e); border:1px solid var(--sd-line, #49657c); border-radius:6px; font:inherit; font-size:14px; font-weight:650; cursor:pointer;
         }
@@ -2062,12 +2062,11 @@ export default function WaitlistDesk() {
         .wl-games { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:start; gap:12px; padding:12px 16px; }
         .wl-card { border:1px solid; border-radius:8px; overflow:hidden; }
         .wl-game { min-width:0; display:grid; gap:6px; }
-        .wl-card-heading { padding:8px 10px; display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); font-size:clamp(18px,2vw,24px); }
-        .wl-game-identity { display:flex; align-items:center; gap:5px; min-width:0; }
-        .wl-game-close { flex:none; min-width:32px; min-height:36px; padding:0; color:#fff; font-size:23px; line-height:1; cursor:pointer; }
-        .wl-game-title { justify-self:start; min-width:0; overflow-wrap:anywhere; padding:0; border:0; background:transparent; color:white; font:inherit; font-size:1em; font-weight:800; cursor:pointer; }
+        .wl-card-heading { padding:8px 10px; display:grid; grid-template-columns:32px minmax(0,1fr) 32px; font-size:clamp(18px,2vw,24px); }
+        .wl-game-identity { display:flex; align-items:center; justify-content:center; gap:clamp(10px,2vw,28px); min-width:0; }
+        .wl-game-identity .wl-count { flex:none; }
+        .wl-game-title { min-width:0; overflow-wrap:anywhere; padding:0; border:0; background:transparent; color:white; font:inherit; font-size:1em; font-weight:800; cursor:pointer; }
         .wl-count { display:grid; text-align:center; font-size:.75em; line-height:1.15; color:white; }
-        .wl-card-heading > .wl-game-add { justify-self:end; }
         .wl-call-receipt { display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; width:100%; font-size:12px; color:var(--sd-silver, #c5dcef); }
         .wl-call-receipt button { cursor:pointer; color:var(--sd-text, #eaf6ff); padding:4px 9px; background:var(--sd-surface-elevated, #11283e); border:1px solid var(--sd-line, #49657c); border-radius:5px; }
         .wl-desk-filter { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; }
@@ -2075,7 +2074,7 @@ export default function WaitlistDesk() {
         .wl-signup-result { display:grid; gap:8px; margin-top:14px; border-top:1px solid var(--sd-border, #49657c); padding-top:12px; }
         .wl-signup-result button,.wl-signup-submit { border:1px solid var(--sd-line, #6e93b8); color:var(--sd-text, #f1f7ff); background:var(--sd-surface-elevated, #173451); padding:9px 12px; border-radius:6px; cursor:pointer; }
         .wl-signup-submit { width:100%; display:flex; align-items:center; justify-content:center; gap:8px; margin-top:14px; font-weight:700; min-height:44px; background:#1054ae; color:white; }
-        .wl-game-add { min-width:38px; padding:5px; background:var(--sd-surface-elevated, #113859); }
+        .wl-game-control { box-sizing:border-box; width:32px; height:36px; min-height:36px; padding:0; background:var(--sd-surface-elevated, #113859); }
         .wl-row-actions { gap:4px; }
         .wl-row-actions button { min-height:36px; padding:5px 9px; }
         .wl-game-selector { display:none; }

@@ -1055,7 +1055,7 @@
     color: var(--sd-silver) !important;
   }
   html[data-sd-theme="light"] .wl-desk :is(.wl-toolbar, .wl-tools) :is(button:not(.wl-primary), select),
-  html[data-sd-theme="light"] .wl-desk :is(.wl-game-selector select, .wl-game-add, .wl-close, .wl-call-receipt button, .wl-signup-result button, .wl-row-actions button:not(.wl-next)) {
+  html[data-sd-theme="light"] .wl-desk :is(.wl-game-selector select, .wl-game-control, .wl-close, .wl-call-receipt button, .wl-signup-result button, .wl-row-actions button:not(.wl-next)) {
     background: var(--sd-control) !important;
     border-color: var(--sd-line) !important;
     color: var(--sd-text) !important;
