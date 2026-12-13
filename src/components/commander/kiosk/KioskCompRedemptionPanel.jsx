@@ -231,6 +231,8 @@ export default function KioskCompRedemptionPanel({
     } = await import('../../../lib/commander/receiptTemplates');
     const titleVenue = escapeHtml(venueName || 'Club Commander Poker Room');
     const safeCode = escapeHtml(r.voucher_code || '');
+    const reference = r.comp_log_id || '';
+    const receiptBalance = r.receipt_balance_after ?? r.new_balance;
     const safeName = escapeHtml(r.member_name || 'Member');
     const safeLabel = escapeHtml(r.redemption_label || 'Comp Voucher');
     const safeDate = escapeHtml(r.created_at ? new Date(r.created_at).toLocaleString() : new Date().toLocaleString());
@@ -261,11 +263,13 @@ export default function KioskCompRedemptionPanel({
   <div class="row"><span>Date:</span><span>${safeDate}</span></div>
   <div class="row"><span>Member:</span><strong>${safeName}</strong></div>
   <div class="row"><span>Option:</span><strong>${safeLabel}</strong></div>
+  ${reference ? `<div class="row"><span>Reference:</span><strong>${escapeHtml(reference)}</strong></div>` : ''}
+  <div class="row"><span>Processed By:</span><strong>Kiosk Self-Service</strong></div>
   ${Number(r.time_minutes_added) > 0 ? `<div class="row"><span>Table Time:</span><strong>+${escapeHtml(formatMinutes(r.time_minutes_added))}</strong></div>` : ''}
   <div class="divider"></div>
   <div class="amt">$${Number(r.amount || 0).toFixed(2)}</div>
   <div class="divider"></div>
-  <div class="row"><span>Remaining Comps:</span><strong>$${Number(r.new_balance || 0).toFixed(2)}</strong></div>
+  <div class="row"><span>Remaining Comps:</span><strong>$${Number(receiptBalance || 0).toFixed(2)}</strong></div>
   ${verifyHtml}
   <p class="center" style="font-size:10px;margin-top:12px;">Present This Voucher At Point Of Service.</p>
 </body>
@@ -279,8 +283,10 @@ export default function KioskCompRedemptionPanel({
         { label: 'Date', value: r.created_at ? new Date(r.created_at).toLocaleString() : new Date().toLocaleString() },
         { label: 'Member', value: r.member_name || 'Member' },
         { label: 'Option', value: r.redemption_label || 'Comp Voucher' },
+        ...(reference ? [{ label: 'Reference', value: reference }] : []),
+        { label: 'Processed By', value: 'Kiosk Self-Service' },
         ...(Number(r.time_minutes_added) > 0 ? [{ label: 'Table Time', value: `+${formatMinutes(r.time_minutes_added)}` }] : []),
-        { label: 'Remaining', value: `$${Number(r.new_balance || 0).toFixed(2)}` },
+        { label: 'Remaining', value: `$${Number(receiptBalance || 0).toFixed(2)}` },
       ],
       total: `$${Number(r.amount || 0).toFixed(2)}`,
       ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: 'Scan To Verify Voucher', verification_url: verifyUrl } : {}),

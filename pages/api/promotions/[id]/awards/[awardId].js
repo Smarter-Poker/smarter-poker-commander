@@ -179,12 +179,14 @@ async function updateAward(req, res, promotionId, awardId, staff) {
         return;
       }
       dualCustodyApprover = dual.approver;
+      updates.metadata.receipt_paid_by_name = staff.display_name || staff.name || null;
       if (dualCustodyApprover) {
         updates.metadata = { ...updates.metadata, dual_custody: dualCustodyApprover };
       }
 
       // High hand and bad beat awards are recorded at their primary payout routes;
       // non-cash promotions do not disburse cash from the cage.
+      let promotionReceiptName = 'Promotion Award';
       let shouldRecordCage = !['high_hand', 'bad_beat'].includes(award.award_type);
       if (shouldRecordCage) {
         const { data: promoRow, error: promoErr } = await getSupabase()
@@ -195,8 +197,9 @@ async function updateAward(req, res, promotionId, awardId, staff) {
         if (promoErr) {
           console.error('[awards] promotion lookup for cage payout failed:', promoErr.message || promoErr);
           shouldRecordCage = false;
-        } else if (promoRow && promoRow.prize_type && promoRow.prize_type !== 'cash') {
-          shouldRecordCage = false;
+        } else if (promoRow) {
+          promotionReceiptName = promoRow.name || promotionReceiptName;
+          if (promoRow.prize_type && promoRow.prize_type !== 'cash') shouldRecordCage = false;
         }
       }
 
@@ -228,12 +231,13 @@ async function updateAward(req, res, promotionId, awardId, staff) {
         kind: award.award_type || 'promotion',
         winnerName: award.player_name || 'Winner',
         amount: awardAmount,
-        promotionName: award.prize_description || 'Promotion Award',
+        promotionName: promotionReceiptName,
+        handDescription: award.prize_description || notes || '',
         paidAt: nowIso,
         paidBy: staff.display_name || staff.name || 'Manager',
         dualCustodyApprover,
         w2gRequired: w2gReportable,
-        referenceId: `AW-${String(award.id).slice(0, 8)}`,
+        referenceId: `AW-${award.id}`,
       });
       if (printPayload && signedReceipt) {
         if (Array.isArray(printPayload.receipts) && printPayload.receipts[0]) {

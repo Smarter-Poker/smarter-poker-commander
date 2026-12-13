@@ -405,7 +405,7 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
     mockSingleTxRow = { id: 'tx-race', venue_id: 101, voided_at: null, type: 'buy_in' };
     mockConditionalVoidReturnsNull = true;
     const resRace = makeRes();
-    await handler({ method: 'PATCH', body: { transaction_id: 'tx-race' } }, resRace);
+    await handler({ method: 'PATCH', body: { transaction_id: 'tx-race', void_reason: 'Duplicate Buy-In' } }, resRace);
     expect(resRace.statusCode).toBe(409);
     expect(resRace.body?.error).toBe('Transaction Already Voided');
     expect(mockUpdateCalls[0].chain._isNulls).toContainEqual(['voided_at', null]);

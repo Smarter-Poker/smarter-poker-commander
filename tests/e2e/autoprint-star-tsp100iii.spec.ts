@@ -194,7 +194,7 @@ async function installStaffSession(context: BrowserContext, { withMockStarPrinte
   }, { mockStar: withMockStarPrinter, mockLanStar: withMockLanStarPrinter });
 }
 
-test('Print Station auto-prints queued tournament receipts directly to recognized Star TSP100III with zero clicks', async ({ page, context, baseURL }) => {
+test('Print Station skips manual cash seating and auto-prints queued tournament receipts with zero clicks', async ({ page, context, baseURL }) => {
   const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
   await installStaffSession(context, { withMockStarPrinter: true });
 
@@ -233,6 +233,16 @@ test('Print Station auto-prints queued tournament receipts directly to recognize
       ],
     },
   };
+  const manualJobs = ['cash_seat', 'seat_transfer'].map((kind, index) => ({
+    id: `manual-cash-${index}`, venue_id: 990001, job_type: 'custom', status: 'queued',
+    title: index === 0 ? 'Manual Cash Seat Fixture' : 'Manual Cash Transfer Fixture',
+    receipt_count: 1, created_at: new Date(Date.now() - 60_000).toISOString(),
+    payload: { receipts: [{
+      receipt_kind: kind, venue_name: 'Fixture Poker Club', player_name: 'Jordan Ace',
+      game_type: 'NLH', stakes: '$1/$2', table_number: 3, seat_number: 6, to_table: 3, to_seat: 6,
+    }] },
+  }));
+  const allJobs = [...manualJobs, job];
   const actions: string[] = [];
 
   await context.route('**/*', async (route) => {
@@ -242,19 +252,19 @@ test('Print Station auto-prints queued tournament receipts directly to recognize
     if (url.pathname.startsWith('/api/')) {
       const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
       if (path === '/print-jobs') {
-        const queued = job.status === 'queued' ? [job] : [];
-        const all = [job];
+        const queued = allJobs.filter(entry => entry.status === 'queued');
         const statusParam = url.searchParams.get('status');
-        return route.fulfill({ headers, json: { success: true, data: { jobs: statusParam === 'queued' ? queued : all } } });
+        return route.fulfill({ headers, json: { success: true, data: { jobs: statusParam === 'queued' ? queued : allJobs } } });
       }
-      if (path === `/print-jobs/${job.id}`) {
+      const selected = allJobs.find(entry => path === `/print-jobs/${entry.id}`);
+      if (selected) {
         if (route.request().method() === 'POST') {
           const body = route.request().postDataJSON() || {};
-          actions.push(body.action);
-          if (body.action === 'claim') job.status = 'printing';
-          if (body.action === 'printed') job.status = 'printed';
+          actions.push(`${selected.id}:${body.action}`);
+          if (body.action === 'claim') selected.status = 'printing';
+          if (body.action === 'printed') selected.status = 'printed';
         }
-        return route.fulfill({ headers, json: { success: true, data: { job } } });
+        return route.fulfill({ headers, json: { success: true, data: { job: selected } } });
       }
       return route.fulfill({ headers, json: { success: true, data: {} } });
     }
@@ -278,7 +288,11 @@ test('Print Station auto-prints queued tournament receipts directly to recognize
     expect(entry.trailerHex).toBe('1b0c041b2a7242'); // ESC FF EOT + ESC * r B (partial cut & quit)
     expect(entry.length).toBeGreaterThan(2000);
   }
-  await expect.poll(() => actions).toEqual(['claim', 'printed']);
+  await expect.poll(() => actions).toEqual(['job-tsp100-1:claim', 'job-tsp100-1:printed']);
+  const cashSeatCard = page.getByText('Manual Cash Seat Fixture', { exact: true }).locator('xpath=../../..');
+  await cashSeatCard.getByRole('button', { name: 'Print', exact: true }).click();
+  await expect.poll(() => actions.slice(2)).toEqual(['manual-cash-0:claim', 'manual-cash-0:printed']);
+  await expect(page.getByText('Manual Cash Transfer Fixture', { exact: true })).toBeVisible();
 });
 
 test('Tournament Registration auto-prints tournament buy-in receipts immediately without clicking Print', async ({ page, context, baseURL }) => {
