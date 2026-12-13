@@ -36,7 +36,7 @@ export function extractDualCustodyThreshold(json) {
   return Number.isFinite(num) && num > 0 ? num : 600;
 }
 
-export async function printPromoPayoutSlip({
+export function buildPromoPayoutSlip({
   title = 'Promotion Payout Slip',
   playerName = 'Player',
   amount = 0,
@@ -48,13 +48,11 @@ export async function printPromoPayoutSlip({
   paidAt,
   approverName = '',
   venueName = 'Poker Room',
-  venueId,
+  venueLogoUrl,
   verificationToken = '',
   verificationUrl = '',
   verificationQrDataUrl = '',
 } = {}) {
-  const brand = await readActiveReceiptVenueBrand(venueId);
-  const clubName = brand.venueName || venueName;
   const numAmount = Number(amount) || 0;
   const lines = [];
   const promotion = prizeDescription || promotionName;
@@ -79,8 +77,8 @@ export async function printPromoPayoutSlip({
     [
       {
         actionType: 'payout',
-        venueName: clubName,
-        venueLogoUrl: brand.venueLogoUrl,
+        venueName: venueName,
+        venueLogoUrl: venueLogoUrl,
         receipt_label: title,
         playerName: playerName || 'Player',
         amount: numAmount,
@@ -101,15 +99,15 @@ export async function printPromoPayoutSlip({
       value: String(l.value || ''),
     })),
   ];
-  return autoPrintReceipt({
+  return {
     html,
     title,
     role: 'cage',
     openDrawer: false,
     thermalReceipts: [
       {
-        venueName: clubName,
-        venueLogoUrl: brand.venueLogoUrl,
+        venueName: venueName,
+        venueLogoUrl: venueLogoUrl,
         title: String(title || 'PROMOTION PAYOUT SLIP').toUpperCase(),
         lines: thermalLines,
         ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: 'Scan To Verify Receipt', verification_url: verifyUrl } : {}),
@@ -117,5 +115,14 @@ export async function printPromoPayoutSlip({
         cut: true,
       },
     ],
-  });
+  };
+}
+
+export async function printPromoPayoutSlip(options = {}) {
+  const brand = await readActiveReceiptVenueBrand(options.venueId);
+  return autoPrintReceipt(buildPromoPayoutSlip({
+    ...options,
+    venueName: brand.venueName || options.venueName,
+    venueLogoUrl: brand.venueLogoUrl,
+  }));
 }

@@ -38,9 +38,10 @@ describe('receipt masthead and sample pack', () => {
       expect(item.footer).toContain('SAMPLE ONLY - NO CASH VALUE');
     }
     expect(all.map(({ title }) => title)).toEqual(expect.arrayContaining([
-      'TIME BILLING PAYMENT RECEIPT', 'MEMBERSHIP COMP RECEIPT', 'COMP REDEMPTION VOUCHER',
+      'TIME BILLING PAYMENT RECEIPT', 'COMP AWARD RECEIPT', 'COMP REDEMPTION VOUCHER',
       'TOURNAMENT PAYOUT RECEIPT', 'CAGE Z-REPORT DROP TAPE', 'OFFICIAL FINAL RESULTS', 'CHIP BAG TAG',
     ]));
+    expect(all.some((receipt) => receipt.lines?.some((line) => line.label === 'Plan' && line.value === '30 Days'))).toBe(true);
     expect(all.map(({ subtitle }) => subtitle)).toHaveLength(new Set(all.map(({ subtitle }) => subtitle)).size);
   });
 });

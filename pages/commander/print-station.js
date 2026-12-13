@@ -27,6 +27,7 @@ import {
   FileText, CreditCard, Armchair, TestTube2, Usb, Monitor, Wifi
 } from 'lucide-react';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
+import { readActiveReceiptVenueBrand } from '../../src/lib/commander/receiptVenueBrand';
 import { getPrintJobRole, isExpiredPrintClaim, PREPARED_PRINT_COPY } from '../../src/lib/commander/printDeliveryReview';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -780,16 +781,12 @@ export default function PrintStation() {
   useEffect(() => {
     if (!venueId) return undefined;
     let current = true;
-    commanderFetch('/api/commander/settings', {})
-      .then((res) => res.ok ? res.json() : null)
-      .then((json) => {
-        if (current && json?.success) {
-          const settings = apiData(json);
-          setReceiptBrand({ venueId, logoUrl: settings?.club_logo_url || '' });
-          if (settings?.venue_profile?.name) setVenueName(settings.venue_profile.name);
-        }
-      })
-      .catch(() => {});
+    readActiveReceiptVenueBrand(venueId).then((brand) => {
+      if (current && (brand.venueLogoUrl || brand.venueName)) {
+        setReceiptBrand({ venueId, logoUrl: brand.venueLogoUrl || '' });
+        if (brand.venueName) setVenueName(brand.venueName);
+      }
+    });
     return () => { current = false; };
   }, [venueId]);
 
@@ -801,12 +798,9 @@ export default function PrintStation() {
     let stationVenueName = venueName;
     if (isStationVenue && receiptBrand?.venueId !== venueId && Array.isArray(loadedReceipts) &&
         loadedReceipts.some((receipt) => !receipt.venueLogoUrl && !receipt.venue_logo_url)) {
-      try {
-        const response = await commanderFetch('/api/commander/settings', {});
-        const settings = response.ok ? apiData(await response.json()) : null;
-        stationLogo = settings?.club_logo_url || '';
-        stationVenueName = settings?.venue_profile?.name || venueName;
-      } catch { /* Use the saved receipt identity and default logo if settings are unavailable. */ }
+      const brand = await readActiveReceiptVenueBrand(loaded.venue_id);
+      stationLogo = brand.venueLogoUrl || '';
+      stationVenueName = brand.venueName || venueName;
     }
     const job = Array.isArray(loadedReceipts) ? {
       ...loaded,

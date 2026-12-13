@@ -3,6 +3,7 @@ import {
   buildCageZReportThermalPayload, buildThermalReceiptsForJob, buildVoidThermalPayload,
 } from './receiptTemplates';
 import { buildCashierThermalPayload } from '../../components/commander/cashier/cashierUtils';
+import { buildCompReceiptPayload, buildRedemptionVoucherPayload } from '../../components/commander/comps/tabs/compsPrint';
 
 const sampleNotice = 'SAMPLE ONLY - NO CASH VALUE';
 const cashierTypes = ['buy_in', 'add_on', 'cash_out', 'time_purchase', 'membership', 'chip_fill', 'table_credit', 'promo_payout', 'void'];
@@ -17,7 +18,13 @@ export function buildCompleteReceiptSamples({ venueName, venueLogoUrl, timestamp
   const queue = (type, receipt, options) => buildThermalReceiptsForJob({
     job_type: type, payload: { receipts: [{ ...player, ...receipt }] },
   }, options);
-  const buyin = { ...buildSampleTournamentReceipt({ venueName }), ...player };
+  const buyin = {
+    ...buildSampleTournamentReceipt({ venueName, staffName: 'Sample Cage' }),
+    ...player,
+    scheduled_start: timestamp,
+    member_number: 'SAMPLE-01',
+  };
+  const comp = { ...identity, memberName: player.player_name, amount: 25, newBalance: 42, authorizedBy: 'Sample Staff' };
   const samples = [
     ...TOURNAMENT_RECEIPT_TEMPLATES.map(({ id }, index) => buildBuyinThermalPayload(
       buyin, ['CUSTOMER COPY', 'DEALER COPY', 'CASINO COPY'][index], { templateId: id },
@@ -43,10 +50,15 @@ export function buildCompleteReceiptSamples({ venueName, venueLogoUrl, timestamp
     ...queue('custom', { receipt_kind: 'cash_seat', game_type: 'NLH', stakes: '$1/$2', buyin_amount: 100 }),
     ...queue('custom', { receipt_kind: 'seat_transfer', from_table: 4, to_table: 12, to_seat: 3, game_label: '$1/$2 NLH' }),
     ...queue('custom', { receipt_kind: 'bag_tag', chips: 25000, flight_label: 'Day 1A' }),
+    ...buildCompReceiptPayload({ ...comp, category: 'Food And Beverage' }).thermalReceipts,
+    ...buildCompReceiptPayload({ ...comp, category: 'Membership Comp', isMembership: true, durationLabel: '30 Days' }).thermalReceipts,
+    ...buildRedemptionVoucherPayload({
+      ...identity, member_name: player.player_name, amount: 25, new_balance: 12,
+      voucher_code: 'SAMPLE', redemption_label: 'Table Time', time_minutes_added: 60, created_at: timestamp,
+    }).thermalReceipts,
     ...[
       'TIME BILLING PAYMENT RECEIPT', 'TIME BILLING SESSION SUMMARY',
-      'COMP AWARD RECEIPT', 'MEMBERSHIP COMP RECEIPT', 'COMP REDEMPTION VOUCHER',
-      'HIGH HAND PAYOUT SLIP', 'JACKPOT PAYOUT SLIP', 'DRAWING PAYOUT SLIP',
+      'PROMOTION PAYOUT SLIP', 'HIGH HAND PAYOUT SLIP', 'JACKPOT PAYOUT SLIP', 'DRAWING PAYOUT SLIP',
       'CHIP FILL RUNNER SLIP', 'CHIP CREDIT RUNNER SLIP',
     ].map((title) => ({
       title,
