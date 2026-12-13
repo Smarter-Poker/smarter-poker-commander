@@ -14,9 +14,10 @@
  * Designed for tablet mounted at dealer position
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, ShieldOff, Timer, Plus, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Users, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand, Radio, Wifi, WifiOff, MessageSquare, Delete } from 'lucide-react';
+import { AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, ShieldOff, Timer, Plus, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Users, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand, Radio, Wifi, WifiOff, MessageSquare, Delete, Printer } from 'lucide-react';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { startNfcScan, isWebNfcSupported, parseCardPayload } from '../../../src/lib/commander/nfcReader';
 import {
@@ -36,6 +37,18 @@ import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinDialog } from '../../../src/components/commander/shared/Satin';
+import TabletStatusStrip, { getTabletCopy, readStoredTabletLang, writeStoredTabletLang } from '../../../src/components/commander/tablets/TabletStatusStrip';
+import {
+  TABLET_QUEUE_CHANGE_EVENT,
+  clearTabletOfflineQueue,
+  createTabletIdempotencyKey,
+  enqueueTabletAction,
+  flushTabletOfflineQueue,
+  getPendingTabletActions,
+  getPendingVerifyEntryIds,
+  isTabletNetworkError,
+} from '../../../src/lib/commander/tabletOfflineQueue';
+import { useTabletKioskGuard } from '../../../src/lib/commander/tabletKioskGuard';
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 import RoomAnnouncementBanner from '../../../src/components/commander/shared/RoomAnnouncementBanner';
@@ -50,6 +63,15 @@ import {
   buildBatteryHeaders,
   createGuardedTabletFetch,
 } from '../../../src/lib/commander/tabletDeviceHooks';
+
+const TabletBatchVerifyModal = dynamic(
+  () => import('../../../src/components/commander/tablets/TabletBatchVerifyModal'),
+  { ssr: false }
+);
+const DealerChipCountModal = dynamic(
+  () => import('../../../src/components/commander/tablets/DealerChipCountModal'),
+  { ssr: false }
+);
 
 const TIER_COLORS = { standard: '#BDD0E2', gold: '#1054AE', platinum: '#A9BDD1', vip: '#1054AE' };
 
@@ -190,6 +212,28 @@ export default function DealerTablet() {
   const [ackedDirectiveIds, setAckedDirectiveIds] = useState({});
   const [ackingDirectiveId, setAckingDirectiveId] = useState(null);
 
+  // Wave 4: Batch Verify Roster, Break Chip Count, Move Orders, Seat Holds, Runner Tickets, Bounty Picker, Sync & Kiosk
+  const [batchVerifyOpen, setBatchVerifyOpen] = useState(false);
+  const [chipCountModalOpen, setChipCountModalOpen] = useState(false);
+  const [outgoingMoveOrders, setOutgoingMoveOrders] = useState([]);
+  const [dismissedMoveIds, setDismissedMoveIds] = useState({});
+  const [printingMoveId, setPrintingMoveId] = useState('');
+  const [incomingHolds, setIncomingHolds] = useState([]);
+  const [holdActionBusyKey, setHoldActionBusyKey] = useState('');
+  const [runnerRequests, setRunnerRequests] = useState([]);
+  const [runnerBusyKey, setRunnerBusyKey] = useState('');
+  const [bountyPickerActive, setBountyPickerActive] = useState(false);
+  const [highHandTicker, setHighHandTicker] = useState(null);
+  const [tabletOps, setTabletOps] = useState(null);
+  const [nextTournament, setNextTournament] = useState(null);
+  const [syncStatus, setSyncStatus] = useState('polling');
+  const [lastSyncedAtMs, setLastSyncedAtMs] = useState(0);
+  const [queuedActionsCount, setQueuedActionsCount] = useState(0);
+  const [pendingSyncEntryIds, setPendingSyncEntryIds] = useState(() => new Set());
+  const [tabletLang, setTabletLang] = useState('en');
+  const langInitRef = useRef(false);
+  const [powerModeCommand, setPowerModeCommand] = useState(null);
+
   // Staff session token for write operations (x-staff-session header)
 
   const [venueId] = useState(() => getVenueId());
@@ -289,9 +333,15 @@ export default function DealerTablet() {
               tournament_id: tbl.tournament_id,
               name: tData?.tournament?.name || tbl.tournament?.name || 'Tournament',
               status: tData?.tournament?.status || tbl.tournament?.status || null,
+              bounty_amount: Number(tData?.tournament?.bounty_amount || 0),
+              allows_rebuys: tData?.tournament?.allows_rebuys !== false,
+              allows_addon: tData?.tournament?.allows_addon !== false,
+              rebuy_amount: Number(tData?.tournament?.rebuy_amount || 0),
+              addon_amount: Number(tData?.tournament?.addon_amount || 0),
               players_remaining: tData?.stats?.players_remaining || 0,
               total_entries: tData?.stats?.total_entries || 0,
               average_stack: tData?.stats?.average_stack || 0,
+              total_chips_in_play: Number(tData?.stats?.total_chips_in_play || tData?.stats?.total_chips || 0),
               on_break: tData?.alerts?.on_break === true,
               hand_for_hand: tData?.alerts?.hand_for_hand === true,
               clock: tData?.clock || null,
@@ -329,6 +379,10 @@ export default function DealerTablet() {
                 verified_at: p.verified_at || null,
                 verified_by: p.verified_by || null,
                 pending_verification: isTournamentSeatPending(p),
+                incoming_move: Boolean(p.incoming_move),
+                incoming_move_from: p.incoming_move_from || null,
+                absent_marked: Boolean(p.absent_marked),
+                bounties_collected: Number(p.bounties_collected || 0),
                 is_tournament_player: true,
                 time_remaining: null
               })));
@@ -438,10 +492,21 @@ export default function DealerTablet() {
               verified_at: existing.verified_at || match.verified_at || null,
               verified_by: existing.verified_by || match.verified_by || null,
               pending_verification: existing.pending_verification !== undefined ? existing.pending_verification : isTournamentSeatPending(match),
+              incoming_move: match.incoming_move !== undefined ? Boolean(match.incoming_move) : Boolean(existing.incoming_move),
+              incoming_move_from: match.incoming_move_from || existing.incoming_move_from || null,
+              absent_marked: match.absent_marked !== undefined ? Boolean(match.absent_marked) : Boolean(existing.absent_marked),
+              bounties_collected: match.bounties_collected !== undefined ? Number(match.bounties_collected || 0) : Number(existing.bounties_collected || 0),
             };
           });
         });
       }
+      setOutgoingMoveOrders(asArray(d.outgoing_move_orders));
+      setIncomingHolds(asArray(d.incoming_holds));
+      setRunnerRequests(asArray(d.runner_requests));
+      setHighHandTicker(d.high_hand_ticker || d.high_hand || null);
+      if (d.tablet_ops && typeof d.tablet_ops === 'object') setTabletOps(d.tablet_ops);
+      setNextTournament(d.next_tournament || null);
+      setLastSyncedAtMs(Date.now());
       setTabletPingAt(d.ping_requested_at || null);
       setActiveDirectives(asArray(d.active_directives));
     } catch (err) {
@@ -465,11 +530,62 @@ export default function DealerTablet() {
     };
   }, [router.isReady, tableNumber, fetchTabletSync]);
 
+  const refreshOfflineQueueState = useCallback(() => {
+    const pending = getPendingTabletActions(effectiveVenueId, tableNumber);
+    setQueuedActionsCount(pending.length);
+    setPendingSyncEntryIds(getPendingVerifyEntryIds(effectiveVenueId, tableNumber));
+  }, [effectiveVenueId, tableNumber]);
+
+  const flushScopedOfflineQueue = useCallback(async () => {
+    if (isPreview || !tableNumber) return;
+    const res = await flushTabletOfflineQueue(effectiveVenueId, tableNumber, createDealerFetch(effectiveVenueId));
+    refreshOfflineQueueState();
+    if (res.succeeded > 0) {
+      fetchTable();
+      fetchTabletSync();
+      broadcastChange('tournaments');
+      broadcastChange('tables');
+    }
+  }, [isPreview, tableNumber, effectiveVenueId, createDealerFetch, refreshOfflineQueueState, fetchTable, fetchTabletSync]);
+
+  useEffect(() => {
+    if (!langInitRef.current) {
+      langInitRef.current = true;
+      setTabletLang(readStoredTabletLang(tabletOps?.default_tablet_language || 'en'));
+    }
+  }, [tabletOps?.default_tablet_language]);
+
+  useEffect(() => {
+    if (!tableNumber) return undefined;
+    refreshOfflineQueueState();
+    if (typeof navigator !== 'undefined' && navigator.onLine && !isPreview) {
+      flushScopedOfflineQueue().catch(() => {});
+    }
+    if (typeof window === 'undefined') return undefined;
+    const onQueueChange = () => refreshOfflineQueueState();
+    window.addEventListener(TABLET_QUEUE_CHANGE_EVENT, onQueueChange);
+    return () => window.removeEventListener(TABLET_QUEUE_CHANGE_EVENT, onQueueChange);
+  }, [tableNumber, effectiveVenueId, isPreview, refreshOfflineQueueState, flushScopedOfflineQueue]);
+
+  const {
+    dimmed: kioskDimmed,
+    wake: wakeKioskDim,
+    driftOffset: dimDriftOffset,
+    kioskRootStyle,
+  } = useTabletKioskGuard({
+    tableStatus: table?.status || '',
+    playerCount: seatedPlayers.length,
+    preview: isPreview,
+    idleDimMinutes: Number(tabletOps?.idle_tablet_dim_minutes) || 15,
+    powerModeCommand,
+  });
+
   const { isOnline, justReconnected } = useTabletOnlineStatus({
     onReconnect: () => {
       fetchTable();
       fetchTabletSync();
       if (!isPreview) {
+        flushScopedOfflineQueue().catch(() => {});
         import('../../../src/lib/commander/offlineQueue')
           .then((mod) => mod.flushOfflineQueue?.())
           .catch(() => {});
@@ -606,18 +722,54 @@ export default function DealerTablet() {
   // Instant <1s cage-to-tablet & cross-table Realtime Broadcast subscription
   useEffect(() => {
     if (!effectiveVenueId || !tableNumber) return undefined;
-    const unsub = subscribeTableSync(supabase, effectiveVenueId, tableNumber, () => {
-      fetchTable();
-      fetchTabletSync();
-    });
+    const unsub = subscribeTableSync(supabase, effectiveVenueId, tableNumber, (payload) => {
+        const evt = String(payload?.event_type || payload?.reason || '');
+        if (!isPreview && evt === 'device_revoked') {
+          clearDeviceCredential(effectiveVenueId, tableNumber);
+          clearTabletOfflineQueue(effectiveVenueId, tableNumber);
+          clearKioskPinHandoff();
+          setTable(null);
+          setSeatedPlayers([]);
+          setDisplayPlayers([]);
+          setCurrentDealer(null);
+          setActiveDirectives([]);
+          setOutgoingMoveOrders([]);
+          setIncomingHolds([]);
+          setRunnerRequests([]);
+          setQueuedActionsCount(0);
+          setPendingSyncEntryIds(new Set());
+          inspectRevocationRef.current(401, {
+            revoked: true,
+            code: 'device_revoked',
+            message: payload?.reason || 'Tablet Unpaired - Scan Or Enter Manager PIN',
+            reassigned_to_table: payload?.reassigned_to_table ?? null,
+          });
+          return;
+        }
+        if (!isPreview && evt === 'fleet_power_mode') {
+          const nextMode = String(payload?.mode || '').toLowerCase();
+          if (nextMode === 'dim' || nextMode === 'wake') {
+            setPowerModeCommand({ mode: nextMode, ts: Date.now() });
+          }
+          return;
+        }
+        fetchTable();
+        fetchTabletSync();
+      },
+      {
+        onStatusChange: (nextStatus) => setSyncStatus(nextStatus),
+      }
+    );
     return () => {
       unsub();
     };
-  }, [effectiveVenueId, tableNumber, fetchTable, fetchTabletSync]);
+  }, [effectiveVenueId, tableNumber, isPreview, fetchTable, fetchTabletSync]);
 
   // Escape closes the topmost dialog (QA wave 2 A18).
   useEscapeToClose([
     [pingActive, dismissPing],
+    [batchVerifyOpen, () => setBatchVerifyOpen(false)],
+    [chipCountModalOpen, () => setChipCountModalOpen(false)],
     [dealerPushMenu, () => setDealerPushMenu(false)],
     [restoreConfirm, () => setRestoreConfirm(null)],
     [tdNotice, () => setTdNotice(null)],
@@ -626,7 +778,7 @@ export default function DealerTablet() {
     [movePlayerFor, () => setMovePlayerFor(null)],
     [seatMovePicker, () => setSeatMovePicker(null)],
     [emptySeatAction, () => setEmptySeatAction(null)],
-    [tournamentActionPlayer, () => setTournamentActionPlayer(null)],
+    [tournamentActionPlayer, () => { setBountyPickerActive(false); setTournamentActionPlayer(null); }],
     [highHandModal, () => setHighHandModal(false)],
     [cashMoveSeatFor, () => setCashMoveSeatFor(null)],
     [addTimePlayer, () => setAddTimePlayer(null)],
@@ -1019,7 +1171,7 @@ export default function DealerTablet() {
     }
   };
 
-  // Tournament: One-tap dealer verification of cage-registered seated player
+  // Tournament: One-tap dealer verification of cage-registered seated player (with offline queue fallback)
   const verifyTournamentPlayer = async (player) => {
     if (isPreview || !player) return;
     const tournId = player.tournament_id || tournamentMode?.tournament_id;
@@ -1027,26 +1179,54 @@ export default function DealerTablet() {
     if (!tournId || !entryId || verifyingEntriesRef.current.has(entryId)) return;
     verifyingEntriesRef.current.add(entryId);
     setVerifyingEntryId(entryId);
+    const vid = resolveVenueId();
+    const idempotencyKey = createTabletIdempotencyKey();
+    const verifyUrl = `/api/commander/tournaments/${encodeURIComponent(tournId)}/entries/${encodeURIComponent(entryId)}/verify`;
+    const verifyBody = {
+      table_number: parseInt(tableNumber, 10),
+      seat_number: player.seat_number,
+      method: 'dealer_tap',
+    };
+    const queueOfflineVerify = () => {
+      enqueueTabletAction(vid, tableNumber, {
+        actionType: 'verify',
+        url: verifyUrl,
+        method: 'POST',
+        body: verifyBody,
+        entryId,
+        seatNumber: player.seat_number,
+        idempotencyKey,
+        label: `Verify ${player.player_name || 'Player'} - Table ${tableNumber}`,
+      });
+      refreshOfflineQueueState();
+      setTournamentActionPlayer((cur) => (
+        cur && (cur.entry_id || cur.id) === entryId ? null : cur
+      ));
+      setToast({
+        type: 'success',
+        text: `Offline - ${player.player_name || 'Player'} Verification Queued`,
+      });
+    };
     try {
-      const vid = resolveVenueId();
-      const wr = await resilientWrite(
-        `/api/commander/tournaments/${encodeURIComponent(tournId)}/entries/${encodeURIComponent(entryId)}/verify`,
-        {
-          method: 'POST',
-          body: {
-            table_number: parseInt(tableNumber, 10),
-            seat_number: player.seat_number,
-            method: 'dealer_tap',
-          },
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        queueOfflineVerify();
+        return;
+      }
+      const res = await createDealerFetch(vid)(verifyUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Idempotency-Key': idempotencyKey,
         },
-        {
-          actionType: 'tournament_verify',
-          label: `Verify ${player.player_name || 'Player'} - Table ${tableNumber}`,
-          fetchImpl: createDealerFetch(vid),
-        }
-      );
-      if (!wr.ok) {
-        setToast({ type: 'error', text: apiError(wr.data, wr.error || 'Failed To Verify Player.') });
+        body: JSON.stringify(verifyBody),
+      });
+      if (isTabletNetworkError(null, res)) {
+        queueOfflineVerify();
+        return;
+      }
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: apiError(json, 'Failed To Verify Player.') });
         return;
       }
       setTournamentActionPlayer((cur) => (
@@ -1054,21 +1234,167 @@ export default function DealerTablet() {
       ));
       setToast({
         type: 'success',
-        text: wr.queuedOffline
-          ? `Offline - ${player.player_name || 'Player'} Verification Queued`
-          : `${player.player_name || 'Player'} Verified Active`,
+        text: `${player.player_name || 'Player'} Verified Active`,
       });
-      if (!wr.queuedOffline) {
-        broadcastChange('tournaments');
-        broadcastChange('tables');
-        await fetchTable();
-      }
+      broadcastChange('tournaments');
+      broadcastChange('tables');
+      await fetchTable();
     } catch (err) {
+      if (isTabletNetworkError(err)) {
+        queueOfflineVerify();
+        return;
+      }
       console.warn('Verify player error:', err);
       setToast({ type: 'error', text: 'Failed To Verify Player. Please Try Again.' });
     } finally {
       verifyingEntriesRef.current.delete(entryId);
       setVerifyingEntryId((cur) => (cur === entryId ? '' : cur));
+    }
+  };
+
+  // Wave 4: In-Seat Rebuy / Add-On Runner Ticket
+  const requestTournamentRunner = async (player, requestType) => {
+    if (isPreview || !tournamentMode || !player) return;
+    const entryId = player.entry_id || player.id;
+    if (!entryId) return;
+    const key = `${entryId}:${requestType}`;
+    setRunnerBusyKey(key);
+    try {
+      const vid = resolveVenueId();
+      const res = await createDealerFetch(vid)(
+        `/api/commander/tournaments/${encodeURIComponent(tournamentMode.tournament_id)}/entries/${encodeURIComponent(entryId)}/runner-request`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            request_type: requestType,
+            table_number: parseInt(tableNumber, 10),
+            seat_number: player.seat_number,
+            notes: `${requestType === 'addon_runner' ? 'Add-On' : 'Rebuy'} Runner Requested For ${player.player_name || 'Player'} Seat ${player.seat_number}`,
+          }),
+        }
+      );
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) {
+        setToast({ type: 'error', text: apiMessage(json, 'Runner Request Failed.') });
+        return;
+      }
+      const d = apiData(json);
+      if (d?.request) {
+        setRunnerRequests((prev) => {
+          const exists = prev.some((r) => String(r.id) === String(d.request.id));
+          return exists ? prev : [d.request, ...prev];
+        });
+      }
+      setToast({
+        type: 'success',
+        text: d?.deduplicated
+          ? `${requestType === 'addon_runner' ? 'Add-On' : 'Rebuy'} Runner Already Requested`
+          : `${requestType === 'addon_runner' ? 'Add-On' : 'Rebuy'} Runner Dispatched To Seat ${player.seat_number}`,
+      });
+      broadcastChange('tournaments');
+      broadcastChange('tables');
+      fetchTabletSync();
+    } catch {
+      setToast({ type: 'error', text: 'Network Error - Runner Request Failed.' });
+    } finally {
+      setRunnerBusyKey('');
+    }
+  };
+
+  // Wave 4: Incoming Seat Hold Actions (Arrived / Release)
+  const handleSeatHoldAction = async (hold, action) => {
+    if (isPreview || !hold || holdActionBusyKey) return;
+    const key = `${hold.seat_number}:${action}`;
+    setHoldActionBusyKey(key);
+    try {
+      const vid = resolveVenueId();
+      const res = await createDealerFetch(vid)('/api/commander/floor/seat-hold-action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          waitlist_id: hold.waitlist_id || hold.id,
+          table_number: parseInt(tableNumber, 10),
+          seat_number: Number(hold.seat_number),
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) {
+        setToast({ type: 'error', text: apiMessage(json, 'Seat Hold Update Failed.') });
+        return;
+      }
+      setToast({
+        type: 'success',
+        text: action === 'hold_arrived'
+          ? `${hold.player_name || 'Player'} Seated At Seat ${hold.seat_number}`
+          : `Seat ${hold.seat_number} Hold Released`,
+      });
+      broadcastChange('tables');
+      broadcastChange('waitlist');
+      await fetchTable();
+      fetchTabletSync();
+    } catch {
+      setToast({ type: 'error', text: 'Network Error - Try Again.' });
+    } finally {
+      setHoldActionBusyKey('');
+    }
+  };
+
+  // Wave 4: Print Move Slip for Outgoing Move Orders
+  const handlePrintMoveSlip = async (order) => {
+    if (!order || printingMoveId) return;
+    const orderKey = String(order.id || `${order.from_seat}-${order.to_table}-${order.to_seat}`);
+    setPrintingMoveId(orderKey);
+    try {
+      const receiptConfig = {
+        venueName: clubName || 'Club Commander',
+        title: 'TABLE MOVE SLIP',
+        highlightBoxes: [
+          { label: 'TO TABLE', value: String(order.to_table ?? '--') },
+          { label: 'SEAT', value: String(order.to_seat ?? '--') },
+        ],
+        lines: [
+          { label: 'Player', value: order.player_name || 'Player' },
+          { label: 'From', value: `Table ${order.from_table || tableNumber} Seat ${order.from_seat}` },
+          { label: 'Destination', value: `Table ${order.to_table} Seat ${order.to_seat}` },
+          { label: 'Printed', value: new Date().toLocaleTimeString() },
+        ],
+        footer: ['Present Slip To Destination Dealer'],
+      };
+      const [printerMod, templateMod] = await Promise.all([
+        import('../../../src/lib/commander/escposPrinter'),
+        import('../../../src/lib/commander/receiptTemplates'),
+      ]);
+      const bytes = printerMod.buildEscPosReceipt(receiptConfig);
+      if (!printerMod.isThermalPrinterConnected()) {
+        await printerMod.tryReconnectThermalPrinter?.();
+      }
+      const printRes = printerMod.isThermalPrinterConnected()
+        ? await printerMod.printEscPosReceipt(bytes)
+        : { printed: false };
+      if (printRes?.printed) {
+        setToast({ type: 'success', text: `Move Slip Printed For ${order.player_name || 'Player'}` });
+      } else if (typeof templateMod.printSeatChangeCards === 'function') {
+        templateMod.printSeatChangeCards([{
+          venue_name: clubName || 'Club Commander',
+          player_name: order.player_name || 'Player',
+          from_table: order.from_table || parseInt(tableNumber, 10),
+          from_seat: order.from_seat,
+          to_table: order.to_table,
+          to_seat: order.to_seat,
+        }]);
+        setToast({ type: 'success', text: 'Move Slip Sent To Printer' });
+      } else if (typeof window !== 'undefined' && typeof window.print === 'function') {
+        window.print();
+      }
+    } catch {
+      if (typeof window !== 'undefined' && typeof window.print === 'function') {
+        try { window.print(); } catch { /* ignore */ }
+      }
+      setToast({ type: 'error', text: 'Could Not Print Move Slip.' });
+    } finally {
+      setPrintingMoveId('');
     }
   };
 
@@ -1221,13 +1547,15 @@ export default function DealerTablet() {
     }
   };
 
-  // Tournament: Bust out a player
-  const bustOutPlayer = async (player) => {
+  // Tournament: Bust out a player (with optional bounty eliminator & expected_seat concurrency guard)
+  const bustOutPlayer = async (player, { eliminatedByEntryId = null, eliminatedBySeat = null } = {}) => {
     if (isPreview || !tournamentMode) return;
     const entryId = player.entry_id || player.id;
     setBustingOut(player);
+    setBountyPickerActive(false);
     try {
       const dFetch = createDealerFetch();
+      const parsedTable = parseInt(tableNumber, 10);
       // Use the tournament eliminate API
       const res = await dFetch(`/api/commander/tournaments/${tournamentMode.tournament_id}/eliminate`, {
         method: 'POST',
@@ -1235,8 +1563,11 @@ export default function DealerTablet() {
         body: JSON.stringify({
           entry_id: entryId,
           finish_position: tournamentMode.players_remaining || 0,
-          table_number: parseInt(tableNumber),
-          seat_number: player.seat_number
+          table_number: parsedTable,
+          seat_number: player.seat_number,
+          expected_seat: { table: parsedTable, seat: player.seat_number },
+          ...(eliminatedByEntryId ? { eliminated_by_entry_id: eliminatedByEntryId, eliminated_by_id: eliminatedByEntryId } : {}),
+          ...(eliminatedBySeat ? { eliminated_by_seat: eliminatedBySeat } : {}),
         })
       });
       const json = await readJson(res);
@@ -1923,6 +2254,30 @@ export default function DealerTablet() {
   const unverifiedCount = tournamentMode
     ? displayPlayers.filter((p) => isTournamentSeatPending(p)).length
     : 0;
+  const batchVerifiableCount = tournamentMode
+    ? displayPlayers.filter((p) => isTournamentSeatPending(p) || p.absent_marked === true || p.incoming_move === true).length
+    : 0;
+  const visibleMoveOrders = outgoingMoveOrders.filter((o) => {
+    const key = String(o?.id || `${o?.from_seat}-${o?.to_table}-${o?.to_seat}`);
+    return o && !dismissedMoveIds[key];
+  });
+  const incomingHoldsBySeat = new Map(
+    incomingHolds
+      .filter((h) => h && Number(h.seat_number) > 0)
+      .map((h) => [Number(h.seat_number), h])
+  );
+  const activeRunnerForPlayer = (player) => {
+    if (!player) return null;
+    const eid = String(player.entry_id || player.id || '');
+    return runnerRequests.find((r) => {
+      const st = String(r?.status || '').toLowerCase();
+      if (st === 'completed' || st === 'cancelled' || st === 'resolved') return false;
+      if (eid && r?.entry_id && String(r.entry_id) === eid) return true;
+      return Number(r?.seat_number) > 0 && Number(r.seat_number) === Number(player.seat_number);
+    }) || null;
+  };
+  const copy = getTabletCopy(tabletLang);
+  const hasStaffSess = Boolean(typeof window !== 'undefined' && getStaffSession());
   const lowTimePlayers = displayPlayers.filter(p => p.time_remaining !== null && p.time_remaining > 0 && p.time_remaining <= 900);
   const expiredSeatTimers = Object.entries(seatTimers)
     .map(([seatKey, info]) => {
@@ -1945,7 +2300,19 @@ export default function DealerTablet() {
         .time-warn { animation: pulse-warn 1.5s ease-in-out infinite; }
         @keyframes ping-flash { 0%, 100% { border-color: #1054AE; box-shadow: 0 0 0 0 rgba(16,84,174,0.35); } 50% { border-color: #1054AE; box-shadow: 0 0 42px 8px rgba(16,84,174,0.75); } }
       `} />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col relative" style={kioskRootStyle}>
+        <TabletStatusStrip
+          syncStatus={syncStatus}
+          isOnline={isOnline}
+          queuedCount={queuedActionsCount}
+          lastSyncedAtMs={lastSyncedAtMs}
+          nowMs={timerNowMs}
+          highHandTicker={highHandTicker}
+          isTournamentTable={Boolean(tournamentMode)}
+          lang={tabletLang}
+          onChangeLang={(nextLang) => setTabletLang(writeStoredTabletLang(nextLang))}
+          compact
+        />
         {/* Header */}
         <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5 flex items-center justify-between gap-2 flex-shrink-0" data-page-bar="">
           <div className="min-w-0" role="status">
@@ -2001,6 +2368,53 @@ export default function DealerTablet() {
           >
             {!isOnline ? <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" /> : <Wifi className="w-4 h-4 shrink-0" aria-hidden="true" />}
             <span>{!isOnline ? 'Offline - Queued Actions Will Sync' : 'Reconnected - Syncing Table'}</span>
+          </div>
+        )}
+
+        {/* Outgoing Move Orders Banner */}
+        {visibleMoveOrders.length > 0 && (
+          <div
+            role="region"
+            aria-label="Outgoing Move Orders"
+            data-testid="dealer-move-order-banner"
+            className="bg-[#0A1829] border-b-2 border-[#1054AE] px-4 py-2 space-y-2 flex-shrink-0"
+          >
+            {visibleMoveOrders.map((order) => {
+              const orderKey = String(order.id || `${order.from_seat}-${order.to_table}-${order.to_seat}`);
+              return (
+                <div
+                  key={orderKey}
+                  className="rounded-xl border border-[#1054AE] bg-[#1054AE]/20 px-3 py-2 flex items-center justify-between gap-2 flex-wrap"
+                >
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-[#F2F7FF]">
+                    <ArrowRightLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>
+                      Move Order: Seat {order.from_seat} - {order.player_name || 'Player'} -&gt; Table {order.to_table} Seat {order.to_seat}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      disabled={printingMoveId === orderKey}
+                      onClick={() => handlePrintMoveSlip(order)}
+                      className="px-2.5 py-1.5 text-xs font-bold inline-flex items-center gap-1"
+                    >
+                      <Printer className="w-3.5 h-3.5" aria-hidden="true" /> Print Move Slip
+                    </SatinButton>
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setDismissedMoveIds((prev) => ({ ...prev, [orderKey]: true }))}
+                      aria-label="Dismiss Move Order"
+                      className="p-1.5"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </SatinButton>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -2232,6 +2646,28 @@ export default function DealerTablet() {
                     Awaiting Verification ({unverifiedCount})
                   </span>
                 )}
+                {batchVerifiableCount >= 1 && (
+                  <SatinButton
+                    variant="primary"
+                    size="sm"
+                    disabled={isPreview}
+                    onClick={() => setBatchVerifyOpen(true)}
+                    data-testid="dealer-verify-roster-btn"
+                    className="px-2.5 py-1 text-[11px] font-extrabold"
+                  >
+                    {copy.verifyRoster} ({batchVerifiableCount})
+                  </SatinButton>
+                )}
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={isPreview || displayPlayers.length === 0}
+                  onClick={() => setChipCountModalOpen(true)}
+                  data-testid="dealer-break-chip-count-btn"
+                  className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                >
+                  <Coins className="w-3.5 h-3.5" aria-hidden="true" /> {copy.breakChipCount}
+                </SatinButton>
                 {isBreak && (
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/30 text-[#F2F7FF]">On Break</span>
                 )}
@@ -2436,7 +2872,17 @@ export default function DealerTablet() {
               const isCritical = !isPaused && !isMealBreak && t !== null && t !== undefined && t <= 300 && t > 0;
               const isExpired = !isPaused && !isMealBreak && t !== null && t !== undefined && t <= 0;
               const isPendingVerify = Boolean(tournamentMode && isTournamentSeatPending(player));
+              const isIncomingMove = Boolean(tournamentMode && player?.incoming_move === true);
+              const isAbsentBlinded = Boolean(tournamentMode && player?.absent_marked === true);
               const seatEntryId = player?.entry_id || player?.id || '';
+              const isSyncingVerify = Boolean(seatEntryId && pendingSyncEntryIds.has(String(seatEntryId)));
+              const incomingHold = isEmpty ? (incomingHoldsBySeat.get(pos.seat) || null) : null;
+              const holdExpiresMs = incomingHold?.hold_expires_at ? Date.parse(incomingHold.hold_expires_at) : NaN;
+              const holdRemSec = Number.isFinite(holdExpiresMs) && timerNowMs !== null
+                ? Math.max(0, Math.ceil((holdExpiresMs - timerNowMs) / 1000))
+                : null;
+              const holdExpired = Boolean(incomingHold && Number.isFinite(holdExpiresMs) && timerNowMs !== null && holdRemSec <= 0);
+              const isMustMoveHold = Boolean(incomingHold && (incomingHold.is_must_move || incomingHold.source === 'must_move'));
               const seatVariant = isPendingVerify
                 ? 'secondary'
                 : (isExpired || isCritical)
@@ -2508,25 +2954,86 @@ export default function DealerTablet() {
                     </SatinButton>
                   )}
                   {player && <span className="text-xs text-[#BDD0E2] mt-0.5 max-w-[74px] truncate text-center font-medium">{player.player_name?.split(' ')[0]}</span>}
-                  {isPendingVerify && (
-                    <div className="flex flex-col items-center gap-0.5 mt-0.5">
-                      <span className="text-[9px] font-extrabold uppercase tracking-wide text-[#FCA5A5] bg-[#EF4444]/15 border border-[#EF4444]/70 px-1.5 py-0.5 rounded-full">
-                        Pending Verify
+                  {incomingHold && (
+                    <div className="flex flex-col items-center gap-1 mt-1 bg-[#0A1829]/95 border border-[#1054AE] rounded-lg px-2 py-1 z-10">
+                      <span className="text-[9px] font-extrabold text-[#F2F7FF] uppercase whitespace-nowrap">
+                        {isMustMoveHold ? 'Must Move' : 'Incoming - Waitlist'}
                       </span>
-                      <SatinButton
-                        variant="primary"
-                        size="sm"
-                        disabled={isPreview || verifyingEntryId === seatEntryId}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          verifyTournamentPlayer(player);
-                        }}
-                        aria-label={`Verify ${player.player_name || 'Player'} At Seat ${pos.seat}`}
-                        className="px-2 py-0.5 rounded-md text-[10px] font-extrabold"
-                        style={{ minHeight: 22 }}
-                      >
-                        {verifyingEntryId === seatEntryId ? '...' : 'Verify'}
-                      </SatinButton>
+                      <span className="text-[10px] font-bold text-[#F2F7FF] max-w-[84px] truncate">
+                        {incomingHold.player_name || 'Player'}
+                      </span>
+                      <span className={`text-[9px] font-mono font-extrabold ${holdExpired ? 'text-[#FCA5A5]' : 'text-[#BDD0E2]'}`}>
+                        {holdExpired ? copy.holdExpired : holdRemSec !== null ? `${formatCountdown(holdRemSec)} Hold` : 'Hold'}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <SatinButton
+                          variant="primary"
+                          size="sm"
+                          disabled={isPreview || Boolean(holdActionBusyKey)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSeatHoldAction(incomingHold, 'hold_arrived');
+                          }}
+                          style={{ minHeight: 44 }}
+                          className="px-2 text-[10px] font-extrabold"
+                        >
+                          {copy.arrived}
+                        </SatinButton>
+                        {(holdExpired || hasStaffSess) && (
+                          <SatinButton
+                            variant="danger"
+                            size="sm"
+                            disabled={isPreview || Boolean(holdActionBusyKey)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSeatHoldAction(incomingHold, 'hold_release_expired');
+                            }}
+                            style={{ minHeight: 44 }}
+                            className="px-2 text-[10px] font-extrabold"
+                          >
+                            {copy.release}
+                          </SatinButton>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {(isPendingVerify || isIncomingMove || isAbsentBlinded) && (
+                    <div className="flex flex-col items-center gap-0.5 mt-0.5">
+                      {isIncomingMove && (
+                        <span className="text-[9px] font-extrabold uppercase tracking-wide text-[#F2F7FF] bg-[#1054AE]/25 border border-[#1054AE] px-1.5 py-0.5 rounded-full">
+                          {copy.incomingMove}
+                        </span>
+                      )}
+                      {isAbsentBlinded && (
+                        <span className="text-[9px] font-extrabold uppercase tracking-wide text-[#FCA5A5] bg-[#EF4444]/15 border border-[#EF4444]/70 px-1.5 py-0.5 rounded-full">
+                          {copy.blindedOff}
+                        </span>
+                      )}
+                      {isPendingVerify && !isIncomingMove && !isAbsentBlinded && (
+                        <span className="text-[9px] font-extrabold uppercase tracking-wide text-[#FCA5A5] bg-[#EF4444]/15 border border-[#EF4444]/70 px-1.5 py-0.5 rounded-full">
+                          {copy.pendingVerify}
+                        </span>
+                      )}
+                      {isSyncingVerify ? (
+                        <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-[#1054AE]/25 border border-[#1054AE] text-[#F2F7FF]">
+                          {copy.syncing}
+                        </span>
+                      ) : (
+                        <SatinButton
+                          variant="primary"
+                          size="sm"
+                          disabled={isPreview || verifyingEntryId === seatEntryId}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            verifyTournamentPlayer(player);
+                          }}
+                          aria-label={`Verify ${player.player_name || 'Player'} At Seat ${pos.seat}`}
+                          className="px-2 py-0.5 rounded-md text-[10px] font-extrabold"
+                          style={{ minHeight: 22 }}
+                        >
+                          {verifyingEntryId === seatEntryId ? '...' : copy.verify}
+                        </SatinButton>
+                      )}
                     </div>
                   )}
                   {!tournamentMode && player && (isPaused || isMealBreak) && (
@@ -2588,32 +3095,63 @@ export default function DealerTablet() {
                     {/* Tournament mode: show verification status + chips + confirmed bust-out */}
                     {tournamentMode ? (() => {
                       const rowPending = isTournamentSeatPending(player);
+                      const rowIncoming = Boolean(player.incoming_move === true);
+                      const rowAbsent = Boolean(player.absent_marked === true);
                       const rowEntryId = player.entry_id || player.id || '';
+                      const rowSyncing = Boolean(rowEntryId && pendingSyncEntryIds.has(String(rowEntryId)));
+                      const rowRunner = activeRunnerForPlayer(player);
+                      const rowRunnerKind = String(rowRunner?.runner_type || rowRunner?.details?.runner_type || rowRunner?.request_type || '');
+                      const rowRunnerPrefix = rowRunnerKind === 'addon_runner' ? 'Add-On ' : rowRunnerKind === 'rebuy_runner' ? 'Rebuy ' : '';
                       return (
                         <>
-                          {rowPending && (
+                          {rowRunner && (
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#1054AE]/25 border border-[#1054AE] text-[#F2F7FF]">
+                              {String(rowRunner.status || '').toLowerCase() === 'en_route' || String(rowRunner.status || '').toLowerCase() === 'acknowledged'
+                                ? `${rowRunnerPrefix}Runner En Route`
+                                : `${rowRunnerPrefix}Runner Requested`}
+                            </span>
+                          )}
+                          {rowIncoming && (
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#1054AE]/20 border border-[#1054AE] text-[#F2F7FF]">
+                              {copy.incomingMove}
+                            </span>
+                          )}
+                          {rowAbsent && (
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444] text-[#FCA5A5]">
+                              {copy.blindedOff}
+                            </span>
+                          )}
+                          {(rowPending || rowIncoming || rowAbsent) && (
                             <>
-                              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444] text-[#FCA5A5]">
-                                Pending Verify
-                              </span>
-                              <SatinButton
-                                variant="primary"
-                                size="sm"
-                                disabled={isPreview || verifyingEntryId === rowEntryId}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  verifyTournamentPlayer(player);
-                                }}
-                                className="px-2.5 py-1 rounded-lg text-xs font-bold"
-                              >
-                                {verifyingEntryId === rowEntryId ? '...' : 'Verify'}
-                              </SatinButton>
+                              {rowPending && !rowIncoming && !rowAbsent && (
+                                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444] text-[#FCA5A5]">
+                                  Pending Verify
+                                </span>
+                              )}
+                              {rowSyncing ? (
+                                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-lg bg-[#1054AE]/25 border border-[#1054AE] text-[#F2F7FF]">
+                                  {copy.syncing}
+                                </span>
+                              ) : (
+                                <SatinButton
+                                  variant="primary"
+                                  size="sm"
+                                  disabled={isPreview || verifyingEntryId === rowEntryId}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    verifyTournamentPlayer(player);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg text-xs font-bold"
+                                >
+                                  {verifyingEntryId === rowEntryId ? '...' : copy.verify}
+                                </SatinButton>
+                              )}
                             </>
                           )}
                           {Number(player.current_chips) > 0 && (
                             <span className="text-xs font-mono text-[#BDD0E2]">{Number(player.current_chips) >= 1000 ? `${(Number(player.current_chips) / 1000).toFixed(1)}K` : Number(player.current_chips)}</span>
                           )}
-                          <button onClick={(e) => { e.stopPropagation(); setTournamentActionPlayer(player); }}
+                          <button onClick={(e) => { e.stopPropagation(); setBountyPickerActive(false); setTournamentActionPlayer(player); }}
                             disabled={isPreview || isBusting}
                             data-tone="danger" className="cmd-device-key px-3 py-1.5 rounded-lg text-white text-xs font-bold disabled:opacity-50 flex items-center gap-1">
                             {isBusting ? <Loader2 className="w-3 h-3 animate-spin" /> : <UserX className="w-3 h-3" />}
@@ -3199,15 +3737,20 @@ export default function DealerTablet() {
           const isEliminated = p.status === 'eliminated' || p.status === 'winner';
           const pPendingVerify = isTournamentSeatPending(p);
           const pEntryId = p.entry_id || p.id || '';
-          const busy = tdBusy !== '' || verifyingEntryId === pEntryId;
+          const busy = tdBusy !== '' || verifyingEntryId === pEntryId || runnerBusyKey !== '';
+          const pRunner = activeRunnerForPlayer(p);
+          const isBountyTournament = Number(tournamentMode?.bounty_amount || 0) > 0;
+          const otherLiveSeats = displayPlayers
+            .filter((pl) => String(pl.entry_id || pl.id || '') !== String(pEntryId) && pl.status !== 'eliminated')
+            .sort((a, b) => (Number(a.seat_number) || 0) - (Number(b.seat_number) || 0));
           return (
-            <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setTournamentActionPlayer(null)}>
+            <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => { setBountyPickerActive(false); setTournamentActionPlayer(null); }}>
               <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-3 max-h-[88vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 rounded-full bg-[#1054AE]/15 flex items-center justify-center flex-shrink-0">
                     <span className="text-lg font-bold text-[#F2F7FF]">S{p.seat_number}</span>
                   </div>
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <h3 className="text-lg font-bold text-white truncate">{p.player_name}</h3>
                     <p className="text-sm text-[#BDD0E2]">
                       {Number(p.current_chips) > 0
@@ -3215,74 +3758,171 @@ export default function DealerTablet() {
                         : 'No Chips Recorded'}
                       {p.rebuy_count > 0 ? `, ${Number(p.rebuy_count).toLocaleString()} Rebuy${p.rebuy_count === 1 ? '' : 's'}` : ''}
                       {p.addon_taken ? ', Add-On Taken' : ''}
+                      {Number(p.bounties_collected) > 0 ? `, ${Number(p.bounties_collected)} Bounties` : ''}
                     </p>
                   </div>
+                  {pRunner && (() => {
+                    const pRunnerKind = String(pRunner.runner_type || pRunner.details?.runner_type || pRunner.request_type || '');
+                    const pRunnerPrefix = pRunnerKind === 'addon_runner' ? 'Add-On ' : pRunnerKind === 'rebuy_runner' ? 'Rebuy ' : '';
+                    return (
+                      <span className="text-[11px] font-extrabold px-2.5 py-1 rounded-full bg-[#1054AE]/25 border border-[#1054AE] text-[#F2F7FF] shrink-0">
+                        {String(pRunner.status || '').toLowerCase() === 'en_route' || String(pRunner.status || '').toLowerCase() === 'acknowledged'
+                          ? `${pRunnerPrefix}Runner En Route`
+                          : `${pRunnerPrefix}Runner Requested`}
+                      </span>
+                    );
+                  })()}
                 </div>
 
-                {pPendingVerify && (
-                  <div className="rounded-xl bg-[#EF4444]/15 border border-[#EF4444] p-3 space-y-2">
-                    <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-[#FCA5A5]">
-                      <AlertTriangle className="w-4 h-4 text-[#EF4444]" aria-hidden="true" />
-                      Pending Verification - Confirm Player Seated
+                {bountyPickerActive ? (
+                  <div className="space-y-2.5 pt-1" data-testid="bounty-knockout-picker">
+                    <div className="p-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]">
+                      <p className="text-sm font-extrabold text-[#F2F7FF]">Eliminated By Which Seat?</p>
+                      <p className="text-xs text-[#FCA5A5] mt-0.5">
+                        Bounty: ${Number(tournamentMode?.bounty_amount || 0).toLocaleString()} · Select Eliminating Seat For {p.player_name}
+                      </p>
+                    </div>
+                    <div className="space-y-1.5 max-h-60 overflow-y-auto">
+                      {otherLiveSeats.map((killer) => {
+                        const killerEntryId = killer.entry_id || killer.id;
+                        return (
+                          <SatinButton
+                            key={killerEntryId || killer.seat_number}
+                            variant="primary"
+                            disabled={busy}
+                            onClick={() => {
+                              bustOutPlayer(p, {
+                                eliminatedByEntryId: killerEntryId,
+                                eliminatedBySeat: killer.seat_number,
+                              });
+                              setTournamentActionPlayer(null);
+                            }}
+                            className="w-full py-3 px-3 rounded-xl text-left flex items-center justify-between text-sm font-bold"
+                          >
+                            <span>Seat {killer.seat_number} · {killer.player_name}</span>
+                            <span className="text-xs text-[#BDD0E2]">Award Bounty</span>
+                          </SatinButton>
+                        );
+                      })}
+                      <SatinButton
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() => {
+                          bustOutPlayer(p, { eliminatedByEntryId: null, eliminatedBySeat: null });
+                          setTournamentActionPlayer(null);
+                        }}
+                        className="w-full py-3 rounded-xl text-sm font-bold"
+                      >
+                        Unknown / Split
+                      </SatinButton>
                     </div>
                     <SatinButton
-                      variant="primary"
-                      onClick={() => verifyTournamentPlayer(p)}
-                      disabled={isPreview || busy}
-                      className="w-full py-3.5 rounded-xl text-white text-base font-extrabold flex items-center justify-center gap-2 disabled:opacity-50"
+                      variant="secondary"
+                      onClick={() => setBountyPickerActive(false)}
+                      className="w-full py-2.5 rounded-xl text-xs font-bold"
                     >
-                      {verifyingEntryId === pEntryId ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
-                      Verify Player Active
+                      Back
                     </SatinButton>
                   </div>
+                ) : (
+                  <>
+                    {pPendingVerify && (
+                      <div className="rounded-xl bg-[#EF4444]/15 border border-[#EF4444] p-3 space-y-2">
+                        <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-[#FCA5A5]">
+                          <AlertTriangle className="w-4 h-4 text-[#EF4444]" aria-hidden="true" />
+                          Pending Verification - Confirm Player Seated
+                        </div>
+                        <SatinButton
+                          variant="primary"
+                          onClick={() => verifyTournamentPlayer(p)}
+                          disabled={isPreview || busy}
+                          className="w-full py-3.5 rounded-xl text-white text-base font-extrabold flex items-center justify-center gap-2 disabled:opacity-50"
+                        >
+                          {verifyingEntryId === pEntryId ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
+                          Verify Player Active
+                        </SatinButton>
+                      </div>
+                    )}
+
+                    <SatinButton variant="primary" onClick={() => {
+                      setChipEntryPlayer(p);
+                      setChipEntryValue(String(p.current_chips || ''));
+                      setTournamentActionPlayer(null);
+                    }}
+                      className="w-full py-4 rounded-xl text-white text-lg font-semibold flex items-center justify-center gap-3 active:bg-[#0A4AA8]">
+                      <DollarSign className="w-6 h-6" /> Enter Chip Count
+                    </SatinButton>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <SatinButton variant="primary" onClick={() => rebuyPlayer(p)} disabled={busy}
+                        className="py-4 rounded-xl text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#22558D] disabled:opacity-50">
+                        {tdBusy === 'rebuy' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Coins className="w-5 h-5" />} Rebuy
+                      </SatinButton>
+                      <button onClick={() => addonPlayer(p)} disabled={busy}
+                        className="cmd-device-key py-4 rounded-xl text-base font-semibold flex items-center justify-center gap-2 active:bg-[#1054AE]/25 disabled:opacity-50">
+                        {tdBusy === 'addon' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Plus className="w-5 h-5" />} Add-On
+                      </button>
+                    </div>
+
+                    {(tournamentMode?.allows_rebuys !== false || tournamentMode?.allows_addon !== false) && (
+                      <div className="grid grid-cols-2 gap-2">
+                        {tournamentMode?.allows_rebuys !== false && (
+                          <SatinButton
+                            variant="secondary"
+                            disabled={isPreview || busy}
+                            onClick={() => requestTournamentRunner(p, 'rebuy_runner')}
+                            className="py-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5"
+                          >
+                            {runnerBusyKey === `${pEntryId}:rebuy_runner` ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bell className="w-4 h-4" />}
+                            Request Rebuy Runner
+                          </SatinButton>
+                        )}
+                        {tournamentMode?.allows_addon !== false && (
+                          <SatinButton
+                            variant="secondary"
+                            disabled={isPreview || busy}
+                            onClick={() => requestTournamentRunner(p, 'addon_runner')}
+                            className="py-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5"
+                          >
+                            {runnerBusyKey === `${pEntryId}:addon_runner` ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bell className="w-4 h-4" />}
+                            Request Add-On Runner
+                          </SatinButton>
+                        )}
+                      </div>
+                    )}
+
+                    <button onClick={() => { setMovePlayerFor(p); setTournamentActionPlayer(null); }} disabled={busy}
+                      data-tone="primary" className="cmd-device-key w-full py-4 rounded-xl text-white text-lg font-semibold flex items-center justify-center gap-3 disabled:opacity-50">
+                      <ArrowRightLeft className="w-6 h-6" /> Move Player
+                    </button>
+
+                    {!isEliminated && (
+                      <button onClick={() => {
+                        if (isBountyTournament) {
+                          setBountyPickerActive(true);
+                        } else {
+                          bustOutPlayer(p);
+                          setTournamentActionPlayer(null);
+                        }
+                      }} disabled={busy}
+                        data-tone="danger" className="cmd-device-key w-full py-4 rounded-xl text-white text-lg font-semibold flex items-center justify-center gap-3 disabled:opacity-50">
+                        <UserX className="w-6 h-6" /> Bust Out
+                      </button>
+                    )}
+
+                    {(isEliminated || (lastBusted && lastBusted.entry_id === (p.entry_id || p.id))) && (
+                      <SatinButton variant="secondary" onClick={() => restoreEntry(p.entry_id || p.id, p.player_name)} disabled={busy}
+                        className="w-full py-4 rounded-xl border border-[#5A7590] text-[#F2F7FF] text-base font-semibold flex items-center justify-center gap-3 active:bg-[#1B3753] disabled:opacity-50">
+                        {tdBusy === 'restore' ? <Loader2 className="w-5 h-5 animate-spin" /> : <RotateCcw className="w-5 h-5" />} Undo Bust
+                      </SatinButton>
+                    )}
+
+                    <SatinButton variant="secondary" onClick={() => { setBountyPickerActive(false); setTournamentActionPlayer(null); }}
+                      className="w-full py-3 rounded-xl text-[#BDD0E2] text-sm font-medium active:bg-[#1B3753]">
+                      Cancel
+                    </SatinButton>
+                  </>
                 )}
-
-                <SatinButton variant="primary" onClick={() => {
-                  setChipEntryPlayer(p);
-                  setChipEntryValue(String(p.current_chips || ''));
-                  setTournamentActionPlayer(null);
-                }}
-                  className="w-full py-4 rounded-xl text-white text-lg font-semibold flex items-center justify-center gap-3 active:bg-[#0A4AA8]">
-                  <DollarSign className="w-6 h-6" /> Enter Chip Count
-                </SatinButton>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <SatinButton variant="primary" onClick={() => rebuyPlayer(p)} disabled={busy}
-                    className="py-4 rounded-xl text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#22558D] disabled:opacity-50">
-                    {tdBusy === 'rebuy' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Coins className="w-5 h-5" />} Rebuy
-                  </SatinButton>
-                  <button onClick={() => addonPlayer(p)} disabled={busy}
-                    className="cmd-device-key py-4 rounded-xl text-base font-semibold flex items-center justify-center gap-2 active:bg-[#1054AE]/25 disabled:opacity-50">
-                    {tdBusy === 'addon' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Plus className="w-5 h-5" />} Add-On
-                  </button>
-                </div>
-
-                <button onClick={() => { setMovePlayerFor(p); setTournamentActionPlayer(null); }} disabled={busy}
-                  data-tone="primary" className="cmd-device-key w-full py-4 rounded-xl text-white text-lg font-semibold flex items-center justify-center gap-3 disabled:opacity-50">
-                  <ArrowRightLeft className="w-6 h-6" /> Move Player
-                </button>
-
-                {!isEliminated && (
-                  <button onClick={() => {
-                    bustOutPlayer(p);
-                    setTournamentActionPlayer(null);
-                  }} disabled={busy}
-                    data-tone="danger" className="cmd-device-key w-full py-4 rounded-xl text-white text-lg font-semibold flex items-center justify-center gap-3 disabled:opacity-50">
-                    <UserX className="w-6 h-6" /> Bust Out
-                  </button>
-                )}
-
-                {(isEliminated || (lastBusted && lastBusted.entry_id === (p.entry_id || p.id))) && (
-                  <SatinButton variant="secondary" onClick={() => restoreEntry(p.entry_id || p.id, p.player_name)} disabled={busy}
-                    className="w-full py-4 rounded-xl border border-[#5A7590] text-[#F2F7FF] text-base font-semibold flex items-center justify-center gap-3 active:bg-[#1B3753] disabled:opacity-50">
-                    {tdBusy === 'restore' ? <Loader2 className="w-5 h-5 animate-spin" /> : <RotateCcw className="w-5 h-5" />} Undo Bust
-                  </SatinButton>
-                )}
-
-                <SatinButton variant="secondary" onClick={() => setTournamentActionPlayer(null)}
-                  className="w-full py-3 rounded-xl text-[#BDD0E2] text-sm font-medium active:bg-[#1B3753]">
-                  Cancel
-                </SatinButton>
               </div>
             </div>
           );
@@ -3488,6 +4128,93 @@ export default function DealerTablet() {
             </div>
           </div>
         )}
+        {/* LAZY WAVE 4: BATCH VERIFY TABLE ROSTER MODAL */}
+        {batchVerifyOpen && tournamentMode && !isPreview && (
+          <TabletBatchVerifyModal
+            open={batchVerifyOpen}
+            onClose={() => setBatchVerifyOpen(false)}
+            tournamentId={tournamentMode.tournament_id}
+            tournamentName={tournamentMode.name}
+            tableNumber={tableNumber}
+            venueId={effectiveVenueId}
+            players={displayPlayers}
+            fetchFn={createDealerFetch(effectiveVenueId)}
+            preview={isPreview}
+            onVerified={(summary) => {
+              setToast({
+                type: 'success',
+                text: `Verified ${summary?.verified_count ?? 0} Present${summary?.absent_count ? ` · ${summary.absent_count} Absent` : ''}`,
+              });
+              broadcastChange('tournaments');
+              broadcastChange('tables');
+              fetchTable();
+              fetchTabletSync();
+            }}
+            onQueuedOffline={() => {
+              refreshOfflineQueueState();
+              setToast({ type: 'success', text: 'Offline - Roster Verification Queued For Sync' });
+            }}
+          />
+        )}
+
+        {/* LAZY WAVE 4: BREAK-TIME RAPID CHIP-COUNT MODAL */}
+        {chipCountModalOpen && tournamentMode && !isPreview && (
+          <DealerChipCountModal
+            open={chipCountModalOpen}
+            onClose={() => setChipCountModalOpen(false)}
+            tournamentId={tournamentMode.tournament_id}
+            tableNumber={tableNumber}
+            players={displayPlayers}
+            averageStack={tournamentMode.average_stack || 0}
+            totalChipsInPlay={tournamentMode.total_chips_in_play || 0}
+            fetchFn={createDealerFetch(effectiveVenueId)}
+            preview={isPreview}
+            onSaved={() => {
+              broadcastChange('tournaments');
+              broadcastChange('tables');
+              fetchTable();
+            }}
+          />
+        )}
+
+        {/* OVERNIGHT DIM / BURN-IN OVERLAY */}
+        {!isPreview && kioskDimmed && !revokedState.revoked && (
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label="Wake Dimmed Dealer Tablet"
+            data-testid="dealer-kiosk-dim-overlay"
+            onClick={wakeKioskDim}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') wakeKioskDim(); }}
+            style={{
+              position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 55,
+              background: 'rgba(4,13,24,0.96)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              cursor: 'pointer',
+            }}
+          >
+            <div style={{
+              transform: `translate(${dimDriftOffset.x}px, ${dimDriftOffset.y}px)`,
+              transition: 'transform 1.2s ease-in-out',
+              textAlign: 'center',
+              padding: 24,
+            }}>
+              <p className="text-xs font-bold uppercase tracking-widest text-[#9FB3C8]">
+                {clubName || 'Poker Room'} · Table {tableNumber}
+              </p>
+              <p className="text-5xl font-mono font-black text-[#BDD0E2] mt-2">
+                {timerNowMs ? new Date(timerNowMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '--:--'}
+              </p>
+              {nextTournament && (
+                <p className="text-sm font-bold text-[#BDD0E2] mt-4">
+                  Next Event: {nextTournament.name || 'Tournament'}
+                </p>
+              )}
+              <p className="text-xs text-[#93A9C0] mt-4">Tap Anywhere To Wake Display</p>
+            </div>
+          </div>
+        )}
+
         {/* FLASHING PING IDENTIFY MODAL */}
         {pingActive && !isPreview && (
           <SatinDialog

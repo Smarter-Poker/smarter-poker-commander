@@ -313,11 +313,13 @@ describe('4. Shared Tablet Components — TabletActionModals, TabletFloorToolsBa
 describe('5. pages/commander/tablet/[tableNumber].js — Verification UX, Lazy QR Modal & Audited Fixes', () => {
   const src = read('pages/commander/tablet/[tableNumber].js');
 
-  it('lazy-loads TabletQrSeatModal via next/dynamic({ ssr: false }) to protect First-Load JS budget', () => {
-    expect(src).toMatch(/const\s+TabletQrSeatModal\s*=\s*dynamic\([\s\S]*?tablets\/TabletQrSeatModal['"][\s\S]*?ssr:\s*false/);
-    expect(src).not.toMatch(/^import\s+TabletQrSeatModal\b/m);
-    expect(src).toContain('<TabletQrSeatModal');
-    expect(src).toContain('Scan QR');
+  it('lazy-loads unified TabletSeatScanModal via next/dynamic({ ssr: false }) without redundant TabletQrSeatModal', () => {
+    expect(src).toMatch(/const\s+TabletSeatScanModal\s*=\s*dynamic\([\s\S]*?tablets\/TabletSeatScanModal['"][\s\S]*?ssr:\s*false/);
+    expect(src).not.toMatch(/^import\s+TabletSeatScanModal\b/m);
+    expect(src).not.toContain('TabletQrSeatModal');
+    expect(src).not.toContain('Scan QR');
+    expect(src).toContain('<TabletSeatScanModal');
+    expect(src).toContain('initialCode={seatScanInitialCode}');
     expect(src).toContain('onCardScanned=');
   });
 
