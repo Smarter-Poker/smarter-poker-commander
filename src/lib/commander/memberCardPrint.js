@@ -23,8 +23,14 @@
 import { getMemberCardQrPayload } from './memberCardQr';
 import { qrSymbol, qrImageUrl } from './qrSymbol';
 import { escapeHtml, autoPrintReceipt } from './receiptTemplates';
+import {
+  resolveEffectiveMemberPhoto,
+  isDefaultHubAvatar,
+  validateMemberPhotoUrl,
+} from './clubAccountLink';
 
 export const CARD_PRINT_PREFS_KEY = 'commander_card_print_prefs';
+export const CARD_CR80_PHOTO_KEY = 'commander_card_cr80_photo';
 
 const DEFAULT_PREFS = {
   format: '80mm',
@@ -62,6 +68,52 @@ export function setMemberCardPrintPrefs(patch = {}) {
     } catch { /* ignore storage quota/privacy errors */ }
   }
   return next;
+}
+
+export function getCardCr80PhotoPref() {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return true;
+  }
+  try {
+    return window.localStorage.getItem(CARD_CR80_PHOTO_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function setCardCr80PhotoPref(enabled) {
+  const next = enabled !== false;
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.setItem(CARD_CR80_PHOTO_KEY, next ? 'true' : 'false');
+    } catch { /* ignore storage quota/privacy errors */ }
+  }
+  return next;
+}
+
+/**
+ * Resolve a safe, non-default member portrait URL for CR80 card printing.
+ * Follows `resolveEffectiveMemberPhoto` precedence (`effective_photo_url`,
+ * non-default `linked_profile.avatar_url`, `photo_url` — skipping default
+ * Shadow Ninja / monogram placeholders) and rejects any URL failing
+ * `validateMemberPhotoUrl` (`javascript:`, `http:`, `data:image/svg+xml`, etc.).
+ */
+export function resolvePrintableCardPhotoUrl(member) {
+  if (!member || typeof member !== 'object') return null;
+
+  if (typeof member.effective_photo_url === 'string' && member.effective_photo_url.trim()) {
+    const check = validateMemberPhotoUrl(member.effective_photo_url);
+    if (check.ok && check.value && !isDefaultHubAvatar(check.value)) {
+      return check.value;
+    }
+  }
+
+  const linkedAvatar = member.linked_profile?.avatar_url || null;
+  const resolved = resolveEffectiveMemberPhoto(linkedAvatar, member.photo_url);
+  if (typeof resolved !== 'string' || !resolved.trim()) return null;
+  if (isDefaultHubAvatar(resolved)) return null;
+  const check = validateMemberPhotoUrl(resolved);
+  return check.ok && check.value ? check.value : null;
 }
 
 function formatMemberSince(createdAt) {
@@ -133,18 +185,33 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
   const qrBlock = buildInlineQrBlock(qrPayload);
 
   if (format === 'cr80') {
+    const includePhoto = options.includePhoto !== undefined
+      ? options.includePhoto !== false
+      : getCardCr80PhotoPref();
+    const portraitUrl = includePhoto ? resolvePrintableCardPhotoUrl(member) : null;
+    const middleVisual = portraitUrl
+      ? `<div class="middle-with-photo">
+      <img class="member-portrait" src="${escapeHtml(portraitUrl)}" alt="" />
+      ${qrBlock}
+    </div>`
+      : qrBlock;
+
+    const portraitCss = portraitUrl
+      ? `  .middle-with-photo { width: 100%; display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 3.5mm; }\n  .member-portrait { width: 22mm; height: 27mm; object-fit: cover; border: 1px solid #000; border-radius: 1.5mm; background: #fff; flex-shrink: 0; display: block; }\n`
+      : '';
+
     return `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>Member Card - ${safeName}</title>
 <style>
   @page { margin: 0; size: 86mm 54mm; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { width: 86mm; height: 54mm; margin: 0; padding: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; }
-  .card { width: 86mm; height: 54mm; padding: 2.5mm 4mm; display: flex; flex-direction: column; align-items: center; justify-content: space-between; text-align: center; border: 1.5px solid #000; }
+  .card { width: 86mm; height: 54mm; padding: ${portraitUrl ? '2mm 4mm' : '2.5mm 4mm'}; display: flex; flex-direction: column; align-items: center; justify-content: space-between; text-align: center; border: 1.5px solid #000; }
   .header { width: 100%; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #000; padding-bottom: 1mm; }
   .venue { font-size: 9pt; font-weight: 900; text-transform: uppercase; letter-spacing: 0.4px; }
   .tier { font-size: 6.5pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.8px; padding: 1px 5px; border: 1px solid #000; border-radius: 2px; }
-  .middle { display: flex; flex-direction: column; align-items: center; justify-content: center; flex: 1; }
+  .middle { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; flex: 1; }
   .name { font-size: 10pt; font-weight: 900; text-transform: uppercase; line-height: 1.1; margin-bottom: 1mm; }
-  .qr { width: 29mm; height: 29mm; background: #fff; padding: 1mm; display: flex; align-items: center; justify-content: center; }
+${portraitCss}  .qr { width: 29mm; height: 29mm; background: #fff; padding: 1mm; display: flex; align-items: center; justify-content: center; }
   .qr svg, .qr img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
   .member-number { font-size: 7.5pt; font-weight: 800; font-family: monospace; letter-spacing: 0.5px; margin-top: 0.5mm; }
   .footer { width: 100%; display: flex; justify-content: space-between; font-size: 6pt; font-weight: 700; border-top: 1px solid #000; padding-top: 1mm; }
@@ -156,7 +223,7 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
   </div>
   <div class="middle">
     <div class="name">${safeName}</div>
-    ${qrBlock}
+    ${middleVisual}
     <div class="member-number">${safeDisplayId}</div>
   </div>
   <div class="footer">
@@ -260,6 +327,9 @@ export async function autoPrintMemberCard(member, options = {}) {
   const saved = getMemberCardPrintPrefs();
   const format = options.format || saved.format || '80mm';
   const mode = options.mode || saved.mode || 'auto';
+  const includePhoto = options.includePhoto !== undefined
+    ? options.includePhoto !== false
+    : getCardCr80PhotoPref();
   const venueName = options.venueName || member.venue_name || member.venue?.name || 'Club Commander';
 
   if (mode === 'print_station' && typeof options.queueFn === 'function') {
@@ -285,7 +355,7 @@ export async function autoPrintMemberCard(member, options = {}) {
     }
   }
 
-  const html = buildMemberCardPrintHtml(member, { venueName, format });
+  const html = buildMemberCardPrintHtml(member, { venueName, format, includePhoto });
   if (!html) {
     return { printed: false, method: 'none', error: 'Could Not Build Member Card Printout.' };
   }
@@ -422,15 +492,17 @@ export async function autoPrintEnrollmentDocs({
   member,
   venueName,
   queueFn,
+  includePhoto,
 }) {
   const saved = getMemberCardPrintPrefs();
   const format = saved.format || '80mm';
   const mode = saved.mode || 'auto';
+  const resolvedIncludePhoto = includePhoto !== undefined ? includePhoto !== false : getCardCr80PhotoPref();
   const resolvedVenue = venueName || member?.venue_name || member?.venue?.name || 'Club Commander';
   const qrPayload = getMemberCardQrPayload(member);
 
   const qrCardHtml = qrPayload
-    ? buildMemberCardPrintHtml(member, { venueName: resolvedVenue, format })
+    ? buildMemberCardPrintHtml(member, { venueName: resolvedVenue, format, includePhoto: resolvedIncludePhoto })
     : null;
   const qrCardThermal = qrPayload
     ? buildMemberCardThermalPayload(member, { venueName: resolvedVenue })
