@@ -3,8 +3,8 @@
  * POST /api/commander/dealer/seat
  *
  * Seats a scanned member at a specific table/seat.
- * Accepts BOTH a signed staff session (`x-staff-session`) AND a table-locked
- * paired device credential (`x-device-credential`).
+ * Staff-session / PIN-gated ONLY (`allowDevice: false`); paired table tablets
+ * use POST /api/commander/dealer/player-scan-in instead.
  *
  * - Tournament tables: delegates to tournament seating/verification without deducting
  *   cash card time or creating a commander_table_sessions row.
@@ -24,9 +24,9 @@ import { occupyGameSeatForTableSeat } from '../../../src/lib/commander/tableSeat
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { ensureActivePlayerSession } from '../../../src/lib/commander/resolveMemberUserId';
 import { checkMemberScanEligibility } from '../../../src/lib/commander/memberQrLookup';
+import { isUniqueViolation } from '../../../src/lib/commander/dbErrors';
 import {
   resolveTableTabletCaller,
-  denyWrongDeviceTable,
   isTournamentTableRow,
   broadcastTableSync,
 } from '../../../src/lib/commander/tableTabletAuth';
@@ -46,17 +46,15 @@ function getSupabase() {
   return _supabase;
 }
 
-// Auth: STAFF - requires valid staff session
+// Auth: STAFF ONLY - requires valid signed staff session (paired tablets use /api/commander/dealer/player-scan-in)
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
-    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
-      if (!applyRateLimit(req, res, LIMITS.write)) return;
-    }
-
     if (req.method !== 'POST') {
+      res.setHeader('Allow', ['POST']);
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
+    if (!applyRateLimit(req, res, LIMITS.write)) return;
 
     const supabase = getSupabase();
     const caller = await resolveTableTabletCaller(req, res, supabase, { allowDevice: false });
@@ -74,8 +72,6 @@ export default async function handler(req, res) {
     if (!Number.isInteger(tableNum) || tableNum < 1 || !Number.isInteger(seatNum) || seatNum < 1) {
       return res.status(400).json({ success: false, error: 'Valid Table Number And Seat Number Are Required' });
     }
-
-    if (denyWrongDeviceTable(res, caller, tableNum)) return;
 
     try {
       // Get member details
@@ -246,6 +242,13 @@ export default async function handler(req, res) {
               error: rollbackError.message || rollbackError,
             });
           }
+        }
+        if (isUniqueViolation(sessionError)) {
+          return res.status(409).json({
+            success: false,
+            code: 'SEAT_OCCUPIED',
+            error: `Seat ${seatNum} Is Already Occupied`,
+          });
         }
         throw sessionError;
       }

@@ -2,17 +2,26 @@
  * Update Chips API
  * PUT /api/commander/tournaments/[id]/entries/[entryId]/chips
  * Updates a player's current chip count
- * Used by TD for chip count updates at breaks or manual corrections
+ * Accepts BOTH authorized table/TD staff sessions AND table-locked paired table tablets
+ * (DealerChipCountModal at break or manual corrections).
  */
+// Auth: STAFF_OR_PAIRED_TABLET
 import { denyTableStaff } from '../../../../../../src/lib/commander/tournamentRoles';
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
-import { guardWriteStaff } from '../../../../../../src/lib/commander/auth';
+import { guardStaff } from '../../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../../../../src/lib/commander/audit';
+import { resolveAuditActor } from '../../../../../../src/lib/commander/auditActor';
 import { matchEntrySnapshot, rejectChangedEntry } from '../../../../../../src/lib/commander/tournamentTicket';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
+import { LIVE_SEAT_STATUSES } from '../../../../../../src/lib/commander/tournamentSeating';
+import {
+  resolveTableTabletCaller,
+  denyWrongDeviceTable,
+  broadcastTableSync,
+} from '../../../../../../src/lib/commander/tableTabletAuth';
 
 // Chip counts feed ICM equity, i.e. money. Bound them below the integer
 // current_chips column so a hostile value cannot overflow it.
@@ -34,51 +43,24 @@ function getSupabase() {
     return _supabase;
 }
 
-/**
- * Resolve the verified session to the identity fields commander_audit_logs can
- * actually store.
- *
- * commander_audit_logs.staff_id is an FK to commander_staff. verifyStaffSession
- * returns a SYNTHETIC staff object for an owner who has no commander_staff row
- * (its `id` is an auth user id, see auth.js Path 2 fallback), and writing that
- * into staff_id violates the FK. logAudit swallows the RPC error, so the
- * correction would have been made with NO audit row at all, silently, for
- * exactly the person most likely to make it.
- *
- * Returns { staffId, userId }: a real staff row when there is one, otherwise the
- * user id (an FK to profiles, which an owner id satisfies) so the actor is still
- * recorded.
- */
-async function resolveAuditActor(session) {
-  if (!session?.id) return { staffId: null, userId: null };
-
-  const { data, error } = await getSupabase()
-    .from('commander_staff')
-    .select('id')
-    .eq('id', session.id)
-    .maybeSingle();
-
-  if (error) {
-    console.warn('[tournaments/entries/chips] commander_staff lookup failed, attributing by user id:', error.message);
-    return { staffId: null, userId: session.id };
-  }
-  if (data) return { staffId: data.id, userId: null };
-  return { staffId: null, userId: session.id };
-}
-
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
-  if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
-      if (!applyRateLimit(req, res, LIMITS.write)) return;
-    }
-
-    const _g = await guardWriteStaff(req, res); if (!_g || denyTableStaff(res, _g)) return;
 
     if (req.method !== 'PUT') {
       res.setHeader('Allow', ['PUT']);
       return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' } });
     }
+
+    if (!applyRateLimit(req, res, LIMITS.write)) return;
+
+    const supabase = getSupabase();
+    const caller = await resolveTableTabletCaller(req, res, supabase, {
+      allowDevice: true,
+      guardStaffImpl: guardStaff,
+    });
+    if (!caller.ok) return;
+    if (caller.access === 'staff' && denyTableStaff(res, caller.staff)) return;
 
     const { id: tournamentId, entryId } = req.query;
     if (!tournamentId || !entryId) {
@@ -86,9 +68,7 @@ export default async function handler(req, res) {
     }
 
     try {
-      // Staff is already validated by guardWriteStaff at the handler level
-
-      const { data: tournament, error: tournamentErr } = await getSupabase()
+      const { data: tournament, error: tournamentErr } = await supabase
         .from('commander_tournaments')
         .select('id, venue_id, day_end_chip_counts')
         .eq('id', tournamentId)
@@ -98,25 +78,25 @@ export default async function handler(req, res) {
         return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } });
       }
       if (!tournament) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      
-      // Venue scope: a valid session for one room must never reach
+
+      // Venue scope: a valid session or device for one room must never reach
       // another room's tournament. See src/lib/commander/venueScope.js.
-      if (denyCrossVenue(res, _g, tournament)) return;
+      if (denyCrossVenue(res, { venue_id: caller.venueId }, tournament)) return;
 
-
-      const { chips, expected_chips } = req.body || {};
+      const { chips, chip_count, expected_chips } = req.body || {};
+      const rawChips = chips !== undefined ? chips : chip_count;
       // 2026-07-28 audit fix: `chips === undefined || chips < 0` let non-numeric
       // values through - "abc" < 0 is false - and the raw value was written to
       // current_chips, which feeds the ICM equity calculation, i.e. money.
       // Coerce explicitly and require a finite, non-negative integer in range.
-      const parsedChips = (typeof chips === 'number' || typeof chips === 'string')
-        ? Number(chips)
+      const parsedChips = (typeof rawChips === 'number' || (typeof rawChips === 'string' && rawChips.trim() !== ''))
+        ? Number(rawChips)
         : NaN;
       if (!Number.isFinite(parsedChips) || !Number.isInteger(parsedChips) || parsedChips < 0 || parsedChips > MAX_CHIPS) {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: `Valid Chip Count Required (A Whole Number From 0 To ${MAX_CHIPS.toLocaleString()})` } });
       }
 
-      const { data: entry, error: entryErr } = await getSupabase()
+      const { data: entry, error: entryErr } = await supabase
         .from('commander_tournament_entries')
         .select('id, player_name, current_chips, status, table_number, seat_number, metadata')
         .eq('id', entryId)
@@ -128,10 +108,26 @@ export default async function handler(req, res) {
       }
       if (!entry) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Entry Not Found' } });
 
+      // Paired table tablets can only update chip counts for live seated entries at their own table.
+      if (caller.access === 'device') {
+        if (entry.table_number == null || !LIVE_SEAT_STATUSES.includes(entry.status)) {
+          return res.status(403).json({
+            success: false,
+            code: 'WRONG_TABLE',
+            error: {
+              code: 'TABLE_MISMATCH',
+              message: 'Device Credential Can Only Update Chips For Seated Players At Its Assigned Table',
+            },
+          });
+        }
+        if (denyWrongDeviceTable(res, caller, entry.table_number)) return;
+      }
+
       if (expected_chips !== undefined && expected_chips !== (entry.current_chips ?? null)) return rejectChangedEntry(res);
       const previousChips = entry.current_chips || 0;
       const delta = parsedChips - previousChips;
       const correctedAt = new Date().toISOString();
+      const actorBy = caller.access === 'device' ? caller.label : (caller.staffId || null);
 
       // CHIP CORRECTION AUDIT TRAIL (2026-08-20)
       //
@@ -154,12 +150,12 @@ export default async function handler(req, res) {
         from: previousChips,
         to: parsedChips,
         delta,
-        by: _g.id || null,
+        by: actorBy,
         at: correctedAt
       };
       const chipCorrections = [...priorCorrections, correction].slice(-MAX_CHIP_CORRECTIONS);
 
-      let write = getSupabase()
+      let write = supabase
         .from('commander_tournament_entries')
         .update({
           current_chips: parsedChips,
@@ -167,11 +163,14 @@ export default async function handler(req, res) {
             ...(entry.metadata || {}),
             chip_updated_at: correctedAt,
             previous_chips: previousChips,
-            updated_by: _g.id || null,
+            updated_by: actorBy,
             chip_corrections: chipCorrections
           }
         })
         .eq('id', entryId).eq('tournament_id', tournamentId);
+      if (caller.access === 'device') {
+        write = write.eq('table_number', caller.tableNumber);
+      }
       write = entry.current_chips == null ? write.is('current_chips', null) : write.eq('current_chips', entry.current_chips);
       const { data: updated, error: uErr } = await matchEntrySnapshot(write, entry).select('id').maybeSingle();
 
@@ -187,12 +186,15 @@ export default async function handler(req, res) {
       // Audit log. Written AFTER the successful write so the log never records a
       // correction that did not happen. A logging failure is swallowed inside
       // logAudit and can never fail the correction itself.
-      const actor = await resolveAuditActor(_g);
+      const actor = await resolveAuditActor(
+        supabase,
+        caller.access === 'device' ? { isDevice: true } : caller.staff
+      );
       await logAction({ action: 'correct_chip_count', category: 'tournament' }, {
         venueId: tournament.venue_id,
         staffId: actor.staffId,
         userId: actor.userId,
-        actorType: 'staff',
+        actorType: actor.actorType,
         targetId: entryId,
         targetType: 'commander_tournament_entries',
         targetName: entry.player_name || 'Player',
@@ -207,7 +209,11 @@ export default async function handler(req, res) {
           previous_chips: previousChips,
           new_chips: parsedChips,
           delta,
-          entry_status: entry.status
+          entry_status: entry.status,
+          actor_access: caller.access,
+          ...(caller.access === 'device'
+            ? { actor_name: caller.label, table_number: entry.table_number ?? null }
+            : {}),
         },
         req
       });
@@ -229,7 +235,7 @@ export default async function handler(req, res) {
           corrected_at: new Date().toISOString(),
           corrected_from: previousChips
         };
-        const { error: syncErr } = await getSupabase()
+        const { error: syncErr } = await supabase
           .from('commander_tournaments')
           .update({ day_end_chip_counts: counts })
           .eq('id', tournamentId);
@@ -237,6 +243,13 @@ export default async function handler(req, res) {
         // and that is the number every screen reads.
         if (syncErr) console.warn('[chips.js] day_end_chip_counts sync failed:', syncErr.message);
       }
+
+      broadcastTableSync({
+        venueId: tournament.venue_id,
+        tournamentId,
+        tableNumber: entry.table_number ?? null,
+        reason: 'chip_count_updated',
+      });
 
       return res.status(200).json({
         success: true,

@@ -786,14 +786,29 @@ describe('3. POST /api/dealer/player-scan-in (Tournament & Cash)', () => {
     });
     expect(db.tables.commander_waitlist[0].status).toBe('seated');
 
-    // dealer/scan is staff-only (401 for bare device); staff formatted phone lookup finds Bob "(512) 555-0199"
+    // dealer/scan supports paired table tablets (physical QR only, table-locked) and staff (including formatted phone lookup)
+    // Paired device cannot enumerate by phone (404), is rejected on wrong table (403), and succeeds with physical QR on its own table (200)
     expect(
       (await call(dealerScan, {
         method: 'POST',
         headers: { 'x-device-credential': tokT1 },
         body: { qr_code: '5125550199', table_number: 1 },
       })).statusCode
-    ).toBe(401);
+    ).toBe(404);
+    expect(
+      (await call(dealerScan, {
+        method: 'POST',
+        headers: { 'x-device-credential': tokT1 },
+        body: { qr_code: 'CMD-101-BOB', table_number: 3 },
+      })).statusCode
+    ).toBe(403);
+    const deviceQrScan = await call(dealerScan, {
+      method: 'POST',
+      headers: { 'x-device-credential': tokT1 },
+      body: { qr_code: 'CMD-101-BOB', table_number: 1 },
+    });
+    expect(deviceQrScan.statusCode).toBe(200);
+    expect(deviceQrScan.body.data.member.id).toBe(MEMBER_BOB_UUID);
     const phoneScan = await call(dealerScan, {
       method: 'POST',
       headers: dealerHeaders,
