@@ -5,7 +5,7 @@
  * Tracks seated players waiting for a specific table or seat type
  * (Any Seat, End Seats, Middle Seats, Or Specific Seat Number) in FIFO order.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   ArrowRightLeft, Plus, Check, X, Clock, Loader2, RefreshCw, Armchair, ArrowRight,
 } from 'lucide-react';
@@ -13,20 +13,15 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, apiFailed, apiError, readJson } from '../../../lib/commander/apiShape';
 import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCommanderSync';
 
-const SEAT_PREFERENCE_CHOICES = [
-  { value: 'any', label: 'Any Seat' },
-  { value: 'end_seats', label: 'End Seats (1 Or 9)' },
-  { value: 'middle', label: 'Middle Seats (2-8)' },
-  { value: '1', label: 'Seat 1' },
-  { value: '2', label: 'Seat 2' },
-  { value: '3', label: 'Seat 3' },
-  { value: '4', label: 'Seat 4' },
-  { value: '5', label: 'Seat 5' },
-  { value: '6', label: 'Seat 6' },
-  { value: '7', label: 'Seat 7' },
-  { value: '8', label: 'Seat 8' },
-  { value: '9', label: 'Seat 9' },
-];
+const MAX_REQUEST_SEAT = 12;
+
+function availableSeats(tableOptions, selectedTable) {
+  const table = tableOptions.find(option => String(option.number) === selectedTable);
+  const count = table?.capacity ?? (tableOptions.length
+    ? Math.max(...tableOptions.map(option => option.capacity))
+    : MAX_REQUEST_SEAT);
+  return Array.from({ length: count }, (_, i) => i + 1);
+}
 
 export function formatSeatPreferenceLabel(pref) {
   if (pref === null || pref === undefined || pref === '' || pref === 'any') return 'Any Seat';
@@ -56,6 +51,9 @@ export default function TableChangeBoardPanel({
   onRefresh,
   onCountChange,
 }) {
+  const readVersion = useRef(0);
+  const pendingAdds = useRef(new Map());
+  const adding = useRef(false);
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(null);
@@ -66,11 +64,13 @@ export default function TableChangeBoardPanel({
 
   const [playerName, setPlayerName] = useState('');
   const [fromTable, setFromTable] = useState('');
-  const [fromSeat, setFromSeat] = useState('');
+  const [requestedFromSeat, setFromSeat] = useState('');
   const [targetTable, setTargetTable] = useState('any');
-  const [seatPreference, setSeatPreference] = useState('any');
+  const [requestedPreference, setSeatPreference] = useState('any');
 
   const updateRequests = useCallback((rows) => {
+    readVersion.current++;
+    setLoading(false);
     const active = asArray(rows);
     setRequests(active);
     onCountChange?.(active.length);
@@ -79,6 +79,7 @@ export default function TableChangeBoardPanel({
 
   const fetchRequests = useCallback(async (signal) => {
     if (!venueId) return;
+    const version = ++readVersion.current;
     setLoading(true);
     try {
       const opts = signal instanceof AbortSignal ? { signal } : {};
@@ -87,20 +88,22 @@ export default function TableChangeBoardPanel({
         opts
       );
       const json = await readJson(res);
+      if (signal?.aborted || version !== readVersion.current) return;
       if (!apiFailed(res, json)) {
         const d = apiData(json);
         updateRequests(d.requests);
       } else {
+        if ([401, 403].includes(res.status)) setRequests([]);
         setLoadError(apiError(res, json, 'Seat Preferences'));
         onCountChange?.(null);
       }
     } catch (err) {
-      if (err?.name !== 'AbortError') {
+      if (version === readVersion.current && err?.name !== 'AbortError') {
         setLoadError('Could Not Refresh Seat Preferences.');
         onCountChange?.(null);
       }
     } finally {
-      setLoading(false);
+      if (version === readVersion.current) setLoading(false);
     }
   }, [venueId, onCountChange, updateRequests]);
 
@@ -117,31 +120,46 @@ export default function TableChangeBoardPanel({
     .filter((t) => t && t.table_number != null && t.status !== 'maintenance')
     .map((t) => ({
       number: Number(t.table_number),
+      capacity: Math.min(MAX_REQUEST_SEAT, Number(t.max_seats) >= 2 ? Number(t.max_seats) : 9),
       label: `Table ${t.table_number}${t.stakes ? ` (${t.stakes})` : ''}`,
     }))
     .sort((a, b) => a.number - b.number);
 
+  const originSeats = availableSeats(tableOptions, fromTable);
+  const targetSeats = availableSeats(tableOptions, targetTable);
+  const fromSeat = originSeats.includes(Number(requestedFromSeat)) ? requestedFromSeat : '';
+  const hasMiddleSeat = targetSeats.length > 2;
+  const validPreference = requestedPreference === 'end_seats' ||
+    (requestedPreference === 'middle' && hasMiddleSeat) || targetSeats.includes(Number(requestedPreference));
+  const seatPreference = validPreference ? requestedPreference : 'any';
+
   const handleAdd = async (e) => {
     e.preventDefault();
-    const cleanName = playerName.trim();
+    const cleanName = playerName.replace(/\s+/g, ' ').trim();
     if (!cleanName) {
       if (onToast) onToast({ type: 'error', text: 'Player Name Is Required' });
       return;
     }
+    if (adding.current) return;
+    adding.current = true;
     setSubmitting(true);
     try {
+      const payload = {
+        venue_id: venueId,
+        action: 'add',
+        player_name: cleanName,
+        from_table: fromTable ? Number(fromTable) : null,
+        from_seat: fromSeat ? Number(fromSeat) : null,
+        target_table: targetTable === 'any' ? 'any' : Number(targetTable),
+        seat_preference: seatPreference,
+      };
+      const signature = JSON.stringify(payload);
+      const operationId = pendingAdds.current.get(signature) || crypto.randomUUID();
+      pendingAdds.current.set(signature, operationId);
       const res = await commanderFetch('/api/commander/waitlist/table-changes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          venue_id: venueId,
-          action: 'add',
-          player_name: cleanName,
-          from_table: fromTable ? Number(fromTable) : null,
-          from_seat: fromSeat ? Number(fromSeat) : null,
-          target_table: targetTable === 'any' ? 'any' : Number(targetTable),
-          seat_preference: seatPreference,
-        }),
+        body: JSON.stringify({ ...payload, request_id: operationId }),
       });
       const json = await readJson(res);
       if (apiFailed(res, json)) {
@@ -149,6 +167,11 @@ export default function TableChangeBoardPanel({
         return;
       }
       const d = apiData(json);
+      if (d.request?.id !== operationId || !Array.isArray(d.requests)) {
+        if (onToast) onToast({ type: 'error', text: 'Table Change Request Was Not Confirmed. Please Try Again.' });
+        return;
+      }
+      pendingAdds.current.delete(signature);
       updateRequests(d.requests);
       setPlayerName('');
       setFromTable('');
@@ -159,11 +182,12 @@ export default function TableChangeBoardPanel({
       setExpanded(true);
       broadcastChange('waitlist');
       broadcastChange('settings');
-      if (onToast) onToast({ type: 'success', text: `Added ${cleanName} To Table Change Board` });
+      if (onToast) onToast({ type: 'success', text: json.replayed ? 'Table Change Request Already Recorded' : `Added ${cleanName} To Table Change Board` });
       if (onRefresh) onRefresh();
     } catch {
       if (onToast) onToast({ type: 'error', text: 'Network Error Saving Table Change Request' });
     } finally {
+      adding.current = false;
       setSubmitting(false);
     }
   };
@@ -184,6 +208,7 @@ export default function TableChangeBoardPanel({
       const json = await readJson(res);
       if (apiFailed(res, json)) {
         if (onToast) onToast({ type: 'error', text: apiError(res, json, 'Table Change Update') });
+        if (res.status === 409) await fetchRequests();
         return;
       }
       const d = apiData(json);
@@ -340,7 +365,7 @@ export default function TableChangeBoardPanel({
               style={inputStyle}
             >
               <option value="">Any Seat</option>
-              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((s) => (
+              {originSeats.map((s) => (
                 <option key={s} value={s}>Seat {s}</option>
               ))}
             </select>
@@ -369,9 +394,10 @@ export default function TableChangeBoardPanel({
               aria-label="Seat Preference"
               style={inputStyle}
             >
-              {SEAT_PREFERENCE_CHOICES.map((opt) => (
-                <option key={opt.value} value={opt.value}>{opt.label}</option>
-              ))}
+              <option value="any">Any Seat</option>
+              <option value="end_seats">End Seats</option>
+              {hasMiddleSeat && <option value="middle">Middle Seats</option>}
+              {targetSeats.map(s => <option key={s} value={s}>Seat {s}</option>)}
             </select>
           </div>
 

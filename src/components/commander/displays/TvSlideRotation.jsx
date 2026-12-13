@@ -86,7 +86,18 @@ export default function TvSlideRotation({
   venueId = null,
   isPreview = false,
 }) {
-  const slideId = slide?.id || '';
+  const slideId = slide?.id ? String(slide.id).trim() : '';
+
+  // Record a verified proof-of-play impression each time a slide renders on a live TV.
+  useEffect(() => {
+    if (isPreview || !slideId || typeof window === 'undefined') return;
+    try {
+      const bag = window.__commanderSlideImpressions && typeof window.__commanderSlideImpressions === 'object'
+        ? window.__commanderSlideImpressions
+        : (window.__commanderSlideImpressions = {});
+      bag[slideId] = (Number(bag[slideId]) || 0) + 1;
+    } catch { /* ignore */ }
+  }, [isPreview, slideId]);
 
   // Debounced lightweight impression beacon for authenticated/paired non-preview TVs
   useEffect(() => {

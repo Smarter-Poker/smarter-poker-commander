@@ -158,6 +158,8 @@ export function resolveTvOrientation(queryOrientation, deviceConfig, queryRotati
 
 const VIEWPORT_RE = /^\d{2,5}x\d{2,5}$/;
 const ERROR_CODE_RE = /^[A-Za-z0-9_.:-]{1,48}$/;
+const IPV4_RE = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/;
+const NATIVE_VER_RE = /^[0-9A-Za-z._-]{1,24}$/;
 const UNVERSIONED = new Set(['', 'local', 'dev', 'unknown']);
 const WAKE_LOCK_STATES = new Set(['screen+video', 'screen', 'video', 'pending', 'active', 'none', 'starting', 'failed']);
 const TELEMETRY_HEALTH_STATUSES = new Set(['healthy', 'degraded']);
@@ -209,6 +211,15 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
   const rawErrAt = typeof raw.last_error_at === 'string' ? raw.last_error_at.trim() : '';
   const parsedErrAt = rawErrAt ? Date.parse(rawErrAt) : NaN;
   const lastErrorAt = Number.isFinite(parsedErrAt) ? new Date(parsedErrAt).toISOString() : '';
+  const rawLanIp = typeof raw.lan_ip === 'string' ? raw.lan_ip.trim() : '';
+  const lanIp = IPV4_RE.test(rawLanIp) ? rawLanIp : '';
+  const rssiNum = Number(raw.wifi_rssi);
+  const wifiRssi = raw.wifi_rssi !== undefined && raw.wifi_rssi !== null && raw.wifi_rssi !== ''
+    && Number.isFinite(rssiNum) && rssiNum >= -120 && rssiNum <= 0
+    ? Math.round(rssiNum)
+    : null;
+  const rawNativeVer = typeof raw.native_app_version === 'string' ? raw.native_app_version.trim() : '';
+  const nativeAppVersion = NATIVE_VER_RE.test(rawNativeVer) ? rawNativeVer : '';
 
   const fpsNum = raw.fps !== undefined && raw.fps !== null && raw.fps !== '' ? Number(raw.fps) : NaN;
   const fps = Number.isFinite(fpsNum) && fpsNum >= 0 && fpsNum <= 240 ? Number(fpsNum.toFixed(1)) : null;
@@ -246,7 +257,10 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
     textScale === null &&
     dataAgeSec === null &&
     !lastErrorCode &&
-    !lastErrorAt
+    !lastErrorAt &&
+    !lanIp &&
+    wifiRssi === null &&
+    !nativeAppVersion
   ) {
     return null;
   }
@@ -276,6 +290,9 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
     ...(dataAgeSec !== null ? { data_age_sec: dataAgeSec } : {}),
     ...(lastErrorCode ? { last_error_code: lastErrorCode } : {}),
     ...(lastErrorAt ? { last_error_at: lastErrorAt } : {}),
+    ...(lanIp ? { lan_ip: lanIp } : {}),
+    ...(wifiRssi !== null ? { wifi_rssi: wifiRssi } : {}),
+    ...(nativeAppVersion ? { native_app_version: nativeAppVersion } : {}),
     reported_at: nowIso,
   };
 }

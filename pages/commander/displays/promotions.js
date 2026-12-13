@@ -136,6 +136,25 @@ export default function PromotionsDisplay() {
 
   const { clubName, logoUrl: clubLogoUrl } = useClubBranding();
 
+  // Hydrate immediately from reboot-resilient offline snapshot during temporary Wi-Fi outages.
+  useEffect(() => {
+    if (!venueId) return;
+    const cached = loadTvBoardSnapshot(venueId, 'promotions');
+    if (cached?.data) {
+      if (cached.data.highHand) setHighHand((prev) => prev || cached.data.highHand);
+      if (Array.isArray(cached.data.recentHighHands) && cached.data.recentHighHands.length > 0) {
+        setRecentHighHands((prev) => (prev.length > 0 ? prev : cached.data.recentHighHands));
+      }
+      if (Array.isArray(cached.data.promotions) && cached.data.promotions.length > 0) {
+        setPromotions((prev) => (prev.length > 0 ? prev : cached.data.promotions));
+      }
+      if (Array.isArray(cached.data.jackpots) && cached.data.jackpots.length > 0) {
+        setJackpots((prev) => (prev.length > 0 ? prev : cached.data.jackpots));
+      }
+      setLoading(false);
+    }
+  }, [venueId]);
+
   const fetchData = useCallback(async (signal) => {
     const vid = venueId;
     if (!vid) {

@@ -264,7 +264,7 @@ describe('TV fullscreen & viewport fit source contracts', () => {
     const floorStrip = read('src/components/commander/displays/FloorStatusStrip.jsx');
     expect(floorStrip).toContain('data-tv-bottom-bar="1"');
     expect(floorStrip).toContain('data-tv-powered-by="1"');
-    expect(floorStrip).toContain('Powered By Smarter.Poker');
+    expect(floorStrip).toContain('Powered By Smarter Poker');
     expect(TV_LANDSCAPE_REF).toEqual({ width: 1920, height: 1080 });
   });
 

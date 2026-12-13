@@ -20,6 +20,8 @@ import { broadcastTvSignal } from '../../../lib/commander/tvRealtime';
 import { DISPLAY_MODE_OPTIONS } from '../../../lib/commander/displayHubOptions';
 import { TV_OVERSCAN_STEPS } from '../../../lib/commander/tvViewportFit';
 import { resolveCommanderDirectOrigin, tvPairChannelName } from '../../../lib/commander/tvPairing';
+import { qrSymbol } from '../../../lib/commander/qrSymbol';
+import { deviceZoneOf, tvZoneLabel } from '../../../lib/commander/tvZones';
 import { useQrImage } from '../../../lib/commander/useQrImage';
 import { SatinButton } from '../shared/Satin';
 
@@ -50,6 +52,61 @@ function escapeHtml(value) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+/**
+ * Build a printable sheet of adhesive AV Rack & Fire TV Stick labels
+ * (zero inline scripts/handlers, HTML-escaped). Each label carries the TV Name,
+ * Device ID, Zone, and a scannable Manage QR pointing to
+ * /commander/displays?focus_device=<deviceId>.
+ */
+export function buildAvRackLabelsHtml(devices = [], baseUrl = 'https://commander.smarter.poker') {
+  const origin = String(baseUrl || 'https://commander.smarter.poker').replace(/\/+$/, '');
+  const list = Array.isArray(devices)
+    ? devices.filter((d) => d && d.device_id && ['tv', 'monitor', 'projector'].includes(d.device_type || 'tv'))
+    : [];
+  const cards = list.map((dev) => {
+    const devId = String(dev.device_id);
+    const name = escapeHtml(dev.device_name || devId);
+    const safeId = escapeHtml(devId);
+    const zone = deviceZoneOf(dev);
+    const safeZone = escapeHtml(zone ? tvZoneLabel(zone) : 'Room Display');
+    const focusUrl = `${origin}/commander/displays?focus_device=${encodeURIComponent(devId)}`;
+    const lanIp = typeof dev?.config?.telemetry?.lan_ip === 'string' && dev.config.telemetry.lan_ip.trim()
+      ? escapeHtml(dev.config.telemetry.lan_ip.trim())
+      : '';
+    const sym = qrSymbol(focusUrl);
+    const qrSvg = sym
+      ? `<svg width="92" height="92" viewBox="-4 -4 ${sym.width} ${sym.width}" shape-rendering="crispEdges" aria-label="Manage ${name} QR"><rect x="-4" y="-4" width="${sym.width}" height="${sym.width}" fill="#FFFFFF"/><path d="${sym.path}" fill="#040D18"/></svg>`
+      : '';
+    return `<div class="label" data-focus-url="${escapeHtml(focusUrl)}"><div class="qr">${qrSvg}</div><div class="meta"><div class="zone">${safeZone}</div><div class="name">${name}</div><div class="id">ID: ${safeId}</div>${lanIp ? `<div class="id">IP: ${lanIp}</div>` : ''}<div class="hint">Scan To Manage TV</div></div></div>`;
+  }).join('');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Club Commander AV Rack &amp; TV Stick Labels</title>
+<style>
+  @page { size: letter portrait; margin: 0.4in; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; color: #0A1829; background: #FFFFFF; }
+  h1 { font-size: 16px; margin: 0 0 10px; border-bottom: 2px solid #1054AE; padding-bottom: 6px; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .label { display: flex; align-items: center; gap: 10px; border: 1.5px solid #0A1829; border-radius: 8px; padding: 8px 10px; break-inside: avoid; }
+  .qr { flex-shrink: 0; border: 1px solid #CBD5E1; border-radius: 4px; padding: 2px; background: #FFFFFF; }
+  .meta { min-width: 0; }
+  .zone { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px; color: #1054AE; }
+  .name { font-size: 14px; font-weight: 900; color: #0A1829; margin: 2px 0; word-break: break-word; }
+  .id { font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: #354D66; word-break: break-all; }
+  .hint { font-size: 10px; color: #475569; margin-top: 3px; }
+</style>
+</head>
+<body>
+  <h1>Smarter.Poker Club Commander - AV Rack &amp; TV Stick Labels (${list.length})</h1>
+  <div class="grid">${cards || '<p>No Paired TVs Found.</p>'}</div>
+</body>
+</html>`;
 }
 
 /**
@@ -387,21 +444,53 @@ export function PairTvByCodeBar({
   );
 }
 
-export function FireTvSetupAndQuickStartPanel({ onCopy }) {
-  const [fireTvIp, setFireTvIp] = useState('192.168.1.50');
+export function FireTvSetupAndQuickStartPanel({ onCopy, devices = [], venueId = null, baseUrl = '' }) {
+  const detectedIps = Array.from(new Set(
+    (Array.isArray(devices) ? devices : [])
+      .map((d) => (typeof d?.config?.telemetry?.lan_ip === 'string' ? d.config.telemetry.lan_ip.trim() : ''))
+      .filter((ip) => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip))
+  ));
+  const [fireTvIp, setFireTvIp] = useState(detectedIps[0] || '192.168.1.50');
   const [copiedKey, setCopiedKey] = useState('');
 
+  useEffect(() => {
+    if (detectedIps.length > 0 && fireTvIp === '192.168.1.50') {
+      setFireTvIp(detectedIps[0]);
+    }
+  }, [detectedIps.join(','), fireTvIp]);
+
   const cleanIp = String(fireTvIp || '192.168.1.50').trim().replace(/[^0-9a-zA-Z.:-]/g, '') || '192.168.1.50';
-  const adbCmd = `bash scripts/ops/provision-firetv.sh ${cleanIp} --install-apk`;
+  const venueFlag = venueId && /^\d+$/.test(String(venueId)) ? ` --venue ${venueId}` : '';
+  const adbCmd = detectedIps.length > 1
+    ? `bash scripts/ops/provision-firetv.sh --ips ${detectedIps.join(',')}${venueFlag} --install-apk`
+    : `bash scripts/ops/provision-firetv.sh ${cleanIp}${venueFlag} --install-apk`;
   const directOrigin = resolveCommanderDirectOrigin();
-  const tvShortUrl = `${directOrigin}/tv`;
+  const tvShortUrl = venueId ? `${directOrigin}/tv?v=${encodeURIComponent(venueId)}` : `${directOrigin}/tv`;
   const apkUrl = `${directOrigin}/downloads/commander-tv-kiosk.apk`;
   const tvQrDataUrl = useQrImage(tvShortUrl);
+  const tvCount = (Array.isArray(devices) ? devices : []).filter((d) => ['tv', 'monitor', 'projector'].includes(d?.device_type)).length;
 
   const copyText = (key, value, label) => {
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(''), 2000);
     onCopy?.(value, label);
+  };
+
+  const handlePrintAvLabels = () => {
+    if (typeof window === 'undefined') return;
+    const html = buildAvRackLabelsHtml(devices, baseUrl || window.location.origin);
+    const printWin = window.open('', '_blank', 'width=860,height=1040');
+    if (printWin && printWin.document) {
+      printWin.document.open();
+      printWin.document.write(html);
+      printWin.document.close();
+      printWin.focus();
+      setTimeout(() => {
+        try { printWin.print(); } catch { /* ignore */ }
+      }, 200);
+      return;
+    }
+    window.print();
   };
 
   const handlePrintGuide = () => {
@@ -491,6 +580,20 @@ export function FireTvSetupAndQuickStartPanel({ onCopy }) {
                   className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs font-mono text-[#FFFFFF]"
                 />
               </div>
+              {detectedIps.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {detectedIps.map((ip) => (
+                    <button
+                      key={ip}
+                      type="button"
+                      onClick={() => setFireTvIp(ip)}
+                      className="px-2 py-0.5 rounded bg-[#132A42] border border-[#1054AE]/50 text-[11px] font-mono text-[#F2F7FF]"
+                    >
+                      {ip}
+                    </button>
+                  ))}
+                </div>
+              )}
               <code className="block p-2 rounded-lg bg-[#0A1829] border border-[#354D66] text-[11px] font-mono text-[#F2F7FF] break-all">
                 {adbCmd}
               </code>
@@ -520,16 +623,31 @@ export function FireTvSetupAndQuickStartPanel({ onCopy }) {
                 <li><strong className="text-[#F2F7FF]">Fire TV Remote:</strong> OK = Fullscreen + Audio · Menu = Diagnostics · Up/Down = Text Boost · Left/Right = Page · FF = Reload.</li>
               </ul>
             </div>
-            <SatinButton
-              variant="secondary"
-              size="sm"
-              type="button"
-              onClick={handlePrintGuide}
-              className="min-h-[40px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
-            >
-              <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-              Print Quick-Start Sheet
-            </SatinButton>
+            <div className="flex flex-wrap gap-2">
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                type="button"
+                onClick={handlePrintGuide}
+                className="flex-1 min-h-[40px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              >
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                Print Quick-Start Sheet
+              </SatinButton>
+              {tvCount > 0 && (
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  type="button"
+                  data-testid="tv-print-av-labels-btn"
+                  onClick={handlePrintAvLabels}
+                  className="flex-1 min-h-[40px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                >
+                  <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+                  Print AV Rack Labels
+                </SatinButton>
+              )}
+            </div>
           </div>
         </div>
 

@@ -64,7 +64,7 @@ async function room(page: Page, context: BrowserContext, baseURL: string | undef
         const body = req.postDataJSON();
         writes.push({ path, body });
         if (req.method() === 'POST' && path === '/waitlist') {
-          const added = entry('added', body.player_name, body.game_type + ' ' + body.stakes, entries.length + 1);
+          const added = { ...entry('added', body.player_name, '', entries.length + 1), game_type: body.game_type, stakes: body.stakes };
           entries.push(added);
           data = added;
         } else if (req.method() === 'POST' && path === '/waitlist/added/call') {
@@ -201,6 +201,33 @@ test('desk search finds namesakes across all games and sources on a phone', asyn
   await expect(filter).toHaveValue('table_change');
   await page.getByRole('button', { name: 'Close Modal' }).click();
   await expect(page.getByText('No Players Match This Filter')).toBeVisible();
+});
+
+test('seat preferences follow the origin and target table capacities', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  await page.route(/\/api\/commander\/tables(?:\?|$)/, route => route.fulfill({ json: {
+    success: true, data: { tables: [2, 6, 12].map((max_seats, i) => ({ ...tables[i], max_seats })) },
+  } }));
+  await page.goto('/commander/waitlist/desk');
+  await page.getByRole('button', { name: 'Table Change', exact: true }).click();
+  await page.getByRole('button', { name: 'Add Seat Preference' }).click();
+  const origin = page.getByLabel('Origin Seat');
+  const preference = page.getByLabel('Seat Preference', { exact: true });
+  await page.getByLabel('Origin Table').selectOption('3');
+  await origin.selectOption('12');
+  await page.getByLabel('Target Table').selectOption('3');
+  await preference.selectOption('12');
+  await page.getByLabel('Origin Table').selectOption('2');
+  await page.getByLabel('Target Table').selectOption('2');
+  await expect(origin).toHaveValue('');
+  await expect(preference).toHaveValue('any');
+  await expect(origin.getByRole('option', { name: 'Seat 7' })).toHaveCount(0);
+  await expect(preference.getByRole('option', { name: 'Seat 7' })).toHaveCount(0);
+  await expect(preference.getByRole('option', { name: 'End Seats', exact: true })).toHaveCount(1);
+  await preference.selectOption('middle');
+  await page.getByLabel('Target Table').selectOption('1');
+  await expect(preference).toHaveValue('any');
+  await expect(preference.getByRole('option', { name: 'Middle Seats', exact: true })).toHaveCount(0);
 });
 
 test('a narrow desk holds its selected game through a rotation interval', async ({ page, context, baseURL }) => {
@@ -447,13 +474,38 @@ test('same-game suggestions open the existing row, distinguish namesakes and pre
   expect(state.writes[1].body.stakes).toBe('1/2');
 });
 
+test('signup only offers real cash games and labels the transfer details', async ({ page, context, baseURL }) => {
+  const state = await room(page, context, baseURL);
+  const tournament = { ...tables[0], mode: 'tournament', tournament_id: 'fixture-event' };
+  const data = (value: unknown) => ({ json: { success: true, data: value } });
+  await page.route('**/api/commander/tables?*', route => route.fulfill(data({ tables: [tournament] })));
+  await page.route('**/api/commander/settings', route => route.fulfill(data({ desk_customization: { gameTypes: [games[0]] } })));
+  await page.route('**/api/commander/game-types', route => route.fulfill(data([{ short_code: 'NLH', stakes: '1/2', is_active: true }])));
+  await page.goto('/commander/waitlist/desk');
+  await expect(page.getByText('No Games Yet', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Add Player', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Add Player To Waitlist' });
+  await expect(form.getByText('No Games Yet', { exact: true })).toBeVisible();
+  await form.getByLabel('Player Name *', { exact: true }).fill('Fixture Transfer');
+  await expect(form.getByLabel(/Phone Number/)).toBeVisible();
+  await expect(form.getByLabel(/Floor Notes/)).toBeVisible();
+  await form.getByRole('button', { name: 'Table Change', exact: true }).click();
+  await expect(form.getByLabel('Current Table', { exact: true })).toBeVisible();
+  await expect(form.getByLabel('Current Seat', { exact: true })).toBeVisible();
+  await expect(form.getByRole('button', { name: 'Add To Waitlist', exact: true })).toBeDisabled();
+  expect(state.writes).toEqual([]);
+});
+
 test('partial signup names each result and retries only the failed game with its original identifier', async ({ page, context, baseURL }) => {
   await room(page, context, baseURL);
   const posts: Record<string, string>[] = [];
+  let release!: () => void;
+  const holdResponse = new Promise<void>(resolve => { release = resolve; });
   await page.route(/\/api\/(?:commander\/)?waitlist(?:\?|$)/, async route => {
     if (route.request().method() !== 'POST') return route.fallback();
     const body = route.request().postDataJSON();
     posts.push(body);
+    await holdResponse;
     const fail = body.stakes === '2/5' && posts.filter(p => p.stakes === '2/5').length === 1;
     return route.fulfill({
       status: fail ? 422 : 200,
@@ -463,9 +515,14 @@ test('partial signup names each result and retries only the failed game with its
   await page.goto('/commander/waitlist/desk');
   await page.getByRole('button', { name: 'Add Player To ' + games[0], exact: true }).click();
   const form = page.getByRole('dialog', { name: 'Add Player To Waitlist' });
-  await form.getByPlaceholder('Enter Player Name').fill('Taylor Hart');
+  await form.getByLabel('Player Name *', { exact: true }).fill('Taylor Hart');
   await form.getByRole('button', { name: games[1], exact: true }).click();
   await form.getByRole('button', { name: 'Add To 2 Waitlists' }).click();
+  try {
+    await expect.poll(() => posts.length).toBe(2);
+    await page.keyboard.press('Escape');
+    await expect(form.getByRole('button', { name: 'Close Modal' })).toBeDisabled();
+  } finally { release(); }
   await expect(form.getByRole('status')).toContainText(games[0] + ' · Added');
   await expect(form.getByRole('status')).toContainText(games[1] + ' · Failed · Room Limit');
   await form.getByRole('button', { name: 'Retry Failed Lists' }).click();
@@ -745,13 +802,18 @@ test('a delayed phone refresh cannot overwrite the confirmed extension', async (
   const oldDeadline = '2026-12-10T21:04:00Z';
   const extendedDeadline = '2026-12-10T21:19:00Z';
   let extended = false;
-  let reads = 0;
+  let delayNextRead = false;
+  let delayedReadStarted = false;
   let releaseDelayed!: () => void;
   const delayed = new Promise<void>(resolve => { releaseDelayed = resolve; });
   await page.route('**/api/commander/waitlist/refresh-race', async route => {
     const data = { id: 'refresh-race', venue_id: venueId, status: 'called', player_name: 'Alex', game_type: 'NLH', stakes: '1/2',
       call_expires_at: extended ? extendedDeadline : oldDeadline, arrival_extension_used: extended, venue_time_zone: 'America/Chicago' };
-    if (++reads === 2) await delayed;
+    if (delayNextRead) {
+      delayNextRead = false;
+      delayedReadStarted = true;
+      await delayed;
+    }
     await route.fulfill({ json: { success: true, data } });
   });
   await page.route('**/api/commander/waitlist/checkin', route => {
@@ -760,12 +822,16 @@ test('a delayed phone refresh cannot overwrite the confirmed extension', async (
   });
   await page.goto('/commander/waitlist/status/refresh-race?k=fixture');
   await expect(page.locator('time[datetime="' + oldDeadline + '"]')).toBeVisible();
-  await page.clock.fastForward(15_000);
-  await expect.poll(() => reads).toBe(2);
-  await page.getByRole('button', { name: 'On My Way (+15m)' }).click();
-  await expect(page.getByRole('button', { name: 'Extension Used' })).toBeDisabled();
   const staleResponse = page.waitForResponse(response => response.url().endsWith('/waitlist/refresh-race'));
-  releaseDelayed();
+  delayNextRead = true;
+  try {
+    await page.clock.fastForward(15_000);
+    await expect.poll(() => delayedReadStarted).toBe(true);
+    await page.getByRole('button', { name: 'On My Way (+15m)' }).click();
+    await expect(page.getByRole('button', { name: 'Extension Used' })).toBeDisabled();
+  } finally {
+    releaseDelayed();
+  }
   await staleResponse;
   await page.clock.runFor(150);
   await expect(page.locator('time[datetime="' + extendedDeadline + '"]')).toBeVisible();
@@ -1187,22 +1253,105 @@ for (const width of [390, 1440]) {
   });
 }
 
-test('desk add game reports partial table failure and retries only unfinished setup', async ({ page, context, baseURL }) => {
-  await room(page, context, baseURL);
-  let settings = 0;
-  let starts = 0;
-  await page.route(/\/(settings|games)(?:\?|$)/, async route => {
+test('interest lists retain free-form stakes on reload, signup and rename and avoid equivalent duplicates', async ({ page, context, baseURL }) => {
+  const entries: ReturnType<typeof entry>[] = [];
+  const state = await room(page, context, baseURL, entries);
+  let gameTypes = [...games, 'Mixed::Pot Limit'];
+  const saves: string[][] = [];
+  await page.route(/\/api\/commander\/settings(?:\?|$)/, async route => {
     const request = route.request();
-    if (request.method() === 'PUT' && new URL(request.url()).pathname.endsWith('/settings')) {
-      settings++;
-      return route.fulfill({ json: { success: true, data: {} } });
+    if (request.method() === 'PUT') {
+      const desk = request.postDataJSON().desk_customization;
+      expect(Object.keys(desk)).toEqual(['gameTypes']);
+      gameTypes = desk.gameTypes;
+      saves.push([...gameTypes]);
     }
-    if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/games')) {
-      starts++;
-      if (starts === 1) return route.fulfill({ status: 409, json: { success: false, error: { message: 'Table Already In Use' } } });
-      return route.fulfill({ json: { success: true, data: { id: 'game-opened' } } });
-    }
-    return route.fallback();
+    return route.fulfill({ json: { success: true, data: {
+      venue_profile: { id: venueId, name: 'Fixture Poker Room', public_waitlist_available: true },
+      desk_customization: { gameTypes },
+    } } });
+  });
+  await page.route('**/waitlist/open-game', route => {
+    const body = route.request().postDataJSON();
+    expect(body.staff_pin).toBe('4091');
+    expect(body.request_id).toMatch(/^[a-f0-9-]{36}$/);
+    const label = body.game_type + '::' + body.stakes;
+    const exists = gameTypes.some(game => game.toLowerCase() === label.toLowerCase());
+    if (!exists) { gameTypes = [...gameTypes, label]; saves.push([...gameTypes]); }
+    return route.fulfill({ json: { success: true, data: { game_types: gameTypes, already_open: exists } } });
+  });
+  await page.route('**/waitlist/added', route => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    Object.assign(entries[0], route.request().postDataJSON());
+    return route.fulfill({ json: { success: true, data: entries[0] } });
+  });
+  await page.goto('/commander/waitlist/desk');
+  const addInterest = async (game: string, stakes: string) => {
+    await page.getByRole('button', { name: 'Add Game', exact: true }).click();
+    await page.getByPlaceholder('NLH, PLO, Etc.').fill(game);
+    await page.getByPlaceholder('$1/$3, $2/$5, Etc.').fill(stakes);
+    await expect(page.locator('.wl-dialogs').getByRole('button', { name: 'Add Game', exact: true })).toBeDisabled();
+    await page.getByLabel('Staff PIN', { exact: true }).fill('4091');
+    await page.locator('.wl-dialogs').getByRole('button', { name: 'Add Game', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Close Add Game Modal' })).toHaveCount(0);
+  };
+  await addInterest('big o', 'Spread Limit');
+  expect(gameTypes).toContain('BIG O::Spread Limit');
+  await page.reload();
+  await page.getByRole('button', { name: 'Add Player To BIG O Spread Limit', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Add Player To Waitlist' });
+  await expect(form.getByRole('button', { name: 'BIG O Spread Limit', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await form.getByPlaceholder('Enter Player Name').fill('Quinn Moss');
+  await form.getByRole('button', { name: 'Add To Waitlist', exact: true }).click();
+  await expect.poll(() => state.writes[0]?.body).toMatchObject({ game_type: 'BIG O', stakes: 'Spread Limit' });
+  await page.getByRole('button', { name: 'Edit BIG O Spread Limit', exact: true }).click();
+  await expect(page.getByPlaceholder('$1/$3, $2/$5, Etc.')).toHaveValue('Spread Limit');
+  await page.getByPlaceholder('NLH, PLO, Etc.').fill('Mixed');
+  await page.getByPlaceholder('$1/$3, $2/$5, Etc.').fill('Pot Limit');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Close Edit Game Modal' })).toHaveCount(0);
+  expect(gameTypes).toEqual([...games, 'MIXED::Pot Limit']);
+  expect(entries[0]).toMatchObject({ game_type: 'MIXED', stakes: 'Pot Limit' });
+  await addInterest('mixed', 'pot limit');
+  expect(saves).toHaveLength(2);
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'MIXED Pot Limit', exact: true })).toBeVisible();
+  expect(state.errors).toEqual([]);
+});
+
+test('desk includes concurrent interest games returned by the signed add operation', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  const current = [...games, 'HORSE 5/10'];
+  let writes = 0;
+  await page.route('**/waitlist/open-game', route => {
+    writes++;
+    expect(route.request().postDataJSON()).toMatchObject({ game_type: 'OMAHA', stakes: '3/6', staff_pin: '4091' });
+    return route.fulfill({ json: { success: true, data: { game_types: [...current, 'OMAHA 3/6'] } } });
+  });
+  await page.goto('/commander/waitlist/desk');
+  await page.getByRole('button', { name: 'Add Game', exact: true }).click();
+  await page.getByPlaceholder('NLH, PLO, Etc.').fill('Omaha');
+  await page.getByPlaceholder('$1/$3, $2/$5, Etc.').fill('3/6');
+  await page.getByLabel('Staff PIN', { exact: true }).fill('4091');
+  const add = page.locator('.wl-dialogs').getByRole('button', { name: 'Add Game', exact: true });
+  await add.click();
+  await expect(add).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'HORSE 5/10', exact: true })).toBeAttached();
+  expect(writes).toBe(1);
+});
+
+test('desk validates a table start and retains its signed operation through an uncertain result', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  const ids: string[] = [];
+  let release!: () => void;
+  const holdResponse = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/waitlist/open-game', async route => {
+    const body = route.request().postDataJSON();
+    ids.push(body.request_id);
+    expect(body).toMatchObject({ game_type: 'OMAHA', stakes: '3/6', table_number: 1, staff_pin: '4091' });
+    await holdResponse;
+    if (ids.length === 1) return route.abort();
+    return route.fulfill({ json: { success: true, data: { game_types: [...games, 'OMAHA 3/6'], replayed: true } } });
   });
   await page.goto('/commander/waitlist/desk');
   await page.getByRole('button', { name: 'Add Game', exact: true }).click();
@@ -1213,17 +1362,24 @@ test('desk add game reports partial table failure and retries only unfinished se
   const add = page.locator('.wl-dialogs').getByRole('button', { name: 'Add Game', exact: true });
   await expect(add).toHaveCSS('box-shadow', /inset/);
   await expect(add).toHaveCSS('box-shadow', /rgba?\([^)]+\) 0px [1-9][\d.]*px [\d.]+px [\d.]+px(?:,|$)/);
+  await expect(add).toBeDisabled();
+  await page.getByLabel('Staff PIN', { exact: true }).fill('4091');
   await add.click();
   await expect(page.getByText('Enter A Positive Whole Table Number')).toBeVisible();
-  expect(settings).toBe(0);
+  expect(ids).toHaveLength(0);
   await table.fill('1');
   await add.evaluate(button => { (button as HTMLElement).click(); (button as HTMLElement).click(); });
-  await expect(page.getByText('List Saved · Table Already In Use')).toBeVisible();
-  expect(starts).toBe(1);
-  await table.fill('2');
+  try {
+    await expect.poll(() => ids.length).toBe(1);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'Close Add Game Modal' })).toBeDisabled();
+    await expect(table).toBeDisabled();
+  } finally { release(); }
+  await expect(page.getByText('Could Not Confirm Opening The Waitlist Game')).toBeVisible();
   await add.click();
   await expect(table).toHaveCount(0);
-  expect({ settings, starts }).toEqual({ settings: 1, starts: 2 });
+  expect(ids).toHaveLength(2);
+  expect(ids[0]).toBe(ids[1]);
 });
 
 for (const width of [390, 1440]) {
@@ -1377,6 +1533,106 @@ for (const size of [{width:1920,height:1080},{width:1280,height:720}]) {
 }
 
 
+test.describe('low-DPR premium waiting list QR', () => {
+test.use({ deviceScaleFactor: 1 });
+test('ten waiting names use the approved readable type and keep hold and call metadata inside their rows', async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 960, height: 540 });
+  const labels = ['NLH 1/2', 'NLH 2/5', 'PLO 1/2'];
+  const entries = Array.from({ length: 10 }, (_, index) => ({
+    ...entry('readable-' + index, `Guest${index + 1} Surname`, labels[0], index + 1, index === 0 ? 'called' : 'waiting'),
+    ...(index === 0 ? { call_expires_at: new Date(Date.now() + 120000).toISOString() } : {}),
+    ...(index === 9 ? { signup_method: 'web', hold_expires_at: new Date(Date.now() + 600000).toISOString() } : {}),
+  }));
+  await room(page, context, baseURL, entries, 'Room Announcement');
+  await page.route('**/api/commander/settings*', route => route.fulfill({ json: { success: true, data: {
+    venue_profile: { id: venueId, name: 'Fixture Poker Room', public_waitlist_available: true },
+    show_player_names_on_display: false, desk_customization: { gameTypes: labels },
+  } } }));
+  await page.route('**/api/commander/tables?*', route => route.fulfill({ json: { success: true, data: { tables: [tables[0], tables[1], tables[3]] } } }));
+  await page.goto('/commander/displays/waitlist?venue_id=' + venueId);
+  const card = page.getByRole('article', { name: labels[0], exact: true });
+  await expect(card.locator('li')).toHaveCount(10);
+  await expect(page.locator('[data-qr-grid-ready]')).toHaveAttribute('data-qr-grid-ready', 'true');
+  const metrics = await card.evaluate(el => {
+    const rows = el.querySelectorAll('li');
+    const plain = rows[1].querySelector('div > span') as HTMLElement;
+    const held = rows[9], heldName = held.querySelector('div > span')!, metadata = held.querySelector('small')!;
+    const scale = rows[1].getBoundingClientRect().height / (rows[1] as HTMLElement).offsetHeight;
+    return { physicalFont: parseFloat(getComputedStyle(plain).fontSize) * scale,
+      plainFont: getComputedStyle(plain).fontSize, heldFont: getComputedStyle(heldName).fontSize,
+      row: held.getBoundingClientRect().toJSON(), rank: held.firstElementChild!.getBoundingClientRect().toJSON(), name: heldName.getBoundingClientRect().toJSON(),
+      metadata: metadata.getBoundingClientRect().toJSON(), card: el.getBoundingClientRect().toJSON() };
+  });
+  expect.soft(metrics.physicalFont, 'Names match the approved mockup normalized to 960px').toBeGreaterThanOrEqual(19.5);
+  expect.soft(metrics.heldFont).toBe(metrics.plainFont);
+  for (const box of [metrics.rank, metrics.name, metrics.metadata]) {
+    expect.soft(box.y).toBeGreaterThanOrEqual(metrics.row.y - 0.5);
+    expect.soft(box.y + box.height).toBeLessThanOrEqual(metrics.row.y + metrics.row.height + 0.5);
+  }
+  expect(metrics.row.y + metrics.row.height).toBeLessThanOrEqual(metrics.card.y + metrics.card.height + 1);
+  await expect(card.getByText(/^Called/)).toBeVisible();
+  await expect(card.locator('li').last().locator('small')).toContainText('Web');
+  await expect(card.getByText('Guest10 Surname', { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+for (const palette of ['saved-black','standard-navy']) {
+test('three cash queues fill the chrome board with centered headers and one QR footer band '+palette,async ({page,context,baseURL})=>{
+  await page.setViewportSize({width:960,height:540});
+  const labels=['NLH 1/2','NLH 2/5','PLO 1/2'];
+  const names=[['Sophia Z.','Ethan B.','Isabella F.'],['Liam O.'],['Ava S.','Noah P.']];
+  const entries=labels.flatMap((label,g)=>names[g].map((name,i)=>entry('cash-material-'+g+'-'+i,name,label,i+1)));
+  await room(page,context,baseURL,entries,'Live Waitlist - Test Message');
+  await page.route('**/api/commander/settings',route=>route.fulfill({json:{success:true,data:{
+    venue_profile:{id:venueId,name:'Club JAQK',logo_url:'/fixture-jaqk-logo.png',public_waitlist_available:true},show_player_names_on_display:true,
+    desk_customization:{gameTypes:labels,...(palette==='saved-black'?{bgColor:'#000000',cardBgColor:'#050505',textColor:'#E0E0E0',borderColor:'#666666',headerColor:'#B8860B',accentColor:'#D4AF37'}:{bgColor:'#040D18',cardBgColor:'#0A1829',textColor:'#F2F7FF',borderColor:'#445E77',headerColor:'#1054AE',accentColor:'#BDD0E2'}),tickerMessage:'Live Waitlist - Test Message'}
+  }}}));
+  await page.route('**/api/commander/tables?*',route=>route.fulfill({json:{success:true,data:{tables:[tables[0],tables[1],tables[3]].map((t,i)=>({...t,table_number:i+1}))}}}));
+  await page.route('**/displays/room-board?*',route=>route.fulfill({json:{success:true,data:{dealer_rotation_tables:[1,2,3,4,5],table_breaks:[]}}}));
+  await page.route('**/fixture-jaqk-logo.png',route=>route.fulfill(process.env.CLOCK_MATERIAL_LOGO ? {path:process.env.CLOCK_MATERIAL_LOGO,contentType:'image/png'} : {body:'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><path d="M20 2L4 22Q0 34 16 32L12 39H28L24 32Q40 34 36 22Z" fill="silver"/></svg>',contentType:'image/svg+xml'}));
+  await page.goto('/commander/displays/waitlist?venue_id='+venueId);
+  const grid=page.getByRole('region',{name:'Game Queues'}),cards=grid.getByRole('article');
+  await expect(cards).toHaveCount(3);
+  await expect(page.getByLabel('Room Announcement')).toContainText('Live Waitlist - Test Message');
+  for(let g=0;g<3;g++)await expect(cards.nth(g).locator('li')).toHaveCount(names[g].length);
+  await page.keyboard.press('Enter');
+  const area=await bounds(grid),first=await bounds(cards.first()),last=await bounds(cards.last());
+  expect(last.x+last.width).toBeGreaterThan(area.x+area.width-8);
+  expect(first.width/area.width).toBeGreaterThan(.31);
+  const heading=await bounds(cards.first().getByRole('heading'));
+  const count=await bounds(cards.first().getByText('3 Waiting',{exact:true}));
+  expect(count.y).toBeGreaterThanOrEqual(heading.y+heading.height-1);
+  expect(Math.abs((heading.x+heading.width/2)-(first.x+first.width/2))).toBeLessThan(5);
+  const bar=page.locator('[data-tv-bottom-bar]');
+  expect((await bar.evaluate(el=>getComputedStyle(el).gridTemplateRows)).split(' ').length).toBe(1);
+  const powered=await bounds(page.locator('[data-tv-powered-by]')),join=await bounds(page.getByRole('link',{name:'Scan To Join',exact:true}));
+  expect(powered.x+powered.width).toBeLessThanOrEqual(join.x);
+  expect(join.x-powered.x-powered.width).toBeLessThan(24);
+  const qr=page.getByRole('link',{name:'Scan To Join',exact:true}).locator('svg');
+  await expect(qr).toHaveAttribute('data-qr-grid-ready', 'true');
+  await test.info().attach('waitlist-qr-geometry', { contentType: 'application/json', body: Buffer.from(JSON.stringify(await qr.evaluate(el => ({
+    viewBox: el.getAttribute('viewBox'), bounds: el.getBoundingClientRect().toJSON(),
+    clientWidth: el.clientWidth, clientHeight: el.clientHeight, dpr: devicePixelRatio,
+    quietZone: el.querySelector('rect')?.outerHTML,
+  })))) });
+  await expect.poll(() => qr.evaluate(el => el.getBoundingClientRect().width * devicePixelRatio / el.viewBox.baseVal.width), {
+    message: 'Low-DPR TV QR retains at least two real physical pixels per module',
+  }).toBeGreaterThanOrEqual(1.999);
+  await expect(qr.locator('path')).toHaveAttribute('d',/M/);
+  const codes=await readBarcodes(await qr.screenshot(),{formats:['QRCode']});
+  expect(codes.map(code=>code.text)).toContain('https://smarter.poker/hub/commander/waitlist/'+venueId);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect.poll(() => qr.evaluate(el => el.getBoundingClientRect().width * devicePixelRatio / el.viewBox.baseVal.width)).toBeGreaterThanOrEqual(1.999);
+  expect((await readBarcodes(await qr.screenshot(), { formats: ['QRCode'] })).map(code => code.text)).toContain('https://smarter.poker/hub/commander/waitlist/'+venueId);
+  await page.setViewportSize({ width: 960, height: 540 });
+  await expect.poll(() => qr.evaluate(el => el.getBoundingClientRect().width * devicePixelRatio / el.viewBox.baseVal.width)).toBeGreaterThanOrEqual(1.999);
+  expect((await readBarcodes(await qr.screenshot(), { formats: ['QRCode'] })).map(code => code.text)).toContain('https://smarter.poker/hub/commander/waitlist/'+venueId);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.screenshot({path:(process.env.CLOCK_MATERIAL_SHOTS || 'test-results')+'/waitlist-material-'+palette+'-960.png'});
+});
+
+}
+});
+
 for (const rotation of [0, 90]) {
   test(`Fire TV ten-name queues refit wrapped headers after a page change at rotation ${rotation}`, async ({ page, context, baseURL }) => {
     await page.setViewportSize({ width: 960, height: 484 });
@@ -1395,7 +1651,8 @@ for (const rotation of [0, 90]) {
       await page.getByRole('button', { name: 'Next Page', exact: true }).click();
     }
     await expect(wrapped).toBeVisible();
-    await expect(wrapped.locator('li')).toHaveCount(10);
+    await expect.poll(() => wrapped.locator('li').count()).toBeGreaterThan(0);
+    expect(await wrapped.locator('li').count()).toBeLessThanOrEqual(10);
     await expect.poll(() => wrapped.evaluate(card => {
       const list = card.querySelector('ol')!;
       let headerHeight = 0;
@@ -1415,6 +1672,35 @@ for (const rotation of [0, 90]) {
     expect(last.y).toBeGreaterThanOrEqual(cardBox.y - 1);
     expect(last.x + last.width).toBeLessThanOrEqual(cardBox.x + cardBox.width + 1);
     expect(last.y + last.height).toBeLessThanOrEqual(cardBox.y + cardBox.height + 1);
+    expect(await wrapped.locator('li div > span').first().evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(18);
+    const seen = new Set<string>();
+    for (let index = 0; index < 12 && seen.size < 10; index++) {
+      if (await wrapped.count()) {
+        for (const text of await wrapped.locator('li').allTextContents()) {
+          const name = text.match(/Guest\d+ S\./)?.[0];
+          if (name) seen.add(name);
+        }
+      }
+      if (seen.size < 10) await page.getByRole('button', { name: 'Next Page', exact: true }).click();
+    }
+    expect([...seen].sort()).toEqual(Array.from({ length: 10 }, (_, index) => `Guest${index + 1} S.`).sort());
+    const lastRange = await wrapped.locator('li').allTextContents();
+    for (const direction of ['prev', 'next']) {
+      await page.evaluate(direction => window.dispatchEvent(new CustomEvent('commander-tv-remote-nav', { detail: { direction } })), direction);
+    }
+    await expect(wrapped.locator('li')).toHaveText(lastRange);
+    const removedLabel = labels[4];
+    labels.splice(4, 1);
+    for (let index = entries.length - 1; index >= 0; index--) {
+      if (entries[index].game_type + ' ' + entries[index].stakes === removedLabel) entries.splice(index, 1);
+    }
+    await page.evaluate(() => {
+      const channel = new BroadcastChannel('commander-sync');
+      for (const entity of ['settings', 'waitlist']) channel.postMessage({ type: 'data-changed', entity, ts: Date.now(), tabId: 'other-tab' });
+      channel.close();
+    });
+    await expect(wrapped).toHaveCount(0);
+    await expect.poll(() => page.getByRole('region', { name: 'Game Queues' }).getByRole('article').count()).toBeGreaterThan(0);
     expect(state.errors).toEqual([]);
   });
 }
@@ -1460,4 +1746,182 @@ test('paired native waitlist reads its scoped display feed without staff APIs an
   await page.clock.fastForward(31_000);
   await expect(page.getByRole('alert').filter({hasText:'Waitlist Access Unavailable'})).toBeVisible();
   await expect(page.getByText('Sophia Z.', { exact: true })).toHaveCount(0);
+});
+
+test('desk clears revoked table and must-move data while retaining authorized waitlist entries', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL, [entry('guest', 'Desk Guest', games[5], 1, 'called')]);
+  await page.clock.install();
+  await page.goto('/commander/waitlist/desk');
+  const card = page.getByRole('region', { name: games[5], exact: true });
+  await expect(card).toContainText('T6 Feeder');
+  await card.getByRole('button', { name: 'Seat Desk Guest' }).click();
+  await expect(page.getByRole('group', { name: 'Table 6', exact: true })).toBeVisible();
+
+  await page.route('**/api/commander/tables?**', route => route.fulfill({ status: 403, json: { success: false } }));
+  await page.route('**/api/commander/games/must-move-status?**', route => route.fulfill({ status: 403, json: { success: false } }));
+  await page.clock.fastForward(30_000);
+  await expect(page.getByRole('group', { name: 'Table 6', exact: true })).toHaveCount(0);
+  await expect(card).not.toContainText('T6 Feeder');
+  await expect(card).toContainText('Desk Guest');
+
+  await page.unroute('**/api/commander/tables?**');
+  await page.unroute('**/api/commander/games/must-move-status?**');
+  await page.clock.fastForward(30_000);
+  await expect(card).toContainText('T6 Feeder');
+});
+
+test('seat preferences retain last-known rows on outage and clear them on access denial', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  await page.goto('/commander/waitlist/desk');
+  await page.getByRole('button', { name: 'Table Change', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: 'Table Change Queue' });
+  const refresh = drawer.getByRole('button', { name: 'Refresh Table Change Board' });
+  await expect(drawer).toContainText('Riley North');
+  let status = 503;
+  await page.route('**/waitlist/table-changes?**', route => route.fulfill({ status, json: { success: false } }));
+  await refresh.click();
+  await expect(drawer.getByRole('status')).toBeVisible();
+  await expect(drawer).toContainText('Riley North');
+  status = 403;
+  await refresh.click();
+  await expect(drawer).not.toContainText('Riley North');
+  await page.unroute('**/waitlist/table-changes?**');
+  await refresh.click();
+  await expect(drawer).toContainText('Riley North');
+});
+
+test('a late seat-preference read cannot restore a completed request', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  await page.goto('/commander/waitlist/desk');
+  await page.getByRole('button', { name: 'Table Change', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: 'Table Change Queue' });
+  await expect(drawer).toContainText('Riley North');
+
+  let release!: () => void;
+  const paused = new Promise<void>(resolve => { release = resolve; });
+  let waiting = false;
+  let completed = false;
+  await page.route('**/waitlist/table-changes**', async route => {
+    if (route.request().method() === 'POST') {
+      completed = true;
+      return route.fulfill({ json: { success: true, data: { requests: [] } } });
+    }
+    const stale = !completed;
+    if (stale) { waiting = true; await paused; }
+    return route.fulfill({ headers: { 'x-fixture-read': stale ? 'stale' : 'current' }, json: { success: true, data: { requests: stale ? [{ id: 'pref-1', player_name: 'Riley North' }] : [] } } });
+  });
+  await drawer.getByRole('button', { name: 'Refresh Table Change Board' }).click();
+  await expect.poll(() => waiting).toBe(true);
+  const staleResponse = page.waitForResponse(response => response.headers()['x-fixture-read'] === 'stale');
+  try {
+    await drawer.getByRole('button', { name: 'Complete', exact: true }).click();
+    await expect(drawer).not.toContainText('Riley North');
+  } finally {
+    release();
+  }
+  await (await staleResponse).finished();
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(drawer.getByRole('button', { name: 'Refresh Table Change Board' })).toBeEnabled();
+  await expect(drawer).not.toContainText('Riley North');
+});
+
+test('desk centers the waiting count and the mean estimated wait at three quarters of the title size', async ({ page, context, baseURL }) => {
+  const queue = [entry('first', 'Fixture One', games[0], 1), entry('second', 'Fixture Two', games[0], 2)];
+  await room(page, context, baseURL, queue);
+  await page.route('**/api/commander/waitlist?**', route => route.fulfill({
+    json: { success: true, data: queue.map((row, index) => ({ ...row, live_wait_minutes: 30 + index * 30 })) },
+  }));
+  await page.goto('/commander/waitlist/desk');
+  const header = page.getByRole('region', { name: games[0], exact: true }).locator('.wl-card-heading');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(header.getByText('2 Waiting', { exact: true })).toBeVisible();
+    await expect(header.getByText('45 Min Avg', { exact: true })).toBeVisible();
+    const sizes = await header.evaluate(el => {
+      const count = el.querySelector('.wl-count')!;
+      const title = el.querySelector('.wl-game-title')!;
+      const card = el.getBoundingClientRect();
+      const metric = count.getBoundingClientRect();
+      return { offset: Math.abs(metric.x + metric.width / 2 - card.x - card.width / 2),
+        ratio: parseFloat(getComputedStyle(count).fontSize) / parseFloat(getComputedStyle(title).fontSize) };
+    });
+    expect(sizes.offset).toBeLessThan(1);
+    expect(sizes.ratio).toBeCloseTo(0.75, 2);
+  }
+});
+
+test('the desk protects a running game and verifies a PIN before closing an interest list', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  let closed = false;
+  const attempts: { request_id: string; staff_pin: string }[] = [];
+  await page.route('**/api/commander/waitlist?**', route => route.fulfill({ json: {
+    success: true, data: [], game_types: closed ? [] : ['HORSE 4/8'],
+    cash_games: [{ id: 'game-0', table_id: 'table-0', game_type: 'NLH', stakes: '1/2', status: 'running' }],
+  } }));
+  await page.route('**/api/commander/waitlist/close-game', route => {
+    const body = route.request().postDataJSON();
+    attempts.push(body);
+    if (body.staff_pin !== '5678') return route.fulfill({ status: 403, json: {
+      success: false, error: { code: 'INVALID_STAFF_PIN', message: 'An Authorized Staff PIN Is Required' },
+    } });
+    closed = true;
+    return route.fulfill({ json: { success: true, data: { game_types: [], removed_count: 0 } } });
+  });
+  await page.goto('/commander/waitlist/desk');
+  const popup = page.getByRole('dialog', { name: 'Close Game' });
+  await page.getByRole('button', { name: 'Close NLH 1/2', exact: true }).click();
+  await expect(popup).toContainText('This Game Is Running.');
+  await expect(popup.getByRole('button', { name: 'Yes' })).toHaveCount(0);
+  await popup.getByRole('button', { name: 'Back' }).click();
+  const close = page.getByRole('button', { name: 'Close HORSE 4/8', exact: true });
+  await close.click();
+  await expect(popup).toContainText('Are You Sure You Want To Close This Game?');
+  await popup.getByRole('button', { name: 'Cancel' }).click();
+  expect(attempts).toHaveLength(0);
+  await close.click();
+  await popup.getByRole('button', { name: 'Yes' }).click();
+  await popup.getByLabel('Staff PIN').fill('1234');
+  await popup.getByRole('button', { name: 'Close Game', exact: true }).click();
+  await expect(popup.getByRole('alert')).toContainText('An Authorized Staff PIN Is Required');
+  await popup.getByLabel('Staff PIN').fill('5678');
+  await popup.getByRole('button', { name: 'Close Game', exact: true }).click();
+  await expect(close).toHaveCount(0);
+  await expect(popup).toHaveCount(0);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0].request_id).toEqual(attempts[1].request_id);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Close NLH 1/2', exact: true })).toBeVisible();
+  await expect(close).toHaveCount(0);
+});
+
+test('tablet confirms the reviewed cash game and retries the same request after a lost reply', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  const gameId = 'face0000-0000-4000-8000-000000000006';
+  const table = { ...tables[0], mode: 'cash', current_game_id: gameId, game: { id: gameId, game_type: 'nlh', stakes: '1/2' } };
+  const respond = (suffix: string, data: unknown) => page.route('**/api/commander/**' + suffix + '*', route => route.fulfill({ json: { success: true, data } }));
+  await respond('/tables/by-number', table);
+  await respond('/tablet-data', { table, players: [], access: 'staff', venue_id: venueId });
+  await respond('/dealer/sessions', []);
+  const requests: Record<string, unknown>[] = [];
+  await page.route('**/api/commander/dealer/end-game', route => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) return route.abort();
+    return route.fulfill({ json: { success: true, data: { closed: true, game_id: gameId, table_id: table.id } } });
+  });
+  await page.goto('/commander/dealer/1?venue_id=' + venueId);
+  const open = page.getByRole('button', { name: 'End Game', exact: true }).first();
+  await open.click();
+  const dialog = page.getByRole('dialog', { name: 'End Game', exact: true });
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(requests).toHaveLength(0);
+  await open.click();
+  const confirm = dialog.getByRole('button', { name: 'End Game' });
+  await confirm.click();
+  await expect(page.getByText('Could Not Confirm Game Closure. Check Your Connection And Retry.')).toBeVisible();
+  await confirm.click();
+  await expect(page).toHaveURL(/\/commander\/poker-room/);
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toMatchObject({ game_id: gameId, table_id: table.id, table_number: 1 });
+  expect(requests[0].request_id).toBeTruthy();
+  expect(requests[1]).toEqual(requests[0]);
 });

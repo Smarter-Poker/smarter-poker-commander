@@ -59,7 +59,7 @@ export default async function handler(req, res) {
     // Get member info
     const { data: member, error: memberErr } = await getSupabase()
       .from('commander_members')
-      .select('id, first_name, last_name, venue_id')
+      .select('id, user_id, venue_id')
       .eq('id', member_id)
       .maybeSingle();
 
@@ -71,15 +71,9 @@ export default async function handler(req, res) {
     // A staff session may only read members of its own venue (fail closed).
     if (denyCrossVenue(res, staff, member, 'Member')) return;
 
-    const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
-    if (!fullName) {
-      return res.status(200).json({ success: true, data: { member_id: member.id, results: [], summary: emptySummary() } });
-    }
-
-    // Entries are matched by name (commander_members carries no profile link),
-    // and the venue filter is an inner-join filter so it is applied before the
-    // row limit rather than after it.
-    const { data: entries, error: entriesErr } = await getSupabase()
+    // Registration stamps the venue member ID. Older app entries can still be
+    // attributed by their linked player ID when no membership card was recorded.
+    let history = getSupabase()
       .from('commander_tournament_entries')
       .select(`
         id,
@@ -106,9 +100,12 @@ export default async function handler(req, res) {
           current_entries
         )
       `)
-      .ilike('player_name', fullName)
       .eq('commander_tournaments.venue_id', member.venue_id)
-      .neq('status', 'cancelled')
+      .neq('status', 'cancelled');
+    history = member.user_id
+      ? history.or(`metadata->>member_id.eq.${member.id},and(metadata->>member_id.is.null,player_id.eq.${member.user_id})`)
+      : history.eq('metadata->>member_id', member.id);
+    const { data: entries, error: entriesErr } = await history
       .order('registered_at', { ascending: false })
       .limit(100);
 

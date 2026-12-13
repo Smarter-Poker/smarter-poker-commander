@@ -270,6 +270,17 @@ async function handleGet(req, res, staff) {
 
     const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 100, 1), 500);
 
+    if (req.query.member_id !== undefined) {
+      if (typeof req.query.member_id !== 'string' || !UUID_PATTERN.test(req.query.member_id)) {
+        return res.status(400).json({ success: false, error: 'Invalid Member ID' });
+      }
+      const { data, error } = await getSupabase().rpc('commander_member_cashier_history', {
+        p_venue: venue_id, p_member: req.query.member_id, p_limit: limit,
+      });
+      if (error) throw error;
+      return res.status(200).json({ success: true, data: data.map(normalizeRow) });
+    }
+
     let dayKey = null;
     let day = null;
     let todayKey = null;

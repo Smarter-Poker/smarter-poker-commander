@@ -183,6 +183,15 @@ export default function AnnouncementsDisplay() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  useEffect(() => {
+    if (!venueId) return;
+    const cached = loadTvBoardSnapshot(venueId, 'announcements');
+    if (cached?.data && Array.isArray(cached.data.announcements) && cached.data.announcements.length > 0) {
+      setAnnouncements((prev) => (prev.length > 0 ? prev : cached.data.announcements));
+      setFeedState((prev) => (prev === 'loading' ? 'ready' : prev));
+    }
+  }, [venueId]);
+
   // Fetch active announcements (for display)
   const fetchData = useCallback(async (signal) => {
     if (!venueId) return;

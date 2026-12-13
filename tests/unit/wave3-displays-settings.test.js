@@ -119,7 +119,8 @@ describe('P0-22 & P0-02: TV Clock Display (clock-display.js)', () => {
     expect(src).toContain('rotationEnabled');
     expect(src).toContain('announce-ticker');
     expect(src).toContain('/commander/tournaments/${id}/public');
-    expect(src).toContain('useQrImage(publicPageUrl)');
+    expect(src).toContain('<ClockQr target={publicPageUrl}');
+    expect(src).toContain('Live Tournament Public Page QR Code');
   });
 });
 

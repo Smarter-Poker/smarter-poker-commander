@@ -285,6 +285,79 @@ export function slideScheduleModeLabel(mode) {
   return SLIDE_SCHEDULE_MODES.find((m) => m.value === key)?.label || 'Always Rotate';
 }
 
+const SLIDE_ID_RE = /^[a-zA-Z0-9._:-]{1,64}$/;
+const MAX_IMPRESSION_KEYS = 40;
+
+/**
+ * Sanitize a per-heartbeat sponsor slide impression delta map `{ [slideId]: count }`.
+ */
+export function sanitizeSlideImpressions(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  let keys = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (keys >= MAX_IMPRESSION_KEYS) break;
+    const id = String(k || '').trim();
+    const count = Number(v);
+    if (!SLIDE_ID_RE.test(id) || !Number.isInteger(count) || count < 1 || count > 1000) continue;
+    out[id] = count;
+    keys += 1;
+  }
+  return keys > 0 ? out : null;
+}
+
+/** Merge new slide impression deltas into a display's stored counters (bounded to 40 keys). */
+export function mergeSlideImpressions(existing, delta) {
+  const base = existing && typeof existing === 'object' && !Array.isArray(existing) ? existing : {};
+  const out = {};
+  for (const [k, v] of Object.entries(base)) {
+    if (!SLIDE_ID_RE.test(k)) continue;
+    const n = Number(v);
+    if (Number.isFinite(n) && n > 0) out[k] = Math.min(10_000_000, Math.round(n));
+  }
+  if (delta && typeof delta === 'object') {
+    for (const [k, v] of Object.entries(delta)) {
+      if (!SLIDE_ID_RE.test(k)) continue;
+      const inc = Number(v);
+      if (!Number.isInteger(inc) || inc < 1 || inc > 1000) continue;
+      out[k] = Math.min(10_000_000, (out[k] || 0) + inc);
+    }
+  }
+  const entries = Object.entries(out).slice(-MAX_IMPRESSION_KEYS);
+  return Object.fromEntries(entries);
+}
+
+function escapeCsvCell(raw) {
+  const s = String(raw ?? '');
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+/**
+ * Build a formula-injection-safe Proof-of-Play CSV report for venue flyers and
+ * sponsor slides with aggregated TV impressions.
+ */
+export function buildSlideProofOfPlayCsv(slides = [], impressionsBySlide = {}) {
+  const header = ['Slide ID', 'Title', 'Category', 'Active', 'Start Date', 'End Date', 'Duration (Sec)', 'Verified Impressions'];
+  const rows = [header.join(',')];
+  const counts = impressionsBySlide && typeof impressionsBySlide === 'object' ? impressionsBySlide : {};
+  for (const s of Array.isArray(slides) ? slides : []) {
+    const id = String(s?.id || '');
+    const count = Math.max(0, Math.round(Number(counts[id]) || 0));
+    rows.push([
+      escapeCsvCell(id),
+      escapeCsvCell(s?.title || ''),
+      escapeCsvCell(slideCategoryLabel(s?.category)),
+      escapeCsvCell(s?.active === false ? 'Paused' : 'Active'),
+      escapeCsvCell(s?.start_date || ''),
+      escapeCsvCell(s?.end_date || ''),
+      escapeCsvCell(Number(s?.duration_seconds) || DEFAULT_SLIDE_DURATION_SEC),
+      escapeCsvCell(count),
+    ].join(','));
+  }
+  return rows.join('\n');
+}
+
 export default {
   MAX_DISPLAY_SLIDES,
   MAX_SLIDE_DATA_URL_BYTES,
@@ -296,6 +369,9 @@ export default {
   estimateDataUrlBytes,
   validateSlideImageUrl,
   validateCouponUrl,
+  sanitizeSlideImpressions,
+  mergeSlideImpressions,
+  buildSlideProofOfPlayCsv,
   sanitizeDisplaySlide,
   sanitizeDisplaySlides,
   localDateKey,

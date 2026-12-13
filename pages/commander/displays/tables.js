@@ -427,6 +427,7 @@ export default function TablesDisplay() {
         commanderFetchJSON(`/api/commander/waitlist?venue_id=${venueId}`, opts).catch(() => null),
       ]);
 
+      let nextWaitlists = null;
       if (wlJson?.success) {
         const d = apiData(wlJson);
         const list = asArray(d.waitlist).length > 0
@@ -434,7 +435,8 @@ export default function TablesDisplay() {
           : asArray(d.entries).length > 0
             ? asArray(d.entries)
             : asArray(wlJson.data);
-        setWaitlists(list.filter(w => w.status === 'waiting' || w.status === 'called'));
+        nextWaitlists = list.filter(w => w.status === 'waiting' || w.status === 'called');
+        setWaitlists(nextWaitlists);
       }
 
       if (showVibes) {
