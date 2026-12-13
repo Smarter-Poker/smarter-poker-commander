@@ -7,6 +7,8 @@
  */
 import { Html, Head, Main, NextScript } from 'next/document';
 
+const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
+
 export default function Document() {
   return (
     <Html lang="en">
@@ -20,6 +22,10 @@ export default function Document() {
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+        {/* Synchronous external boot script (CSP script-src 'self' compliant,
+            no 'unsafe-inline') applies saved High-Contrast before first paint. */}
+        {/* eslint-disable-next-line @next/next/no-sync-scripts */}
+        <script src={`${ASSET_PREFIX}/commander-boot.js`} />
       </Head>
       <body>
         <Main />

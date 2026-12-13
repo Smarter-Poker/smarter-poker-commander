@@ -244,11 +244,23 @@ export default async function handler(req, res) {
                     req,
                 });
             } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+            let security_gate_enabled;
+            try {
+                const { data: sgRow, error: sgErr } = await db
+                    .from('commander_venue_settings')
+                    .select('security_gate_enabled')
+                    .eq('venue_id', subscription.venue_id)
+                    .maybeSingle();
+                if (!sgErr && typeof sgRow?.security_gate_enabled === 'boolean') {
+                    security_gate_enabled = sgRow.security_gate_enabled;
+                }
+            } catch { /* non-fatal */ }
             return res.status(200).json({
                 subscription,
                 staff_session,
                 role: 'owner',
                 permissions: OWNER_PERMISSIONS,
+                ...(typeof security_gate_enabled === 'boolean' ? { security_gate_enabled } : {}),
             });
         }
 
@@ -312,11 +324,24 @@ export default async function handler(req, res) {
             });
         } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
 
+        let security_gate_enabled;
+        try {
+            const { data: sgRow, error: sgErr } = await db
+                .from('commander_venue_settings')
+                .select('security_gate_enabled')
+                .eq('venue_id', staffRow.venue_id)
+                .maybeSingle();
+            if (!sgErr && typeof sgRow?.security_gate_enabled === 'boolean') {
+                security_gate_enabled = sgRow.security_gate_enabled;
+            }
+        } catch { /* non-fatal */ }
+
         return res.status(200).json({
             subscription: staffSubscriptionView(subscription),
             staff_session,
             role: staffRow.role,
             permissions,
+            ...(typeof security_gate_enabled === 'boolean' ? { security_gate_enabled } : {}),
         });
     } catch (err) {
         try { reportApiError(err, req); } catch (_e) { console.warn('[App] Handled exception:', _e?.message || _e); }
