@@ -820,6 +820,46 @@ export default function DisplayManagement() {
     }
   };
 
+  const clearPairingQueryParams = useCallback(() => {
+    if (queryPairCode || claimTvCode || claimTvDeviceId) {
+      router.replace('/commander/displays', undefined, { shallow: true }).catch(() => {});
+    }
+  }, [queryPairCode, claimTvCode, claimTvDeviceId, router]);
+
+  const handleUnpairStick = async (dev) => {
+    const ok = await requestConfirm({
+      title: 'Unpair TV Stick',
+      message: `Unpair The Physical TV Stick From ${dev.device_name || dev.device_id}? Its Signed Access Is Revoked Immediately, While Your Screen Assignment, Schedule, Rotation, Overscan, And Audio Settings Stay Saved Ready For A Replacement Stick.`,
+      confirmLabel: 'Unpair Stick',
+      destructive: true,
+    });
+    if (!ok) return;
+    setUpdatingDeviceId(dev.device_id);
+    try {
+      const res = await commanderFetch(`/api/commander/displays/${encodeURIComponent(dev.device_id)}/config`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'unpair_stick' }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Unpair TV Stick') });
+      } else {
+        setToast({
+          type: 'success',
+          text: `${dev.device_name || 'TV'} Stick Unpaired. Settings Saved Ready For Reconnect.`,
+        });
+        broadcastChange('displays');
+        if (venueId) broadcastTvSignal(venueId, 'config', { device_id: dev.device_id, unpaired: true });
+        await fetchData();
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Unpairing TV Stick' });
+    } finally {
+      setUpdatingDeviceId(null);
+    }
+  };
+
   const handleRemoveDevice = async (deviceId, deviceName) => {
     const ok = await requestConfirm({
       title: 'Remove TV Device',
@@ -1410,7 +1450,10 @@ export default function DisplayManagement() {
             venueId={venueId}
             initialCode={claimTvCode}
             initialDeviceId={claimTvDeviceId}
-            onPaired={fetchData}
+            onPaired={async () => {
+              clearPairingQueryParams();
+              await fetchData();
+            }}
             onToast={setToast}
             onCopy={copyUrl}
           />
@@ -1426,8 +1469,10 @@ export default function DisplayManagement() {
               onClose={() => {
                 setShowPairForm(false);
                 setPairTargetDevice(null);
+                clearPairingQueryParams();
               }}
               onPaired={async () => {
+                clearPairingQueryParams();
                 await fetchData();
               }}
               onCopyUrl={copyUrl}
@@ -1610,6 +1655,20 @@ export default function DisplayManagement() {
                           <option value={45}>45s</option>
                           <option value={60}>60s</option>
                         </select>
+                        {isTv && (
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
+                            disabled={isBusy}
+                            data-testid={`unpair-stick-btn-${dev.device_id}`}
+                            onClick={() => handleUnpairStick(dev)}
+                            aria-label={`Unpair Stick For ${dev.device_name || dev.device_id}`}
+                            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                          >
+                            <WifiOff className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+                            Unpair Stick
+                          </SatinButton>
+                        )}
                         <SatinButton variant="danger"
                           onClick={() => handleRemoveDevice(dev.device_id, dev.device_name)}
                           disabled={isBusy}
@@ -1723,6 +1782,7 @@ export default function DisplayManagement() {
                         : dev.config?.theme_override === 'dark'
                           ? 'dark'
                           : 'follow';
+                      const tvTextScale = [100, 112, 125].includes(Number(dev.config?.text_scale)) ? Number(dev.config.text_scale) : 100;
                       return (
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#445E77]/40">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -1768,6 +1828,25 @@ export default function DisplayManagement() {
                                 className="min-h-[38px] px-2.5 text-xs font-semibold"
                               >
                                 {opt.label}
+                              </SatinChip>
+                            ))}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs text-[#BDD0E2] mr-1">Text Scale:</span>
+                            {[100, 112, 125].map((pct) => (
+                              <SatinChip
+                                key={pct}
+                                selected={tvTextScale === pct}
+                                disabled={isBusy}
+                                onClick={() => handleUpdateDeviceConfig(
+                                  dev.device_id,
+                                  { text_scale: pct },
+                                  `${dev.device_name || 'TV'} Text Scale Set To ${pct}%`
+                                )}
+                                aria-label={`Set ${dev.device_name || dev.device_id} Text Scale To ${pct}%`}
+                                className="min-h-[38px] px-2.5 text-xs font-semibold"
+                              >
+                                {pct}%
                               </SatinChip>
                             ))}
                           </div>

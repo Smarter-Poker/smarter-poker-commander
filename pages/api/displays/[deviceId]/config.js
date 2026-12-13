@@ -21,8 +21,9 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { cleanTvSchedule, effectiveDisplay } from '../../../../src/lib/commander/tvSchedule';
 import { TV_ORIENTATIONS, sanitizeTvChimeProfiles } from '../../../../src/lib/commander/displayPrefs';
-import { TV_ROTATIONS, normalizeOverscanPct } from '../../../../src/lib/commander/tvViewportFit';
+import { TV_ROTATIONS, TV_TEXT_SCALE_PCTS, normalizeOverscanPct, normalizeTvTextScale } from '../../../../src/lib/commander/tvViewportFit';
 import { sanitizeDisplaySlides } from '../../../../src/lib/commander/tvSlides';
+import { logAction } from '../../../../src/lib/commander/audit';
 import {
   readExpectedUpdatedAt,
   timestampsMatch,
@@ -349,6 +350,26 @@ async function handlePatch(req, res, deviceId, staff) {
         return bad('Theme Override Must Be Follow, Dark, Or Light');
       }
     }
+    if (body.text_scale !== undefined) {
+      const rawScale = Number(body.text_scale);
+      if (!TV_TEXT_SCALE_PCTS.includes(rawScale)) {
+        return bad('Text Scale Must Be 100, 112, Or 125 Percent');
+      }
+      nextConfig = { ...(nextConfig || baseConfig), text_scale: normalizeTvTextScale(rawScale) };
+    }
+    const isUnpairStick = body.unpair_stick === true || body.action === 'unpair_stick';
+    let unpairIdsToRevoke = [];
+    if (isUnpairStick) {
+      nextConfig = { ...(nextConfig || baseConfig) };
+      unpairIdsToRevoke = Array.from(new Set(
+        [nextConfig.pairing_id, String(deviceId || '')].filter((id) => id && extractPairingId(String(id)))
+      ));
+      delete nextConfig.pairing_id;
+      delete nextConfig.pair_code;
+      delete nextConfig.paired_at;
+      nextConfig.unpaired_at = new Date().toISOString();
+      updates.is_online = false;
+    }
     if (body.identify === true || body.action === 'identify') {
       nextConfig = { ...(nextConfig || baseConfig), identify_until: Date.now() + 10000 };
     }
@@ -460,9 +481,38 @@ async function handlePatch(req, res, deviceId, staff) {
       });
     }
 
+    if (isUnpairStick) {
+      for (const pid of unpairIdsToRevoke) {
+        try {
+          const revoked = await revokeSingleDeviceCredential(getSupabase(), existing.venue_id, String(pid), {
+            updatedBy: staff?.id || null,
+          });
+          if (revoked?.error) {
+            console.warn('[displays/config] Failed to revoke unpaired TV credential:', revoked.error?.message || revoked.error);
+          }
+        } catch (revErr) {
+          console.warn('[displays/config] TV unpair revoke warning:', revErr?.message || revErr);
+        }
+      }
+      try {
+        await logAction(
+          { action: 'tv_unpaired_keep_settings', category: 'settings' },
+          {
+            venueId: existing.venue_id,
+            staffId: staff?.id || null,
+            targetType: 'commander_device',
+            targetId: display.device_id,
+            targetName: display.device_name || display.device_id,
+            metadata: { kept_settings: true },
+            req,
+          }
+        );
+      } catch { /* non-fatal audit warning */ }
+    }
+
     return res.status(200).json({
       success: true,
-      data: { display }
+      data: { display, ...(isUnpairStick ? { unpaired: true } : {}) }
     });
   } catch (error) {
     console.warn('Update config error:', error);
@@ -478,7 +528,7 @@ async function handleDelete(req, res, deviceId, staff) {
     // 2026-07-25 audit fix: the display must belong to the staff member's venue
     const { data: existing, error: loadError } = await getSupabase()
       .from('commander_table_displays')
-      .select('id, venue_id, device_id, device_type, config')
+      .select('id, venue_id, device_id, device_name, device_type, config')
       .eq('device_id', deviceId)
       .maybeSingle();
 
@@ -524,6 +574,21 @@ async function handleDelete(req, res, deviceId, staff) {
         console.warn('[displays/config] TV credential revoke warning:', revErr?.message || revErr);
       }
     }
+
+    try {
+      await logAction(
+        { action: 'tv_deleted', category: 'settings' },
+        {
+          venueId: existing.venue_id,
+          staffId: staff?.id || null,
+          targetType: 'commander_device',
+          targetId: existing.device_id,
+          targetName: existing.device_name || existing.device_id,
+          metadata: { revoked_ids: idsToRevoke.length },
+          req,
+        }
+      );
+    } catch { /* non-fatal audit warning */ }
 
     return res.status(200).json({
       success: true,
