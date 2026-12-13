@@ -359,13 +359,17 @@ describe('2. CR80 Member Portrait Printing, API Enrichment & Saved Toggle', () =
     expect(getCardCr80PhotoPref()).toBe(true);
 
     const prefs = setMemberCardPrintPrefs({ format: 'cr80', mode: 'print_station' });
-    expect(prefs).toEqual({ format: 'cr80', mode: 'print_station', theme: 'light' });
-    expect(getMemberCardPrintPrefs()).toEqual({ format: 'cr80', mode: 'print_station', theme: 'light' });
-    expect(JSON.parse(window.localStorage.getItem(CARD_PRINT_PREFS_KEY))).toEqual({
+    const expectedPrefs = {
       format: 'cr80',
       mode: 'print_station',
       theme: 'light',
-    });
+      density: 'crisp',
+      copies: 1,
+      autoPrintOnEnroll: true,
+    };
+    expect(prefs).toEqual(expectedPrefs);
+    expect(getMemberCardPrintPrefs()).toEqual(expectedPrefs);
+    expect(JSON.parse(window.localStorage.getItem(CARD_PRINT_PREFS_KEY))).toEqual(expectedPrefs);
   });
 
   it('resolvePrintableCardPhotoUrl skips Shadow Ninja / defaults and rejects unsafe URLs', () => {
@@ -461,7 +465,14 @@ describe('2. CR80 Member Portrait Printing, API Enrichment & Saved Toggle', () =
       },
       { venueName: 'Club JAQK', includePhoto: true, queueFn: async () => true },
     );
-    expect(printRes).toEqual({ printed: true, method: 'print_station', format: 'cr80', theme: 'light' });
+    expect(printRes).toEqual({
+      printed: true,
+      method: 'print_station',
+      format: 'cr80',
+      theme: 'light',
+      density: 'crisp',
+      copies: 1,
+    });
 
     const db = setupEnhancementsDb({
       commander_members: [

@@ -64,27 +64,21 @@ async function fetchLiveFloorSnapshot(supabase, venueId, { timeZone, rolloverHou
   const todayKey = businessDateKey(new Date(), timeZone, rolloverHour);
   const range = businessDayRange(todayKey, timeZone, rolloverHour);
 
-  const [tablesRes, waitlistRes, incidentsRes, gamesRes, promosRes, floorCallsRes, cashRows, members, settings] = await Promise.all([
-    supabase.from('commander_tables').select('id, table_number, table_name, status, game_type, stakes, max_seats').eq('venue_id', venueId).eq('status', 'in_use').limit(100),
-    supabase.from('commander_waitlist').select('id, status').eq('venue_id', venueId).in('status', ['waiting', 'called']).limit(300),
-    supabase.from('commander_incidents').select('id, incident_type, severity, description, created_at').eq('venue_id', venueId).eq('incident_status', 'open').order('created_at', { ascending: false }).limit(25),
-    supabase.from('commander_games').select('id, table_id, game_type, stakes, current_players, max_players, status').eq('venue_id', venueId).in('status', ['waiting', 'running']).limit(100),
-    supabase.from('commander_promotions').select('id, name, promotion_type, prize_value').eq('venue_id', venueId).eq('is_active', true).limit(30),
-    supabase.from('commander_floor_calls').select('id, table_number, reason, priority, status, created_at').eq('venue_id', venueId).in('status', ['pending', 'acknowledged', 'en_route']).order('created_at', { ascending: false }).limit(25),
+  const [tables, waitlistRes, incidents, games, activePromos, floorCalls, cashRows, members, settings] = await Promise.all([
+    readSnapshotRows(() => supabase.from('commander_tables').select('id, table_number, table_name, status, game_type, stakes, max_seats').eq('venue_id', venueId).eq('status', 'in_use')),
+    supabase.from('commander_waitlist').select('id', { count: 'exact', head: true }).eq('venue_id', venueId).in('status', ['waiting', 'called']),
+    readSnapshotRows(() => supabase.from('commander_incidents').select('id, incident_type, severity, description, created_at').eq('venue_id', venueId).eq('incident_status', 'open').order('created_at', { ascending: false })),
+    readSnapshotRows(() => supabase.from('commander_games').select('id, table_id, game_type, stakes, current_players, max_players, status').eq('venue_id', venueId).in('status', ['waiting', 'running'])),
+    readSnapshotRows(() => supabase.from('commander_promotions').select('id, name, promotion_type, prize_value').eq('venue_id', venueId).eq('is_active', true)),
+    readSnapshotRows(() => supabase.from('commander_floor_calls').select('id, table_number, reason, priority, status, created_at').eq('venue_id', venueId).in('status', ['pending', 'acknowledged', 'en_route']).order('created_at', { ascending: false })),
     readCageTransactions(supabase, venueId, range),
     readSnapshotRows(() => supabase.from('commander_members').select('id, time_balance_minutes').eq('venue_id', venueId).gt('time_balance_minutes', 0)),
     supabase.from('commander_venue_settings').select('desk_customization').eq('venue_id', venueId).maybeSingle(),
   ]);
 
-  for (const result of [tablesRes, waitlistRes, incidentsRes, gamesRes, promosRes, floorCallsRes, settings]) {
-    if (result.error) throw result.error;
-  }
-  const tables = tablesRes.data || [];
-  const waitlist = waitlistRes.data || [];
-  const incidents = incidentsRes.data || [];
-  const games = gamesRes.data || [];
-  const activePromos = promosRes.data || [];
-  const floorCalls = floorCallsRes.data || [];
+  if (settings.error) throw settings.error;
+  if (waitlistRes.error) throw waitlistRes.error;
+  if (!Number.isInteger(waitlistRes.count)) throw new Error('Waitlist Count Unavailable');
   const bank = openingBankForDay(settings.data, todayKey);
   const cageSummary = {
     ...buildCageZReport(cashRows, bank ?? 0),
@@ -108,7 +102,7 @@ async function fetchLiveFloorSnapshot(supabase, venueId, { timeZone, rolloverHou
   return {
     tables_count: tables.length,
     total_players: totalPlayers,
-    waitlist_count: waitlist.length,
+    waitlist_count: waitlistRes.count,
     incidents_count: incidents.length,
     table_snapshot: tableSnapshot,
     cage_summary: cageSummary,

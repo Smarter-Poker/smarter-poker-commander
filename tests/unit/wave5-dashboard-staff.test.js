@@ -137,7 +137,7 @@ describe('Wave 5A - Staff Management & APIs (S-P0-1..6, S-P1)', () => {
   it('S-P0-3, S-P0-6, S-P1: staff.js renders error visibly, escapes printQRBadge HTML, and provides tabs/filters/permissions/Reset PIN', () => {
     const staffPage = read('pages/commander/staff.js');
     expect(staffPage).toContain('export function escapeHtml');
-    expect(staffPage).toContain('safeName');
+    expect(staffPage).toContain('autoPrintStaffBadge');
     expect(staffPage).toContain('<LoadError');
     expect(staffPage).toContain('role="alert"');
     expect(staffPage).toContain('Custom Permissions');

@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 125,
+  "tableCount": 126,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -995,7 +995,11 @@
       "total_visits": "number | null",
       "updated_at": "string | null",
       "user_id": "string | null",
-      "venue_id": "number"
+      "venue_id": "number",
+      "card_print_count": "number",
+      "card_printed_at": "string | null",
+      "card_version": "number",
+      "previous_qr_codes": "string[]"
     },
     "commander_membership_plans": {
       "color": "string | null",
@@ -2567,6 +2571,11 @@
       "provider_event_at": "string | null",
       "provider_next_retry_at": "string | null",
       "provider_created_event_id": "string | null"
+    },
+    "commander_waitlist_closed_games": {
+      "closed_at": "string",
+      "game_key": "string[]",
+      "venue_id": "number"
     }
   },
   "rpcs": {
@@ -3391,7 +3400,21 @@
         "p_event"
       ],
       "sourceMigration": "20261213063000_commander_prelude_suppression.sql"
+    },
+    "commander_waitlist_reorder": {
+      "params": [
+        "p_actor",
+        "p_direction",
+        "p_entry",
+        "p_expected",
+        "p_reason",
+        "p_request",
+        "p_stakes",
+        "p_type",
+        "p_venue"
+      ],
+      "sourceMigration": "20261213110100_commander_waitlist_reorder.sql"
     }
   },
-  "rpcCount": 94
+  "rpcCount": 95
 }

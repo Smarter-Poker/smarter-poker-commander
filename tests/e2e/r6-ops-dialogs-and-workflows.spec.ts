@@ -445,6 +445,8 @@ async function installR6Fixtures(page: Page, baseURL: string | undefined) {
               handoffs: [
                 {
                   id: 'ho-r6-1',
+                  open_incidents_snapshot: [{ severity: 'high', description: 'Missing table key' }],
+                  pending_floor_calls_snapshot: [{ table_number: 7, reason: 'Chair replacement', status: 'pending' }],
                   status: 'pending',
                   outgoing_staff_name: 'Taylor Floor',
                   incoming_staff_name: 'Jordan Owner',
@@ -819,6 +821,8 @@ test('3. Operational Pages (Incidents, Shift Handoff, Schedule, Announcements, A
   const reviewPendingBtn = page.getByRole('button', { name: /Review & Acknowledge With PIN/i });
   await expect(reviewPendingBtn).toBeVisible({ timeout: 15_000 });
   await reviewPendingBtn.click();
+  await expect(page.getByText(/Missing table key/)).toBeVisible();
+  await expect(page.getByText(/Chair replacement/)).toBeVisible();
   const ackPinTrigger = page.getByRole('button', { name: /Acknowledge Handoff \(PIN Sign-Off\)/i });
   await expect(ackPinTrigger).toBeVisible({ timeout: 10_000 });
   await ackPinTrigger.click();

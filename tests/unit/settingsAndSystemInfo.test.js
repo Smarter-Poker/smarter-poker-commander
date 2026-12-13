@@ -84,6 +84,7 @@ function makeQuery(table) {
     in() { return chain; },
     order() { return chain; },
     limit() { return chain; },
+    range() { return chain; },
     upsert(row) {
       mockState.settingsRow = { ...(mockState.settingsRow || {}), ...row };
       return chain;
