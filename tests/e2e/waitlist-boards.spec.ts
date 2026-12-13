@@ -1524,6 +1524,106 @@ for (const size of [{width:1920,height:1080},{width:1280,height:720}]) {
 }
 
 
+test.describe('low-DPR premium waiting list QR', () => {
+test.use({ deviceScaleFactor: 1 });
+test('ten waiting names use the approved readable type and keep hold and call metadata inside their rows', async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 960, height: 540 });
+  const labels = ['NLH 1/2', 'NLH 2/5', 'PLO 1/2'];
+  const entries = Array.from({ length: 10 }, (_, index) => ({
+    ...entry('readable-' + index, `Guest${index + 1} Surname`, labels[0], index + 1, index === 0 ? 'called' : 'waiting'),
+    ...(index === 0 ? { call_expires_at: new Date(Date.now() + 120000).toISOString() } : {}),
+    ...(index === 9 ? { signup_method: 'web', hold_expires_at: new Date(Date.now() + 600000).toISOString() } : {}),
+  }));
+  await room(page, context, baseURL, entries, 'Room Announcement');
+  await page.route('**/api/commander/settings*', route => route.fulfill({ json: { success: true, data: {
+    venue_profile: { id: venueId, name: 'Fixture Poker Room', public_waitlist_available: true },
+    show_player_names_on_display: false, desk_customization: { gameTypes: labels },
+  } } }));
+  await page.route('**/api/commander/tables?*', route => route.fulfill({ json: { success: true, data: { tables: [tables[0], tables[1], tables[3]] } } }));
+  await page.goto('/commander/displays/waitlist?venue_id=' + venueId);
+  const card = page.getByRole('article', { name: labels[0], exact: true });
+  await expect(card.locator('li')).toHaveCount(10);
+  await expect(page.locator('[data-qr-grid-ready]')).toHaveAttribute('data-qr-grid-ready', 'true');
+  const metrics = await card.evaluate(el => {
+    const rows = el.querySelectorAll('li');
+    const plain = rows[1].querySelector('div > span') as HTMLElement;
+    const held = rows[9], heldName = held.querySelector('div > span')!, metadata = held.querySelector('small')!;
+    const scale = rows[1].getBoundingClientRect().height / (rows[1] as HTMLElement).offsetHeight;
+    return { physicalFont: parseFloat(getComputedStyle(plain).fontSize) * scale,
+      plainFont: getComputedStyle(plain).fontSize, heldFont: getComputedStyle(heldName).fontSize,
+      row: held.getBoundingClientRect().toJSON(), rank: held.firstElementChild!.getBoundingClientRect().toJSON(), name: heldName.getBoundingClientRect().toJSON(),
+      metadata: metadata.getBoundingClientRect().toJSON(), card: el.getBoundingClientRect().toJSON() };
+  });
+  expect.soft(metrics.physicalFont, 'Names match the approved mockup normalized to 960px').toBeGreaterThanOrEqual(19.5);
+  expect.soft(metrics.heldFont).toBe(metrics.plainFont);
+  for (const box of [metrics.rank, metrics.name, metrics.metadata]) {
+    expect.soft(box.y).toBeGreaterThanOrEqual(metrics.row.y - 0.5);
+    expect.soft(box.y + box.height).toBeLessThanOrEqual(metrics.row.y + metrics.row.height + 0.5);
+  }
+  expect(metrics.row.y + metrics.row.height).toBeLessThanOrEqual(metrics.card.y + metrics.card.height + 1);
+  await expect(card.getByText(/^Called/)).toBeVisible();
+  await expect(card.locator('li').last().locator('small')).toContainText('Web');
+  await expect(card.getByText('Guest10 Surname', { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+for (const palette of ['saved-black','standard-navy']) {
+test('three cash queues fill the chrome board with centered headers and one QR footer band '+palette,async ({page,context,baseURL})=>{
+  await page.setViewportSize({width:960,height:540});
+  const labels=['NLH 1/2','NLH 2/5','PLO 1/2'];
+  const names=[['Sophia Z.','Ethan B.','Isabella F.'],['Liam O.'],['Ava S.','Noah P.']];
+  const entries=labels.flatMap((label,g)=>names[g].map((name,i)=>entry('cash-material-'+g+'-'+i,name,label,i+1)));
+  await room(page,context,baseURL,entries,'Live Waitlist - Test Message');
+  await page.route('**/api/commander/settings',route=>route.fulfill({json:{success:true,data:{
+    venue_profile:{id:venueId,name:'Club JAQK',logo_url:'/fixture-jaqk-logo.png',public_waitlist_available:true},show_player_names_on_display:true,
+    desk_customization:{gameTypes:labels,...(palette==='saved-black'?{bgColor:'#000000',cardBgColor:'#050505',textColor:'#E0E0E0',borderColor:'#666666',headerColor:'#B8860B',accentColor:'#D4AF37'}:{bgColor:'#040D18',cardBgColor:'#0A1829',textColor:'#F2F7FF',borderColor:'#445E77',headerColor:'#1054AE',accentColor:'#BDD0E2'}),tickerMessage:'Live Waitlist - Test Message'}
+  }}}));
+  await page.route('**/api/commander/tables?*',route=>route.fulfill({json:{success:true,data:{tables:[tables[0],tables[1],tables[3]].map((t,i)=>({...t,table_number:i+1}))}}}));
+  await page.route('**/displays/room-board?*',route=>route.fulfill({json:{success:true,data:{dealer_rotation_tables:[1,2,3,4,5],table_breaks:[]}}}));
+  await page.route('**/fixture-jaqk-logo.png',route=>route.fulfill(process.env.CLOCK_MATERIAL_LOGO ? {path:process.env.CLOCK_MATERIAL_LOGO,contentType:'image/png'} : {body:'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><path d="M20 2L4 22Q0 34 16 32L12 39H28L24 32Q40 34 36 22Z" fill="silver"/></svg>',contentType:'image/svg+xml'}));
+  await page.goto('/commander/displays/waitlist?venue_id='+venueId);
+  const grid=page.getByRole('region',{name:'Game Queues'}),cards=grid.getByRole('article');
+  await expect(cards).toHaveCount(3);
+  await expect(page.getByLabel('Room Announcement')).toContainText('Live Waitlist - Test Message');
+  for(let g=0;g<3;g++)await expect(cards.nth(g).locator('li')).toHaveCount(names[g].length);
+  await page.keyboard.press('Enter');
+  const area=await bounds(grid),first=await bounds(cards.first()),last=await bounds(cards.last());
+  expect(last.x+last.width).toBeGreaterThan(area.x+area.width-8);
+  expect(first.width/area.width).toBeGreaterThan(.31);
+  const heading=await bounds(cards.first().getByRole('heading'));
+  const count=await bounds(cards.first().getByText('3 Waiting',{exact:true}));
+  expect(count.y).toBeGreaterThanOrEqual(heading.y+heading.height-1);
+  expect(Math.abs((heading.x+heading.width/2)-(first.x+first.width/2))).toBeLessThan(5);
+  const bar=page.locator('[data-tv-bottom-bar]');
+  expect((await bar.evaluate(el=>getComputedStyle(el).gridTemplateRows)).split(' ').length).toBe(1);
+  const powered=await bounds(page.locator('[data-tv-powered-by]')),join=await bounds(page.getByRole('link',{name:'Scan To Join',exact:true}));
+  expect(powered.x+powered.width).toBeLessThanOrEqual(join.x);
+  expect(join.x-powered.x-powered.width).toBeLessThan(24);
+  const qr=page.getByRole('link',{name:'Scan To Join',exact:true}).locator('svg');
+  await expect(qr).toHaveAttribute('data-qr-grid-ready', 'true');
+  await test.info().attach('waitlist-qr-geometry', { contentType: 'application/json', body: Buffer.from(JSON.stringify(await qr.evaluate(el => ({
+    viewBox: el.getAttribute('viewBox'), bounds: el.getBoundingClientRect().toJSON(),
+    clientWidth: el.clientWidth, clientHeight: el.clientHeight, dpr: devicePixelRatio,
+    quietZone: el.querySelector('rect')?.outerHTML,
+  })))) });
+  await expect.poll(() => qr.evaluate(el => el.getBoundingClientRect().width * devicePixelRatio / el.viewBox.baseVal.width), {
+    message: 'Low-DPR TV QR retains at least two real physical pixels per module',
+  }).toBeGreaterThanOrEqual(1.999);
+  await expect(qr.locator('path')).toHaveAttribute('d',/M/);
+  const codes=await readBarcodes(await qr.screenshot(),{formats:['QRCode']});
+  expect(codes.map(code=>code.text)).toContain('https://smarter.poker/hub/commander/waitlist/'+venueId);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect.poll(() => qr.evaluate(el => el.getBoundingClientRect().width * devicePixelRatio / el.viewBox.baseVal.width)).toBeGreaterThanOrEqual(1.999);
+  expect((await readBarcodes(await qr.screenshot(), { formats: ['QRCode'] })).map(code => code.text)).toContain('https://smarter.poker/hub/commander/waitlist/'+venueId);
+  await page.setViewportSize({ width: 960, height: 540 });
+  await expect.poll(() => qr.evaluate(el => el.getBoundingClientRect().width * devicePixelRatio / el.viewBox.baseVal.width)).toBeGreaterThanOrEqual(1.999);
+  expect((await readBarcodes(await qr.screenshot(), { formats: ['QRCode'] })).map(code => code.text)).toContain('https://smarter.poker/hub/commander/waitlist/'+venueId);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.screenshot({path:(process.env.CLOCK_MATERIAL_SHOTS || 'test-results')+'/waitlist-material-'+palette+'-960.png'});
+});
+
+}
+});
+
 for (const rotation of [0, 90]) {
   test(`Fire TV ten-name queues refit wrapped headers after a page change at rotation ${rotation}`, async ({ page, context, baseURL }) => {
     await page.setViewportSize({ width: 960, height: 484 });
@@ -1542,7 +1642,8 @@ for (const rotation of [0, 90]) {
       await page.getByRole('button', { name: 'Next Page', exact: true }).click();
     }
     await expect(wrapped).toBeVisible();
-    await expect(wrapped.locator('li')).toHaveCount(10);
+    await expect.poll(() => wrapped.locator('li').count()).toBeGreaterThan(0);
+    expect(await wrapped.locator('li').count()).toBeLessThanOrEqual(10);
     await expect.poll(() => wrapped.evaluate(card => {
       const list = card.querySelector('ol')!;
       let headerHeight = 0;
@@ -1562,6 +1663,35 @@ for (const rotation of [0, 90]) {
     expect(last.y).toBeGreaterThanOrEqual(cardBox.y - 1);
     expect(last.x + last.width).toBeLessThanOrEqual(cardBox.x + cardBox.width + 1);
     expect(last.y + last.height).toBeLessThanOrEqual(cardBox.y + cardBox.height + 1);
+    expect(await wrapped.locator('li div > span').first().evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(18);
+    const seen = new Set<string>();
+    for (let index = 0; index < 12 && seen.size < 10; index++) {
+      if (await wrapped.count()) {
+        for (const text of await wrapped.locator('li').allTextContents()) {
+          const name = text.match(/Guest\d+ S\./)?.[0];
+          if (name) seen.add(name);
+        }
+      }
+      if (seen.size < 10) await page.getByRole('button', { name: 'Next Page', exact: true }).click();
+    }
+    expect([...seen].sort()).toEqual(Array.from({ length: 10 }, (_, index) => `Guest${index + 1} S.`).sort());
+    const lastRange = await wrapped.locator('li').allTextContents();
+    for (const direction of ['prev', 'next']) {
+      await page.evaluate(direction => window.dispatchEvent(new CustomEvent('commander-tv-remote-nav', { detail: { direction } })), direction);
+    }
+    await expect(wrapped.locator('li')).toHaveText(lastRange);
+    const removedLabel = labels[4];
+    labels.splice(4, 1);
+    for (let index = entries.length - 1; index >= 0; index--) {
+      if (entries[index].game_type + ' ' + entries[index].stakes === removedLabel) entries.splice(index, 1);
+    }
+    await page.evaluate(() => {
+      const channel = new BroadcastChannel('commander-sync');
+      for (const entity of ['settings', 'waitlist']) channel.postMessage({ type: 'data-changed', entity, ts: Date.now(), tabId: 'other-tab' });
+      channel.close();
+    });
+    await expect(wrapped).toHaveCount(0);
+    await expect.poll(() => page.getByRole('region', { name: 'Game Queues' }).getByRole('article').count()).toBeGreaterThan(0);
     expect(state.errors).toEqual([]);
   });
 }

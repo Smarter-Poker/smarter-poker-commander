@@ -148,7 +148,7 @@ test.describe('Fire TV Pro Wall System', () => {
     await page.waitForURL(/\/commander\/displays\/live-clock/, { timeout: 15_000 });
     await expect(page.getByText('7PM $200 Deepstack')).toBeVisible({ timeout: 20_000 });
     await expect(page.locator('[data-tv-bottom-bar="1"]')).toBeVisible();
-    await expect(page.locator('[data-tv-powered-by="1"]')).toHaveText('Powered By Smarter.Poker');
+    await expect(page.locator('[data-tv-powered-by="1"]')).toHaveText('Powered By Smarter Poker');
 
     await context.close();
   });

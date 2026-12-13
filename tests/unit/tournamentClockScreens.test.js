@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { call, harness, staffHeader, staffRow } from './helpers/w2cHarness';
 import { clockRehearsal } from '../../src/lib/commander/clockRehearsal';
@@ -149,4 +150,20 @@ it('preserves the confirmed time of a manual break and excludes private clock pa
     server_now_ms:serverNow,alerts:{on_break:true,break_ends_at:new Date(serverNow + 58000).toISOString()},stats:{players:['Private']} };
   expect(confirmedClock(payload, local, serverNow+800)).toEqual({eventId:local,name:'Final',confirmedAt:serverNow,seconds:58,status:'Break'});
   expect(confirmedClock(payload, foreign, serverNow)).toBeNull();
+});
+
+it('Clock Setup scopes rehearsal URLs to the active room without mutating a live event', () => {
+  const source = readFileSync(new URL('../../pages/commander/clock-setup.js', import.meta.url), 'utf8');
+  const body = source.split('const openLiveClockPreview = (presetId) => {')[1].split('\n    };')[0];
+  const opened = [];
+  const run = new Function('staff', 'previewTournamentId', 'previewScene', 'previewEvents', 'window', 'presetId', body);
+  for (const scene of ['level', 'break']) {
+    run({ venue_id: 12 }, local, scene, [{ id:local, settings:{ clock_preset_id:'saved' } }], {open:(...args)=>opened.push(args)});
+    const url = new URL(opened.at(-1)[0], 'https://commander.example');
+    expect(url.searchParams.get('venue_id')).toBe('12');
+    expect(url.searchParams.get('scene')).toBe(scene);
+    expect(url.searchParams.get('preset')).toBe('saved');
+    expect(url.searchParams.get('preview')).toBe('1');
+    expect(opened.at(-1).slice(1)).toEqual(['_blank', 'noopener']);
+  }
 });
