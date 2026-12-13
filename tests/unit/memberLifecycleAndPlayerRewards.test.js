@@ -48,7 +48,8 @@ vi.mock('../../src/lib/commander/webPushSender', () => ({
     return { sent: 1, failed: 0, expired_removed: 0 };
   }),
 }));
-vi.mock('../../src/lib/commander/sms', () => ({
+vi.mock('../../src/lib/commander/sms', async importOriginal => ({
+  ...(await importOriginal()),
   isSmsConfigured: () => true,
   sendSMS: vi.fn(async (to, body) => {
     smsCalls.push({ to, body });
@@ -118,6 +119,7 @@ const { default: waitlistIndex } = await import(routePath('pages/api/waitlist/in
 const { default: waitlistSeat } = await import(routePath('pages/api/waitlist/seat.js'));
 const { default: dealerSeat } = await import(routePath('pages/api/dealer/seat.js'));
 const { default: myPromosComps } = await import(routePath('pages/api/player/my-promos-comps.js'));
+const { default: myPreferences } = await import(routePath('pages/api/player/my-preferences.js'));
 const { default: testPush } = await import(routePath('pages/api/notifications/test-push.js'));
 const { default: churnWinback, buildWinBackIdempotencyKey } = await import(routePath('pages/api/ai/churn-winback.js'));
 
@@ -565,6 +567,12 @@ describe('5. One-Click Manager-Approved Churn Win-Back Offer (POST /api/ai/churn
   });
 
   it('issues comp via commander_txn_award_comp, writes user_id notification, dispatches channels, and enforces same-day idempotency (409)', async () => {
+    vi.stubEnv('PRELUDE_NOTIFY_TEMPLATE_ID', 'test-transactional');
+    vi.stubEnv('PRELUDE_NOTIFY_MARKETING_TEMPLATE_ID', 'test-marketing');
+    Object.assign(harness.db.tables.profiles.find(p => p.id === USER_ALICE), {phone:'+15125550101',phone_verified:true});
+    const consent = await call(myPreferences, {method:'PUT',headers:{authorization:'Bearer token-alice'},
+      body:{venue_id:VENUE_A,notification_preferences:{marketing_sms:true}}});
+    expect(consent.statusCode).toBe(200);
     const first = await call(churnWinback, {
       method: 'POST',
       headers: await staffHeader(MANAGER),

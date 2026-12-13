@@ -136,7 +136,12 @@ async function getProfile(req, res, user) {
       data: {
         profile: {
           ...profile,
-          preferences: preferences || null,
+          preferences: preferences ? {
+            ...preferences,
+            ...(isPlainObject(preferences.notification_preferences) ? {notification_preferences:
+              Object.fromEntries(Object.entries(preferences.notification_preferences)
+                .filter(([key]) => !['marketing_sms','marketing_sms_consent'].includes(key)))} : {}),
+          } : null,
           favorite_venues: favoriteVenues,
           achievements
         }
@@ -207,6 +212,12 @@ async function updateProfile(req, res, user, token) {
       if (!isPlainObject(preferences)) return refuse(res, 'Invalid Preferences');
       const unknownPrefs = Object.keys(preferences).filter((k) => !PREFERENCE_FIELDS.includes(k));
       if (unknownPrefs.length > 0) return refuse(res, 'That Preference Cannot Be Changed Here');
+      const notificationPrefs = preferences.notification_preferences;
+      if (notificationPrefs != null && !isPlainObject(notificationPrefs)) return refuse(res, 'Invalid Notification Preferences');
+      if (isPlainObject(notificationPrefs) && (Object.hasOwn(notificationPrefs,'marketing_sms_consent')
+          || (Object.hasOwn(notificationPrefs,'marketing_sms') && notificationPrefs.marketing_sms !== false))) {
+        return refuse(res, 'Manage Marketing Text Messages In Alert Preferences');
+      }
       if (JSON.stringify(preferences).length > 20000) return refuse(res, 'Invalid Preferences');
       preferenceUpdates = preferences;
     }

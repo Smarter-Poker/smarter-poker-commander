@@ -26,7 +26,7 @@ function tagged(label) {
         const b = harness.db.client.from(name);
         for (const op of ['update', 'upsert', 'insert', 'delete']) {
           const base = b[op];
-          b[op] = (...a) => { writers.push({ by: label, table: name, op }); return base(...a); };
+          b[op] = (...a) => { writers.push({ by: label, table: name, op, payload:a[0] }); return base(...a); };
         }
         return b;
       };
@@ -86,6 +86,41 @@ describe('PATCH /api/profile', () => {
     expect(res.statusCode).toBe(200);
     expect(writers.length).toBeGreaterThan(0);
     expect(writers.every((w) => w.by === 'caller:token-me')).toBe(true);
+  });
+
+  it('ordinary GET to PATCH preferences roundtrip omits the consent-owner keys', async () => {
+    const receipt = {accepted:true,source:'authenticated_player_preferences',version:'commander-marketing-sms-v1'};
+    const existing = {id:'mine',player_id:'user-me',notification_preferences:{sms:true,promotions:true,marketing_sms:true,marketing_sms_consent:receipt},preferred_games:['nlh']};
+    harness.db.tables.commander_player_preferences.push(existing);
+    const response = await call(profile,{method:'GET',headers:{authorization:'Bearer token-me'}});
+    expect(response.statusCode).toBe(200);
+    const ordinary = response.body.data.profile.preferences;
+    expect(ordinary.notification_preferences).toEqual({sms:true,promotions:true});
+    expect(existing.notification_preferences.marketing_sms_consent).toEqual(receipt);
+    const saved = await patch({preferences:{preferred_games:ordinary.preferred_games,notification_preferences:ordinary.notification_preferences}});
+    expect(saved.statusCode).toBe(200);
+    const outbound = writers.find(w=>w.table==='commander_player_preferences').payload;
+    expect(outbound.notification_preferences).toEqual({sms:true,promotions:true});
+    // Real PostgreSQL test-marketing-consent proves this exact omitted-key
+    // ON CONFLICT payload preserves reserved consent through the DB trigger.
+  });
+
+  it.each([{marketing_sms:true},{marketing_sms_consent:{accepted:true}},{marketing_sms:'true'}])('profile PATCH refuses consent-owner forgery %j before any write', async (reserved) => {
+    const response = await patch({display_name:'Should Not Save',preferences:{notification_preferences:{sms:true,...reserved}}});
+    expect(response.statusCode).toBe(400);
+    expect(response.body.error.message).toMatch(/Alert Preferences/);
+    expect(writers).toHaveLength(0);
+  });
+
+  it('profile PATCH permits explicit marketing withdrawal', async () => {
+    expect((await patch({preferences:{notification_preferences:{marketing_sms:false}}})).statusCode).toBe(200);
+    expect(writers.find(w=>w.table==='commander_player_preferences').payload.notification_preferences).toEqual({marketing_sms:false});
+  });
+
+  it.each([[], 'not an object', true])('refuses malformed notification preferences before any profile write (%j)', async (notification_preferences) => {
+    const response = await patch({display_name:'Should Not Save',preferences:{notification_preferences}});
+    expect(response.statusCode).toBe(400);
+    expect(writers).toHaveLength(0);
   });
 
   it('restricted: a request with no valid sign-in changes nothing', async () => {
