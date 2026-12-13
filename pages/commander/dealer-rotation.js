@@ -589,14 +589,18 @@ export default function DealerRotation() {
     try {
       const body = { venue_id: venueId, dealer_id: dealerId || undefined, table_id: tableId || undefined,
         action: action || undefined, ...extraPayload };
-      body.expected_rotation = getActiveRotation(dealerId)?.id || null;
-      if (tableId) {
+      if (!Object.prototype.hasOwnProperty.call(extraPayload, 'expected_rotation')) {
+        body.expected_rotation = getActiveRotation(dealerId)?.id || null;
+      }
+      if (tableId && !Object.prototype.hasOwnProperty.call(extraPayload, 'expected_target_rotation')) {
         const table = tables.find(row => row.id === tableId);
         body.expected_target_rotation = rotations.find(row => (row.table_id || row.commander_tables?.id) === tableId ||
           (table && String(row.table_number ?? row.commander_tables?.table_number) === String(table.table_number)))?.id || null;
       }
-      const dealer = dealers.find(row => String(row.id) === String(dealerId));
-      if (dealer) body.expected_status = dealer.current_status ?? null;
+      if (!Object.prototype.hasOwnProperty.call(extraPayload, 'expected_status')) {
+        const dealer = dealers.find(row => String(row.id) === String(dealerId));
+        if (dealer) body.expected_status = dealer.current_status ?? null;
+      }
       opKey = floorOperationKey(venueId, 'dealer', body);
       body.request_id = opKey;
       const res = await commanderFetch('/api/commander/dealers/rotations', {
@@ -859,8 +863,13 @@ export default function DealerRotation() {
       await sendOnBreak(entry.dealer_id);
       return;
     }
-    await callAction('push', relief.dealer_id, tableObj.id);
-    await callAction('break', entry.dealer_id);
+    const pushed = await callAction('push', relief.dealer_id, tableObj.id);
+    if (!pushed) return;
+    // Step 1 ended the relieved dealer's active rotation and transitioned them to 'available'
+    await callAction('break', entry.dealer_id, null, {
+      expected_rotation: null,
+      expected_status: 'available',
+    });
   };
 
   // Fallback break queue computed from loaded rotations if API break_queue hasn't populated yet

@@ -110,7 +110,16 @@ export default function AnalyticsDailyReport() {
 
     const endDate = range === 'custom' ? customEnd : today;
     const startDate = range === 'custom' ? customStart : addDaysToKey(today, -(Number(range) - 1));
-    if (!isDateKey(startDate) || !isDateKey(endDate)) return;
+    if (!isDateKey(startDate) || !isDateKey(endDate)) {
+      setLoading(false);
+      return;
+    }
+    if (startDate > endDate) {
+      setData([]);
+      setLoadError('Start Date Must Be On Or Before End Date.');
+      setLoading(false);
+      return;
+    }
 
     setLoading(true);
     try {

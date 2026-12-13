@@ -160,7 +160,7 @@ export function summarizeTableTimeAlerts(sessions = [], nowMs = Date.now()) {
 
     if (state.needs_attention) {
       alerts.push({
-        session_id: s.id || null,
+        session_id: s.session_id || s.id || null,
         seat_number: s.seat_number ?? null,
         player_name: s.player_name || `Seat ${s.seat_number ?? '?'}`,
         member_id: s.member_id || null,

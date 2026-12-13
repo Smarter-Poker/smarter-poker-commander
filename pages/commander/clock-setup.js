@@ -187,7 +187,7 @@ export default function ClockSetup() {
             console.warn(err);
             setLoadError('Could Not Load Clock Presets');
         } finally {
-            setLoading(false);
+            if (!signal?.aborted) setLoading(false);
         }
     }, []);
 

@@ -214,67 +214,14 @@ export default function SeatActionDrawer({
     return list;
   }, [occupiedSeatNumbers, maxSeats, seatNumber]);
 
-  if (!open || !table || !seatNumber) return null;
-
-  const emitSuccess = (msg, entities = ['tables']) => {
+  const emitSuccess = useCallback((msg, entities = ['tables']) => {
     entities.forEach((ent) => broadcastChange(ent));
     if (onActionComplete) onActionComplete(msg);
-  };
+  }, [onActionComplete]);
 
-  const emitError = (msg) => {
+  const emitError = useCallback((msg) => {
     if (onError) onError(msg);
-  };
-
-  // Helper to update table.features.held_seats
-  const updateHeldSeats = async (nextHeldMap, successMsg) => {
-    setBusy(true);
-    try {
-      const nextFeatures = { ...(table.features && typeof table.features === 'object' ? table.features : {}), held_seats: nextHeldMap };
-      const res = await commanderFetch(`/api/commander/tables/${table.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ features: nextFeatures }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || json.success === false) {
-        emitError(extractApiError(json, 'Failed To Update Seat Hold'));
-        return false;
-      }
-      emitSuccess(successMsg, ['tables']);
-      onClose();
-      return true;
-    } catch {
-      emitError('Network Error Updating Seat Hold');
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleHoldSeat = async (e) => {
-    e.preventDefault();
-    const label = holdName.trim() || 'Reserved Player';
-    const currentHeld = (table.features && typeof table.features.held_seats === 'object' && table.features.held_seats) || {};
-    const expiresAt = new Date(Date.now() + holdMinutes * 60000).toISOString();
-    await updateHeldSeats(
-      {
-        ...currentHeld,
-        [String(seatNumber)]: {
-          player_name: label,
-          held_at: new Date().toISOString(),
-          expires_at: expiresAt,
-          minutes: holdMinutes,
-        },
-      },
-      `Seat ${seatNumber} Held For ${label}`
-    );
-  };
-
-  const handleReleaseHold = async () => {
-    const currentHeld = { ...((table.features && table.features.held_seats) || {}) };
-    delete currentHeld[String(seatNumber)];
-    await updateHeldSeats(currentHeld, `Released Hold On Seat ${seatNumber}`);
-  };
+  }, [onError]);
 
   const stopQrCamera = useCallback(() => {
     if (qrTimerRef.current) {
@@ -333,7 +280,7 @@ export default function SeatActionDrawer({
     } finally {
       setBusy(false);
     }
-  }, [tableNum, table?.table_number, seatNumber, venueId, stopQrCamera, onClose]);
+  }, [tableNum, table?.table_number, seatNumber, venueId, stopQrCamera, onClose, emitError, emitSuccess]);
   handleSeatByQrRef.current = handleSeatByQr;
 
   const scheduleQrDetect = useCallback(() => {
@@ -390,7 +337,7 @@ export default function SeatActionDrawer({
       stopQrCamera();
       emitError('Camera Access Denied. Scan With Reader Or Enter Card Code.');
     }
-  }, [qrCameraFacing, stopQrCamera]);
+  }, [qrCameraFacing, stopQrCamera, emitError]);
 
   useEffect(() => {
     if (!qrScanning || !qrStreamRef.current || !qrVideoRef.current) return undefined;
@@ -441,6 +388,59 @@ export default function SeatActionDrawer({
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
   }, [open, session]);
+
+  if (!open || !table || !seatNumber) return null;
+
+  // Helper to update table.features.held_seats
+  const updateHeldSeats = async (nextHeldMap, successMsg) => {
+    setBusy(true);
+    try {
+      const nextFeatures = { ...(table.features && typeof table.features === 'object' ? table.features : {}), held_seats: nextHeldMap };
+      const res = await commanderFetch(`/api/commander/tables/${table.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ features: nextFeatures }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.success === false) {
+        emitError(extractApiError(json, 'Failed To Update Seat Hold'));
+        return false;
+      }
+      emitSuccess(successMsg, ['tables']);
+      onClose();
+      return true;
+    } catch {
+      emitError('Network Error Updating Seat Hold');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleHoldSeat = async (e) => {
+    e.preventDefault();
+    const label = holdName.trim() || 'Reserved Player';
+    const currentHeld = (table.features && typeof table.features.held_seats === 'object' && table.features.held_seats) || {};
+    const expiresAt = new Date(Date.now() + holdMinutes * 60000).toISOString();
+    await updateHeldSeats(
+      {
+        ...currentHeld,
+        [String(seatNumber)]: {
+          player_name: label,
+          held_at: new Date().toISOString(),
+          expires_at: expiresAt,
+          minutes: holdMinutes,
+        },
+      },
+      `Seat ${seatNumber} Held For ${label}`
+    );
+  };
+
+  const handleReleaseHold = async () => {
+    const currentHeld = { ...((table.features && table.features.held_seats) || {}) };
+    delete currentHeld[String(seatNumber)];
+    await updateHeldSeats(currentHeld, `Released Hold On Seat ${seatNumber}`);
+  };
 
   const handleSeatFromWaitlist = async (entry, { moveExisting = false } = {}) => {
     if (!entry?.id || tableNum == null) return;

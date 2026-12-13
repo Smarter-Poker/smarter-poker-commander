@@ -600,7 +600,21 @@ export default function CommanderSettingsPage() {
     const fromAddress = () => {
       const hash = window.location.hash.replace(/^#/, '');
       const params = new URLSearchParams(window.location.search);
-      if (params.has('billing') || params.has('session_id')) { setActiveTab('plan'); return; }
+      const isPlanAlias = (v) => v === 'plan' || v === 'plan-billing' || v === 'subscription';
+      if (params.has('billing') || params.has('session_id') || isPlanAlias(hash)) {
+        setActiveTab('plan');
+        return;
+      }
+      const queryTab = (params.get('tab') || '').trim().toLowerCase();
+      if (queryTab) {
+        const mappedQueryTab = isPlanAlias(queryTab)
+          ? 'plan'
+          : (SETTINGS_TABS.some((t) => t.id === queryTab) ? queryTab : SETTINGS_HASH_TO_TAB[queryTab]);
+        if (mappedQueryTab) {
+          setActiveTab(mappedQueryTab);
+          return;
+        }
+      }
       const tab = SETTINGS_TABS.some((t) => t.id === hash) ? hash : SETTINGS_HASH_TO_TAB[hash];
       if (!tab) return;
       setActiveTab(tab);
@@ -620,7 +634,7 @@ export default function CommanderSettingsPage() {
     fromAddress();
     window.addEventListener('hashchange', fromAddress);
     return () => window.removeEventListener('hashchange', fromAddress);
-  }, []);
+  }, [router.asPath]);
 
   // Tabs keyboard (WAI-ARIA tabs): one Tab stop for the whole row; the arrow
   // keys, Home and End move between tabs and open the one they land on. The
@@ -1804,14 +1818,14 @@ export default function CommanderSettingsPage() {
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <SatinChip
-                      active={settings.member_card_theme !== 'dark'}
+                      selected={settings.member_card_theme !== 'dark'}
                       disabled={controlsDisabled}
                       onClick={() => handleChange('member_card_theme', 'light')}
                     >
                       White Background
                     </SatinChip>
                     <SatinChip
-                      active={settings.member_card_theme === 'dark'}
+                      selected={settings.member_card_theme === 'dark'}
                       disabled={controlsDisabled}
                       onClick={() => handleChange('member_card_theme', 'dark')}
                     >

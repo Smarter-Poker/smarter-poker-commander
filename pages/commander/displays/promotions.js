@@ -113,6 +113,7 @@ export default function PromotionsDisplay() {
         commanderFetch(`/api/commander/high-hands?venue_id=${vid}&limit=5`, opts).catch(() => null),
         commanderFetch(`/api/commander/promotions?venue_id=${vid}&resource=jackpots`, opts).catch(() => null),
       ]);
+      if (signal?.aborted) return;
 
       let promotionsReady = false;
       let jackpotsReady = false;
@@ -174,7 +175,7 @@ export default function PromotionsDisplay() {
         setFetchError('Connection Interrupted - Retrying Automatically');
       }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
     setNow(new Date());
   }, [venueId, setNow, markGood]);

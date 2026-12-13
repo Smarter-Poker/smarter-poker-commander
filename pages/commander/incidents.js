@@ -1007,7 +1007,7 @@ export default function IncidentsPage() {
       console.warn('Fetch incidents failed:', err);
       setLoadError('Could Not Load Incidents');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [venueId]);
 
