@@ -96,15 +96,25 @@ export async function finishSeatSms(db, notice, phone) {
   return outcome.status;
 }
 
-export async function recordSeatSms(db, entry, { message, enabled, custom = false }) {
-  if (!entry.player_phone) return 'no_phone';
-  const status = enabled ? 'pending' : 'not_sent';
-  const { data: notice, error } = await db.from('commander_notifications').insert({
+export async function recordSeatSms(db, entry, { message, enabled, custom = false, claimNotice }) {
+  if (!entry.player_phone && !claimNotice) return 'no_phone';
+  const status = !entry.player_phone ? 'no_phone' : enabled ? 'pending' : 'not_sent';
+  const intent = {
     venue_id: entry.venue_id, player_id: entry.player_id || null, notification_type: 'called_for_seat',
     title: 'Seat Call', channel: 'sms', status: 'pending', message,
     metadata: { waitlist_id: entry.id, called_at: entry.last_called_at, call_count: entry.call_count,
       attempt: randomUUID(), sms_outcome: status, custom },
-  }).select().maybeSingle();
-  if (error || !notice) return 'unknown';
-  return enabled ? finishSeatSms(db, notice, entry.player_phone) : status;
+  };
+  let notice;
+  if (claimNotice) {
+    const claim = await claimNotice(intent);
+    if (!claim?.claimed) return claim?.notice?.metadata?.sms_outcome || claim?.status || 'unknown';
+    notice = claim.notice;
+  } else {
+    const result = await db.from('commander_notifications').insert(intent).select().maybeSingle();
+    if (result.error) return 'unknown';
+    notice = result.data;
+  }
+  if (!notice) return 'unknown';
+  return enabled && entry.player_phone ? finishSeatSms(db, notice, entry.player_phone) : status;
 }
