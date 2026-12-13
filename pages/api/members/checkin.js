@@ -16,6 +16,10 @@ import {
   EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
 } from '../../../src/lib/commander/selfExclusionGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import {
+  evaluateAndAwardMemberMilestones,
+  attributeFrontDeskWinBackReturn,
+} from '../../../src/lib/commander/playerMilestones';
 
 let _supabase = null;
 function getSupabase() {
@@ -51,7 +55,7 @@ export default async function handler(req, res) {
       const nowIso = new Date().toISOString();
       const { data: currentMember, error: readError } = await getSupabase()
         .from('commander_members')
-        .select('id, venue_id, user_id, total_visits, membership_status, membership_active, notes, first_name, last_name')
+        .select('id, venue_id, user_id, total_visits, total_hours_played, date_of_birth, membership_status, membership_active, notes, first_name, last_name')
         .eq('id', member_id)
         .maybeSingle();
 
@@ -178,6 +182,30 @@ export default async function handler(req, res) {
         console.warn('[App] Handled promise rejection:', e?.message || e);
       }
 
+      // Non-blocking player milestone evaluation & win-back return attribution (safe-caught, never breaks check-in)
+      let milestonesAwarded = [];
+      let winbackRedeemed = null;
+      try {
+        const [milestoneRes, winbackRes] = await Promise.all([
+          evaluateAndAwardMemberMilestones(getSupabase(), {
+            venueId: member.venue_id,
+            member,
+            now: new Date(nowIso),
+            processedBy: _authResult?.id || null,
+          }),
+          attributeFrontDeskWinBackReturn(getSupabase(), {
+            venueId: member.venue_id,
+            member,
+            now: new Date(nowIso),
+            source: 'front_desk_checkin',
+          }),
+        ]);
+        if (Array.isArray(milestoneRes?.awarded)) milestonesAwarded = milestoneRes.awarded;
+        if (winbackRes?.redeemed_offer) winbackRedeemed = winbackRes.redeemed_offer;
+      } catch (rewardErr) {
+        console.warn('[members/checkin] milestone/winback evaluation warning:', rewardErr?.message || rewardErr);
+      }
+
       const memberName = [member.first_name, member.last_name].filter(Boolean).join(' ') || 'Member';
 
       return res.status(200).json({
@@ -187,6 +215,8 @@ export default async function handler(req, res) {
           checked_in_at: nowIso,
           member_name: memberName,
           total_visits: member.total_visits,
+          milestones_awarded: milestonesAwarded,
+          winback_redeemed: winbackRedeemed,
         },
       });
     } catch (err) {

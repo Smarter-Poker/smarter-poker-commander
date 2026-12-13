@@ -14,6 +14,11 @@ import { getUser } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import {
+  readMilestonePolicy,
+  computeMonthlyHoursFromSessions,
+  computeMemberMilestoneProgress,
+} from '../../../src/lib/commander/playerMilestones';
 
 let _supabase = null;
 function getSupabase() {
@@ -70,7 +75,7 @@ export default async function handler(req, res) {
     const [membersRes, compBalancesRes, awardsRes, notificationsRes] = await Promise.all([
       supabase
         .from('commander_members')
-        .select('id, venue_id, user_id, first_name, last_name, member_number, membership_tier, membership_status, membership_expires, comp_balance, comp_lifetime_earned, comp_lifetime_redeemed, time_balance_minutes, total_visits, total_hours_played, last_visit')
+        .select('id, venue_id, user_id, first_name, last_name, member_number, membership_tier, membership_status, membership_expires, comp_balance, comp_lifetime_earned, comp_lifetime_redeemed, time_balance_minutes, total_visits, total_hours_played, last_visit, date_of_birth')
         .eq('user_id', userId)
         .limit(100),
       supabase
@@ -132,6 +137,8 @@ export default async function handler(req, res) {
       ...memberIds.flatMap((id) => [String(id), `m:${id}`]),
     ]));
 
+    const monthLookbackIso = new Date(Date.now() - 35 * 24 * 60 * 60 * 1000).toISOString();
+
     const [
       venuesRes,
       promosRes,
@@ -140,6 +147,9 @@ export default async function handler(req, res) {
       lbByPlayerRes,
       lbByKeyRes,
       lbByMemberRes,
+      settingsRes,
+      milestoneLogsRes,
+      recentSessionsRes,
     ] = await Promise.all([
       supabase
         .from('poker_venues')
@@ -182,7 +192,38 @@ export default async function handler(req, res) {
             .in('member_id', memberIds)
             .limit(100)
         : Promise.resolve({ data: [], error: null }),
+      supabase
+        .from('commander_venue_settings')
+        .select('venue_id, desk_customization')
+        .in('venue_id', venueIds)
+        .limit(100),
+      memberIds.length > 0
+        ? supabase
+            .from('commander_member_comp_log')
+            .select('id, venue_id, member_id, amount, reason, idempotency_key, created_at')
+            .in('member_id', memberIds)
+            .order('created_at', { ascending: false })
+            .limit(100)
+        : Promise.resolve({ data: [], error: null }),
+      memberIds.length > 0
+        ? supabase
+            .from('commander_table_sessions')
+            .select('id, venue_id, member_id, duration_minutes, started_at, ended_at, total_paused_minutes')
+            .in('member_id', memberIds)
+            .gte('started_at', monthLookbackIso)
+            .limit(500)
+        : Promise.resolve({ data: [], error: null }),
     ]);
+
+    if (settingsRes.error) {
+      console.warn('[player/my-promos-comps] settings lookup warning:', settingsRes.error.message || settingsRes.error);
+    }
+    if (milestoneLogsRes.error) {
+      console.warn('[player/my-promos-comps] milestone log lookup warning:', milestoneLogsRes.error.message || milestoneLogsRes.error);
+    }
+    if (recentSessionsRes.error) {
+      console.warn('[player/my-promos-comps] recent sessions lookup warning:', recentSessionsRes.error.message || recentSessionsRes.error);
+    }
 
     const venueErr =
       venuesRes.error ||
@@ -204,6 +245,8 @@ export default async function handler(req, res) {
     const memberByVenue = new Map(memberships.map((m) => [String(m.venue_id), m]));
     const compByVenue = new Map(compBalances.map((cb) => [String(cb.venue_id), cb]));
     const leaderboardById = new Map((leaderboardsRes.data || []).map((lb) => [String(lb.id), lb]));
+    const settingsByVenue = new Map((settingsRes.data || []).map((s) => [String(s.venue_id), s]));
+    const nowDate = new Date();
 
     // Deduplicate player's leaderboard entries across player_id, player_key, and member_id matches
     const entryById = new Map();
@@ -262,6 +305,39 @@ export default async function handler(req, res) {
       const venueAwards = recentAwards.filter((a) => String(a.venue_id) === key);
       const venueNotifications = recentNotifications.filter((n) => String(n.venue_id) === key);
 
+      const settingsRow = settingsByVenue.get(key) || null;
+      const milestonePolicy = readMilestonePolicy(settingsRow?.desk_customization);
+      const memberMilestoneLogs = member
+        ? (milestoneLogsRes.data || []).filter(
+            (l) => String(l.member_id) === String(member.id) && String(l.idempotency_key || '').startsWith('milestone:')
+          )
+        : [];
+      const memberSessions = member
+        ? (recentSessionsRes.data || []).filter(
+            (s) => String(s.member_id) === String(member.id) && String(s.venue_id) === key
+          )
+        : [];
+      const venueTz = venueRow.timezone || 'America/Chicago';
+      const monthlyHours = computeMonthlyHoursFromSessions(memberSessions, nowDate, venueTz);
+      const milestoneProgress = member
+        ? {
+            ...computeMemberMilestoneProgress({
+              policy: milestonePolicy,
+              member,
+              monthlyHours,
+              awardedKeys: memberMilestoneLogs.map((l) => l.idempotency_key),
+              now: nowDate,
+              timeZone: venueTz,
+            }),
+            recent_milestone_awards: memberMilestoneLogs.slice(0, 5).map((l) => ({
+              id: l.id,
+              reason: l.reason || 'Milestone Reward',
+              amount: roundMoney(l.amount),
+              created_at: l.created_at || null,
+            })),
+          }
+        : null;
+
       return {
         venue: {
           id: venueRow.id,
@@ -306,6 +382,7 @@ export default async function handler(req, res) {
         leaderboards: venueLeaderboards,
         recent_awards: venueAwards,
         recent_notifications: venueNotifications,
+        milestones: milestoneProgress,
       };
     });
 
