@@ -805,7 +805,7 @@ export default function PrintStation() {
 
   const printJob = useCallback(async (jobArg, { silent = false, isReprint = false } = {}) => {
     const loaded = await withReceipts(jobArg);
-    if (silent && isManualCashSeatJob(loaded)) return false;
+    if (silent && isManualCashSeatJob(loaded)) return 'manual';
     const loadedReceipts = loaded?.payload?.receipts;
     const isStationVenue = String(loaded?.venue_id) === String(venueId);
     let stationLogo = isStationVenue && receiptBrand?.venueId === venueId ? receiptBrand?.logoUrl : '';
@@ -945,6 +945,7 @@ export default function PrintStation() {
         if (attemptedRef.current.has(job.id)) continue;
         attemptedRef.current.add(job.id);
         const ok = await printJob(job, { silent: true });
+        if (ok === 'manual') continue;
         if (!ok) break;
         await new Promise(resolve => setTimeout(resolve, 900));
       }
