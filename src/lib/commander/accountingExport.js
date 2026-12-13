@@ -249,6 +249,86 @@ export function journalSummaryFromDayMoney(money, { dateKey, venueName = 'Poker 
   return out;
 }
 
+/**
+ * Builds the Close-Day QuickBooks / Xero journal summary so CSV downloads on
+ * /commander/close-day match journalSummaryFromDayMoney (/commander/exports &
+ * /api/accounting/post) byte-for-byte, including GL accounts 2300/5150 and
+ * post-close manager adjustments.
+ */
+export function buildCloseDayAccountingSummary({
+  record = null,
+  todayKey = '',
+  venueName = 'Poker Room',
+  dayStats = {},
+  cageStats = {},
+  promotionsTieOut = null,
+  adjustmentsNetDelta = 0,
+  hasActualCash = false,
+  cashVariance = 0,
+  openTablesCount = 0,
+} = {}) {
+  const srcTotals = record ? plainObject(record.totals) : null;
+  const srcSnapshot = record ? plainObject(record.report_snapshot) : null;
+  const srcPromo = srcTotals
+    ? plainObject(srcTotals.promotions_tie_out ?? srcSnapshot.promotions_tie_out)
+    : plainObject(promotionsTieOut);
+  const dateKey = record?.close_date || todayKey || businessDateKey(new Date());
+  const timeRev = srcTotals ? num(srcTotals.time_revenue) : num(dayStats.time_revenue);
+  const membershipRev = srcTotals
+    ? num(srcTotals.membership_revenue ?? srcTotals.total_memberships)
+    : num(dayStats.membership_revenue ?? cageStats.total_memberships);
+  const tourneyFees = srcTotals
+    ? num(srcTotals.tournament_fees ?? srcTotals.tournament_revenue)
+    : num(dayStats.tournament_revenue);
+  const compsVal = srcTotals
+    ? num(srcTotals.comps_redeemed ?? srcTotals.comps_awarded)
+    : num(dayStats.comps_awarded);
+  const varianceVal = srcTotals
+    ? num(srcTotals.cage_variance ?? srcTotals.cash_variance)
+    : (hasActualCash ? num(cashVariance) : 0);
+  const adjDelta = srcTotals
+    ? num(srcTotals.adjustments_net_delta)
+    : num(adjustmentsNetDelta);
+  const cageGrossIn = srcTotals
+    ? num(srcTotals.total_cash_in ?? srcTotals.total_buy_ins)
+    : num(cageStats.total_buy_ins);
+  const chipBuyIns = srcTotals ? srcTotals.buy_ins_only : cageStats.buy_ins_only;
+  const cashInVal = chipBuyIns !== undefined && chipBuyIns !== null
+    ? num(chipBuyIns)
+    : Math.max(0, Math.round((cageGrossIn - timeRev - membershipRev) * 100) / 100);
+  const cashOutVal = srcTotals
+    ? num(srcTotals.total_cash_out ?? srcTotals.total_cash_outs)
+    : num(cageStats.total_cash_outs);
+  const peakTablesVal = srcTotals
+    ? num(srcTotals.peak_tables)
+    : num(dayStats.peak_tables || openTablesCount);
+  const cageNetVal = srcTotals
+    ? num(srcTotals.net_drop ?? (cashInVal - cashOutVal))
+    : num(cageStats.net_drop ?? (cashInVal - cashOutVal));
+  const jackpotDrops = num(srcPromo.jackpot_drops_total);
+  const promoPayouts = num(
+    srcPromo.total_promo_payouts ?? (srcTotals ? srcTotals.total_promo_payouts : cageStats.total_promo_payouts)
+  );
+
+  const out = {
+    date: dateKey,
+    venue_name: venueName || 'Poker Room',
+    time_revenue: timeRev,
+    membership_revenue: membershipRev,
+    tournament_fees: tourneyFees,
+    comps_redeemed: compsVal,
+    cage_variance: varianceVal,
+    ...(adjDelta !== 0 ? { adjustments_net_delta: adjDelta } : {}),
+    total_cash_in: cashInVal,
+    total_cash_out: cashOutVal,
+    peak_tables: peakTablesVal,
+    cage_net: cageNetVal,
+  };
+  if (jackpotDrops > 0) out.jackpot_drops = jackpotDrops;
+  if (promoPayouts > 0) out.promo_payouts = promoPayouts;
+  return out;
+}
+
 /** Sum of debits and credits in whole cents. */
 export function journalTotalsCents(lines) {
   let debitCents = 0;
@@ -349,6 +429,7 @@ export default {
   csvCell,
   buildAccountingJournalLines,
   journalSummaryFromDayMoney,
+  buildCloseDayAccountingSummary,
   journalTotalsCents,
   buildQuickBooksJournalCsv,
   buildXeroJournalCsv,

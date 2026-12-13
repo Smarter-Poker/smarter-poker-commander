@@ -265,14 +265,38 @@ async function applyAction(promo, action, body, staff, res) {
       minutesByMember.set(s.member_id, (minutesByMember.get(s.member_id) || 0) + mins);
       if (s.player_name) nameByMember.set(s.member_id, s.player_name);
     }
+    // Filter out self-excluded, banned, or suspended members before assigning
+    // qualifying tickets so ineligible players never inflate total_tickets.
+    const candidateEntries = [];
+    const seenCandidateKeys = new Set();
+    for (const e of drawing.entries) {
+      if (e?.member_id && !seenCandidateKeys.has(e.key)) {
+        seenCandidateKeys.add(e.key);
+        candidateEntries.push({ key: e.key, member_id: e.member_id });
+      }
+    }
+    for (const [memberId, minutes] of minutesByMember) {
+      if (qualifyingTicketsFromMinutes(minutes, drawing.hours_per_ticket) <= 0) continue;
+      const key = entryKey({ member_id: memberId });
+      if (!seenCandidateKeys.has(key)) {
+        seenCandidateKeys.add(key);
+        candidateEntries.push({ key, member_id: memberId });
+      }
+    }
+    const ineligibleKeys = await getIneligibleDrawingEntryKeys(getSupabase(), promo.venue_id, candidateEntries);
+
     // Qualifying tickets are recomputed, never stacked: pressing twice gives the same count.
     for (const e of drawing.entries) e.qualifying_tickets = 0;
+    drawing.entries = drawing.entries.filter(
+      (e) => !(ineligibleKeys.has(e.key) && (Number(e.manual_tickets) || 0) <= 0)
+    );
     let qualified = 0;
     for (const [memberId, minutes] of minutesByMember) {
       const t = qualifyingTicketsFromMinutes(minutes, drawing.hours_per_ticket);
       if (t <= 0) continue;
-      qualified += 1;
       const key = entryKey({ member_id: memberId });
+      if (ineligibleKeys.has(key)) continue;
+      qualified += 1;
       const existing = drawing.entries.find((e) => e.key === key);
       if (existing) existing.qualifying_tickets = t;
       else drawing.entries.push({ key, member_id: memberId, player_name: nameByMember.get(memberId) || 'Member', manual_tickets: 0, qualifying_tickets: t, added_by: 'Seat Time', added_at: nowIso });
@@ -321,12 +345,26 @@ async function applyAction(promo, action, body, staff, res) {
       message: `Winner: ${pick.entry.player_name}`,
       after: async () => {
         if (!(prize > 0)) return;
+        let resolvedPlayerId = null;
+        if (pick.entry.member_id) {
+          const { data: winnerMember, error: memberErr } = await getSupabase()
+            .from('commander_members')
+            .select('id, user_id')
+            .eq('id', String(pick.entry.member_id))
+            .eq('venue_id', promo.venue_id)
+            .maybeSingle();
+          if (memberErr) {
+            console.warn('[drawing] winner member lookup warning:', memberErr.message || memberErr);
+          } else if (winnerMember?.user_id) {
+            resolvedPlayerId = winnerMember.user_id;
+          }
+        }
         const insertAward = (approvedBy) => getSupabase()
           .from('commander_promotion_awards')
           .insert({
             promotion_id: promo.id,
             venue_id: promo.venue_id,
-            player_id: null,
+            player_id: resolvedPlayerId,
             player_name: pick.entry.player_name,
             award_type: 'drawing',
             prize_value: Math.round(prize),
@@ -347,11 +385,12 @@ async function applyAction(promo, action, body, staff, res) {
           return;
         }
         record.award_id = award?.id || null;
-        const { data: fresh } = await loadPromo(promo.id);
-        if (fresh) {
+        for (let linkAttempt = 0; linkAttempt < 4; linkAttempt++) {
+          const { data: fresh } = await loadPromo(promo.id);
+          if (!fresh) break;
           const d = emptyDrawing(fresh.settings);
           d.draws = d.draws.map((x) => (x.id === drawId ? { ...x, award_id: record.award_id } : x));
-          await saveDrawing(fresh, d);
+          if (await saveDrawing(fresh, d)) break;
         }
         await recomputePromotionTotals(getSupabase(), promo.id, 'promotions/[id]/drawing', promo.venue_id);
       },
