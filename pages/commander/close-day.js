@@ -1,3 +1,4 @@
+import { readActiveReceiptVenueBrand } from '../../src/lib/commander/receiptVenueBrand';
 /**
  * End of Day Close
  * /commander/close-day
@@ -611,23 +612,32 @@ export default function CloseDay() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [step, pin, verifying, checklistBlocking, showReopenModal, showVaultMarkersDrawer, showAdjustmentPanel, showHistory, submitClose]);
 
-  const printZReport = (record = null) => {
+  const printZReport = async (record = null) => {
+    const win = window.open('', '_blank', 'width=820,height=900');
+    if (!win) { setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print Z-Report.' }); return; }
+    const [brand, { receiptLogoHtml }] = await Promise.all([
+      readActiveReceiptVenueBrand(venueId),
+      import('../../src/lib/commander/receiptTemplates'),
+    ]);
     const html = buildZReportHtml({
       record, dayStats, cageStats, promotionsTieOut, hasActualCash, parsedActualCash,
       cashVariance, todayKey, now, lastClose, staff, notes,
+      venueName: brand.venueName, logoHtml: receiptLogoHtml(brand.venueLogoUrl),
     });
-    const win = window.open('', '_blank', 'width=820,height=900');
-    if (!win) { setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print Z-Report.' }); return; }
     win.document.write(html); win.document.close(); win.focus();
-    setTimeout(() => win.print(), 250);
+    const logo = win.document.querySelector('.logo-wrap img');
+    if (logo?.decode) await logo.decode().catch(() => {});
+    if (!win.closed) win.print();
   };
 
   const printThermalZTape = async (record = null) => {
     try {
       const { buildCageZReportHtml, buildCageZReportThermalPayload, autoPrintReceipt } = await import('../../src/lib/commander/receiptTemplates');
       const t = asObject(record?.totals);
+      const brand = await readActiveReceiptVenueBrand(venueId);
       const summary = {
-        venueName: staff?.venue_name || 'Poker Room',
+        venueName: brand.venueName || staff?.venue_name || 'Poker Room',
+        venueLogoUrl: brand.venueLogoUrl,
         shiftLabel: record?.close_date || todayKey || formatDateKey(new Date()),
         staffName: record?.closed_by_name || staff?.display_name || staff?.name || 'Manager',
         chipBuyIns: t.total_buy_ins ?? cageStats.total_buy_ins ?? 0,

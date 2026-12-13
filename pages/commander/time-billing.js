@@ -44,6 +44,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
+import { buildTimeBillingThermalPayload } from '../../src/lib/commander/timeBillingReceipt';
 import { autoPrintReceipt, receiptLogoHtml } from '../../src/lib/commander/receiptTemplates';
 import useClientNow from '../../src/hooks/useClientNow';
 import useDebounce from '../../src/hooks/useDebounce';
@@ -810,22 +811,10 @@ export default function TimeBilling() {
   <div class="sm center" style="opacity:0.5;margin-top:1mm">Smarter.Poker Club Commander</div>
 </div></body></html>`;
 
-    const thermalReceipts = [{
-      venueName: receiptClubName,
-      venueLogoUrl: receiptClubLogo,
-      title: isPayment ? 'TIME BILLING PAYMENT RECEIPT' : 'TIME BILLING SESSION SUMMARY',
-      lines: [
-        { label: 'Player', value: receipt.player_name || 'Guest' },
-        { label: 'Table / Seat', value: `T${receipt.table_number || '-'} S${receipt.seat_number || '-'}` },
-        { label: 'Duration', value: durationText },
-        { label: 'Rate', value: `$${rateVal.toFixed(2)}/hr` },
-        ...(isPayment ? [{ label: 'Method', value: methodLabel }] : []),
-        ...(receipt.staff_name ? [{ label: 'Processed By', value: receipt.staff_name }] : []),
-        { label: 'Time', value: new Date().toLocaleString() },
-      ],
-      total: `$${amountVal.toFixed(2)}`,
-      footer: [isPayment ? 'AMOUNT PAID' : 'AMOUNT DUE', 'Club Commander'],
-    }];
+    const thermalReceipts = [buildTimeBillingThermalPayload({
+      receipt, venueName: receiptClubName, venueLogoUrl: receiptClubLogo,
+      durationText, rate: rateVal, amount: amountVal, methodLabel,
+    })];
 
     const res = await autoPrintReceipt({
       html,

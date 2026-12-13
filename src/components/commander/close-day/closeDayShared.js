@@ -143,6 +143,8 @@ export function buildZReportHtml({
   lastClose,
   staff,
   notes,
+  venueName,
+  logoHtml = '',
 }) {
   const srcTotals = record ? asObject(record.totals) : {
     ...dayStats,
@@ -162,7 +164,7 @@ export function buildZReportHtml({
     : (todayKey ? formatDateKey(todayKey, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) : formatClientDate(now, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }));
   const closedBy = record?.closed_by_name || lastClose?.closed_by_name || staff?.display_name || staff?.name || 'Manager';
   const shiftNotes = record ? (record.shift_notes || '') : notes;
-  const venueTitle = staff?.venue_name || 'Club Commander Poker Room';
+  const venueTitle = venueName || staff?.venue_name || 'Club Commander Poker Room';
   const varianceVal = srcTotals.cash_variance !== undefined && srcTotals.cash_variance !== null
     ? Number(srcTotals.cash_variance)
     : null;
@@ -187,9 +189,10 @@ export function buildZReportHtml({
   </style>
 </head>
 <body>
-  <h1>End Of Day Z-Report</h1>
+  ${logoHtml}
+  <h1>${escapeHtml(venueTitle)}</h1>
+  <h2>End Of Day Z-Report</h2>
   <div class="meta">
-    <div><strong>Venue:</strong> ${escapeHtml(venueTitle)}</div>
     <div><strong>Business Date:</strong> ${escapeHtml(reportDate)}</div>
     <div><strong>Signed By:</strong> ${escapeHtml(closedBy)}</div>
     <div><strong>Printed:</strong> ${escapeHtml(new Date().toLocaleString())}</div>

@@ -249,6 +249,7 @@ export default function PromotionAwardsModal({
                         variant="secondary"
                         size="sm"
                         onClick={() => printPromoPayoutSlip({
+                          venueId: award.venue_id || selectedPromoForAwards.venue_id,
                           title: 'Promotion Payout Slip',
                           playerName: playerLabel,
                           amount: award.prize_value,

@@ -1,0 +1,45 @@
+const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+
+export function buildTournamentPayoutDueReceipt({
+  venueName, venueLogoUrl, tournamentName, playerName, position, amount, recordedAt, reference,
+}) {
+  return {
+    receipt_kind: 'cashier_receipt',
+    venue_name: venueName,
+    venue_logo_url: venueLogoUrl,
+    title: 'TOURNAMENT PAYOUT DUE',
+    copyLabel: 'CUSTOMER COPY',
+    lines: [
+      { label: 'Tournament', value: tournamentName || 'Tournament' },
+      { label: 'Player', value: playerName },
+      { label: 'Finish', value: `#${position}` },
+      { label: 'Payout Due', value: currency.format(amount) },
+      { label: 'Recorded', value: new Date(recordedAt).toISOString() },
+      { label: 'Reference', value: reference },
+    ],
+    footer: ['PAYOUT DUE AT CAGE', 'Cage Must Verify The Current Payout Record Before Payment.'],
+  };
+}
+
+export function buildTournamentPaidReceipt({
+  venueName, venueLogoUrl, payment, fallbackTournamentName, fallbackPlayerName,
+  fallbackPosition, reprint, staffName, receiptNote,
+}) {
+  return {
+    venue_name: venueName,
+    venue_logo_url: venueLogoUrl,
+    tournament_name: payment.tournament_name || fallbackTournamentName || 'Tournament',
+    action_type: 'Tournament Payout',
+    player_name: payment.player_name || fallbackPlayerName || 'Player',
+    amount: payment.amount,
+    timestamp: payment.paid_at,
+    isReprint: reprint,
+    lines: [
+      ...(payment.position || fallbackPosition ? [{ label: 'Finish', value: `#${payment.position || fallbackPosition}` }] : []),
+      ...(payment.payment_method ? [{ label: 'Method', value: String(payment.payment_method).toUpperCase() }] : []),
+      ...(payment.transaction_id ? [{ label: 'Receipt #', value: payment.transaction_id }] : []),
+      ...(receiptNote ? [{ label: 'Note', value: receiptNote }] : []),
+      ...(staffName ? [{ label: 'Paid By', value: staffName }] : []),
+    ],
+  };
+}
