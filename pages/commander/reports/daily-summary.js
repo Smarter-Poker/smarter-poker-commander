@@ -119,13 +119,23 @@ export default function DailySummaryReport() {
   const [drillDown, setDrillDown] = useState(null);
 
   useEffect(() => {
-    try {
-      const s = getStaffData();
-      if (s) setStaff(s);
-      if (s?.venue_name) setVenueName(s.venue_name);
-      const vid = s?.venue_id || getVenueId() || '';
-      if (vid) setVenueId(vid);
-    } catch { /* ignore */ }
+    const syncStaff = () => {
+      try {
+        const s = getStaffData();
+        setStaff(s || null);
+        if (s?.venue_name) setVenueName(s.venue_name);
+        const vid = s?.venue_id || getVenueId() || '';
+        if (vid) setVenueId(vid);
+      } catch { /* ignore */ }
+    };
+    syncStaff();
+    if (typeof window === 'undefined') return;
+    window.addEventListener('focus', syncStaff);
+    window.addEventListener('storage', syncStaff);
+    return () => {
+      window.removeEventListener('focus', syncStaff);
+      window.removeEventListener('storage', syncStaff);
+    };
   }, []);
 
   // `silent` refreshes (live room events) keep the report on screen. Every
@@ -220,7 +230,7 @@ export default function DailySummaryReport() {
   }, [fetchAll]);
 
   useCommanderSync(venueId || '', () => fetchAll(undefined, { silent: true }), {
-    entities: ['tables', 'waitlist', 'cashier', 'tournaments'],
+    entities: ['tables', 'waitlist', 'cashier', 'tournaments', 'members'],
   });
 
   const filteredTxns = useMemo(
@@ -701,6 +711,7 @@ export default function DailySummaryReport() {
                 venueId={venueId}
                 date={requestedDate}
                 refreshKey={currencyRefresh}
+                shiftLabel={shift !== 'all' ? shiftLabel : ''}
               />
             )}
 
