@@ -63,10 +63,22 @@ for (const width of [320, 390, 1440]) {
     const search = page.getByPlaceholder(/^Search By Name/i);
     if (width === 320) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
     await search.fill('Alexandria');
-    const active = page.getByRole('button', { name: 'Active', exact: true });
-    await active.click();
-    await expect(active).toHaveAttribute('aria-pressed', 'true');
-    await expect(active.locator('svg')).toBeVisible();
+    const active = page.getByLabel('Member View');
+    await expect(active).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Import CSV' })).toBeHidden();
+    await page.getByRole('button', { name: 'Filters', exact: true }).click();
+    if (width >= 768) {
+      const heading = page.getByRole('columnheader', { name: 'Member', exact: true });
+      const sort = heading.getByRole('button');
+      await expect(sort).toBeVisible();
+      expect((await sort.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await sort.click();
+      await expect(heading).toHaveAttribute('aria-sort', 'ascending');
+      await sort.click();
+      await expect(heading).toHaveAttribute('aria-sort', 'descending');
+    }
+    await active.selectOption('active');
+    await expect.poll(() => new URLSearchParams(queries.at(-1)).get('status')).toBe('active');
     await expect.poll(() => new URLSearchParams(queries.at(-1)).get('search')).toBe('Alexandria');
     await page.getByLabel('Filter Test Data').selectOption('hide');
     await page.getByRole('button', { name: 'Next', exact: true }).click();
@@ -127,7 +139,7 @@ for (const width of [320, 390, 1440]) {
       await header.getByRole('button', { name: 'Go Back', exact: true }).click();
     }
     await expect(search).toHaveValue('Alexandria');
-    await expect(active).toHaveAttribute('aria-pressed', 'true');
+    await expect(active).toHaveValue('active');
     await expect(page.getByLabel('Filter Test Data')).toHaveValue('hide');
     await expect(page.getByText('Page 2 Of 2', { exact: true })).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(profileOffset, -1);
