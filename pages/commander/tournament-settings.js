@@ -13,6 +13,7 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { broadcastChange } from '../../src/lib/commander/useCommanderSync';
+import { openPrintableStructureSheet } from '../../src/lib/commander/printStructureSheet';
 import TemplateComparison from '../../src/components/commander/tournaments/TemplateComparison';
 import TournamentSetupReview from '../../src/components/commander/tournaments/TournamentSetupReview';
 import { isBountyFormat } from '../../src/lib/commander/tournamentFormat';
@@ -233,7 +234,7 @@ export default function TournamentSettingsPage() {
         setTemplatesLoading(true);
         try {
             const res = await commanderFetch(
-                `/api/commander/tournaments/templates?venue_id=${encodeURIComponent(vid)}`,
+                `/api/commander/tournaments/templates?venue_id=${encodeURIComponent(vid)}&include_stats=1`,
                 signal ? { signal } : {}
             );
             const json = await readJson(res);
@@ -660,6 +661,47 @@ export default function TournamentSettingsPage() {
         }
     };
 
+    const handlePrintTemplate = template => {
+        if (!openPrintableStructureSheet(template, { venueName: venue?.name || 'Club Commander' })) {
+            setToast({ type: 'error', text: 'Allow Pop-Ups To Print The Structure Sheet.' });
+        }
+    };
+
+    const handleToggleFavorite = async (tpl) => {
+        if (!tpl?.id || !venue?.id) return;
+        try {
+            const res = await commanderFetch(`/api/commander/tournaments/templates/${tpl.id}`, {
+                method: 'PUT',
+                body: JSON.stringify({ is_favorite: !tpl.is_favorite }),
+            });
+            const json = await readJson(res);
+            if (!apiFailed(res, json)) {
+                await fetchVenueTemplates(venue.id);
+            }
+        } catch (err) {
+            console.warn(err);
+        }
+    };
+
+    const handleToggleLock = async (tpl) => {
+        if (!tpl?.id || !venue?.id) return;
+        try {
+            const res = await commanderFetch(`/api/commander/tournaments/templates/${tpl.id}`, {
+                method: 'PUT',
+                body: JSON.stringify({ is_locked: !tpl.is_locked }),
+            });
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setToast({ type: 'error', text: extractError(json, 'Could Not Update Template Lock') });
+                return;
+            }
+            setToast({ type: 'success', text: tpl.is_locked ? 'Template Unlocked.' : 'Template Locked.' });
+            await fetchVenueTemplates(venue.id);
+        } catch (err) {
+            console.warn(err);
+        }
+    };
+
     const handleDeleteTemplate = (tpl) => {
         requestConfirm(
             `Delete Venue Template "${tpl.name}"? Existing Tournaments Will Not Be Affected.`,
@@ -752,12 +794,13 @@ export default function TournamentSettingsPage() {
                         <TemplateComparison templates={[...venueTemplates, ...library]} onLaunch={openLaunchModal} />
                     )}
                     {tab === 'library' && (
-                        <TemplateGallery templates={library} onLaunch={openLaunchModal} onEdit={openCreateTemplate} />
+                        <TemplateGallery templates={library} onLaunch={openLaunchModal} onEdit={openCreateTemplate} onPrint={handlePrintTemplate} />
                     )}
                     {tab === 'venue' && !templatesError && (templatesLoading
                         ? <div role="status" className="text-center p-6">Loading Venue Templates…</div>
                         : <TemplateGallery venue templates={venueTemplates} onLaunch={openLaunchModal}
-                            onEdit={openEditTemplate} onDelete={handleDeleteTemplate} />
+                            onEdit={openEditTemplate} onDelete={handleDeleteTemplate} onPrint={handlePrintTemplate}
+                            onFavorite={handleToggleFavorite} onLock={handleToggleLock} />
                     )}
 
                     {/* Quick Actions */}
@@ -999,11 +1042,12 @@ export default function TournamentSettingsPage() {
                             </label>
                             <details id="event-structure" tabIndex={-1} className="cmd-panel p-3">
                                 <summary className="cursor-pointer font-semibold">Edit Blind Structure</summary>
-                                <PlayingLevels rows={launchForm.blind_structure} onPending={setPendingCount}
+                                <PlayingLevels gameVariant={launchForm.game_variant || launchTemplate.game_variant} rows={launchForm.blind_structure} onPending={setPendingCount}
                                     onChange={rows => setLaunchForm(f => ({ ...f, blind_structure: rows }))} />
                                 <BlindStructureEditor structure={launchForm.blind_structure}
                                     onChange={rows => setLaunchForm(f => ({ ...f, blind_structure: rows }))}
-                                    startingChips={Number(launchForm.starting_chips) || Number(launchTemplate.starting_chips) || 0} lateRegLevels={Number(launchForm.late_registration_levels)} />
+                                    startingChips={Number(launchForm.starting_chips) || Number(launchTemplate.starting_chips) || 0} lateRegLevels={Number(launchForm.late_registration_levels)}
+                                    gameVariant={launchForm.game_variant || launchTemplate.game_variant || 'nlh'} />
                             </details>
                             <label className="block text-sm">Close Registration After Level (0 Closes At Start)
                                 <input id="event-cutoff" className="block w-full p-2 bg-[#132A42] rounded" type="number" min="0"
@@ -1328,7 +1372,7 @@ export default function TournamentSettingsPage() {
 
                         <div ref={levelSection} className={gallery.levels}>
                             <h3 className="text-white font-bold mb-2">Blind Structure</h3>
-                            <PlayingLevels rows={tplForm.blind_structure} onPending={setPendingCount}
+                            <PlayingLevels gameVariant={tplForm.game_variant} rows={tplForm.blind_structure} onPending={setPendingCount}
                                 onChange={rows => setTplForm(f => ({ ...f, blind_structure: rows }))} />
                             <div className="bg-[#0A1628] border border-[#1E3A5F] rounded-lg p-3">
                                 <BlindStructureEditor
@@ -1336,6 +1380,7 @@ export default function TournamentSettingsPage() {
                                     onChange={(next) => setTplForm(f => ({ ...f, blind_structure: next }))}
                                     startingChips={Number(tplForm.starting_chips) || 0}
                                     lateRegLevels={Number(tplForm.late_registration_levels) || 0}
+                                    gameVariant={tplForm.game_variant || 'nlh'}
                                 />
                             </div>
                         </div>

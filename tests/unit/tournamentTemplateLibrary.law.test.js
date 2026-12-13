@@ -13,6 +13,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { buildPrintableStructureSheetHtml } from '../../src/lib/commander/printStructureSheet';
 
 import {
   TOURNAMENT_TEMPLATES,
@@ -120,6 +121,8 @@ describe('Club Commander Industry Tournament Template Library (50 Structures)', 
       const source = TOURNAMENT_TEMPLATES.find(t => t.id === item.id);
       expect(item.blind_structure).toEqual(source.blind_structure);
       expect(item.buyin_amount).toBe(source.buyin_amount);
+      expect(item.payout_preset).toBe(source.payout_preset);
+      expect(buildPrintableStructureSheetHtml(item)).not.toMatch(/wsop|wpt|mspt|rungood|club standard|all tours/i);
       expect(item.name).not.toEqual(source.name);
       expect([item.name, cardFormat(item), item.structure_notes, item.description].join(' ')).not.toMatch(/wsop|wpt|mspt|rungood|club standard|all tours/i);
       expect(cardTitle(item) + ' ' + cardFormat(item)).not.toMatch(/[$£€]|\d+ levels|(?:^|[ -])[a-z]/);
@@ -140,7 +143,9 @@ describe('Club Commander Industry Tournament Template Library (50 Structures)', 
   it('extends every starter to 36 playing levels and trims only the tail without mutating its seed', () => {
     for (const t of library) {
       const seed = structuredClone(t.blind_structure);
-      const longer = resizeLevels(t.blind_structure, 36);
+      const longer = resizeLevels(t.blind_structure, 36, t.game_variant);
+      if (['horse', 'lhe'].includes(t.game_variant)) expect(longer.at(-1).big_bet).toBe(longer.at(-1).big_blind * 2);
+      if (t.game_variant === 'horse') expect(longer.at(-1).bring_in).toBeGreaterThan(0);
       expect(longer.slice(0, seed.length)).toEqual(seed);
       const checked = validateBlindStructure(longer);
       expect(checked.valid, t.id).toBe(true);

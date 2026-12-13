@@ -78,6 +78,8 @@ test('compare structures and schedule one reviewed event even when its screen ne
     await page.getByRole('button', { name: 'Apply Count' }).click();
     await page.getByRole('button', { name: 'Save Venue Template' }).click();
     await expect(cards.first()).toContainText('Summit Deepstack Custom');
+    await expect(cards.first().getByRole('button', { name: 'Pin Favorite' })).toBeVisible();
+    await expect(cards.first().getByRole('button', { name: 'Lock Template' })).toBeVisible();
     expect(saved[0].blind_structure.filter((row: any) => !row.is_break)).toHaveLength(36);
     await cards.first().getByText('Levels', { exact: true }).click();
     await expect(count).toHaveValue('36');
@@ -125,5 +127,59 @@ test('compare structures and schedule one reviewed event even when its screen ne
         scheduled_start: '2026-12-25T01:30:00.000Z', settings: { clock_preset_id: 'blue' } });
     expect(assignments).toEqual(Array(2).fill({ display_mode: 'clock', clock_tournament_id: created[0].setup_request_id }));
     expect(announcements).toBe(0);
+    expect(uncaught).toEqual([]);
+});
+
+test('browse 50-template library by format, open simulator and reverse structure builder with zero errors', async ({ context, page, baseURL }) => {
+    const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
+    if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin)) throw new Error('Setup rehearsal requires a local app');
+    const uncaught: string[] = [];
+    page.on('pageerror', e => uncaught.push(e.message));
+    await context.addInitScript(() => {
+        const now = Date.now();
+        localStorage.setItem('commander_staff', JSON.stringify({ id: 'fixture', venue_id: 990001, venue_name: 'Test Room', role: 'owner',
+            auth_type: 'pin', pin_verified: true, sig: 'fixture', session_ts: now, expires_at: new Date(now + 864e5).toISOString() }));
+        localStorage.setItem('commander_venue_timezone', JSON.stringify({ venue_id: 990001, time_zone: 'America/Chicago' }));
+        localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: 990001, tier: 'enterprise', status: 'active', created_at: new Date(now).toISOString() }));
+    });
+    await context.routeWebSocket('**/*', socket => socket.close());
+    await context.route('**/*', async route => {
+        const req = route.request();
+        const url = new URL(req.url());
+        if (url.pathname.startsWith('/api/')) {
+            const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+            const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, PATCH, PUT, GET, OPTIONS' };
+            if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+            let data: unknown = {};
+            if (path === '/clock-presets') data = [];
+            if (path === '/displays/status') data = [];
+            if (path === '/tournaments/templates') data = { templates: [] };
+            if (path === '/tournaments') data = { tournaments: [] };
+            return route.fulfill({ status: 200, headers, json: { success: true, data } });
+        }
+        if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ json: url.pathname.endsWith('/poker_venues') ? { timezone: 'America/Chicago' } : [] });
+        if (url.origin !== origin) return route.fulfill({ status: 204, body: '' });
+        return route.continue();
+    });
+
+    await page.goto('/commander/tournament-settings', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('button', { name: 'Library 50', exact: true })).toBeVisible();
+    await page.getByRole('combobox', { name: 'Format', exact: true }).selectOption('multiday');
+    await page.getByRole('searchbox', { name: 'Search Templates' }).fill('Endurance');
+    await expect(page.getByRole('heading', { name: 'Endurance Freezeout' })).toBeVisible();
+    const popup = page.waitForEvent('popup');
+    await page.getByRole('button', { name: 'Print Structure Sheet' }).click();
+    const sheet = await popup;
+    await expect(sheet.getByRole('heading', { name: 'Endurance Freezeout' })).toBeVisible();
+    await expect(sheet.locator('body')).not.toContainText(/WSOP|WPT|MSPT|RunGood|Club Standard/i);
+    await sheet.close();
+    await page.getByRole('button', { name: 'Customize' }).first().click();
+    await expect(page.getByRole('button', { name: /Simulator & Chips/i })).toBeVisible();
+    await page.getByRole('button', { name: /Simulator & Chips/i }).click();
+    await expect(page.getByText(/Duration & Chipset Simulator/i)).toBeVisible();
+    await page.getByRole('button', { name: /Auto-Build/i }).click();
+    await expect(page.getByText(/Reverse Structure Builder/i)).toBeVisible();
+    await page.getByRole('button', { name: /Import \/ Export/i }).click();
+    await expect(page.getByText(/Import From TTD/i)).toBeVisible();
     expect(uncaught).toEqual([]);
 });

@@ -172,13 +172,13 @@
 .stats > div + div { border-left: 1px solid #738ba5; }
 .stats dt { color: var(--sd-silver); font: 400 clamp(.79rem, 3.45cqw, 1.38rem)/1.1 Arial, sans-serif; }
 .stats dd { margin-top: .8cqw; font: 700 clamp(1rem, 5.35cqw, 2.05rem)/1.1 var(--sd-type); color: #fff; text-shadow: 1px 2px 4px #000; }
-.actions { display: flex; gap: 2cqw; padding: 0 2.6cqw 3.5cqw; background: #010914a6; }
+.actions { display: flex; gap: 1.45cqw; padding: 0 2.6cqw 3.5cqw; background: #010914a6; }
 .actions button {
     display: inline-flex;
     flex: 1 0 auto;
     align-items: center;
     justify-content: center;
-    padding: 1.8cqw 2cqw;
+    padding: 1.8cqw 1.25cqw;
     min-height: max(40px, 8.8cqw);
     gap: 1.25cqw;
     font: 600 clamp(.82rem, 3.7cqw, 1.45rem)/1.1 var(--sd-type);
@@ -209,7 +209,25 @@
     .frame { transition: transform .2s ease-out; }
     .frame:hover { transform: translateY(-3px); }
 }
-@container (max-width: 372px) {
+.venueTools {
+    display: flex;
+    align-items: center;
+    gap: 1.5cqw;
+    padding: 0 2.6cqw 3cqw;
+    color: var(--sd-silver);
+    background: #010914a6;
+    font-size: .9rem;
+}
+.venueTools button, .actions button.print {
+    flex: 0 0 auto;
+    width: max(40px, 8.8cqw);
+    height: max(40px, 8.8cqw);
+    padding: 0;
+    display: inline-grid;
+    place-items: center;
+}
+.venueTools svg { width: 1.1rem; height: 1.1rem; }
+@container (max-width: 410px) {
     .actions button { padding-inline: 1.3cqw; gap: 1cqw; }
     .actions button:not(:last-child) svg { display: none; }
 }

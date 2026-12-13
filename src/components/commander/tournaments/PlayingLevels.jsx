@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { SatinButton } from '../shared/Satin';
+import { attachLimitStudFields } from '../../../lib/commander/tournamentAnalytics';
 import { extendBlindStructure } from './tournamentTemplates';
 
-export function resizeLevels(rows, target) {
+export function resizeLevels(rows, target, gameVariant) {
     if (!Number.isSafeInteger(target) || target < 1) throw new Error('Enter A Positive Whole Number.');
     let count = 0;
     for (let i = 0; i < rows.length; i++) {
@@ -18,8 +19,9 @@ export function resizeLevels(rows, target) {
     let result = rows;
     while (count < target) {
         result = extendBlindStructure(result, 1);
-        const last = result[result.length - 1];
-        if (!Number.isSafeInteger(last.big_blind) || !Number.isSafeInteger(last.small_blind)) {
+        const last = attachLimitStudFields(result[result.length - 1], gameVariant);
+        result[result.length - 1] = last;
+        if (!Number.isSafeInteger(last.big_blind) || !Number.isSafeInteger(last.small_blind) || (last.big_bet != null && !Number.isSafeInteger(last.big_bet))) {
             throw new Error('Automatic Blinds Exceed Exact Chip Values. Adjust The Last Blinds First.');
         }
         count++;
@@ -27,7 +29,7 @@ export function resizeLevels(rows, target) {
     return result;
 }
 
-export default function PlayingLevels({ rows, onChange, onPending }) {
+export default function PlayingLevels({ rows, gameVariant, onChange, onPending }) {
     const count = rows.filter(row => !row.is_break).length;
     const [draft, setDraft] = useState(null);
     const [error, setError] = useState('');
@@ -37,7 +39,7 @@ export default function PlayingLevels({ rows, onChange, onPending }) {
     useEffect(() => { onPending(draft !== null && target !== count); }, [count, draft, onPending, target]);
     function apply() {
         try {
-            onChange(resizeLevels(rows, target));
+            onChange(resizeLevels(rows, target, gameVariant));
             setDraft(null);
             setError('');
         } catch (e) {

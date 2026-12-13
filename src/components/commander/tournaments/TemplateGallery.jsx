@@ -1,16 +1,20 @@
 import { useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Edit2, Layers, Play, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Edit2, Layers, Lock, Play, Printer, Search, SlidersHorizontal, Star, Trash2, Unlock } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import { GAME_VARIANTS, TEMPLATE_CATEGORIES, TOURNAMENT_TYPES, formatChips } from './tournamentTemplates';
 import { cardArt, cardFormat, cardGame, cardTitle, matchingTemplates } from './templateCatalog';
+import { formatMinutesReadable } from '../../../lib/commander/tournamentAnalytics';
 import { normalizeStructure } from '../../../lib/commander/structureValidation';
 import styles from './TemplateGallery.module.css';
 
 const PAGE_SIZE = 4;
 const ASSETS = (process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '') + '/images/commander/template-gallery/';
 
-function Card({ template, venue, onLaunch, onEdit, onDelete }) {
+function Card({ template, venue, onLaunch, onEdit, onDelete, onPrint, onFavorite, onLock }) {
     const title = cardTitle(template);
+    const history = template.calibration_stats;
+    const favorite = template.is_favorite ? 'Unpin Favorite' : 'Pin Favorite';
+    const lock = template.is_locked ? 'Unlock Template' : 'Lock Template';
     const levels = normalizeStructure(template.blind_structure).filter(row => row && !row.is_break);
     const durations = levels.map(l => Number(l.duration)).filter(n => n > 0);
     const min = Math.min(...durations);
@@ -46,10 +50,27 @@ function Card({ template, venue, onLaunch, onEdit, onDelete }) {
                     {venue ? 'Edit' : 'Customize'}
                 </SatinButton>
                 <SatinButton onClick={() => onEdit(template, true)}><Layers aria-hidden="true" />Levels</SatinButton>
-                {venue && <SatinButton variant="danger" aria-label={'Delete ' + title} onClick={() => onDelete(template)}>
-                    <Trash2 aria-hidden="true" />
-                </SatinButton>}
+                <SatinButton className={styles.print} aria-label="Print Structure Sheet" title="Print Structure Sheet"
+                    onClick={() => onPrint(template)}><Printer aria-hidden="true" /></SatinButton>
             </div>
+            {venue && <div className={styles.venueTools}>
+                <div className="flex-1">
+                    {template.template_version > 1 && <span>V{template.template_version} </span>}
+                    {template.is_locked && <span>Locked</span>}
+                    {history?.run_count > 0 && <div>
+                        Room Avg {formatMinutesReadable(history.avg_duration_minutes)} · L{history.avg_finish_level}
+                        {' · '}{history.run_count} {history.run_count === 1 ? 'Run' : 'Runs'}
+                    </div>}
+                </div>
+                <SatinButton aria-label={favorite} title={favorite} pressed={Boolean(template.is_favorite)}
+                    onClick={() => onFavorite(template)}><Star aria-hidden="true" /></SatinButton>
+                <SatinButton aria-label={lock} title={lock} pressed={Boolean(template.is_locked)} onClick={() => onLock(template)}>
+                    {template.is_locked ? <Lock aria-hidden="true" /> : <Unlock aria-hidden="true" />}
+                </SatinButton>
+                <SatinButton variant="danger" aria-label={'Delete ' + title} onClick={() => onDelete(template)}>
+                    <Trash2 aria-hidden="true" />
+                </SatinButton>
+            </div>}
         </SatinPanel>
     </article>;
 }
