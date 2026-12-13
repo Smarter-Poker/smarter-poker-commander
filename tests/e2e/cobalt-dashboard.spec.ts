@@ -2709,7 +2709,7 @@ test('record-only staff resolution and removal actions keep their semantic mater
   await fixture('incidents', { incidents: [{ id: 'fixture-ruling', description: 'Fixture ruling', resolved: false, created_at }] });
   const buttons = [
     { path: 'announcements', opener: 'Remove Announcement', action: 'Remove', expected: /^linear-gradient\(rgb\(194, 85, 100\)/ },
-    { path: 'floor-calls', opener: 'Resolve', action: 'Resolve', expected: /^linear-gradient\(rgb\(100, 159, 245\)/ },
+    { path: 'floor-calls', opener: 'Resolve With Note', action: 'Resolve', expected: /^linear-gradient\(rgb\(100, 159, 245\)/ },
     { path: 'incidents', opener: /Fixture ruling/, action: 'Mark As Resolved', expected: /^linear-gradient\(rgb\(100, 159, 245\)/ },
   ];
   for (const { path, opener, action, expected } of buttons) {
