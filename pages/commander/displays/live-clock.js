@@ -17,6 +17,7 @@ import { Trophy, Clock, Calendar } from 'lucide-react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../src/lib/commander/tvOfflineCache';
 import { getTvCredential } from '../../../src/lib/commander/deviceCredentialClient';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import useWakeLock from '../../../src/hooks/useWakeLock';
@@ -104,6 +105,17 @@ export default function LiveTournamentClockDisplay() {
   const tr = bilingual.tr;
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
 
+  // Hydrate immediately from reboot-resilient offline snapshot if booting during a Wi-Fi blip.
+  useEffect(() => {
+    if (!venueId) return;
+    const cached = loadTvBoardSnapshot('live_clock', venueId);
+    if (cached?.payload) {
+      if (cached.payload.brandRecord) setBrandRecord((prev) => prev || cached.payload.brandRecord);
+      if (Array.isArray(cached.payload.upcoming)) setUpcoming((prev) => (prev.length > 0 ? prev : cached.payload.upcoming));
+      setLoading(false);
+    }
+  }, [venueId]);
+
   const fetchLiveClock = useCallback(async (signal) => {
     if (!venueId) return;
     try {
@@ -118,8 +130,13 @@ export default function LiveTournamentClockDisplay() {
       if (String(payload?.venue_id) !== String(venueId)) return;
       setBrandRecord({id:payload.venue_id,name:payload.venue_name,logo_url:payload.venue_logo_url,custom_logo_url:payload.venue_custom_logo_url});
       const active = payload?.active_tournament || null;
+      const upcomingList = asArray(payload?.upcoming_tournaments);
       setActiveTournament(active);
-      setUpcoming(asArray(payload?.upcoming_tournaments));
+      setUpcoming(upcomingList);
+      saveTvBoardSnapshot('live_clock', venueId, {
+        brandRecord: { id: payload.venue_id, name: payload.venue_name, logo_url: payload.venue_logo_url, custom_logo_url: payload.venue_custom_logo_url },
+        upcoming: upcomingList,
+      });
       setLoading(false);
 
       if (!isPreview && active?.id && redirectedRef.current !== active.id) {

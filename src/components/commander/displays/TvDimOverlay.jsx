@@ -8,8 +8,15 @@
 export default function TvDimOverlay({ config, venueName = '' }) {
   if (config?.dimmed !== true) return null;
   const label = venueName || config?.device_name || 'Club Commander';
+  const rawMode = String(config?.config?.dim_mode || config?.dim_mode || 'branded').trim().toLowerCase();
+  const dimMode = rawMode === 'oled_black' || rawMode === 'blackout' ? rawMode : 'branded';
   return (
-    <div data-tv-dimmed="" aria-hidden="true" className="cmd-tv-dim">
+    <div
+      data-tv-dimmed=""
+      data-tv-dim-mode={dimMode}
+      aria-hidden="true"
+      className={`cmd-tv-dim${dimMode !== 'branded' ? ` cmd-tv-dim--${dimMode}` : ''}`}
+    >
       <div className="cmd-tv-dim__drift">
         <span className="cmd-tv-dim__club">{label}</span>
         <span className="cmd-tv-dim__sub">Room Closed · Display Standby</span>

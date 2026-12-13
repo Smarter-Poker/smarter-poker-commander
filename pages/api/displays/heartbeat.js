@@ -18,6 +18,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 
 import { DISPLAY_SCREENS } from '../../../src/lib/commander/displayRegistration';
 import { sanitizeTvTelemetry } from '../../../src/lib/commander/displayPrefs';
+import { sanitizeSlideImpressions, mergeSlideImpressions } from '../../../src/lib/commander/tvSlides';
 import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 
 let _supabase = null;
@@ -155,7 +156,11 @@ export default async function handler(req, res) {
               data_age_sec: body.data_age_sec,
               last_error_code: body.last_error_code,
               last_error_at: body.last_error_at,
+              lan_ip: body.lan_ip,
+              wifi_rssi: body.wifi_rssi,
+              native_app_version: body.native_app_version,
           }, now);
+          const impressionDelta = sanitizeSlideImpressions(body.slide_impressions);
 
           const { data: currentRow, error: readErr } = await getSupabase()
               .from('commander_table_displays')
@@ -181,8 +186,14 @@ export default async function handler(req, res) {
                   : null);
 
           let configPatch = {};
-          if (telemetry) {
-              const nextCfg = { ...baseCfg, telemetry };
+          if (telemetry || impressionDelta) {
+              const nextCfg = {
+                  ...baseCfg,
+                  ...(telemetry ? { telemetry } : {}),
+                  ...(impressionDelta
+                      ? { slide_impressions: mergeSlideImpressions(baseCfg.slide_impressions, impressionDelta) }
+                      : {}),
+              };
               if (JSON.stringify(nextCfg).length <= 4000) {
                   configPatch = { config: nextCfg };
               }

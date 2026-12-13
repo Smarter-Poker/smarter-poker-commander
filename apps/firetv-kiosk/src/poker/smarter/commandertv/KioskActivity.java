@@ -8,6 +8,8 @@ import android.graphics.Color;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.Uri;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -20,6 +22,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -27,6 +30,10 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.util.Enumeration;
 
 /**
  * First-party Smarter.Poker Club Commander Kiosk Activity for Amazon Fire TV
@@ -45,6 +52,7 @@ import android.widget.FrameLayout;
 public class KioskActivity extends Activity {
 
     private static final String DEFAULT_START_URL = "https://commander.smarter.poker/tv";
+    private static final String NATIVE_APP_VERSION = "1.2.0";
     private static final long INITIAL_RETRY_DELAY_MS = 5000L;
     private static final long MAX_RETRY_DELAY_MS = 30000L;
     private static final String NATIVE_KIOSK_JS =
@@ -117,7 +125,8 @@ public class KioskActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
-        settings.setUserAgentString(settings.getUserAgentString() + " CommanderTvKiosk/1.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " CommanderTvKiosk/" + NATIVE_APP_VERSION);
+        webView.addJavascriptInterface(new NativeKioskBridge(), "CommanderNativeKiosk");
 
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
@@ -212,10 +221,86 @@ public class KioskActivity extends Activity {
 
     private void injectKioskFlag(WebView view) {
         if (view == null) return;
+        String infoJson = buildNativeDeviceInfoJson();
+        String js = NATIVE_KIOSK_JS + "try{window.__commanderNativeInfo=" + infoJson + ";}catch(e){}";
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-            view.evaluateJavascript(NATIVE_KIOSK_JS, null);
+            view.evaluateJavascript(js, null);
         } else {
-            view.loadUrl("javascript:" + NATIVE_KIOSK_JS);
+            view.loadUrl("javascript:" + js);
+        }
+    }
+
+    private String escapeJsonString(String raw) {
+        if (raw == null) return "";
+        return raw.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", " ");
+    }
+
+    private String getLocalIpv4Address() {
+        try {
+            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+            while (ifaces != null && ifaces.hasMoreElements()) {
+                NetworkInterface iface = ifaces.nextElement();
+                if (iface == null || iface.isLoopback() || !iface.isUp()) continue;
+                Enumeration<InetAddress> addrs = iface.getInetAddresses();
+                while (addrs != null && addrs.hasMoreElements()) {
+                    InetAddress addr = addrs.nextElement();
+                    if (addr instanceof Inet4Address && !addr.isLoopbackAddress()) {
+                        String hostAddr = addr.getHostAddress();
+                        if (hostAddr != null && !hostAddr.isEmpty()) return hostAddr;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // Non-fatal on restricted network configurations.
+        }
+        return "";
+    }
+
+    private Integer getWifiRssi() {
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null) {
+                WifiInfo info = wm.getConnectionInfo();
+                if (info != null) {
+                    int rssi = info.getRssi();
+                    if (rssi > -120 && rssi <= 0) return rssi;
+                }
+            }
+        } catch (Throwable ignored) {
+            // Ethernet Fire TV adapters have no Wi-Fi RSSI.
+        }
+        return null;
+    }
+
+    private String buildNativeDeviceInfoJson() {
+        String ip = escapeJsonString(getLocalIpv4Address());
+        Integer rssi = getWifiRssi();
+        String model = escapeJsonString(Build.MODEL != null ? Build.MODEL : "FireTV");
+        return "{\"lan_ip\":\"" + ip + "\",\"wifi_rssi\":" + (rssi != null ? rssi : "null")
+                + ",\"app_version\":\"" + NATIVE_APP_VERSION + "\",\"model\":\"" + model + "\"}";
+    }
+
+    private final class NativeKioskBridge {
+        @JavascriptInterface
+        public String getDeviceInfoJson() {
+            return buildNativeDeviceInfoJson();
+        }
+
+        @JavascriptInterface
+        public void setClosedHoursWakeLock(final boolean dimmed) {
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (isFinishing()) return;
+                    try {
+                        WindowManager.LayoutParams lp = getWindow().getAttributes();
+                        lp.screenBrightness = dimmed ? 0.01f : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+                        getWindow().setAttributes(lp);
+                    } catch (Throwable ignored) {
+                        // Ignore on devices that do not support window brightness overrides.
+                    }
+                }
+            });
         }
     }
 
