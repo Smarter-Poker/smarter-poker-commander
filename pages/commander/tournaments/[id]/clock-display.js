@@ -1929,7 +1929,9 @@ export default function ClockDisplay() {
           </div>
         )}
 
-        <FloorStatusStrip venueId={!isPublicMode && !rehearsalScene ? resolvedVenueId : null} deviceConfig={deviceConfig} showPoweredBy={true} />
+        {!rehearsalScene && resolvedVenueId
+          ? <FloorStatusStrip venueId={resolvedVenueId} deviceConfig={deviceConfig} showPoweredBy={true} />
+          : <FloorStatusStrip venueId={null} deviceConfig={deviceConfig} showPoweredBy={true} />}
       </div>
       </TvOrientationFrame>
       <TvDimOverlay config={deviceConfig} />
