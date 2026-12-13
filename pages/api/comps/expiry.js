@@ -24,7 +24,6 @@ import {
   buildExpiryIdempotencyKey,
   buildWarningWindowKey,
   readCompExpiryPolicy,
-  summarizeCompLiabilityAging,
   validateCompExpiryPolicy,
 } from '../../../src/lib/commander/compExpiry';
 
@@ -55,7 +54,7 @@ async function resolveManagerStaff(req, terminalStaff) {
   return { staff: verified.staff, overrideUsed: true };
 }
 
-async function loadVenueAgingReport(supabase, venueId) {
+async function loadVenueAgingReport(supabase, venueId, { memberLimit = 100 } = {}) {
   const { data: settingsRow, error: settingsErr } = await supabase
     .from('commander_venue_settings')
     .select('desk_customization')
@@ -65,47 +64,26 @@ async function loadVenueAgingReport(supabase, venueId) {
 
   const policy = readCompExpiryPolicy(settingsRow?.desk_customization);
 
-  const [membersRes, logsRes] = await Promise.all([
-    readAllPages(
-      () => supabase
-        .from('commander_members')
-        .select('id, venue_id, user_id, first_name, last_name, member_number, email, phone, comp_balance, last_visit, created_at')
-        .eq('venue_id', venueId)
-        .gt('comp_balance', 0),
-      { maxRows: 50000 }
-    ),
-    readAllPages(
-      () => supabase
-        .from('commander_member_comp_log')
-        .select('id, member_id, type, created_at')
-        .eq('venue_id', venueId),
-      { maxRows: 200000 }
-    ),
-  ]);
-
-  const lastLogByMember = new Map();
-  for (const row of logsRes.rows) {
-    if (!row?.member_id || !row?.created_at) continue;
-    if (row.type === 'void' || row.type === 'expired') continue;
-    const key = String(row.member_id);
-    const prev = lastLogByMember.get(key);
-    if (!prev || String(row.created_at) > prev) {
-      lastLogByMember.set(key, String(row.created_at));
-    }
+  const { data: rpcData, error: rpcErr } = await supabase.rpc('fn_commander_comp_liability_aging', {
+    p_venue_id: Number(venueId),
+    p_expiry_days: policy.comp_expiry_days,
+    p_warning_days: policy.comp_expiry_warning_days,
+    p_now: new Date().toISOString(),
+    p_member_limit: memberLimit,
+  });
+  if (rpcErr) throw rpcErr;
+  if (!rpcData || typeof rpcData !== 'object') {
+    throw new Error('fn_commander_comp_liability_aging returned empty result');
   }
 
-  const summary = summarizeCompLiabilityAging(membersRes.rows, {
-    lastLogByMember,
-    expiryDays: policy.comp_expiry_days,
-    warningDays: policy.comp_expiry_warning_days,
-    now: new Date(),
-  });
-
   return {
-    ...summary,
-    truncated: Boolean(membersRes.truncated || logsRes.truncated),
-    truncated_members: Boolean(membersRes.truncated),
-    truncated_logs: Boolean(logsRes.truncated),
+    ...rpcData,
+    policy: rpcData.policy || policy,
+    expiring_soon_members: Array.isArray(rpcData.expiring_soon_members) ? rpcData.expiring_soon_members : [],
+    eligible_members: Array.isArray(rpcData.eligible_members) ? rpcData.eligible_members : [],
+    truncated: Boolean(rpcData.truncated || rpcData.truncated_members || rpcData.truncated_logs),
+    truncated_members: Boolean(rpcData.truncated_members),
+    truncated_logs: Boolean(rpcData.truncated_logs),
   };
 }
 
@@ -142,7 +120,7 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET') {
       if (denyUnless(res, staff, 'comp.expiry')) return;
-      const report = await loadVenueAgingReport(supabase, venueId);
+      const report = await loadVenueAgingReport(supabase, venueId, { memberLimit: 100 });
       if (report.truncated) {
         return res.status(503).json({
           success: false,
@@ -247,7 +225,7 @@ async function handleUpdatePolicy(req, res, supabase, venueId, staff) {
     req,
   }).catch((e) => console.warn('[comps/expiry] audit warning:', e?.message || e));
 
-  const report = await loadVenueAgingReport(supabase, venueId);
+  const report = await loadVenueAgingReport(supabase, venueId, { memberLimit: 100 });
   if (report.truncated) {
     return res.status(200).json({
       success: true,
@@ -278,7 +256,7 @@ async function handleUpdatePolicy(req, res, supabase, venueId, staff) {
 }
 
 async function handleSendWarnings(req, res, supabase, venueId, staff) {
-  const report = await loadVenueAgingReport(supabase, venueId);
+  const report = await loadVenueAgingReport(supabase, venueId, { memberLimit: 500 });
   if (report.truncated) {
     return res.status(503).json({
       success: false,
@@ -447,7 +425,7 @@ async function handleSendWarnings(req, res, supabase, venueId, staff) {
 }
 
 async function handleExpireInactive(req, res, supabase, venueId, staff, overrideUsed) {
-  const report = await loadVenueAgingReport(supabase, venueId);
+  const report = await loadVenueAgingReport(supabase, venueId, { memberLimit: 500 });
   if (report.truncated) {
     return res.status(503).json({
       success: false,

@@ -57,7 +57,8 @@ const WAVE_J_LEDGER_API_FILES = [
   {
     file: 'pages/api/promotions/jackpot-ledger.js',
     tableKey: 'jackpot_ledger',
-    expectedCalls: ['readDedicatedRows', 'insertDedicatedRow'],
+    expectedCalls: ['readDedicatedRows'],
+    expectedRpc: 'fn_commander_jackpot_ledger_mutate',
   },
   {
     file: 'pages/api/tournaments/[id]/satellite-tickets.js',
@@ -412,13 +413,16 @@ describe('Wave J.2 — Dedicated SQL Ledger Dual-Write Adapter & API Wiring', ()
   });
 
   it('player-boxes.js, jackpot-ledger.js, satellite-tickets.js, and takeover.js all wire dedicatedLedgerAdapter', () => {
-    for (const { file, tableKey, expectedCalls } of WAVE_J_LEDGER_API_FILES) {
+    for (const { file, tableKey, expectedCalls, expectedRpc } of WAVE_J_LEDGER_API_FILES) {
       expect(existsSync(join(ROOT, file)), `${file} must exist`).toBe(true);
       const src = read(file);
       expect(src, `${file} must import dedicatedLedgerAdapter`).toContain('dedicatedLedgerAdapter');
       expect(src, `${file} must reference table key '${tableKey}'`).toContain(`'${tableKey}'`);
       for (const fnName of expectedCalls) {
         expect(src, `${file} must call ${fnName}`).toContain(`${fnName}(`);
+      }
+      if (expectedRpc) {
+        expect(src, `${file} must call ${expectedRpc}`).toContain(expectedRpc);
       }
     }
   });

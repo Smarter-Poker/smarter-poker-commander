@@ -49,3 +49,4 @@ tests/e2e/firetv-pro-wall.spec.ts
 tests/e2e/player-kiosk-approved.spec.ts
 tests/e2e/table-tablet-qr-and-verify.spec.ts
 tests/e2e/tv-pair-device.spec.ts
+tests/e2e/phase4-money-roundtrip.spec.ts

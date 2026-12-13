@@ -10,6 +10,7 @@
  */
 import { hourlyRateComp, sessionRateComp, tournamentRateComp } from './compRateRules';
 import { fetchVenueBusinessContext, fetchVenueTimeZone } from './venueTimeZone';
+import { isAutomationPaused } from './automationPause';
 
 const empty = Object.freeze({ error: null, hourly: null, session: null });
 
@@ -31,6 +32,9 @@ const empty = Object.freeze({ error: null, hourly: null, session: null });
  * or null when the rake-back pays.
  */
 export function chooseSeatAward(rateComps, autoCompRate, minutes) {
+  if (rateComps && rateComps.skipped_reason === 'automation_paused') {
+    return { amount: 0, hourlyRate: null, skipped_reason: 'automation_paused' };
+  }
   const auto = Number(autoCompRate);
   const mins = Number(minutes);
   const rakeback = Number.isFinite(auto) && auto > 0 && Number.isFinite(mins) && mins > 0
@@ -91,6 +95,9 @@ export async function hasLegacySessionAutoComp(client, session) {
 
 export async function seatRateComps(client, session, minutes, { tableMeta = null } = {}) {
   if (!session || !session.venue_id || !(Number(minutes) > 0)) return empty;
+  if (await isAutomationPaused(client, session.venue_id)) {
+    return { ...empty, skipped_reason: 'automation_paused' };
+  }
 
   const { data: rates, error: ratesErr } = await client
     .from('commander_comp_rates')
@@ -176,6 +183,7 @@ export async function seatRateComps(client, session, minutes, { tableMeta = null
  */
 export async function awardSessionRateComp(client, session, result, { processedBy = null, authorizedBy = 'Auto-Comp' } = {}) {
   if (!result || !(result.amount > 0) || !session?.member_id) return 0;
+  if (await isAutomationPaused(client, session.venue_id)) return 0;
   const { data, error } = await client.rpc('commander_txn_award_comp', {
     p_member_id: session.member_id,
     p_venue_id: session.venue_id,
@@ -220,6 +228,9 @@ export async function awardTournamentEntryComp(
 ) {
   const noAward = { awarded: 0, amount: 0, rate: null, reason: null, replayed: false, error: null };
   if (!client || !tournament?.venue_id || !entry?.id) return noAward;
+  if (await isAutomationPaused(client, tournament.venue_id)) {
+    return { ...noAward, skipped_reason: 'automation_paused' };
+  }
 
   // Short-circuit immediately when the venue has no active tournament comp rates.
   const { data: rates, error: ratesErr } = await client
