@@ -5,14 +5,16 @@
  * Rollout strip for managing multi-TV poker rooms at a glance.
  */
 import { useState, useMemo } from 'react';
-import { Tv, LayoutGrid, ShieldCheck, RotateCw, AlertTriangle, CheckCircle2, WifiOff, Layers } from 'lucide-react';
+import { Tv, LayoutGrid, ShieldCheck, RotateCw, AlertTriangle, CheckCircle2, WifiOff, Layers, Eye } from 'lucide-react';
 import { SatinButton, SatinChip } from '../shared/Satin';
 import { STANDARD_TV_ZONES, deviceZoneOf, tvZoneLabel } from '../../../lib/commander/tvZones';
 import { classifyTvHealth, tvVersionStatus } from '../../../lib/commander/displayPrefs';
+import { buildScreenUrl } from '../../../hooks/useDisplayHeartbeat';
 import { modeLabel } from './TvDeviceControls';
 
 export default function TvWallGridOverview({
   devices = [],
+  venueId = null,
   serverVersion = '',
   selectedZone = '',
   onSelectZone,
@@ -24,6 +26,7 @@ export default function TvWallGridOverview({
   busy = false,
 }) {
   const [gridExpanded, setGridExpanded] = useState(null);
+  const [showVisualTiles, setShowVisualTiles] = useState(false);
 
   const tvDevices = useMemo(
     () => devices.filter((d) => ['tv', 'monitor', 'projector'].includes(d.device_type)),
@@ -150,6 +153,21 @@ export default function TvWallGridOverview({
             </SatinButton>
           )}
           <SatinButton
+            variant={showVisualTiles ? 'primary' : 'secondary'}
+            size="sm"
+            type="button"
+            data-testid="tv-toggle-visual-tiles-btn"
+            aria-pressed={showVisualTiles}
+            onClick={() => {
+              setShowVisualTiles((v) => !v);
+              if (!showGrid) setGridExpanded(true);
+            }}
+            className="min-h-[36px] px-2.5 text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+            {showVisualTiles ? 'Hide Visual Tiles' : 'Visual Tiles'}
+          </SatinButton>
+          <SatinButton
             variant="secondary"
             size="sm"
             type="button"
@@ -215,6 +233,20 @@ export default function TvWallGridOverview({
             const sha = String(tele.build_sha || tele.app_version || '').slice(0, 8);
             const ver = tvVersionStatus(sha, serverVersion);
             const isCanary = dev.config?.is_canary === true;
+            const thumbUrl = typeof dev.config?.last_proof?.thumbnail_data_url === 'string' && dev.config.last_proof.thumbnail_data_url.startsWith('data:image/jpeg;base64,')
+              ? dev.config.last_proof.thumbnail_data_url
+              : '';
+            const activeSlug = dev.reported_screen && dev.reported_screen !== 'rotation'
+              ? dev.reported_screen
+              : (dev.display_mode === 'rotation'
+                  ? (Array.isArray(dev.rotation_screens) && dev.rotation_screens[0] ? dev.rotation_screens[0] : 'waitlist')
+                  : (dev.display_mode || 'waitlist'));
+            const tilePreviewPath = !thumbUrl && showVisualTiles && dev.is_online && venueId
+              ? buildScreenUrl(activeSlug, null, venueId, dev.clock_tournament_id, dev.config?.stream_overlay || null)
+              : null;
+            const tilePreviewSrc = tilePreviewPath
+              ? `${tilePreviewPath}${tilePreviewPath.includes('?') ? '&' : '?'}preview=1&muted=1`
+              : '';
 
             return (
               <div
@@ -228,6 +260,37 @@ export default function TvWallGridOverview({
                       : 'border-[#445E77]/60'
                 }`}
               >
+                {showVisualTiles && (
+                  <div
+                    data-testid={`tv-wall-visual-${dev.device_id}`}
+                    className="relative w-full aspect-video rounded-md overflow-hidden border border-[#2A4560] bg-[#0A1829] flex items-center justify-center"
+                  >
+                    {thumbUrl ? (
+                      <>
+                        <img
+                          src={thumbUrl}
+                          alt={`Captured Frame From ${dev.device_name || dev.device_id}`}
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute bottom-1 right-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#040D18]/85 text-[#F2F7FF]">
+                          Captured Frame
+                        </span>
+                      </>
+                    ) : tilePreviewSrc ? (
+                      <iframe
+                        src={tilePreviewSrc}
+                        title={`Tile Preview: ${dev.device_name || dev.device_id}`}
+                        loading="lazy"
+                        sandbox="allow-same-origin allow-scripts"
+                        className="w-full h-full border-0 pointer-events-none"
+                      />
+                    ) : (
+                      <span className="text-[11px] font-semibold text-[#9FB3C8]">
+                        {dev.is_online ? 'No Frame Captured Yet' : 'TV Offline'}
+                      </span>
+                    )}
+                  </div>
+                )}
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">

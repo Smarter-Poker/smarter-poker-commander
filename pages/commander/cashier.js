@@ -125,6 +125,10 @@ const CageVaultMarkersDrawer = dynamic(
   () => import('../../src/components/commander/cashier/CageVaultMarkersDrawer'),
   { ssr: false }
 );
+const PrinterHealthBanner = dynamic(
+  () => import('../../src/components/commander/print/PrinterHealthBanner'),
+  { ssr: false }
+);
 
 const QUICK_AMOUNTS = [50, 100, 200, 300, 500, 1000];
 const DEFAULT_TIME_DURATIONS = [
@@ -1085,6 +1089,34 @@ export default function Cashier() {
     else if (action?.type === 'cage_op') await doCageOperation(action.payload, staff);
     else if (action?.type === 'void') {
       await executeVoid(action.txId, action.voidType, action.details, action.actionLabel, staff);
+    } else if (action?.type === 'open_drawer_no_sale') {
+      await doOpenDrawerNoSale(staff);
+    }
+  };
+
+  const doOpenDrawerNoSale = async (staff) => {
+    if (actionLoading) return;
+    setActionLoading(true);
+    try {
+      const { kickLanCashDrawer, recordServerPrintAudit } = await import('../../src/lib/commander/escposPrinter');
+      const res = await kickLanCashDrawer();
+      await recordServerPrintAudit({
+        actionType: 'drawer_kick',
+        kind: 'no_sale_drawer',
+        title: 'No-Sale Cash Drawer Open',
+        reason: 'PIN-Authorized No-Sale Cash Drawer Open',
+        staffName: staff?.display_name || staff?.name || 'Staff',
+        ok: Boolean(res?.kicked || res?.ok),
+      }).catch(() => {});
+      if (res?.kicked || res?.ok) {
+        setMessage({ type: 'success', text: `Cash Drawer Opened (No Sale) By ${staff?.display_name || staff?.name || 'Staff'}` });
+      } else {
+        setMessage({ type: 'warning', text: res?.error || 'Could Not Pulse Cash Drawer - Check Star LAN Printer In Print Station' });
+      }
+    } catch {
+      setMessage({ type: 'error', text: 'Cash Drawer Open Failed - Check Print Station Connection' });
+    } finally {
+      setActionLoading(false);
     }
   };
 
@@ -1559,6 +1591,38 @@ export default function Cashier() {
           }
 
           if (!auditConfirmed) throw new Error('Void Audit Receipt Unconfirmed');
+          // Auto-print paired *** VOIDED *** audit receipt (non-blocking; never rolls back committed void)
+          try {
+            const {
+              buildVoidReceiptHtml,
+              buildVoidThermalPayload,
+              autoPrintReceipt,
+            } = await import('../../src/lib/commander/receiptTemplates');
+            const voidReceiptData = {
+              venueName: receiptOptions.venueName || venueName || 'Club Commander',
+              venueLogoUrl: receiptOptions.venueLogoUrl || '',
+              originalReceiptNumber: String(txId || '').slice(0, 8).toUpperCase() || '--',
+              txId,
+              amount: voidAmount,
+              playerName: details.player_name || 'Player',
+              transactionType: type || 'Transaction',
+              reason: `${actionLabel} By ${staff?.display_name || staff?.name || 'Staff'}`,
+              staffName: staff?.display_name || staff?.name || 'Staff',
+              supervisorName: isManagerOrOwner(staff) ? (staff?.display_name || staff?.name || '') : '',
+              timestamp: new Date().toISOString(),
+            };
+            await autoPrintReceipt({
+              html: buildVoidReceiptHtml(voidReceiptData),
+              thermalReceipts: [buildVoidThermalPayload(voidReceiptData)],
+              title: `${actionLabel} Receipt #${voidReceiptData.originalReceiptNumber}`,
+              role: 'cage',
+              receiptKind: 'void_slip',
+              auditActionType: 'void_slip',
+              openDrawer: false,
+              playerName: voidReceiptData.playerName,
+              dedupeKey: `void-slip:${txId}`,
+            });
+          } catch { /* non-blocking thermal void slip */ }
           setMessage({ type: 'success', text: `${actionLabel} Processed, ${formatCurrency(voidAmount)}` });
           playSuccessSound();
           showSuccessPopup({
@@ -1702,6 +1766,9 @@ export default function Cashier() {
           <LoadError message={loadError} onRetry={fetchData} />
         ) : (
           <div className="px-2 py-2">
+
+            {/* === LIVE THERMAL PRINTER HEALTH ALERT BANNER (Lazy-Loaded) === */}
+            <PrinterHealthBanner className="mx-2 mb-2" />
 
             {/* === LIVE DAILY CAGE DRAWER RECONCILIATION BAR (Lazy-Loaded) === */}
             <CageReconciliationBar
@@ -1917,6 +1984,17 @@ export default function Cashier() {
               >
                 <Printer className="w-3.5 h-3.5" aria-hidden="true" />
                 {thermalConnected ? 'Thermal Print Ready' : 'Thermal Print'}
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                data-testid="cashier-open-drawer-no-sale-btn"
+                disabled={actionLoading}
+                onClick={() => requestPinFor({ type: 'open_drawer_no_sale' })}
+                className="px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 text-[#F2F7FF]"
+              >
+                <Vault className="w-3.5 h-3.5" aria-hidden="true" />
+                Open Drawer (No Sale)
               </SatinButton>
             </div>
 
