@@ -154,6 +154,7 @@ export default function HighHandsHistoryPanel({ ctx }) {
                 variant="secondary"
                 size="sm"
                 onClick={() => printPromoPayoutSlip({
+                  venueId: h.venue_id,
                   title: 'High Hand Payout Slip',
                   playerName: h.player_name || h.profiles?.display_name || 'Player',
                   amount: prize,

@@ -498,6 +498,7 @@ test('reference clock shows the approved sample with ten readable payout places'
   await expect(page.getByRole('region',{name:'Top 10 Chip Leaders'}).getByRole('heading'))
     .toHaveCSS('background-image',/rgb\(1, 67, 185\).*rgb\(0, 36, 105\)/);
   const payouts=page.getByLabel('Payout List',{exact:true});
+  await expect(payouts).toHaveAttribute('data-scrolling','false');
   const tenth=payouts.getByText('10th',{exact:true}).first();
   await expect(tenth).toBeVisible();
   const tenthFits=await tenth.evaluate(el=> {
