@@ -17,6 +17,7 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { cleanTvSchedule, effectiveDisplay } from '../../../../src/lib/commander/tvSchedule';
 import { TV_ORIENTATIONS } from '../../../../src/lib/commander/displayPrefs';
+import { TV_ROTATIONS, normalizeOverscanPct } from '../../../../src/lib/commander/tvViewportFit';
 import { sanitizeDisplaySlides } from '../../../../src/lib/commander/tvSlides';
 
 let _supabase = null;
@@ -41,7 +42,7 @@ export default async function handler(req, res) {
     const { deviceId } = req.query;
 
     if (req.method === 'GET') {
-      const _staff = await guardStaffOrTvRead(req, res, getSupabase);
+      const _staff = await guardStaffOrTvRead(req, res, getSupabase, { allowKinds: ['tv', 'kiosk'] });
       if (!_staff) return;
       return handleGet(req, res, deviceId, _staff);
     }
@@ -106,12 +107,21 @@ async function handleGet(req, res, deviceId, staff) {
 
     if (denyCrossVenue(res, staff, display, 'Display')) return;
 
-    // A paired TV credential is bound to its own device_id.
-    if (staff?.isTvDevice && staff.device?.device_id !== display.device_id) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'WRONG_DEVICE', message: 'This TV Can Only Read Its Own Configuration' }
-      });
+    // A paired TV credential is bound to its own device_id (and /tv kiosk tokens carry pairing_id === device_id).
+    if (staff?.isTvDevice) {
+      if (staff.device?.kind === 'tv' && staff.device.device_id !== display.device_id) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'WRONG_DEVICE', message: 'This TV Can Only Read Its Own Configuration' }
+        });
+      }
+      const kioskBoundId = staff.device?.kind === 'kiosk' ? staff.device?.pairing_id : null;
+      if (kioskBoundId && kioskBoundId.startsWith('tv-') && kioskBoundId !== display.device_id) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'WRONG_DEVICE', message: 'This TV Can Only Read Its Own Configuration' }
+        });
+      }
     }
 
     // 2026-12-11 (lane 2): the TV's time-of-day schedule is evaluated here,
@@ -275,6 +285,25 @@ async function handlePatch(req, res, deviceId, staff) {
       if (!TV_ORIENTATIONS.includes(orient)) return bad('Orientation Must Be Landscape Or Portrait');
       nextConfig = { ...(nextConfig || baseConfig), orientation: orient };
     }
+    if (body.rotation_deg !== undefined) {
+      const rot = Number(body.rotation_deg);
+      if (!TV_ROTATIONS.includes(rot)) return bad('Rotation Must Be 0, 90, Or 270 Degrees');
+      nextConfig = {
+        ...(nextConfig || baseConfig),
+        rotation_deg: rot,
+        ...(rot === 90 || rot === 270 ? { orientation: 'portrait' } : {}),
+      };
+    }
+    if (body.overscan_pct !== undefined) {
+      const rawOver = Number(body.overscan_pct);
+      if (!Number.isFinite(rawOver) || rawOver < 0 || rawOver > 5) {
+        return bad('Overscan Must Be Between 0 And 5 Percent');
+      }
+      nextConfig = { ...(nextConfig || baseConfig), overscan_pct: normalizeOverscanPct(rawOver) };
+    }
+    if (body.identify === true || body.action === 'identify') {
+      nextConfig = { ...(nextConfig || baseConfig), identify_until: Date.now() + 10000 };
+    }
     if (body.audio_chimes !== undefined) {
       nextConfig = { ...(nextConfig || baseConfig), audio_chimes: Boolean(body.audio_chimes) };
     }
@@ -395,7 +424,8 @@ async function handleDelete(req, res, deviceId, staff) {
     if (error) throw error;
 
     // Immediately revoke this TV's pairing credential so an unpaired screen loses API access.
-    const pairingId = existing.config && typeof existing.config === 'object' ? existing.config.pairing_id : null;
+    const cfgObj = existing.config && typeof existing.config === 'object' ? existing.config : null;
+    const pairingId = cfgObj?.pairing_id || (cfgObj?.claimed_at ? existing.device_id : null);
     if (pairingId) {
       try {
         await revokeSingleDeviceCredential(getSupabase(), existing.venue_id, pairingId, {

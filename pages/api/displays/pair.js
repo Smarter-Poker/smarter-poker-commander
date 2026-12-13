@@ -1,9 +1,14 @@
 /**
- * TV Discovery, 6-Character Pairing Handshake & One-Time Cast/QR Invite API
+ * Unified TV Discovery, 6-Character Pairing Handshake, Zero-Typing /tv Pairing & Cast/QR Invite API
  *
  * GET  /api/commander/displays/pair?venue_id=X
  *   Staff (DISPLAY_ROLES): discover active unpaired TVs waiting on the same
  *   room network OR opened with this venue's pairing link.
+ *
+ * GET  /api/commander/displays/pair?code=XXXXXX&device_id=tv-xxxxxx
+ *   Polled by an unpaired Fire TV Stick on /tv. When staff has claimed the code
+ *   within PAIR_CODE_TTL_MS (15 minutes), atomically burns the single-use code,
+ *   mints a room-scoped floor device credential, and returns target_url.
  *
  * POST /api/commander/displays/pair
  *   action: 'announce'      (Public TV): open a 15-min waiting session -> returns 6-char code + poll_secret
@@ -11,6 +16,7 @@
  *   action: 'claim'         (Staff DISPLAY_ROLES): claim any waiting TV by 6-char code -> registers TV & mints signed tv credential
  *   action: 'create_invite' (Staff DISPLAY_ROLES): register/select a TV & mint a 15-min one-time QR / Cast pairing link
  *   action: 'redeem_invite' (Public TV holding invite_token): atomically consume one-time invite -> mints signed tv credential
+ *   (no action, code+venue) (Staff DISPLAY_ROLES): claim a 6-char code shown on /tv & bind TV display/rotation/overscan
  */
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -28,10 +34,16 @@ import {
   cleanDeviceName,
 } from '../../../src/lib/commander/displayRegistration';
 import {
+  DEVICE_CREDENTIAL_TTL_MS,
   signDeviceCredential,
   parseDeviceCredential,
   readDeviceCredentialVersion,
 } from '../../../src/lib/commander/deviceCredential';
+import {
+  TV_ROTATIONS,
+  normalizeOverscanPct,
+  normalizeTvRotation,
+} from '../../../src/lib/commander/tvViewportFit';
 import {
   TV_PAIR_ALPHABET,
   TV_PAIR_CODE_LENGTH,
@@ -41,7 +53,7 @@ import {
   TV_CLAIM_PICKUP_TTL_MS,
   TV_PENDING_DEVICE_TYPE,
   TV_INVITE_DEVICE_TYPE,
-  normalizePairCode,
+  normalizePairCode as normalizeBeaconPairCode,
   formatPairCode,
   pendingDeviceId,
   inviteDeviceId,
@@ -51,6 +63,9 @@ import {
   sanitizePairOrientation,
 } from '../../../src/lib/commander/tvPairing';
 
+export const PAIR_CODE_TTL_MS = 15 * 60 * 1000;
+const PAIR_CODE_RE = /^[2-9A-HJ-NP-Z]{6}$/;
+const DEVICE_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 const NETWORK_SUBKEY_LABEL = 'tv-pair-network-v1';
 const CLEANUP_AGE_MS = 20 * 60 * 1000;
 const UUID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -64,6 +79,7 @@ const SCREEN_TO_PATH = {
   announcements: '/commander/displays/announcements',
   dealers: '/commander/displays/dealers',
   leaderboard: '/commander/displays/leaderboard',
+  live_clock: '/commander/displays/live-clock',
   clock: '/commander/displays/combined',
   combined: '/commander/displays/combined',
   stream_overlay: '/commander/displays/stream-overlay',
@@ -77,6 +93,36 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+export function normalizePairCode(raw) {
+  return String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+}
+
+export function isValidPairCode(code) {
+  return PAIR_CODE_RE.test(String(code || ''));
+}
+
+export function buildPairedTargetUrl(display) {
+  if (!display || typeof display !== 'object') return '/commander/displays/waitlist';
+  const mode = String(display.display_mode || 'waitlist').trim().toLowerCase();
+  const effectiveScreen = mode === 'rotation'
+    ? (Array.isArray(display.rotation_screens) && display.rotation_screens[0]
+        ? String(display.rotation_screens[0]).trim().toLowerCase()
+        : 'waitlist')
+    : mode;
+
+  const basePath = effectiveScreen === 'clock' && display.clock_tournament_id
+    ? `/commander/tournaments/${encodeURIComponent(display.clock_tournament_id)}/clock-display`
+    : (SCREEN_TO_PATH[effectiveScreen] || '/commander/displays/waitlist');
+
+  const params = new URLSearchParams();
+  if (display.device_id) params.set('device_id', String(display.device_id));
+  if (display.venue_id) params.set('venue_id', String(display.venue_id));
+  if (effectiveScreen === 'high_hand') params.set('screen', 'high_hand');
+  if (effectiveScreen === 'clock' && !display.clock_tournament_id) params.set('layout', 'clock');
+  const qs = params.toString();
+  return qs ? `${basePath}?${qs}` : basePath;
 }
 
 function sha256Hex(value) {
@@ -372,7 +418,7 @@ async function handleDiscover(req, res) {
     if (cfg.claimed === true) continue;
     const expMs = cfg.expires_at ? Date.parse(cfg.expires_at) : 0;
     if (!Number.isFinite(expMs) || expMs <= nowMs) continue;
-    const code = normalizePairCode(cfg.pair_code);
+    const code = normalizeBeaconPairCode(cfg.pair_code);
     if (!code) continue;
 
     const matchesVenueLink = cfg.requested_venue_id !== null && cfg.requested_venue_id !== undefined
@@ -511,7 +557,7 @@ async function handleAnnounce(req, res, body) {
 }
 
 async function handlePoll(req, res, body) {
-  const code = normalizePairCode(body.code);
+  const code = normalizeBeaconPairCode(body.code);
   const pollSecret = typeof body.poll_secret === 'string' ? body.poll_secret.trim() : '';
   if (!code || !pollSecret || pollSecret.length < 16 || pollSecret.length > 128) {
     return res.status(400).json({
@@ -663,7 +709,7 @@ async function handleClaim(req, res, body) {
   if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Display')) return;
   if (denyUnlessRole(res, staff, DISPLAY_ROLES, 'Pairing A Display')) return;
 
-  const code = normalizePairCode(body.code);
+  const code = normalizeBeaconPairCode(body.code);
   if (!code) {
     return res.status(400).json({
       success: false,
@@ -1130,6 +1176,10 @@ export default async function handler(req, res) {
 
   try {
     if (req.method === 'GET') {
+      if (req.query.code !== undefined || req.query.device_id !== undefined) {
+        if (!applyRateLimit(req, res, LIMITS.auth)) return;
+        return await handlePollGet(req, res);
+      }
       if (!applyRateLimit(req, res, LIMITS.read)) return;
       return await handleDiscover(req, res);
     }
@@ -1137,19 +1187,27 @@ export default async function handler(req, res) {
     if (req.method === 'POST') {
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const action = String(body.action || '').trim().toLowerCase();
-      // Poll runs every 3s on a waiting TV, so use read limit for poll and write limit for mutations.
-      if (!applyRateLimit(req, res, action === 'poll' ? LIMITS.read : LIMITS.write)) return;
+      if (action) {
+        // Poll runs every 3s on a waiting TV, so use read limit for poll and write limit for mutations.
+        if (!applyRateLimit(req, res, action === 'poll' ? LIMITS.read : LIMITS.write)) return;
 
-      if (action === 'announce') return await handleAnnounce(req, res, body);
-      if (action === 'poll') return await handlePoll(req, res, body);
-      if (action === 'claim') return await handleClaim(req, res, body);
-      if (action === 'create_invite') return await handleCreateInvite(req, res, body);
-      if (action === 'redeem_invite') return await handleRedeemInvite(req, res, body);
+        if (action === 'announce') return await handleAnnounce(req, res, body);
+        if (action === 'poll') return await handlePoll(req, res, body);
+        if (action === 'claim') return await handleClaim(req, res, body);
+        if (action === 'create_invite') return await handleCreateInvite(req, res, body);
+        if (action === 'redeem_invite') return await handleRedeemInvite(req, res, body);
 
-      return res.status(400).json({
-        success: false,
-        error: { code: 'UNKNOWN_ACTION', message: 'Unsupported TV Pairing Action' },
-      });
+        return res.status(400).json({
+          success: false,
+          error: { code: 'UNKNOWN_ACTION', message: 'Unsupported TV Pairing Action' },
+        });
+      }
+
+      if (!applyRateLimit(req, res, LIMITS.write)) return;
+      const staff = await guardStaff(req, res);
+      if (!staff) return;
+      if (denyUnlessRole(res, staff, DISPLAY_ROLES, 'Pairing A Display')) return;
+      return await handleClaimPost(req, res, staff);
     }
 
     res.setHeader('Allow', ['GET', 'POST']);
@@ -1171,4 +1229,236 @@ export default async function handler(req, res) {
       });
     }
   }
+}
+
+async function handleClaimPost(req, res, staff) {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const code = normalizePairCode(body.code || body.pair_code);
+  if (!isValidPairCode(code)) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'INVALID_CODE', message: 'Enter The 6-Character Pairing Code Shown On The TV' },
+    });
+  }
+
+  const venueId = body.venue_id || staff.venue_id;
+  if (!venueId) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'MISSING_VENUE', message: 'Venue ID Is Required' },
+    });
+  }
+  if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Display')) return;
+
+  const rawDeviceId = typeof body.device_id === 'string' && body.device_id.trim()
+    ? body.device_id.trim()
+    : `tv-${code.toLowerCase()}`;
+  if (!DEVICE_ID_RE.test(rawDeviceId) || isInternalPairingRow({ device_id: rawDeviceId })) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'INVALID_DEVICE_ID', message: 'Invalid Device Identifier' },
+    });
+  }
+
+  const safeMode = cleanDisplayMode(body.display_mode || 'waitlist');
+  if (!safeMode) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Unknown Display Mode' },
+    });
+  }
+  const safeDeviceType = cleanDeviceType(body.device_type || 'tv') || 'tv';
+  const safeDeviceName = cleanDeviceName(body.device_name, `Wall TV ${code.slice(0, 3)}`);
+  const safeScreens = cleanRotationScreens(body.rotation_screens) || ['waitlist', 'high_hand', 'promotions'];
+  const safeInterval = Math.min(300, Math.max(5, Number(body.rotation_interval) || 30));
+
+  const rotDeg = body.rotation_deg !== undefined ? Number(body.rotation_deg) : 0;
+  if (!TV_ROTATIONS.includes(rotDeg)) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Rotation Must Be 0, 90, Or 270 Degrees' },
+    });
+  }
+  const overscanPct = body.overscan_pct !== undefined ? normalizeOverscanPct(body.overscan_pct) : 0;
+
+  let clockTournamentId = null;
+  if (body.clock_tournament_id) {
+    const tid = String(body.clock_tournament_id).trim();
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(tid)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Invalid Tournament' },
+      });
+    }
+    const { data: ev, error: evErr } = await getSupabase()
+      .from('commander_tournaments')
+      .select('id')
+      .eq('id', tid)
+      .eq('venue_id', venueId)
+      .maybeSingle();
+    if (evErr) throw evErr;
+    if (!ev) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Unavailable In This Venue' },
+      });
+    }
+    clockTournamentId = tid;
+  }
+
+  const nowIso = new Date().toISOString();
+
+  const { data: existing, error: existingErr } = await getSupabase()
+    .from('commander_table_displays')
+    .select('id, venue_id, config')
+    .eq('device_id', rawDeviceId)
+    .maybeSingle();
+
+  if (existingErr) throw existingErr;
+  if (existing && denyCrossVenue(res, staff, existing, 'Display')) return;
+
+  const baseCfg = existing?.config && typeof existing.config === 'object' && !Array.isArray(existing.config)
+    ? existing.config
+    : {};
+  const nextCfg = {
+    ...baseCfg,
+    pair_code: code,
+    paired_at: nowIso,
+    rotation_deg: normalizeTvRotation(rotDeg),
+    overscan_pct: overscanPct,
+    ...(rotDeg === 90 || rotDeg === 270 ? { orientation: 'portrait' } : {}),
+  };
+
+  if (existing) {
+    const { data: updated, error: updErr } = await getSupabase()
+      .from('commander_table_displays')
+      .update({
+        venue_id: venueId,
+        device_name: safeDeviceName,
+        device_type: safeDeviceType,
+        display_mode: safeMode,
+        rotation_screens: safeScreens,
+        rotation_interval: safeInterval,
+        clock_tournament_id: clockTournamentId,
+        config: nextCfg,
+      })
+      .eq('id', existing.id)
+      .select()
+      .maybeSingle();
+
+    if (updErr) throw updErr;
+    return res.status(200).json({
+      success: true,
+      data: { display: updated, pair_code: code, device_id: rawDeviceId },
+    });
+  }
+
+  const { data: created, error: insErr } = await getSupabase()
+    .from('commander_table_displays')
+    .insert({
+      venue_id: venueId,
+      table_id: null,
+      device_id: rawDeviceId,
+      device_name: safeDeviceName,
+      device_type: safeDeviceType,
+      display_mode: safeMode,
+      rotation_screens: safeScreens,
+      rotation_interval: safeInterval,
+      clock_tournament_id: clockTournamentId,
+      config: nextCfg,
+      is_online: false,
+      last_heartbeat: null,
+    })
+    .select()
+    .maybeSingle();
+
+  if (insErr) throw insErr;
+  return res.status(201).json({
+    success: true,
+    data: { display: created, pair_code: code, device_id: rawDeviceId },
+  });
+}
+
+async function handlePollGet(req, res) {
+  const code = normalizePairCode(req.query.code);
+  const deviceId = typeof req.query.device_id === 'string' ? req.query.device_id.trim() : '';
+
+  if (!isValidPairCode(code) || !DEVICE_ID_RE.test(deviceId)) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'INVALID_PARAMS', message: 'Valid Pairing Code And Device ID Are Required' },
+    });
+  }
+
+  const { data: row, error } = await getSupabase()
+    .from('commander_table_displays')
+    .select('*')
+    .eq('device_id', deviceId)
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!row) {
+    return res.status(200).json({ success: true, data: { paired: false } });
+  }
+
+  const cfg = row.config && typeof row.config === 'object' && !Array.isArray(row.config)
+    ? row.config
+    : {};
+  const storedCode = normalizePairCode(cfg.pair_code);
+  const pairedAtMs = Date.parse(String(cfg.paired_at || ''));
+
+  if (!storedCode || storedCode !== code || !Number.isFinite(pairedAtMs) || Date.now() - pairedAtMs > PAIR_CODE_TTL_MS) {
+    return res.status(200).json({ success: true, data: { paired: false } });
+  }
+
+  // Read venue's current credential version before burning the single-use code.
+  const verState = await readDeviceCredentialVersion(getSupabase(), row.venue_id);
+  if (verState.error) {
+    return res.status(503).json({
+      success: false,
+      error: { code: 'CREDENTIAL_UNAVAILABLE', message: 'Unable To Issue Device Credential Right Now' },
+    });
+  }
+
+  const issuedAt = Date.now();
+  const token = signDeviceCredential({
+    kind: 'kiosk',
+    venue_id: row.venue_id,
+    table_number: null,
+    version: verState.version,
+    issued_at: issuedAt,
+    pairing_id: row.device_id,
+  });
+  const expiresAt = new Date(issuedAt + DEVICE_CREDENTIAL_TTL_MS).toISOString();
+
+  // Atomically burn the single-use pair_code so it can never be replayed.
+  const burnedCfg = { ...cfg };
+  delete burnedCfg.pair_code;
+  burnedCfg.claimed_at = new Date(issuedAt).toISOString();
+
+  const { error: burnErr } = await getSupabase()
+    .from('commander_table_displays')
+    .update({
+      config: burnedCfg,
+      is_online: true,
+      last_heartbeat: new Date(issuedAt).toISOString(),
+    })
+    .eq('id', row.id)
+    .eq('venue_id', row.venue_id);
+
+  if (burnErr) throw burnErr;
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      paired: true,
+      venue_id: row.venue_id,
+      device_id: row.device_id,
+      device_name: row.device_name,
+      display_mode: row.display_mode,
+      target_url: buildPairedTargetUrl(row),
+      device_credential: token,
+      expires_at: expiresAt,
+    },
+  });
 }

@@ -540,7 +540,7 @@ export async function resolveFloorCaller(req, supabaseOrGetter) {
  * Returns a caller object carrying `venue_id` (safe for `denyCrossVenue`),
  * `role`, and `isTvDevice: true` for TV callers, or `null` after sending 401/403.
  */
-export async function guardStaffOrTvRead(req, res, supabaseOrGetter, { allowKinds = ['tv'] } = {}) {
+export async function guardStaffOrTvRead(req, res, supabaseOrGetter, { allowKinds = ['tv', 'kiosk'] } = {}) {
   const token = headerValue(req, DEVICE_CREDENTIAL_HEADER);
   if (!token) {
     const staff = await guardStaff(req, res);

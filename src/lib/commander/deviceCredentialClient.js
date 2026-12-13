@@ -56,6 +56,16 @@ export function clearDeviceCredential(venueId, tableNumber) {
   }
 }
 
+/** Store a freshly minted floor device credential (e.g. from /tv code pairing). */
+export function storeDeviceCredential(venueId, token, expiresAt = null, tableNumber = null) {
+  const key = slot(venueId, tableNumber);
+  if (!key || typeof token !== 'string' || !token.trim()) return false;
+  const all = readAll();
+  all[key] = { token: token.trim(), expires_at: expiresAt || null };
+  writeAll(all);
+  return getDeviceCredential(venueId, tableNumber) === token.trim();
+}
+
 /** Headers for a tablet poll: the device credential when this tablet is paired, else nothing. */
 export function deviceCredentialHeaders(venueId, tableNumber) {
   const token = getDeviceCredential(venueId, tableNumber);
@@ -245,12 +255,31 @@ export async function fetchWithTvCredential(url, opts, send) {
 
   if (!hasDeviceCredentialHeader(effectiveOpts.headers)) {
     let queryDeviceId = null;
-    try { queryDeviceId = new URLSearchParams(window.location?.search || '').get('device_id'); } catch { queryDeviceId = null; }
+    let queryVenueId = null;
+    try {
+      const sp = new URLSearchParams(window.location?.search || '');
+      queryDeviceId = sp.get('device_id');
+      queryVenueId = sp.get('venue_id') || sp.get('venue');
+    } catch { queryDeviceId = null; }
     const tvCred = getTvCredential(queryDeviceId) || getTvCredential(null);
     if (tvCred && tvCred.token) {
       attachedToken = tvCred.token;
       attachedDeviceId = tvCred.device_id || '';
       effectiveOpts = { ...effectiveOpts, headers: withDeviceCredentialHeader(effectiveOpts.headers, tvCred.token) };
+    } else {
+      // Fallback for Fire TVs paired via zero-typing /tv (stored as room-scoped kiosk credential).
+      let fallbackVenue = queryVenueId;
+      if (!fallbackVenue) {
+        try {
+          const saved = JSON.parse(window.localStorage.getItem('commander_paired_tv_v1') || 'null');
+          if (saved && saved.venue_id) fallbackVenue = String(saved.venue_id);
+        } catch { /* ignore */ }
+      }
+      const roomToken = fallbackVenue ? getDeviceCredential(fallbackVenue, null) : '';
+      if (roomToken) {
+        attachedToken = roomToken;
+        effectiveOpts = { ...effectiveOpts, headers: withDeviceCredentialHeader(effectiveOpts.headers, roomToken) };
+      }
     }
   }
 

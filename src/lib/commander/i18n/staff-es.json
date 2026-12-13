@@ -13929,5 +13929,21 @@
   "Loaded {{1}} For Comps": "Se Cargó {{1}} Para Comps",
   "Member Card Not Found": "Tarjeta De Miembro No Encontrada",
   "Could Not Verify Member Card": "No Se Pudo Verificar La Tarjeta Del Miembro",
-  "Loaded {{1}} For Time Session": "Se Cargó {{1}} Para Sesión De Tiempo"
+  "Loaded {{1}} For Time Session": "Se Cargó {{1}} Para Sesión De Tiempo",
+  "Identify Flash Sent To {{1}}": "Señal De Identificación Enviada A {{1}}",
+  "Fire TV": "Televisor Fire TV",
+  "Windowed": "En Ventana",
+  "Awake": "Activo",
+  "Identify TV": "Identificar TV",
+  "Identify {{1}}": "Identificar {{1}}",
+  "TV Rotation": "Rotación De TV",
+  "0° Normal": "0° Estándar",
+  "90° CW": "90° Horario",
+  "270° CCW": "270° Antihorario",
+  "{{1}} Rotation Set To {{2}}": "Rotación De {{1}} Configurada En {{2}}",
+  "Rotate {{1}} {{2}}": "Rotar {{1}} {{2}}",
+  "Overscan Inset": "Margen De Sobreescaneo",
+  "Overscan Safe Area For {{1}}": "Área Segura De Sobreescaneo Para {{1}}",
+  "{{1}} Overscan Set To {{2}}%": "Sobreescaneo De {{1}} Configurado En {{2}}%",
+  "0% Default": "0% Predeterminado"
 }
