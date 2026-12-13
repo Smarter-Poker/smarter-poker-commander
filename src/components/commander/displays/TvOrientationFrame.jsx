@@ -8,13 +8,22 @@
  * layouts with 18px+ typography and zero horizontal overflow at 1080x1920.
  */
 import { normalizeTvOrientation } from '../../../lib/commander/displayPrefs';
+import { useBurnInOrbiter } from '../../../lib/commander/tvScreen';
 
-export default function TvOrientationFrame({ orientation = 'landscape', className = '', children }) {
+export default function TvOrientationFrame({
+  orientation = 'landscape',
+  disableOrbiter = false,
+  className = '',
+  children,
+}) {
   const mode = normalizeTvOrientation(orientation);
   const isPortrait = mode === 'portrait';
+  const orbiter = useBurnInOrbiter({ enabled: !disableOrbiter });
   return (
     <div
       data-tv-orientation={mode}
+      data-tv-orbiter={orbiter.active ? `${orbiter.x},${orbiter.y}` : 'off'}
+      style={orbiter.style}
       className={`${isPortrait ? 'cmd-tv-portrait' : 'cmd-tv-landscape'} ${className}`.trim()}
     >
       {children}

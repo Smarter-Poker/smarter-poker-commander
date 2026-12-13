@@ -14,16 +14,22 @@ import {
   USB_PRINTER_FILTERS,
   SILENT_AUTOPRINT_KEY,
   LAN_PRINTER_STORAGE_KEY,
+  SYSTEM_PRINTER_STORAGE_KEY,
   identifyThermalPrinter,
   buildEscPosReceipt,
   buildStarGraphicReceipt,
   isSilentAutoPrintEnabled,
   setSilentAutoPrintEnabled,
   isDesktopLanPrintingAvailable,
+  isDesktopSilentPrintAvailable,
   discoverLanPrinters,
   connectLanPrinter,
   getSavedLanPrinter,
   clearSavedLanPrinter,
+  getSavedSystemPrinter,
+  setSavedSystemPrinter,
+  listDesktopSystemPrinters,
+  printHtmlSilentlyViaDesktop,
   connectThermalPrinter,
   tryReconnectThermalPrinter,
   disconnectThermalPrinter,
@@ -439,6 +445,91 @@ describe('Star TSP100III WebUSB recognition & Star Graphic Mode encoder', () => 
     expect(scanRes.printers[0].host).toBe('192.168.1.50');
     clearSavedLanPrinter();
     expect(getSavedLanPrinter()).toBeNull();
+  });
+
+  it('connectThermalPrinter auto-uses Router/LAN discovery inside Desktop (skipping office printers) and autoPrintReceipt uses zero-dialog printSilent fallback', async () => {
+    const discover = vi.fn(async () => ({
+      ok: true,
+      printers: [
+        {
+          host: '192.168.0.210',
+          port: 9100,
+          name: 'Brother QL-820NWB',
+          manufacturer: 'Brother',
+          protocol: 'escpos',
+          isStarTsp100: false,
+          isThermalReceiptPrinter: false,
+        },
+        {
+          host: '192.168.0.88',
+          port: 9100,
+          name: 'Star TSP100III (TSP143IIILAN)',
+          manufacturer: 'Star Micronics',
+          protocol: 'star-graphic',
+          isStarTsp100: true,
+          isThermalReceiptPrinter: true,
+        },
+      ],
+      scannedSubnets: ['192.168.0.0/24', '10.1.10.0/24'],
+      durationMs: 31,
+    }));
+    const probe = vi.fn(async (host, port) => ({
+      ok: true,
+      reachable: true,
+      printer: { host, port, name: 'Star TSP100III (TSP143IIILAN)', protocol: 'star-graphic', isStarTsp100: true, isThermalReceiptPrinter: true },
+    }));
+    const printRaw = vi.fn(async () => ({ ok: true, printed: true, bytesWritten: 4000 }));
+    const listSystemPrinters = vi.fn(async () => ({
+      ok: true,
+      printers: [
+        { name: 'Star_TSP143III', displayName: 'Star TSP100III', isDefault: false, isStarTsp100: true, isThermalReceiptPrinter: true },
+        { name: 'Brother_QL_820NWB', displayName: 'Brother QL-820NWB', isDefault: true, isStarTsp100: false, isThermalReceiptPrinter: false },
+      ],
+    }));
+    const printSilent = vi.fn(async (html, deviceName) => ({
+      ok: true,
+      printed: true,
+      deviceName: deviceName || '',
+    }));
+    globalThis.window.clubCommanderLanPrinter = { discover, probe, printRaw, listSystemPrinters, printSilent };
+    setMockNavigator({});
+
+    expect(isDesktopSilentPrintAvailable()).toBe(true);
+
+    // Calling connectThermalPrinter() with no args (as Cashier/Kiosk/Members/PrintStation do) picks Star LAN over Brother!
+    const conn = await connectThermalPrinter({ extraSubnets: ['10.1.10'] });
+    expect(conn.connected).toBe(true);
+    expect(conn.transport).toBe('lan');
+    expect(conn.host).toBe('192.168.0.88');
+    expect(conn.protocol).toBe('star-graphic');
+    expect(discover).toHaveBeenCalledWith({ extraSubnets: ['10.1.10'] });
+
+    // Disconnect & forget LAN -> HTML-only autoPrintReceipt (e.g. QR Member Card / W-2G) uses Desktop zero-dialog printSilent targeting Star OS printer!
+    await disconnectThermalPrinter({ forgetLan: true });
+    const osList = await listDesktopSystemPrinters();
+    expect(osList.printers).toHaveLength(2);
+    const silentRes = await autoPrintReceipt({
+      html: '<!DOCTYPE html><html><body><div>QR Member Card</div></body></html>',
+      thermalReceipts: [],
+      title: 'Member Club Card',
+    });
+    expect(silentRes.printed).toBe(true);
+    expect(silentRes.method).toBe('desktop-silent');
+    expect(silentRes.deviceName).toBe('Star_TSP143III');
+    expect(printSilent).toHaveBeenCalledWith(
+      '<!DOCTYPE html><html><body><div>QR Member Card</div></body></html>',
+      'Star_TSP143III'
+    );
+
+    // Saved system printer override persists and is honored
+    setSavedSystemPrinter('Brother_QL_820NWB');
+    expect(getSavedSystemPrinter()).toBe('Brother_QL_820NWB');
+    expect(globalThis.window.localStorage.getItem(SYSTEM_PRINTER_STORAGE_KEY)).toBe('Brother_QL_820NWB');
+    const overrideRes = await printHtmlSilentlyViaDesktop('<html><body>Override</body></html>');
+    expect(overrideRes.printed).toBe(true);
+    expect(overrideRes.deviceName).toBe('Brother_QL_820NWB');
+    setSavedSystemPrinter('');
+    expect(getSavedSystemPrinter()).toBe('');
   });
 });
 

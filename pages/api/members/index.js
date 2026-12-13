@@ -199,13 +199,38 @@ async function handleList(req, res, staff) {
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 
+  // Resolve live Smarter.Poker avatars for linked members so profile photo
+  // changes made on Smarter.Poker appear automatically in Club Commander.
+  const linkedUserIds = [...new Set((members || []).map((m) => m.user_id).filter(Boolean))];
+  const avatarByUserId = new Map();
+  if (linkedUserIds.length > 0) {
+    const { data: linkedProfs, error: avatarErr } = await getSupabase()
+      .from('profiles')
+      .select('id, avatar_url')
+      .in('id', linkedUserIds);
+    if (avatarErr) {
+      console.warn('[members/index] linked avatar lookup warning:', avatarErr.message || avatarErr);
+    } else {
+      for (const p of linkedProfs || []) {
+        if (p?.id && p?.avatar_url) avatarByUserId.set(String(p.id), p.avatar_url);
+      }
+    }
+  }
+
   // date_of_birth, id_number, id_type, id_state, id_expiry and address go to
   // the desk roles only (memberPrivacy.js, 2026-12-10); MemberDetailPanel
   // leaves a field it was not sent out of its save, so nothing is wiped.
   return res.status(200).json({
     success: true,
     data: {
-      members: (members || []).map((m) => memberRowFor(staff, m)),
+      members: (members || []).map((m) => {
+        const clean = memberRowFor(staff, m);
+        const liveAvatar = m.user_id ? avatarByUserId.get(String(m.user_id)) || null : null;
+        return {
+          ...clean,
+          effective_photo_url: liveAvatar || clean.photo_url || null,
+        };
+      }),
       total: count || 0,
       page: pageNum,
       limit,

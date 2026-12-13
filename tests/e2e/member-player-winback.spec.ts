@@ -85,6 +85,53 @@ test('Members directory Linked/Unlinked filter, badges, and Add Member profile p
             : allMembers;
         return route.fulfill({ headers, json: { success: true, data: { members: filtered, total: filtered.length } } });
       }
+      if (path === '/membership-plans') {
+        return route.fulfill({
+          headers,
+          json: {
+            success: true,
+            data: {
+              plans: [
+                { id: '22222222-2222-4222-8222-222222222222', venue_id: VENUE_ID, tier: 'monthly', name: 'Monthly Membership', description: '30-Day Access Pass', price_monthly: 25, is_active: true, sort_order: 0 },
+              ],
+            },
+          },
+        });
+      }
+      if (path === '/members/enroll' && route.request().method() === 'POST') {
+        const body = route.request().postDataJSON() || {};
+        createBodies.push(body);
+        const created = {
+          id: '33333333-3333-4333-8333-333333333333',
+          venue_id: VENUE_ID,
+          member_number: 'ACH-00003',
+          qr_code: 'CMD-990001-3',
+          membership_status: 'active',
+          membership_tier: 'monthly',
+          time_balance_minutes: 0,
+          comp_balance: 0,
+          ...body,
+        };
+        return route.fulfill({
+          status: 201,
+          headers,
+          json: {
+            success: true,
+            data: {
+              member: created,
+              transaction: { id: 'tx-wb-1', venue_id: VENUE_ID, type: 'membership', amount: 25, payment_method: 'cash', created_at: new Date().toISOString() },
+              plan_name: 'Monthly Membership',
+              expires_at: new Date(Date.now() + 30 * 864e5).toISOString(),
+              amount_due: 25,
+              amount_collected: 25,
+              change_due: 0,
+              cashier_name: 'Desk Staff',
+              venue_name: 'Austin Card House',
+              account_link: { status: 'linked_existing', email_sent: true },
+            },
+          },
+        });
+      }
       if (path === '/members' && route.request().method() === 'POST') {
         const body = route.request().postDataJSON() || {};
         createBodies.push(body);
@@ -107,7 +154,7 @@ test('Members directory Linked/Unlinked filter, badges, and Add Member profile p
             success: true,
             data: {
               profiles: [
-                { id: USER_NEW, username: 'river_queen', display_name: 'River Queen', full_name: 'Renee Player', avatar_url: null, linked_member: null },
+                { id: USER_NEW, username: 'river_queen', display_name: 'River Queen', full_name: 'Renee Player', display_full_name: 'Renee Player', birth_month_year: 'May 1991', avatar_url: null, linked_member: null },
               ],
             },
           },
@@ -144,17 +191,23 @@ test('Members directory Linked/Unlinked filter, badges, and Add Member profile p
   await dialog.getByPlaceholder('Smith').fill('River');
   await dialog.getByRole('button', { name: /Next/i }).click();
 
+  await dialog.locator('input[type="email"]').fill('renee.river@example.com');
+  await dialog.locator('input[type="tel"]').fill('(512) 555-0144');
+
   const picker = dialog.getByTestId('add-member-profile-picker');
   await expect(picker).toBeVisible();
   await picker.getByLabel('Search Smarter.Poker Player Accounts').fill('river');
-  await expect(picker.getByText('River Queen')).toBeVisible();
+  await expect(picker.getByText('Renee Player')).toBeVisible();
+  await expect(picker.getByText('Born May 1991')).toBeVisible();
   await picker.getByRole('button', { name: 'Link Account' }).click();
   await expect(picker.getByText('Linked', { exact: true })).toBeVisible();
 
   await dialog.getByRole('button', { name: /Next/i }).click();
+  await dialog.getByTestId('membership-plan-option-monthly').click();
   await dialog.getByRole('button', { name: /Next/i }).click();
-  await expect(dialog.getByText(/River Queen/)).toBeVisible();
-  await dialog.getByRole('button', { name: 'Create Member' }).click();
+  await expect(dialog.getByText(/Renee Player/)).toBeVisible();
+  await dialog.getByLabel('Employee PIN').fill('4321');
+  await dialog.getByRole('button', { name: /Confirm Payment & Create Account/i }).click();
 
   await expect.poll(() => createBodies.length).toBe(1);
   expect(createBodies[0].user_id).toBe(USER_NEW);
