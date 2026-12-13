@@ -9,7 +9,8 @@
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
-import { Lock, Unlock, Users, Armchair, ScanLine, Camera, Loader2, Delete, AlertTriangle, Sparkles } from 'lucide-react';
+import { Lock, Unlock, Users, Armchair, ScanLine, Camera, Loader2, Delete, AlertTriangle, Sparkles, Monitor } from 'lucide-react';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
@@ -27,7 +28,6 @@ import TvDisplayShell from '../../../src/components/commander/displays/TvDisplay
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { requestFullscreenForTv } from '../../../src/lib/commander/tvViewportFit';
-import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 const sp = seatScale(1100);
 const TABLES_PER_PAGE = 20;
@@ -172,6 +172,7 @@ export default function TablesDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-displays-tables'); }, []);
   const router = useRouter();
   const isPreview = router.query.preview === '1';
+  const isTvMode = router.query.tv === '1' || router.query.tv === 'true';
   const isOverlay = router.query.overlay === '1' || router.query.overlay === 'true';
   const overlayConfig = useMemo(() => ({
     tableNumber: router.query.table ? Number(router.query.table) : null,
@@ -1604,6 +1605,22 @@ export default function TablesDisplay() {
             </div>
           </div>
           <div className="flex items-center gap-4">
+            {isPreview && !isTvMode && (
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const href = venueId
+                    ? `/commander/displays/floor-wallboard?preview=1&venue_id=${encodeURIComponent(venueId)}`
+                    : '/commander/displays/floor-wallboard?preview=1';
+                  router.push(href).catch(() => {});
+                }}
+                style={{ minHeight: 44, padding: '0 16px', gap: 8, fontSize: 18, fontWeight: 700, color: '#F2F7FF' }}
+              >
+                <Monitor className="w-5 h-5" aria-hidden="true" /> Pit Boss Wallboard
+              </SatinButton>
+            )}
             <p className="text-lg text-[#DCE8F5]">Tap A Table To Lock Display</p>
             <p className="text-3xl font-mono font-bold tabular-nums">
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}

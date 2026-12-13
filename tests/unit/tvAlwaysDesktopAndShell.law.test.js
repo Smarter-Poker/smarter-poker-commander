@@ -165,7 +165,7 @@ describe('TvDisplayShell Parity, Zero Direct-TV Chrome & Runtime Guards', () => 
 
     const wb = read('pages/commander/displays/floor-wallboard.js');
     expect(wb).toContain('const isPreview = router.query.preview === \'1\';');
-    expect(wb).toMatch(/\{isPreview && \(\s*<SatinButton[\s\S]*?Back To Floor Map/);
+    expect(wb).toMatch(/\{isPreview && (!isTvMode && )?\(\s*<SatinButton[\s\S]*?Back To Floor Map/);
 
     const lb = read('pages/commander/displays/leaderboard.js');
     expect(lb).toMatch(/\{isPreview && \(\s*<div[\s\S]*?<SatinChip[\s\S]*?Room Boards[\s\S]*?POY Standings/);
