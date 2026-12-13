@@ -40,6 +40,8 @@ import { playSoundPack, playTone } from '../../../../src/lib/commander/soundEngi
 import { isWithinTvQuietHours, isTvSecondaryAudioMuted, resolveTvVoicePolicy } from '../../../../src/lib/commander/tvAudio';
 import { useVenueBilingualMode } from '../../../../src/lib/commander/tvBilingual';
 import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
+import { getGameVariantLabel } from '../../../../src/components/commander/tournaments/tournamentTemplates';
+import { getActiveMixedGame, formatTournamentCurrency, getMilestoneAnnouncement } from '../../../../src/lib/commander/tournamentAnalytics';
 import {
   DEFAULT_ANNOUNCER_VOICE,
   ANNOUNCER_VOICE_EVENT,
@@ -176,11 +178,15 @@ export function lateRegCloseDate(blindStructure, currentLevelIdx, remainingSecon
 
 export function formatAnteLabel(row) {
   const ante = Number(row?.ante) || 0;
-  if (ante <= 0) return '';
+  const bringIn = Number(row?.bring_in ?? row?.bringIn) || 0;
   const bb = Number(row?.big_blind ?? row?.bigBlind) || 0;
-  return bb > 0 && ante === bb
-    ? `BBA ${ante.toLocaleString()}`
-    : `Ante ${ante.toLocaleString()}`;
+  const antePart = ante <= 0
+    ? ''
+    : (bb > 0 && ante === bb ? `BBA ${ante.toLocaleString()}` : `Ante ${ante.toLocaleString()}`);
+  if (bringIn > 0) {
+    return antePart ? `${antePart} · Bring-In ${bringIn.toLocaleString()}` : `Bring-In ${bringIn.toLocaleString()}`;
+  }
+  return antePart;
 }
 
 export function formatColorUpLabel(raw) {
@@ -1167,6 +1173,49 @@ export default function ClockDisplay() {
     return () => { if (handTimerRef.current) clearInterval(handTimerRef.current); };
   }, [handTimerActive, handTimerSeconds, playAlert, preset]);
 
+  // Room PA voice announcement for template milestones (Dinner Break, Bag & Tag, Color Up, Late Reg Closing).
+  // Kept unconditionally above all early returns to obey React's Rules of Hooks.
+  const lastSpokenCueRef = useRef(null);
+  useEffect(() => {
+    const tObj = data?.tournament;
+    if (!tObj || tObj.id !== id) return;
+    const mutedNow = Boolean(isMuted || mutedParam || previewParam || isTvSecondaryAudioMuted(deviceConfig));
+    const voiceEnabledNow = Boolean(
+      !mutedNow && (voiceOverride !== null ? voiceOverride : (voiceParam || preset?.display_options?.voice_announcements))
+    );
+    if (!voiceEnabledNow) return;
+    const structure = parseBlinds(tObj.blind_structure);
+    const lvlIdx = data?.clock?.current_level || 0;
+    const rowNow = structure[lvlIdx] || null;
+    const playLvl = data?.clock?.display_level ?? (structure.length
+      ? structure.slice(0, lvlIdx + 1).filter(l => !l.is_break).length
+      : lvlIdx + 1);
+    const cue = getMilestoneAnnouncement({
+      currentRow: rowNow,
+      nextRow: structure[lvlIdx + 1] || null,
+      secondsRemaining: seconds ?? data?.clock?.clock_state?.remaining_seconds ?? 0,
+      currentPlayLevel: playLvl,
+      lateRegLevels: Number(tObj.late_registration_levels) || 0,
+      flightLabel: tObj.flight_label || tObj.settings?.flight_label || '',
+    });
+    if (!cue?.spokenText) return;
+    const cueKey = `${lvlIdx}:${cue.type}`;
+    if (lastSpokenCueRef.current === cueKey) return;
+    lastSpokenCueRef.current = cueKey;
+    const voiceFromQ = typeof router.query.voice_id === 'string' ? router.query.voice_id : null;
+    const voiceIdNow = normalizeAnnouncerVoice(
+      announcerVoiceOverride || voiceFromQ || preset?.display_options?.announcer_voice || localAnnouncerVoice
+    );
+    announceCustom(cue.spokenText, {
+      voiceEnabled: true,
+      muted: mutedNow,
+      voiceId: voiceIdNow,
+    });
+  }, [
+    data, id, seconds, isMuted, mutedParam, previewParam, deviceConfig,
+    voiceOverride, voiceParam, preset, announcerVoiceOverride, router.query.voice_id, localAnnouncerVoice,
+  ]);
+
   // Clock action handler - returns true on success/409, false on failure
   const clockAction = async (action, skipSecondsOverride = false, extraBody = {}) => {
     if (!id || actionLoading || previewParam || isPublicMode || router.query.device_id || loadError || data?.tournament?.id !== id) return false;
@@ -1456,6 +1505,38 @@ export default function ClockDisplay() {
   const pauseReasonDisplay = clockState.status === 'paused' && !isBreak && !['scheduled', 'registration', 'registering'].includes(t.status)
     ? (clockState.pause_reason || clock.pauseReason || null)
     : null;
+
+  const tSettings = asObject(t.settings);
+  const gameVariant = tSettings.game_variant || t.variant || 'nlh';
+  const clockCurrency = tSettings.currency || 'USD';
+  const flightLabel = t.flight_label || tSettings.flight_label || null;
+  const tableMax = tSettings.table_max || 9;
+  const shotClockCfg = tSettings.shot_clock?.enabled ? tSettings.shot_clock : null;
+  const mixedGameInfo = getActiveMixedGame(gameVariant, Math.max(0, (currentLevel || 1) - 1));
+  const mysteryEnvelopes = asArray(tSettings.mystery_bounty?.tiers?.length ? tSettings.mystery_bounty.tiers : tSettings.mystery_bounty_envelopes);
+  const mysteryTopRemaining = mysteryEnvelopes.reduce((max, tier) => {
+    const total = Number(tier?.total_count ?? tier?.count) || 0;
+    const drawn = Number(tier?.drawn_count ?? tier?.drawn) || 0;
+    const rem = Math.max(0, total - drawn);
+    return rem > 0 ? Math.max(max, Number(tier?.amount) || 0) : max;
+  }, 0);
+  const currentIsDinnerBreak = Boolean(currentRow?.is_dinner_break) || /dinner/i.test(String(currentRow?.label || ''));
+  const currentIsDayBreak = Boolean(currentRow?.is_day_break) || /bag\s*&\s*tag|end\s+of\s+day/i.test(String(currentRow?.label || ''));
+
+  const breakBannerStatus = currentIsDayBreak
+    ? `END OF DAY${flightLabel ? ` (${flightLabel.toUpperCase()})` : ''} - BAG & TAG`
+    : currentIsDinnerBreak
+      ? 'DINNER BREAK'
+      : (manualBreakSeconds != null ? 'BREAK - PLAY RESUMES IN' : tr('BREAK'));
+
+  const showMetaStrip = Boolean(
+    (gameVariant && gameVariant !== 'nlh')
+    || flightLabel
+    || tableMax !== 9
+    || shotClockCfg
+    || mixedGameInfo
+    || mysteryTopRemaining > 0
+  );
 
   return (
     <>
@@ -1770,6 +1851,28 @@ export default function ClockDisplay() {
           />
         </div>
 
+        {/* ===== EVENT META STRIP (VARIANT / FLIGHT / MIXED ROTATION / SHOT CLOCK / MYSTERY BOUNTY) ===== */}
+        {showMetaStrip && (
+          <div style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 14,
+            padding: '6px 18px', background: 'rgba(10, 24, 41, 0.88)', borderBottom: '1px solid rgba(16, 84, 174, 0.45)',
+            fontSize: 14, fontWeight: 700, color: '#F2F7FF', letterSpacing: '0.04em'
+          }}>
+            <span>{getGameVariantLabel(gameVariant)}</span>
+            {flightLabel && <span>· {flightLabel}</span>}
+            {tableMax !== 9 && <span>· {tableMax}-Max</span>}
+            {mixedGameInfo && (
+              <span>· Now Playing: {mixedGameInfo.current.label} (Next: {mixedGameInfo.next.code})</span>
+            )}
+            {shotClockCfg && (
+              <span>· {shotClockCfg.seconds || 30}s Shot Clock{shotClockCfg.time_bank_chips > 0 ? ` (${shotClockCfg.time_bank_chips} Time Banks)` : ''}</span>
+            )}
+            {mysteryTopRemaining > 0 && (
+              <span>· Top Mystery Bounty Remaining: {formatTournamentCurrency(mysteryTopRemaining, clockCurrency)}</span>
+            )}
+          </div>
+        )}
+
         {/* ===== FULL-WIDTH CUSTOM ANNOUNCEMENT TICKER ===== */}
         {messageActive && (
           <div
@@ -1841,12 +1944,14 @@ export default function ClockDisplay() {
         {activeScreen === SCREENS.CLOCK && (
           <TournamentClockBoard
             countdown={formatClock(displaySeconds)} level={currentLevel}
-            status={isH4H ? tr('HAND FOR HAND') : isBreak ? (manualBreakSeconds != null ? 'BREAK - PLAY RESUMES IN' : tr('BREAK')) : clockState.status === 'paused' && !['scheduled', 'registration', 'registering'].includes(t.status) ? tr('PAUSED') : null}
+            status={isH4H ? tr('HAND FOR HAND') : (isBreak || currentRow?.is_break) ? breakBannerStatus : clockState.status === 'paused' && !['scheduled', 'registration', 'registering'].includes(t.status) ? tr('PAUSED') : null}
             statusDetail={pauseReasonDisplay}
             registration={['scheduled', 'registration', 'registering'].includes(t.status) && clockState.status !== 'running'
               ? tr('Registration Open') : t.late_registration_levels > 0 ? (stats.late_reg_open ? tr('Late Reg Open') : tr('Late Reg Closed')) : null}
             totalEntries={totalEntries} playersRemaining={playersIn} averageStack={avgStack} totalChips={totalChips}
-            blinds={`${(blinds.small_blind || 0).toLocaleString()} / ${(blinds.big_blind || 0).toLocaleString()}`}
+            blinds={Number(blinds.big_bet || currentRow?.big_bet) > 0
+              ? `${Number(blinds.small_bet || currentRow?.small_bet || blinds.big_blind || 0).toLocaleString()} / ${Number(blinds.big_bet || currentRow?.big_bet || 0).toLocaleString()} Limits`
+              : `${(blinds.small_blind || 0).toLocaleString()} / ${(blinds.big_blind || 0).toLocaleString()}`}
             ante={formatAnteLabel(blinds)} onTimerClick={toggleControls}
             progress={(currentRow?.duration || currentRow?.duration_minutes) > 0 ? 100 * (1 - displaySeconds / ((currentRow.duration || currentRow.duration_minutes) * 60)) : 0}
             nextRoundTitle={nextBlinds.is_break ? tr('Next Round') : tr('Next Level')}

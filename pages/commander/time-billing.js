@@ -43,7 +43,7 @@ import { hasRole, CASHIER_ROLES, MANAGER_ROLES } from '../../src/lib/commander/r
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import { buildTimeBillingThermalPayload } from '../../src/lib/commander/timeBillingReceipt';
 import { autoPrintReceipt, receiptLogoHtml } from '../../src/lib/commander/receiptTemplates';
 import useClientNow from '../../src/hooks/useClientNow';
@@ -1816,84 +1816,104 @@ export default function TimeBilling() {
 
       {/* PIN KEYPAD MODAL */}
       {pinStep && (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 p-4">
-          <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] p-5 w-full max-w-xs">
-            <div className="flex items-center justify-between mb-1">
-              <h3 className="text-base font-bold text-white">Enter Staff PIN</h3>
-              <button
-                onClick={() => { pinDigitsRef.current = ''; setPinStep(false); setPinDigits(''); setPinError(''); setPendingAction(null); }}
-                className="p-1 text-[#BDD0E2]"
-                aria-label="Close PIN Modal"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <p className="text-[11px] text-[#BDD0E2] mb-4">
-              {pendingAction?.type === 'stop' ? 'Authorize Stopping This Session' : 'Authorize This Payment'}
-            </p>
-            <div className="flex justify-center gap-2.5 mb-4">
-              {[0, 1, 2, 3, 4, 5].map(i => (
-                <div
-                  key={i}
-                  className={`w-4 h-4 rounded-full border ${
-                    i < pinDigits.length
-                      ? 'bg-[#0C55C0] border-[#1054AE]'
-                      : i < 4
-                        ? 'bg-[#132A42] border-[#5A7590]'
-                        : 'bg-[#040D18] border-[#445E77]/60'
-                  }`}
-                />
-              ))}
-            </div>
-            {pinError && <p role="alert" className="text-center text-xs text-[#EF4444] mb-3">{pinError}</p>}
-            <div className="grid grid-cols-3 gap-2">
-              {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => (
-                <SatinButton
-                  key={n}
-                  variant="secondary"
-                  onClick={() => handlePinDigit(String(n))}
-                  disabled={pinVerifying}
-                  className="py-3 text-lg font-bold justify-center"
-                >
-                  {n}
-                </SatinButton>
-              ))}
+        <SatinDialog
+          id="time-billing-pin-authorize"
+          open
+          onDismiss={() => {
+            if (pinVerifyingRef.current) return;
+            pinDigitsRef.current = '';
+            setPinStep(false);
+            setPinDigits('');
+            setPinError('');
+            setPendingAction(null);
+          }}
+          disableEscape={pinVerifying}
+          labelledBy="time-billing-pin-title"
+          sheetClassName="w-full max-w-xs p-5"
+        >
+          <div className="flex items-center justify-between mb-1">
+            <h3 id="time-billing-pin-title" className="text-base font-bold text-white">Enter Staff PIN</h3>
+            <button
+              type="button"
+              onClick={() => {
+                if (pinVerifyingRef.current) return;
+                pinDigitsRef.current = '';
+                setPinStep(false);
+                setPinDigits('');
+                setPinError('');
+                setPendingAction(null);
+              }}
+              className="p-1 text-[#BDD0E2]"
+              aria-label="Close PIN Modal"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+          <p className="text-[11px] text-[#BDD0E2] mb-4">
+            {pendingAction?.type === 'stop' ? 'Authorize Stopping This Session' : 'Authorize This Payment'}
+          </p>
+          <div className="flex justify-center gap-2.5 mb-4">
+            {[0, 1, 2, 3, 4, 5].map(i => (
+              <div
+                key={i}
+                className={`w-4 h-4 rounded-full border ${
+                  i < pinDigits.length
+                    ? 'bg-[#0C55C0] border-[#1054AE]'
+                    : i < 4
+                      ? 'bg-[#132A42] border-[#5A7590]'
+                      : 'bg-[#040D18] border-[#445E77]/60'
+                }`}
+              />
+            ))}
+          </div>
+          {pinError && <p role="alert" className="text-center text-xs text-[#EF4444] mb-3">{pinError}</p>}
+          <div className="grid grid-cols-3 gap-2">
+            {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => (
               <SatinButton
-                variant="ghost"
-                onClick={() => { pinDigitsRef.current = ''; setPinDigits(''); setPinError(''); }}
-                disabled={pinVerifying}
-                className="py-3 text-xs font-medium justify-center"
-              >
-                Clear
-              </SatinButton>
-              <SatinButton
+                key={n}
                 variant="secondary"
-                onClick={() => handlePinDigit('0')}
+                onClick={() => handlePinDigit(String(n))}
                 disabled={pinVerifying}
                 className="py-3 text-lg font-bold justify-center"
               >
-                0
+                {n}
               </SatinButton>
-              <SatinButton
-                variant="ghost"
-                onClick={() => { const next = pinDigitsRef.current.slice(0, -1); pinDigitsRef.current = next; setPinDigits(next); setPinError(''); }}
-                disabled={pinVerifying}
-                className="py-3 text-xs font-medium justify-center"
-              >
-                Del
-              </SatinButton>
-            </div>
+            ))}
             <SatinButton
-              variant="primary"
-              onClick={() => verifyPinAndExecute(pinDigits)}
-              disabled={pinVerifying || pinDigits.length < 4 || pinDigits.length > 6}
-              className="w-full mt-3 py-2.5 text-sm font-bold justify-center disabled:opacity-50"
+              variant="ghost"
+              onClick={() => { pinDigitsRef.current = ''; setPinDigits(''); setPinError(''); }}
+              disabled={pinVerifying}
+              className="py-3 text-xs font-medium justify-center"
             >
-              Confirm PIN
+              Clear
             </SatinButton>
-            {pinVerifying && <div className="flex justify-center mt-3"><Loader2 className="w-5 h-5 text-[#F2F7FF] animate-spin" /></div>}
+            <SatinButton
+              variant="secondary"
+              onClick={() => handlePinDigit('0')}
+              disabled={pinVerifying}
+              className="py-3 text-lg font-bold justify-center"
+            >
+              0
+            </SatinButton>
+            <SatinButton
+              variant="ghost"
+              onClick={() => { const next = pinDigitsRef.current.slice(0, -1); pinDigitsRef.current = next; setPinDigits(next); setPinError(''); }}
+              disabled={pinVerifying}
+              className="py-3 text-xs font-medium justify-center"
+            >
+              Del
+            </SatinButton>
           </div>
-        </div>
+          <SatinButton
+            variant="primary"
+            onClick={() => verifyPinAndExecute(pinDigits)}
+            disabled={pinVerifying || pinDigits.length < 4 || pinDigits.length > 6}
+            className="w-full mt-3 py-2.5 text-sm font-bold justify-center disabled:opacity-50"
+          >
+            Confirm PIN
+          </SatinButton>
+          {pinVerifying && <div className="flex justify-center mt-3"><Loader2 className="w-5 h-5 text-[#F2F7FF] animate-spin" /></div>}
+        </SatinDialog>
       )}
 
       {/* TOAST */}
