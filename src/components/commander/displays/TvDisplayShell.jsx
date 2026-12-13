@@ -13,7 +13,7 @@
  *  - Subtle audio autoplay-suspended pill shown ONLY when opt-in TV audio is
  *    enabled for this device and Web Audio is suspended until a gesture.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Head from 'next/head';
 import { Volume2, Tv } from 'lucide-react';
@@ -29,6 +29,9 @@ import {
 } from '../../../lib/commander/displayPrefs';
 import { getTvAudioPrefs, isTvSecondaryAudioMuted } from '../../../lib/commander/tvAudio';
 import { useTvRealtime } from '../../../lib/commander/tvRealtime';
+import { applyTvStageFitToElements } from '../../../lib/commander/tvViewportFit';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const TvTakeoverOverlay = dynamic(() => import('./TvTakeoverOverlay'), { ssr: false });
 const TvEmergencyOverlay = dynamic(() => import('./TvEmergencyOverlay'), { ssr: false });
@@ -81,6 +84,24 @@ export default function TvDisplayShell({
     () => resolveRemoteDisplayPrefs(deviceConfig, localDisplayPrefs),
     [deviceConfig, localDisplayPrefs]
   );
+
+  // Synchronously size and scale the `_app.js` TV stage BEFORE the first paint
+  // and BEFORE child useEffect/ResizeObserver hooks run (e.g. Waitlist row/page
+  // calculation), preventing cold-boot layout jumps while the dynamic
+  // `TvViewportFitController` chunk finishes loading.
+  useIsomorphicLayoutEffect(() => {
+    if (disabled || typeof document === 'undefined' || typeof window === 'undefined') return;
+    const viewportEl = document.querySelector('[data-tv-stage-viewport]');
+    const canvasEl = document.querySelector('[data-tv-stage-canvas]');
+    if (!viewportEl || !canvasEl) return;
+    applyTvStageFitToElements({
+      viewportEl,
+      canvasEl,
+      orientation,
+      isPreview,
+      userAgent: window.navigator?.userAgent || '',
+    });
+  }, [disabled, orientation, isPreview]);
 
   // Periodic OLED burn-in shift step ONLY when burnInShift is enabled
   const [shiftStep, setShiftStep] = useState(0);

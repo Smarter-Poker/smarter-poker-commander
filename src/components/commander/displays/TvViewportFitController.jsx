@@ -22,11 +22,12 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { Maximize2 } from 'lucide-react';
 import {
-  computeTvViewportFit,
+  applyTvStageFitToElements,
   isFullscreenActive,
   isFullscreenTriggerKey,
   isPreviewQuery,
   isTvBrowserUserAgent,
+  readLiveTvViewportSize,
   requestElementFullscreen,
   shouldSkipGestureFullscreenTarget,
   supportsFullscreenApi,
@@ -39,27 +40,6 @@ import {
 const PROMPT_AUTO_HIDE_MS = 12000;
 const BLOCKED_NOTICE_HIDE_MS = 8000;
 const CURSOR_IDLE_MS = 3000;
-
-function readLiveViewportSize(viewportEl) {
-  if (typeof window === 'undefined') return { width: 0, height: 0 };
-  const rect = viewportEl?.getBoundingClientRect?.();
-  const vv = window.visualViewport;
-  const width = Math.round(
-    (rect && rect.width > 0 ? rect.width : 0) ||
-    (vv && vv.width > 0 ? vv.width : 0) ||
-    window.innerWidth ||
-    document.documentElement?.clientWidth ||
-    0
-  );
-  const height = Math.round(
-    (rect && rect.height > 0 ? rect.height : 0) ||
-    (vv && vv.height > 0 ? vv.height : 0) ||
-    window.innerHeight ||
-    document.documentElement?.clientHeight ||
-    0
-  );
-  return { width, height };
-}
 
 function readOrientation(canvasEl, queryOrientation) {
   const q = Array.isArray(queryOrientation) ? queryOrientation[0] : queryOrientation;
@@ -110,67 +90,15 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
     const viewportEl = document.querySelector('[data-tv-stage-viewport]');
     const canvasEl = document.querySelector('[data-tv-stage-canvas]');
     if (!viewportEl || !canvasEl) return;
-
-    if (printingRef.current) {
-      canvasEl.dataset.tvStageCanvas = 'native';
-      delete canvasEl.dataset.tvDesktop;
-      canvasEl.style.width = '';
-      canvasEl.style.height = '';
-      canvasEl.style.transform = '';
-      canvasEl.style.transformOrigin = '';
-      canvasEl.style.removeProperty('--tv-stage-w');
-      canvasEl.style.removeProperty('--tv-stage-h');
-      canvasEl.style.removeProperty('--commander-public-viewport');
-      return;
-    }
-
-    const { width, height } = readLiveViewportSize(viewportEl);
-    if (width <= 0 || height <= 0) return;
-
     const orientation = readOrientation(canvasEl, queryOrientation);
-    const isTvUa = isTvBrowserUserAgent(window.navigator?.userAgent || '');
-    const isBelowHeader = viewportEl.dataset.tvStageViewport === 'below-header';
-    const fit = isBelowHeader && width >= 1920
-      ? {
-          mode: 'native',
-          scale: 1,
-          stageWidth: width,
-          stageHeight: height,
-          orientation,
-          isDesktop: orientation !== 'portrait',
-        }
-      : computeTvViewportFit({
-          viewportWidth: width,
-          viewportHeight: height,
-          orientation,
-          enabled: true,
-          forceDesktop: !isPreview && isTvUa,
-        });
-
-    canvasEl.dataset.tvStageCanvas = fit.mode === 'scaled' ? 'scaled' : 'native';
-    canvasEl.dataset.tvStageOrientation = fit.orientation;
-    canvasEl.dataset.tvStageScale = String(fit.scale);
-    if (fit.isDesktop) {
-      canvasEl.dataset.tvDesktop = '1';
-    } else {
-      delete canvasEl.dataset.tvDesktop;
-    }
-    canvasEl.style.setProperty('--tv-stage-w', `${fit.stageWidth}px`);
-    canvasEl.style.setProperty('--tv-stage-h', `${fit.stageHeight}px`);
-
-    if (fit.mode === 'scaled') {
-      canvasEl.style.setProperty('--commander-public-viewport', `${fit.stageHeight}px`);
-      canvasEl.style.width = `${fit.stageWidth}px`;
-      canvasEl.style.height = `${fit.stageHeight}px`;
-      canvasEl.style.transform = `scale(${fit.scale})`;
-      canvasEl.style.transformOrigin = '0 0';
-    } else {
-      canvasEl.style.removeProperty('--commander-public-viewport');
-      canvasEl.style.width = '100%';
-      canvasEl.style.height = '100%';
-      canvasEl.style.transform = '';
-      canvasEl.style.transformOrigin = '';
-    }
+    applyTvStageFitToElements({
+      viewportEl,
+      canvasEl,
+      orientation,
+      isPreview,
+      userAgent: window.navigator?.userAgent || '',
+      isPrinting: printingRef.current,
+    });
   }, [queryOrientation, isPreview]);
 
   const enterFullscreen = useCallback(async ({ userInitiated = false } = {}) => {
@@ -318,7 +246,7 @@ export default function TvViewportFitController({ query = {}, isPreview: isPrevi
 
     const canRequest = supportsFullscreenApi(document.documentElement);
     const isTvUa = isTvBrowserUserAgent(window.navigator?.userAgent || '');
-    const { width, height } = readLiveViewportSize(document.querySelector('[data-tv-stage-viewport]'));
+    const { width, height } = readLiveTvViewportSize(document.querySelector('[data-tv-stage-viewport]'));
     const isCompactTvViewport = width > height && width > 0 && width <= 1280 && height < 680;
 
     // Browsers reject gestureless fullscreen calls on cold load (and automated

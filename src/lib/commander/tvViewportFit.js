@@ -314,6 +314,112 @@ export function shouldSkipGestureFullscreenTarget(target) {
   return Boolean(target.closest(INTERACTIVE_SELECTOR));
 }
 
+/**
+ * Read live visible dimensions of the TV stage viewport container.
+ */
+export function readLiveTvViewportSize(viewportEl, win = typeof window !== 'undefined' ? window : null, doc = typeof document !== 'undefined' ? document : null) {
+  if (!win) return { width: 0, height: 0 };
+  const rect = viewportEl?.getBoundingClientRect?.();
+  const vv = win.visualViewport;
+  const width = Math.round(
+    (rect && rect.width > 0 ? rect.width : 0) ||
+    (vv && vv.width > 0 ? vv.width : 0) ||
+    win.innerWidth ||
+    doc?.documentElement?.clientWidth ||
+    0
+  );
+  const height = Math.round(
+    (rect && rect.height > 0 ? rect.height : 0) ||
+    (vv && vv.height > 0 ? vv.height : 0) ||
+    win.innerHeight ||
+    doc?.documentElement?.clientHeight ||
+    0
+  );
+  return { width, height };
+}
+
+/**
+ * Synchronously apply Always-Desktop TV stage dimensions and scale transform to
+ * the `_app.js` `[data-tv-stage-viewport]` / `[data-tv-stage-canvas]` nodes.
+ * Shared by `TvDisplayShell` (synchronous pre-paint `useLayoutEffect` so Frame 1
+ * is already scaled before `waitlist.js` measures rows/columns) and
+ * `TvViewportFitController` (live ResizeObserver/fullscreen/print updates).
+ */
+export function applyTvStageFitToElements({
+  viewportEl,
+  canvasEl,
+  orientation = 'landscape',
+  isPreview = false,
+  userAgent = '',
+  isPrinting = false,
+  win = typeof window !== 'undefined' ? window : null,
+  doc = typeof document !== 'undefined' ? document : null,
+} = {}) {
+  if (!viewportEl || !canvasEl) return null;
+
+  if (isPrinting) {
+    canvasEl.dataset.tvStageCanvas = 'native';
+    delete canvasEl.dataset.tvDesktop;
+    canvasEl.style.width = '';
+    canvasEl.style.height = '';
+    canvasEl.style.transform = '';
+    canvasEl.style.transformOrigin = '';
+    canvasEl.style.removeProperty('--tv-stage-w');
+    canvasEl.style.removeProperty('--tv-stage-h');
+    canvasEl.style.removeProperty('--commander-public-viewport');
+    return null;
+  }
+
+  const { width, height } = readLiveTvViewportSize(viewportEl, win, doc);
+  if (width <= 0 || height <= 0) return null;
+
+  const isTvUa = isTvBrowserUserAgent(userAgent || win?.navigator?.userAgent || '');
+  const isBelowHeader = viewportEl.dataset?.tvStageViewport === 'below-header';
+  const fit = isBelowHeader && width >= TV_LANDSCAPE_REF.width
+    ? {
+        mode: 'native',
+        scale: 1,
+        stageWidth: width,
+        stageHeight: height,
+        orientation: orientation === 'portrait' ? 'portrait' : 'landscape',
+        isDesktop: orientation !== 'portrait',
+      }
+    : computeTvViewportFit({
+        viewportWidth: width,
+        viewportHeight: height,
+        orientation,
+        enabled: true,
+        forceDesktop: !isPreview && isTvUa,
+      });
+
+  canvasEl.dataset.tvStageCanvas = fit.mode === 'scaled' ? 'scaled' : 'native';
+  canvasEl.dataset.tvStageOrientation = fit.orientation;
+  canvasEl.dataset.tvStageScale = String(fit.scale);
+  if (fit.isDesktop) {
+    canvasEl.dataset.tvDesktop = '1';
+  } else {
+    delete canvasEl.dataset.tvDesktop;
+  }
+  canvasEl.style.setProperty('--tv-stage-w', `${fit.stageWidth}px`);
+  canvasEl.style.setProperty('--tv-stage-h', `${fit.stageHeight}px`);
+
+  if (fit.mode === 'scaled') {
+    canvasEl.style.setProperty('--commander-public-viewport', `${fit.stageHeight}px`);
+    canvasEl.style.width = `${fit.stageWidth}px`;
+    canvasEl.style.height = `${fit.stageHeight}px`;
+    canvasEl.style.transform = `scale(${fit.scale})`;
+    canvasEl.style.transformOrigin = '0 0';
+  } else {
+    canvasEl.style.removeProperty('--commander-public-viewport');
+    canvasEl.style.width = '100%';
+    canvasEl.style.height = '100%';
+    canvasEl.style.transform = '';
+    canvasEl.style.transformOrigin = '';
+  }
+
+  return fit;
+}
+
 export default {
   TV_LANDSCAPE_REF,
   TV_PORTRAIT_REF,
@@ -325,6 +431,8 @@ export default {
   shouldUseDesktopTvViewport,
   isTvBrowserUserAgent,
   computeTvViewportFit,
+  readLiveTvViewportSize,
+  applyTvStageFitToElements,
   resolveWaitlistColumnCount,
   isFullscreenActive,
   supportsFullscreenApi,

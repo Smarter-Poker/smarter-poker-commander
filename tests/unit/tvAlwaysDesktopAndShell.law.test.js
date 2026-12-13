@@ -199,6 +199,10 @@ describe('TvDisplayShell Parity, Zero Direct-TV Chrome & Runtime Guards', () => 
     expect(shell).toContain('content="width=1920, viewport-fit=cover"');
     expect(shell).toContain('TvErrorBoundary');
     expect(shell).toContain('data-tv-identify-overlay');
+    expect(shell).toContain('useLayoutEffect');
+    expect(shell).toContain('applyTvStageFitToElements');
+    const ctrl = read('src/components/commander/displays/TvViewportFitController.jsx');
+    expect(ctrl).toContain('applyTvStageFitToElements');
     const gh = read('src/components/commander/shared/GlobalHeader.jsx');
     expect(gh).toMatch(/export default dynamic\(/);
 

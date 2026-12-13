@@ -172,3 +172,46 @@ test('Identify TV broadcast displays 5-second high-contrast screen identifier ov
   await expect(overlay).toContainText('THIS IS: Main Wall Left');
   await expect(overlay).toContainText('room-tv');
 });
+
+test('Waitlist pre-fits 1920x1080 stage synchronously before async TvViewportFitController chunk arrives (zero pagination jump)', async ({ page, context, baseURL }) => {
+  await installTvRoom(context, baseURL);
+  const longEntries = Array.from({ length: 18 }, (_, i) => ({
+    id: `long-${i}`,
+    player_name: `Guest${i + 1} Surname`,
+    game_type: 'NLH',
+    stakes: '1/2',
+    position: i + 1,
+    status: 'waiting',
+    created_at: new Date().toISOString(),
+  }));
+  await page.route('**/api/commander/waitlist?**', route => route.fulfill({ json: { success: true, data: longEntries } }));
+  await page.route('**/_next/static/chunks/*', async route => {
+    const res = await route.fetch();
+    const body = await res.text();
+    if (body.includes('data-tv-fullscreen-prompt')) {
+      await new Promise(resolve => setTimeout(resolve, 450));
+    }
+    return route.fulfill({ response: res, body });
+  });
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(screenUrl('/commander/displays/waitlist') + '&preview=1&scale=large', { waitUntil: 'domcontentloaded', timeout: 90_000 });
+  await expect(page.locator('article[aria-label]').first()).toBeVisible({ timeout: 20_000 });
+
+  const initial = await page.evaluate(() => ({
+    stage: document.querySelector('[data-tv-stage-canvas]')?.getAttribute('data-tv-stage-canvas'),
+    desktop: document.querySelector('[data-tv-stage-canvas]')?.getAttribute('data-tv-desktop'),
+    nav: document.body.innerText.match(/Page \d+\/\d+/i)?.[0] || '',
+  }));
+  expect(initial.stage).toBe('scaled');
+  expect(initial.desktop).toBe('1');
+  expect(initial.nav).toMatch(/^Page 1\/\d+$/);
+
+  await page.waitForTimeout(650);
+  const afterChunk = await page.evaluate(() => ({
+    stage: document.querySelector('[data-tv-stage-canvas]')?.getAttribute('data-tv-stage-canvas'),
+    nav: document.body.innerText.match(/Page \d+\/\d+/i)?.[0] || '',
+  }));
+  expect(afterChunk.stage).toBe('scaled');
+  expect(afterChunk.nav).toBe(initial.nav);
+});
