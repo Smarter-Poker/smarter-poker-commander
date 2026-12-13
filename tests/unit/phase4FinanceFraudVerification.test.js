@@ -116,6 +116,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -378,7 +379,14 @@ describe('Item #12 - Staff Anomaly Radar Promo, High-Hand & Jackpot Detectors', 
     expect(benign.anomalies.filter((a) => a.category === 'comp_print_then_void')).toEqual([]);
   });
 
-  it('GET /api/reports/anomaly-radar surfaces all 4 new promo/jackpot fraud signals end-to-end', async () => {
+  it.each([
+    ['Chicago Midnight', '2026-12-13T06:30:00Z', 20 * MIN, 10 * MIN],
+    ['Chicago Midday', '2026-12-13T18:00:00Z', 3 * HOUR, 1 * HOUR],
+  ])('GET /api/reports/anomaly-radar surfaces all 4 new promo/jackpot fraud signals end-to-end at %s', async (_label, clock, firstPayoutAgo, secondPayoutAgo) => {
+    // Structuring is per business day. The old Date.now()-3h/-1h fixture
+    // straddled midnight at 01:00 and correctly stopped producing that alert.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(clock));
     const t = Date.now();
     const recent = (ms) => new Date(t - ms).toISOString();
     harness.reset({
@@ -390,8 +398,8 @@ describe('Item #12 - Staff Anomaly Radar Promo, High-Hand & Jackpot Detectors', 
       commander_day_closes: [],
       commander_time_clock: [],
       commander_promotion_awards: [
-        { id: 'pa-1', venue_id: VENUE, player_id: 'p1', player_name: 'Split Pete', prize_value: 350, status: 'paid', paid_at: recent(3 * HOUR), created_at: recent(3 * HOUR) },
-        { id: 'pa-2', venue_id: VENUE, player_id: 'p1', player_name: 'Split Pete', prize_value: 350, status: 'paid', paid_at: recent(1 * HOUR), created_at: recent(1 * HOUR) },
+        { id: 'pa-1', venue_id: VENUE, player_id: 'p1', player_name: 'Split Pete', prize_value: 350, status: 'paid', paid_at: recent(firstPayoutAgo), created_at: recent(firstPayoutAgo) },
+        { id: 'pa-2', venue_id: VENUE, player_id: 'p1', player_name: 'Split Pete', prize_value: 350, status: 'paid', paid_at: recent(secondPayoutAgo), created_at: recent(secondPayoutAgo) },
       ],
       commander_high_hands: [
         { id: 'hh-r1', venue_id: VENUE, player_id: 'p2', player_name: 'Hot Hand Hal', table_number: 3, prize_amount: 150, status: 'paid', updated_at: recent(4 * HOUR), created_at: recent(4 * HOUR) },

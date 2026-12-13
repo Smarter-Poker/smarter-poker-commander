@@ -49,6 +49,10 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
       if (path === '/displays') data = { displays: [device] };
       if (path === '/displays/status') data = [device];
       if (path === '/settings') data = { venue_profile: { id: 990001, name: 'Screen Test Room' } };
+      if (path === '/displays/live-clock') {
+        expect(url.searchParams.get('venue_id')).toBe('990001');
+        data = { venue_id:990001, venue_name:'Screen Test Room', venue_logo_url:'/fixture-venue-logo.svg' };
+      }
       if (path === '/displays/room-board' && url.searchParams.get('section') === 'floor') {
         if (publicScreen) return route.fulfill({status:401,headers,json:{success:false}});
         data = state.floor;
@@ -78,6 +82,7 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
       } : { tournament: event };
       return route.fulfill({ headers, json: { success:true, data } });
     }
+    if (url.pathname === '/fixture-venue-logo.svg') return route.fulfill({ contentType:'image/svg+xml', body:'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="blue"/></svg>' });
     if (url.origin !== origin) return route.fulfill({ headers, json: [] });
     return route.continue();
   });
@@ -95,6 +100,9 @@ test('a selected event and saved preset render the level and scheduled break wit
     await panel.getByRole('button', {name:'Preview Clock'}).click();
     const clock = await opened;
     await expect(clock).toHaveURL(new RegExp(b + '.*preset=navy'));
+    expect(new URL(clock.url()).searchParams.get('venue_id')).toBe('990001');
+    await expect(clock.getByRole('img', {name:'Screen Test Room Logo'})).toBeVisible();
+    await expect(clock.getByText('Screen Test Room', {exact:true})).toBeVisible();
     await expect(clock.getByText('Night Flight · Preview', {exact:true})).toBeVisible();
     if (scene === 'level') {
       await expect(clock.getByText('75 / 150', {exact:true})).toBeVisible();
@@ -107,6 +115,15 @@ test('a selected event and saved preset render the level and scheduled break wit
     await expect(clock.getByText(/^(12:00|11:5\d|7:00|6:5\d)$/).first()).toHaveCSS('color', 'rgb(16, 84, 174)');
     await clock.close();
   }
+  expect(writes.filter(p => p.endsWith('/clock') || p.includes('/displays/heartbeat'))).toEqual([]);
+});
+
+test('legacy rehearsal deep links recover branding from the authoritative tournament room', async ({ page, context, baseURL }) => {
+  const { writes } = await screens(context, baseURL);
+  await page.goto('/commander/tournaments/' + b + '/clock-display?preview=1&muted=1&scene=level');
+  await expect(page.getByText('Night Flight · Preview', {exact:true})).toBeVisible();
+  await expect(page.getByRole('img', {name:'Screen Test Room Logo'})).toBeVisible();
+  await expect(page.getByText('Screen Test Room', {exact:true})).toBeVisible();
   expect(writes.filter(p => p.endsWith('/clock') || p.includes('/displays/heartbeat'))).toEqual([]);
 });
 
