@@ -100,6 +100,14 @@ function hydrateTemplate(row) {
     return {
         ...row,
         bounty_amount: row.bounty_amount !== undefined ? row.bounty_amount : (settings.bounty_amount ?? null),
+        variant: row.variant || settings.variant || settings.game_variant || 'nlh',
+        game_variant: row.game_variant || settings.game_variant || settings.variant || 'nlh',
+        is_multi_day: row.is_multi_day !== undefined ? Boolean(row.is_multi_day) : Boolean(settings.is_multi_day),
+        total_days: row.total_days ?? settings.total_days ?? 1,
+        flight_label: row.flight_label ?? settings.flight_label ?? null,
+        bag_and_tag_level: row.bag_and_tag_level ?? settings.bag_and_tag_level ?? null,
+        structure_notes: row.structure_notes ?? settings.structure_notes ?? null,
+        tour: row.tour ?? settings.tour ?? null,
     };
 }
 
@@ -185,12 +193,27 @@ async function updateTemplate(req, res, id, staff) {
             updates.settings = cleanSettings;
         }
 
-        // commander_tournament_templates stores bounty_amount inside the settings JSONB column.
-        if (hasBountyUpdate) {
+        // commander_tournament_templates stores bounty_amount and extended template metadata inside settings JSONB.
+        const settingsPatch = {};
+        if (hasBountyUpdate) settingsPatch.bounty_amount = bountyValue;
+        const body = req.body || {};
+        const resolvedVariant = body.game_variant !== undefined ? body.game_variant : body.variant;
+        if (resolvedVariant !== undefined) {
+            settingsPatch.game_variant = resolvedVariant ? String(resolvedVariant) : 'nlh';
+            settingsPatch.variant = settingsPatch.game_variant;
+        }
+        if (body.is_multi_day !== undefined) settingsPatch.is_multi_day = Boolean(body.is_multi_day);
+        if (body.total_days !== undefined) settingsPatch.total_days = body.total_days ? Number(body.total_days) : 1;
+        if (body.flight_label !== undefined) settingsPatch.flight_label = body.flight_label ? String(body.flight_label).trim() : null;
+        if (body.bag_and_tag_level !== undefined) settingsPatch.bag_and_tag_level = body.bag_and_tag_level ? Number(body.bag_and_tag_level) : null;
+        if (body.structure_notes !== undefined) settingsPatch.structure_notes = body.structure_notes ? String(body.structure_notes).trim() : null;
+        if (body.tour !== undefined) settingsPatch.tour = body.tour ? String(body.tour).trim() : null;
+
+        if (Object.keys(settingsPatch).length > 0) {
             updates.settings = {
                 ...((template.settings && typeof template.settings === 'object') ? template.settings : {}),
                 ...((updates.settings && typeof updates.settings === 'object') ? updates.settings : {}),
-                bounty_amount: bountyValue,
+                ...settingsPatch,
             };
         }
 

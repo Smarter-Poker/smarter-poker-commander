@@ -1,3 +1,4 @@
+import { isSmarterDesignWaitlistColors } from '../../../src/lib/commander/waitlistBoardPreset';
 import { cashWaitlistProjection } from '../../../src/lib/commander/cashWaitlist';
 import VenueBrandMark from '../../../src/components/commander/displays/VenueBrandMark';
 import useVenueDisplayBrand from '../../../src/hooks/useVenueDisplayBrand';
@@ -605,7 +606,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const [boardWidth, setBoardWidth] = useState(1280);
   const preferredPlayerFont = Math.round((Number(c.playerFontSize) || 28) * fontScale * Math.max(1, boardWidth / 1280));
   // Match the row's actual 3px top/bottom padding, 1px border and name line-height.
-  const playerFontPx = Math.min(preferredPlayerFont, Math.max(18, Math.floor((rowHeight - 7) / 1.17)));
+  const playerFontPx = Math.min(preferredPlayerFont, Math.max(18, Math.floor((rowHeight - 7) / 1.1)));
   useEffect(() => {
     const board = boardRef.current;
     if (!board) return;
@@ -626,9 +627,10 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       const available = Math.max(36, board.clientHeight - headerSpace - 10);
       // Standard TV boards prioritize ten names; large-type and small screens
       // keep readable rows and rotate remaining players through existing pages.
-      const desiredRow = isLargeScale ? Math.max(56, preferredPlayerFont * 1.4 + 14) : Math.max(36, Math.min(72, available / 10));
+      const referenceRow = Math.max(36, Math.ceil(board.clientWidth * 30.5 / 1078));
+      const desiredRow = isLargeScale ? Math.max(56, preferredPlayerFont * 1.4 + 14) : Math.max(36, Math.min(referenceRow, available / 10));
       const rows = Math.max(1, Math.min(10, Math.floor(available / desiredRow)));
-      setRowHeight(Math.floor(available / rows));
+      setRowHeight(isLargeScale ? Math.floor(available / rows) : Math.min(referenceRow, Math.floor(available / rows)));
       {
         // A row-capacity change must retain the displayed game/player range.
         // Reusing the numeric page can switch to a different header, making
@@ -731,6 +733,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       <TvOrientationFrame orientation={orientation}>
       <main
         className={styles.board}
+        data-reference-palette={isSmarterDesignWaitlistColors(c) ? 'standard' : undefined}
         onClick={goFullscreen}
         style={{
           '--board-bg': c.bgColor, '--card-bg': c.cardBgColor, '--edge': c.borderColor,
@@ -800,9 +803,9 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
             const firstRow = Math.min(offset, Math.max(0, (Math.ceil(entries.length / capacity.rows) - 1) * capacity.rows));
             const visible = entries.slice(firstRow, firstRow + capacity.rows);
             return <article key={label} aria-label={label} className={styles.card}>
-              <div className={styles.cardHeader}><h2>{label}</h2><span>{tr(`${waiting.length} Waiting`)}</span></div>
+              <div className={styles.cardHeader}><h2 style={{ fontSize: `max(22px, min(calc(clamp(22px, var(--tv-stage-w, 100vw) * .031, 56px) * var(--type-scale)), calc((100cqw - 16px) / ${Math.max(1, label.length * .62)})))` }}>{label}</h2><span>{tr(`${waiting.length} Waiting`)}</span></div>
               <div className={styles.tableLine}>
-                <span>{tableNums.length ? tableNums.map(n => 'T' + n).join(' · ') : tr('Interest List')}</span>
+                <span>{tableNums.length ? tr(tableNums.length === 1 ? 'Table' : 'Tables') + ' ' + tableNums.join(' · ') : tr('Interest List')}</span>
                 {estWaitMin > 0 && <span>Est. {estWaitMin} Min</span>}
               </div>
               <div className={styles.columnLabels}><span>#</span><span>{tr('Player')}</span></div>
