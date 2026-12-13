@@ -40,6 +40,8 @@ import {
   buildJobHtml,
   receiptLogoHtml,
   buildCashierReceiptHtml,
+  buildCalibrationCardHtml,
+  buildCalibrationThermalPayload,
   buildThermalReceiptsForJob,
   autoPrintReceipt,
   escapeHtml,
@@ -64,6 +66,7 @@ import {
   checkBrotherQlRollStatus,
   listDesktopSystemPrinters,
   probeLocalPrintBridge,
+  getLocalPrintBridgeInfo,
   disconnectThermalPrinter,
   tryReconnectThermalPrinter,
   getConnectedPrinterInfo,
@@ -79,6 +82,10 @@ import useEscapeToClose from '../../src/hooks/useEscapeToClose';
 
 const PrintStationPosControls = dynamic(
   () => import('../../src/components/commander/print/PrintStationPosControls'),
+  { ssr: false }
+);
+const PrinterHealthBanner = dynamic(
+  () => import('../../src/components/commander/print/PrinterHealthBanner'),
   { ssr: false }
 );
 
@@ -851,6 +858,7 @@ export default function PrintStation() {
       receiptKind,
       playerName: firstReceipt.player_name || firstReceipt.playerName || firstReceipt.member_name || '',
       isReprint: effectiveReprint,
+      isRemoteQueue: true,
       deferCopyReview: true,
       openDrawer: firstKind === 'w2g' || prepared ? false : undefined,
       disableDualCopy: true,
@@ -1294,17 +1302,26 @@ export default function PrintStation() {
   };
 
   const handlePrintTestSlip = async () => {
+    const bridgeInfo = getLocalPrintBridgeInfo();
     const opts = {
       venueName: venueName || 'Club Commander Poker Room',
+      venueLogoUrl: receiptBrand?.venueId === venueId ? receiptBrand.logoUrl : '',
       stationName: station.name || 'Primary Print Station',
       tablesLabel: station.tables.length > 0 ? `Tables ${formatTableList(station.tables)}` : 'All Tables',
+      printerHost: printerInfo?.host || lanHost || '',
+      printerMac: printerInfo?.mac || '',
+      desktopVersion: bridgeInfo?.version || '',
     };
-    const html = buildTestReceiptHtml(opts);
-    const thermalReceipts = buildThermalReceiptsForJob(
-      { job_type: 'custom', payload: { receipts: [{ receipt_kind: 'test_slip', ...opts }] } },
-      { venueName: opts.venueName }
-    );
-    const res = await autoPrintReceipt({ html, thermalReceipts, title: 'Test Receipt' });
+    const html = buildCalibrationCardHtml(opts);
+    const thermalReceipts = [buildCalibrationThermalPayload(opts)];
+    const res = await autoPrintReceipt({
+      html,
+      thermalReceipts,
+      title: 'POS Calibration & Test Receipt',
+      receiptKind: 'test_slip',
+      auditActionType: 'test_slip',
+      openDrawer: false,
+    });
     if (!res.printed) {
       setPopupBlocked(true);
       setToast({ type: 'error', text: 'Print Blocked! Check Browser Permissions To Print.' });
@@ -1313,8 +1330,8 @@ export default function PrintStation() {
       setToast({
         type: 'success',
         text: res.method === 'direct'
-          ? `Test Receipt Printed On ${res.printer?.name || 'Thermal Printer'}.`
-          : 'Test Receipt Sent To 80mm Thermal Printer.',
+          ? `Calibration & Test Receipt Printed On ${res.printer?.name || 'Thermal Printer'}.`
+          : 'Calibration & Test Receipt Sent To 80mm Thermal Printer.',
       });
     }
   };
@@ -1756,6 +1773,9 @@ export default function PrintStation() {
           <div className="p-4 space-y-3">
             {/* Offline / API Error Banner */}
             {loadError && <LoadError message={loadError} onRetry={fetchJobs} />}
+
+            {/* Live Thermal Printer Hardware & Spool Alert Strip */}
+            <PrinterHealthBanner />
 
             {/* Popup Blocked Banner */}
             {popupBlocked && (

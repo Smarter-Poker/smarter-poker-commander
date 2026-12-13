@@ -354,11 +354,48 @@ export default function MembersPage() {
     setPage(1);
   }, [debouncedSearchInput, searchInput, search]);
 
-  const openMemberProfile = useCallback((m) => {
+  const openMemberProfile = useCallback((m, event) => {
     if (!m?.id) return;
     if (typeof window !== 'undefined' && window.getSelection?.()?.toString().trim()) return;
-    router.push(`/commander/members/${encodeURIComponent(m.id)}`);
+    const url = `/commander/members/${encodeURIComponent(m.id)}`;
+    if (event && (event.metaKey || event.ctrlKey || event.button === 1)) {
+      if (typeof window !== 'undefined' && typeof window.open === 'function') {
+        window.open(url, '_blank', 'noopener,noreferrer');
+        return;
+      }
+    }
+    router.push(url);
   }, [router]);
+
+  const prefetchMemberProfile = useCallback((m) => {
+    if (!m?.id || typeof router.prefetch !== 'function') return;
+    router.prefetch(`/commander/members/${encodeURIComponent(m.id)}`).catch(() => {});
+  }, [router]);
+
+  const handleMemberRowKeyDown = useCallback((m, event, selector) => {
+    if (!event) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      if (event.target === event.currentTarget) {
+        event.preventDefault();
+        openMemberProfile(m, event);
+      }
+      return;
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const container = event.currentTarget?.parentElement;
+      if (!container) return;
+      const items = Array.from(container.querySelectorAll(selector));
+      const idx = items.indexOf(event.currentTarget);
+      if (idx === -1) return;
+      const nextIdx = event.key === 'ArrowDown'
+        ? Math.min(items.length - 1, idx + 1)
+        : Math.max(0, idx - 1);
+      if (nextIdx !== idx && items[nextIdx]) {
+        event.preventDefault();
+        items[nextIdx].focus();
+      }
+    }
+  }, [openMemberProfile]);
 
   // Open MemberDetailPanel with fresh full record (ensures DOB / ID / Notes are present)
   const openMemberDetail = useCallback(async (m, trigger) => {
@@ -1451,8 +1488,18 @@ export default function MembersPage() {
                             <tr
                               key={m.id}
                               data-member-row={m.id}
-                              onClick={() => openMemberProfile(m)}
-                              className="border-b border-[#445E77] last:border-0 hover:bg-[#132A42]/30 transition-colors cursor-pointer"
+                              tabIndex={0}
+                              onMouseEnter={() => prefetchMemberProfile(m)}
+                              onFocus={() => prefetchMemberProfile(m)}
+                              onClick={(e) => openMemberProfile(m, e)}
+                              onAuxClick={(e) => {
+                                if (e.button === 1) {
+                                  e.preventDefault();
+                                  openMemberProfile(m, e);
+                                }
+                              }}
+                              onKeyDown={(e) => handleMemberRowKeyDown(m, e, '[data-member-row]')}
+                              className="border-b border-[#445E77] last:border-0 hover:bg-[#132A42]/30 focus:outline-none focus:bg-[#132A42]/50 transition-colors cursor-pointer"
                             >
                               <td className="px-4 py-3">
                                 <div className="flex items-center gap-3">
@@ -1531,7 +1578,7 @@ export default function MembersPage() {
                                   size="sm"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    openMemberProfile(m);
+                                    openMemberProfile(m, e);
                                   }}
                                   className="gap-1 px-2.5 py-1.5 text-[#F2F7FF] text-xs font-medium"
                                 >
@@ -1566,8 +1613,18 @@ export default function MembersPage() {
                         <div
                           key={m.id}
                           data-member-card={m.id}
-                          onClick={() => openMemberProfile(m)}
-                          className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 hover:bg-[#132A42]/30 transition-colors cursor-pointer"
+                          tabIndex={0}
+                          onMouseEnter={() => prefetchMemberProfile(m)}
+                          onFocus={() => prefetchMemberProfile(m)}
+                          onClick={(e) => openMemberProfile(m, e)}
+                          onAuxClick={(e) => {
+                            if (e.button === 1) {
+                              e.preventDefault();
+                              openMemberProfile(m, e);
+                            }
+                          }}
+                          onKeyDown={(e) => handleMemberRowKeyDown(m, e, '[data-member-card]')}
+                          className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 hover:bg-[#132A42]/30 focus:outline-none focus:bg-[#132A42]/50 transition-colors cursor-pointer"
                         >
                           <div className="cmd-member-identity">
                             <div className="flex items-center gap-3 flex-1 min-w-0 text-left">
@@ -1609,7 +1666,7 @@ export default function MembersPage() {
                               size="sm"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                openMemberProfile(m);
+                                openMemberProfile(m, e);
                               }}
                               className="gap-1 px-2.5 py-1.5 text-[#F2F7FF] text-xs font-medium"
                               aria-label={`Full Profile For ${memberName}`}

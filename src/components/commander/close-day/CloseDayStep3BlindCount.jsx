@@ -287,6 +287,7 @@ export default function CloseDayStep3BlindCount({ ctx }) {
     handleSendOwnerDigest,
     lastClose,
     printZReport,
+    printThermalZTape,
     router,
   } = ctx;
 
@@ -326,6 +327,15 @@ export default function CloseDayStep3BlindCount({ ctx }) {
         </div>
 
         <div className="space-y-3 max-w-md mx-auto">
+          <SatinButton
+            variant="primary"
+            size="lg"
+            data-testid="close-day-final-ztape-btn"
+            onClick={() => printThermalZTape?.(lastClose)}
+            className="w-full min-h-[48px] py-3.5 text-base font-semibold flex items-center justify-center gap-2"
+          >
+            <Printer className="w-5 h-5" /> Print Cage Z-Tape (80mm)
+          </SatinButton>
           <SatinButton
             variant="primary"
             size="lg"

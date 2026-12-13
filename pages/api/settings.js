@@ -4,6 +4,7 @@
  * PUT  /api/commander/settings - Update venue settings (security_gate_enabled is OWNER ONLY)
  * POST /api/commander/settings - Execute manager actions (e.g. action: 'test_sms')
  */
+import crypto from 'node:crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../src/lib/commander/auth';
 import { guardStaffOrTvRead } from '../../src/lib/commander/deviceCredential';
@@ -42,6 +43,10 @@ import {
   sanitizeFloorRoleOverrides,
 } from '../../src/lib/commander/floorPermissions';
 import { normalizeVenueThemeConfig } from '@smarter-poker/commander-shared/lib/commander/themeMode';
+import {
+  normalizeVenuePosPrintSettings,
+  validateVenuePosPrintSettings,
+} from '../../src/lib/commander/posSettingsSchema';
 
 export { ALLOWED_VENUE_PROFILE_FIELDS };
 export const VENUE_PROFILE_SELECT = EDITABLE_PROFILE_SELECT + ', is_active, is_suppressed, canonical_venue_id, commander_tier';
@@ -151,6 +156,8 @@ const EXTENDED_CONFIG_KEYS = [
   'paid_memberships_enabled',
   // Opt-in public Poker Near Me / Club Page listing for membership plans
   'publish_membership_plans',
+  // Venue-level Casino POS & thermal printer profile defaults (desk_customization.tc_config)
+  'pos_print_settings',
   // Venue-wide pre-recorded announcer voice & tournament auto-pause guardrails
   'default_announcer_voice',
   'auto_pause_rules',
@@ -586,6 +593,11 @@ function validateSettingsPayload(updates) {
     return 'Publish Membership Plans Must Be True Or False';
   }
 
+  if (updates.pos_print_settings !== undefined && updates.pos_print_settings !== null) {
+    const posErr = validateVenuePosPrintSettings(updates.pos_print_settings);
+    if (posErr) return posErr;
+  }
+
   if (updates.staff_quiet_hours !== undefined) {
     const qhErr = validateStaffQuietHours(updates.staff_quiet_hours);
     if (qhErr) return qhErr;
@@ -632,10 +644,14 @@ function hydrateExtendedSettings(row) {
     ? { ...custom.floor_alerts }
     : {};
   const hasKioskExitPin = Boolean(ext.kiosk_exit_pin);
+  const hasCloudPrntToken = Boolean(ext.cloudprnt_token_hash);
 
-  // Never expose plaintext kiosk_exit_pin on GET/PUT responses
+  // Never expose plaintext kiosk_exit_pin or cloudprnt_token_hash on GET/PUT responses
   if (Object.prototype.hasOwnProperty.call(ext, 'kiosk_exit_pin')) {
     delete ext.kiosk_exit_pin;
+  }
+  if (Object.prototype.hasOwnProperty.call(ext, 'cloudprnt_token_hash')) {
+    delete ext.cloudprnt_token_hash;
   }
   if (base.desk_customization && typeof base.desk_customization === 'object') {
     const { report_presets: _omitReportPresets, ...cleanCustom } = custom;
@@ -699,6 +715,8 @@ function hydrateExtendedSettings(row) {
     member_card_auto_print_on_enroll: ext.member_card_auto_print_on_enroll !== false,
     paid_memberships_enabled: ext.paid_memberships_enabled !== false,
     publish_membership_plans: ext.publish_membership_plans === true,
+    pos_print_settings: ext.pos_print_settings ? normalizeVenuePosPrintSettings(ext.pos_print_settings) : null,
+    has_cloudprnt_token: hasCloudPrntToken,
     default_announcer_voice: ['gideon', 'helena', 'fraser'].includes(String(ext.default_announcer_voice || '').trim().toLowerCase())
       ? String(ext.default_announcer_voice).trim().toLowerCase()
       : 'gideon',
@@ -923,6 +941,58 @@ export default async function handler(req, res) {
 
       if (req.method === 'POST') {
         const { action, phone } = req.body || {};
+        if (action === 'rotate_cloudprnt_token') {
+          const token = crypto.randomBytes(24).toString('base64url');
+          const tokenHash = crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+          const { data: existingRow, error: existingErr } = await supabase
+            .from('commander_venue_settings')
+            .select('desk_customization')
+            .eq('venue_id', staff.venue_id)
+            .maybeSingle();
+          if (existingErr) {
+            return res.status(500).json({ success: false, error: 'Failed To Load Venue Settings' });
+          }
+          const curDesk = existingRow?.desk_customization && typeof existingRow.desk_customization === 'object'
+            ? existingRow.desk_customization
+            : {};
+          const curTc = curDesk.tc_config && typeof curDesk.tc_config === 'object' ? curDesk.tc_config : {};
+          const nextPos = normalizeVenuePosPrintSettings({
+            ...(curTc.pos_print_settings || {}),
+            cloudPrntEnabled: true,
+          });
+          const nextDesk = {
+            ...curDesk,
+            tc_config: {
+              ...curTc,
+              pos_print_settings: nextPos,
+              cloudprnt_token_hash: tokenHash,
+            },
+          };
+          const { error: saveErr } = await supabase
+            .from('commander_venue_settings')
+            .upsert(
+              {
+                venue_id: staff.venue_id,
+                desk_customization: nextDesk,
+                updated_at: new Date().toISOString(),
+                updated_by: staff.id,
+              },
+              { onConflict: 'venue_id' }
+            );
+          if (saveErr) {
+            return res.status(500).json({ success: false, error: 'Failed To Rotate CloudPRNT Token' });
+          }
+          clearVenueSettingsCache(staff.venue_id);
+          const origin = String(process.env.COMMANDER_PUBLIC_ORIGIN || 'https://commander.smarter.poker').replace(/\/+$/, '');
+          return res.status(200).json({
+            success: true,
+            data: {
+              token,
+              cloudprnt_url: `${origin}/api/commander/print-jobs/cloudprnt?venue_id=${staff.venue_id}&token=${encodeURIComponent(token)}`,
+              pos_print_settings: nextPos,
+            },
+          });
+        }
         if (action !== 'test_sms') {
           return res.status(400).json({ success: false, error: 'Unsupported Settings Action' });
         }
@@ -1205,6 +1275,15 @@ export default async function handler(req, res) {
             }
             if (extKey === 'publish_membership_plans') {
               nextTcConfig[extKey] = updates[extKey] === true;
+              continue;
+            }
+            if (extKey === 'pos_print_settings') {
+              nextTcConfig[extKey] = normalizeVenuePosPrintSettings({
+                ...(nextTcConfig.pos_print_settings && typeof nextTcConfig.pos_print_settings === 'object'
+                  ? nextTcConfig.pos_print_settings
+                  : {}),
+                ...(updates[extKey] && typeof updates[extKey] === 'object' ? updates[extKey] : {}),
+              });
               continue;
             }
             if (extKey === 'default_announcer_voice') {
