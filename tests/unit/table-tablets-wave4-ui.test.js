@@ -618,7 +618,9 @@ describe('5. Wave 4 UI Components - SSR rendering, keypad math & contracts', () 
     expect(tablet).toContain('matchesDeviceRevokePayload');
     expect(tablet).toContain('matchesFleetPowerPayload');
     expect(tablet).toContain('commander_seat_timers_');
-    expect(tablet).toContain('escapeHtml(');
+    expect(tablet).toContain("await import('../../../src/lib/commander/tabletSeatSlipPreview')");
+    expect(tablet).toContain('openTabletSeatSlipPreview(receiptConfig)');
+    expect(read('src/lib/commander/tabletSeatSlipPreview.js')).toContain('escapeHtml(');
     expect(tablet).not.toContain('label: `Verify ${player.player_name');
     expect(statusStrip).toContain('Print Move Slip');
     expect(statusStrip).toContain('Tablet Unpaired - Scan Or Enter Manager PIN');
