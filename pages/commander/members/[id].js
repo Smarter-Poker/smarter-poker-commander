@@ -23,7 +23,7 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import {
   Clock, DollarSign, Users, Calendar, Loader2, Plus, Ban, Check,
   ShieldAlert, ShieldCheck, Printer, Lock, AlertTriangle, Save, X, ArrowLeft,
-  CreditCard, Award, FileText, Eye, EyeOff, ScanLine,
+  CreditCard, Award, FileText, Eye, EyeOff, ScanLine, QrCode, ExternalLink,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
@@ -817,6 +817,43 @@ export default function MemberProfile() {
     }
   };
 
+  const handlePrintTempThermalPass = async () => {
+    if (!member || printingCard) return;
+    setPrintingCard(true);
+    try {
+      const { autoPrintMemberCard } = await import('../../../src/lib/commander/memberCardPrint');
+      const res = await autoPrintMemberCard(member, {
+        venueName: venueName || 'Club Commander',
+        format: '80mm',
+        mode: 'auto',
+      });
+      if (!res?.printed) {
+        setToast({ type: 'error', text: res?.error || 'Could Not Print Temp QR Pass' });
+      } else {
+        setToast({ type: 'success', text: 'Temp 80mm QR Pass Sent To Thermal Printer' });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Print Temp QR Pass' });
+    } finally {
+      setPrintingCard(false);
+    }
+  };
+
+  const handleCopyMobilePassLink = async () => {
+    const code = member?.qr_code || member?.member_number;
+    if (!code || typeof window === 'undefined') {
+      setToast({ type: 'error', text: 'Member Has No QR Code Assigned Yet' });
+      return;
+    }
+    const passUrl = `${window.location.origin}/commander/check-in/${encodeURIComponent(code)}`;
+    try {
+      await navigator.clipboard.writeText(passUrl);
+      setToast({ type: 'success', text: 'Mobile Digital Pass Link Copied - Send To Player Phone' });
+    } catch {
+      setToast({ type: 'success', text: `Mobile Pass URL: ${passUrl}` });
+    }
+  };
+
   // Zero-popup, "Set Once" auto-print card handler (direct Star TSP100III -> Print Station -> hidden iframe)
   const handlePrintCard = async () => {
     if (!member || printingCard) return;
@@ -1104,6 +1141,21 @@ export default function MemberProfile() {
                   className="py-3 px-4 rounded-xl hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-1.5"
                 >
                   <CreditCard className="w-4 h-4" /> Cashier
+                </SatinButton>
+                <SatinButton variant="secondary"
+                  type="button"
+                  disabled={printingCard}
+                  onClick={handlePrintTempThermalPass}
+                  className="py-3 px-4 rounded-xl hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <QrCode className="w-4 h-4" /> Temp QR Pass
+                </SatinButton>
+                <SatinButton variant="secondary"
+                  type="button"
+                  onClick={handleCopyMobilePassLink}
+                  className="py-3 px-4 rounded-xl hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <ExternalLink className="w-4 h-4" /> Mobile Pass Link
                 </SatinButton>
               </div>
 
