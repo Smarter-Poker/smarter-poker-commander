@@ -211,6 +211,29 @@ export function clearTvCredential(deviceId = null) {
   writeTvStore({ active: null, byId: {} });
 }
 
+/**
+ * Clear ALL local TV pairing storage (both `commander_tv_credential_v1` and
+ * `/tv`'s `commander_paired_tv_v1` + room-scoped `commander_device_credentials_v1`)
+ * so an unpaired/revoked wall TV never retains stale tokens across storage keys.
+ */
+export function clearAllTvCredentials(deviceId = null, venueId = null) {
+  const existingTv = getTvCredential(deviceId) || getTvCredential(null);
+  clearTvCredential(deviceId);
+  if (typeof window === 'undefined') return;
+  let resolvedVenue = venueId || existingTv?.venue_id || null;
+  try {
+    const rawPaired = window.localStorage.getItem('commander_paired_tv_v1');
+    const saved = rawPaired ? JSON.parse(rawPaired) : null;
+    if (!resolvedVenue && saved?.venue_id) resolvedVenue = saved.venue_id;
+    if (!deviceId || !saved?.device_id || saved.device_id === deviceId) {
+      window.localStorage.removeItem('commander_paired_tv_v1');
+    }
+  } catch { /* ignore */ }
+  if (resolvedVenue) {
+    clearDeviceCredential(resolvedVenue, null);
+  }
+}
+
 /** Headers for a paired TV request, or `{}` when unpaired. */
 export function getTvCredentialHeaders(deviceId = null) {
   const entry = getTvCredential(deviceId);
@@ -252,8 +275,7 @@ export async function fetchWithTvCredential(url, opts, send) {
   let effectiveOpts = opts || {};
   let attachedToken = '';
   let attachedDeviceId = '';
-  let attachedVenueId = '';
-  let attachedSource = '';
+  let attachedRoomVenueId = '';
 
   if (!hasDeviceCredentialHeader(effectiveOpts.headers)) {
     let queryDeviceId = null;
@@ -267,8 +289,6 @@ export async function fetchWithTvCredential(url, opts, send) {
     if (tvCred && tvCred.token) {
       attachedToken = tvCred.token;
       attachedDeviceId = tvCred.device_id || '';
-      attachedVenueId = tvCred.venue_id || queryVenueId || '';
-      attachedSource = 'tv';
       effectiveOpts = { ...effectiveOpts, headers: withDeviceCredentialHeader(effectiveOpts.headers, tvCred.token) };
     } else {
       // Fallback for Fire TVs paired via zero-typing /tv (stored as room-scoped kiosk credential).
@@ -283,8 +303,7 @@ export async function fetchWithTvCredential(url, opts, send) {
       if (roomToken) {
         attachedToken = roomToken;
         attachedDeviceId = fallbackDeviceId;
-        attachedVenueId = fallbackVenue;
-        attachedSource = 'room';
+        attachedRoomVenueId = String(fallbackVenue);
         effectiveOpts = { ...effectiveOpts, headers: withDeviceCredentialHeader(effectiveOpts.headers, roomToken) };
       }
     }
@@ -295,35 +314,22 @@ export async function fetchWithTvCredential(url, opts, send) {
   if (attachedToken && response.status === 401 && typeof window !== 'undefined') {
     const body = await response.clone().json().catch(() => null);
     if (isDeviceCredentialRefusal(response.status, body)) {
-      if (attachedSource === 'tv') {
-        const current = getTvCredential(attachedDeviceId);
-        if (current && current.token === attachedToken) {
-          clearTvCredential(attachedDeviceId);
-        }
-        if (attachedVenueId && getDeviceCredential(attachedVenueId, null) === attachedToken) {
-          clearDeviceCredential(attachedVenueId, null);
-          try { window.localStorage.removeItem('commander_paired_tv_v1'); } catch { /* ignore */ }
-        }
-      } else if (attachedSource === 'room') {
-        if (attachedVenueId && getDeviceCredential(attachedVenueId, null) === attachedToken) {
-          clearDeviceCredential(attachedVenueId, null);
-        }
-        try { window.localStorage.removeItem('commander_paired_tv_v1'); } catch { /* ignore */ }
-        const tvCurrent = getTvCredential(attachedDeviceId || null);
-        if (tvCurrent && tvCurrent.token === attachedToken) {
-          clearTvCredential(tvCurrent.device_id);
-        }
+      const current = attachedDeviceId ? getTvCredential(attachedDeviceId) : null;
+      if (current && current.token === attachedToken) {
+        clearAllTvCredentials(attachedDeviceId, current.venue_id || null);
+        try {
+          window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_REVOKED_EVENT, {
+            detail: { device_id: attachedDeviceId, source: 'tv_pair', code: body?.error?.code || 'DEVICE_CREDENTIAL_REVOKED' },
+          }));
+        } catch { /* CustomEvent unavailable */ }
+      } else if (attachedRoomVenueId && getDeviceCredential(attachedRoomVenueId, null) === attachedToken) {
+        clearAllTvCredentials(attachedDeviceId || null, attachedRoomVenueId);
+        try {
+          window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_REVOKED_EVENT, {
+            detail: { device_id: attachedDeviceId, venue_id: attachedRoomVenueId, source: 'tv_short', code: body?.error?.code || 'DEVICE_CREDENTIAL_REVOKED' },
+          }));
+        } catch { /* CustomEvent unavailable */ }
       }
-      try {
-        window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_REVOKED_EVENT, {
-          detail: {
-            device_id: attachedDeviceId,
-            venue_id: attachedVenueId,
-            source: attachedSource,
-            code: body?.error?.code || 'DEVICE_CREDENTIAL_REVOKED',
-          },
-        }));
-      } catch { /* CustomEvent unavailable */ }
     }
   }
   return response;

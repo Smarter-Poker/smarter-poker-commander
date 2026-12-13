@@ -8,7 +8,7 @@ import ClockDisplayThemes from '../../../src/components/commander/displays/Clock
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Monitor, Tv, ExternalLink, Copy, CheckCircle2, Clock, Users, Trophy,
   Megaphone, Loader2, Timer, Wifi, WifiOff, Plus, Trash2, RefreshCw,
@@ -334,8 +334,11 @@ export default function DisplayManagement() {
 
   useCommanderSync(venueId, () => fetchData(), { entities: ['tournaments', 'tables', 'displays', 'settings'] });
 
-  const activeTournaments = tournaments.filter(t =>
-    ['running', 'paused', 'break', 'final_table', 'hand_for_hand', 'registration', 'registering', 'scheduled'].includes(t.status)
+  const activeTournaments = useMemo(
+    () => tournaments.filter(t =>
+      ['running', 'paused', 'break', 'final_table', 'hand_for_hand', 'registration', 'registering', 'scheduled'].includes(t.status)
+    ),
+    [tournaments]
   );
 
   useEffect(() => {

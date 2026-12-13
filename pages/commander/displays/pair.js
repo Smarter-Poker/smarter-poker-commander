@@ -22,7 +22,11 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import { supabase } from '../../../src/lib/supabase';
 import { qrSymbol } from '../../../src/lib/commander/qrSymbol';
 import { apiData } from '../../../src/lib/commander/apiShape';
-import { setTvCredential, getTvCredential } from '../../../src/lib/commander/deviceCredentialClient';
+import {
+  setTvCredential,
+  getTvCredential,
+  clearAllTvCredentials,
+} from '../../../src/lib/commander/deviceCredentialClient';
 import {
   formatPairCode,
   tvPairChannelName,
@@ -78,6 +82,7 @@ export default function TvPairReceiverPage() {
   const [metrics, setMetrics] = useState({ resolution: '', orientation: 'landscape' });
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [existingCred, setExistingCred] = useState(null);
+  const [origin, setOrigin] = useState('https://commander.smarter.poker');
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const pollInFlightRef = useRef(false);
@@ -87,9 +92,16 @@ export default function TvPairReceiverPage() {
 
   useEffect(() => {
     mountedRef.current = true;
+    setOrigin(window.location.origin);
     setMetrics(readScreenMetrics());
     try {
-      setExistingCred(getTvCredential(null));
+      const stored = getTvCredential(null);
+      if (stored?.device_id && stored?.venue_id) {
+        setExistingCred(stored);
+      } else {
+        const pairedShort = JSON.parse(localStorage.getItem('commander_paired_tv_v1') || 'null');
+        setExistingCred(pairedShort?.device_id && pairedShort?.venue_id ? pairedShort : null);
+      }
     } catch {
       setExistingCred(null);
     }
@@ -229,6 +241,11 @@ export default function TvPairReceiverPage() {
       return () => { cancelled = true; };
     }
 
+    if (wasUnpaired) {
+      clearAllTvCredentials();
+      setExistingCred(null);
+    }
+
     startWaitingSession(
       rawVenue,
       wasUnpaired ? 'This TV Was Unpaired By Staff. Use The Pairing Code Or QR Code Below To Reconnect.' : ''
@@ -325,7 +342,6 @@ export default function TvPairReceiverPage() {
     }
   };
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://commander.smarter.poker';
   const staffScanUrl = session?.code
     ? `${origin}/commander/displays?pair_code=${encodeURIComponent(session.code)}`
     : '';

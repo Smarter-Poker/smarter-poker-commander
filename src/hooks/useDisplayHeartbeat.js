@@ -15,8 +15,7 @@ import { commanderFetch } from '../lib/commander/commanderFetch';
 import { getStaffSession } from '../lib/commander/clientAuth';
 import {
   DEVICE_CREDENTIAL_HEADER,
-  clearDeviceCredential,
-  clearTvCredential,
+  clearAllTvCredentials,
   deviceCredentialHeaders,
   getTvCredential,
   isDeviceCredentialRefusal,
@@ -46,7 +45,7 @@ const SCREEN_TO_PATH = {
   announcements: '/commander/displays/announcements',
   dealers: '/commander/displays/dealers',
   leaderboard: '/commander/displays/leaderboard',
-  clock: '/commander/displays/combined',
+  clock: '/commander/displays/live-clock',
   live_clock: '/commander/displays/live-clock',
   combined: '/commander/displays/combined',
   stream_overlay: '/commander/displays/stream-overlay',
@@ -133,7 +132,6 @@ export function buildScreenUrl(screen, deviceId, venueId, tournamentId, extra = 
   if (deviceId) params.set('device_id', String(deviceId));
   if (venueId) params.set('venue_id', String(venueId));
   if (slug === 'high_hand') params.set('screen', 'high_hand');
-  if (slug === 'clock' && !tournamentId) params.set('layout', 'clock');
   if (slug === 'stream_overlay') {
     const ov = extra && typeof extra === 'object' ? extra : {};
     if (tournamentId || ov.tournament_id) params.set('tournamentId', String(tournamentId || ov.tournament_id));
@@ -189,7 +187,9 @@ export function shouldNavigateToTargetScreen({
   if (cur && tgt) {
     // Auto-following live clock stays on the active tournament's clock-display
     // until that event completes or staff switches the TV's display_mode.
-    if (cleanMode === 'live_clock' && cur.pathname.endsWith('/clock-display') && cur.params.get('auto_follow') === '1') {
+    const followsRoomClock = cleanMode === 'live_clock'
+      || (cleanMode === 'clock' && tgt.pathname === '/commander/displays/live-clock');
+    if (followsRoomClock && cur.pathname.endsWith('/clock-display') && cur.params.get('auto_follow') === '1') {
       return false;
     }
     if (cur.pathname !== tgt.pathname) return true;
@@ -203,7 +203,8 @@ export function shouldNavigateToTargetScreen({
       return false;
     }
     if (cleanMode === 'clock') {
-      return (cur.params.get('layout') || '') !== (tgt.params.get('layout') || '');
+      return (cur.params.get('layout') || '') !== (tgt.params.get('layout') || '')
+        || (cur.params.get('auto_follow') || '') !== (tgt.params.get('auto_follow') || '');
     }
     if (cleanMode === 'high_hand') {
       return (cur.params.get('screen') || '') !== (tgt.params.get('screen') || '');
@@ -253,26 +254,45 @@ export default function useDisplayHeartbeat({
     if (typeof window === 'undefined') return undefined;
     const refresh = () => {
       try {
-        setStoredTv(getTvCredential(queryDeviceId || null));
+        const tvCred = getTvCredential(queryDeviceId || null);
+        if (tvCred) {
+          setStoredTv(tvCred);
+          return;
+        }
+        const shortPaired = JSON.parse(window.localStorage.getItem('commander_paired_tv_v1') || 'null');
+        if (shortPaired?.device_id && shortPaired?.venue_id) {
+          setStoredTv({
+            device_id: String(shortPaired.device_id),
+            venue_id: String(shortPaired.venue_id),
+            device_name: shortPaired.device_name || '',
+            source: 'tv_short',
+          });
+          return;
+        }
+        setStoredTv(null);
       } catch {
         setStoredTv(null);
       }
     };
-    const onRevoked = () => {
+    const onRevoked = (ev) => {
+      const source = ev?.detail?.source || (storedTv?.source === 'tv_short' ? 'tv_short' : 'tv_pair');
       setCredentialRevoked(true);
       setDeviceConfig(null);
+      clearAllTvCredentials(queryDeviceId || null, effectiveVenueId || null);
       refresh();
       if (!isPreview && !disabled) {
-        const pairTarget = effectiveVenueId
-          ? `/commander/displays/pair?unpaired=1&venue=${encodeURIComponent(effectiveVenueId)}`
-          : '/commander/displays/pair?unpaired=1';
+        const pairTarget = source === 'tv_short'
+          ? '/tv?reset=1'
+          : (effectiveVenueId
+              ? `/commander/displays/pair?unpaired=1&venue=${encodeURIComponent(effectiveVenueId)}`
+              : '/commander/displays/pair?unpaired=1');
         router.replace(pairTarget).catch(() => {});
       }
     };
     refresh();
     window.addEventListener(TV_CREDENTIAL_REVOKED_EVENT, onRevoked);
     return () => window.removeEventListener(TV_CREDENTIAL_REVOKED_EVENT, onRevoked);
-  }, [queryDeviceId, isPreview, disabled, effectiveVenueId, router]);
+  }, [queryDeviceId, isPreview, disabled, effectiveVenueId, storedTv?.source, router]);
 
   const scheduleForceReload = useCallback((id, nonce) => {
     if (typeof window === 'undefined') return;
@@ -314,20 +334,18 @@ export default function useDisplayHeartbeat({
         if (!response || response.status !== 401 || !useDirectDeviceFetch) return false;
         const errJson = await response.clone().json().catch(() => null);
         if (!isDeviceCredentialRefusal(response.status, errJson)) return false;
-        clearDeviceCredential(resolvedVenue, null);
-        clearTvCredential(deviceId || null);
-        try { localStorage.removeItem('commander_paired_tv_v1'); } catch { /* ignore */ }
+        clearAllTvCredentials(deviceId || null, resolvedVenue || null);
         if (typeof window !== 'undefined') {
           try {
             window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_REVOKED_EVENT, {
               detail: {
-                device_id: deviceId,
-                venue_id: resolvedVenue,
-                source: 'room',
+                device_id: deviceId || '',
+                venue_id: resolvedVenue || '',
+                source: 'tv_short',
                 code: errJson?.error?.code || 'DEVICE_CREDENTIAL_REVOKED',
               },
             }));
-          } catch { /* CustomEvent unavailable */ }
+          } catch { /* ignore */ }
         }
         return true;
       };

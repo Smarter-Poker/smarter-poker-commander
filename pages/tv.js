@@ -17,14 +17,15 @@ import SEOHead from '../src/components/seo/SEOHead';
 import { useQrImage } from '../src/lib/commander/useQrImage';
 import {
   DEVICE_CREDENTIAL_HEADER,
-  clearDeviceCredential,
-  clearTvCredential,
+  clearAllTvCredentials,
   deviceCredentialHeaders,
   getDeviceCredential,
   getTvCredential,
+  getTvCredentialHeaders,
   setTvCredential,
   storeDeviceCredential,
 } from '../src/lib/commander/deviceCredentialClient';
+import { detectTvBrandFromUA } from '../src/lib/commander/tvPairing';
 import { buildScreenUrl } from '../src/hooks/useDisplayHeartbeat';
 import { apiData } from '../src/lib/commander/apiShape';
 import useWakeLock from '../src/hooks/useWakeLock';
@@ -68,17 +69,12 @@ export default function TvPairingPage() {
   const [status, setStatus] = useState('checking'); // checking | waiting | paired | resuming
   const [pairedInfo, setPairedInfo] = useState(null);
   const launchedRef = useRef(false);
+  const announcedCodeRef = useRef('');
 
   const resetPairing = useCallback(() => {
     launchedRef.current = false;
-    try {
-      const activeTv = getTvCredential(null);
-      if (activeTv?.venue_id) clearDeviceCredential(activeTv.venue_id, null);
-      clearTvCredential(null);
-      const saved = JSON.parse(localStorage.getItem(PAIRED_TV_STORAGE_KEY) || 'null');
-      if (saved?.venue_id) clearDeviceCredential(saved.venue_id, null);
-      localStorage.removeItem(PAIRED_TV_STORAGE_KEY);
-    } catch { /* ignore */ }
+    announcedCodeRef.current = '';
+    clearAllTvCredentials();
     const nextCode = readOrCreatePendingCode(true);
     setPairCode(nextCode);
     setPairedInfo(null);
@@ -99,44 +95,33 @@ export default function TvPairingPage() {
     let cancelled = false;
     const attemptResume = async () => {
       try {
-        let resumeTarget = null;
+        const raw = localStorage.getItem(PAIRED_TV_STORAGE_KEY);
+        const saved = raw ? JSON.parse(raw) : null;
         const tvCred = getTvCredential(null);
-        if (tvCred?.device_id && tvCred?.venue_id && tvCred?.token) {
-          resumeTarget = {
-            device_id: tvCred.device_id,
-            venue_id: tvCred.venue_id,
-            headers: { [DEVICE_CREDENTIAL_HEADER]: tvCred.token },
-          };
-        } else {
-          const raw = localStorage.getItem(PAIRED_TV_STORAGE_KEY);
-          const saved = raw ? JSON.parse(raw) : null;
-          if (saved?.device_id && saved?.venue_id) {
-            const legacyToken = getDeviceCredential(saved.venue_id, null);
-            if (legacyToken) {
-              // Migrate legacy room-scoped pairing into the unified TV credential store.
-              setTvCredential({
-                token: legacyToken,
-                device_id: saved.device_id,
-                venue_id: saved.venue_id,
-                device_name: saved.device_name || '',
-              });
-            }
-            resumeTarget = {
+        if (!tvCred && saved?.device_id && saved?.venue_id) {
+          const legacyToken = getDeviceCredential(saved.venue_id, null);
+          if (legacyToken) {
+            setTvCredential({
+              token: legacyToken,
               device_id: saved.device_id,
               venue_id: saved.venue_id,
-              headers: legacyToken
-                ? { [DEVICE_CREDENTIAL_HEADER]: legacyToken }
-                : deviceCredentialHeaders(saved.venue_id, null),
-            };
+              device_name: saved.device_name || '',
+            });
           }
         }
-
-        if (resumeTarget?.device_id && resumeTarget?.venue_id) {
+        const resumeDeviceId = tvCred?.device_id || saved?.device_id || '';
+        const resumeVenueId = tvCred?.venue_id || saved?.venue_id || '';
+        const resumeHeaders = tvCred?.token
+          ? { [DEVICE_CREDENTIAL_HEADER]: tvCred.token }
+          : (saved?.venue_id
+            ? deviceCredentialHeaders(saved.venue_id, null)
+            : (tvCred?.device_id ? getTvCredentialHeaders(tvCred.device_id) : {}));
+        if (resumeDeviceId && resumeVenueId) {
           setStatus('resuming');
           const res = await fetch(
-            `/api/commander/displays/${encodeURIComponent(resumeTarget.device_id)}/config`,
+            `/api/commander/displays/${encodeURIComponent(resumeDeviceId)}/config`,
             {
-              headers: resumeTarget.headers,
+              headers: resumeHeaders,
               cache: 'no-store',
             }
           );
@@ -161,9 +146,7 @@ export default function TvPairingPage() {
               return;
             }
           } else if (res.status === 401 || res.status === 404) {
-            clearTvCredential(resumeTarget.device_id);
-            clearDeviceCredential(resumeTarget.venue_id, null);
-            localStorage.removeItem(PAIRED_TV_STORAGE_KEY);
+            clearAllTvCredentials(resumeDeviceId, resumeVenueId);
           }
         }
       } catch { /* fall through to pairing screen */ }
@@ -220,6 +203,25 @@ export default function TvPairingPage() {
             target_url: data.target_url || `/commander/displays/waitlist?device_id=${encodeURIComponent(data.device_id)}&venue_id=${encodeURIComponent(data.venue_id)}`,
           });
           setStatus('paired');
+        } else if (!cancelled && announcedCodeRef.current !== pairCode) {
+          // Announce this waiting /tv screen once so staff "Search For TVs"
+          // discovers Fire TV Sticks and native Kiosk APKs automatically.
+          announcedCodeRef.current = pairCode;
+          const w = Math.round(window.innerWidth || window.screen?.width || 0);
+          const h = Math.round(window.innerHeight || window.screen?.height || 0);
+          fetch('/api/commander/displays/pair', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'announce',
+              source: 'tv_short',
+              preferred_code: pairCode,
+              preferred_device_id: deviceId,
+              screen_resolution: w > 0 && h > 0 ? `${w}x${h}` : '',
+              orientation: h > w ? 'portrait' : 'landscape',
+              tv_label: detectTvBrandFromUA(typeof navigator !== 'undefined' ? navigator.userAgent : ''),
+            }),
+          }).catch(() => {});
         }
       } catch { /* retry next tick */ } finally {
         inFlight = false;
@@ -362,7 +364,7 @@ export default function TvPairingPage() {
                 </li>
                 <li style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                   <span style={{ width: 38, height: 38, borderRadius: 999, background: '#1054AE', color: '#FFFFFF', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>3</span>
-                  <span>This TV Launches Automatically, Stays Awake 24/7, And Remembers Its Pairing On Reboot.</span>
+                  <span>This TV Stays Awake And Remembers Its Pairing. Open Commander TV After Restarting The Fire Stick.</span>
                 </li>
               </ol>
 

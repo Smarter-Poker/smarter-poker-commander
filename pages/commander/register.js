@@ -14,7 +14,9 @@ import Head from 'next/head';
 import Link from 'next/link';
 import { Check, Eye, EyeOff, Loader2, Moon, ShieldCheck, Sun } from 'lucide-react';
 import {
+  THEME_CHANGE_EVENT,
   normalizeThemeChoice,
+  readCachedVenueTheme,
   readStoredThemeMode,
   writeStoredThemeMode,
   writeCachedVenueTheme,
@@ -147,19 +149,28 @@ export default function RegisterPage() {
     defaultTheme: 'dark',
   });
 
-  // Sync sign-up appearance choice with any active theme preference on mount.
+  // Sync sign-up appearance choice with any active theme preference on mount
+  // (including Auto mode resolved via data-sd-theme) and stay synced when
+  // toggled from the hamburger menu.
   useEffect(() => {
-    const saved = readStoredThemeMode();
-    if (saved === 'light' || saved === 'dark') {
-      setClubInfo((prev) => ({ ...prev, defaultTheme: saved }));
-    }
+    const syncFromActive = () => {
+      const saved = readStoredThemeMode();
+      const resolved = saved === 'light' || saved === 'dark'
+        ? saved
+        : (typeof document !== 'undefined' && document.documentElement.dataset.sdTheme === 'light' ? 'light' : 'dark');
+      setClubInfo((prev) => (prev.defaultTheme === resolved ? prev : { ...prev, defaultTheme: resolved }));
+    };
+    syncFromActive();
+    window.addEventListener(THEME_CHANGE_EVENT, syncFromActive);
+    return () => window.removeEventListener(THEME_CHANGE_EVENT, syncFromActive);
   }, []);
 
   const handleSelectRegistrationTheme = (themeChoice) => {
     const normalized = normalizeThemeChoice(themeChoice);
     setClubInfo((prev) => ({ ...prev, defaultTheme: normalized }));
     writeStoredThemeMode(normalized);
-    writeCachedVenueTheme({ default_theme: normalized });
+    const existingVenue = readCachedVenueTheme();
+    writeCachedVenueTheme({ ...(existingVenue || {}), default_theme: normalized }, existingVenue?.time_zone || null);
     syncCurrentDocumentTheme({ pathname: '/commander/register' });
   };
 

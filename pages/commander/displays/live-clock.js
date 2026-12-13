@@ -1,3 +1,5 @@
+import VenueBrandMark from '../../../src/components/commander/displays/VenueBrandMark';
+import { venueDisplayBrand } from '../../../src/lib/commander/venueDisplayBrand';
 /**
  * Auto-Following Live Tournament Clock Board
  * Route: /commander/displays/live-clock
@@ -14,12 +16,13 @@ import { useRouter } from 'next/router';
 import { Trophy, Clock, Calendar } from 'lucide-react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
+import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { getTvCredential } from '../../../src/lib/commander/deviceCredentialClient';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import useWakeLock from '../../../src/hooks/useWakeLock';
 import useClientNow from '../../../src/hooks/useClientNow';
 import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
-import { getTvCredential } from '../../../src/lib/commander/deviceCredentialClient';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
@@ -56,7 +59,8 @@ export default function LiveTournamentClockDisplay() {
   const isPreview = router.query.preview === '1' || router.query.preview === 'true';
   const fallbackMode = String(router.query.fallback || '').trim().toLowerCase();
   const [venueId, setVenueId] = useState('');
-  const [venueName, setVenueName] = useState('');
+  const [brandRecord, setBrandRecord] = useState(null);
+  const { name:venueName, logo_url:venueLogo, custom_logo_url:venueFallbackLogo } = venueDisplayBrand(brandRecord, venueId);
   const [activeTournament, setActiveTournament] = useState(null);
   const [upcoming, setUpcoming] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -103,7 +107,7 @@ export default function LiveTournamentClockDisplay() {
   const fetchLiveClock = useCallback(async (signal) => {
     if (!venueId) return;
     try {
-      const res = await fetch(
+      const res = await commanderFetch(
         `/api/commander/displays/live-clock?venue_id=${encodeURIComponent(venueId)}`,
         { cache: 'no-store', signal }
       );
@@ -111,7 +115,8 @@ export default function LiveTournamentClockDisplay() {
       const json = await res.json().catch(() => null);
       if (!json?.success) return;
       const payload = apiData(json);
-      setVenueName(payload?.venue_name || '');
+      if (String(payload?.venue_id) !== String(venueId)) return;
+      setBrandRecord({id:payload.venue_id,name:payload.venue_name,logo_url:payload.venue_logo_url,custom_logo_url:payload.venue_custom_logo_url});
       const active = payload?.active_tournament || null;
       setActiveTournament(active);
       setUpcoming(asArray(payload?.upcoming_tournaments));
@@ -142,7 +147,7 @@ export default function LiveTournamentClockDisplay() {
   }, [venueId, fetchLiveClock]);
 
   useCommanderSync(isPreview ? null : venueId, () => fetchLiveClock(), {
-    entities: ['tournaments'],
+    entities: ['tournaments', 'settings'],
     poll: { fastMs: 15000, slowMs: 30000 },
   });
 
@@ -172,10 +177,10 @@ export default function LiveTournamentClockDisplay() {
             justifyContent: 'space-between',
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-              <Trophy size={40} color="#1054AE" aria-hidden="true" />
+              <VenueBrandMark logo={venueLogo} fallbackLogo={venueFallbackLogo} name={venueName || 'Club Commander'} className="h-12 w-12 shrink-0 object-contain" />
               <div>
                 <div style={{ fontSize: 16, fontWeight: 800, letterSpacing: 2.5, textTransform: 'uppercase', color: '#BDD0E2' }}>
-                  {venueName || 'Club Commander Poker Room'}
+                  {venueName || 'Club Commander'}
                 </div>
                 <h1 style={{ fontSize: 38, fontWeight: 900, color: '#FFFFFF', margin: 0, lineHeight: 1.05 }}>
                   {tr('Live Tournament Clock')}

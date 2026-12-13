@@ -80,9 +80,10 @@ const SCREEN_TO_PATH = {
   dealers: '/commander/displays/dealers',
   leaderboard: '/commander/displays/leaderboard',
   live_clock: '/commander/displays/live-clock',
-  clock: '/commander/displays/combined',
+  clock: '/commander/displays/live-clock',
   combined: '/commander/displays/combined',
   stream_overlay: '/commander/displays/stream-overlay',
+  'floor-wallboard': '/commander/displays/floor-wallboard',
 };
 
 let _supabase = null;
@@ -120,7 +121,6 @@ export function buildPairedTargetUrl(display) {
   if (display.device_id) params.set('device_id', String(display.device_id));
   if (display.venue_id) params.set('venue_id', String(display.venue_id));
   if (effectiveScreen === 'high_hand') params.set('screen', 'high_hand');
-  if (effectiveScreen === 'clock' && !display.clock_tournament_id) params.set('layout', 'clock');
   const qs = params.toString();
   return qs ? `${basePath}?${qs}` : basePath;
 }
@@ -189,7 +189,6 @@ export function buildPairedRedirectUrl(display) {
   if (display?.device_id) params.set('device_id', String(display.device_id));
   if (display?.venue_id !== undefined && display?.venue_id !== null) params.set('venue_id', String(display.venue_id));
   if (screen === 'high_hand') params.set('screen', 'high_hand');
-  if (screen === 'clock' && !tournamentId) params.set('layout', 'clock');
   return `${basePath}?${params.toString()}`;
 }
 
@@ -255,6 +254,8 @@ async function upsertPairedTvRow({
   clockTournamentId,
   rotationDeg,
   overscanPct,
+  pairCode,
+  pairedAt,
   telemetry,
   pairingId,
   markOnline,
@@ -271,6 +272,20 @@ async function upsertPairedTvRow({
       },
     };
   }
+
+  let safeRotationDeg = undefined;
+  if (rotationDeg !== undefined && rotationDeg !== null && rotationDeg !== '') {
+    const rot = Number(rotationDeg);
+    if (!TV_ROTATIONS.includes(rot)) {
+      return {
+        error: { status: 400, code: 'VALIDATION_ERROR', message: 'Rotation Must Be 0, 90, Or 270 Degrees' },
+      };
+    }
+    safeRotationDeg = normalizeTvRotation(rot);
+  }
+  const safeOverscanPct = overscanPct !== undefined && overscanPct !== null && overscanPct !== ''
+    ? normalizeOverscanPct(overscanPct)
+    : undefined;
 
   let validatedTournamentId = undefined;
   if (clockTournamentId !== undefined) {
@@ -320,13 +335,13 @@ async function upsertPairedTvRow({
       ? { ...existing.config }
       : {};
     if (pairingId) baseCfg.pairing_id = pairingId;
-    if (rotationDeg !== undefined) {
-      baseCfg.rotation_deg = normalizeTvRotation(rotationDeg);
-      if (rotationDeg === 90 || rotationDeg === 270) baseCfg.orientation = 'portrait';
+    if (pairCode) baseCfg.pair_code = pairCode;
+    if (pairedAt) baseCfg.paired_at = pairedAt;
+    if (safeRotationDeg !== undefined) {
+      baseCfg.rotation_deg = safeRotationDeg;
+      if (safeRotationDeg === 90 || safeRotationDeg === 270) baseCfg.orientation = 'portrait';
     }
-    if (overscanPct !== undefined) {
-      baseCfg.overscan_pct = normalizeOverscanPct(overscanPct);
-    }
+    if (safeOverscanPct !== undefined) baseCfg.overscan_pct = safeOverscanPct;
     if (telemetry) baseCfg.telemetry = { ...(baseCfg.telemetry || {}), ...telemetry };
 
     const patch = {
@@ -355,13 +370,13 @@ async function upsertPairedTvRow({
 
   const nextCfg = {};
   if (pairingId) nextCfg.pairing_id = pairingId;
-  if (rotationDeg !== undefined) {
-    nextCfg.rotation_deg = normalizeTvRotation(rotationDeg);
-    if (rotationDeg === 90 || rotationDeg === 270) nextCfg.orientation = 'portrait';
+  if (pairCode) nextCfg.pair_code = pairCode;
+  if (pairedAt) nextCfg.paired_at = pairedAt;
+  if (safeRotationDeg !== undefined) {
+    nextCfg.rotation_deg = safeRotationDeg;
+    if (safeRotationDeg === 90 || safeRotationDeg === 270) nextCfg.orientation = 'portrait';
   }
-  if (overscanPct !== undefined) {
-    nextCfg.overscan_pct = normalizeOverscanPct(overscanPct);
-  }
+  if (safeOverscanPct !== undefined) nextCfg.overscan_pct = safeOverscanPct;
   if (telemetry) nextCfg.telemetry = telemetry;
 
   const { data: inserted, error: insErr } = await supabase
@@ -503,8 +518,157 @@ async function handleAnnounce(req, res, body) {
 
   const pollSecret = crypto.randomBytes(32).toString('base64url');
   const secretHash = sha256Hex(pollSecret);
+  const beaconSource = body.source === 'tv_short' ? 'tv_short' : 'pair_screen';
+  const preferredCode = body.preferred_code !== undefined && body.preferred_code !== null && body.preferred_code !== ''
+    ? normalizeBeaconPairCode(String(body.preferred_code))
+    : null;
+  if (body.preferred_code !== undefined && body.preferred_code !== null && body.preferred_code !== '' && !preferredCode) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'INVALID_CODE', message: 'Invalid Preferred Pairing Code' },
+    });
+  }
+  const rawPreferredDeviceId = typeof body.preferred_device_id === 'string' && body.preferred_device_id.trim()
+    ? body.preferred_device_id.trim()
+    : '';
+  const preferredDeviceId = rawPreferredDeviceId
+    && DEVICE_ID_RE.test(rawPreferredDeviceId)
+    && !isInternalPairingRow({ device_id: rawPreferredDeviceId })
+    ? rawPreferredDeviceId
+    : (beaconSource === 'tv_short' && preferredCode ? `tv-${preferredCode.toLowerCase()}` : null);
 
   await cleanupExpiredBeacons(supabase, nowMs);
+
+  // If /tv announces its client-generated 6-char code so staff "Search For TVs"
+  // discovers Fire TV Sticks and native Kiosk APKs automatically, refresh an
+  // existing tv_short beacon for the same device or insert a new one cleanly.
+  if (preferredCode) {
+    const rowDeviceId = pendingDeviceId(preferredCode);
+    const { data: existingBeacon, error: exErr } = await supabase
+      .from('commander_table_displays')
+      .select('id, config')
+      .eq('device_id', rowDeviceId)
+      .eq('device_type', TV_PENDING_DEVICE_TYPE)
+      .is('venue_id', null)
+      .maybeSingle();
+    if (exErr) {
+      console.warn('[displays/pair] announce preferred lookup error:', exErr.message || exErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Could Not Start TV Pairing Session' },
+      });
+    }
+    if (existingBeacon) {
+      const exCfg = existingBeacon.config && typeof existingBeacon.config === 'object' ? existingBeacon.config : {};
+      const exExpMs = exCfg.expires_at ? Date.parse(exCfg.expires_at) : 0;
+      const isExpired = !Number.isFinite(exExpMs) || exExpMs <= nowMs;
+      if (isExpired) {
+        const { error: delExpErr } = await supabase
+          .from('commander_table_displays')
+          .delete()
+          .eq('id', existingBeacon.id);
+        if (delExpErr) {
+          console.warn('[displays/pair] announce expired beacon cleanup warning:', delExpErr.message || delExpErr);
+        }
+      } else if (
+        beaconSource === 'tv_short'
+        && exCfg.source === 'tv_short'
+        && exCfg.claimed !== true
+        && (!exCfg.preferred_device_id || exCfg.preferred_device_id === preferredDeviceId)
+      ) {
+        const refreshedCfg = {
+          ...exCfg,
+          network_hash: networkHash || exCfg.network_hash || '',
+          screen_resolution: screenResolution || exCfg.screen_resolution || '',
+          orientation: orientation || exCfg.orientation || 'landscape',
+          tv_brand: tvBrand || exCfg.tv_brand || 'Smart TV Browser',
+          expires_at: expiresAt,
+        };
+        const { error: refreshErr } = await supabase
+          .from('commander_table_displays')
+          .update({ last_heartbeat: nowIso, is_online: true, config: refreshedCfg })
+          .eq('id', existingBeacon.id);
+        if (refreshErr) {
+          console.warn('[displays/pair] announce tv_short refresh warning:', refreshErr.message || refreshErr);
+        }
+        return res.status(200).json({
+          success: true,
+          data: {
+            code: preferredCode,
+            formatted_code: formatPairCode(preferredCode),
+            expires_at: expiresAt,
+            tv_brand: refreshedCfg.tv_brand,
+            discoverable_by_network: Boolean(refreshedCfg.network_hash),
+            venue_scoped: Boolean(exCfg.requested_venue_id),
+            source: 'tv_short',
+          },
+        });
+      } else {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'CODE_IN_USE', message: 'Pairing Code Is Already Active - Generate A New Code' },
+        });
+      }
+    }
+
+    const { data: insertedPref, error: prefErr } = await supabase
+      .from('commander_table_displays')
+      .insert({
+        venue_id: null,
+        table_id: null,
+        device_id: rowDeviceId,
+        device_name: tvBrand,
+        device_type: TV_PENDING_DEVICE_TYPE,
+        display_mode: 'rotation',
+        rotation_screens: ['waitlist', 'high_hand', 'promotions'],
+        rotation_interval: 30,
+        is_online: true,
+        last_heartbeat: nowIso,
+        config: {
+          pair_code: preferredCode,
+          secret_hash: secretHash,
+          network_hash: networkHash,
+          requested_venue_id: verifiedVenueId,
+          preferred_device_id: preferredDeviceId,
+          source: beaconSource,
+          screen_resolution: screenResolution,
+          orientation,
+          tv_brand: tvBrand,
+          expires_at: expiresAt,
+          claimed: false,
+        },
+      })
+      .select('id')
+      .maybeSingle();
+
+    if (prefErr || !insertedPref) {
+      if (prefErr?.code === '23505') {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'CODE_IN_USE', message: 'Pairing Code Is Already Active - Generate A New Code' },
+        });
+      }
+      console.warn('[displays/pair] announce preferred insert error:', prefErr?.message || prefErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Could Not Start TV Pairing Session' },
+      });
+    }
+
+    return res.status(201).json({
+      success: true,
+      data: {
+        code: preferredCode,
+        formatted_code: formatPairCode(preferredCode),
+        ...(beaconSource === 'tv_short' ? {} : { poll_secret: pollSecret }),
+        expires_at: expiresAt,
+        tv_brand: tvBrand,
+        discoverable_by_network: Boolean(networkHash),
+        venue_scoped: Boolean(verifiedVenueId),
+        source: beaconSource,
+      },
+    });
+  }
 
   let createdCode = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -528,6 +692,7 @@ async function handleAnnounce(req, res, body) {
           secret_hash: secretHash,
           network_hash: networkHash,
           requested_venue_id: verifiedVenueId,
+          source: 'pair_screen',
           screen_resolution: screenResolution,
           orientation,
           tv_brand: tvBrand,
@@ -710,81 +875,58 @@ async function handlePoll(req, res, body) {
   });
 }
 
-async function handleClaim(req, res, body, prevalidated = null) {
-  let staff = prevalidated?.staff || null;
-  let venueId = prevalidated?.venueId || null;
-  let code = prevalidated?.code || null;
-  let pending = prevalidated?.pending || null;
-  let cfg = prevalidated?.cfg || null;
+async function handleClaim(req, res, body) {
+  const staff = await guardStaff(req, res);
+  if (!staff) return;
+
+  const staffVenueId = staff && staff !== true ? staff.venue_id : null;
+  const venueId = body.venue_id || staffVenueId;
+  if (!venueId) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'MISSING_VENUE', message: 'Venue ID Is Required' },
+    });
+  }
+  if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Display')) return;
+  if (denyUnlessRole(res, staff, DISPLAY_ROLES, 'Pairing A Display')) return;
+
+  const code = normalizeBeaconPairCode(body.code);
+  if (!code) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'INVALID_CODE', message: 'Enter The 6-Character Pairing Code Shown On The TV Screen' },
+    });
+  }
+
   const supabase = getSupabase();
-  const nowMs = prevalidated?.nowMs || Date.now();
+  const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
+  const rowDeviceId = pendingDeviceId(code);
 
-  if (!prevalidated) {
-    staff = await guardStaff(req, res);
-    if (!staff) return;
+  const { data: pending, error: readErr } = await supabase
+    .from('commander_table_displays')
+    .select('id, device_id, device_name, device_type, config')
+    .eq('device_id', rowDeviceId)
+    .eq('device_type', TV_PENDING_DEVICE_TYPE)
+    .is('venue_id', null)
+    .maybeSingle();
 
-    const staffVenueId = staff && staff !== true ? staff.venue_id : null;
-    venueId = body.venue_id || staffVenueId;
-    if (!venueId) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'MISSING_VENUE', message: 'Venue ID Is Required' },
-      });
-    }
-    if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Display')) return;
-    if (denyUnlessRole(res, staff, DISPLAY_ROLES, 'Pairing A Display')) return;
-
-    code = normalizeBeaconPairCode(body.code || body.pair_code);
-    if (!code) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'INVALID_CODE', message: 'Enter The 6-Character Pairing Code Shown On The TV Screen' },
-      });
-    }
-
-    const rowDeviceId = pendingDeviceId(code);
-    const { data: pendingRow, error: readErr } = await supabase
-      .from('commander_table_displays')
-      .select('id, device_id, device_name, device_type, config')
-      .eq('device_id', rowDeviceId)
-      .eq('device_type', TV_PENDING_DEVICE_TYPE)
-      .is('venue_id', null)
-      .maybeSingle();
-
-    if (readErr) {
-      console.warn('[displays/pair] claim read error:', readErr.message || readErr);
-      return res.status(500).json({
-        success: false,
-        error: { code: 'SERVER_ERROR', message: 'Could Not Look Up Pairing Code' },
-      });
-    }
-
-    pending = pendingRow;
-    cfg = pending?.config && typeof pending.config === 'object' ? pending.config : null;
-    const expMs = cfg?.expires_at ? Date.parse(cfg.expires_at) : 0;
-    if (!pending || !cfg || cfg.claimed === true || !Number.isFinite(expMs) || expMs <= nowMs) {
-      return res.status(404).json({
-        success: false,
-        error: { code: 'CODE_NOT_FOUND', message: 'TV Pairing Code Not Found Or Expired. Check The Code On The TV And Try Again.' },
-      });
-    }
+  if (readErr) {
+    console.warn('[displays/pair] claim read error:', readErr.message || readErr);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'SERVER_ERROR', message: 'Could Not Look Up Pairing Code' },
+    });
   }
 
-  let rotationDeg;
-  if (body.rotation_deg !== undefined && body.rotation_deg !== null && body.rotation_deg !== '') {
-    const rotNum = Number(body.rotation_deg);
-    if (!TV_ROTATIONS.includes(rotNum)) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Rotation Must Be 0, 90, Or 270 Degrees' },
-      });
-    }
-    rotationDeg = rotNum;
+  const cfg = pending?.config && typeof pending.config === 'object' ? pending.config : null;
+  const expMs = cfg?.expires_at ? Date.parse(cfg.expires_at) : 0;
+  if (!pending || !cfg || cfg.claimed === true || !Number.isFinite(expMs) || expMs <= nowMs) {
+    return res.status(404).json({
+      success: false,
+      error: { code: 'CODE_NOT_FOUND', message: 'TV Pairing Code Not Found Or Expired. Check The Code On The TV And Try Again.' },
+    });
   }
-  const overscanPct = body.overscan_pct !== undefined && body.overscan_pct !== null && body.overscan_pct !== ''
-    ? normalizeOverscanPct(body.overscan_pct)
-    : undefined;
 
   const revState = await readDeviceCredentialVersion(supabase, venueId);
   if (revState.error) {
@@ -794,6 +936,7 @@ async function handleClaim(req, res, body, prevalidated = null) {
     });
   }
 
+  const isTvShortBeacon = cfg.source === 'tv_short';
   const customId = validateSafeCustomDeviceId(body.device_id);
   if (customId === false) {
     return res.status(400).json({
@@ -801,7 +944,10 @@ async function handleClaim(req, res, body, prevalidated = null) {
       error: { code: 'VALIDATION_ERROR', message: 'Invalid Device ID Format' },
     });
   }
-  const targetDeviceId = customId || `tv-${venueId}-${crypto.randomBytes(3).toString('hex')}`;
+  const preferredShortId = isTvShortBeacon && typeof cfg.preferred_device_id === 'string' && DEVICE_ID_RE.test(cfg.preferred_device_id)
+    ? cfg.preferred_device_id
+    : (isTvShortBeacon ? `tv-${code.toLowerCase()}` : null);
+  const targetDeviceId = customId || preferredShortId || `tv-${venueId}-${crypto.randomBytes(3).toString('hex')}`;
 
   let token;
   let parsed;
@@ -829,7 +975,7 @@ async function handleClaim(req, res, body, prevalidated = null) {
 
   const telemetry = {
     ...(cfg.screen_resolution ? { viewport: cfg.screen_resolution } : {}),
-    orientation: rotationDeg === 90 || rotationDeg === 270 ? 'portrait' : (cfg.orientation || 'landscape'),
+    orientation: cfg.orientation || 'landscape',
     ...(cfg.tv_brand ? { tv_brand: cfg.tv_brand } : {}),
     reported_at: nowIso,
   };
@@ -845,8 +991,12 @@ async function handleClaim(req, res, body, prevalidated = null) {
     rotationScreens: body.rotation_screens || ['waitlist', 'high_hand', 'promotions'],
     rotationInterval: body.rotation_interval || 30,
     clockTournamentId: body.clock_tournament_id,
-    rotationDeg,
-    overscanPct,
+    rotationDeg: body.rotation_deg,
+    overscanPct: body.overscan_pct,
+    // For /tv beacons, also arm single-use GET pickup (pair_code + paired_at)
+    // so Fire TV Sticks / native Kiosk APKs waiting on /tv launch seamlessly.
+    pairCode: isTvShortBeacon ? code : undefined,
+    pairedAt: isTvShortBeacon ? nowIso : undefined,
     telemetry,
     pairingId,
     markOnline: true,
@@ -864,9 +1014,11 @@ async function handleClaim(req, res, body, prevalidated = null) {
   const venueName = await lookupVenueName(supabase, venueId);
   const redirectUrl = buildPairedRedirectUrl(display);
 
-  // Store the one-time handoff on the pending beacon for the TV's next poll.
+  // Atomically mark the pending beacon claimed with a CAS guard on
+  // config->>claimed = 'false' so concurrent staff clicks cannot double-claim
+  // or overwrite the first staff member's TV credential handoff.
   const claimExpiresAt = new Date(nowMs + TV_CLAIM_PICKUP_TTL_MS).toISOString();
-  const { error: claimUpdErr } = await supabase
+  const { data: claimedBeacon, error: claimUpdErr } = await supabase
     .from('commander_table_displays')
     .update({
       last_heartbeat: nowIso,
@@ -885,13 +1037,31 @@ async function handleClaim(req, res, body, prevalidated = null) {
         claimed_redirect_url: redirectUrl,
       },
     })
-    .eq('id', pending.id);
+    .eq('id', pending.id)
+    .eq('config->>claimed', 'false')
+    .select('id')
+    .maybeSingle();
 
   if (claimUpdErr) {
     console.warn('[displays/pair] claim handoff update error:', claimUpdErr.message || claimUpdErr);
     return res.status(500).json({
       success: false,
       error: { code: 'SERVER_ERROR', message: 'Display Saved, But TV Handoff Could Not Be Written' },
+    });
+  }
+  if (!claimedBeacon) {
+    if (result.created && display?.id) {
+      const { error: rollbackDelErr } = await supabase
+        .from('commander_table_displays')
+        .delete()
+        .eq('id', display.id);
+      if (rollbackDelErr) {
+        console.warn('[displays/pair] race orphan cleanup warning:', rollbackDelErr.message || rollbackDelErr);
+      }
+    }
+    return res.status(409).json({
+      success: false,
+      error: { code: 'ALREADY_CLAIMED', message: 'This TV Pairing Code Was Already Claimed By Another Staff Member' },
     });
   }
 
@@ -915,65 +1085,11 @@ async function handleClaim(req, res, body, prevalidated = null) {
     data: {
       paired: true,
       code,
-      pair_code: code,
       formatted_code: formatPairCode(code),
-      device_id: display.device_id,
       display,
       redirect_url: redirectUrl,
     },
   });
-}
-
-async function handleUnifiedClaim(req, res, body) {
-  const staff = await guardStaff(req, res);
-  if (!staff) return;
-
-  const staffVenueId = staff && staff !== true ? staff.venue_id : null;
-  const venueId = body.venue_id || staffVenueId;
-  if (!venueId) {
-    return res.status(400).json({
-      success: false,
-      error: { code: 'MISSING_VENUE', message: 'Venue ID Is Required' },
-    });
-  }
-  if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Display')) return;
-  if (denyUnlessRole(res, staff, DISPLAY_ROLES, 'Pairing A Display')) return;
-
-  const code = normalizeBeaconPairCode(body.code || body.pair_code);
-  if (!code) {
-    return res.status(400).json({
-      success: false,
-      error: { code: 'INVALID_CODE', message: 'Enter The 6-Character Pairing Code Shown On The TV' },
-    });
-  }
-
-  const supabase = getSupabase();
-  const nowMs = Date.now();
-  const rowDeviceId = pendingDeviceId(code);
-
-  const { data: pending, error: readErr } = await supabase
-    .from('commander_table_displays')
-    .select('id, device_id, device_name, device_type, config')
-    .eq('device_id', rowDeviceId)
-    .eq('device_type', TV_PENDING_DEVICE_TYPE)
-    .is('venue_id', null)
-    .maybeSingle();
-
-  if (readErr) {
-    console.warn('[displays/pair] unified claim lookup error:', readErr.message || readErr);
-    return res.status(500).json({
-      success: false,
-      error: { code: 'SERVER_ERROR', message: 'Could Not Look Up Pairing Code' },
-    });
-  }
-
-  const cfg = pending?.config && typeof pending.config === 'object' ? pending.config : null;
-  const expMs = cfg?.expires_at ? Date.parse(cfg.expires_at) : 0;
-  if (pending && cfg && cfg.claimed !== true && Number.isFinite(expMs) && expMs > nowMs) {
-    return await handleClaim(req, res, body, { staff, venueId, code, pending, cfg, nowMs });
-  }
-
-  return await handleClaimPost(req, res, staff);
 }
 
 async function handleCreateInvite(req, res, body) {
@@ -1282,12 +1398,13 @@ export default async function handler(req, res) {
     if (req.method === 'POST') {
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const action = String(body.action || '').trim().toLowerCase();
-      if (action && action !== 'claim') {
+      if (action) {
         // Poll runs every 3s on a waiting TV, so use read limit for poll and write limit for mutations.
         if (!applyRateLimit(req, res, action === 'poll' ? LIMITS.read : LIMITS.write)) return;
 
         if (action === 'announce') return await handleAnnounce(req, res, body);
         if (action === 'poll') return await handlePoll(req, res, body);
+        if (action === 'claim') return await handleClaim(req, res, body);
         if (action === 'create_invite') return await handleCreateInvite(req, res, body);
         if (action === 'redeem_invite') return await handleRedeemInvite(req, res, body);
 
@@ -1298,7 +1415,10 @@ export default async function handler(req, res) {
       }
 
       if (!applyRateLimit(req, res, LIMITS.write)) return;
-      return await handleUnifiedClaim(req, res, body);
+      const staff = await guardStaff(req, res);
+      if (!staff) return;
+      if (denyUnlessRole(res, staff, DISPLAY_ROLES, 'Pairing A Display')) return;
+      return await handleClaimPost(req, res, staff);
     }
 
     res.setHeader('Allow', ['GET', 'POST']);
@@ -1397,9 +1517,33 @@ async function handleClaimPost(req, res, staff) {
     clockTournamentId = tid;
   }
 
-  const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const supabase = getSupabase();
 
-  const { data: existing, error: existingErr } = await getSupabase()
+  // Check whether an active waiting beacon exists for this 6-char code
+  // (from /commander/displays/pair OR a /tv Fire TV Stick).
+  const beaconRowId = pendingDeviceId(code);
+  let waitingBeacon = null;
+  if (beaconRowId) {
+    const { data: bRow, error: bRowErr } = await supabase
+      .from('commander_table_displays')
+      .select('id, device_id, device_name, config')
+      .eq('device_id', beaconRowId)
+      .eq('device_type', TV_PENDING_DEVICE_TYPE)
+      .is('venue_id', null)
+      .maybeSingle();
+    if (bRowErr) {
+      console.warn('[displays/pair] claim-post beacon lookup warning:', bRowErr.message || bRowErr);
+    }
+    const bCfg = bRow?.config && typeof bRow.config === 'object' ? bRow.config : null;
+    const bExpMs = bCfg?.expires_at ? Date.parse(bCfg.expires_at) : 0;
+    if (bRow && bCfg && bCfg.claimed !== true && Number.isFinite(bExpMs) && bExpMs > nowMs) {
+      waitingBeacon = { row: bRow, cfg: bCfg };
+    }
+  }
+
+  const { data: existing, error: existingErr } = await supabase
     .from('commander_table_displays')
     .select('id, venue_id, config')
     .eq('device_id', rawDeviceId)
@@ -1408,20 +1552,56 @@ async function handleClaimPost(req, res, staff) {
   if (existingErr) throw existingErr;
   if (existing && denyCrossVenue(res, staff, existing, 'Display')) return;
 
+  // If the waiting TV is on /commander/displays/pair (polling POST action:'poll'),
+  // also mint its signed TV credential so it wakes up and launches instead of
+  // hanging forever when staff pairs its code through PairTvByCodeBar.
+  let beaconTvToken = null;
+  let beaconPairingId = null;
+  let beaconCredExpiresAt = null;
+  if (waitingBeacon && waitingBeacon.cfg.source !== 'tv_short') {
+    const revState = await readDeviceCredentialVersion(supabase, venueId);
+    if (!revState.error) {
+      try {
+        beaconTvToken = signDeviceCredential({
+          kind: 'tv',
+          venue_id: venueId,
+          device_id: rawDeviceId,
+          version: revState.version,
+          issued_at: nowMs,
+        });
+        const parsedBeacon = parseDeviceCredential(beaconTvToken, nowMs);
+        beaconPairingId = parsedBeacon?.credential?.pairing_id || null;
+        beaconCredExpiresAt = parsedBeacon?.credential?.expires_at
+          ? new Date(parsedBeacon.credential.expires_at).toISOString()
+          : null;
+      } catch (signErr) {
+        console.warn('[displays/pair] PairTvByCodeBar beacon sign warning:', signErr?.message || signErr);
+      }
+    }
+  }
+
+  const useBeaconSecretHandoff = Boolean(waitingBeacon && waitingBeacon.cfg.source !== 'tv_short' && beaconTvToken);
   const baseCfg = existing?.config && typeof existing.config === 'object' && !Array.isArray(existing.config)
     ? existing.config
     : {};
   const nextCfg = {
     ...baseCfg,
-    pair_code: code,
-    paired_at: nowIso,
+    // Only arm GET ?code= pickup when the TV is on /tv (no poll_secret beacon);
+    // for /commander/displays/pair TVs, credential delivery is protected by the
+    // 256-bit poll_secret on POST action:'poll' so an unauthenticated GET cannot
+    // race and steal a second credential.
+    ...(useBeaconSecretHandoff ? {} : { pair_code: code, paired_at: nowIso }),
     rotation_deg: normalizeTvRotation(rotDeg),
     overscan_pct: overscanPct,
     ...(rotDeg === 90 || rotDeg === 270 ? { orientation: 'portrait' } : {}),
+    ...(beaconPairingId ? { pairing_id: beaconPairingId } : {}),
   };
 
+  let savedDisplay = null;
+  let statusCode = 201;
+
   if (existing) {
-    const { data: updated, error: updErr } = await getSupabase()
+    const { data: updated, error: updErr } = await supabase
       .from('commander_table_displays')
       .update({
         venue_id: venueId,
@@ -1438,51 +1618,80 @@ async function handleClaimPost(req, res, staff) {
       .maybeSingle();
 
     if (updErr) throw updErr;
-    return res.status(200).json({
-      success: true,
-      data: {
-        paired: true,
-        code,
-        formatted_code: formatPairCode(code),
-        display: updated,
-        pair_code: code,
+    savedDisplay = updated;
+    statusCode = 200;
+  } else {
+    const { data: created, error: insErr } = await supabase
+      .from('commander_table_displays')
+      .insert({
+        venue_id: venueId,
+        table_id: null,
         device_id: rawDeviceId,
-        redirect_url: buildPairedTargetUrl(updated),
-      },
-    });
+        device_name: safeDeviceName,
+        device_type: safeDeviceType,
+        display_mode: safeMode,
+        rotation_screens: safeScreens,
+        rotation_interval: safeInterval,
+        clock_tournament_id: clockTournamentId,
+        config: nextCfg,
+        is_online: false,
+        last_heartbeat: null,
+      })
+      .select()
+      .maybeSingle();
+
+    if (insErr) throw insErr;
+    savedDisplay = created;
+    statusCode = 201;
   }
 
-  const { data: created, error: insErr } = await getSupabase()
-    .from('commander_table_displays')
-    .insert({
-      venue_id: venueId,
-      table_id: null,
-      device_id: rawDeviceId,
-      device_name: safeDeviceName,
-      device_type: safeDeviceType,
-      display_mode: safeMode,
-      rotation_screens: safeScreens,
-      rotation_interval: safeInterval,
-      clock_tournament_id: clockTournamentId,
-      config: nextCfg,
-      is_online: false,
-      last_heartbeat: null,
-    })
-    .select()
-    .maybeSingle();
+  // Finalize cross-protocol handoff on any waiting beacon for this 6-char code.
+  if (waitingBeacon && savedDisplay) {
+    if (waitingBeacon.cfg.source === 'tv_short') {
+      const { error: shortClaimErr } = await supabase
+        .from('commander_table_displays')
+        .update({
+          last_heartbeat: nowIso,
+          config: { ...waitingBeacon.cfg, claimed: true, claimed_at: nowIso },
+        })
+        .eq('id', waitingBeacon.row.id);
+      if (shortClaimErr) {
+        console.warn('[displays/pair] tv_short beacon close warning:', shortClaimErr.message || shortClaimErr);
+      }
+    } else if (beaconTvToken) {
+      const venueName = await lookupVenueName(supabase, venueId);
+      const redirectUrl = buildPairedRedirectUrl(savedDisplay);
+      const claimExpiresAt = new Date(nowMs + TV_CLAIM_PICKUP_TTL_MS).toISOString();
+      const { error: beaconHandoffErr } = await supabase
+        .from('commander_table_displays')
+        .update({
+          last_heartbeat: nowIso,
+          config: {
+            ...waitingBeacon.cfg,
+            claimed: true,
+            claimed_at: nowIso,
+            claim_expires_at: claimExpiresAt,
+            claimed_device_id: savedDisplay.device_id,
+            claimed_venue_id: venueId,
+            claimed_venue_name: venueName,
+            claimed_device_name: savedDisplay.device_name,
+            claimed_display_mode: savedDisplay.display_mode,
+            claimed_credential: beaconTvToken,
+            claimed_credential_expires_at: beaconCredExpiresAt,
+            claimed_redirect_url: redirectUrl,
+          },
+        })
+        .eq('id', waitingBeacon.row.id)
+        .eq('config->>claimed', 'false');
+      if (beaconHandoffErr) {
+        console.warn('[displays/pair] PairTvByCodeBar beacon handoff warning:', beaconHandoffErr.message || beaconHandoffErr);
+      }
+    }
+  }
 
-  if (insErr) throw insErr;
-  return res.status(201).json({
+  return res.status(statusCode).json({
     success: true,
-    data: {
-      paired: true,
-      code,
-      formatted_code: formatPairCode(code),
-      display: created,
-      pair_code: code,
-      device_id: rawDeviceId,
-      redirect_url: buildPairedTargetUrl(created),
-    },
+    data: { display: savedDisplay, pair_code: code, device_id: rawDeviceId },
   });
 }
 
@@ -1490,14 +1699,15 @@ async function handlePollGet(req, res) {
   const code = normalizePairCode(req.query.code);
   const deviceId = typeof req.query.device_id === 'string' ? req.query.device_id.trim() : '';
 
-  if (!isValidPairCode(code) || !DEVICE_ID_RE.test(deviceId)) {
+  if (!isValidPairCode(code) || !DEVICE_ID_RE.test(deviceId) || isInternalPairingRow({ device_id: deviceId })) {
     return res.status(400).json({
       success: false,
       error: { code: 'INVALID_PARAMS', message: 'Valid Pairing Code And Device ID Are Required' },
     });
   }
 
-  const { data: row, error } = await getSupabase()
+  const supabase = getSupabase();
+  const { data: row, error } = await supabase
     .from('commander_table_displays')
     .select('*')
     .eq('device_id', deviceId)
@@ -1505,6 +1715,33 @@ async function handlePollGet(req, res) {
 
   if (error) throw error;
   if (!row) {
+    // Keep any tv_short discovery beacon warm while /tv waits >90s so the TV
+    // never drops out of staff "Search For TVs" during the 15-minute window.
+    const beaconId = pendingDeviceId(code);
+    if (beaconId) {
+      const { data: beacon, error: beaconReadErr } = await supabase
+        .from('commander_table_displays')
+        .select('id, last_heartbeat, config')
+        .eq('device_id', beaconId)
+        .eq('device_type', TV_PENDING_DEVICE_TYPE)
+        .is('venue_id', null)
+        .maybeSingle();
+      if (beaconReadErr) {
+        console.warn('[displays/pair] tv_short poll beacon read warning:', beaconReadErr.message || beaconReadErr);
+      }
+      if (beacon && beacon.config?.source === 'tv_short' && beacon.config?.claimed !== true) {
+        const lastMs = beacon.last_heartbeat ? Date.parse(beacon.last_heartbeat) : 0;
+        if (!Number.isFinite(lastMs) || Date.now() - lastMs > 25_000) {
+          const { error: warmErr } = await supabase
+            .from('commander_table_displays')
+            .update({ last_heartbeat: new Date().toISOString(), is_online: true })
+            .eq('id', beacon.id);
+          if (warmErr) {
+            console.warn('[displays/pair] tv_short beacon keepalive warning:', warmErr.message || warmErr);
+          }
+        }
+      }
+    }
     return res.status(200).json({ success: true, data: { paired: false } });
   }
 

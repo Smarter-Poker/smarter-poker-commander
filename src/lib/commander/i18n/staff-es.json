@@ -14440,5 +14440,9 @@
   "{{1}}{{2}} Active": "{{1}}{{2}} Activos",
   "{{1}}{{2}} Days In This Period Have Not Been Rolled Up And Are Not In The Figures Below": "{{1}}{{2}} Días En Este Período Aún No Se Han Consolidado Y No Figuran En Las Cifras De Abajo",
   "~{{1}} Min": "~{{1}} Min.",
-  "← Back To Dashboard": "← Volver Al Panel"
+  "← Back To Dashboard": "← Volver Al Panel",
+  "Black Background": "Fondo Negro",
+  "Choose White Background With Black Letters Or Solid Black Background With White Letters For All Printed Member Stickers": "Elige Fondo Blanco Con Letras Negras O Fondo Negro Sólido Con Letras Blancas Para Todas Las Etiquetas De Miembro Impresas",
+  "Member Card Sticker Style": "Estilo De Etiqueta De Tarjeta De Miembro",
+  "White Background": "Fondo Blanco"
 }
