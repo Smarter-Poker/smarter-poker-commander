@@ -1,0 +1,286 @@
+/**
+ * TdQrActionBar - Instant Tournament Director QR Lookup & Floor Actions
+ *
+ * Dynamically loaded (ssr: false) on /commander/td/[tournamentId] so scanning any
+ * player QR card on the TD Control Center immediately pulls up their entry with
+ * 1-tap Register, Re-Entry, Rebuy, Add-On, Eliminate, or Thermal Seat Card Print.
+ */
+import { useEffect, useState } from 'react';
+import { useRouter } from 'next/router';
+import {
+  CheckCircle2, ExternalLink, Loader2, PlusCircle, Printer, QrCode, RefreshCw,
+  Skull, Trophy, X,
+} from 'lucide-react';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { getVenueId } from '../../../lib/commander/clientAuth';
+import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
+import { SatinButton } from '../shared/Satin';
+
+function makeIdemKey(prefix, id) {
+  return `${prefix}_${id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export default function TdQrActionBar({
+  tournamentId,
+  tournament,
+  venueId,
+  onRefresh,
+}) {
+  const router = useRouter();
+  const [scannedMember, setScannedMember] = useState(null);
+  const [entry, setEntry] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [statusMsg, setStatusMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (!tournamentId) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      const resolvedVenueId = venueId || getVenueId();
+      if (!code || !resolvedVenueId) return;
+      event.preventDefault();
+      setBusy(true);
+      setErrorMsg('');
+      setStatusMsg('');
+      try {
+        const [scanRes, floorRes] = await Promise.all([
+          commanderFetch('/api/commander/members/scan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ qr_code: code, venue_id: resolvedVenueId, record_visit: false }),
+          }),
+          commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournamentId)}/floor-view`),
+        ]);
+        const [scanJson, floorJson] = await Promise.all([readJson(scanRes), readJson(floorRes)]);
+        const member = apiData(scanJson).member;
+        if (!scanRes.ok || !scanJson?.success || !member?.id) {
+          playScanTone('error');
+          setErrorMsg((typeof scanJson?.error === 'string' && scanJson.error) || scanJson?.error?.message || 'Member Card Not Found');
+          setScannedMember(null);
+          setEntry(null);
+          return;
+        }
+        setScannedMember(member);
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
+        const targetIds = new Set([member.id, member.user_id].filter(Boolean).map((v) => String(v)));
+        const normName = fullName.toLowerCase();
+        const fd = apiData(floorJson);
+        const entries = asArray(fd.entries).length > 0 ? asArray(fd.entries) : asArray(fd.players);
+        const matches = entries.filter((e) => {
+          if (e.player_id && targetIds.has(String(e.player_id))) return true;
+          if (e.member_id && targetIds.has(String(e.member_id))) return true;
+          return normName && String(e.player_name || '').trim().toLowerCase() === normName;
+        });
+        const activeEntry = matches.find((e) => !['eliminated', 'cancelled', 'voided'].includes(String(e.status || '').toLowerCase()));
+        setEntry(activeEntry || matches[0] || null);
+        playScanTone('success');
+        recordScanTelemetry({
+          venueId,
+          eventType: 'td_qr_scan',
+          message: `TD Desk QR Scan: ${fullName}`,
+          memberId: member.id,
+          metadata: { tournament_id: tournamentId },
+        });
+      } catch {
+        playScanTone('error');
+        setErrorMsg('Could Not Load Player Tournament Status');
+      } finally {
+        setBusy(false);
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [tournamentId, venueId]);
+
+  if (!scannedMember && !errorMsg && !busy) return null;
+
+  const fullName = scannedMember
+    ? `${scannedMember.first_name || ''} ${scannedMember.last_name || ''}`.trim() || 'Member'
+    : '';
+  const photoUrl = scannedMember?.photo_url || scannedMember?.avatar_url || null;
+  const entryStatus = String(entry?.status || '').toLowerCase();
+  const isEliminated = entryStatus === 'eliminated';
+  const isActive = Boolean(entry && !isEliminated && entryStatus !== 'cancelled' && entryStatus !== 'voided');
+
+  const runAction = async (kind) => {
+    if (!scannedMember || busy) return;
+    setBusy(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      let url = '';
+      let body = {};
+      if (kind === 'register' || kind === 'reentry') {
+        url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/register`;
+        body = {
+          ...(scannedMember.qr_code ? { qr_code: scannedMember.qr_code } : {}),
+          player_id: scannedMember.user_id || scannedMember.id,
+          player_name: fullName,
+          ...(scannedMember.phone ? { player_phone: scannedMember.phone } : {}),
+          ...(kind === 'reentry' && entry?.id ? { reentry_of: entry.id, is_reentry: true } : {}),
+          payment_method: 'cash',
+        };
+      } else if (kind === 'rebuy' && entry?.id) {
+        url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/entries/${encodeURIComponent(entry.id)}/rebuy`;
+        body = { idempotency_key: makeIdemKey('td_rebuy', entry.id) };
+      } else if (kind === 'addon' && entry?.id) {
+        url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/entries/${encodeURIComponent(entry.id)}/addon`;
+        body = { idempotency_key: makeIdemKey('td_addon', entry.id) };
+      } else if (kind === 'eliminate' && entry?.id) {
+        url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/eliminate`;
+        body = { entry_id: entry.id };
+      }
+      if (!url) return;
+
+      const res = await commanderFetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        playScanTone('error');
+        setErrorMsg((typeof json?.error === 'string' && json.error) || json?.error?.message || 'Tournament Action Failed');
+        return;
+      }
+      const d = apiData(json);
+      playScanTone('success');
+      if (d.entry) setEntry(d.entry);
+      else if (kind === 'eliminate') setEntry((prev) => prev ? { ...prev, status: 'eliminated' } : prev);
+      const labels = {
+        register: `Registered ${fullName}`,
+        reentry: `Re-Entered ${fullName}`,
+        rebuy: `Rebuy Recorded For ${fullName}`,
+        addon: `Add-On Recorded For ${fullName}`,
+        eliminate: `Eliminated ${fullName}`,
+      };
+      setStatusMsg(labels[kind] || 'Updated');
+      onRefresh?.();
+    } catch {
+      playScanTone('error');
+      setErrorMsg('Network Error Running Tournament Action');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePrintSeatCard = async () => {
+    try {
+      const { autoPrintReceipt, buildBuyinReceiptHtml } = await import('../../../lib/commander/receiptTemplates');
+      const html = buildBuyinReceiptHtml({
+        tournamentName: tournament?.name || 'Tournament',
+        playerName: fullName,
+        playerId: scannedMember?.member_number || scannedMember?.id || '',
+        tableNumber: entry?.table_number || '',
+        seatNumber: entry?.seat_number || '',
+        buyinAmount: Number(tournament?.buyin_amount) || 0,
+        buyinFee: Number(tournament?.buyin_fee) || 0,
+      }, 'PLAYER COPY');
+      if (html) autoPrintReceipt({ html, title: `Seat Card - ${fullName}` });
+    } catch {
+      // ignore print errors
+    }
+  };
+
+  return (
+    <div
+      role="region"
+      aria-label="Tournament Director QR Quick Actions"
+      data-testid="td-qr-action-bar"
+      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[80] w-[min(720px,calc(100vw-2rem))] rounded-2xl border border-[#1054AE] bg-[#0A1829]/95 shadow-2xl backdrop-blur-md p-4 text-[#F2F7FF]"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start gap-3 min-w-0 flex-1">
+          <div className="w-12 h-12 rounded-xl border border-[#2A4560] bg-[#132A42] overflow-hidden shrink-0 flex items-center justify-center">
+            {photoUrl ? (
+              <img src={photoUrl} alt={fullName} className="w-full h-full object-cover" />
+            ) : (
+              <QrCode className="w-6 h-6 text-[#F2F7FF]" />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-bold text-[#F2F7FF] truncate">
+              {busy && !scannedMember ? 'Looking Up Tournament Player...' : (fullName || 'Scanner Notice')}
+            </p>
+            <p className="text-xs text-[#BDD0E2] mt-0.5">
+              {isActive
+                ? `Active Entry · ${entry.table_number ? `Table ${entry.table_number} Seat ${entry.seat_number || '-'}` : 'Unassigned Seat'}`
+                : isEliminated
+                  ? 'Eliminated Entry - Ready For Re-Entry'
+                  : scannedMember
+                    ? 'Not Yet Registered In This Tournament'
+                    : ''}
+            </p>
+            {errorMsg && <p className="text-xs font-semibold text-[#EF4444] mt-1">{errorMsg}</p>}
+            {statusMsg && (
+              <p className="text-xs font-semibold text-[#F2F7FF] mt-1 flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> {statusMsg}
+              </p>
+            )}
+
+            {scannedMember && (
+              <div className="flex flex-wrap gap-2 mt-2.5">
+                {!entry && (
+                  <SatinButton type="button" variant="primary" size="sm" disabled={busy} onClick={() => runAction('register')}>
+                    {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trophy className="w-3.5 h-3.5 mr-1 inline" />}
+                    Register Player
+                  </SatinButton>
+                )}
+                {isEliminated && (
+                  <SatinButton type="button" variant="primary" size="sm" disabled={busy} onClick={() => runAction('reentry')}>
+                    <RefreshCw className="w-3.5 h-3.5 mr-1 inline" /> Confirm Re-Entry
+                  </SatinButton>
+                )}
+                {isActive && (
+                  <>
+                    <SatinButton type="button" variant="primary" size="sm" disabled={busy} onClick={() => runAction('rebuy')}>
+                      <RefreshCw className="w-3.5 h-3.5 mr-1 inline" /> Rebuy
+                    </SatinButton>
+                    <SatinButton type="button" variant="primary" size="sm" disabled={busy} onClick={() => runAction('addon')}>
+                      <PlusCircle className="w-3.5 h-3.5 mr-1 inline" /> Add-On
+                    </SatinButton>
+                    <SatinButton type="button" variant="secondary" size="sm" disabled={busy} onClick={handlePrintSeatCard}>
+                      <Printer className="w-3.5 h-3.5 mr-1 inline" /> Print Seat Card
+                    </SatinButton>
+                    <SatinButton type="button" variant="danger" size="sm" disabled={busy} onClick={() => runAction('eliminate')}>
+                      <Skull className="w-3.5 h-3.5 mr-1 inline" /> Eliminate
+                    </SatinButton>
+                  </>
+                )}
+                <SatinButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => router.push(`/commander/td/${encodeURIComponent(tournamentId)}/register?member_id=${encodeURIComponent(scannedMember.id)}`)}
+                >
+                  <ExternalLink className="w-3.5 h-3.5 mr-1 inline" /> Registration Desk
+                </SatinButton>
+              </div>
+            )}
+          </div>
+        </div>
+        <SatinButton
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            setScannedMember(null);
+            setEntry(null);
+            setErrorMsg('');
+            setStatusMsg('');
+          }}
+          aria-label="Close Tournament QR Bar"
+          className="w-8 h-8 p-0 flex items-center justify-center shrink-0"
+        >
+          <X className="w-4 h-4" />
+        </SatinButton>
+      </div>
+    </div>
+  );
+}

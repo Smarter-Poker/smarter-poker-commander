@@ -1,6 +1,7 @@
 /**
  * Comp System Issue Comp Tab (lazy-loaded via next/dynamic from pages/commander/comps.js).
  */
+import dynamic from 'next/dynamic';
 import { Check, Printer, X, Loader2, Shield } from 'lucide-react';
 import { SatinButton, SatinChip } from '../../shared/Satin';
 import {
@@ -11,6 +12,8 @@ import {
   formatDurationMinutes,
 } from './compsShared';
 import { MemberSearchPanel, SelectedMemberBanner } from './CompsSharedWidgets';
+
+const CompQuickRedeemBar = dynamic(() => import('../CompQuickRedeemBar'), { ssr: false });
 
 export default function CompsIssueTab({ ctx }) {
   const {
@@ -46,6 +49,11 @@ export default function CompsIssueTab({ ctx }) {
     openPinModal,
     issueDisabled,
     awarding,
+    syncVenueId,
+    printRedemptionVoucher,
+    setRedeemedVoucher,
+    fetchData,
+    setToast,
   } = ctx;
 
   return (
@@ -105,6 +113,18 @@ export default function CompsIssueTab({ ctx }) {
       ) : (
         <>
           <SelectedMemberBanner member={selectedMember} onClear={clearSelectedMember} />
+
+          <CompQuickRedeemBar
+            venueId={syncVenueId}
+            member={selectedMember}
+            onPrintVoucher={(voucher) => printRedemptionVoucher(voucher)}
+            onRedeemed={(voucher) => {
+              setRedeemedVoucher?.(voucher);
+              setSelectedMember((prev) => prev ? { ...prev, comp_balance: voucher.new_balance ?? prev.comp_balance } : prev);
+              fetchData?.();
+            }}
+            onNotify={setToast}
+          />
 
           {!selectedCategory ? (
             <>

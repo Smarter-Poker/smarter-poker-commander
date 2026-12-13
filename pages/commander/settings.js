@@ -59,6 +59,23 @@ const FloorReadinessDiagnosticModal = dynamic(
   () => import('../../src/components/commander/tablets/FloorReadinessDiagnosticModal'),
   { ssr: false }
 );
+const AppearanceThemePanel = dynamic(
+  () => import('../../src/components/commander/settings/AppearanceThemePanel'),
+  { ssr: false }
+);
+
+const DEFAULT_THEME_CONFIG = {
+  default_theme: 'dark',
+  kiosk_theme: 'follow',
+  display_theme: 'dark',
+  auto_schedule: { enabled: false, light_start: '07:00', dark_start: '18:00' },
+};
+
+function cacheVenueThemeAsync(cfg) {
+  import('@smarter-poker/commander-shared/lib/commander/themeMode')
+    .then((m) => m.writeCachedVenueTheme(cfg))
+    .catch(() => {});
+}
 
 /**
  * One tab per job an owner comes here to do. `keys` and `profile` name the
@@ -73,7 +90,7 @@ export const SETTINGS_TABS = [
   { id: 'alerts', label: 'Notifications', title: 'Notifications', sub: 'Seat-Call Texts, App Alerts, Owner Email Reports And Message Wording',
     keys: ['owner_report_emails_text', 'scheduled_reports', 'sms_cooldown_minutes', 'sms_seat_call_template', 'sms_timeout_template'], profile: [] },
   { id: 'floor', label: 'Waitlist & Floor', title: 'Waitlist & Floor', sub: 'Waitlist Rules, Public Screens, Kiosk Lock, Floor Call Categories And Needs Attention Alerts',
-    keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'kiosk_exit_pin', 'floor_call_types', 'floor_role_permissions', 'seat_hold_alert_minutes', 'meal_break_alert_minutes', 'runner_sla_alert_minutes'], profile: [] },
+    keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'theme_config', 'kiosk_exit_pin', 'floor_call_types', 'floor_role_permissions', 'seat_hold_alert_minutes', 'meal_break_alert_minutes', 'runner_sla_alert_minutes'], profile: [] },
   { id: 'billing', label: 'Time Billing', title: 'Time Billing & Comps', sub: 'Hourly Rates, Comp Earn Rate, Per-Game Overrides And Bulk Time Packages',
     keys: ['venue_type', 'time_billing_rate', 'auto_comp_rate', 'game_rate_overrides', 'bulk_time_packages'], profile: [] },
   { id: 'security', label: 'Security & Approvals', title: 'Security & Approvals', sub: 'Your Two-Factor Sign In, PIN Gate For Sensitive Pages And Dollar Limits That Need A Second Sign-Off',
@@ -272,6 +289,7 @@ const DEFAULT_SETTINGS = {
   urgent_call_sms_fallback: false,
   urgent_call_owner_delegation: true,
   floor_role_permissions: DEFAULT_FLOOR_ROLE_PERMISSIONS,
+  theme_config: DEFAULT_THEME_CONFIG,
 };
 
 /**
@@ -487,7 +505,18 @@ export default function CommanderSettingsPage() {
       urgent_call_sms_fallback: d.urgent_call_sms_fallback === true,
       urgent_call_owner_delegation: d.urgent_call_owner_delegation !== false,
       floor_role_permissions: hydrateFloorRolePermissions(d.floor_role_permissions),
+      theme_config: isPlainObject(d.theme_config)
+        ? {
+            ...DEFAULT_THEME_CONFIG,
+            ...d.theme_config,
+            auto_schedule: {
+              ...DEFAULT_THEME_CONFIG.auto_schedule,
+              ...(isPlainObject(d.theme_config.auto_schedule) ? d.theme_config.auto_schedule : {}),
+            },
+          }
+        : DEFAULT_THEME_CONFIG,
     };
+    cacheVenueThemeAsync(nextSettings.theme_config);
 
     const vp = isPlainObject(d.venue_profile) ? d.venue_profile : {};
     const rawHours = vp.hours ?? vp.hours_weekday ?? vp.hours_of_operation ?? '';
@@ -735,6 +764,7 @@ export default function CommanderSettingsPage() {
         runner_sla_alert_minutes: settings.runner_sla_alert_minutes,
         game_rate_overrides: settings.game_rate_overrides,
         dual_approval_thresholds: hydrateDualApprovalThresholds(settings.dual_approval_thresholds),
+        theme_config: settings.theme_config || DEFAULT_THEME_CONFIG,
         venue_profile: venueProfile,
       };
       if (staff?.role === 'owner') {
@@ -758,6 +788,7 @@ export default function CommanderSettingsPage() {
       broadcastChange('settings');
       busEmit.celebration('confetti');
       safeWriteSecurityGate(settings.security_gate_enabled);
+      cacheVenueThemeAsync(settings.theme_config);
       // The PIN is write-only: once stored, the field empties and the page
       // says a PIN is set, the same as after a reload.
       const savedSettings = settings.kiosk_exit_pin ? { ...settings, kiosk_exit_pin: '' } : settings;
@@ -1754,6 +1785,11 @@ export default function CommanderSettingsPage() {
                   onChange={(v) => handleChange('auto_refresh_interval', v)}
                   min={5}
                   max={300}
+                  disabled={controlsDisabled}
+                />
+                <AppearanceThemePanel
+                  themeConfig={settings.theme_config}
+                  onChangeThemeConfig={(nextCfg) => handleChange('theme_config', nextCfg)}
                   disabled={controlsDisabled}
                 />
               </div>

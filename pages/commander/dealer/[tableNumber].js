@@ -26,6 +26,10 @@ import {
   classifyHardwareScan,
   isMemberCardScan,
 } from '../../../src/lib/commander/hardwareWedge';
+import {
+  getPreferredTabletCameraFacing,
+  setPreferredTabletCameraFacing,
+} from '../../../src/lib/commander/scanFeedback';
 import { supabase } from '../../../src/lib/supabase';
 import {
   extractLocalDeviceId,
@@ -972,7 +976,7 @@ export default function DealerTablet() {
     setNfcListening(false);
   };
 
-  const [cameraFacingMode, setCameraFacingMode] = useState('user');
+  const [cameraFacingMode, setCameraFacingMode] = useState(() => getPreferredTabletCameraFacing('user'));
 
   const openScanner = (seatNum, { tournamentScan = false } = {}) => {
     setTournamentPlayerScanMode(Boolean(tournamentScan));
@@ -3521,6 +3525,7 @@ export default function DealerTablet() {
                             onClick={() => {
                               const next = cameraFacingMode === 'user' ? 'environment' : 'user';
                               setCameraFacingMode(next);
+                              setPreferredTabletCameraFacing(next);
                               startCamera(next);
                             }}
                             className="w-full py-2.5 text-[#F2F7FF] rounded-lg text-sm font-medium active:bg-[#1B3753]"

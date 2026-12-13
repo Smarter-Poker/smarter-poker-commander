@@ -114,7 +114,7 @@ export default async function handler(req, res) {
       membership_status: paymentRequired ? 'expired' : 'active',
       membership_active: !paymentRequired,
       time_balance_minutes: 0,
-      notes: `[Kiosk Self Sign-Up ${nowIso}] Accepted Room Terms And Player Notices At The Kiosk.`,
+      notes: `[Kiosk Self Sign-Up ${nowIso}] Accepted Room Terms And Player Notices At The Kiosk. Optional Promotions: ${req.body.promotions === true ? 'Opted In' : 'Not Requested'}.`,
     };
 
     let member = null;

@@ -33,7 +33,7 @@ function getSupabase() {
 // Bounds on the public lead form (CMD-H, 2026-12-10). Pure.
 const ONBOARDING_TEXT_LIMITS = Object.freeze({
   venueName: 120, contactName: 120, email: 254, phone: 40, city: 80, state: 40,
-  currentSystem: 120, notes: 2000, promoCode: 40, tableCount: 20,
+  currentSystem: 120, notes: 2000, promoCode: 40, tableCount: 20, preferredTheme: 16,
 });
 export function onboardingFieldError(b) {
   for (const [key, max] of Object.entries(ONBOARDING_TEXT_LIMITS)) {
@@ -111,6 +111,7 @@ export default async function handler(req, res) {
       currentSystem,
       notes,
       promoCode,
+      preferredTheme,
     } = req.body || {};
 
     if (!venueName || !contactName || !email || !phone || !city || !state) {
@@ -153,6 +154,16 @@ export default async function handler(req, res) {
       });
     }
 
+    const normalizedPreferredTheme = String(preferredTheme || '').trim().toLowerCase() === 'light'
+      ? 'light'
+      : String(preferredTheme || '').trim().toLowerCase() === 'dark'
+        ? 'dark'
+        : null;
+    const mergedNotes = [
+      notes ? String(notes).trim() : '',
+      normalizedPreferredTheme ? `Preferred Theme: ${normalizedPreferredTheme === 'light' ? 'Light Mode' : 'Dark Mode'}` : '',
+    ].filter(Boolean).join('\n') || null;
+
     try {
       const { data, error } = await getSupabase()
         .from('commander_onboarding_leads')
@@ -165,7 +176,7 @@ export default async function handler(req, res) {
           state: String(state).trim().toUpperCase(),
           table_count: tableCount || null,
           current_system: currentSystem || null,
-          notes: notes || null,
+          notes: mergedNotes,
           promo_code: promoCode || null,
           status: 'new',
           source: 'website',

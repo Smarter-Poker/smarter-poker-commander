@@ -35,12 +35,12 @@
  * as valid, and a settings read that errors is "could not tell", which refuses.
  */
 import crypto from 'crypto';
-import { deriveSessionSubkey, verifyStaffSession } from './auth';
+import { deriveSessionSubkey, verifyStaffSession, guardStaff } from './auth';
 import { patchDeskKeyIfUnchanged } from './deskCustomizationWrite';
 
 export const DEVICE_CREDENTIAL_HEADER = 'x-device-credential';
 export const DEVICE_CREDENTIAL_TTL_MS = 180 * 24 * 60 * 60 * 1000;
-export const DEVICE_KINDS = Object.freeze(['tablet', 'kiosk']);
+export const DEVICE_KINDS = Object.freeze(['tablet', 'kiosk', 'tv']);
 export const PAIRING_CODE_TTL_SECONDS = 900;
 export const PAIRING_CODE_TTL_MS = PAIRING_CODE_TTL_SECONDS * 1000;
 export const PAIRING_CODE_PREFIX = 'pair1.';
@@ -50,10 +50,11 @@ const SUBKEY_LABEL = 'floor-device-credential-v1';
 const PAIRING_CODE_TYPE = 'pairing-v1';
 const PAIRING_CODE_HMAC_DOMAIN = 'pairing-v1:';
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
-const MAX_TOKEN_LENGTH = 600;
+const MAX_TOKEN_LENGTH = 700;
 const MAX_REVOKED_DEVICE_IDS = 2000;
 
 const PAIRING_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
+const TV_DEVICE_ID_RE = /^[a-zA-Z0-9._:-]{2,128}$/;
 const HEARTBEAT_DEVICE_ID_RE = /^paired-[^-]+-table-(\d+)-v(\d+)-([a-zA-Z0-9_-]{4,64})-(\d+)$/;
 
 function sign(payloadPart) {
@@ -148,6 +149,7 @@ export function signDeviceCredential({
   kind,
   venue_id,
   table_number = null,
+  device_id = null,
   version = 0,
   issued_at = Date.now(),
   pairing_id = null,
@@ -157,6 +159,10 @@ export function signDeviceCredential({
   const table = normalizeTable(table_number);
   if (Number.isNaN(table)) throw new Error('[device-credential] invalid table');
   if (kind === 'tablet' && table === null) throw new Error('[device-credential] a tablet is bound to a table');
+  const cleanDeviceId = typeof device_id === 'string' && TV_DEVICE_ID_RE.test(device_id.trim())
+    ? device_id.trim()
+    : null;
+  if (kind === 'tv' && !cleanDeviceId) throw new Error('[device-credential] a tv credential is bound to a device_id');
   const explicitId = typeof pairing_id === 'string' && PAIRING_ID_RE.test(pairing_id.trim())
     ? pairing_id.trim()
     : null;
@@ -169,6 +175,7 @@ export function signDeviceCredential({
     r: Number.isInteger(Number(version)) ? Number(version) : 0,
     i: Number(issued_at),
     d: resolvedPairingId,
+    ...(kind === 'tv' ? { did: cleanDeviceId } : {}),
   };
   const payloadPart = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   return `${payloadPart}.${sign(payloadPart)}`;
@@ -380,6 +387,9 @@ export function parseDeviceCredential(token, now = Date.now()) {
   const table = normalizeTable(payload.t);
   if (Number.isNaN(table)) return { error: 'MALFORMED' };
   if (payload.k === 'tablet' && table === null) return { error: 'MALFORMED' };
+  const tvDeviceId = payload.did !== undefined ? String(payload.did).trim() : null;
+  if (payload.k === 'tv' && (!tvDeviceId || !TV_DEVICE_ID_RE.test(tvDeviceId))) return { error: 'MALFORMED' };
+  if (payload.did !== undefined && payload.k !== 'tv') return { error: 'MALFORMED' };
 
   const age = now - payload.i;
   if (age < -MAX_CLOCK_SKEW_MS || age > DEVICE_CREDENTIAL_TTL_MS) return { error: 'EXPIRED' };
@@ -389,6 +399,7 @@ export function parseDeviceCredential(token, now = Date.now()) {
       kind: payload.k,
       venue_id: payload.vn,
       table_number: table,
+      ...(payload.k === 'tv' ? { device_id: tvDeviceId } : {}),
       version: payload.r,
       issued_at: payload.i,
       // Legacy tokens without `d` derive a deterministic pairing id from the token hash.
@@ -445,7 +456,11 @@ export function isDeviceCredentialRevoked(credential, revocationState, now = Dat
     const fullHeartbeatId = credential.table_number !== null && credential.table_number !== undefined
       ? `paired-${credential.venue_id}-table-${credential.table_number}-v${credential.version}-${pid}-${credential.issued_at}`
       : null;
-    const rawRevoked = (pid && revokedDevices[pid]) || (fullHeartbeatId && revokedDevices[fullHeartbeatId]) || null;
+    const tvDid = credential.kind === 'tv' && credential.device_id ? credential.device_id : null;
+    const rawRevoked = (pid && revokedDevices[pid])
+      || (fullHeartbeatId && revokedDevices[fullHeartbeatId])
+      || (tvDid && revokedDevices[tvDid])
+      || null;
     if (rawRevoked) {
       const revokedTs = typeof rawRevoked === 'number' ? rawRevoked : Date.parse(String(rawRevoked));
       if (!Number.isFinite(revokedTs) || now - revokedTs <= DEVICE_CREDENTIAL_TTL_MS) {
@@ -604,16 +619,25 @@ const DEVICE_ERRORS = {
  * passed) lets a route that already read settings skip an extra DB read.
  * Returns { device } or { error: { status, code, message } }.
  */
-export async function checkDeviceCredential(token, supabase, { knownVersion, revocationState, now = Date.now() } = {}) {
+export async function checkDeviceCredential(token, supabaseOrGetter, { knownVersion, revocationState, now = Date.now() } = {}) {
   const parsed = parseDeviceCredential(token, now);
   if (parsed.error) return { error: DEVICE_ERRORS.invalid };
   const credential = parsed.credential;
 
   let state = revocationState && typeof revocationState === 'object' ? revocationState : null;
   if (!state) {
-    if (Number.isInteger(knownVersion) && !supabase) {
+    if (Number.isInteger(knownVersion) && !supabaseOrGetter) {
       state = { version: knownVersion, revoked_table_versions: {}, revoked_device_ids: {} };
     } else {
+      let supabase = supabaseOrGetter;
+      if (typeof supabaseOrGetter === 'function') {
+        try {
+          supabase = supabaseOrGetter();
+        } catch (err) {
+          console.warn('[device-credential] supabase client unavailable:', err?.message || err);
+          return { error: DEVICE_ERRORS.unavailable };
+        }
+      }
       const read = await readDeviceRevocationState(supabase, credential.venue_id, now);
       if (read.error) {
         console.warn('[device-credential] revocation read failed:', read.error?.message || read.error);
@@ -668,7 +692,7 @@ function headerValue(req, name) {
  * A presented-but-refused device credential is an error, not "none": the
  * device must learn it is no longer paired rather than be served as a stranger.
  */
-export async function resolveFloorCaller(req, supabase) {
+export async function resolveFloorCaller(req, supabaseOrGetter) {
   let staffError = null;
   const staffHeader = headerValue(req, 'x-staff-session');
   if (staffHeader) {
@@ -690,7 +714,7 @@ export async function resolveFloorCaller(req, supabase) {
 
   const token = headerValue(req, DEVICE_CREDENTIAL_HEADER);
   if (token) {
-    const checked = await checkDeviceCredential(token, supabase);
+    const checked = await checkDeviceCredential(token, supabaseOrGetter);
     if (checked.error) {
       const isRevoked = Boolean(checked.revoked || checked.error.code === 'DEVICE_CREDENTIAL_REVOKED');
       return {
@@ -703,6 +727,78 @@ export async function resolveFloorCaller(req, supabase) {
   }
 
   return staffError ? { kind: 'none', staffError } : { kind: 'none' };
+}
+
+/**
+ * Guard for read-only GET routes consumed by both staff consoles and paired
+ * room TV displays.
+ *
+ * Accepts either a Supabase client or a lazy getter `() => getSupabase()` so
+ * unauthenticated / forged requests reject with 401 before touching or
+ * requiring SUPABASE_SERVICE_ROLE_KEY.
+ *
+ * - If no `x-device-credential` header is sent, delegates directly to
+ *   `guardStaff(req, res)` so existing staff/anonymous auth behavior and error
+ *   shapes stay byte-for-byte identical.
+ * - If `x-device-credential` IS sent (and no valid `x-staff-session` is
+ *   present), verifies the credential against the venue's revocation state and
+ *   requires `device.kind` to be in `allowKinds` (default `['tv']`).
+ *
+ * Returns a caller object carrying `venue_id` (safe for `denyCrossVenue`),
+ * `role`, and `isTvDevice: true` for TV callers, or `null` after sending 401/403.
+ */
+export async function guardStaffOrTvRead(req, res, supabaseOrGetter, { allowKinds = ['tv', 'kiosk'] } = {}) {
+  const token = headerValue(req, DEVICE_CREDENTIAL_HEADER);
+  if (!token) {
+    const staff = await guardStaff(req, res);
+    if (!staff) return null;
+    return staff;
+  }
+
+  if (headerValue(req, 'x-staff-session') || headerValue(req, 'authorization')) {
+    const caller = await resolveFloorCaller(req, supabaseOrGetter);
+    if (caller.kind === 'staff') return caller.staff;
+    if (caller.kind === 'error') {
+      res.status(caller.error.status).json({ success: false, error: caller.error });
+      return null;
+    }
+    if (caller.kind === 'device') {
+      if (!allowKinds.includes(caller.device.kind)) {
+        res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'A Paired TV Display Credential Is Required' },
+        });
+        return null;
+      }
+      return {
+        id: `tv:${caller.device.device_id || caller.device.pairing_id}`,
+        venue_id: caller.device.venue_id,
+        role: 'tv_display',
+        isTvDevice: true,
+        device: caller.device,
+      };
+    }
+  }
+
+  const checked = await checkDeviceCredential(token, supabaseOrGetter);
+  if (checked.error) {
+    res.status(checked.error.status).json({ success: false, error: checked.error });
+    return null;
+  }
+  if (!allowKinds.includes(checked.device.kind)) {
+    res.status(403).json({
+      success: false,
+      error: { code: 'FORBIDDEN', message: 'A Paired TV Display Credential Is Required' },
+    });
+    return null;
+  }
+  return {
+    id: `tv:${checked.device.device_id || checked.device.pairing_id}`,
+    venue_id: checked.device.venue_id,
+    role: 'tv_display',
+    isTvDevice: true,
+    device: checked.device,
+  };
 }
 
 /**
@@ -742,6 +838,7 @@ const deviceCredential = {
   revokeTableDeviceCredentials,
   revokeSingleDeviceCredential,
   resolveFloorCaller,
+  guardStaffOrTvRead,
   shortDisplayName,
 };
 export default deviceCredential;

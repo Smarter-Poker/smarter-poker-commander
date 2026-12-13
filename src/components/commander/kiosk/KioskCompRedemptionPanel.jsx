@@ -295,7 +295,7 @@ export default function KioskCompRedemptionPanel({
     return (
       <SatinPanel className="w-full max-w-lg mx-auto rounded-2xl p-6 text-center space-y-4" data-testid="kiosk-comp-receipt">
         <CheckCircle2 className="w-14 h-14 text-[#F2F7FF] mx-auto" aria-hidden="true" />
-        <h2 className="text-2xl font-bold text-[#F2F7FF]">Comp Voucher Issued</h2>
+        <h2 className="reference-title voucher-exception">Voucher Issued</h2>
         <p className="text-sm text-[#BDD0E2]">
           {receipt.member_name} · {receipt.redemption_label}
         </p>
@@ -354,7 +354,7 @@ export default function KioskCompRedemptionPanel({
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <KioskIcon name="points" className="kiosk-heading-icon" />
-          <h2 className="text-lg font-bold text-[#F2F7FF] truncate">Redeem Points</h2>
+          <h2 className={'reference-title ' + (member ? 'reward-exception' : 'points-companion')}>{member ? 'Select Reward' : 'Redeem Points'}</h2>
         </div>
         <div className="w-12 shrink-0" />
       </div>

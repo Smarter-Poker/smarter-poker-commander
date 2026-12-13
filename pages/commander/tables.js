@@ -158,9 +158,12 @@ export default function CommanderTablesPage() {
       const tag = String(e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
       if (showAddModal || showPrivateBookingModal || seatDrawer || maintenanceTable || historyTable) return;
+      if (typeof window !== 'undefined' && Date.now() <= Number(window.__commanderWedgeBurstUntil || 0)) return;
       if (e.key === '/') {
         e.preventDefault();
         searchInputRef.current?.focus();
+      } else if (e.shiftKey || (e.key.length === 1 && e.key !== e.key.toLowerCase())) {
+        return;
       } else if (String(e.key || '').toLowerCase() === 'n') {
         e.preventDefault();
         setShowAddModal(true);

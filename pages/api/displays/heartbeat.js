@@ -45,7 +45,7 @@ export default async function handler(req, res) {
       // room's tablets and TVs online. A heartbeat is now accepted only from a
       // signed-in staff session or a paired floor device, and the room is the
       // caller's, never the request's.
-      const caller = await resolveFloorCaller(req, getSupabase());
+      const caller = await resolveFloorCaller(req, getSupabase);
       if (caller.kind === 'error') {
           return res.status(caller.error.status).json({ success: false, error: caller.error });
       }
@@ -87,6 +87,14 @@ export default async function handler(req, res) {
       // A table tablet or paired wall TV credential is bound to itself only.
       if (caller.kind === 'device' && caller.device.kind === 'tablet'
           && deviceId !== `tablet-${venue_id}-table-${caller.device.table_number}`) {
+          return res.status(403).json({
+              success: false,
+              error: { code: 'WRONG_DEVICE', message: 'This Device Can Only Report Itself' }
+          });
+      }
+      // A paired TV credential is bound to one display device_id: it reports itself only.
+      if (caller.kind === 'device' && caller.device.kind === 'tv'
+          && deviceId !== caller.device.device_id) {
           return res.status(403).json({
               success: false,
               error: { code: 'WRONG_DEVICE', message: 'This Device Can Only Report Itself' }

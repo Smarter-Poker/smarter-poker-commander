@@ -34,7 +34,6 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../src/lib/commander/audit';
 import { patchDeskKeyIfUnchanged, setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
 import {
-  DEVICE_KINDS,
   DEVICE_CREDENTIAL_TTL_MS,
   PAIRING_CODE_TTL_SECONDS,
   PAIRING_CODE_TTL_MS,
@@ -1776,7 +1775,7 @@ export default async function handler(req, res) {
     if (!staff) return;
 
     const kind = typeof body.kind === 'string' && body.kind ? body.kind.trim().toLowerCase() : 'tablet';
-    if (!DEVICE_KINDS.includes(kind)) {
+    if (!['tablet', 'kiosk'].includes(kind)) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'Device Kind Must Be Tablet Or Kiosk' },

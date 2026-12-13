@@ -5,6 +5,7 @@ import { commanderSignOut } from '../../../lib/commanderLogout';
 import { useHeaderPortrait } from '../../../lib/commander/headerPortrait';
 import GlobalHeader from './ApprovedWorldHubHeader';
 
+const ThemeModeToggle = dynamic(() => import('@smarter-poker/commander-shared/components/commander/shared/ThemeModeToggle'), { ssr: false });
 const AccountSwitcher = dynamic(() => import('@smarter-poker/commander-shared/components/commander/shared/AccountSwitcher'));
 const PENDING_SUPABASE = {
   auth: {
@@ -69,6 +70,7 @@ export default function StandaloneGlobalHeader() {
           <button type="button" className="standalone-approved-menu-backdrop" onClick={() => setMenuOpen(false)} aria-label="Close Menu" />
           <nav className="standalone-approved-menu" aria-label="Commander Menu">
             <button type="button" className="standalone-approved-menu__close" onClick={() => setMenuOpen(false)}>Close Menu</button>
+            <ThemeModeToggle />
             <AccountSwitcher itemClass="standalone-approved-menu__item" />
             {MENU_ITEMS.map(([label, href]) => (
               <button type="button" className="standalone-approved-menu__item" key={href} aria-current={router.pathname === href ? 'page' : undefined} onClick={() => go(href)}>{label}</button>

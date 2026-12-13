@@ -18,8 +18,13 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Building2, MapPin, Phone, Mail, User, Check, Loader2, ArrowRight,
   ChevronLeft, Clock, Users, BarChart3, Shield, Smartphone, Zap, Tag, Rocket, Layers,
-  Award, CheckSquare, Square, PlayCircle, RotateCcw,
+  Award, CheckSquare, Square, PlayCircle, RotateCcw, Moon, Sun,
 } from 'lucide-react';
+import {
+  normalizeThemeChoice,
+  writeStoredThemeMode,
+  syncCurrentDocumentTheme,
+} from '@smarter-poker/commander-shared/lib/commander/themeMode';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import {
   ROOM_STARTER_BLUEPRINTS,
@@ -88,6 +93,7 @@ export default function VenueOnboardingPage() {
     currentSystem: '',
     notes: '',
     promoCode: '',
+    preferredTheme: 'dark',
   });
 
   // Hydrate saved staff certification drill progress from sessionStorage
@@ -801,6 +807,37 @@ export default function VenueOnboardingPage() {
                       <option value="custom">Custom Solution</option>
                       <option value="none">None</option>
                     </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-white mb-1.5">Preferred Room Appearance</label>
+                    <div className="grid grid-cols-2 gap-2.5" role="radiogroup" aria-label="Preferred Room Appearance">
+                      {[
+                        { value: 'dark', label: 'Dark Mode (Default)', Icon: Moon },
+                        { value: 'light', label: 'Light Mode', Icon: Sun },
+                      ].map(({ value, label, Icon }) => {
+                        const active = formData.preferredTheme === value;
+                        return (
+                          <SatinButton
+                            key={value}
+                            type="button"
+                            variant={active ? 'primary' : 'secondary'}
+                            role="radio"
+                            aria-checked={active}
+                            onClick={() => {
+                              const next = normalizeThemeChoice(value);
+                              setFormData((prev) => ({ ...prev, preferredTheme: next }));
+                              writeStoredThemeMode(next);
+                              syncCurrentDocumentTheme({ pathname: '/commander/onboarding' });
+                            }}
+                            className="min-h-[44px] px-3 py-2 rounded-lg text-sm font-semibold flex items-center justify-center gap-2"
+                          >
+                            <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            <span>{label}</span>
+                          </SatinButton>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   <div>

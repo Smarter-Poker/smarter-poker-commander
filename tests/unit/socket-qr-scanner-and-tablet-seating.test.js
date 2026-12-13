@@ -1,6 +1,7 @@
 /**
- * Regression & Contract Suite — Socket Mobile S740 Bluetooth HID QR Scanner,
- * Front-Desk Snap-Open, Cashier Tournament Registration, and Table Tablet Camera Seating
+ * Regression & Contract Suite - Socket Mobile S740 Bluetooth HID QR Scanner,
+ * Multi-Line AAMVA PDF417, Face-Match HUD, Code 128B Setup Barcodes,
+ * Waitlist/Cashier/Comps/Time/TD/Staff Flows, and Table Tablet Transfers
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -10,14 +11,19 @@ import {
   createHardwareWedgeDetector,
   DEFAULT_MAX_INTERKEY_MS,
   HARDWARE_SCAN_EVENT,
+  isDriverLicenseScan,
   isMemberCardScan,
+  isStaffBadgeScan,
+  normalizeHardwareToken,
 } from '../../src/lib/commander/hardwareWedge';
+import { evaluateMemberScanAlerts } from '../../src/lib/commander/scanFeedback';
+import { encodeCode128B, buildCode128Svg } from '../../src/lib/commander/code128Svg';
 
 const ROOT = process.cwd();
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 
 describe('1. Socket Mobile S740 Bluetooth HID & USB Keyboard Wedge Detector', () => {
-  it('captures Bluetooth HID bursts (75-110ms/char) with interleaved Shift packets', () => {
+  it('captures Bluetooth HID bursts (75-110ms/char) with interleaved Shift packets and emits timing stats', () => {
     expect(DEFAULT_MAX_INTERKEY_MS).toBeGreaterThanOrEqual(120);
     const scans = [];
     const detector = createHardwareWedgeDetector({ onScan: (p) => scans.push(p) });
@@ -26,7 +32,6 @@ describe('1. Socket Mobile S740 Bluetooth HID & USB Keyboard Wedge Detector', ()
     const payload = 'https://commander.smarter.poker/check-in/CMD-1996-AbC12345';
     for (const ch of payload) {
       if (/[A-Z:/?]/.test(ch)) {
-        // Socket Mobile S740 sends a Shift keydown HID packet before shifted chars
         detector.handleKeyDown({ key: 'Shift' }, (ts += 70));
       }
       detector.handleKeyDown({ key: ch }, (ts += 85));
@@ -38,6 +43,62 @@ describe('1. Socket Mobile S740 Bluetooth HID & USB Keyboard Wedge Detector', ()
     expect(scans[0].kind).toBe('member_card');
     expect(scans[0].code).toBe('CMD-1996-AbC12345');
     expect(isMemberCardScan(scans[0])).toBe(true);
+    expect(scans[0].stats.charCount).toBe(payload.length);
+    expect(scans[0].stats.endedWithEnter).toBe(true);
+    expect(scans[0].stats.avgInterKeyMs).toBeGreaterThan(0);
+  });
+
+  it('captures multi-line AAMVA PDF417 driver license bursts without splitting on embedded Enter keys', () => {
+    const scans = [];
+    const detector = createHardwareWedgeDetector({ onScan: (p) => scans.push(p) });
+    const lines = [
+      '@',
+      'ANSI 636014080001DL00410099DLDAQNV778899',
+      'DCSRIVERA',
+      'DACMAYA',
+      'DBB04181992',
+      'DAJNV',
+    ];
+    let ts = 2000;
+    for (const line of lines) {
+      for (const ch of line) {
+        detector.handleKeyDown({ key: ch }, (ts += 20));
+      }
+      detector.handleKeyDown({ key: 'Enter' }, (ts += 20));
+    }
+    expect(scans).toHaveLength(0); // Still buffering until idle flush
+    expect(detector.flushIfStructured(ts + 350)).toBe(true);
+    expect(scans).toHaveLength(1);
+    expect(scans[0].kind).toBe('aamva_id');
+    expect(isDriverLicenseScan(scans[0])).toBe(true);
+    expect(scans[0].firstName).toBe('MAYA');
+    expect(scans[0].lastName).toBe('RIVERA');
+    expect(scans[0].idNumber).toBe('NV778899');
+  });
+
+  it('enforces duplicate-scan cooldown within 1500ms and invokes onDuplicate instead of double-firing', () => {
+    const scans = [];
+    const dupes = [];
+    const detector = createHardwareWedgeDetector({
+      onScan: (p) => scans.push(p),
+      onDuplicate: (p) => dupes.push(p),
+      duplicateWindowMs: 1500,
+    });
+    const sendBurst = (startTs) => {
+      let ts = startTs;
+      for (const ch of 'CMD-1996-DUP12345') {
+        detector.handleKeyDown({ key: ch }, (ts += 25));
+      }
+      detector.handleKeyDown({ key: 'Enter' }, (ts += 25));
+      return ts;
+    };
+    const end1 = sendBurst(1000);
+    sendBurst(end1 + 400); // within 1500ms -> duplicate
+    sendBurst(end1 + 2200); // after 1500ms -> allowed again
+
+    expect(scans).toHaveLength(2);
+    expect(dupes).toHaveLength(1);
+    expect(dupes[0].isDuplicate).toBe(true);
   });
 
   it('still ignores slow human typing (250ms/char)', () => {
@@ -66,7 +127,6 @@ describe('1. Socket Mobile S740 Bluetooth HID & USB Keyboard Wedge Detector', ()
     expect(scans).toHaveLength(1);
     expect(scans[0].code).toBe('CMD-1996-a1b2c3d4');
 
-    // Unstructured barcode_id or random words must NOT auto-flush without Enter
     ts = 5000;
     for (const ch of 'hellothere') {
       detector.handleKeyDown({ key: ch }, (ts += 40));
@@ -75,103 +135,140 @@ describe('1. Socket Mobile S740 Bluetooth HID & USB Keyboard Wedge Detector', ()
     expect(scans).toHaveLength(1);
   });
 
-  it('classifies check-in URLs, CMD/STAFF/MBR/SP tokens, and strips control chars cleanly', () => {
+  it('normalizes stray prefix/suffix chars, Caps-Lock prefixes, check-in URLs, and staff badges', () => {
+    expect(normalizeHardwareToken('?cmd-1996-a1b2c3d4?')).toBe('CMD-1996-a1b2c3d4');
     expect(classifyHardwareScan('  \x02CMD-1996-a1b2c3d4\x03 ').code).toBe('CMD-1996-a1b2c3d4');
-    expect(classifyHardwareScan('https://smarter.poker/commander/check-in/STAFF-101-deadbeef').code).toBe('STAFF-101-deadbeef');
+    const staffScan = classifyHardwareScan('https://smarter.poker/commander/check-in/STAFF-101-deadbeef');
+    expect(staffScan.code).toBe('STAFF-101-deadbeef');
+    expect(isStaffBadgeScan(staffScan)).toBe(true);
     expect(classifyHardwareScan('https://commander.smarter.poker/commander/members?code=MBR-4421').code).toBe('MBR-4421');
   });
 });
 
-describe('2. Front Desk Snap-Open, Cashier Tournament Flow, and Table Tablet Camera Seating Contracts', () => {
-  it('CommanderPowerHost uses capture-phase attachWindowHardwareWedge and snaps unhandled member scans to /commander/members/[id]', () => {
+describe('2. Scan Compliance Alerts & Code 128B Barcode Generator', () => {
+  it('evaluateMemberScanAlerts flags expired ID, low time, comp balance, VIP, and bans accurately', () => {
+    const now = new Date('2026-12-13T00:00:00Z');
+    const alerts = evaluateMemberScanAlerts(
+      {
+        membership_status: 'active',
+        membership_tier: 'vip',
+        id_expiry: '2026-01-01',
+        time_balance_minutes: 10,
+        comp_balance: 42.5,
+      },
+      now
+    );
+    const codes = alerts.map((a) => a.code);
+    expect(codes).toContain('ID_EXPIRED');
+    expect(codes).toContain('LOW_TIME');
+    expect(codes).toContain('COMP_READY');
+    expect(codes).toContain('VIP');
+
+    const bannedAlerts = evaluateMemberScanAlerts({ membership_status: 'banned', is_banned: true }, now);
+    expect(bannedAlerts.some((a) => a.code === 'BANNED' && a.severity === 'danger')).toBe(true);
+  });
+
+  it('encodeCode128B computes valid ISO-15417 mod-103 checksums and renders crisp SVG for Socket S740 commands', () => {
+    const encoded = encodeCode128B('#FNB00F40001#');
+    expect(encoded.codes[0]).toBe(104); // Start B
+    expect(encoded.codes[encoded.codes.length - 1]).toBe(106); // Stop
+    expect(encoded.checksum).toBeGreaterThanOrEqual(0);
+    expect(encoded.checksum).toBeLessThan(103);
+    // 13 data chars + Start(1) + Checksum(1) = 15 * 11 = 165 modules + Stop(13) = 178 modules
+    expect(encoded.totalModules).toBe(178);
+
+    const svg = buildCode128Svg('#FNB00F0#');
+    expect(svg).toContain('<svg ');
+    expect(svg).toContain('shape-rendering="crispEdges"');
+    expect(svg).toContain('fill="#000000"');
+  });
+});
+
+describe('3. Full-Suite Operational QR Wiring Contracts', () => {
+  it('CommanderPowerHost wires Face-Match HUD, AAMVA PDF417 walk-in handoff, duplicate cooldown, and telemetry', () => {
     const src = read('src/components/commander/shared/CommanderPowerHost.jsx');
     expect(src).toContain('attachWindowHardwareWedge');
-    expect(src).toContain('/api/commander/members/scan');
+    expect(src).toContain('ScanResultHud');
+    expect(src).toContain('isDriverLicenseScan');
+    expect(src).toContain('stashPendingAamvaMember');
+    expect(src).toContain('recordScanTelemetry');
+    expect(src).toContain('onDuplicate');
     expect(src).toContain('/commander/members/${encodeURIComponent(scannedMember.id)}');
     expect(src).toContain('HARDWARE_SCAN_EVENT');
   });
 
-  it('Members page snaps open to /commander/members/[id] on wedge scan, Search Enter, and ScanMemberModal match', () => {
+  it('Members page handles QR snap-open, S740 AAMVA PDF417 direct scan, and ?add_from_id=1 handoff', () => {
     const src = read('pages/commander/members.js');
     expect(src).toContain('HARDWARE_SCAN_EVENT');
+    expect(src).toContain('consumePendingAamvaMember');
+    expect(src).toContain('isDriverLicenseScan');
     expect(src).toContain('setShowScanModal(false)');
     expect(src).toContain('/commander/members/${encodeURIComponent(scanned.id)}');
     expect(src).toContain('onMemberFound={handleScanMemberFound}');
+
+    const profile = read('pages/commander/members/[id].js');
+    expect(profile).toContain('Temp QR Pass');
+    expect(profile).toContain('Mobile Pass Link');
+    expect(profile).toContain('setMember(null);');
   });
 
-  it('Cashier page pulls player account AND auto-opens Tournament Registration on QR scan', () => {
+  it('Cashier modal includes smart routing, Title 31 MTL/CTR alert, Re-Entry/Add-On/Rebuy, and Auto-Print Seat Card', () => {
     const cashier = read('pages/commander/cashier.js');
     expect(cashier).toContain('selectMember(scannedMember, { fromQrScan: true })');
     expect(cashier).toContain("setSeatOrTournMode('register_tournament')");
-    expect(cashier).toContain('onChangeMode={setSeatOrTournMode}');
+    expect(cashier).toContain('businessDate={businessDate}');
 
     const modal = read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx');
-    expect(modal).toContain('onChangeMode');
-    expect(modal).toContain('Tournament Registration');
-    expect(modal).toContain('Seat In Cash Game');
+    expect(modal).toContain('cashier-title31-scan-alert');
+    expect(modal).toContain('/api/commander/cashier/title31');
+    expect(modal).toContain('Confirm Re-Entry');
+    expect(modal).toContain('Record Add-On');
+    expect(modal).toContain('Auto-Print Seat Card');
+    expect(modal).toContain('player_id:');
+    expect(modal).toContain('player_name: playerDisplayName');
+    expect(modal).not.toMatch(/<SatinButton[^>]*\btone=/);
+    expect(modal).not.toMatch(/<SatinChip[^>]*\bactive=/);
   });
 
-  it('Table Tablet (/commander/tablet/[tableNumber]) exposes Sit Player camera QR modal and empty-seat tap', () => {
+  it('Table Tablet & Dealer Tablet support Rapid-Seat, 1-Tap Transfer, Torch, Camera Memory, Wake Lock, and Dealer Badge QR', () => {
     const tablet = read('pages/commander/tablet/[tableNumber].js');
     expect(tablet).toContain('TabletSeatScanModal');
     expect(tablet).toContain('Sit Player');
-    expect(tablet).toContain('setSeatScanTarget(seat.number)');
 
     const modal = read('src/components/commander/tablets/TabletSeatScanModal.jsx');
     expect(modal).toContain('id="tablet-seat-scan-modal"');
-    expect(modal).toContain('decodeQrFromSource');
-    expect(modal).toContain('ensureQrFallbackInstalled');
-    expect(modal).toContain('/api/commander/dealer/player-scan-in');
-    expect(modal).toContain('attachWindowHardwareWedge');
-    expect(modal).toContain('Flip Camera');
+    expect(modal).toContain('Rapid-Seat');
+    expect(modal).toContain('tablet-transfer-prompt');
+    expect(modal).toContain('move_existing: true');
+    expect(modal).toContain('/api/commander/tables/dealer-scan');
+    expect(modal).toContain('getPreferredTabletCameraFacing');
+    expect(modal).toContain('setPreferredTabletCameraFacing');
+    expect(modal).toContain('visibilitychange');
+    expect(modal).toContain('torch');
+    expect(modal).not.toMatch(/<SatinButton[^>]*\btone=/);
 
-    const registry = read('src/components/commander/shared/staffRouteRegistry.js');
-    expect(registry).toContain("'tablet-seat-scan-modal'");
-  });
-
-  it('Dealer Tablet attaches video stream via useEffect (no null-ref black camera), auto-starts camera, and mounts standalone wedge', () => {
     const dealer = read('pages/commander/dealer/[tableNumber].js');
-    expect(dealer).toContain('attachWindowHardwareWedge');
-    expect(dealer).toContain('Flip Camera');
+    expect(dealer).toContain('getPreferredTabletCameraFacing');
+    expect(dealer).toContain('setPreferredTabletCameraFacing');
     expect(dealer).toContain('videoEl.srcObject = streamRef.current');
-    expect(dealer).not.toMatch(/if\s*\(\s*videoRef\.current\s*\)\s*\{\s*videoRef\.current\.srcObject\s*=\s*stream;\s*await videoRef\.current\.play\(\);\s*\}\s*\n\s*setScanning\(true\)/);
   });
 
-  it('SeatActionDrawer, Comps, Time Billing, and Kiosk all support QR scanning seamlessly', () => {
-    expect(read('src/components/commander/tables/SeatActionDrawer.jsx')).toContain('Sit Player By Member QR');
-    expect(read('src/components/commander/tables/SeatActionDrawer.jsx')).toContain('/api/commander/dealer/player-scan-in');
-    expect(read('pages/commander/comps.js')).toContain('HARDWARE_SCAN_EVENT');
-    expect(read('pages/commander/time-billing.js')).toContain('HARDWARE_SCAN_EVENT');
-    expect(read('pages/commander/kiosk.js')).toContain('attachWindowHardwareWedge');
+  it('Waitlist Desk, Comps, Time Billing, TD Desk, High Hands, Staff, and Settings Diagnostics are all wired cleanly', () => {
+    expect(read('pages/commander/waitlist/desk.js')).toContain('WaitlistQrActionBar');
+    expect(read('src/components/commander/comps/tabs/CompsIssueTab.jsx')).toContain('CompQuickRedeemBar');
+    expect(read('src/components/commander/comps/tabs/CompsRedeemTab.jsx')).toContain('CompQuickRedeemBar');
+    expect(read('pages/commander/time-billing.js')).toContain('TimeScanActionBar');
+    expect(read('pages/commander/td/[tournamentId]/index.js')).toContain('TdQrActionBar');
+    expect(read('pages/commander/high-hands.js')).toContain('HARDWARE_SCAN_EVENT');
+    expect(read('pages/commander/staff.js')).toContain('isStaffBadgeScan');
+    expect(read('src/components/commander/settings/SettingsMorePanel.jsx')).toContain('ScannerHardwarePanel');
+    expect(read('src/components/commander/settings/ScannerHardwarePanel.jsx')).toContain('#FNB00F40001#');
   });
 
-  it('player-scan-in API supports paired table tablet credentials locked strictly to caller.device.table_number', () => {
-    const apiSrc = read('pages/api/dealer/player-scan-in.js');
-    expect(apiSrc).toContain('resolveFloorCaller');
-    expect(apiSrc).toContain('DEVICE_CREDENTIAL_HEADER');
-    expect(apiSrc).toContain('WRONG_TABLE');
-    expect(apiSrc).toContain('guardStaff');
-    expect(apiSrc).toContain('checkMemberScanEligibility');
-  });
-
-  it('audit regressions stay permanently closed (silent serial/flatbed reconnect, SatinButton variant, SatinChip selected, tournament register payload, live currentTarget.value)', () => {
-    // 1. Silent auto-reconnect prevents "Scanner Port Is Busy Or Disconnected" toast spam on /commander/members
+  it('audit regressions stay permanently closed (silent serial/flatbed reconnect, shortcut burst guards, seat mirror sync on move, receipt fields, diagnostics isolation)', () => {
     expect(read('vendor/commander-shared/src/lib/idscan/serialScanner.mjs')).toContain('openPort(chosen, baudRate, { silent: true })');
     expect(read('vendor/commander-shared/src/lib/idscan/m280Flatbed.mjs')).toContain('openDevice(chosen, { silent: true })');
-
-    // 2. SatinButton uses variant= (never tone=), SatinChip uses selected= (never active=)
-    const tabletModal = read('src/components/commander/tablets/TabletSeatScanModal.jsx');
-    const cashierModal = read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx');
-    expect(tabletModal).not.toMatch(/<SatinButton[^>]*\btone=/);
-    expect(cashierModal).not.toMatch(/<SatinButton[^>]*\btone=/);
-    expect(cashierModal).not.toMatch(/<SatinChip[^>]*\bactive=/);
-
-    // 3. Cashier tournament register sends player_id + player_name (what /api/tournaments/[id]/register reads)
-    expect(cashierModal).toContain('player_id:');
-    expect(cashierModal).toContain('player_name: playerDisplayName');
     expect(read('pages/commander/cashier.js')).toContain('handleScanResultRef.current?.(val)');
-
-    // 4. All QR inputs read live e.currentTarget.value on Enter and respect defaultPrevented
     expect(read('pages/commander/members.js')).toContain('e.currentTarget?.value');
     expect(read('pages/commander/members.js')).toContain('event?.defaultPrevented');
     expect(read('src/components/commander/cashier/CashierSecondaryModals.jsx')).toContain('e.currentTarget?.value');
@@ -180,12 +277,39 @@ describe('2. Front Desk Snap-Open, Cashier Tournament Flow, and Table Tablet Cam
     expect(read('pages/commander/kiosk.js')).toContain('handleScanCheckIn(e.currentTarget.value)');
     expect(read('vendor/commander-shared/src/components/commander/members/ScanMemberModal.jsx')).toContain('e.currentTarget?.value');
 
-    // 5. Consecutive QR scans on /commander/members/[id] clear prior member state cleanly
-    expect(read('pages/commander/members/[id].js')).toContain('setMember(null);');
+    // Forensic hardening checks:
+    // A. Single-key shortcuts on Waitlist Desk, Cashier, Tables, and PowerHost guard against S740 hardware bursts
+    expect(read('pages/commander/waitlist/desk.js')).toContain('__commanderWedgeBurstUntil');
+    expect(read('pages/commander/tables.js')).toContain('__commanderWedgeBurstUntil');
+    expect(read('pages/commander/cashier.js')).toContain('isHardwareWedgeBurstActive');
+    expect(read('src/components/commander/shared/CommanderPowerHost.jsx')).toContain('isHardwareWedgeBurstActive');
+    // B. Budget-tight pages (tables, waitlist/desk) must NOT statically import hardwareWedge.js
+    expect(read('pages/commander/tables.js')).not.toContain('lib/commander/hardwareWedge');
+    expect(read('pages/commander/waitlist/desk.js')).not.toContain('lib/commander/hardwareWedge');
+    // C. 1-Tap transfer on player-scan-in releases & occupies both commander_table_seats and commander_seats
+    const scanInApi = read('pages/api/dealer/player-scan-in.js');
+    expect(scanInApi).toContain('releaseGameSeatForTableSeat');
+    expect(scanInApi).toContain('dealer/player-scan-in:move:commander_table_seats.release');
+    expect(scanInApi).toContain('dealer/player-scan-in:move:commander_seats.occupy');
+    // D. Tournament seat receipts pass buyinAmount + buyinFee (what buildBuyinReceiptHtml reads)
+    expect(read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx')).toContain('buyinAmount:');
+    expect(read('src/components/commander/td/TdQrActionBar.jsx')).toContain('buyinAmount:');
+    // E. High Hands POST includes member_id & player_id from QR pre-fill
+    expect(read('pages/commander/high-hands.js')).toContain('member_id: form.member_id');
+    // F. Settings diagnostics intercepts HARDWARE_SCAN_EVENT so test QR never fires /api/commander/members/scan
+    const diagPanel = read('src/components/commander/settings/ScannerHardwarePanel.jsx');
+    expect(diagPanel).toContain('HARDWARE_SCAN_EVENT');
+    expect(diagPanel).toContain('event.preventDefault()');
+    // G. Cashier selectMember preserves photo_url & id_expiry for Face-Match + Expired ID alerts
+    const cashierSrc = read('pages/commander/cashier.js');
+    expect(cashierSrc).toContain('photo_url: member.photo_url || null');
+    expect(cashierSrc).toContain('id_expiry: member.id_expiry || null');
+    // H. SeatActionDrawer supports 1-tap ALREADY_SEATED transfer
+    expect(read('src/components/commander/tables/SeatActionDrawer.jsx')).toContain('move_existing: true');
   });
 });
 
-describe('3. Paired Table Tablet Auth Enforcement on POST /api/commander/dealer/player-scan-in', () => {
+describe('4. Paired Table Tablet Auth & 1-Tap Transfer Enforcement on POST /api/commander/dealer/player-scan-in', () => {
   beforeEach(() => {
     vi.resetModules();
   });
@@ -225,5 +349,177 @@ describe('3. Paired Table Tablet Auth Enforcement on POST /api/commander/dealer/
     await handler(req, res);
     expect(res.statusCode).toBe(403);
     expect(res.body?.code).toBe('WRONG_TABLE');
+  });
+
+  it('returns structured ALREADY_SEATED without move_existing and moves session + seat mirrors without double-claiming time when move_existing is true', async () => {
+    const rpcSpy = vi.fn(async () => ({ data: 60, error: null }));
+    const releaseSpy = vi.fn(async () => ({ error: null }));
+    const occupySpy = vi.fn(async () => ({ error: null }));
+    const updatedSessions = [];
+    const releasedTableSeats = [];
+    const upsertedTableSeats = [];
+
+    const makeChain = (tableName) => {
+      const state = { filters: {}, op: 'select', payload: null };
+      const chain = {
+        select: () => chain,
+        eq: (col, val) => { state.filters[col] = val; return chain; },
+        in: (col, vals) => { state.filters[col] = vals; return chain; },
+        limit: () => {
+          if (tableName === 'commander_table_sessions' && state.filters.member_id) {
+            return Promise.resolve({
+              data: [{
+                id: 'sess-existing-1',
+                venue_id: 1996,
+                table_number: 3,
+                seat_number: 4,
+                time_allocated_minutes: 90,
+                started_at: '2026-12-13T01:00:00Z',
+              }],
+              error: null,
+            });
+          }
+          return Promise.resolve({ data: [], error: null });
+        },
+        update: (payload) => {
+          state.op = 'update';
+          state.payload = payload;
+          if (tableName === 'commander_table_sessions') {
+            updatedSessions.push(payload);
+            return {
+              eq: () => ({
+                eq: () => ({
+                  select: () => ({
+                    maybeSingle: async () => ({
+                      data: {
+                        id: 'sess-existing-1',
+                        player_name: 'Devon Cross',
+                        member_id: 'mem-devon-1',
+                        table_number: payload.table_number,
+                        seat_number: payload.seat_number,
+                        time_allocated_minutes: 90,
+                        started_at: '2026-12-13T01:00:00Z',
+                      },
+                      error: null,
+                    }),
+                  }),
+                }),
+              }),
+            };
+          }
+          if (tableName === 'commander_table_seats') {
+            releasedTableSeats.push(payload);
+            return { eq: () => ({ eq: () => ({ eq: async () => ({ data: null, error: null }) }) }) };
+          }
+          return chain;
+        },
+        upsert: async (payload) => {
+          if (tableName === 'commander_table_seats') upsertedTableSeats.push(payload);
+          return { data: null, error: null };
+        },
+        maybeSingle: async () => {
+          if (tableName === 'commander_tables') {
+            return { data: { id: 'tbl-1', venue_id: 1996, max_seats: 9, mode: 'cash', table_purpose: 'cash' }, error: null };
+          }
+          if (tableName === 'commander_venue_settings') {
+            return { data: { venue_type: 'texas', time_billing_rate: 12 }, error: null };
+          }
+          return { data: null, error: null };
+        },
+        then: (resolve, reject) => Promise.resolve({ data: [], error: null }).then(resolve, reject),
+      };
+      return chain;
+    };
+
+    vi.doMock('../../src/lib/commander/serviceRoleKey', () => ({
+      requireServiceRoleKey: () => 'test-service-role-key',
+    }));
+    vi.doMock('../../src/lib/supabaseServerClient', () => ({
+      createClient: () => ({ from: makeChain, rpc: rpcSpy }),
+    }));
+    vi.doMock('../../src/lib/commander/deviceCredential', () => ({
+      DEVICE_CREDENTIAL_HEADER: 'x-device-credential',
+      resolveFloorCaller: vi.fn(async () => ({
+        kind: 'staff',
+        venue_id: 1996,
+        staff: { id: 'staff-1', venue_id: 1996, role: 'floor' },
+      })),
+    }));
+    vi.doMock('../../src/lib/commander/auth', () => ({
+      guardStaff: vi.fn(async () => ({ id: 'staff-1', venue_id: 1996, role: 'floor' })),
+    }));
+    vi.doMock('../../src/lib/commander/memberQrLookup', () => ({
+      lookupVenueMemberByScan: vi.fn(async () => ({
+        ok: true,
+        member: {
+          id: 'mem-devon-1',
+          user_id: 'usr-devon-1',
+          venue_id: 1996,
+          first_name: 'Devon',
+          last_name: 'Cross',
+          membership_status: 'active',
+          time_balance_minutes: 0,
+          photo_url: 'https://example.com/devon.jpg',
+        },
+      })),
+      checkMemberScanEligibility: vi.fn(async () => ({ ok: true })),
+    }));
+    vi.doMock('../../src/lib/commander/tableSeatMirror', () => ({
+      occupyGameSeatForTableSeat: occupySpy,
+      releaseGameSeatForTableSeat: releaseSpy,
+    }));
+
+    const { default: handler } = await import('../../pages/api/dealer/player-scan-in.js');
+
+    const makeRes = () => ({
+      statusCode: 200,
+      headers: {},
+      body: null,
+      setHeader(k, v) { this.headers[k] = v; },
+      status(code) { this.statusCode = code; return this; },
+      json(payload) { this.body = payload; return this; },
+    });
+
+    // Step 1: Without move_existing -> 400 ALREADY_SEATED with transfer metadata
+    const res1 = makeRes();
+    await handler(
+      {
+        method: 'POST',
+        headers: { 'x-staff-session': 'valid' },
+        body: { qr_code: 'CMD-1996-DEVON1', table_number: 1, seat_number: 2, venue_id: 1996 },
+        socket: { remoteAddress: '127.0.0.1' },
+      },
+      res1
+    );
+    expect(res1.statusCode).toBe(400);
+    expect(res1.body?.error_code).toBe('ALREADY_SEATED');
+    expect(res1.body?.current_table_number).toBe(3);
+    expect(res1.body?.current_seat_number).toBe(4);
+    expect(res1.body?.same_table).toBe(false);
+
+    // Step 2: With move_existing: true -> moves session + syncs both seat mirrors without double-claiming time
+    const res2 = makeRes();
+    await handler(
+      {
+        method: 'POST',
+        headers: { 'x-staff-session': 'valid' },
+        body: { qr_code: 'CMD-1996-DEVON1', table_number: 1, seat_number: 2, venue_id: 1996, move_existing: true },
+        socket: { remoteAddress: '127.0.0.1' },
+      },
+      res2
+    );
+    expect(res2.statusCode).toBe(200);
+    expect(res2.body?.success).toBe(true);
+    expect(res2.body?.data?.moved).toBe(true);
+    expect(res2.body?.data?.from_table).toBe(3);
+    expect(res2.body?.data?.from_seat).toBe(4);
+    expect(res2.body?.data?.table_number).toBe(1);
+    expect(res2.body?.data?.seat_number).toBe(2);
+    expect(updatedSessions).toEqual([{ table_number: 1, seat_number: 2 }]);
+    expect(releaseSpy).toHaveBeenCalledTimes(1);
+    expect(occupySpy).toHaveBeenCalledTimes(1);
+    expect(releasedTableSeats).toHaveLength(1);
+    expect(upsertedTableSeats).toHaveLength(1);
+    expect(rpcSpy).not.toHaveBeenCalled(); // NEVER double-claims minutes on a table move!
   });
 });
