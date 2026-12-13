@@ -20,9 +20,10 @@ import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../src/lib/commander/tvOfflineCache';
 import { getServerClockOffsetMs } from '../../../src/lib/commander/tvClockSync';
 import { getTvCredential } from '../../../src/lib/commander/deviceCredentialClient';
-import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
+import useDisplayHeartbeat, { buildScreenUrl } from '../../../src/hooks/useDisplayHeartbeat';
 import useWakeLock from '../../../src/hooks/useWakeLock';
 import useClientNow from '../../../src/hooks/useClientNow';
+import { normalizeFallbackScreen } from '../../../src/lib/commander/displayPrefs';
 import { apiData, asArray, readJson } from '../../../src/lib/commander/apiShape';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
@@ -171,6 +172,21 @@ export default function LiveTournamentClockDisplay() {
 
   const nextEvent = activeTournament || upcoming[0] || null;
   const totalBuyin = nextEvent ? (Number(nextEvent.buyin_amount) || 0) + (Number(nextEvent.buyin_fee) || 0) : 0;
+  const configFallback = normalizeFallbackScreen(deviceConfig?.config?.fallback_screen || '');
+  const showEmbeddedFallback = Boolean(
+    !isPreview
+    && !loading
+    && !activeTournament
+    && !fallbackMode
+    && configFallback
+    && venueId
+  );
+  const embeddedFallbackUrl = showEmbeddedFallback
+    ? (() => {
+        const base = buildScreenUrl(configFallback, null, venueId);
+        return base ? `${base}${base.includes('?') ? '&' : '?'}preview=1&muted=1` : '';
+      })()
+    : '';
 
   return (
     <>
@@ -234,8 +250,20 @@ export default function LiveTournamentClockDisplay() {
           </header>
 
           {/* Main Schedule / Countdown Area */}
-          <main style={{ flex: 1, minHeight: 0, padding: '32px 48px', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 28 }}>
-            {nextEvent ? (
+          <main style={{ flex: 1, minHeight: 0, padding: showEmbeddedFallback ? '16px 24px' : '32px 48px', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 28 }}>
+            {showEmbeddedFallback && embeddedFallbackUrl ? (
+              <div
+                data-tv-smart-fallback={configFallback}
+                style={{ flex: 1, minHeight: 0, position: 'relative', borderRadius: 20, overflow: 'hidden', border: '2px solid #445E77', background: '#040D18' }}
+              >
+                <iframe
+                  src={embeddedFallbackUrl}
+                  title={`Auto-Fallback: ${configFallback}`}
+                  sandbox="allow-same-origin allow-scripts"
+                  style={{ width: '100%', height: '100%', border: 0, pointerEvents: 'none' }}
+                />
+              </div>
+            ) : nextEvent ? (
               <>
                 <div style={{
                   background: '#0A1829',

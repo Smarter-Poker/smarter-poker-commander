@@ -411,12 +411,71 @@ export function classifyTvHealth(device, nowMs = Date.now()) {
   };
 }
 
+export const TV_WALL_SLICES = Object.freeze(['', '1/2', '2/2', '1/3', '2/3', '3/3']);
+export const TV_FALLBACK_SCREENS = Object.freeze([
+  '',
+  'waitlist',
+  'promotions',
+  'announcements',
+  'leaderboard',
+  'tables',
+  'combined',
+]);
+
+/** Validate a multi-TV waitlist wall split slice ('', '1/2', '2/2', '1/3', '2/3', '3/3'). */
+export function normalizeWallSlice(raw) {
+  if (raw === undefined || raw === null || raw === '') return '';
+  const clean = String(raw).trim();
+  return TV_WALL_SLICES.includes(clean) ? clean : null;
+}
+
+/** Validate a smart empty-state fallback screen slug. */
+export function normalizeFallbackScreen(raw) {
+  if (raw === undefined || raw === null || raw === '') return '';
+  const clean = String(raw).trim().toLowerCase();
+  return TV_FALLBACK_SCREENS.includes(clean) ? clean : null;
+}
+
+/**
+ * Deterministically partition a list of games/items across N side-by-side wall TVs.
+ * Every item appears on exactly one screen with zero drops or duplicates.
+ */
+export function partitionItemsForWallSlice(items, sliceRaw) {
+  const list = Array.isArray(items) ? items : [];
+  const slice = normalizeWallSlice(sliceRaw);
+  if (!slice) {
+    return { items: list, index: 1, total: 1, active: false, slice: '' };
+  }
+  const [idxStr, totalStr] = slice.split('/');
+  const index = Number(idxStr);
+  const total = Number(totalStr);
+  if (!Number.isInteger(index) || !Number.isInteger(total) || total < 2 || index < 1 || index > total) {
+    return { items: list, index: 1, total: 1, active: false, slice: '' };
+  }
+  const n = list.length;
+  const base = Math.floor(n / total);
+  const rem = n % total;
+  let start = 0;
+  for (let i = 1; i < index; i += 1) {
+    start += base + (i <= rem ? 1 : 0);
+  }
+  const size = base + (index <= rem ? 1 : 0);
+  return {
+    items: list.slice(start, start + size),
+    index,
+    total,
+    active: true,
+    slice,
+  };
+}
+
 export const DEFAULT_TV_AUTOMATION = Object.freeze({
   auto_dim_when_room_closed: false,
   auto_high_hand_takeover: false,
   auto_bbj_takeover: false,
   auto_tournament_takeover: false,
   auto_new_game_takeover: false,
+  low_bandwidth_mode: false,
   high_hand_takeover_zone: '',
 });
 
@@ -431,6 +490,7 @@ export function normalizeTvAutomation(raw) {
     auto_bbj_takeover: src.auto_bbj_takeover === true,
     auto_tournament_takeover: src.auto_tournament_takeover === true,
     auto_new_game_takeover: src.auto_new_game_takeover === true,
+    low_bandwidth_mode: src.low_bandwidth_mode === true,
     high_hand_takeover_zone: rawZone,
   };
 }

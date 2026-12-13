@@ -19,7 +19,7 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { DISPLAY_SCREENS } from '../../../../src/lib/commander/displayRegistration';
 import { sanitizeTvTelemetry } from '../../../../src/lib/commander/displayPrefs';
 import { updateUptimeTelemetry } from '../../../../src/lib/commander/tvLiveProof';
-import { sanitizeSlideImpressions, mergeSlideImpressions } from '../../../../src/lib/commander/tvSlides';
+import { sanitizeSlideImpressions, mergeSlideImpressions, mergeDailySlideImpressions, localDateKey } from '../../../../src/lib/commander/tvSlides';
 import { isInternalPairingRow } from '../../../../src/lib/commander/tvPairing';
 
 let _supabase = null;
@@ -263,16 +263,21 @@ export default async function handler(req, res) {
         ? Math.max(0, Math.min(120000, Math.round(Number(baseCfg.reload_delay_ms))))
         : 0;
 
-      // Phase C Proof-of-Play sponsor slide impressions merge (only when a TV flushes slide counts).
+      // Phase C/F Proof-of-Play sponsor slide impressions merge (totals + rolling 14d daily buckets).
       if (impressionDelta) {
+        const todayKey = localDateKey(now);
         const nextCfg = {
           ...baseCfg,
           slide_impressions: mergeSlideImpressions(baseCfg.slide_impressions, impressionDelta),
+          slide_impressions_daily: mergeDailySlideImpressions(baseCfg.slide_impressions_daily, impressionDelta, todayKey, 14),
         };
-        if (JSON.stringify(nextCfg).length <= 6000) {
+        const budgetCfg = JSON.stringify(nextCfg).length <= 6000
+          ? nextCfg
+          : { ...baseCfg, slide_impressions: nextCfg.slide_impressions };
+        if (JSON.stringify(budgetCfg).length <= 6000) {
           const { error: impErr } = await getSupabase()
             .from('commander_table_displays')
-            .update({ config: nextCfg })
+            .update({ config: budgetCfg })
             .eq('device_id', deviceId)
             .eq('venue_id', venueId);
           if (impErr) {
