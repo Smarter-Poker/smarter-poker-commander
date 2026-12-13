@@ -60,8 +60,8 @@ export default function TabletWave3Overlays({
               }}
             >
               <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
-                  <MessageSquare size={15} color={isUrgent ? '#FCA5A5' : '#F2F7FF'} aria-hidden="true" />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4, color: isUrgent ? '#FCA5A5' : '#F2F7FF' }}>
+                  <MessageSquare size={15} color="currentColor" aria-hidden="true" />
                   <span style={{ fontSize: 11, fontWeight: 900, textTransform: 'uppercase', letterSpacing: 1, color: isUrgent ? '#FCA5A5' : '#F2F7FF' }}>
                     {isUrgent ? 'Urgent Floor Directive' : 'Floor Directive'}
                   </span>
@@ -100,6 +100,7 @@ export default function TabletWave3Overlays({
             aria-modal="true"
             aria-label={`Identify This Tablet - Table ${tableNum}`}
             data-testid="tablet-ping-modal"
+            data-dark-surface="true"
             style={{
               position: 'fixed', inset: 0, zIndex: 48,
               background: 'rgba(4,13,24,0.9)',
@@ -113,12 +114,13 @@ export default function TabletWave3Overlays({
                 borderRadius: 22, padding: 32,
                 background: '#0A1829',
                 border: '4px solid #1054AE',
+                color: '#F2F7FF',
                 textAlign: 'center',
                 display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16,
                 animation: 'ping-flash 0.9s ease-in-out infinite',
               }}
             >
-              <Radio size={56} color="#F2F7FF" aria-hidden="true" />
+              <Radio size={56} color="currentColor" aria-hidden="true" />
               <h2 style={{ margin: 0, fontSize: 30, fontWeight: 900, color: '#F2F7FF' }}>
                 Identify This Tablet - Table {tableNum}
               </h2>
@@ -143,6 +145,7 @@ export default function TabletWave3Overlays({
             aria-modal="true"
             aria-label="This Tablet Was Revoked Or Reassigned"
             data-testid="tablet-revoked-screen"
+            data-dark-surface="true"
             style={{
               position: 'fixed', inset: 0, zIndex: 50,
               background: 'rgba(4,13,24,0.97)',
