@@ -1797,36 +1797,26 @@ export default function CommanderSettingsPage() {
                 />
                 <div className="pt-4 border-t border-[#445E77]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <div className="font-medium text-white">Member Card Sticker Style (62x48mm)</div>
+                    <div className="font-medium text-white">Member Card Sticker Style</div>
                     <p className="text-sm text-[#BDD0E2]">
                       Choose White Background With Black Letters Or Solid Black Background With White Letters For All Printed Member Stickers
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
+                    <SatinChip
+                      active={settings.member_card_theme !== 'dark'}
                       disabled={controlsDisabled}
                       onClick={() => handleChange('member_card_theme', 'light')}
-                      className={`px-3.5 py-2 rounded-lg text-xs font-bold border transition-colors ${
-                        settings.member_card_theme !== 'dark'
-                          ? 'bg-[#0C55C0] text-white border-[#3B82F6]'
-                          : 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]'
-                      }`}
                     >
                       White Background
-                    </button>
-                    <button
-                      type="button"
+                    </SatinChip>
+                    <SatinChip
+                      active={settings.member_card_theme === 'dark'}
                       disabled={controlsDisabled}
                       onClick={() => handleChange('member_card_theme', 'dark')}
-                      className={`px-3.5 py-2 rounded-lg text-xs font-bold border transition-colors ${
-                        settings.member_card_theme === 'dark'
-                          ? 'bg-[#0C55C0] text-white border-[#3B82F6]'
-                          : 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]'
-                      }`}
                     >
                       Black Background
-                    </button>
+                    </SatinChip>
                   </div>
                 </div>
               </div>
