@@ -13,7 +13,7 @@
  * Renders null cleanly when 0 active freerolls exist or on any degraded/empty API response.
  * Strictly #SMARTERDESIGN palette, Satin primitives, Title Case UI strings, zero em-dashes.
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Trophy,
   CheckCircle2,
@@ -25,6 +25,10 @@ import {
   Loader2,
   Award,
   AlertCircle,
+  ChevronDown,
+  ChevronUp,
+  ArrowRightCircle,
+  Ticket,
 } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
@@ -35,7 +39,7 @@ import {
   evaluateQualification,
   normalizeFreerollSettings,
 } from '../../../lib/commander/freerollTemplates';
-import { escapeHtml } from '../../../lib/commander/freerollExports';
+import { printFreerollSeatVoucherThermal } from '../../../lib/commander/freerollExports';
 import { formatClientDateTime } from '../../../hooks/useClientNow';
 
 function formatMoney(val) {
@@ -154,6 +158,44 @@ function normalizeMyFreerollItem(raw) {
       }
     : computeNextStackTier(fr, settings, currentValue, startingChips);
 
+  const prizePool = Math.max(0, Number(fr.prize_pool) || 0);
+  const progressivePoolAccrued = Math.max(
+    0,
+    Number(fr.progressive_pool_accrued ?? raw.progressive_pool_accrued) || 0
+  );
+  const effectivePrizePool = Math.max(
+    0,
+    Number(fr.effective_prize_pool ?? raw.effective_prize_pool) || prizePool + progressivePoolAccrued
+  );
+  const rawSessions = Array.isArray(qual.session_breakdown)
+    ? qual.session_breakdown
+    : Array.isArray(raw.session_breakdown)
+      ? raw.session_breakdown
+      : [];
+  const rawDeferTargets = asArray(raw.defer_targets ?? raw.deferTargets)
+    .filter((t) => t && t.id)
+    .map((t) => ({
+      id: String(t.id),
+      name: String(t.name || 'Upcoming Free Roll'),
+      scheduledDate: t.scheduled_date || t.scheduledDate || null,
+    }));
+  const doubleQualifierPolicy = String(
+    raw.double_qualifier_policy || settings.double_qualifier_policy || 'bonus_chips'
+  );
+  const voucherValue = Math.max(
+    0,
+    Number(
+      raw.voucher_value ??
+        raw.double_qualifier_voucher_value ??
+        settings.double_qualifier_voucher_value
+    ) || 0
+  );
+  const deferredToFreerollId = qual.deferred_to_freeroll_id ?? raw.deferred_to_freeroll_id ?? null;
+  const voucherClaimedAmount = Math.max(
+    0,
+    Number(qual.voucher_claimed_amount ?? raw.voucher_claimed_amount) || 0
+  );
+
   return {
     id: String(fr.id || raw.freeroll_id || fr.name),
     venueId: fr.venue_id ?? raw.venue_id ?? null,
@@ -161,7 +203,9 @@ function normalizeMyFreerollItem(raw) {
     name: String(fr.name || 'Club Free Roll'),
     status,
     scheduledDate: fr.scheduled_date || null,
-    prizePool: Math.max(0, Number(fr.prize_pool) || 0),
+    prizePool,
+    progressivePoolAccrued,
+    effectivePrizePool,
     prizeDescription: fr.prize_description || '',
     qualificationType: qType,
     qualificationLabel: qMeta.shortLabel || qMeta.label,
@@ -185,46 +229,17 @@ function normalizeMyFreerollItem(raw) {
     seatDrawTable: qual.seat_draw_table ?? raw.seat_draw_table ?? null,
     seatDrawSeat: qual.seat_draw_seat ?? raw.seat_draw_seat ?? null,
     raffleTickets: Math.max(0, Number(qual.raffle_tickets ?? raw.raffle_tickets ?? 0) || 0),
+    sessionBreakdown: rawSessions,
+    doubleQualifierPolicy,
+    deferTargets: rawDeferTargets,
+    voucherValue,
+    deferredToFreerollId,
+    voucherClaimedAmount,
     sponsor:
       (raw.sponsor && raw.sponsor.name ? raw.sponsor : null) ||
       (settings.sponsor?.enabled && settings.sponsor?.name ? settings.sponsor : null),
     settings,
   };
-}
-
-function buildSeatVoucherHtml(item, playerName, clubName) {
-  const seatText =
-    item.seatDrawTable && item.seatDrawSeat
-      ? `Table ${item.seatDrawTable} / Seat ${item.seatDrawSeat}`
-      : 'See Podium For Seat Draw';
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <title>Free Roll Seat Voucher</title>
-  <style>
-    body { font-family: 'Courier New', Courier, monospace; width: 300px; margin: 12px auto; color: #0D192E; font-size: 13px; }
-    h1 { font-size: 16px; text-align: center; margin: 0 0 4px; }
-    h2 { font-size: 13px; text-align: center; margin: 0 0 10px; border-bottom: 2px solid #0D192E; padding-bottom: 6px; }
-    .row { display: flex; justify-content: space-between; margin: 5px 0; gap: 8px; }
-    .total { border-top: 1px dashed #0D192E; margin-top: 8px; padding-top: 6px; font-weight: 700; display: flex; justify-content: space-between; font-size: 14px; }
-    .footer { text-align: center; margin-top: 12px; border-top: 1px dashed #0D192E; padding-top: 8px; font-size: 11px; }
-    @media print { body { margin: 0; } }
-  </style>
-</head>
-<body>
-  <h1>${escapeHtml(clubName || item.venueName || 'Club Commander Poker Room')}</h1>
-  <h2>FREE ROLL SEAT VOUCHER</h2>
-  <div class="row"><span>Event</span><strong>${escapeHtml(item.name)}</strong></div>
-  <div class="row"><span>Player</span><strong>${escapeHtml(playerName || 'Verified Member')}</strong></div>
-  <div class="row"><span>Tier</span><strong>${escapeHtml(item.tierLabel || 'Qualified')}</strong></div>
-  <div class="row"><span>Seat Draw</span><strong>${escapeHtml(seatText)}</strong></div>
-  <div class="row"><span>Base Stack</span><strong>${escapeHtml(formatChips(item.startingChips))}</strong></div>
-  ${item.bonusChips > 0 ? `<div class="row"><span>Bonus Chips</span><strong>+${escapeHtml(formatChips(item.bonusChips))}</strong></div>` : ''}
-  <div class="total"><span>TOTAL STACK</span><span>${escapeHtml(formatChips(item.totalChips))}</span></div>
-  <div class="footer">Present At Podium For Chip Distribution<br />Smarter.Poker Club Commander</div>
-</body>
-</html>`;
 }
 
 export default function PlayerFreerollProgressPanel({
@@ -240,7 +255,11 @@ export default function PlayerFreerollProgressPanel({
   const [loaded, setLoaded] = useState(false);
   const [busyKey, setBusyKey] = useState('');
   const [feedbackById, setFeedbackById] = useState({});
+  const [rsvpTokenFeedback, setRsvpTokenFeedback] = useState(null);
   const [voucherOpenId, setVoucherOpenId] = useState('');
+  const [expandedBreakdownIds, setExpandedBreakdownIds] = useState({});
+  const [selectedDeferTargetById, setSelectedDeferTargetById] = useState({});
+  const rsvpTokenSubmittedRef = useRef(false);
 
   const isKiosk = mode === 'kiosk';
 
@@ -336,6 +355,79 @@ export default function PlayerFreerollProgressPanel({
     fetchMyFreerolls(controller.signal);
     return () => controller.abort();
   }, [fetchMyFreerolls]);
+
+  // 1-Tap Deep-Link RSVP Auto-Handling (?rsvp_token=...)
+  useEffect(() => {
+    if (isKiosk || typeof window === 'undefined' || rsvpTokenSubmittedRef.current) return undefined;
+    const params = new URLSearchParams(window.location.search || '');
+    const rsvpToken = params.get('rsvp_token');
+    if (!rsvpToken || !rsvpToken.trim()) return undefined;
+
+    rsvpTokenSubmittedRef.current = true;
+    const controller = new AbortController();
+
+    (async () => {
+      try {
+        const headers = {
+          'Content-Type': 'application/json',
+          ...(await getAuthHeaders()),
+        };
+        if (controller.signal.aborted) return;
+        const res = await fetch('/api/commander/freerolls/my', {
+          method: 'POST',
+          headers,
+          credentials: 'same-origin',
+          signal: controller.signal,
+          body: JSON.stringify({
+            action: 'rsvp_token',
+            rsvp_token: rsvpToken.trim(),
+          }),
+        });
+        const json = await readJson(res);
+        if (controller.signal.aborted) return;
+
+        if (!res?.ok || json?.success === false) {
+          setRsvpTokenFeedback({
+            ok: false,
+            text: extractApiError(json, 'RSVP Link Expired Or Invalid. Please Confirm Below.'),
+          });
+          return;
+        }
+
+        const d = apiData(json);
+        const updatedStatus = String(
+          d.rsvp_status || d.qualification?.rsvp_status || 'confirmed'
+        ).toLowerCase();
+        setRsvpTokenFeedback({
+          ok: true,
+          text:
+            updatedStatus === 'declined'
+              ? '1-Tap RSVP Recorded: Declined. Your Seat Can Be Offered To An Alternate.'
+              : '1-Tap RSVP Confirmed! Your Free Roll Seat Is Locked In.',
+        });
+
+        try {
+          params.delete('rsvp_token');
+          const nextQs = params.toString();
+          const nextUrl = `${window.location.pathname}${nextQs ? `?${nextQs}` : ''}${window.location.hash || ''}`;
+          window.history.replaceState({}, '', nextUrl);
+        } catch {
+          // Ignore history replace errors
+        }
+
+        fetchMyFreerolls();
+      } catch (err) {
+        if (err?.name !== 'AbortError') {
+          setRsvpTokenFeedback({
+            ok: false,
+            text: 'Connection Issue While Processing Your 1-Tap RSVP Link.',
+          });
+        }
+      }
+    })();
+
+    return () => controller.abort();
+  }, [isKiosk, getAuthHeaders, fetchMyFreerolls]);
 
   const handleRsvp = async (item, rsvpStatus) => {
     const key = `rsvp:${item.id}:${rsvpStatus}`;
@@ -494,29 +586,193 @@ export default function PlayerFreerollProgressPanel({
     }
   };
 
-  const handlePrintSeatVoucher = (item) => {
-    if (typeof window === 'undefined') return;
-    const html = buildSeatVoucherHtml(item, memberName, venueName || item.venueName);
-    const win = typeof window.open === 'function' ? window.open('', '_blank', 'width=380,height=520') : null;
-    if (win) {
-      win.document.open();
-      win.document.write(html);
-      win.document.close();
-      if (typeof win.focus === 'function') win.focus();
-      if (typeof win.print === 'function') {
-        setTimeout(() => {
-          try {
-            win.print();
-          } catch {
-            // Ignore print cancel
-          }
-        }, 120);
+  const handleDeferSeat = async (item) => {
+    const targetId = selectedDeferTargetById[item.id] || item.deferTargets?.[0]?.id || '';
+    if (!targetId || busyKey) return;
+    const key = `defer:${item.id}`;
+    setBusyKey(key);
+    setFeedbackById((prev) => ({ ...prev, [item.id]: null }));
+    try {
+      const headers = {
+        'Content-Type': 'application/json',
+        ...(await getAuthHeaders()),
+      };
+      const body = {
+        action: 'defer_seat',
+        freeroll_id: item.id,
+        target_freeroll_id: targetId,
+        ...(venueId && String(venueId) !== 'all' ? { venue_id: venueId } : {}),
+        ...(isKiosk && playerId ? { player_id: playerId } : {}),
+      };
+      const res = isKiosk
+        ? await commanderFetch('/api/commander/freerolls/my', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(body),
+          })
+        : await fetch('/api/commander/freerolls/my', {
+            method: 'POST',
+            headers,
+            credentials: 'same-origin',
+            body: JSON.stringify(body),
+          });
+      const json = await readJson(res);
+      if (!res?.ok || json?.success === false) {
+        setFeedbackById((prev) => ({
+          ...prev,
+          [item.id]: {
+            ok: false,
+            text: extractApiError(json, 'Could Not Defer Your Seat. Please See The Front Desk.'),
+          },
+        }));
+        return;
       }
-      return;
+      const targetName =
+        item.deferTargets.find((t) => t.id === targetId)?.name || 'The Next Series Free Roll';
+      setItems((prev) =>
+        prev.map((row) =>
+          row.id === item.id
+            ? {
+                ...row,
+                isQualified: false,
+                rsvpStatus: 'declined',
+                deferredToFreerollId: targetId,
+              }
+            : row
+        )
+      );
+      setFeedbackById((prev) => ({
+        ...prev,
+        [item.id]: {
+          ok: true,
+          text: `Seat Deferred To ${targetName}. Your Prior Seat Has Been Released.`,
+        },
+      }));
+      fetchMyFreerolls();
+    } catch {
+      setFeedbackById((prev) => ({
+        ...prev,
+        [item.id]: {
+          ok: false,
+          text: 'Connection Issue. Could Not Defer Your Seat.',
+        },
+      }));
+    } finally {
+      setBusyKey('');
     }
-    if (typeof window.print === 'function') {
-      window.print();
+  };
+
+  const handleClaimVoucher = async (item) => {
+    if (busyKey) return;
+    const key = `voucher:${item.id}`;
+    setBusyKey(key);
+    setFeedbackById((prev) => ({ ...prev, [item.id]: null }));
+    try {
+      const headers = {
+        'Content-Type': 'application/json',
+        ...(await getAuthHeaders()),
+      };
+      const body = {
+        action: 'claim_voucher',
+        freeroll_id: item.id,
+        ...(venueId && String(venueId) !== 'all' ? { venue_id: venueId } : {}),
+        ...(isKiosk && playerId ? { player_id: playerId } : {}),
+      };
+      const res = isKiosk
+        ? await commanderFetch('/api/commander/freerolls/my', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(body),
+          })
+        : await fetch('/api/commander/freerolls/my', {
+            method: 'POST',
+            headers,
+            credentials: 'same-origin',
+            body: JSON.stringify(body),
+          });
+      const json = await readJson(res);
+      if (!res?.ok || json?.success === false) {
+        setFeedbackById((prev) => ({
+          ...prev,
+          [item.id]: {
+            ok: false,
+            text: extractApiError(json, 'Could Not Claim Club Voucher. Please See The Front Desk.'),
+          },
+        }));
+        return;
+      }
+      const d = apiData(json);
+      const claimedAmt = Math.max(0, Number(d.voucher_amount ?? item.voucherValue) || 0);
+      setItems((prev) =>
+        prev.map((row) =>
+          row.id === item.id
+            ? {
+                ...row,
+                isQualified: false,
+                rsvpStatus: 'declined',
+                voucherClaimedAmount: claimedAmt,
+              }
+            : row
+        )
+      );
+      setFeedbackById((prev) => ({
+        ...prev,
+        [item.id]: {
+          ok: true,
+          text: `${formatMoney(claimedAmt)} Club Voucher Credited To Your Account!`,
+        },
+      }));
+    } catch {
+      setFeedbackById((prev) => ({
+        ...prev,
+        [item.id]: {
+          ok: false,
+          text: 'Connection Issue. Could Not Claim Club Voucher.',
+        },
+      }));
+    } finally {
+      setBusyKey('');
     }
+  };
+
+  const handlePrintSeatVoucher = async (item) => {
+    if (typeof window === 'undefined') return;
+    try {
+      const result = await printFreerollSeatVoucherThermal({
+        freeroll: {
+          id: item.id,
+          name: item.name,
+          venue_name: venueName || item.venueName,
+        },
+        playerName: memberName || 'Verified Member',
+        tierLabel: item.tierLabel || 'Qualified',
+        startingChips: item.startingChips,
+        bonusChips: item.bonusChips,
+        seatDrawTable: item.seatDrawTable,
+        seatDrawSeat: item.seatDrawSeat,
+        venueName: venueName || item.venueName || 'Poker Room',
+      });
+      if (result?.ok) {
+        setFeedbackById((prev) => ({
+          ...prev,
+          [item.id]: {
+            ok: true,
+            text:
+              result.method === 'browser_window'
+                ? 'Seat Voucher Opened For Printing.'
+                : 'Seat Voucher Sent Directly To Thermal Printer.',
+          },
+        }));
+      }
+    } catch {
+      if (typeof window.print === 'function') {
+        window.print();
+      }
+    }
+  };
+
+  const toggleSessionBreakdown = (id) => {
+    setExpandedBreakdownIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
   const visibleItems = useMemo(() => {
@@ -524,7 +780,10 @@ export default function PlayerFreerollProgressPanel({
     return items.filter((item) => !item.venueId || String(item.venueId) === String(venueId));
   }, [items, venueId]);
 
-  if (!loaded || visibleItems.length === 0) {
+  if (!loaded && !rsvpTokenFeedback) {
+    return null;
+  }
+  if (visibleItems.length === 0 && !rsvpTokenFeedback) {
     return null;
   }
 
@@ -549,12 +808,48 @@ export default function PlayerFreerollProgressPanel({
         </span>
       </div>
 
+      {/* 1-Tap Deep-Link RSVP Banner */}
+      {rsvpTokenFeedback && (
+        <div
+          role="status"
+          data-testid="freeroll-rsvp-token-banner"
+          className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold flex items-center gap-2 border ${
+            rsvpTokenFeedback.ok
+              ? 'bg-[#0C55C0]/20 border-[#1054AE]/60 text-[#F2F7FF]'
+              : 'bg-[#EF4444]/15 border-[#EF4444]/50 text-[#F2F7FF]'
+          }`}
+        >
+          {rsvpTokenFeedback.ok ? (
+            <CheckCircle2 className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" aria-hidden="true" />
+          ) : (
+            <AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" aria-hidden="true" />
+          )}
+          <span className="[overflow-wrap:anywhere]">{rsvpTokenFeedback.text}</span>
+        </div>
+      )}
+
       <div className="space-y-3.5">
         {visibleItems.map((item) => {
           const feedback = feedbackById[item.id];
           const isEventDay = isSameLocalCalendarDay(item.scheduledDate) || item.status === 'running';
           const canSelfCheckIn = item.isQualified && !item.checkedInAt && (isKiosk || isEventDay);
           const showVoucher = Boolean(item.checkedInAt) && voucherOpenId === item.id;
+          const hasSessions = Array.isArray(item.sessionBreakdown) && item.sessionBreakdown.length > 0;
+          const isBreakdownOpen = Boolean(expandedBreakdownIds[item.id]);
+          const canDeferSeat =
+            item.isQualified &&
+            !item.checkedInAt &&
+            !item.deferredToFreerollId &&
+            item.voucherClaimedAmount <= 0 &&
+            item.doubleQualifierPolicy === 'defer_next' &&
+            item.deferTargets.length > 0;
+          const canClaimVoucher =
+            item.isQualified &&
+            !item.checkedInAt &&
+            !item.deferredToFreerollId &&
+            item.voucherClaimedAmount <= 0 &&
+            item.doubleQualifierPolicy === 'club_voucher' &&
+            item.voucherValue > 0;
 
           return (
             <SatinPanel
@@ -573,6 +868,14 @@ export default function PlayerFreerollProgressPanel({
                     {item.checkedInAt ? (
                       <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#1054AE] text-[#FFFFFF]">
                         Checked In
+                      </span>
+                    ) : item.deferredToFreerollId ? (
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#132A42] border border-[#445E77] text-[#BDD0E2]">
+                        Seat Deferred
+                      </span>
+                    ) : item.voucherClaimedAmount > 0 ? (
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#0C55C0]/25 border border-[#1054AE]/60 text-[#F2F7FF]">
+                        {formatMoney(item.voucherClaimedAmount)} Voucher Claimed
                       </span>
                     ) : item.isQualified ? (
                       <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#0C55C0]/25 border border-[#1054AE]/60 text-[#F2F7FF]">
@@ -605,14 +908,22 @@ export default function PlayerFreerollProgressPanel({
                   </div>
                 </div>
 
-                {item.prizePool > 0 && (
+                {item.effectivePrizePool > 0 && (
                   <div className="text-left sm:text-right flex-shrink-0">
                     <p className="text-[11px] uppercase tracking-wide text-[#9FB3C8] font-semibold">
                       Guaranteed Pool
                     </p>
                     <p className="text-lg font-extrabold text-[#F2F7FF]">
-                      {formatMoney(item.prizePool)} GTD
+                      {formatMoney(item.effectivePrizePool)} GTD
                     </p>
+                    {item.progressivePoolAccrued > 0 && (
+                      <span
+                        data-testid={`freeroll-progressive-badge-${item.id}`}
+                        className="inline-block mt-0.5 text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#0C55C0]/25 border border-[#1054AE]/60 text-[#F2F7FF]"
+                      >
+                        Base + {formatMoney(item.progressivePoolAccrued)} Progressive
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
@@ -692,6 +1003,94 @@ export default function PlayerFreerollProgressPanel({
                 </div>
               </div>
 
+              {/* Expandable Session Breakdown Audit Toggle */}
+              {hasSessions && (
+                <div className="space-y-2">
+                  <SatinButton
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    aria-expanded={isBreakdownOpen}
+                    onClick={() => toggleSessionBreakdown(item.id)}
+                    data-testid={`freeroll-session-breakdown-toggle-${item.id}`}
+                    className="min-h-[38px] px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    {isBreakdownOpen ? (
+                      <ChevronUp className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4" aria-hidden="true" />
+                    )}
+                    <span>
+                      {isBreakdownOpen ? 'Hide Session Breakdown' : 'View Session Breakdown'} ({item.sessionBreakdown.length})
+                    </span>
+                  </SatinButton>
+
+                  {isBreakdownOpen && (
+                    <div
+                      data-testid={`freeroll-session-breakdown-${item.id}`}
+                      className="rounded-xl bg-[#0D192E] border border-[#445E77]/70 divide-y divide-[#445E77]/40 text-xs"
+                    >
+                      {item.sessionBreakdown.map((sess, idx) => {
+                        const rawDate = sess.started_at || sess.check_in_at || sess.date || sess.session_date || null;
+                        const dateText = rawDate
+                          ? formatClientDateTime(rawDate, {
+                              month: 'short',
+                              day: 'numeric',
+                              hour: 'numeric',
+                              minute: '2-digit',
+                            })
+                          : `Session #${idx + 1}`;
+                        const tableLabel =
+                          sess.table_number != null
+                            ? `Table ${sess.table_number}`
+                            : sess.table_name || sess.game_type || 'Cash Table';
+                        const mins = Math.max(
+                          0,
+                          Math.round(
+                            Number(
+                              sess.duration_minutes ??
+                                sess.minutes ??
+                                (Number(sess.hours) > 0 ? Number(sess.hours) * 60 : 0)
+                            ) || 0
+                          )
+                        );
+                        const mult = Number(sess.off_peak_multiplier ?? sess.multiplier) || 1;
+                        const creditedHrs = Number(sess.credited_hours ?? sess.weighted_hours);
+                        const pts = Math.max(0, Number(sess.points ?? sess.points_earned) || 0);
+
+                        return (
+                          <div
+                            key={sess.id || `${item.id}-sess-${idx}`}
+                            className="px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-bold text-[#F2F7FF] truncate">{dateText}</p>
+                              <p className="text-[11px] text-[#9FB3C8] truncate">{tableLabel}</p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                              <span className="font-bold text-[#F2F7FF]">{mins} Min</span>
+                              {mult > 1 && (
+                                <span className="px-2 py-0.5 rounded-full bg-[#0C55C0]/25 border border-[#1054AE]/60 text-[#F2F7FF] font-bold">
+                                  {mult}x Off-Peak
+                                  {Number.isFinite(creditedHrs) && creditedHrs > 0
+                                    ? ` (${creditedHrs.toFixed(1)}h)`
+                                    : ''}
+                                </span>
+                              )}
+                              {pts > 0 && (
+                                <span className="font-bold text-[#BDD0E2]">
+                                  +{Math.round(pts)} Pts
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Feedback Banner */}
               {feedback && (
                 <div
@@ -750,6 +1149,65 @@ export default function PlayerFreerollProgressPanel({
                         <span>{"Can't Make It"}</span>
                       </SatinButton>
                     </>
+                  )}
+
+                  {canDeferSeat && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {item.deferTargets.length > 1 && (
+                        <select
+                          aria-label="Select Target Free Roll For Seat Deferral"
+                          value={selectedDeferTargetById[item.id] || item.deferTargets[0].id}
+                          onChange={(e) =>
+                            setSelectedDeferTargetById((prev) => ({
+                              ...prev,
+                              [item.id]: e.target.value,
+                            }))
+                          }
+                          className="min-h-[44px] rounded-lg border border-[#445E77] bg-[#0A1829] px-2.5 py-1.5 text-xs font-semibold text-[#F2F7FF]"
+                        >
+                          {item.deferTargets.map((target) => (
+                            <option key={target.id} value={target.id}>
+                              {target.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <SatinButton
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={Boolean(busyKey)}
+                        onClick={() => handleDeferSeat(item)}
+                        data-testid={`freeroll-defer-seat-${item.id}`}
+                        className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
+                      >
+                        {busyKey === `defer:${item.id}` ? (
+                          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <ArrowRightCircle className="w-4 h-4" aria-hidden="true" />
+                        )}
+                        <span>Defer Seat To Next Event</span>
+                      </SatinButton>
+                    </div>
+                  )}
+
+                  {canClaimVoucher && (
+                    <SatinButton
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={Boolean(busyKey)}
+                      onClick={() => handleClaimVoucher(item)}
+                      data-testid={`freeroll-claim-voucher-${item.id}`}
+                      className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      {busyKey === `voucher:${item.id}` ? (
+                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Ticket className="w-4 h-4" aria-hidden="true" />
+                      )}
+                      <span>Claim {formatMoney(item.voucherValue)} Club Voucher</span>
+                    </SatinButton>
                   )}
 
                   {canSelfCheckIn && (

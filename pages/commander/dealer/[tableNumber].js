@@ -105,6 +105,10 @@ const TabletAuditDrawer = dynamic(
   () => import('../../../src/components/commander/tablets/TabletWave3Overlays').then((m) => m.TabletAuditDrawer),
   { ssr: false }
 );
+const ActiveFreerollTicker = dynamic(
+  () => import('../../../src/components/commander/freerolls/ActiveFreerollTicker'),
+  { ssr: false }
+);
 
 const TIER_COLORS = { standard: '#BDD0E2', gold: '#1054AE', platinum: '#A9BDD1', vip: '#1054AE' };
 
@@ -3149,6 +3153,7 @@ export default function DealerTablet() {
             </p>
           </div>
           <div className="flex items-center gap-2">
+            {effectiveVenueId && <ActiveFreerollTicker venueId={effectiveVenueId} variant="dealer" />}
             {table?.game?.is_must_move && (
               <div className="bg-[#1054AE]/15 border border-[#1054AE]/30 rounded-lg px-2.5 py-1.5">
                 <span className="text-xs font-bold text-[#F2F7FF]">MUST-MOVE</span>

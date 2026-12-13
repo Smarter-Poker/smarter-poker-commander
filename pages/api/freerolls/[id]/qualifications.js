@@ -12,7 +12,7 @@ import {
 } from '../../../../src/lib/commander/freerollTemplates';
 import { generateSeatDrawAssignments } from '../../../../src/lib/commander/freerollOperations';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { guardWriteStaff, verifyStaffSession, getUser } from '../../../../src/lib/commander/auth';
+import { guardWriteStaff, verifyStaffSession, verifyPin, getUser } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
 import {
@@ -26,6 +26,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 const FREEROLL_QUAL_WRITE_ROLES = [...SUPERVISOR_ROLES, 'gm'];
+const MANAGER_OVERRIDE_ROLES = ['owner', 'manager', 'gm', 'admin'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_RSVP_STATUSES = ['pending', 'confirmed', 'declined', 'no_show'];
 
@@ -46,11 +47,40 @@ const ATTENDANCE_ERRORS = {
   invalid_action: [400, 'INVALID_ACTION', 'Invalid Attendance Action'],
 };
 
-function sendError(res, status, code, message) {
+function sendError(res, status, code, message, extra = null) {
   return res.status(status).json({
     success: false,
+    ...(extra && typeof extra === 'object' ? extra : {}),
     error: { code, message },
   });
+}
+
+async function resolveManagerPinOverride(req, venueId, guard) {
+  const callerRole = String(guard?.role || '').toLowerCase();
+  if (MANAGER_OVERRIDE_ROLES.includes(callerRole)) {
+    return {
+      verified: true,
+      staffId: guard?.id || null,
+      staffName: guard?.display_name || guard?.role || 'Manager',
+    };
+  }
+
+  const rawPin = req.body?.manager_pin;
+  if (rawPin !== undefined && rawPin !== null && String(rawPin).trim() !== '') {
+    const cleanPin = String(rawPin).trim();
+    if (/^\d{4,12}$/.test(cleanPin)) {
+      const pinStaff = await verifyPin(venueId, cleanPin);
+      if (pinStaff && MANAGER_OVERRIDE_ROLES.includes(String(pinStaff.role || '').toLowerCase())) {
+        return {
+          verified: true,
+          staffId: pinStaff.id || null,
+          staffName: pinStaff.display_name || pinStaff.role || 'Manager',
+        };
+      }
+    }
+  }
+
+  return { verified: false, staffId: null, staffName: null };
 }
 
 async function safeAudit(actionName, params) {
@@ -343,6 +373,7 @@ async function handlePatch(req, res, freerollId, freerollRow, guard) {
     is_alternate,
     starting_chips,
     bonus_chips,
+    bagged_chips,
     tier_label,
     notes,
     dealer_addon_amount,
@@ -431,8 +462,38 @@ async function handlePatch(req, res, freerollId, freerollRow, guard) {
       }
       patch.bonus_chips = n;
     }
+    if (bagged_chips !== undefined && bagged_chips !== null && bagged_chips !== '') {
+      const n = parseInt(bagged_chips, 10);
+      if (!Number.isFinite(n) || n < 0 || n > 10000000) {
+        return sendError(res, 400, 'VALIDATION_ERROR', 'Invalid Bagged Chips');
+      }
+      patch.bagged_chips = n;
+    }
     if (tier_label !== undefined) patch.tier_label = tier_label ? String(tier_label).slice(0, 60) : null;
     if (notes !== undefined) patch.notes = notes ? String(notes).slice(0, 500) : null;
+
+    const pinControls = settings.security_controls || {};
+    const pinThreshold = Math.max(0, Number(pinControls.pin_chip_threshold) || 5000);
+    const requiresPin =
+      Boolean(pinControls.require_manager_pin_for_overrides) &&
+      patch.bonus_chips !== undefined &&
+      patch.bonus_chips > pinThreshold;
+
+    let pinCheck = { verified: Boolean(req.body?.override_pin_verified), staffId: null, staffName: null };
+    if (requiresPin) {
+      pinCheck = await resolveManagerPinOverride(req, freerollRow.venue_id, guard);
+      if (!pinCheck.verified) {
+        return sendError(
+          res,
+          403,
+          'PIN_REQUIRED',
+          'Manager Or Owner PIN Authorization Required For Bonus Chips Above Threshold',
+          { require_pin: true }
+        );
+      }
+    } else if (req.body?.manager_pin) {
+      pinCheck = await resolveManagerPinOverride(req, freerollRow.venue_id, guard);
+    }
 
     const { data: updated, error } = await getSupabase()
       .from('commander_freeroll_qualifications')
@@ -447,7 +508,12 @@ async function handlePatch(req, res, freerollId, freerollRow, guard) {
       return sendError(res, 404, 'NOT_FOUND', 'Qualification Not Found');
     }
 
-    if (action === 'update_chips' || patch.starting_chips !== undefined || patch.bonus_chips !== undefined) {
+    if (
+      action === 'update_chips' ||
+      patch.starting_chips !== undefined ||
+      patch.bonus_chips !== undefined ||
+      patch.bagged_chips !== undefined
+    ) {
       await safeAudit('freeroll_adjust_chips', {
         venueId: freerollRow.venue_id,
         staffId: guard?.id || null,
@@ -458,7 +524,10 @@ async function handlePatch(req, res, freerollId, freerollRow, guard) {
           freeroll_id: freerollId,
           starting_chips: updated.starting_chips,
           bonus_chips: updated.bonus_chips,
+          bagged_chips: updated.bagged_chips ?? null,
           tier_label: updated.tier_label,
+          override_pin_verified: Boolean(pinCheck.verified),
+          override_pin_staff_name: pinCheck.staffName || null,
         },
         req,
       });
@@ -697,6 +766,7 @@ async function upsertQualification(req, res, freerollId, freerollRow, guard) {
     tier_label,
     starting_chips,
     bonus_chips,
+    bagged_chips,
     is_alternate,
     seat_priority,
     is_qualified,
@@ -748,6 +818,13 @@ async function upsertQualification(req, res, freerollId, freerollRow, guard) {
       const bc = Number(bonus_chips);
       if (!Number.isFinite(bc) || bc < 0 || bc > 10000000) {
         return sendError(res, 400, 'VALIDATION_ERROR', 'Invalid Bonus Chips');
+      }
+    }
+    let parsedBaggedChips;
+    if (bagged_chips !== undefined && bagged_chips !== null && bagged_chips !== '') {
+      parsedBaggedChips = parseInt(bagged_chips, 10);
+      if (!Number.isFinite(parsedBaggedChips) || parsedBaggedChips < 0 || parsedBaggedChips > 10000000) {
+        return sendError(res, 400, 'VALIDATION_ERROR', 'Invalid Bagged Chips');
       }
     }
     if (seat_priority !== undefined && seat_priority !== null && seat_priority !== '') {
@@ -808,6 +885,30 @@ async function upsertQualification(req, res, freerollId, freerollRow, guard) {
       finalBonusChips += (parsedDoubleQual - 1) * perExtra;
     }
 
+    const pinControls = settings.security_controls || {};
+    const pinThreshold = Math.max(0, Number(pinControls.pin_chip_threshold) || 5000);
+    const manualBonusInput =
+      bonus_chips !== undefined && bonus_chips !== null && bonus_chips !== '' ? Number(bonus_chips) : 0;
+    const requiresPin =
+      Boolean(pinControls.require_manager_pin_for_overrides) &&
+      (Boolean(manually_added) || manualBonusInput > pinThreshold);
+
+    let pinCheck = { verified: Boolean(req.body?.override_pin_verified), staffId: null, staffName: null };
+    if (requiresPin) {
+      pinCheck = await resolveManagerPinOverride(req, freerollRow.venue_id, guard);
+      if (!pinCheck.verified) {
+        return sendError(
+          res,
+          403,
+          'PIN_REQUIRED',
+          'Manager Or Owner PIN Authorization Required For Manual Override',
+          { require_pin: true }
+        );
+      }
+    } else if (req.body?.manager_pin) {
+      pinCheck = await resolveManagerPinOverride(req, freerollRow.venue_id, guard);
+    }
+
     const nowIso = new Date().toISOString();
     const payload = {
       freeroll_id: freerollId,
@@ -819,6 +920,7 @@ async function upsertQualification(req, res, freerollId, freerollRow, guard) {
       tier_label: evaluated.tierLabel || null,
       starting_chips: evaluated.startingChips || 0,
       bonus_chips: finalBonusChips,
+      ...(parsedBaggedChips !== undefined ? { bagged_chips: parsedBaggedChips } : {}),
       is_alternate: Boolean(is_alternate),
       seat_priority: seat_priority !== undefined && seat_priority !== null && seat_priority !== '' ? parseInt(seat_priority, 10) : null,
       is_qualified: evaluated.isQualified,
@@ -874,7 +976,10 @@ async function upsertQualification(req, res, freerollId, freerollRow, guard) {
           is_qualified: payload.is_qualified,
           starting_chips: payload.starting_chips,
           bonus_chips: payload.bonus_chips,
+          bagged_chips: payload.bagged_chips ?? null,
           double_qual_count: parsedDoubleQual,
+          override_pin_verified: Boolean(pinCheck.verified),
+          override_pin_staff_name: pinCheck.staffName || null,
         },
         req,
       });

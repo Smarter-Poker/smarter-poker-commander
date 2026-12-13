@@ -12,6 +12,12 @@
   "ignoreCommand": "bash scripts/vercel-should-build.sh",
   "buildCommand": "node scripts/check-production-rpcs.mjs && node scripts/copy-zxing-wasm.mjs && node scripts/copy-tesseract-assets.mjs && NODE_OPTIONS='--max-old-space-size=7168' next build --webpack",
   "installCommand": "npm install --legacy-peer-deps",
+  "crons": [
+    {
+      "path": "/api/cron/freeroll-automation",
+      "schedule": "0 * * * *"
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",

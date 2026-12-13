@@ -31,6 +31,28 @@ function getSupabase() {
   return _supabase;
 }
 
+async function fetchPublicVenueFreerolls(db, venueId) {
+  try {
+    const q = db
+      .from('commander_freerolls')
+      .select('id, name, qualification_type, qualification_threshold, scheduled_date, prize_pool, progressive_pool_accrued, status')
+      .eq('venue_id', venueId)
+      .eq('is_public', true);
+    if (!q || typeof q.in !== 'function') return [];
+    const { data, error } = await q
+      .in('status', ['upcoming', 'qualifying', 'running'])
+      .order('scheduled_date', { ascending: true, nullsFirst: false })
+      .limit(20);
+    if (error) {
+      console.warn('[public/venue-offerings] public freerolls lookup skipped:', error?.message || error);
+      return [];
+    }
+    return data || [];
+  } catch {
+    return [];
+  }
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
   if (req.method !== 'GET') {
@@ -47,7 +69,7 @@ export default async function handler(req, res) {
 
   try {
     const db = getSupabase();
-    const [venueRes, settingsRes, rulesRes, plansRes] = await Promise.all([
+    const [venueRes, settingsRes, rulesRes, plansRes, freerollRows] = await Promise.all([
       db.from('poker_venues').select('id, name, city, state, is_active').eq('id', venueId).maybeSingle(),
       db.from('commander_venue_settings').select('desk_customization').eq('venue_id', venueId).maybeSingle(),
       db.from('commander_venue_reward_rules').select('*').eq('venue_id', venueId).maybeSingle(),
@@ -57,12 +79,14 @@ export default async function handler(req, res) {
         .eq('is_active', true)
         .order('sort_order', { ascending: true })
         .limit(50),
+      fetchPublicVenueFreerolls(db, venueId),
     ]);
 
     if (venueRes.error) throw venueRes.error;
     if (settingsRes.error) throw settingsRes.error;
     if (rulesRes.error) throw rulesRes.error;
     if (plansRes.error) throw plansRes.error;
+    const freerollsRes = { data: freerollRows };
 
     if (!venueRowActive(venueRes.data)) {
       return res.status(404).json({ success: false, error: 'Venue Not Found' });
@@ -122,6 +146,17 @@ export default async function handler(req, res) {
       };
     }
 
+    const publicFreerolls = (freerollsRes.data || []).map((f) => ({
+      id: f.id,
+      name: f.name,
+      qualification_type: f.qualification_type,
+      qualification_threshold: Number(f.qualification_threshold) || 0,
+      scheduled_date: f.scheduled_date || null,
+      prize_pool: Number(f.prize_pool) || 0,
+      progressive_pool_accrued: Math.max(0, Number(f.progressive_pool_accrued) || 0),
+      status: f.status,
+    }));
+
     return res.status(200).json({
       success: true,
       data: {
@@ -135,6 +170,7 @@ export default async function handler(req, res) {
         membership_plans: publicPlans,
         earned_rewards_published: Boolean(publicRewards),
         earned_rewards: publicRewards,
+        public_freerolls: publicFreerolls,
       },
     });
   } catch (error) {

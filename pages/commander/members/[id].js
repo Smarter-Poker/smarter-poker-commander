@@ -95,6 +95,10 @@ const PlayerAiInsightsCard = dynamic(() => import('../../../src/components/comma
 const MemberPlayRewards = dynamic(() => import('../../../src/components/commander/members/VenueRewards').then((m) => m.MemberPlayRewards), { ssr: false });
 const LoyaltyWalletPassCard = dynamic(() => import('../../../src/components/commander/members/LoyaltyWalletPassCard'), { ssr: false });
 const MemberQuickReprintStrip = dynamic(() => import('../../../src/components/commander/members/MemberQuickReprintStrip'), { ssr: false });
+const MemberFreerollHistoryCard = dynamic(
+  () => import('../../../src/components/commander/freerolls/MemberFreerollHistoryCard'),
+  { ssr: false }
+);
 const IdCaptureModal = dynamic(
   () => import('@smarter-poker/commander-shared/components/commander/members/IdCaptureModal'),
   { ssr: false },
@@ -2841,6 +2845,8 @@ function MemberProfileView({ id, staffSession }) {
                         setRewardsSyncSeq((n) => n + 1);
                       }}
                     />
+
+                    {m?.user_id && <MemberFreerollHistoryCard playerId={m.user_id} />}
 
                     <LoyaltyWalletPassCard
                       key={m.id}

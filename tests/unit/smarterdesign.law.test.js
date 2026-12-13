@@ -42,6 +42,7 @@ const HEADERLESS = new Set([
   '/commander/dealer/[tableNumber]', '/commander/player/[tableNumber]',
   '/commander/tablet/[tableNumber]', '/commander/table/[id]',
   '/commander/waitlist/status/[id]',
+  '/commander/freerolls/public/[id]',
   '/commander/displays/announcements', '/commander/displays/cashier-customer',
   '/commander/displays/combined',
   '/commander/displays/dealers', '/commander/displays/embed',
