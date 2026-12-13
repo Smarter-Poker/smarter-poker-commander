@@ -283,3 +283,147 @@ export async function autoPrintMemberCard(member, options = {}) {
   });
   return { ...res, format };
 }
+
+/**
+ * Extract the inner body + style content of an HTML document so two thermal
+ * slips (Payment Receipt + Member QR Code Sticker) can print back-to-back in a
+ * single browser print dialog without Chrome blocking a second window.print().
+ */
+function extractBodyInner(html) {
+  const m = String(html || '').match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+  return m ? m[1] : String(html || '');
+}
+
+function extractStyleInner(html) {
+  const matches = [];
+  for (const m of String(html || '').matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)) {
+    matches.push(m[1]);
+  }
+  return matches.join('\n');
+}
+
+/**
+ * Build a plain black-on-white 2-page thermal HTML document containing:
+ *   Page 1: Membership Payment Receipt (with cut/page break)
+ *   Page 2: Member QR Code Sticker
+ */
+export function buildEnrollmentCombinedPrintHtml(receiptHtml, qrCardHtml, memberName = 'Member') {
+  const safeTitle = escapeHtml(`Receipt & QR Sticker - ${memberName}`);
+  const receiptStyles = extractStyleInner(receiptHtml);
+  const cardStyles = extractStyleInner(qrCardHtml);
+  const receiptBody = extractBodyInner(receiptHtml);
+  const cardBody = extractBodyInner(qrCardHtml);
+
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>${safeTitle}</title>
+<style>
+  @page { margin: 0; size: 80mm auto; }
+  html, body { margin: 0; padding: 0; background: #fff; color: #000; }
+  .enroll-print-page { page-break-after: always; break-after: page; }
+  .enroll-print-page:last-child { page-break-after: auto; break-after: auto; }
+  ${receiptStyles}
+  ${cardStyles}
+</style></head><body>
+  <div class="enroll-print-page">${receiptBody}</div>
+  <div class="enroll-print-page">${cardBody}</div>
+</body></html>`;
+}
+
+/**
+ * Print BOTH the Membership Payment Receipt (first) AND the Member QR Code
+ * Sticker (second) immediately upon paid enrollment:
+ *   - Direct Star TSP100III / ESC-POS printer: sends [receiptPayload, qrPayload]
+ *     back-to-back with automatic cut between slips (zero dialog).
+ *   - Print Station mode: enqueues Receipt + QR Sticker jobs back-to-back.
+ *   - Browser fallback: prints Page 1 (Payment Receipt) + Page 2 (QR Code Sticker)
+ *     in one seamless hidden-iframe print flow so Chrome never blocks the second slip.
+ */
+export async function autoPrintEnrollmentDocs({
+  receiptHtml,
+  receiptThermal,
+  member,
+  venueName,
+  queueFn,
+}) {
+  const saved = getMemberCardPrintPrefs();
+  const format = saved.format || '80mm';
+  const mode = saved.mode || 'auto';
+  const resolvedVenue = venueName || member?.venue_name || member?.venue?.name || 'Club Commander';
+  const qrPayload = getMemberCardQrPayload(member);
+
+  const qrCardHtml = qrPayload
+    ? buildMemberCardPrintHtml(member, { venueName: resolvedVenue, format })
+    : null;
+  const qrCardThermal = qrPayload
+    ? buildMemberCardThermalPayload(member, { venueName: resolvedVenue })
+    : null;
+
+  if (mode === 'print_station' && typeof queueFn === 'function') {
+    let queuedReceipt = false;
+    let queuedCard = false;
+    if (receiptThermal) {
+      queuedReceipt = await queueFn({
+        receipt_kind: 'cashier_receipt',
+        ...receiptThermal,
+        venue_name: resolvedVenue,
+        timestamp: new Date().toISOString(),
+      });
+    }
+    if (qrPayload) {
+      queuedCard = await queueFn({
+        receipt_kind: 'member_card',
+        venue_name: resolvedVenue,
+        member_name:
+          member?.member_name ||
+          `${member?.first_name || ''} ${member?.last_name || ''}`.trim() ||
+          'Member',
+        first_name: member?.first_name || '',
+        last_name: member?.last_name || '',
+        member_number: member?.member_number || '',
+        membership_tier: member?.membership_tier || 'monthly',
+        qr_code: member?.qr_code || qrPayload,
+        created_at: member?.created_at || null,
+        timestamp: new Date().toISOString(),
+      });
+    }
+    if (queuedReceipt || queuedCard) {
+      return {
+        receiptPrinted: queuedReceipt,
+        qrStickerPrinted: queuedCard,
+        method: 'print_station',
+        format,
+      };
+    }
+  }
+
+  const memberName = `${member?.first_name || ''} ${member?.last_name || ''}`.trim() || 'Member';
+  const combinedHtml = receiptHtml && qrCardHtml
+    ? buildEnrollmentCombinedPrintHtml(receiptHtml, qrCardHtml, memberName)
+    : (receiptHtml || qrCardHtml || '');
+
+  const thermalReceipts = [];
+  if (receiptThermal) thermalReceipts.push(receiptThermal);
+  if (qrCardThermal) thermalReceipts.push(qrCardThermal);
+
+  if (mode === 'browser' || format === 'cr80') {
+    const ok = combinedHtml ? printHtml(combinedHtml, { title: `Receipt & QR Sticker - ${memberName}` }) : false;
+    return {
+      receiptPrinted: Boolean(ok && receiptHtml),
+      qrStickerPrinted: Boolean(ok && qrCardHtml),
+      method: ok ? 'browser' : 'none',
+      format,
+    };
+  }
+
+  const res = await autoPrintReceipt({
+    html: combinedHtml,
+    thermalReceipts: thermalReceipts.length > 0 ? thermalReceipts : null,
+    title: `Receipt & QR Sticker - ${memberName}`,
+  });
+
+  return {
+    receiptPrinted: Boolean(res?.printed && (receiptHtml || receiptThermal)),
+    qrStickerPrinted: Boolean(res?.printed && (qrCardHtml || qrCardThermal)),
+    method: res?.method || 'none',
+    format,
+  };
+}

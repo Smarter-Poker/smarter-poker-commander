@@ -1,0 +1,296 @@
+/**
+ * Bilingual Wall TV Display Rotation (EN / ES)
+ *
+ * Provides room-level `bilingual_tv_mode` ('off' | 'rotate' | 'dual'),
+ * a curated high-readability poker room TV Spanish phrase dictionary,
+ * `tvTranslate(en, locale)`, `formatBilingualTvText(en, mode, locale)`,
+ * `useTvBilingualLocale(mode, intervalMs)`, and `useVenueBilingualMode(venueId)`.
+ *
+ * Safe under SSR, zero layout shift, cleans up timers on unmount.
+ */
+import { useState, useEffect, useCallback } from 'react';
+import { loadDisplayPrefs } from './displayPrefs';
+import { subscribeTvTakeoverStore } from './tvTakeoverStore';
+
+export const BILINGUAL_TV_MODES = Object.freeze(['off', 'rotate', 'dual']);
+export const DEFAULT_BILINGUAL_INTERVAL_MS = 12000;
+
+export const BILINGUAL_TV_OPTIONS = Object.freeze([
+  Object.freeze({ value: 'off', label: 'Off (English Only)' }),
+  Object.freeze({ value: 'rotate', label: 'Auto-Rotate (EN / ES)' }),
+  Object.freeze({ value: 'dual', label: 'Dual Badge (EN / ES)' }),
+]);
+
+/** Normalize any input into a valid bilingual TV mode ('off' | 'rotate' | 'dual'). */
+export function normalizeBilingualTvMode(mode) {
+  const clean = String(mode || '').trim().toLowerCase();
+  return BILINGUAL_TV_MODES.includes(clean) ? clean : 'off';
+}
+
+/**
+ * Curated high-readability Wall TV display Spanish phrase dictionary.
+ * Keys are normalized lowercase English strings; tvTranslate preserves
+ * ALL CAPS display headings when the source English label is uppercase.
+ */
+export const TV_ES_DICTIONARY = Object.freeze({
+  'waiting list': 'Lista De Espera',
+  waitlist: 'Lista De Espera',
+  tournament: 'Torneo',
+  'tournament clock': 'Reloj Del Torneo',
+  'tournament break': 'Descanso Del Torneo',
+  'no active tournament': 'Sin Torneo Activo',
+  'high hand': 'Mano Alta',
+  'live high hand': 'Mano Alta En Vivo',
+  'high hand winner': 'Ganador De Mano Alta',
+  'bad beat jackpot': 'Pozo Bad Beat',
+  'current leader': 'Lider Actual',
+  'current high hand leader': 'Lider De Mano Alta Actual',
+  'qualifying high hand': 'Mano Alta Calificada',
+  'qualifying hand': 'Mano Calificada',
+  'no qualifying high hand': 'Sin Mano Alta Calificada',
+  'no high hand posted yet': 'Sin Mano Alta Registrada',
+  'dealer rotation': 'Rotacion De Repartidores',
+  'dealers on duty': 'Repartidores En Turno',
+  'at tables': 'En Mesas',
+  'on break': 'En Descanso',
+  standby: 'En Espera',
+  'push string': 'Orden De Rotacion',
+  'push due': 'Cambio Pendiente',
+  'push due now': 'Cambio Ahora',
+  'on deck': 'Siguiente',
+  'next up': 'Siguiente',
+  'no dealers at tables': 'Sin Repartidores En Mesas',
+  'no dealers on break': 'Sin Repartidores En Descanso',
+  'no dealers on standby': 'Sin Repartidores En Espera',
+  'rotation schedule managed from floor manager tablet': 'Horario De Rotacion Administrado Desde La Tableta De Piso',
+  'table break': 'Cierre De Mesa',
+  tables: 'Mesas',
+  'no active tables': 'Sin Mesas Activas',
+  announcements: 'Anuncios',
+  'room announcement': 'Anuncio De Sala',
+  'room open': 'Sala Abierta',
+  'room closed': 'Sala Cerrada',
+  'no active announcements': 'Sin Anuncios Activos',
+  'loading announcements': 'Cargando Anuncios',
+  'waiting for the live feed': 'Esperando Senal En Vivo',
+  'see the front desk for assistance': 'Acude A Recepcion Para Asistencia',
+  urgent: 'Urgente',
+  important: 'Importante',
+  promotions: 'Promociones',
+  'promotions & high hands': 'Promociones Y Manos Altas',
+  'no active promotions': 'Sin Promociones Activas',
+  'check back soon!': 'Vuelve Pronto!',
+  'check back soon': 'Vuelve Pronto',
+  'scan for promotions': 'Escanea Para Promociones',
+  'scan to join': 'Escanea Para Unirte',
+  'scan to view': 'Escanea Para Ver',
+  'join mobile waitlist': 'Unete A La Lista Movil',
+  'view live room page': 'Ver Pagina En Vivo',
+  'join at the desk': 'Registrate En Recepcion',
+  'no waitlist players': 'Sin Jugadores En Espera',
+  'seat open': 'Asiento Disponible',
+  waiting: 'En Espera',
+  leaderboard: 'Tabla De Posiciones',
+  'room boards': 'Tablas De Sala',
+  'poy standings': 'Clasificacion Del Ano',
+  'no leaderboard data yet': 'Sin Datos De Posiciones Aun',
+  'prize pool': 'Bolsa De Premios',
+  'total prize pool': 'Bolsa Total De Premios',
+  'prize ladder': 'Tabla De Premios',
+  rank: 'Posicion',
+  player: 'Jugador',
+  players: 'Jugadores',
+  'avg stack': 'Fichas Prom.',
+  paused: 'Pausado',
+  break: 'Descanso',
+  next: 'Siguiente',
+  'recent today': 'Recientes Hoy',
+  'auto-refreshes': 'Actualizacion Automatica',
+  'powered by smarter.poker': 'Impulsado Por Smarter.Poker',
+  'splash pot': 'Pozo Sorpresa',
+  'happy hour': 'Hora Feliz',
+  'new player bonus': 'Bono Nuevo Jugador',
+  'referral bonus': 'Bono De Referido',
+  'loyalty reward': 'Premio De Lealtad',
+  drawing: 'Sorteo',
+  'tournament bonus': 'Bono De Torneo',
+  'cash back': 'Reembolso',
+  promotion: 'Promocion',
+  custom: 'Especial',
+  league: 'Liga',
+  hours: 'Horas',
+  points: 'Puntos',
+  visits: 'Visitas',
+  sessions: 'Sesiones',
+  'checked in': 'Registrado',
+  'emergency room notice': 'Aviso De Emergencia',
+  'please follow floor staff instructions': 'Siga Las Instrucciones Del Personal',
+});
+
+function isAllCapsLabel(text) {
+  const letters = String(text || '').replace(/[^A-Za-z]/g, '');
+  return letters.length >= 2 && letters === letters.toUpperCase();
+}
+
+function matchCasing(source, translated) {
+  return isAllCapsLabel(source) ? translated.toUpperCase() : translated;
+}
+
+/**
+ * Translate a Wall TV English label into Spanish when `locale === 'es'`.
+ * Handles curated static phrases plus common dynamic patterns like
+ * "Updated 3 Min Ago", "Table 4", "Next Push In 12 Min", and "Level 5".
+ */
+export function tvTranslate(en, locale = 'en') {
+  const raw = typeof en === 'string' ? en : String(en ?? '');
+  const trimmed = raw.trim();
+  if (!trimmed || String(locale || 'en').toLowerCase() !== 'es') {
+    return raw;
+  }
+
+  const direct = TV_ES_DICTIONARY[trimmed.toLowerCase()];
+  if (direct) {
+    return matchCasing(trimmed, direct);
+  }
+
+  // Dynamic patterns
+  let m = /^Updated\s+(\d+)\s+Min\s+Ago$/i.exec(trimmed);
+  if (m) return matchCasing(trimmed, `Actualizado Hace ${m[1]} Min`);
+
+  m = /^Updated\s+(\d+)\s+Hours?\s+Ago$/i.exec(trimmed);
+  if (m) {
+    const unit = Number(m[1]) === 1 ? 'Hora' : 'Horas';
+    return matchCasing(trimmed, `Actualizado Hace ${m[1]} ${unit}`);
+  }
+
+  m = /^Next\s+Push\s+In\s+(\d+)\s+Min$/i.exec(trimmed);
+  if (m) return matchCasing(trimmed, `Proximo Cambio En ${m[1]} Min`);
+
+  m = /^Table\s+(\d+)$/i.exec(trimmed);
+  if (m) return matchCasing(trimmed, `Mesa ${m[1]}`);
+
+  m = /^Level\s+(\d+)$/i.exec(trimmed);
+  if (m) return matchCasing(trimmed, `Nivel ${m[1]}`);
+
+  m = /^(\d+)\s+Waiting$/i.exec(trimmed);
+  if (m) return matchCasing(trimmed, `${m[1]} En Espera`);
+
+  m = /^(\d+)\s+Active$/i.exec(trimmed);
+  if (m) return matchCasing(trimmed, `${m[1]} Activos`);
+
+  m = /^(\d+)\s+Open$/i.exec(trimmed);
+  if (m) return matchCasing(trimmed, `${m[1]} Libres`);
+
+  m = /^\+(\d+)\s+More\s+Waiting$/i.exec(trimmed);
+  if (m) return matchCasing(trimmed, `+${m[1]} Mas En Espera`);
+
+  m = /^Page\s+(\d+)\/(\d+)$/i.exec(trimmed);
+  if (m) return matchCasing(trimmed, `Pagina ${m[1]}/${m[2]}`);
+
+  m = /^Expires\s+In\s+(.+)$/i.exec(trimmed);
+  if (m) return matchCasing(trimmed, `Vence En ${m[1]}`);
+
+  return raw;
+}
+
+/**
+ * Format a TV display string according to the room's bilingual mode:
+ * - 'off': English only
+ * - 'rotate': English or Spanish matching the active rotation locale
+ * - 'dual': "English / Espanol" compact dual badge when Spanish differs
+ */
+export function formatBilingualTvText(en, mode = 'off', activeLocale = 'en') {
+  const cleanMode = normalizeBilingualTvMode(mode);
+  if (cleanMode === 'off') return en;
+  if (cleanMode === 'rotate') return tvTranslate(en, activeLocale);
+  const es = tvTranslate(en, 'es');
+  if (!es || es.toLowerCase() === String(en || '').trim().toLowerCase()) return en;
+  return `${en} / ${es}`;
+}
+
+/**
+ * Hook that manages the active display locale ('en' | 'es') for Wall TVs.
+ * Rotates cleanly between 'en' and 'es' every `intervalMs` when `mode === 'rotate'`.
+ */
+export function useTvBilingualLocale(mode = 'off', intervalMs = DEFAULT_BILINGUAL_INTERVAL_MS) {
+  const cleanMode = normalizeBilingualTvMode(mode);
+  const [locale, setLocale] = useState('en');
+
+  useEffect(() => {
+    if (cleanMode !== 'rotate') {
+      setLocale('en');
+      return undefined;
+    }
+    const safeMs = Math.max(3000, Number(intervalMs) || DEFAULT_BILINGUAL_INTERVAL_MS);
+    const timer = setInterval(() => {
+      setLocale((prev) => (prev === 'en' ? 'es' : 'en'));
+    }, safeMs);
+    return () => clearInterval(timer);
+  }, [cleanMode, intervalMs]);
+
+  const tr = useCallback(
+    (en) => formatBilingualTvText(en, cleanMode, locale),
+    [cleanMode, locale]
+  );
+
+  const badgeLabel = cleanMode === 'off'
+    ? ''
+    : cleanMode === 'dual'
+      ? 'EN / ES'
+      : (locale === 'es' ? 'ES' : 'EN');
+
+  return {
+    mode: cleanMode,
+    locale,
+    isSpanish: cleanMode === 'rotate' && locale === 'es',
+    isDual: cleanMode === 'dual',
+    tr,
+    badgeLabel,
+  };
+}
+
+/**
+ * Subscribe a Wall TV screen to the venue's configured `bilingual_tv_mode`
+ * (synced via tvTakeoverStore + localStorage displayPrefs fallback + optional
+ * ?bilingual=rotate|dual|off URL query preview override).
+ */
+export function useVenueBilingualMode(venueId, queryMode = null, intervalMs = DEFAULT_BILINGUAL_INTERVAL_MS) {
+  const [roomMode, setRoomMode] = useState('off');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const saved = loadDisplayPrefs('tv-bilingual');
+    if (saved?.bilingualTvMode) {
+      setRoomMode(normalizeBilingualTvMode(saved.bilingualTvMode));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const unsubscribe = subscribeTvTakeoverStore(venueId, (snap) => {
+      if (snap?.bilingualTvMode) {
+        setRoomMode(normalizeBilingualTvMode(snap.bilingualTvMode));
+      }
+    });
+    return () => unsubscribe();
+  }, [venueId]);
+
+  const rawQuery = Array.isArray(queryMode) ? queryMode[0] : queryMode;
+  const effectiveMode = rawQuery && BILINGUAL_TV_MODES.includes(String(rawQuery).trim().toLowerCase())
+    ? normalizeBilingualTvMode(rawQuery)
+    : roomMode;
+
+  return useTvBilingualLocale(effectiveMode, intervalMs);
+}
+
+export default {
+  BILINGUAL_TV_MODES,
+  BILINGUAL_TV_OPTIONS,
+  DEFAULT_BILINGUAL_INTERVAL_MS,
+  TV_ES_DICTIONARY,
+  normalizeBilingualTvMode,
+  tvTranslate,
+  formatBilingualTvText,
+  useTvBilingualLocale,
+  useVenueBilingualMode,
+};
