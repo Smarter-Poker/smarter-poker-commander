@@ -3,6 +3,7 @@ import { choiceKey, deskGameAvailability, gameLabelFromParts, parseGameLabel, ga
 
 describe('desk game choices', () => {
   it('keeps separate variant identifiers and normalizes equivalent stakes', () => {
+    expect(choiceKey('BIG_O 1/3')).toBe(choiceKey('BIG O 1/3'));
     expect(choiceKey('BIG O::$1 / $3')).toBe(choiceKey('big o 1/3'));
     expect(choiceKey('BIG O::$1 / $3')).not.toBe(choiceKey('BIGO 1/3'));
     expect(parseGameLabel(gameLabelFromParts('MIX 8', 'Spread Limit'))).toEqual({ gameType: 'MIX 8', stakes: 'Spread Limit' });

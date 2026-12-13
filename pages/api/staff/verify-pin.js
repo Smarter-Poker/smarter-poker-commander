@@ -245,7 +245,12 @@ export default async function handler(req, res) {
 
       if (hasBadgeQr) {
         const cleanBadge = parseScanPayload(qr_code);
-        if (!cleanBadge || assertCardMatchesVenue(cleanBadge, venue_id)) {
+        if (
+          !cleanBadge ||
+          cleanBadge.length > 128 ||
+          !/^STAFF-[A-Za-z0-9-]{2,}$/i.test(cleanBadge) ||
+          assertCardMatchesVenue(cleanBadge, venue_id)
+        ) {
           return res.status(200).json(INVALID_ANSWER);
         }
         const badgePattern = escapeIlikeExact(cleanBadge);
@@ -335,6 +340,11 @@ export default async function handler(req, res) {
         targetId: staff.id,
         targetType: 'commander_staff',
         targetName: name,
+        metadata: {
+          auth_method: hasBadgeQr ? 'badge_qr' : 'pin',
+          is_override: Boolean(isOverride),
+          requested_by_staff_id: caller?.staff?.id || caller?.id || null,
+        },
         req
       });
 
@@ -352,7 +362,7 @@ export default async function handler(req, res) {
             user_id: staff.profiles?.id || null,
             display_name: name,
             avatar_url: staff.profiles?.avatar_url || null,
-            auth_type: 'pin',
+            auth_type: hasBadgeQr ? 'badge_qr' : 'pin',
             pin_verified: true,
             venue_name: sessionVenueName(venueRes.error ? null : venueRes.data),
             ...(isOverride ? overrideSessionFields() : {}),

@@ -3,12 +3,12 @@
  * POST: Look up a member by QR code, /check-in/<code> URL payload, or member_number.
  * Enforces staff auth, venue_id ownership, and refuses banned/suspended/self-excluded members cleanly.
  */
+import { recordMemberVisit } from '../../../src/lib/commander/recordMemberVisit';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { memberRowFor } from '../../../src/lib/commander/memberPrivacy';
 import {
@@ -100,23 +100,14 @@ export default async function handler(req, res) {
     }
 
     const nowIso = new Date().toISOString();
-    const nextVisits = (member.total_visits || 0) + 1;
+    let visitedMember = member;
     let milestonesAwarded = [];
     let winbackRedeemed = null;
     let latestCompBalance = member.comp_balance;
 
     if (record_visit !== false) {
-      noteWrite(await getSupabase()
-        .from('commander_members')
-        .update({
-          last_visit: nowIso,
-          total_visits: nextVisits,
-          updated_at: nowIso,
-        })
-        .eq('id', member.id), 'members/scan:commander_members.update');
-
-      // Non-blocking player milestone evaluation & win-back return attribution (safe-caught, never breaks scan)
-      const visitedMember = { ...member, last_visit: nowIso, total_visits: nextVisits };
+      visitedMember = await recordMemberVisit(getSupabase(), member, nowIso);
+      // Rewards depend on the committed visit count.
       try {
         const [milestoneRes, winbackRes] = await Promise.all([
           evaluateAndAwardMemberMilestones(getSupabase(), {
@@ -143,12 +134,44 @@ export default async function handler(req, res) {
       }
     }
 
+    // Best-effort active seat lookup (venue-scoped, works for all staff roles including security on floor-calls)
+    let activeTableNumber = null;
+    let activeSeatNumber = null;
+    try {
+      const { data: activeSess, error: activeSessErr } = await getSupabase()
+        .from('commander_table_sessions')
+        .select('table_number, seat_number')
+        .eq('venue_id', effectiveVenueId)
+        .eq('member_id', member.id)
+        .in('status', ['active', 'paused', 'meal_break'])
+        .order('started_at', { ascending: false })
+        .limit(1);
+      if (activeSessErr) console.warn('[members/scan] active seat lookup warning:', activeSessErr.message || activeSessErr);
+      if (activeSess?.[0]?.table_number != null) {
+        activeTableNumber = activeSess[0].table_number;
+        activeSeatNumber = activeSess[0].seat_number ?? null;
+      }
+    } catch { /* non-fatal */ }
+
+    const scannedPayload = memberRowFor(_authResult, record_visit !== false
+      ? { ...visitedMember, comp_balance: latestCompBalance }
+      : member);
+    if (scannedPayload) {
+      if (!scannedPayload.effective_photo_url) {
+        scannedPayload.effective_photo_url = member.photo_url || member.avatar_url || null;
+      }
+      if (activeTableNumber != null) {
+        scannedPayload.active_table_number = activeTableNumber;
+        scannedPayload.active_seat_number = activeSeatNumber;
+      }
+    }
+
     return res.status(200).json({
       success: true,
       data: {
-        member: memberRowFor(_authResult, record_visit !== false
-          ? { ...member, last_visit: nowIso, total_visits: nextVisits, comp_balance: latestCompBalance }
-          : member),
+        member: scannedPayload,
+        active_table_number: activeTableNumber,
+        active_seat_number: activeSeatNumber,
         milestones_awarded: milestonesAwarded,
         winback_redeemed: winbackRedeemed,
       },

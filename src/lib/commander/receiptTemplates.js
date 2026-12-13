@@ -1790,9 +1790,11 @@ export function buildThermalReceiptsForJob(job, options = {}) {
             { label: 'Player', value: String(r.player_name || 'Player').toUpperCase() },
             { label: 'Counted At', value: hasSeat ? `T${r.table_number} S${r.seat_number}` : 'No Seat' },
             ...(r.flight_label ? [{ label: 'Flight', value: r.flight_label }] : []),
+            ...(r.resume_time ? [{ label: 'Resumes', value: r.resume_time }] : []),
             'Player Sign: _________________________',
             'Floor Sign: __________________________',
           ],
+          ...(r.qr_payload ? { qrCode: String(r.qr_payload), qrCaption: String(r.qr_payload).slice(0, 40) } : {}),
           footer: [copyLabel, `${fmtDate(r.timestamp)} ${fmtTime(r.timestamp)}`.trim()],
         });
       }

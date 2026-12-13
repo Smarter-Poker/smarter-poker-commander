@@ -8,7 +8,7 @@
  *  - Official verified Socket Mobile S740 Code 128B command barcodes + printable Setup Sheet
  *  - Scannable Club Commander Test QR (`CMD-DIAG-TEST-0001`) for instant verification
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Activity,
@@ -26,6 +26,8 @@ import { attachWindowHardwareWedge, HARDWARE_SCAN_EVENT } from '../../../lib/com
 import {
   isScanSoundEnabled,
   playScanTone,
+  SCAN_SOUND_CHANGE_EVENT,
+  SCAN_TELEMETRY_EVENT_TYPES,
   setScanSoundEnabled,
 } from '../../../lib/commander/scanFeedback';
 import { printHtml } from '../../../lib/commander/receiptTemplates';
@@ -34,18 +36,11 @@ import { getVenueId } from '../../../lib/commander/clientAuth';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 
 const DIAGNOSTIC_TEST_QR = 'CMD-DIAG-TEST-0001';
-const SCAN_TELEMETRY_EVENT_TYPES = new Set([
-  'qr_scan',
-  'qr_scan_blocked',
-  'qr_card_revoked',
-  'receipt_qr_verify',
-  'cashier_qr_register',
+const SCAN_TELEMETRY_EVENT_SET = new Set([
+  ...SCAN_TELEMETRY_EVENT_TYPES,
   'cashier_qr_reentry',
-  'tablet_qr_seat',
   'tablet_qr_transfer',
   'high_hand_qr_scan',
-  'id_scan_walkin',
-  'time_clock_qr_punch',
   'dealer_qr_action',
   'incident_qr_scan',
   'rg_qr_scan',
@@ -90,6 +85,12 @@ function formatKindLabel(kind) {
   switch (kind) {
     case 'member_card':
       return 'Member QR Card';
+    case 'staff_badge':
+      return 'Staff / Dealer Badge QR';
+    case 'receipt_verify':
+      return 'Signed Receipt / Voucher QR';
+    case 'bag_tag':
+      return 'Tournament Bag Tag QR';
     case 'aamva_id':
       return 'Driver License PDF417';
     case 'magstripe':
@@ -120,6 +121,17 @@ export default function ScannerHardwarePanel() {
   const [telemetry, setTelemetry] = useState(null);
   const [telemetryLoading, setTelemetryLoading] = useState(false);
   const [benchChecks, setBenchChecks] = useState({});
+  const lastRecordedScanRef = useRef({ key: '', at: 0 });
+
+  useEffect(() => {
+    const syncSound = () => setSoundOn(isScanSoundEnabled());
+    window.addEventListener(SCAN_SOUND_CHANGE_EVENT, syncSound);
+    window.addEventListener('storage', syncSound);
+    return () => {
+      window.removeEventListener(SCAN_SOUND_CHANGE_EVENT, syncSound);
+      window.removeEventListener('storage', syncSound);
+    };
+  }, []);
 
   const loadTelemetry = async () => {
     const venueId = getVenueId();
@@ -132,10 +144,10 @@ export default function ScannerHardwarePanel() {
         return;
       }
       const json = await readJson(res);
-      const rows = asArray(json?.events).length > 0 ? asArray(json?.events) : asArray(apiData(json));
+      const rows = asArray(json?.events).length > 0 ? asArray(json?.events) : asArray(json?.data);
       const nowMs = Date.now();
       const oneHourAgo = nowMs - 3600 * 1000;
-      const scanRows = rows.filter((r) => SCAN_TELEMETRY_EVENT_TYPES.has(String(r?.event_type || '')));
+      const scanRows = rows.filter((r) => SCAN_TELEMETRY_EVENT_SET.has(String(r?.event_type || '')));
       const scansLastHour = scanRows.filter((r) => {
         const ts = Date.parse(r?.created_at || '');
         return Number.isFinite(ts) && ts >= oneHourAgo;
@@ -192,17 +204,24 @@ export default function ScannerHardwarePanel() {
     if (!liveListening) return undefined;
     const recordEntry = (parsed) => {
       if (!parsed) return;
+      const dedupeKey = String(parsed.code || parsed.raw || '');
+      const now = Date.now();
+      if (dedupeKey && lastRecordedScanRef.current.key === dedupeKey && now - lastRecordedScanRef.current.at < 180) {
+        return;
+      }
+      lastRecordedScanRef.current = { key: dedupeKey, at: now };
       playScanTone('success');
+      const stats = parsed.stats || { charCount: 0, avgInterKeyMs: 0, durationMs: 0, endedWithEnter: false };
       const entry = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: `${now}-${Math.random().toString(36).slice(2, 6)}`,
         kind: parsed.kind,
         kindLabel: formatKindLabel(parsed.kind),
         preview: maskDiagnosticPreview(parsed),
         verifiedTest: parsed.code === DIAGNOSTIC_TEST_QR,
-        stats: parsed.stats || { charCount: 0, avgInterKeyMs: 0, durationMs: 0, endedWithEnter: false },
+        stats,
       };
       setDiagLog((prev) => [entry, ...prev].slice(0, 5));
-      if (entry.verifiedTest) {
+      if (entry.verifiedTest && stats.avgInterKeyMs > 0 && stats.avgInterKeyMs < 55) {
         setBenchChecks((prev) => ({ ...prev, s740_test_qr: true }));
       } else if (entry.kind === 'aamva_id') {
         setBenchChecks((prev) => ({ ...prev, pdf417_dl: true }));
@@ -218,15 +237,22 @@ export default function ScannerHardwarePanel() {
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onPowerHostScan);
 
-    // Fallback standalone wedge only if CommanderPowerHost is not mounted
-    const detach = window.__commanderPowerHostActive
+    // Fallback standalone wedge only if CommanderPowerHost is not yet mounted;
+    // detach immediately if PowerHost finishes lazy-loading afterward.
+    let detach = window.__commanderPowerHostActive
       ? () => {}
       : attachWindowHardwareWedge({
           duplicateWindowMs: 0,
           onScan: recordEntry,
         });
+    const onPowerHostReady = () => {
+      detach();
+      detach = () => {};
+    };
+    window.addEventListener('commander-power-host-ready', onPowerHostReady);
     return () => {
       window.removeEventListener(HARDWARE_SCAN_EVENT, onPowerHostScan);
+      window.removeEventListener('commander-power-host-ready', onPowerHostReady);
       detach();
     };
   }, [liveListening]);

@@ -312,6 +312,7 @@ export default function CompsModals({ ctx }) {
                 type="password"
                 inputMode="numeric"
                 maxLength={4}
+                data-wedge-allow-badge="true"
                 value={pinCode}
                 onChange={e => { setPinCode(e.target.value.replace(/\D/g, '')); setPinError(''); }}
                 onKeyDown={e => { if (e.key === 'Enter' && !verifying) handlePinAuthorize(); }}

@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { SatinButton } from './Satin';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
+import { identifyScannedMember, ID_LOOKUP_FAILED } from '../../../lib/commander/identifyScannedMember';
 import { commanderFetch, commanderFetchJSON } from '../../../lib/commander/commanderFetch';
 import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { canRoleAccessRoute } from '../../../lib/commander/roleAccess';
@@ -64,6 +65,7 @@ import {
   isHardwareWedgeBurstActive,
   isMemberCardScan,
   isReceiptVerifyScan,
+  isStaffBadgeScan,
 } from '../../../lib/commander/hardwareWedge';
 import {
   evaluateMemberScanAlerts,
@@ -680,47 +682,26 @@ export default function CommanderPowerHost() {
         const record = parseAamva(parsed.raw);
         if (!active || !record?.ok || !record.fields) return false;
         const fields = record.fields;
-        const lookupTerm = String(fields.id_number || `${fields.first_name || ''} ${fields.last_name || ''}`).trim();
-        if (lookupTerm) {
-          const params = new URLSearchParams({ venue_id: String(venueId), search: lookupTerm, limit: '25' });
-          const res = await commanderFetch(`/api/commander/members?${params.toString()}`);
-          const json = await res.json().catch(() => null);
-          if (!active) return true;
-          if (res.ok && json?.success) {
-            const rows = asArray(apiData(json).members);
-            const normId = String(fields.id_number || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
-            const normFirst = String(fields.first_name || '').trim().toLowerCase();
-            const normLast = String(fields.last_name || '').trim().toLowerCase();
-            const match = rows.find((m) => {
-              const mId = String(m.id_number || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
-              if (normId && mId && mId === normId) return true;
-              return Boolean(
-                normFirst && normLast &&
-                String(m.first_name || '').trim().toLowerCase() === normFirst &&
-                String(m.last_name || '').trim().toLowerCase() === normLast &&
-                (!fields.date_of_birth || !m.date_of_birth || String(m.date_of_birth).slice(0, 10) === String(fields.date_of_birth).slice(0, 10))
-              );
-            });
-            if (match?.id) {
-              setPaletteOpen(false);
-              setShortcutsOpen(false);
-              setRulebookOpen(false);
-              const { fullName } = showMemberHud(match, 'Driver License Matched - Opening Profile');
-              recordScanTelemetry({
-                venueId,
-                eventType: 'id_scan',
-                message: `ID Scan Matched: ${fullName}`,
-                detail: routerRef.current.pathname,
-                memberId: match.id,
-                metadata: { kind: parsed.kind, source: 's740_wedge' },
-              });
-              routerRef.current.push(`/commander/members/${encodeURIComponent(match.id)}`);
-              return true;
-            }
-          }
+        const match = await identifyScannedMember(venueId, fields);
+        if (!active) return true;
+        if (match) {
+          setPaletteOpen(false);
+          setShortcutsOpen(false);
+          setRulebookOpen(false);
+          const { fullName } = showMemberHud({ ...match, id_expiry: fields.id_expiry }, 'Driver License Matched - Opening Profile');
+          recordScanTelemetry({
+            venueId,
+            eventType: 'id_scan',
+            message: `ID Scan Matched: ${fullName}`,
+            detail: routerRef.current.pathname,
+            memberId: match.id,
+            metadata: { kind: parsed.kind, source: 's740_wedge', avg_interkey_ms: parsed.stats?.avgInterKeyMs ?? null },
+          });
+          routerRef.current.push(`/commander/members/${encodeURIComponent(match.id)}`);
+          return true;
         }
         // Walk-in player not in directory -> pre-fill Add Member modal
-        stashPendingAamvaMember(fields);
+        if (!stashPendingAamvaMember(fields, staff)) throw new Error(ID_LOOKUP_FAILED);
         playScanTone('success');
         const scannedName = `${fields.first_name || ''} ${fields.last_name || ''}`.trim() || 'New Player';
         setScanHud({
@@ -734,12 +715,16 @@ export default function CommanderPowerHost() {
           eventType: 'id_scan_walkin',
           message: `Walk-In ID Scanned: ${scannedName}`,
           detail: routerRef.current.pathname,
-          metadata: { kind: parsed.kind, source: 's740_wedge' },
+          metadata: { kind: parsed.kind, source: 's740_wedge', avg_interkey_ms: parsed.stats?.avgInterKeyMs ?? null },
         });
         routerRef.current.push('/commander/members?add_from_id=1');
         return true;
-      } catch {
-        return false;
+      } catch (err) {
+        if (active) {
+          playScanTone('error');
+          setScanHud({ tone: 'error', title: 'ID Lookup', subtitle: err?.message || ID_LOOKUP_FAILED, alerts: [] });
+        }
+        return true;
       }
     };
 
@@ -782,25 +767,97 @@ export default function CommanderPowerHost() {
           '';
         if (res.status === 403) {
           playScanTone('error');
-          const isRevoked = json?.code === 'CARD_REVOKED';
-          const isExpiredMobile = json?.code === 'MOBILE_PASS_EXPIRED';
+          const errCode = String(json?.code || '').toUpperCase();
+          const isRevoked = errCode === 'CARD_REVOKED';
+          const isExpiredMobile = errCode === 'MOBILE_PASS_EXPIRED';
+          const isInvalidMobile = errCode === 'INVALID_MOBILE_PASS';
+          const isOtherVenue = errCode === 'CARD_OTHER_VENUE';
+          const isBanned = errCode === 'MEMBER_BANNED';
+          const isSelfExcluded = errCode === 'SELF_EXCLUDED';
+          const isSuspended = errCode === 'MEMBER_SUSPENDED';
+          const isPaymentReq = errCode === 'MEMBERSHIP_PAYMENT_REQUIRED';
           const msg = errMsg || 'Card Belongs To A Different Club Or Member Is Restricted';
+          const blockedTitle = isRevoked
+            ? 'Revoked / Lost Card'
+            : isExpiredMobile
+              ? 'Mobile Pass Expired'
+              : isInvalidMobile
+                ? 'Invalid Mobile Pass'
+                : isOtherVenue
+                  ? 'Different Club Card'
+                  : isBanned
+                    ? 'Banned Member'
+                    : isSelfExcluded
+                      ? 'Self-Excluded Member'
+                      : isSuspended
+                        ? 'Membership Suspended'
+                        : isPaymentReq
+                          ? 'Membership Payment Required'
+                          : 'Member Access Blocked';
+          const badgeLabel = isRevoked
+            ? 'Card Revoked'
+            : isExpiredMobile
+              ? 'Refresh Phone Pass'
+              : isInvalidMobile
+                ? 'Signature Invalid'
+                : isOtherVenue
+                  ? 'Other Club'
+                  : isBanned
+                    ? 'Banned'
+                    : isSelfExcluded
+                      ? 'Self-Excluded'
+                      : isSuspended
+                        ? 'Suspended'
+                        : isPaymentReq
+                          ? 'Payment Required'
+                          : 'Compliance Block';
           setScanHud({
             tone: 'error',
-            title: isRevoked ? 'Revoked / Lost Card' : isExpiredMobile ? 'Mobile Pass Expired' : 'Member Access Blocked',
+            member: scannedMember || null,
+            title: blockedTitle,
             subtitle: msg,
             alerts: [{
-              code: isRevoked ? 'CARD_REVOKED' : isExpiredMobile ? 'MOBILE_PASS_EXPIRED' : 'RESTRICTED',
+              code: errCode || 'RESTRICTED',
               severity: 'danger',
-              label: isRevoked ? 'Card Revoked' : isExpiredMobile ? 'Refresh Phone Pass' : 'Compliance Block',
+              label: badgeLabel,
             }],
+            ...(scannedMember?.id ? {
+              actionLabel: 'View Member',
+              actionHref: `/commander/members/${encodeURIComponent(scannedMember.id)}`,
+            } : {}),
           });
           recordScanTelemetry({
             venueId,
             eventType: 'qr_scan_blocked',
-            message: isRevoked ? 'Blocked Revoked Lost Card Scan' : 'Blocked Member QR Scan',
+            message: isRevoked ? 'Blocked Revoked Lost Card Scan' : `Blocked Scan: ${blockedTitle}`,
             detail: msg,
-            metadata: { kind: parsed.kind, code: json?.code || null, status: 403 },
+            memberId: scannedMember?.id || null,
+            metadata: {
+              kind: parsed.kind,
+              code: errCode || null,
+              status: 403,
+              avg_interkey_ms: parsed.stats?.avgInterKeyMs ?? null,
+            },
+          });
+          return;
+        }
+        if (res.status === 503) {
+          playScanTone('error');
+          setScanHud({
+            tone: 'error',
+            title: 'Compliance Check Unavailable',
+            subtitle: errMsg || 'Could Not Verify Compliance Status. Please Try Again.',
+            alerts: [{ code: 'SERVICE_UNAVAILABLE', severity: 'danger', label: 'Retry Scan' }],
+          });
+          return;
+        }
+        if (res.status === 409) {
+          playScanTone('error');
+          setScanHud({
+            tone: 'error',
+            title: 'Duplicate Card Match',
+            subtitle: errMsg || 'Multiple Records Matched This Card Code',
+            alerts: [{ code: 'AMBIGUOUS_CARD', severity: 'warn', label: 'Duplicate Match' }],
           });
           return;
         }
@@ -828,11 +885,15 @@ export default function CommanderPowerHost() {
         const d = apiData(json);
         if (!res.ok || json?.success === false) {
           playScanTone('error');
+          const receiptErr =
+            (typeof json?.error === 'string' && json.error.trim()) ||
+            (json?.error && typeof json.error.message === 'string' && json.error.message.trim()) ||
+            'Receipt Signature Could Not Be Verified';
           setScanHud({
             tone: 'error',
-            title: 'Invalid Or Tampered Receipt',
-            subtitle: json?.error?.message || 'Receipt Signature Could Not Be Verified',
-            alerts: [{ code: 'RECEIPT_INVALID', severity: 'danger', label: 'Tamper Alert' }],
+            title: res.status === 503 ? 'Receipt Verification Unavailable' : 'Invalid Or Tampered Receipt',
+            subtitle: receiptErr,
+            alerts: [{ code: 'RECEIPT_INVALID', severity: 'danger', label: res.status === 503 ? 'Service Unavailable' : 'Tamper Alert' }],
             actionLabel: 'Open Receipt Verifier',
             actionHref: `/commander/verify-receipt?t=${encodeURIComponent(token)}`,
           });
@@ -840,6 +901,7 @@ export default function CommanderPowerHost() {
         }
         const authentic = Boolean(d.authentic);
         const voided = Boolean(d.voided);
+        const notFound = !authentic && !voided && d.status === 'not_found';
         const amtText = Number.isFinite(Number(d.amount)) ? `$${Number(d.amount).toFixed(2)}` : '';
         const sourceHref = d.kind === 'comp'
           ? '/commander/comps'
@@ -858,13 +920,15 @@ export default function CommanderPowerHost() {
             ? `Authentic Receipt ${amtText}`.trim()
             : voided
               ? `Voided Receipt ${amtText}`.trim()
-              : `Receipt Flagged ${amtText}`.trim(),
-          subtitle: [d.receipt_label, d.recipient_masked, d.audit_chain_seq ? `Audit #${d.audit_chain_seq}` : ''].filter(Boolean).join(' · '),
+              : notFound
+                ? `Receipt Not Found ${amtText}`.trim()
+                : `Receipt Flagged ${amtText}`.trim(),
+          subtitle: [d.receipt_label, d.recipient_masked, d.audit_chain_seq != null ? `Audit #${d.audit_chain_seq}` : ''].filter(Boolean).join(' · '),
           alerts: [
             {
-              code: authentic ? 'RECEIPT_AUTHENTIC' : voided ? 'RECEIPT_VOIDED' : 'RECEIPT_MISMATCH',
+              code: authentic ? 'RECEIPT_AUTHENTIC' : voided ? 'RECEIPT_VOIDED' : notFound ? 'RECEIPT_NOT_FOUND' : 'RECEIPT_MISMATCH',
               severity: authentic ? 'info' : 'danger',
-              label: authentic ? 'Signature Valid' : voided ? 'Voided' : 'Mismatch',
+              label: authentic ? 'Signature Valid' : voided ? 'Voided' : notFound ? 'Not Found' : 'Mismatch',
             },
           ],
           actionLabel: 'Open Full Receipt Audit',
@@ -875,9 +939,15 @@ export default function CommanderPowerHost() {
         recordScanTelemetry({
           venueId,
           eventType: 'receipt_qr_verify',
-          message: `Verified Receipt QR (${d.kind || 'unknown'}): ${authentic ? 'Authentic' : voided ? 'Voided' : 'Flagged'}`,
+          message: `Verified Receipt QR (${d.kind || 'unknown'}): ${authentic ? 'Authentic' : voided ? 'Voided' : notFound ? 'Not Found' : 'Flagged'}`,
           detail: routerRef.current.pathname,
-          metadata: { kind: d.kind || null, authentic, voided, amount: d.amount ?? null },
+          metadata: {
+            kind: d.kind || null,
+            authentic,
+            voided,
+            amount: d.amount ?? null,
+            avg_interkey_ms: parsed.stats?.avgInterKeyMs ?? null,
+          },
         });
       } catch {
         if (!active) return;
@@ -891,7 +961,10 @@ export default function CommanderPowerHost() {
       }
     };
 
-    if (typeof window !== 'undefined') window.__commanderPowerHostActive = true;
+    if (typeof window !== 'undefined') {
+      window.__commanderPowerHostActive = true;
+      try { window.dispatchEvent(new CustomEvent('commander-power-host-ready')); } catch { /* ignore */ }
+    }
     const detach = attachWindowHardwareWedge({
       shouldIgnoreTarget: isTypingTarget,
       onDuplicate: () => {
@@ -904,7 +977,6 @@ export default function CommanderPowerHost() {
         });
       },
       onScan: (parsed) => {
-        setWedgeScan(parsed);
         let handledByActivePage = false;
         try {
           const ev = new CustomEvent(HARDWARE_SCAN_EVENT, { detail: parsed, cancelable: true });
@@ -914,6 +986,23 @@ export default function CommanderPowerHost() {
           // ignore
         }
         if (handledByActivePage) return;
+        // Only show the fallback top-right scan badge when unhandled by the active page
+        // (and never leak unmasked Driver's License PII into the badge).
+        setWedgeScan(parsed);
+        if (isStaffBadgeScan(parsed)) {
+          playScanTone('alert');
+          setScanHud({
+            tone: 'success',
+            title: 'Staff Badge Scanned',
+            subtitle: 'Open Time Clock, Dealers, Or A Supervisor PIN Prompt To Use Staff Badges',
+            alerts: [{ code: 'STAFF_BADGE', severity: 'info', label: parsed.code || 'Staff Badge' }],
+            actionLabel: 'Open Time Clock',
+            actionHref: '/commander/time-clock',
+            secondaryActionLabel: 'Open Dealers',
+            secondaryHref: '/commander/dealers',
+          });
+          return;
+        }
         if (isReceiptVerifyScan(parsed)) {
           resolveReceiptVerifyScan(parsed);
           return;
@@ -937,11 +1026,12 @@ export default function CommanderPowerHost() {
       if (typeof window !== 'undefined') window.__commanderPowerHostActive = false;
       detach();
     };
-  }, [venueId]);
+  }, [venueId, staff]);
 
   useEffect(() => {
     if (!scanHud) return undefined;
-    const t = setTimeout(() => setScanHud(null), 5500);
+    const ttlMs = scanHud.tone === 'error' ? 12000 : 5500;
+    const t = setTimeout(() => setScanHud(null), ttlMs);
     return () => clearTimeout(t);
   }, [scanHud]);
 
@@ -1998,7 +2088,10 @@ export default function CommanderPowerHost() {
         >
           <CheckCircle2 className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />
           <span className="text-xs font-bold text-[#F2F7FF]">
-            Scanned ({wedgeScan.kind.replace(/_/g, ' ')}): {wedgeScan.lookupQuery || wedgeScan.raw}
+            Scanned ({wedgeScan.kind.replace(/_/g, ' ')}):{' '}
+            {wedgeScan.kind === 'aamva_id' || wedgeScan.kind === 'magstripe'
+              ? 'Driver License Parsed'
+              : (wedgeScan.lookupQuery || wedgeScan.raw)}
           </span>
         </div>
       )}

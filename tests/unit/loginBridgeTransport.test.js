@@ -26,6 +26,9 @@ function publicResponse(value) {
       },
     }, { headers: { 'x-commander-version': 'abc12345' } });
   }
+  if (url.pathname === '/api/commander/staff/verify-pin') {
+    return Response.json({ success: true, data: { valid: false, staff: null, permissions: null } });
+  }
   return Response.json({ error: 'Unauthorized' }, { status: 401 });
 }
 

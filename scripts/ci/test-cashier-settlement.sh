@@ -40,7 +40,8 @@ fi
   -f tests/fixtures/cashier-settlement-schema.sql \
   -f supabase/migrations/20261211001000_commander_card_time_receipts.sql \
   -f supabase/migrations/20261211004000_commander_prepaid_cash_settlement.sql \
-  -f supabase/migrations/20261211010000_commander_membership_cash_settlement.sql >/dev/null
+  -f supabase/migrations/20261211010000_commander_membership_cash_settlement.sql \
+  -f supabase/migrations/20261213092100_commander_member_cashier_history.sql >/dev/null
 
 "${psql[@]}" -f tests/fixtures/cashier-settlement-proof.sql >/dev/null
 

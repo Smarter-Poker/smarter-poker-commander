@@ -124,7 +124,15 @@ export async function runThermalToolbarPrint({ transactions, selectedPlayer, ven
   }
 }
 
+let activeCardCameraSessionId = 0;
+
 export async function startCardCamera({ streamRef, videoRef, handleScanResult }) {
+  const sessionId = ++activeCardCameraSessionId;
+  // Release any previous stream before requesting a new one
+  if (streamRef.current) {
+    streamRef.current.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+  }
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({
@@ -135,15 +143,22 @@ export async function startCardCamera({ streamRef, videoRef, handleScanResult })
       video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
     });
   }
+  // If another startCardCamera or stop happened while getUserMedia was pending, release tracks immediately
+  if (sessionId !== activeCardCameraSessionId) {
+    stream.getTracks().forEach((t) => t.stop());
+    return;
+  }
   streamRef.current = stream;
+
+  const isSessionAlive = () => sessionId === activeCardCameraSessionId && streamRef.current === stream;
 
   // Wait briefly for the conditionally-rendered <video> element to mount if needed
   const attachVideo = async () => {
     for (let attempt = 0; attempt < 20; attempt += 1) {
-      if (!streamRef.current) return false;
+      if (!isSessionAlive()) return false;
       if (videoRef.current) {
-        if (videoRef.current.srcObject !== streamRef.current) {
-          videoRef.current.srcObject = streamRef.current;
+        if (videoRef.current.srcObject !== stream) {
+          videoRef.current.srcObject = stream;
         }
         await videoRef.current.play().catch(() => {});
         return true;
@@ -161,24 +176,36 @@ export async function startCardCamera({ streamRef, videoRef, handleScanResult })
       import('../../../lib/commander/qrDecode'),
     ]),
   ]);
+  if (!isSessionAlive()) return;
   await ensureQrFallbackInstalled();
+  if (!isSessionAlive()) return;
 
+  let timerId = null;
   const scanLoop = async () => {
-    if (!streamRef.current) return;
-    if (videoRef.current && videoRef.current.srcObject !== streamRef.current) {
-      videoRef.current.srcObject = streamRef.current;
+    timerId = null;
+    if (!isSessionAlive()) return;
+    if (videoRef.current && videoRef.current.srcObject !== stream) {
+      videoRef.current.srcObject = stream;
       videoRef.current.play().catch(() => {});
     }
     if (videoRef.current && videoRef.current.readyState >= 2) {
       try {
         const decoded = await decodeQrFromSource(videoRef.current);
+        if (!isSessionAlive()) return;
         if (decoded?.ok && decoded.value) {
+          activeCardCameraSessionId += 1;
           handleScanResult(decoded.value);
           return;
         }
       } catch { /* keep scanning */ }
     }
-    if (streamRef.current) setTimeout(scanLoop, 140);
+    if (isSessionAlive()) {
+      timerId = setTimeout(scanLoop, 140);
+    }
   };
-  setTimeout(scanLoop, 180);
+  timerId = setTimeout(scanLoop, 180);
+  return () => {
+    if (timerId !== null) clearTimeout(timerId);
+    if (sessionId === activeCardCameraSessionId) activeCardCameraSessionId += 1;
+  };
 }

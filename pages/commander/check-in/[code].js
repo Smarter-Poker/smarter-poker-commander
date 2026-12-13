@@ -170,11 +170,30 @@ export default function PlayerCheckIn() {
     const ctrl = new AbortController();
     fetchMember(ctrl.signal);
     const poll = setInterval(() => fetchMember(ctrl.signal), 30000);
+    // Refresh immediately when player unlocks/wakes their phone so an expired CMDV2 pass
+    // never stays on screen for up to 30 seconds after mobile Safari suspends timers.
+    const onWake = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      fetchMember(ctrl.signal);
+    };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onWake);
+    if (typeof window !== 'undefined') window.addEventListener('focus', onWake);
     return () => {
       ctrl.abort();
       clearInterval(poll);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onWake);
+      if (typeof window !== 'undefined') window.removeEventListener('focus', onWake);
     };
   }, [router.isReady, code, fetchMember]);
+
+  // Schedule exact rotation right at the CMDV2 window rollover using server refresh_seconds
+  useEffect(() => {
+    const refreshSec = Number(mobilePassQr?.refresh_seconds);
+    if (!router.isReady || !code || !Number.isFinite(refreshSec) || refreshSec <= 0) return undefined;
+    const delayMs = Math.max(5000, Math.min(refreshSec * 1000 + 500, 65000));
+    const t = setTimeout(() => { fetchMember(); }, delayMs);
+    return () => clearTimeout(t);
+  }, [router.isReady, code, mobilePassQr?.token, mobilePassQr?.refresh_seconds, fetchMember]);
 
   // Commander Data Bus - real-time sync using resolved venueId from API response
   useCommanderSync(resolvedVenueId, () => fetchMember(), { entities: ['members', 'tables', 'waitlist'] });

@@ -23,8 +23,14 @@ export function isWebNfcSupported() {
  */
 export function parseCardPayload(raw) {
   if (raw === null || raw === undefined) return '';
-  const cleaned = String(raw).replace(/[\x00-\x1F\x7F]+/g, '').trim();
+  let cleaned = String(raw).replace(/[\x00-\x1F\x7F]+/g, '').trim();
   if (!cleaned) return '';
+
+  // 0. Strip stray hardware prefix noise before structured URLs / card tokens
+  const stripped = cleaned.replace(/^[?\]~]+(?=(?:https?:\/\/|CMDV2\.|CMD-|STAFF-|MBR-|SP-|BAG-))/i, '');
+  if (stripped !== cleaned) {
+    cleaned = stripped.replace(/[?~]+$/, '').trim();
+  }
 
   // 1. Check-in URL path: https://.../check-in/<code> or /check-in/<code>
   const checkInMatch = cleaned.match(/\/check-in\/([^/?#]+)/i);
@@ -36,7 +42,34 @@ export function parseCardPayload(raw) {
     }
   }
 
-  // 2. Embedded CMD-... member code
+  // 1b. Query-parameter URL: https://.../?code=... or ?qr=... or ?qr_code=...
+  if (/^https?:\/\//i.test(cleaned)) {
+    try {
+      const u = new URL(cleaned);
+      const qCode =
+        u.searchParams.get('code') ||
+        u.searchParams.get('qr') ||
+        u.searchParams.get('qr_code') ||
+        u.searchParams.get('member_number');
+      if (qCode && qCode.trim()) {
+        const val = qCode.trim();
+        return /^cmdv2\./i.test(val) ? `CMDV2.${val.slice(6)}` : val;
+      }
+    } catch { /* fall through */ }
+  }
+
+  // 2. Rotating signed mobile pass token (CMDV2.<venue>.<member>.<window>.<sig>)
+  const cmdv2Match = cleaned.match(/\b(CMDV2\.[A-Za-z0-9_-]{1,64}\.[A-Za-z0-9-]{4,64}\.\d{5,14}\.[a-f0-9]{16})\b/i);
+  if (cmdv2Match && cmdv2Match[1]) {
+    const val = cmdv2Match[1].trim();
+    return `CMDV2.${val.slice(6)}`;
+  }
+
+  // 2b. Embedded CMD-... or STAFF-... code
+  const staffMatch = cleaned.match(/\b(STAFF-[A-Za-z0-9_-]+)\b/i);
+  if (staffMatch && staffMatch[1]) {
+    return staffMatch[1].trim();
+  }
   const cmdMatch = cleaned.match(/\b(CMD-[A-Za-z0-9_-]+)\b/i);
   if (cmdMatch && cmdMatch[1]) {
     return cmdMatch[1].trim();
