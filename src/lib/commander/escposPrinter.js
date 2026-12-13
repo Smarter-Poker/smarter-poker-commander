@@ -12,6 +12,7 @@
  *  - Auto-Print enabled by default as the Club Commander receipt standard
  */
 
+import { configuredReceiptLogo, DEFAULT_RECEIPT_LOGO_URL } from './receiptBrand';
 import { normalizeReceiptCopyCount, POS_PRINT_SETTINGS_KEY } from './receiptCopyPolicy';
 import {
   normalizeVenuePosPrintSettings,
@@ -4498,6 +4499,22 @@ async function loadReceiptLogo(url, rowBytes, density = 'normal') {
   }
 }
 
+async function loadBrandedReceiptLogo(url, rowBytes, density) {
+  const source = configuredReceiptLogo(url);
+  const rows = await loadReceiptLogo(source, rowBytes, density);
+  if (rows.some((row) => row.some(Boolean)) || source === DEFAULT_RECEIPT_LOGO_URL) return rows;
+  return loadReceiptLogo(DEFAULT_RECEIPT_LOGO_URL, rowBytes, density);
+}
+
+function createBatchLogoLoader() {
+  const cache = new Map();
+  return (url, rowBytes, density) => {
+    const key = JSON.stringify([url, rowBytes, density]);
+    if (!cache.has(key)) cache.set(key, loadBrandedReceiptLogo(url, rowBytes, density));
+    return cache.get(key);
+  };
+}
+
 function encodeReceiptForTarget(receipt, info, isReprint, logoRows) {
   const original = receipt instanceof Uint8Array
     ? _escposPayloads.get(receipt)
@@ -4551,7 +4568,7 @@ export async function printEscPosReceipt(receipt, options = {}) {
     : receipt;
   const payload = normalizeReceipt(original);
   const { rowBytes, density } = resolveRasterMetrics(payload);
-  const logoRows = await loadReceiptLogo(payload.venueLogoUrl, rowBytes, density);
+  const logoRows = original ? await (options?.loadLogo || loadBrandedReceiptLogo)(payload.venueLogoUrl, rowBytes, density) : [];
   const bytes = encodeReceiptForTarget(receipt, info, isReprint, logoRows);
 
   // Serialize writes so multi-copy tournament receipts never interleave transfers
@@ -4633,6 +4650,7 @@ export async function printReceiptsDirect(receipts, options = {}) {
     };
   }
 
+  const loadLogo = createBatchLogoLoader();
   const settings = getPosPrintSettings();
   const roleHost = options?.role ? sanitizeRoleHost(settings.rolePrinters?.[options.role]) : '';
   if (roleHost && !getDesktopLanBridge()) {
@@ -4665,7 +4683,8 @@ export async function printReceiptsDirect(receipts, options = {}) {
     for (const item of list) {
       const norm = normalizeReceipt(item);
       const { rowBytes, density } = resolveRasterMetrics(norm);
-      const logoRows = await loadReceiptLogo(norm.venueLogoUrl, rowBytes, density);
+      const logoRows = item instanceof Uint8Array && !_escposPayloads.has(item)
+        ? [] : await loadLogo(norm.venueLogoUrl, rowBytes, density);
       const encoded = encodeReceiptForTarget(item, info, Boolean(options?.isReprint || item?.isReprint), logoRows);
       encodedList.push(encoded);
       totalDotRows += info.protocol === 'star-graphic'
@@ -4740,6 +4759,7 @@ export async function printReceiptsDirect(receipts, options = {}) {
     const item = list[idx];
     const isLast = idx === list.length - 1;
     const res = await printEscPosReceipt(item, {
+      loadLogo,
       isReprint: Boolean(options?.isReprint || item?.isReprint),
       role: options?.role || '',
       title: options?.title || item?.title || '',

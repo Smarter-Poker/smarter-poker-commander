@@ -21,6 +21,7 @@
  * caller can requeue instead of silently losing the cards.
  */
 
+import { configuredReceiptLogo } from './receiptBrand';
 import { PREPARED_PRINT_COPY } from './printDeliveryReview';
 import { resolveConfiguredReceiptCopies } from './receiptCopyPolicy';
 import { SEAT_SLIP_HASH_KEY, SEAT_SLIP_REFERENCE_PATTERN } from './seatSlipLink';
@@ -53,7 +54,7 @@ function safeImageUrl(url) {
 }
 
 export function receiptLogoHtml(url) {
-  const logo = safeImageUrl(url);
+  const logo = escapeHtml(configuredReceiptLogo(url));
   return logo
     ? `<div class="logo-wrap" style="text-align:center;margin-bottom:2mm"><img src="${logo}" alt="" style="max-width:28mm;max-height:14mm;object-fit:contain" /></div>`
     : '';
@@ -986,7 +987,7 @@ function actionReceiptFragment(receipt) {
   return `<div class="r" data-action-receipt="${escapeHtml(String(r.actionType ?? r.action_type ?? 'receipt').toLowerCase())}">
   ${receiptLogoHtml(r.venueLogoUrl || r.venue_logo_url)}
   <div class="c b lg">${escapeHtml(r.venueName || r.venue_name || 'Club Commander')}</div>
-  <div class="badge">${escapeHtml(meta.badge)}</div>
+  <div class="badge">${escapeHtml(r.receipt_label || meta.badge)}</div>
   <div class="c b md">${escapeHtml(tournamentName)}</div>
   <div class="solid"></div>
   <div class="c b lg" style="margin:1.5mm 0">${escapeHtml(String(playerName).toUpperCase())}</div>
@@ -1310,6 +1311,7 @@ function resultsSheetFragment(receipt) {
     .join('');
 
   return `<div class="sheet">
+  ${receiptLogoHtml(r.venueLogoUrl || r.venue_logo_url)}
   <div class="venue">${escapeHtml(r.venue_name ?? r.venueName ?? 'Poker Room')}</div>
   ${location ? `<div class="venue-sub">${escapeHtml(location)}</div>` : ''}
   <div class="title">Official Final Results</div>
@@ -1447,6 +1449,7 @@ function reconciliationSheetFragment(receipt) {
     .join('');
 
   return `<div class="sheet">
+  ${receiptLogoHtml(r.venueLogoUrl || r.venue_logo_url)}
   <div class="venue">${escapeHtml(r.venue_name ?? r.venueName ?? 'Poker Room')}</div>
   ${location ? `<div class="venue-sub">${escapeHtml(location)}</div>` : ''}
   <div class="title">Cash Drawer Reconciliation</div>
@@ -1709,6 +1712,7 @@ function cashierReceiptFragment(receipt) {
   return `<div class="r">
   ${receiptLogoHtml(r.venueLogoUrl || r.venue_logo_url)}
   <div class="venue">${escapeHtml(venueName)}</div>
+  ${r.isReprint || r.is_reprint ? '<div class="sub">*** REPRINT ***</div>' : ''}
   ${subtitle ? `<div class="sub">${escapeHtml(subtitle)}</div>` : ''}
   <div class="d"></div>
   <div class="title">${escapeHtml(title)}</div>
@@ -1977,7 +1981,7 @@ function buildSeatChangeThermalPayload(r, copyLabel) {
 
 function buildActionThermalPayload(r, defaultAction = 'Receipt') {
   const receipt = r || {};
-  const meta = resolveCasinoActionMeta({ actionType: defaultAction, ...receipt });
+  const meta = resolveCasinoActionMeta({ ...receipt, actionType: receipt.actionType ?? receipt.action_type ?? defaultAction });
   const costNum = Number(receipt.cost ?? receipt.amount);
   const feeNum = Number(receipt.fee ?? receipt.buyin_fee);
   const chipsNum = Number(receipt.chips ?? receipt.chips_added);
@@ -2012,7 +2016,7 @@ function buildActionThermalPayload(r, defaultAction = 'Receipt') {
   return {
     venueName: receipt.venueName ?? receipt.venue_name ?? 'Club Commander',
     venueLogoUrl: receipt.venueLogoUrl || receipt.venue_logo_url,
-    title: meta.badge,
+    title: receipt.receipt_label || meta.badge,
     templateId: 'modern-high-contrast',
     lines,
     totalLabel: meta.amountLabel.toUpperCase(),
@@ -2135,6 +2139,7 @@ export function buildThermalReceiptsForJob(job, options = {}) {
         const tierLabel = tierRaw ? tierRaw.replace(/_/g, ' ').toUpperCase() : 'MEMBER';
         return {
           venueName: venue,
+          venueLogoUrl: rec.venueLogoUrl || rec.venue_logo_url,
           subtitle: tierLabel,
           title: '',
           centeredName: name,
@@ -2216,6 +2221,7 @@ export function buildThermalReceiptsForJob(job, options = {}) {
     for (const r of receipts) {
       out.push({
         venueName: r.venue_name || fallbackVenue,
+        venueLogoUrl: r.venueLogoUrl || r.venue_logo_url,
         title: 'SEAT TRANSFER TICKET',
         highlightBoxes: [
           { label: 'Destination', value: `T${r.to_table || '?'}${r.to_seat ? ` S${r.to_seat}` : ''}` },
@@ -2291,10 +2297,10 @@ export function buildThermalReceiptsForJob(job, options = {}) {
           };
         });
       }
-      return receipts.map((r) => buildActionThermalPayload({ venue_name: fallbackVenue, actionType: 'payout', ...r }, 'payout'));
+      return receipts.map((r) => buildActionThermalPayload({ venue_name: fallbackVenue, ...r }, 'payout'));
     }
     default:
-      return receipts.map((r) => buildActionThermalPayload({ venue_name: fallbackVenue, actionType: job?.job_type || 'custom', ...r }, job?.job_type || 'custom'));
+      return receipts.map((r) => buildActionThermalPayload({ venue_name: fallbackVenue, ...r }, job?.job_type || 'custom'));
   }
 }
 
@@ -2616,6 +2622,8 @@ function ensureReprintBannerInHtml(html, bannerText = '*** REPRINT ***') {
   if (!html || typeof html !== 'string') return html;
   if (html.includes('reprint-banner') || /REPRINT|REIMPRESI/i.test(html)) return html;
   const banner = `<div class="reprint-banner" style="text-align:center;font-family:Arial,Helvetica,sans-serif;font-size:13px;font-weight:900;letter-spacing:2px;border:2px double #000;background:#F3F4F6;color:#000;padding:1.5mm 2mm;margin:2mm auto;max-width:72mm;text-transform:uppercase;">${escapeHtml(bannerText)}</div>`;
+  const logoBlock = /<div class="logo-wrap"[^>]*>\s*<img[^>]*>\s*<\/div>/i;
+  if (logoBlock.test(html)) return html.replace(logoBlock, (logo) => `${logo}\n${banner}`);
   if (/<body[^>]*>/i.test(html)) {
     return html.replace(/<body[^>]*>/i, (m) => `${m}\n${banner}`);
   }

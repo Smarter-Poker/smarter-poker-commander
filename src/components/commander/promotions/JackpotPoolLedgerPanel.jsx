@@ -798,6 +798,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
                             <button
                               type="button"
                               onClick={() => printPromoPayoutSlip({
+                                venueId: venueId,
                                 title: 'Jackpot Payout Slip',
                                 promotionName: POOL_LABEL_MAP[row.pool] || row.pool || 'Jackpot Pool',
                                 playerName: row.player_name || row.actor || 'Winner',
