@@ -61,7 +61,7 @@ const TOURNAMENT_COLUMNS = [
 const ENTRY_COLUMNS = [
   'id', 'player_id', 'player_name', 'status', 'table_number', 'seat_number',
   'current_chips', 'rebuy_count', 'addon_taken', 'finish_position', 'eliminated_at',
-  'payout_amount', 'registered_at', 'created_at', 'metadata', 'bounties_collected'
+  'payout_amount', 'payout_status', 'paid_at', 'registered_at', 'created_at', 'metadata', 'bounties_collected'
 ].join(', ');
 
 // bounty_value/bounty_winnings arrive with migration
