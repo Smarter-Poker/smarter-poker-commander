@@ -38,6 +38,7 @@ export default function TabletFloorToolsBar({
     return commanderFetch;
   };
   const [nowMs, setNowMs] = useState(null);
+  const [hasStaffSession, setHasStaffSession] = useState(false);
   const [busyKey, setBusyKey] = useState(null);
   const [feedback, setFeedback] = useState('');
   const [changeModalOpen, setChangeModalOpen] = useState(false);
@@ -46,9 +47,22 @@ export default function TabletFloorToolsBar({
   const [seatPref, setSeatPref] = useState('any');
 
   useEffect(() => {
-    setNowMs(Date.now());
-    const id = setInterval(() => setNowMs(Date.now()), 15000);
-    return () => clearInterval(id);
+    const syncClientState = () => {
+      setNowMs(Date.now());
+      setHasStaffSession(Boolean(getStaffSession()));
+    };
+    syncClientState();
+    const id = setInterval(syncClientState, 15000);
+    const onStorage = (ev) => {
+      if (!ev || !ev.key || ev.key === 'commander_staff') {
+        setHasStaffSession(Boolean(getStaffSession()));
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
 
   const { lastScan } = useCardWedgeScanner({
@@ -67,12 +81,11 @@ export default function TabletFloorToolsBar({
   );
 
   const handleQuickTopUp = async (sessionId, minutes) => {
-    if (!sessionId) return;
+    if (!sessionId || !hasStaffSession || !getStaffSession()) return;
     setBusyKey(`${sessionId}:${minutes}`);
     setFeedback('');
     try {
-      const fetcher = resolveFetch();
-      const res = await fetcher(`/api/commander/dealer/sessions/${encodeURIComponent(sessionId)}/add-time`, {
+      const res = await commanderFetch(`/api/commander/dealer/sessions/${encodeURIComponent(sessionId)}/add-time`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ minutes }),
@@ -157,7 +170,7 @@ export default function TabletFloorToolsBar({
                 <span>
                   S{alert.seat_number ?? '?'}: {alert.label}
                 </span>
-                {alert.session_id && (alert.tier === 'expired' || alert.tier === 'critical_5m' || alert.tier === 'warn_15m') && (
+                {hasStaffSession && alert.session_id && (alert.tier === 'expired' || alert.tier === 'critical_5m' || alert.tier === 'warn_15m') && (
                   <button
                     type="button"
                     disabled={busyKey === `${alert.session_id}:60`}

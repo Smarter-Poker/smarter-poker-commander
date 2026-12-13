@@ -145,8 +145,19 @@ export default async function handler(req, res) {
         untimed = held.players;
       }
       const allPlayers = [...withTimeRemaining, ...untimed].sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0));
+      const responsePlayers = caller.access === 'device'
+        ? allPlayers.map((p) => {
+            const {
+              member_id: _mid,
+              member_number: _mnum,
+              time_balance_minutes: _tbal,
+              ...devicePlayer
+            } = p || {};
+            return devicePlayer;
+          })
+        : allPlayers;
 
-      return res.status(200).json({ success: true, data: allPlayers });
+      return res.status(200).json({ success: true, data: responsePlayers });
     } catch (err) {
       try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
       console.error('[dealer/sessions] Dealer sessions error:', err);

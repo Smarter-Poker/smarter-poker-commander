@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
-import { deviceCredentialFetch, getDeviceCredential } from '../../../lib/commander/deviceCredentialClient';
+import { deviceCredentialFetch } from '../../../lib/commander/deviceCredentialClient';
 import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
 import {
@@ -196,10 +196,7 @@ export default function TableConciergeQueuePanel({
         body: JSON.stringify(payload),
       };
 
-      const hasDeviceCred = Boolean(getDeviceCredential(venueId, tableNumber));
-      const res = hasDeviceCred
-        ? await deviceCredentialFetch(venueId, tableNumber, commanderFetch)('/api/commander/player/table-concierge', reqOpts)
-        : await commanderFetch('/api/commander/player/table-concierge', reqOpts);
+      const res = await commanderFetch('/api/commander/player/table-concierge', reqOpts);
 
       const json = await readJson(res);
       if (res.status === 401 || res.status === 403) {

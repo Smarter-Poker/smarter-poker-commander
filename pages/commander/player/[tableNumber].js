@@ -102,6 +102,17 @@ function extractErr(json, fallback) {
 }
 
 export default function PlayerTableDisplay() {
+  // Clear any short-TTL staff session created by a kiosk PIN handoff as soon
+  // as the browser returns to the player-facing table display.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (window.sessionStorage.getItem('commander_kiosk_pin_handoff') === '1') {
+        window.localStorage.removeItem('commander_staff');
+        window.sessionStorage.removeItem('commander_kiosk_pin_handoff');
+      }
+    } catch { /* ignore unavailable storage */ }
+  }, []);
   useEffect(() => { busEmit.sessionStart('commander-player-tableNumber'); }, []);
   const router = useRouter();
   // Both spellings are in use on room links; accept either.
@@ -498,7 +509,11 @@ export default function PlayerTableDisplay() {
       const res = await fetch('/api/commander/staff/verify-pin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin_code: pinValue, venue_id: effectiveVenueId })
+        body: JSON.stringify({
+          pin_code: pinValue,
+          venue_id: effectiveVenueId,
+          purpose: 'override',
+        })
       });
       const json = await res.json().catch(() => ({}));
       const payload = apiData(json);
@@ -515,6 +530,7 @@ export default function PlayerTableDisplay() {
               ...(payload.permissions ? { permissions: payload.permissions } : {}),
             };
             window.localStorage.setItem('commander_staff', JSON.stringify(persistedStaff));
+            window.sessionStorage.setItem('commander_kiosk_pin_handoff', '1');
             if (payload.venue && typeof payload.venue === 'object') {
               window.localStorage.setItem('commander_venue', JSON.stringify(payload.venue));
             }

@@ -202,6 +202,17 @@ export default function TabletDisplay() {
     // Start below the app header so its artwork never covers the tablet's controls.
     const headerOffset = useAppHeaderOffset();
     const screenStyle = { ...fullScreenStyle, top: headerOffset };
+    // Clear any short-TTL staff session created by a kiosk PIN handoff as soon
+    // as the browser returns to the player-facing tablet view.
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        try {
+            if (window.sessionStorage.getItem('commander_kiosk_pin_handoff') === '1') {
+                window.localStorage.removeItem('commander_staff');
+                window.sessionStorage.removeItem('commander_kiosk_pin_handoff');
+            }
+        } catch { /* ignore unavailable storage */ }
+    }, []);
     useEffect(() => {
         busEmit.sessionStart('commander-tablet-tableNumber');
         const warm = () => { loadTabletWriteHelpers().catch(() => {}); };
@@ -857,7 +868,11 @@ export default function TabletDisplay() {
             const res = await fetch('/api/commander/staff/verify-pin', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ pin_code: pinValue, venue_id: venueId || undefined })
+                body: JSON.stringify({
+                    pin_code: pinValue,
+                    venue_id: venueId || undefined,
+                    purpose: 'override',
+                })
             });
             const json = await res.json().catch(() => ({}));
             const payload = apiData(json);
@@ -884,6 +899,7 @@ export default function TabletDisplay() {
                             ...(payload.permissions ? { permissions: payload.permissions } : {}),
                         };
                         window.localStorage.setItem('commander_staff', JSON.stringify(persistedStaff));
+                        window.sessionStorage.setItem('commander_kiosk_pin_handoff', '1');
                         if (payload.venue && typeof payload.venue === 'object') {
                             window.localStorage.setItem('commander_venue', JSON.stringify(payload.venue));
                         }

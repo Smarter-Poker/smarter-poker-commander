@@ -88,15 +88,28 @@ export default async function handler(req, res) {
             ...extractEntryVerificationFields(e),
           }));
         } else if (!isTournamentTable) {
-          // Cash table: get physical table seats
+          // Cash table: get physical table seats (explicit safe column list)
           const { data: cashSeats, error: seatsErr } = await supabase
             .from('commander_table_seats')
-            .select('*')
+            .select('venue_id, table_number, seat_number, status, player_name, member_id, seated_at, away_status, away_since, missed_blinds')
             .eq('venue_id', caller.venueId)
             .eq('table_number', parsedTableNum)
             .order('seat_number');
           if (seatsErr) throw seatsErr;
           seats = cashSeats || [];
+        }
+
+        if (caller.access === 'device') {
+          seats = seats.map((seat) => {
+            const {
+              member_id: _mid,
+              member_number: _mnum,
+              time_balance_minutes: _tbal,
+              verified_by: _vb,
+              ...safeSeat
+            } = seat || {};
+            return safeSeat;
+          });
         }
 
         // Hydrate saved per-table house rules from commander_venue_settings

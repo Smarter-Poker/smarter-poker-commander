@@ -46,7 +46,7 @@ function getSupabase() {
   return _supabase;
 }
 
-// Auth: STAFF session OR table-locked paired device credential
+// Auth: STAFF - requires valid staff session
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -59,7 +59,7 @@ export default async function handler(req, res) {
     }
 
     const supabase = getSupabase();
-    const caller = await resolveTableTabletCaller(req, res, supabase);
+    const caller = await resolveTableTabletCaller(req, res, supabase, { allowDevice: false });
     if (!caller.ok) return;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};

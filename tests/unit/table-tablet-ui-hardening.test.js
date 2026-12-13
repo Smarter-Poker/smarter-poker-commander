@@ -265,17 +265,18 @@ describe('4. Shared Tablet Components — TabletActionModals, TabletFloorToolsBa
     expect(src).toContain('repeat(auto-fit, minmax(110px, 1fr))');
   });
 
-  it('TabletFloorToolsBar supports paired deviceCredentialFetch, safe apiError(), dynamic maxSeats, and onCardScanned', () => {
+  it('TabletFloorToolsBar supports paired deviceCredentialFetch for seat-change, staff-only +1h top-up gated on hasStaffSession, safe apiError(), dynamic maxSeats, and onCardScanned', () => {
     const html6 = renderToStaticMarkup(
       React.createElement(TabletFloorToolsBar, {
         venueId: 77,
         tableNumber: 2,
         maxSeats: 6,
-        sessions: [{ id: 's1', seat_number: 1, player_name: 'Sam' }],
+        sessions: [{ id: 's1', seat_number: 1, player_name: 'Sam', time_remaining: 60 }],
         onCardScanned: () => {},
       })
     );
     expect(html6).toContain('RFID / Card Wedge Ready');
+    expect(html6).not.toContain('+1h');
 
     const src = read('src/components/commander/tablet/TabletFloorToolsBar.jsx');
     expect(src).toContain('deviceCredentialFetch');
@@ -284,14 +285,28 @@ describe('4. Shared Tablet Components — TabletActionModals, TabletFloorToolsBa
     expect(src).toContain('End Seats (1 / {seatCount})');
     expect(src).not.toContain('setFeedback(j?.error');
     expect(src).not.toContain('setFeedback(json?.error');
+    // Finding 1: +1h financial time top-up is strictly staff-only
+    expect(src).toContain('const [hasStaffSession, setHasStaffSession] = useState(false)');
+    expect(src).toContain('setHasStaffSession(Boolean(getStaffSession()))');
+    expect(src).toContain('{hasStaffSession && alert.session_id &&');
+    const topUpStart = src.indexOf('const handleQuickTopUp');
+    const topUpEnd = src.indexOf('const handleSubmitSeatChange');
+    const topUpBlock = src.slice(topUpStart, topUpEnd);
+    expect(topUpBlock).toContain('commanderFetch(`/api/commander/dealer/sessions/${encodeURIComponent(sessionId)}/add-time`');
+    expect(topUpBlock).not.toContain('resolveFetch()');
   });
 
-  it('TableConciergeQueuePanel attaches deviceCredentialFetch on GET and PATCH without breaking commanderFetch law', () => {
+  it('TableConciergeQueuePanel attaches deviceCredentialFetch on GET and uses staff-only commanderFetch directly on PATCH', () => {
     const src = read('src/components/commander/floor/TableConciergeQueuePanel.jsx');
     expect(src).toContain('deviceCredentialFetch');
     expect(src).toContain('deviceCredentialFetch(venueId, tableNumber)');
-    expect(src).toContain('deviceCredentialFetch(venueId, tableNumber, commanderFetch)');
     expect(src).toContain("commanderFetch('/api/commander/player/table-concierge'");
+    expect(src).toContain('Staff Sign-In Required To Update Concierge Requests');
+    const patchStart = src.indexOf('const handleUpdateStatus');
+    const patchEnd = src.indexOf('const orderedRequests');
+    const patchBlock = src.slice(patchStart, patchEnd);
+    expect(patchBlock).not.toContain('deviceCredentialFetch(');
+    expect(patchBlock).toContain("await commanderFetch('/api/commander/player/table-concierge', reqOpts)");
   });
 });
 
@@ -318,13 +333,24 @@ describe('5. pages/commander/tablet/[tableNumber].js — Verification UX, Lazy Q
   });
 
   it('fixes PIN-to-Dealer auth handoff, standalone paired auth, callFloorToPickUp, realtime sync, timer color, preview & a11y', () => {
-    // PIN-to-Dealer handoff persists commander_staff before router.push
+    // PIN-to-Dealer handoff mints short-TTL override session, sets kiosk marker, persists commander_staff before router.push
     const pinStart = src.indexOf('const verifyPinAndSwitch');
     const pinEnd = src.indexOf('const startSeatTimer');
     const pinBlock = src.slice(pinStart, pinEnd);
+    expect(pinBlock).toContain("purpose: 'override'");
     expect(pinBlock).toContain("window.localStorage.setItem('commander_staff'");
+    expect(pinBlock).toContain("window.sessionStorage.setItem('commander_kiosk_pin_handoff', '1')");
     expect(pinBlock.indexOf("window.localStorage.setItem('commander_staff'"))
       .toBeLessThan(pinBlock.indexOf('router.push(`/commander/dealer/${tableNumber}`)'));
+    expect(pinBlock.indexOf("window.sessionStorage.setItem('commander_kiosk_pin_handoff', '1')"))
+      .toBeLessThan(pinBlock.indexOf('router.push(`/commander/dealer/${tableNumber}`)'));
+
+    // Auto-clear kiosk PIN handoff session immediately on mount of /tablet/[tableNumber]
+    const mountEnd = src.indexOf('const router = useRouter()');
+    const mountBlock = src.slice(src.indexOf('export default function TabletDisplay'), mountEnd);
+    expect(mountBlock).toContain("window.sessionStorage.getItem('commander_kiosk_pin_handoff') === '1'");
+    expect(mountBlock).toContain("window.localStorage.removeItem('commander_staff')");
+    expect(mountBlock).toContain("window.sessionStorage.removeItem('commander_kiosk_pin_handoff')");
 
     // Standalone paired-tablet auth via createGuardedTabletFetch + pinPurpose('pair') on 401/403
     expect(src).toContain('const buildGuardedFetch = useCallback');
@@ -417,19 +443,48 @@ describe('6. pages/commander/dealer/[tableNumber].js — Verification UX, Tourna
     expect(src).toContain('subscribeTableSync(supabase, effectiveVenueId, tableNumber');
     expect(src).toContain('fastMs: 10000');
     expect(src).toContain('createGuardedTabletFetch');
+
+    // 9. Finding 9.1: screenLocked requires verified Staff PIN (purpose: 'override') and Exit clears kiosk PIN handoff
+    expect(src).not.toContain('onClick={() => setScreenLocked(false)}');
+    expect(src).not.toContain('onClick={() => setScreenLocked(!screenLocked)}');
+    const unlockStart = src.indexOf('const verifyUnlockPin');
+    const unlockEnd = src.indexOf('const requestFloor');
+    const unlockBlock = src.slice(unlockStart, unlockEnd);
+    expect(unlockBlock).toContain("'/api/commander/staff/verify-pin'");
+    expect(unlockBlock).toContain("purpose: 'override'");
+    expect(unlockBlock).toContain('setScreenLocked(false)');
+
+    const exitStart = src.indexOf('const clearKioskPinHandoff');
+    const exitEnd = src.indexOf('const verifyUnlockPin');
+    const exitBlock = src.slice(exitStart, exitEnd);
+    expect(exitBlock).toContain("window.sessionStorage.getItem('commander_kiosk_pin_handoff') === '1'");
+    expect(exitBlock).toContain("window.localStorage.removeItem('commander_staff')");
+    expect(exitBlock).toContain("window.sessionStorage.removeItem('commander_kiosk_pin_handoff')");
+    expect(src).toContain('onClick={handleExitDealer}');
   });
 });
 
 describe('7. pages/commander/player/[tableNumber].js — PIN Handoff, Tournament Chips/Verify & Visibility Throttling', () => {
   const src = read('pages/commander/player/[tableNumber].js');
 
-  it('persists commander_staff on PIN handoff, renders tournament chips & Pending Verification/Active, and pauses polls when hidden', () => {
+  it('persists short-TTL override commander_staff with kiosk handoff marker, auto-clears on mount, renders tournament chips & Pending Verification/Active, and pauses polls when hidden', () => {
     const pinStart = src.indexOf('const handleVerifyDealerPin');
     const pinEnd = src.indexOf('const goFullscreen');
     const pinBlock = src.slice(pinStart, pinEnd);
+    expect(pinBlock).toContain("purpose: 'override'");
     expect(pinBlock).toContain("window.localStorage.setItem('commander_staff'");
+    expect(pinBlock).toContain("window.sessionStorage.setItem('commander_kiosk_pin_handoff', '1')");
     expect(pinBlock.indexOf("window.localStorage.setItem('commander_staff'"))
       .toBeLessThan(pinBlock.indexOf('router.push(`/commander/dealer/${tableNumber}`)'));
+    expect(pinBlock.indexOf("window.sessionStorage.setItem('commander_kiosk_pin_handoff', '1')"))
+      .toBeLessThan(pinBlock.indexOf('router.push(`/commander/dealer/${tableNumber}`)'));
+
+    const mountStart = src.indexOf('export default function PlayerTableDisplay');
+    const mountEnd = src.indexOf('const router = useRouter()');
+    const mountBlock = src.slice(mountStart, mountEnd);
+    expect(mountBlock).toContain("window.sessionStorage.getItem('commander_kiosk_pin_handoff') === '1'");
+    expect(mountBlock).toContain("window.localStorage.removeItem('commander_staff')");
+    expect(mountBlock).toContain("window.sessionStorage.removeItem('commander_kiosk_pin_handoff')");
 
     expect(src).toContain('Pending Verification');
     expect(src).toContain('Chip Stack');

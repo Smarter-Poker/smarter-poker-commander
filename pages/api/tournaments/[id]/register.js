@@ -30,7 +30,7 @@ import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { awardTournamentEntryComp, voidTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
-import { lookupVenueMemberByScan } from '../../../../src/lib/commander/memberQrLookup';
+import { lookupVenueMemberByScan, checkMemberScanEligibility } from '../../../../src/lib/commander/memberQrLookup';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 
 
@@ -353,6 +353,35 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       priorEntry = prior;
     }
 
+    // Resolve selectedMemberId BEFORE the parallel validation gates so that
+    // linked player_id & phone are hydrated before duplicate, self-exclusion,
+    // and daily spending-limit checks run.
+    let venueMemberId = qrMatchedMember?.id || null;
+    let resolvedMemberRow = qrMatchedMember || null;
+    const selectedMemberId = body?.member_id || priorEntry?.metadata?.member_id;
+    if (selectedMemberId && String(selectedMemberId) !== String(venueMemberId || '')) {
+      const { data: memberRow, error: memberErr } = await getSupabase()
+        .from('commander_members')
+        .select('id, venue_id, user_id, phone, membership_status, notes')
+        .eq('id', String(selectedMemberId))
+        .maybeSingle();
+      if (memberErr) return _result(503, { success: false, error: { code: 'MEMBER_LOOKUP_FAILED', message: 'Could Not Verify The Selected Member Card' } });
+      if (!memberRow || String(memberRow.venue_id) !== String(tournament.venue_id)) {
+        return _result(400, { success: false, error: { code: 'MEMBER_NOT_IN_VENUE', message: 'The Selected Member Card Is Not In This Club' } });
+      }
+      const memberStatus = String(memberRow.membership_status || '').toLowerCase();
+      if (memberStatus === 'banned') {
+        return _result(403, { success: false, error: { code: 'MEMBER_BANNED', message: 'Member Is Banned From This Venue' } });
+      }
+      if (memberStatus === 'suspended') {
+        return _result(403, { success: false, error: { code: 'MEMBER_SUSPENDED', message: 'Member Account Is Suspended' } });
+      }
+      venueMemberId = memberRow.id;
+      resolvedMemberRow = memberRow;
+      if (!player_id && memberRow.user_id) player_id = String(memberRow.user_id);
+      if (!trimmedPhone && memberRow.phone) trimmedPhone = String(memberRow.phone).trim();
+    }
+
     // Parallel validation: existing registration, capacity, exclusions, and spending limits.
     // Walk-in players without a linked player_id still undergo the capacity check
     // while skipping account-scoped lookups (existing/exclusions/spending limits).
@@ -465,37 +494,16 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       });
     }
 
-    let venueMemberId = qrMatchedMember?.id || null;
-    const selectedMemberId = body?.member_id || priorEntry?.metadata?.member_id;
-    if (selectedMemberId && String(selectedMemberId) !== String(venueMemberId || '')) {
-      const { data: memberRow, error: memberErr } = await getSupabase()
-        .from('commander_members')
-        .select('id, venue_id, membership_status')
-        .eq('id', String(selectedMemberId))
-        .maybeSingle();
-      if (memberErr) return _result(503, { success: false, error: { code: 'MEMBER_LOOKUP_FAILED', message: 'Could Not Verify The Selected Member Card' } });
-      if (!memberRow || String(memberRow.venue_id) !== String(tournament.venue_id)) {
-        return _result(400, { success: false, error: { code: 'MEMBER_NOT_IN_VENUE', message: 'The Selected Member Card Is Not In This Club' } });
-      }
-      const memberStatus = String(memberRow.membership_status || '').toLowerCase();
-      if (memberStatus === 'banned') {
-        return _result(403, { success: false, error: { code: 'MEMBER_BANNED', message: 'Member Is Banned From This Venue' } });
-      }
-      if (memberStatus === 'suspended') {
-        return _result(403, { success: false, error: { code: 'MEMBER_SUSPENDED', message: 'Member Account Is Suspended' } });
-      }
-      venueMemberId = memberRow.id;
-    }
-
-    // Walk-in / club-card duplicate guard: when player_id is absent (or missed an
-    // earlier walk-in registration), check existing live entries by metadata.member_id.
-    if (!player_id && venueMemberId) {
+    // Cross-channel member duplicate guard: always check existing live entries by
+    // metadata.member_id whenever a club member card is linked (catches walk-in
+    // vs QR/app double-registrations even when player_id is now hydrated).
+    if (venueMemberId) {
       const { data: existingByMember, error: existingByMemberErr } = await getSupabase()
         .from('commander_tournament_entries')
         .select('id, status')
         .eq('tournament_id', tournamentId)
         .eq('metadata->>member_id', String(venueMemberId))
-        .in('status', LIVE_ENTRY_STATUSES)
+        .in('status', [...LIVE_ENTRY_STATUSES, 'alternate'])
         .limit(1);
       if (existingByMemberErr) {
         console.error('[tournaments/register] walk-in member_id duplicate check failed', {
@@ -513,6 +521,30 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         return _result(400, {
           success: false,
           error: { code: 'ALREADY_REGISTERED', message: 'Already Registered' },
+        });
+      }
+    }
+
+    // Full fail-closed member eligibility check (member_id + player_id IN [user_id, id]
+    // self-exclusions, banned/suspended status, and [SELF_EXCLUSION:...] note tags).
+    const resolvedMemberRows = [
+      qrMatchedMember,
+      resolvedMemberRow && resolvedMemberRow !== qrMatchedMember ? resolvedMemberRow : null,
+    ].filter(Boolean);
+    for (const mRow of resolvedMemberRows) {
+      const elig = await checkMemberScanEligibility(getSupabase(), {
+        member: mRow,
+        venueId: tournament.venue_id,
+      });
+      if (!elig.ok) {
+        return _result(elig.status, {
+          success: false,
+          error: {
+            code: elig.code,
+            message: elig.error,
+            ...(elig.exclusion?.exclusion_type ? { exclusion_type: elig.exclusion.exclusion_type } : {}),
+            ...(elig.exclusion?.expires_at ? { expires_at: elig.exclusion.expires_at } : {}),
+          },
         });
       }
     }

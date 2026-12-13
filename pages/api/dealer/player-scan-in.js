@@ -30,6 +30,8 @@ import { LIVE_SEAT_STATUSES } from '../../../src/lib/commander/tournamentSeating
 import { LIVE_ENTRY_STATUSES } from '../../../src/lib/commander/tournamentEntryStatus';
 import { displayPlayLevelNumber } from '../../../src/lib/parseBlindStructure';
 import { isUniqueViolation } from '../../../src/lib/commander/dbErrors';
+import { businessDayStartISO } from '../../../src/lib/commander/businessDate';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import {
   lookupVenueMemberByScan,
   checkMemberScanEligibility,
@@ -53,7 +55,7 @@ function getSupabase() {
   return _supabase;
 }
 
-const TOURNAMENT_LIVE_ENTRY_STATUSES = ['registered', 'seated', 'active', 'alternate', 'bagged'];
+const NON_SEAT_HOLD_STATUSES = ['alternate', 'bagged'];
 const TOURNAMENT_ENTRY_COLUMNS =
   'id, tournament_id, player_id, player_name, table_number, seat_number, current_chips, status, metadata, rebuy_count, addon_taken';
 
@@ -101,7 +103,7 @@ export async function seatOrVerifyTournamentMember(
 
   const { data: tournament, error: tErr } = await supabase
     .from('commander_tournaments')
-    .select('id, venue_id, name, status, buyin_amount, buyin_fee, starting_chips, max_entries, late_reg_open, late_registration_levels, blind_structure, current_level')
+    .select('id, venue_id, name, status, tournament_type, allows_rebuys, buyin_amount, buyin_fee, starting_chips, max_entries, late_reg_open, late_registration_levels, blind_structure, current_level')
     .eq('id', tableRow.tournament_id)
     .maybeSingle();
 
@@ -127,7 +129,8 @@ export async function seatOrVerifyTournamentMember(
     });
   }
 
-  // Look up any live entry for this member (by player_id OR metadata->>member_id)
+  // Look up any live seated/registered entry for this member (by player_id OR metadata->>member_id).
+  // Strictly LIVE_SEAT_STATUSES ('registered', 'seated', 'active') — NEVER auto-seat 'alternate' or 'bagged'.
   const [byUserRes, byMemberRes] = await Promise.all([
     member.user_id
       ? supabase
@@ -135,7 +138,7 @@ export async function seatOrVerifyTournamentMember(
           .select(TOURNAMENT_ENTRY_COLUMNS)
           .eq('tournament_id', tournament.id)
           .eq('player_id', member.user_id)
-          .in('status', TOURNAMENT_LIVE_ENTRY_STATUSES)
+          .in('status', LIVE_SEAT_STATUSES)
           .limit(1)
       : Promise.resolve({ data: [], error: null }),
     member.id
@@ -144,7 +147,7 @@ export async function seatOrVerifyTournamentMember(
           .select(TOURNAMENT_ENTRY_COLUMNS)
           .eq('tournament_id', tournament.id)
           .eq('metadata->>member_id', String(member.id))
-          .in('status', TOURNAMENT_LIVE_ENTRY_STATUSES)
+          .in('status', LIVE_SEAT_STATUSES)
           .limit(1)
       : Promise.resolve({ data: [], error: null }),
   ]);
@@ -153,6 +156,49 @@ export async function seatOrVerifyTournamentMember(
   if (byMemberRes.error) throw byMemberRes.error;
 
   const existing = byUserRes.data?.[0] || byMemberRes.data?.[0] || null;
+  if (!existing) {
+    const [holdByUserRes, holdByMemberRes] = await Promise.all([
+      member.user_id
+        ? supabase
+            .from('commander_tournament_entries')
+            .select('id, status')
+            .eq('tournament_id', tournament.id)
+            .eq('player_id', member.user_id)
+            .in('status', NON_SEAT_HOLD_STATUSES)
+            .limit(1)
+        : Promise.resolve({ data: [], error: null }),
+      member.id
+        ? supabase
+            .from('commander_tournament_entries')
+            .select('id, status')
+            .eq('tournament_id', tournament.id)
+            .eq('metadata->>member_id', String(member.id))
+            .in('status', NON_SEAT_HOLD_STATUSES)
+            .limit(1)
+        : Promise.resolve({ data: [], error: null }),
+    ]);
+    if (holdByUserRes.error) throw holdByUserRes.error;
+    if (holdByMemberRes.error) throw holdByMemberRes.error;
+    const holdEntry = holdByUserRes.data?.[0] || holdByMemberRes.data?.[0] || null;
+    if (holdEntry?.status === 'alternate') {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'ALTERNATE_REQUIRES_STAFF_PROMOTE',
+          message: 'Alternate Players Must Be Promoted By Floor Staff Before Taking A Seat',
+        },
+      });
+    }
+    if (holdEntry?.status === 'bagged') {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'BAGGED_REQUIRES_DAY_RESUME',
+          message: 'Bagged Players Must Resume Through Multi-Day Resume Before Taking A Seat',
+        },
+      });
+    }
+  }
   const nowIso = new Date().toISOString();
 
   const pickTableSeat = async (excludeEntryId = null) => {
@@ -314,7 +360,7 @@ export async function seatOrVerifyTournamentMember(
     });
   }
 
-  // Case B: Registered / Alternate / Bagged, UNSEATED (table_number IS NULL)
+  // Case B: Registered, UNSEATED (table_number IS NULL, LIVE_SEAT_STATUSES only)
   if (existing && existing.table_number == null) {
     const picked = await pickTableSeat(existing.id);
     if (picked.errorStatus) return res.status(picked.errorStatus).json(picked.errorBody);
@@ -382,7 +428,17 @@ export async function seatOrVerifyTournamentMember(
     });
   }
 
-  // Case D: Not yet registered -> Walk-up QR Register + Seat + Verify!
+  // Case D: Not yet registered -> Walk-up QR Register + Seat + Verify (STAFF ONLY!)
+  if (caller.access === 'device') {
+    return res.status(403).json({
+      success: false,
+      error: {
+        code: 'STAFF_REQUIRED_FOR_REGISTRATION',
+        message: 'Staff PIN Required To Register New Tournament Players At The Table',
+      },
+    });
+  }
+
   if (!['scheduled', 'registration', 'registering', 'running'].includes(tournament.status)) {
     return res.status(409).json({
       success: false,
@@ -408,6 +464,93 @@ export async function seatOrVerifyTournamentMember(
     }
   }
 
+  // Prevent freezeout bypass or unlinked re-entry that leaves busted finish_position unreleased.
+  const [elimByUserRes, elimByMemberRes] = await Promise.all([
+    member.user_id
+      ? supabase
+          .from('commander_tournament_entries')
+          .select('id, status, finish_position')
+          .eq('tournament_id', tournament.id)
+          .eq('player_id', member.user_id)
+          .eq('status', 'eliminated')
+          .limit(1)
+      : Promise.resolve({ data: [], error: null }),
+    member.id
+      ? supabase
+          .from('commander_tournament_entries')
+          .select('id, status, finish_position')
+          .eq('tournament_id', tournament.id)
+          .eq('metadata->>member_id', String(member.id))
+          .eq('status', 'eliminated')
+          .limit(1)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (elimByUserRes.error) throw elimByUserRes.error;
+  if (elimByMemberRes.error) throw elimByMemberRes.error;
+  const priorEliminated = elimByUserRes.data?.[0] || elimByMemberRes.data?.[0] || null;
+  if (priorEliminated) {
+    return res.status(409).json({
+      success: false,
+      error: {
+        code: 'REENTRY_USE_REGISTER_FLOW',
+        message: 'Eliminated Player Must Re-Enter Through Tournament Registration So Finish Order Is Preserved',
+      },
+    });
+  }
+
+  const buyinTotal = Number(tournament.buyin_amount || 0) + Number(tournament.buyin_fee || 0);
+
+  // Responsible gaming: enforce daily spending limit fail-closed (matching register.js)
+  if (member.user_id && buyinTotal > 0) {
+    const { data: limits, error: limitsErr } = await supabase
+      .from('commander_spending_limits')
+      .select('daily_limit')
+      .eq('player_id', member.user_id)
+      .maybeSingle();
+    if (limitsErr) {
+      console.error('[dealer/player-scan-in] spending limit check failed:', limitsErr.message || limitsErr);
+      return res.status(503).json({
+        success: false,
+        error: {
+          code: 'GATE_CHECK_FAILED',
+          message: 'Registration Checks Could Not Be Completed. Please Try Again.',
+        },
+      });
+    }
+    if (limits?.daily_limit) {
+      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, tournament.venue_id);
+      const today = businessDayStartISO(new Date(), timeZone, rolloverHour);
+      const { data: todayEntries, error: todayEntriesErr } = await supabase
+        .from('commander_tournament_entries')
+        .select('total_invested')
+        .eq('player_id', member.user_id)
+        .gte('registered_at', today)
+        .neq('status', 'cancelled');
+      if (todayEntriesErr) {
+        console.error('[dealer/player-scan-in] daily spend lookup failed:', todayEntriesErr.message || todayEntriesErr);
+        return res.status(503).json({
+          success: false,
+          error: {
+            code: 'GATE_CHECK_FAILED',
+            message: 'Registration Checks Could Not Be Completed. Please Try Again.',
+          },
+        });
+      }
+      const todaySpend = (todayEntries || []).reduce((sum, e) => sum + (e.total_invested || 0), 0);
+      if (todaySpend + buyinTotal > limits.daily_limit) {
+        return res.status(403).json({
+          success: false,
+          error: {
+            code: 'LIMIT_EXCEEDED',
+            message: `Registration Would Exceed Your Daily Limit Of $${limits.daily_limit}`,
+            current_spend: todaySpend,
+            limit: limits.daily_limit,
+          },
+        });
+      }
+    }
+  }
+
   if (tournament.max_entries) {
     const { count, error: capErr } = await supabase
       .from('commander_tournament_entries')
@@ -428,7 +571,6 @@ export async function seatOrVerifyTournamentMember(
   const targetSeat = picked.seatNumber;
 
   const cashierStaffId = await resolveSafeCashierStaffId(supabase, caller.staffId);
-  const buyinTotal = Number(tournament.buyin_amount || 0) + Number(tournament.buyin_fee || 0);
 
   const { data: created, error: createErr } = await supabase
     .from('commander_tournament_entries')
@@ -645,12 +787,13 @@ export default async function handler(req, res) {
     if (denyWrongDeviceTable(res, caller, tableNum)) return;
 
     try {
-      // ── 1. Authoritative case-insensitive, venue-scoped QR / member_number / UUID / phone lookup + cross-club guard ──
+      // ── 1. Authoritative case-insensitive, venue-scoped QR / member_number lookup + cross-club guard ──
+      // Paired devices require physical QR/card scan (no UUID/phone enumeration); staff keeps UUID & phone lookup.
       const lookup = await lookupVenueMemberByScan(supabase, {
         venueId: resolvedVenueId,
         rawInput: qr_code,
-        allowUuid: true,
-        allowPhone: true,
+        allowUuid: caller.access === 'staff',
+        allowPhone: caller.access === 'staff',
         detectOtherClubQr: true,
       });
       if (!lookup.ok) {

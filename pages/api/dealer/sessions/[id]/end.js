@@ -37,7 +37,7 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: STAFF session OR table-locked paired device credential
+// Auth: STAFF - requires valid staff session
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -50,7 +50,7 @@ export default async function handler(req, res) {
     }
 
     const supabase = getSupabase();
-    const caller = await resolveTableTabletCaller(req, res, supabase);
+    const caller = await resolveTableTabletCaller(req, res, supabase, { allowDevice: false });
     if (!caller.ok) return;
 
     const { id } = req.query;
@@ -134,29 +134,55 @@ export default async function handler(req, res) {
       const cashSessionEligible = !isTournamentSession && tableModeVerified;
 
       // Return unused time to member's balance (cash sessions ONLY - fail closed on tournament/unverified tables).
-      // 2026-07-28 audit fix: was select time_balance_minutes -> add in JS ->
-      // write the sum back, so a concurrent write between the read and the write
-      // was erased. commander_adjust_member_balances applies
-      // time_balance_minutes = time_balance_minutes + delta in one statement.
+      // Cap refundable unused minutes to prepaid minutes so unpaid cash_at_table time is never minted into balance.
       let unusedMinutesReturned = 0;
-      if (cashSessionEligible && session.member_id && unusedMinutes > 0) {
-        const { error: refundError } = await getSupabase()
-          .rpc('commander_adjust_member_balances', {
-            p_member_id: session.member_id,
-            p_comp_delta: 0,
-            p_time_delta: unusedMinutes,
-            p_earned_delta: 0,
-            p_redeemed_delta: 0
-          });
-        if (refundError) {
-          console.error('[dealer/sessions/end] FAILED to refund unused minutes:', {
-            session_id: id,
-            member_id: session.member_id,
-            unused_minutes: unusedMinutes,
-            error: refundError.message || refundError
-          });
-        } else {
-          unusedMinutesReturned = unusedMinutes;
+      const totalFundedMinutes = (session.time_allocated_minutes || 0) + (session.time_added_minutes || 0);
+      if (cashSessionEligible && session.member_id && unusedMinutes > 0 && totalFundedMinutes > 0) {
+        let refundableUnusedMinutes = unusedMinutes;
+        if ((session.time_added_minutes || 0) > 0 && session.started_at) {
+          try {
+            const { data: cashPurchases, error: cashPurchasesErr } = await getSupabase()
+              .from('commander_time_purchases')
+              .select('minutes_purchased')
+              .eq('venue_id', session.venue_id)
+              .eq('member_id', session.member_id)
+              .eq('payment_method', 'cash_at_table')
+              .gte('created_at', session.started_at);
+            if (cashPurchasesErr) {
+              console.error('[dealer/sessions/end] cash_at_table purchase check failed (capping refund to allocated prepaid minutes):', cashPurchasesErr.message || cashPurchasesErr);
+              refundableUnusedMinutes = Math.min(unusedMinutes, Math.max(0, session.time_allocated_minutes || 0));
+            } else if (Array.isArray(cashPurchases) && cashPurchases.length > 0) {
+              const cashAtTableMinutes = cashPurchases.reduce(
+                (sum, r) => sum + Math.max(0, Number(r?.minutes_purchased) || 0),
+                0
+              );
+              const prepaidFundedMinutes = Math.max(0, totalFundedMinutes - cashAtTableMinutes);
+              refundableUnusedMinutes = Math.min(unusedMinutes, prepaidFundedMinutes);
+            }
+          } catch (purchaseCheckErr) {
+            console.error('[dealer/sessions/end] cash_at_table purchase check threw (capping refund to allocated prepaid minutes):', purchaseCheckErr?.message || purchaseCheckErr);
+            refundableUnusedMinutes = Math.min(unusedMinutes, Math.max(0, session.time_allocated_minutes || 0));
+          }
+        }
+        if (refundableUnusedMinutes > 0) {
+          const { error: refundError } = await getSupabase()
+            .rpc('commander_adjust_member_balances', {
+              p_member_id: session.member_id,
+              p_comp_delta: 0,
+              p_time_delta: refundableUnusedMinutes,
+              p_earned_delta: 0,
+              p_redeemed_delta: 0
+            });
+          if (refundError) {
+            console.error('[dealer/sessions/end] FAILED to refund unused minutes:', {
+              session_id: id,
+              member_id: session.member_id,
+              unused_minutes: refundableUnusedMinutes,
+              error: refundError.message || refundError
+            });
+          } else {
+            unusedMinutesReturned = refundableUnusedMinutes;
+          }
         }
       }
 

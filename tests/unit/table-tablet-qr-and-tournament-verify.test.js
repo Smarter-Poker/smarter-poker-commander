@@ -34,6 +34,7 @@ const dc = await import('../../src/lib/commander/deviceCredential');
 const {
   isTournamentTableRow,
   extractEntryVerificationFields,
+  resolveTableTabletCaller,
   broadcastTableSync,
 } = await import('../../src/lib/commander/tableTabletAuth');
 const {
@@ -51,7 +52,8 @@ const { default: registerTournament } = await import('../../pages/api/tournament
 const { default: playerUnseat } = await import('../../pages/api/dealer/player-unseat.js');
 const { default: addTime } = await import('../../pages/api/dealer/sessions/[id]/add-time.js');
 const { default: endSession } = await import('../../pages/api/dealer/sessions/[id]/end.js');
-const { default: sessionAction } = await import('../../pages/api/dealer/session-action.js');
+const { default: sessionAction, moveSeatOnlyPlayer } = await import('../../pages/api/dealer/session-action.js');
+const { default: dealerSessions } = await import('../../pages/api/dealer/sessions/index.js');
 const { default: tablesById } = await import('../../pages/api/tables/[id].js');
 const { default: tablesByNumber } = await import('../../pages/api/tables/by-number.js');
 const { default: houseRules } = await import('../../pages/api/tables/house-rules.js');
@@ -85,6 +87,8 @@ const FLOOR_A = staffRow('staff-floor-a', VENUE_A, 'floor', { display_name: 'Flo
 const MANAGER_A = staffRow('staff-mgr-a', VENUE_A, 'manager', { display_name: 'Manager Morgan' });
 const DUAL_A = staffRow('staff-dual-a', VENUE_A, 'dualrate', { display_name: 'Dual Casey', qr_code: 'STAFF-101-DUAL' });
 const ADMIN_A = staffRow('staff-admin-a', VENUE_A, 'admin', { display_name: 'Admin Riley', qr_code: 'STAFF-101-ADMIN' });
+const CASHIER_A = staffRow('staff-cashier-a', VENUE_A, 'cashier', { display_name: 'Cashier Chris' });
+const SECURITY_A = staffRow('staff-sec-a', VENUE_A, 'security', { display_name: 'Security Sam' });
 const MANAGER_B = staffRow('staff-mgr-b', VENUE_B, 'manager', { display_name: 'Other Room Mgr' });
 
 const mintTablet = (venueId, tableNumber, version = 1, pairingId = null) =>
@@ -103,7 +107,7 @@ function seedFullRoom(overrides = {}) {
       { id: VENUE_A, name: 'Austin Poker Club', is_active: true, timezone: 'America/Chicago' },
       { id: VENUE_B, name: 'Dallas Poker Club', is_active: true, timezone: 'America/Chicago' },
     ],
-    commander_staff: [DEALER_A, FLOOR_A, MANAGER_A, DUAL_A, ADMIN_A, MANAGER_B],
+    commander_staff: [DEALER_A, FLOOR_A, MANAGER_A, DUAL_A, ADMIN_A, CASHIER_A, SECURITY_A, MANAGER_B],
     commander_venue_settings: [
       {
         venue_id: VENUE_A,
@@ -686,10 +690,19 @@ describe('3. POST /api/dealer/player-scan-in (Tournament & Cash)', () => {
     expect(caseC.statusCode).toBe(409);
     expect(caseC.body.error.code).toBe('ALREADY_SEATED_OTHER_TABLE');
 
-    // Case D: Walk-up not yet registered (Wendy) -> registered + seated + verified active!
-    const caseD = await call(playerScanIn, {
+    // Case D: Walk-up not yet registered (Wendy) -> device refused 403 STAFF_REQUIRED_FOR_REGISTRATION;
+    // staff session registers + seats + verifies active!
+    const caseDDevice = await call(playerScanIn, {
       method: 'POST',
       headers: { 'x-device-credential': tokT3 },
+      body: { qr_code: 'CMD-101-WENDY', table_number: 3, seat_number: 4 },
+    });
+    expect(caseDDevice.statusCode).toBe(403);
+    expect(caseDDevice.body.error.code).toBe('STAFF_REQUIRED_FOR_REGISTRATION');
+
+    const caseD = await call(playerScanIn, {
+      method: 'POST',
+      headers: await staffHeader(DEALER_A),
       body: { qr_code: 'CMD-101-WENDY', table_number: 3, seat_number: 4 },
     });
     expect(caseD.statusCode).toBe(200);
@@ -726,24 +739,41 @@ describe('3. POST /api/dealer/player-scan-in (Tournament & Cash)', () => {
     expect(db.tables.commander_table_sessions).toHaveLength(initialSessionsCount);
   });
 
-  it('hardens Cash table scan-in: checks commander_table_seats occupancy (409), supports UUID & formatted phone, clears waitlist, returns both time keys, and fails closed on session query error', async () => {
+  it('hardens Cash table scan-in: checks commander_table_seats occupancy (409), blocks UUID/phone on device while allowing physical QR & staff UUID/phone, clears waitlist, returns both time keys, and fails closed on session query error', async () => {
     const db = seedFullRoom({ commander_table_sessions: [] });
     const tokT1 = mintTablet(VENUE_A, 1, 1);
+    const dealerHeaders = await staffHeader(DEALER_A);
+
+    // Paired device CANNOT enumerate members by UUID or phone (requires physical QR/card)
+    expect(
+      (await call(playerScanIn, {
+        method: 'POST',
+        headers: { 'x-device-credential': tokT1 },
+        body: { qr_code: MEMBER_CASH_UUID, table_number: 1 },
+      })).statusCode
+    ).toBe(404);
+    expect(
+      (await call(playerScanIn, {
+        method: 'POST',
+        headers: { 'x-device-credential': tokT1 },
+        body: { qr_code: '5125550155', table_number: 1 },
+      })).statusCode
+    ).toBe(404);
 
     // Seat 2 is occupied in commander_table_seats (desk-seated Sam, no session row) -> 409 SEAT_OCCUPIED!
     const conflict = await call(playerScanIn, {
       method: 'POST',
       headers: { 'x-device-credential': tokT1 },
-      body: { qr_code: MEMBER_CASH_UUID, table_number: 1, seat_number: 2 },
+      body: { qr_code: 'CMD-101-CARTER', table_number: 1, seat_number: 2 },
     });
     expect(conflict.statusCode).toBe(409);
     expect(conflict.body.error.code).toBe('SEAT_OCCUPIED');
 
-    // Auto-seat by member UUID skips occupied seats 1 & 2, lands in seat 3, clears waitlist, returns both time keys
+    // Physical QR on paired device auto-seats skipping occupied seats 1 & 2, lands in seat 3, clears waitlist, returns both time keys
     const seated = await call(playerScanIn, {
       method: 'POST',
       headers: { 'x-device-credential': tokT1 },
-      body: { qr_code: MEMBER_CASH_UUID, table_number: 1 },
+      body: { qr_code: 'CMD-101-CARTER', table_number: 1 },
     });
     expect(seated.statusCode).toBe(200);
     expect(seated.body.data).toMatchObject({
@@ -756,10 +786,17 @@ describe('3. POST /api/dealer/player-scan-in (Tournament & Cash)', () => {
     });
     expect(db.tables.commander_waitlist[0].status).toBe('seated');
 
-    // Formatted phone fallback on dealer/scan finds Bob whose phone is "(512) 555-0199" when given digits "5125550199"
+    // dealer/scan is staff-only (401 for bare device); staff formatted phone lookup finds Bob "(512) 555-0199"
+    expect(
+      (await call(dealerScan, {
+        method: 'POST',
+        headers: { 'x-device-credential': tokT1 },
+        body: { qr_code: '5125550199', table_number: 1 },
+      })).statusCode
+    ).toBe(401);
     const phoneScan = await call(dealerScan, {
       method: 'POST',
-      headers: { 'x-device-credential': tokT1 },
+      headers: dealerHeaders,
       body: { qr_code: '5125550199', table_number: 1 },
     });
     expect(phoneScan.statusCode).toBe(200);
@@ -818,7 +855,7 @@ describe('4. GET /api/dealer/tablet-data & GET /api/tournaments/[id]/floor-view'
     expect(t5Res.body.data.players).toEqual([]);
   });
 
-  it('floor-view accepts paired device auth, includes seated registered players, preserves verification fields, and reports verification stats', async () => {
+  it('floor-view accepts paired tournament-table device auth, scopes tables to caller table, strips staff fields & omits entries/alternates/eliminated', async () => {
     seedFullRoom();
     const tokT3 = mintTablet(VENUE_A, 3, 1);
 
@@ -828,7 +865,9 @@ describe('4. GET /api/dealer/tablet-data & GET /api/tournaments/[id]/floor-view'
       headers: { 'x-device-credential': tokT3 },
     });
     expect(res.statusCode).toBe(200);
-    const t3 = res.body.data.tables.find((t) => t.table_number === 3);
+    expect(res.body.data.tables).toHaveLength(1);
+    const t3 = res.body.data.tables[0];
+    expect(t3.table_number).toBe(3);
     expect(t3.players).toHaveLength(2);
     expect(t3.players.map((p) => p.entry_id)).toEqual([ENTRY_A_UUID, ENTRY_B_UUID]);
     expect(t3.players[1]).toMatchObject({
@@ -836,10 +875,12 @@ describe('4. GET /api/dealer/tablet-data & GET /api/tournaments/[id]/floor-view'
       verified: false,
       pending_verification: true,
     });
+    expect(t3.players.every((p) => p.verified_by === undefined && p.last_chip_correction === undefined)).toBe(true);
     expect(res.body.data.stats.players_verified).toBe(1); // Carol on Table 4
     expect(res.body.data.stats.players_pending_verification).toBe(2); // Alice + Bob on Table 3
-    // Paired device receives scrubbed entries without member_id / user_id
-    expect(res.body.data.entries.every((e) => e.member_id === undefined && e.user_id === undefined)).toBe(true);
+    expect(res.body.data.entries).toBeUndefined();
+    expect(res.body.data.alternates).toBeUndefined();
+    expect(res.body.data.eliminated).toBeUndefined();
   });
 });
 
@@ -876,7 +917,7 @@ describe('5. POST /api/tournaments/[id]/register (Auto-Seat & Walk-In Member Dup
 });
 
 describe('6. Financial, Unseat, Mode-Conflict, Hand-for-Hand & Concierge Hardening', () => {
-  it('player-unseat refunds unused time when time_allocated_minutes === 0 && time_added_minutes > 0, and handles synthetic session_id cleanly', async () => {
+  it('player-unseat requires staff auth (401 for bare device), refunds unused prepaid time when time_allocated_minutes === 0 && time_added_minutes > 0, and handles synthetic session_id cleanly', async () => {
     // Move SESSION_1_UUID onto cash table 1 with time_allocated_minutes = 0, time_added_minutes = 60
     const db = seedFullRoom();
     const sess = db.tables.commander_table_sessions[0];
@@ -884,10 +925,20 @@ describe('6. Financial, Unseat, Mode-Conflict, Hand-for-Hand & Concierge Hardeni
     sess.seat_number = 4;
     const beforeBal = db.tables.commander_members.find((m) => m.id === MEMBER_CASH_UUID).time_balance_minutes;
     const tokT1 = mintTablet(VENUE_A, 1, 1);
+    const dealerHeaders = await staffHeader(DEALER_A);
+
+    // Bare device credential MUST be refused 401
+    expect(
+      (await call(playerUnseat, {
+        method: 'POST',
+        headers: { 'x-device-credential': tokT1 },
+        body: { session_id: SESSION_1_UUID },
+      })).statusCode
+    ).toBe(401);
 
     const res = await call(playerUnseat, {
       method: 'POST',
-      headers: { 'x-device-credential': tokT1 },
+      headers: dealerHeaders,
       body: { session_id: SESSION_1_UUID },
     });
     expect(res.statusCode).toBe(200);
@@ -898,7 +949,7 @@ describe('6. Financial, Unseat, Mode-Conflict, Hand-for-Hand & Concierge Hardeni
     // Synthetic 'seat-1-2' clears commander_table_seats cleanly without 500 22P02
     const synthSeat = await call(playerUnseat, {
       method: 'POST',
-      headers: { 'x-device-credential': tokT1 },
+      headers: dealerHeaders,
       body: { session_id: 'seat-1-2' },
     });
     expect(synthSeat.statusCode).toBe(200);
@@ -908,19 +959,37 @@ describe('6. Financial, Unseat, Mode-Conflict, Hand-for-Hand & Concierge Hardeni
     // Synthetic 'tournament-...' cleanly returns 404 (never 500)
     const synthTourn = await call(playerUnseat, {
       method: 'POST',
-      headers: { 'x-device-credential': tokT1 },
+      headers: dealerHeaders,
       body: { session_id: `tournament-${ENTRY_A_UUID}` },
     });
     expect(synthTourn.statusCode).toBe(404);
   });
 
-  it('add-time and session-action add_time roll back session minutes when commander_adjust_member_balances fails with a DB error', async () => {
+  it('add-time and session-action add_time require staff auth (401 for bare device) and roll back session minutes when commander_adjust_member_balances fails with a DB error', async () => {
     const db = seedFullRoom();
     const sess = db.tables.commander_table_sessions[0];
     sess.table_number = 1;
     sess.seat_number = 4;
     sess.time_added_minutes = 60;
     const tokT1 = mintTablet(VENUE_A, 1, 1);
+    const dealerHeaders = await staffHeader(DEALER_A);
+
+    // Bare device credential MUST be refused 401 on both endpoints
+    expect(
+      (await call(addTime, {
+        method: 'POST',
+        query: { id: SESSION_1_UUID },
+        headers: { 'x-device-credential': tokT1 },
+        body: { minutes: 30 },
+      })).statusCode
+    ).toBe(401);
+    expect(
+      (await call(sessionAction, {
+        method: 'POST',
+        headers: { 'x-device-credential': tokT1 },
+        body: { table_number: 1, seat_number: 4, action: 'add_time', minutes: 45 },
+      })).statusCode
+    ).toBe(401);
 
     db.rpcHandlers.commander_adjust_member_balances = () => ({
       data: null,
@@ -930,7 +999,7 @@ describe('6. Financial, Unseat, Mode-Conflict, Hand-for-Hand & Concierge Hardeni
     const addRes = await call(addTime, {
       method: 'POST',
       query: { id: SESSION_1_UUID },
-      headers: { 'x-device-credential': tokT1 },
+      headers: dealerHeaders,
       body: { minutes: 30 },
     });
     expect(addRes.statusCode).toBe(500);
@@ -940,7 +1009,7 @@ describe('6. Financial, Unseat, Mode-Conflict, Hand-for-Hand & Concierge Hardeni
     // Same rollback protection on dealer/session-action action='add_time'
     const actRes = await call(sessionAction, {
       method: 'POST',
-      headers: { 'x-device-credential': tokT1 },
+      headers: dealerHeaders,
       body: { table_number: 1, seat_number: 4, action: 'add_time', minutes: 45 },
     });
     expect(actRes.statusCode).toBe(500);
@@ -1011,29 +1080,30 @@ describe('6. Financial, Unseat, Mode-Conflict, Hand-for-Hand & Concierge Hardeni
     expect(resetRes.body.data.completed_tables).toEqual([]);
   });
 
-  it('table-concierge PATCH, tables/by-number, tables/house-rules, tables/dealer-scan, dealer/hand-count, dealer/seat-change, and dealer/seat support paired table tablets cleanly', async () => {
+  it('enforces staff-only auth on concierge PATCH, house-rules POST, dealer/seat, and sessions/end while preserving paired tablet support for by-number, house-rules GET, dealer-scan, hand-count, and seat-change', async () => {
     const db = seedFullRoom();
     const tokT3 = mintTablet(VENUE_A, 3, 1);
     const tokT1 = mintTablet(VENUE_A, 1, 1);
+    const dealerHeaders = await staffHeader(DEALER_A);
+    const floorHeaders = await staffHeader(FLOOR_A);
 
-    // Concierge: Table 3 device acknowledges Table 3 request (200), refused on Table 7 request (403 TABLE_MISMATCH)
+    // Concierge PATCH is staff-only (401 for bare device, 200 for staff)
+    expect(
+      (await call(tableConcierge, {
+        method: 'PATCH',
+        headers: { 'x-device-credential': tokT3 },
+        body: { request_id: 'conc-t3', status: 'acknowledged' },
+      })).statusCode
+    ).toBe(401);
     const concOk = await call(tableConcierge, {
       method: 'PATCH',
-      headers: { 'x-device-credential': tokT3 },
+      headers: floorHeaders,
       body: { request_id: 'conc-t3', status: 'acknowledged' },
     });
     expect(concOk.statusCode).toBe(200);
     expect(concOk.body.data.request.status).toBe('acknowledged');
 
-    const concWrong = await call(tableConcierge, {
-      method: 'PATCH',
-      headers: { 'x-device-credential': tokT3 },
-      body: { request_id: 'conc-t7', status: 'acknowledged' },
-    });
-    expect(concWrong.statusCode).toBe(403);
-    expect(concWrong.body.error.code).toBe('TABLE_MISMATCH');
-
-    // tables/by-number hydrates house_rules & returns live tournament entries with verification fields
+    // tables/by-number hydrates house_rules & returns live tournament entries with verification fields (verified_by stripped on device)
     const byNumT3 = await call(tablesByNumber, {
       method: 'GET',
       query: { tableNumber: '3' },
@@ -1047,22 +1117,40 @@ describe('6. Financial, Unseat, Mode-Conflict, Hand-for-Hand & Concierge Hardeni
       verified: false,
       pending_verification: true,
     });
+    expect(byNumT3.body.data.seats[0].verified_by).toBeUndefined();
 
-    // tables/house-rules POST works for paired Table 1 device, refused for Table 3 device targeting Table 1
+    // tables/house-rules GET works for paired tablet; POST is staff-only + RBAC gated (401 device, 403 cashier, 200 dealer)
+    const hrGet = await call(houseRules, {
+      method: 'GET',
+      query: { table_number: '1' },
+      headers: { 'x-device-credential': tokT1 },
+    });
+    expect(hrGet.statusCode).toBe(200);
+    expect(hrGet.body.data.active_rules).toEqual(['straddle', 'bomb_pots']);
+
+    expect(
+      (await call(houseRules, {
+        method: 'POST',
+        headers: { 'x-device-credential': tokT1 },
+        body: { table_number: 1, rules: ['straddle', 'kill_pot'] },
+      })).statusCode
+    ).toBe(401);
+
+    expect(
+      (await call(houseRules, {
+        method: 'POST',
+        headers: await staffHeader(CASHIER_A),
+        body: { table_number: 1, rules: ['straddle'] },
+      })).statusCode
+    ).toBe(403);
+
     const hrOk = await call(houseRules, {
       method: 'POST',
-      headers: { 'x-device-credential': tokT1 },
+      headers: dealerHeaders,
       body: { table_number: 1, rules: ['straddle', 'kill_pot'] },
     });
     expect(hrOk.statusCode).toBe(200);
     expect(hrOk.body.data.active_rules).toEqual(['straddle', 'kill_pot']);
-
-    const hrWrong = await call(houseRules, {
-      method: 'POST',
-      headers: { 'x-device-credential': tokT3 },
-      body: { table_number: 1, rules: ['straddle'] },
-    });
-    expect(hrWrong.statusCode).toBe(403);
 
     // tables/dealer-scan accepts dualrate and admin roles + paired tablet fallback from stale staff session
     const scanDual = await call(tablesDealerScan, {
@@ -1099,7 +1187,7 @@ describe('6. Financial, Unseat, Mode-Conflict, Hand-for-Hand & Concierge Hardeni
     expect(hcOk.statusCode).toBe(200);
     expect(hcOk.body.hands_dealt).toBe(11);
 
-    // seat-change works for paired table tablet and rejects wrong table
+    // seat-change works for paired table tablet when player is actually seated and rejects wrong table
     const scOk = await call(seatChange, {
       method: 'POST',
       headers: { 'x-device-credential': tokT1 },
@@ -1110,23 +1198,603 @@ describe('6. Financial, Unseat, Mode-Conflict, Hand-for-Hand & Concierge Hardeni
       (await call(seatChange, { method: 'POST', headers: { 'x-device-credential': tokT1 }, body: { from_table: 4, player_name: 'Carol' } })).statusCode
     ).toBe(403);
 
-    // dealer/seat respects charity venue_type (no Texas time deduction required for Wendy who has 0 minutes)
+    // dealer/seat is staff-only (401 for bare device) and respects charity venue_type for staff
     db.tables.commander_venue_settings[0].venue_type = 'charity';
+    expect(
+      (await call(dealerSeat, {
+        method: 'POST',
+        headers: { 'x-device-credential': tokT1 },
+        body: { member_id: MEMBER_WALKUP_UUID, table_number: 1, seat_number: 6 },
+      })).statusCode
+    ).toBe(401);
     const charitySeat = await call(dealerSeat, {
       method: 'POST',
-      headers: { 'x-device-credential': tokT1 },
+      headers: dealerHeaders,
       body: { member_id: MEMBER_WALKUP_UUID, table_number: 1, seat_number: 6 },
     });
     expect(charitySeat.statusCode).toBe(200);
     expect(charitySeat.body.data.time_allocated_minutes).toBe(0);
 
-    // sessions/[id]/end rejects synthetic ID with 400 and distinguishes DB error (500) from not-found (404)
+    // sessions/[id]/end is staff-only (401 for bare device), rejects synthetic ID with 400, and distinguishes DB error (500)
     expect(
-      (await call(endSession, { method: 'POST', query: { id: 'seat-1-2' }, headers: { 'x-device-credential': tokT1 } })).statusCode
+      (await call(endSession, { method: 'POST', query: { id: SESSION_1_UUID }, headers: { 'x-device-credential': tokT1 } })).statusCode
+    ).toBe(401);
+    expect(
+      (await call(endSession, { method: 'POST', query: { id: 'seat-1-2' }, headers: dealerHeaders })).statusCode
     ).toBe(400);
     db.failTables.commander_table_sessions = true;
     expect(
-      (await call(endSession, { method: 'POST', query: { id: SESSION_1_UUID }, headers: { 'x-device-credential': tokT1 } })).statusCode
+      (await call(endSession, { method: 'POST', query: { id: SESSION_1_UUID }, headers: dealerHeaders })).statusCode
     ).toBe(500);
+  });
+});
+
+describe('7. Adversarial Security Hardening Regressions (Findings 1-8, 9.2, 9.3)', () => {
+  it('Finding 1: blocks P0001 free-time minting unless explicit cash_at_table opt-in is passed, logs audit, and prevents unseat/end from refunding unpaid cash_at_table minutes into prepaid balance', async () => {
+    const db = seedFullRoom();
+    const sess = db.tables.commander_table_sessions[0];
+    sess.table_number = 1;
+    sess.seat_number = 4;
+    sess.time_allocated_minutes = 0;
+    sess.time_added_minutes = 0;
+    const member = db.tables.commander_members.find((m) => m.id === MEMBER_CASH_UUID);
+    member.time_balance_minutes = 0; // Triggers P0001 on any deduction
+    const dealerHeaders = await staffHeader(DEALER_A);
+
+    // Without allow_cash_at_table: add-time rolls back and returns 400 INSUFFICIENT_TIME_BALANCE
+    const blockedAdd = await call(addTime, {
+      method: 'POST',
+      query: { id: SESSION_1_UUID },
+      headers: dealerHeaders,
+      body: { minutes: 60 },
+    });
+    expect(blockedAdd.statusCode).toBe(400);
+    expect(blockedAdd.body.code).toBe('INSUFFICIENT_TIME_BALANCE');
+    expect(sess.time_added_minutes).toBe(0);
+
+    // Same on session-action add_time
+    const blockedAct = await call(sessionAction, {
+      method: 'POST',
+      headers: dealerHeaders,
+      body: { table_number: 1, seat_number: 4, action: 'add_time', minutes: 60 },
+    });
+    expect(blockedAct.statusCode).toBe(400);
+    expect(blockedAct.body.code).toBe('INSUFFICIENT_TIME_BALANCE');
+    expect(sess.time_added_minutes).toBe(0);
+
+    // Explicit allow_cash_at_table: true succeeds for staff, writes audit + time_purchase row
+    const allowedCash = await call(addTime, {
+      method: 'POST',
+      query: { id: SESSION_1_UUID },
+      headers: dealerHeaders,
+      body: { minutes: 60, allow_cash_at_table: true },
+    });
+    expect(allowedCash.statusCode).toBe(200);
+    expect(sess.time_added_minutes).toBe(60);
+    expect(db.tables.commander_audit_logs.some((l) => l.action === 'time_added_cash_at_table')).toBe(true);
+    expect(db.tables.commander_time_purchases.some((p) => p.payment_method === 'cash_at_table' && p.minutes_purchased === 60)).toBe(true);
+
+    // Immediately unseating MUST NOT mint unpaid cash_at_table minutes into member.time_balance_minutes!
+    const unseatRes = await call(playerUnseat, {
+      method: 'POST',
+      headers: dealerHeaders,
+      body: { session_id: SESSION_1_UUID },
+    });
+    expect(unseatRes.statusCode).toBe(200);
+    expect(unseatRes.body.data.unused_minutes_returned).toBe(0);
+    expect(member.time_balance_minutes).toBe(0);
+  });
+
+  it('Finding 2: moveSeatOnlyPlayer enforces denyWrongDeviceTable defense-in-depth when caller is a device targeting another table', async () => {
+    const db = seedFullRoom();
+    db.tables.commander_tables.push({
+      id: 'tbl-2',
+      venue_id: VENUE_A,
+      table_number: 2,
+      table_name: 'Table 2',
+      max_seats: 9,
+      status: 'in_use',
+      mode: 'cash',
+    });
+    const fakeRes = {
+      statusCode: 200,
+      body: null,
+      status(c) { this.statusCode = c; return this; },
+      json(b) { this.body = b; return this; },
+    };
+    await moveSeatOnlyPlayer(fakeRes, harness.client(), {
+      venueId: VENUE_A,
+      fromTable: 1,
+      fromSeat: 2,
+      targetTable: 2,
+      targetSeat: 4,
+      caller: { access: 'device', tableNumber: 1, device: { kind: 'tablet', table_number: 1 } },
+    });
+    expect(fakeRes.statusCode).toBe(403);
+    expect(fakeRes.body.error.code).toBe('TABLE_MISMATCH');
+    expect(db.tables.commander_table_seats.find((s) => s.table_number === 1 && s.seat_number === 2).status).toBe('occupied');
+  });
+
+  it('Finding 3: player-scan-in blocks alternate/bagged auto-seating (409), eliminated re-entry bypass (409), and daily spend limit breach (403) + fail-closed 503', async () => {
+    const db = seedFullRoom();
+    const dealerHeaders = await staffHeader(DEALER_A);
+    const tokT3 = mintTablet(VENUE_A, 3, 1);
+
+    // Alternate player -> 409 ALTERNATE_REQUIRES_STAFF_PROMOTE
+    db.tables.commander_tournament_entries.push({
+      id: '22222222-2222-4222-8222-222222222211',
+      tournament_id: TOURN_UUID,
+      player_id: null,
+      player_name: 'Walkup Wendy',
+      table_number: null,
+      seat_number: null,
+      current_chips: 0,
+      status: 'alternate',
+      metadata: { member_id: MEMBER_WALKUP_UUID },
+    });
+    const altRes = await call(playerScanIn, {
+      method: 'POST',
+      headers: { 'x-device-credential': tokT3 },
+      body: { qr_code: 'CMD-101-WENDY', table_number: 3 },
+    });
+    expect(altRes.statusCode).toBe(409);
+    expect(altRes.body.error.code).toBe('ALTERNATE_REQUIRES_STAFF_PROMOTE');
+
+    // Bagged player -> 409 BAGGED_REQUIRES_DAY_RESUME
+    db.tables.commander_tournament_entries.at(-1).status = 'bagged';
+    const bagRes = await call(playerScanIn, {
+      method: 'POST',
+      headers: dealerHeaders,
+      body: { qr_code: 'CMD-101-WENDY', table_number: 3 },
+    });
+    expect(bagRes.statusCode).toBe(409);
+    expect(bagRes.body.error.code).toBe('BAGGED_REQUIRES_DAY_RESUME');
+
+    // Eliminated player on Case D -> 409 REENTRY_USE_REGISTER_FLOW (preserves finish_position / freezeout)
+    db.tables.commander_tournament_entries.at(-1).status = 'eliminated';
+    db.tables.commander_tournament_entries.at(-1).finish_position = 12;
+    const elimRes = await call(playerScanIn, {
+      method: 'POST',
+      headers: dealerHeaders,
+      body: { qr_code: 'CMD-101-WENDY', table_number: 3 },
+    });
+    expect(elimRes.statusCode).toBe(409);
+    expect(elimRes.body.error.code).toBe('REENTRY_USE_REGISTER_FLOW');
+
+    // Daily spending limit exceeded on Case D (Cash Carter buyin+fee = 180 > daily_limit 100) -> 403 LIMIT_EXCEEDED
+    db.tables.commander_spending_limits.push({
+      id: 'lim-carter',
+      player_id: USER_CASH_UUID,
+      daily_limit: 100,
+    });
+    const limitRes = await call(playerScanIn, {
+      method: 'POST',
+      headers: dealerHeaders,
+      body: { qr_code: 'CMD-101-CARTER', table_number: 3 },
+    });
+    expect(limitRes.statusCode).toBe(403);
+    expect(limitRes.body.error.code).toBe('LIMIT_EXCEEDED');
+
+    // Spending limit DB failure -> fail-closed 503
+    db.failTables.commander_spending_limits = true;
+    const failLimRes = await call(playerScanIn, {
+      method: 'POST',
+      headers: dealerHeaders,
+      body: { qr_code: 'CMD-101-CARTER', table_number: 3 },
+    });
+    expect(failLimRes.statusCode).toBe(503);
+    expect(failLimRes.body.error.code).toBe('GATE_CHECK_FAILED');
+  });
+
+  it('Finding 4: session-action tournament_chip_update enforces staff-only & table-staff RBAC, live tournament & entry, chip_corrections history, and audit log', async () => {
+    const db = seedFullRoom();
+    const tokT3 = mintTablet(VENUE_A, 3, 1);
+
+    // Device -> 401; Cashier & Security -> 403
+    expect(
+      (await call(sessionAction, {
+        method: 'POST',
+        headers: { 'x-device-credential': tokT3 },
+        body: { action: 'tournament_chip_update', tournament_id: TOURN_UUID, entry_id: ENTRY_A_UUID, chip_count: 50000 },
+      })).statusCode
+    ).toBe(401);
+    expect(
+      (await call(sessionAction, {
+        method: 'POST',
+        headers: await staffHeader(CASHIER_A),
+        body: { action: 'tournament_chip_update', tournament_id: TOURN_UUID, entry_id: ENTRY_A_UUID, chip_count: 50000 },
+      })).statusCode
+    ).toBe(403);
+    expect(
+      (await call(sessionAction, {
+        method: 'POST',
+        headers: await staffHeader(SECURITY_A),
+        body: { action: 'tournament_chip_update', tournament_id: TOURN_UUID, entry_id: ENTRY_A_UUID, chip_count: 50000 },
+      })).statusCode
+    ).toBe(403);
+
+    // Eliminated entry -> 409 ENTRY_NOT_ACTIVE
+    const dealerHeaders = await staffHeader(DEALER_A);
+    const elimChip = await call(sessionAction, {
+      method: 'POST',
+      headers: dealerHeaders,
+      body: { action: 'tournament_chip_update', tournament_id: TOURN_UUID, entry_id: ENTRY_ELIM_UUID, chip_count: 50000 },
+    });
+    expect(elimChip.statusCode).toBe(409);
+    expect(elimChip.body.error.code).toBe('ENTRY_NOT_ACTIVE');
+
+    // Valid dealer update -> 200, writes metadata.chip_corrections + commander_audit_logs
+    const okChip = await call(sessionAction, {
+      method: 'POST',
+      headers: dealerHeaders,
+      body: { action: 'tournament_chip_update', tournament_id: TOURN_UUID, entry_id: ENTRY_A_UUID, chip_count: 42000 },
+    });
+    expect(okChip.statusCode).toBe(200);
+    const updatedEntry = db.tables.commander_tournament_entries.find((e) => e.id === ENTRY_A_UUID);
+    expect(updatedEntry.current_chips).toBe(42000);
+    expect(updatedEntry.metadata.chip_corrections).toHaveLength(1);
+    expect(updatedEntry.metadata.chip_corrections[0]).toMatchObject({ from: 0, to: 42000, delta: 42000 });
+    expect(db.tables.commander_audit_logs.some((l) => l.action === 'correct_chip_count' && l.target_id === ENTRY_A_UUID)).toBe(true);
+
+    // Closed tournament -> 409 TOURNAMENT_CLOSED
+    db.tables.commander_tournaments[0].status = 'completed';
+    const closedChip = await call(sessionAction, {
+      method: 'POST',
+      headers: dealerHeaders,
+      body: { action: 'tournament_chip_update', tournament_id: TOURN_UUID, entry_id: ENTRY_A_UUID, chip_count: 99999 },
+    });
+    expect(closedChip.statusCode).toBe(409);
+    expect(closedChip.body.error.code).toBe('TOURNAMENT_CLOSED');
+  });
+
+  it('Finding 5: strips PII from dealer/sessions & tables/by-number on device callers, and strips entry_id from tablet-data VIEW_PUBLIC', async () => {
+    const db = seedFullRoom();
+    db.tables.commander_table_sessions[0].table_number = 1;
+    db.tables.commander_table_sessions[0].seat_number = 4;
+    db.tables.commander_table_sessions[0].member_number = 'M-1005';
+    db.tables.commander_table_seats[0].member_id = MEMBER_CASH_UUID;
+    const tokT1 = mintTablet(VENUE_A, 1, 1);
+
+    // dealer/sessions device response strips member_id, member_number, time_balance_minutes
+    const devSessions = await call(dealerSessions, {
+      method: 'GET',
+      query: { table: '1' },
+      headers: { 'x-device-credential': tokT1 },
+    });
+    expect(devSessions.statusCode).toBe(200);
+    expect(devSessions.body.data.length).toBeGreaterThan(0);
+    for (const p of devSessions.body.data) {
+      expect(p).not.toHaveProperty('member_id');
+      expect(p).not.toHaveProperty('member_number');
+      expect(p).not.toHaveProperty('time_balance_minutes');
+    }
+
+    // Staff still gets member_id on dealer/sessions
+    const staffSessions = await call(dealerSessions, {
+      method: 'GET',
+      query: { table: '1' },
+      headers: await staffHeader(DEALER_A),
+    });
+    expect(staffSessions.statusCode).toBe(200);
+    expect(staffSessions.body.data.find((p) => p.seat_number === 4).member_id).toBe(MEMBER_CASH_UUID);
+
+    // tables/by-number cash table strips member_id on device
+    const byNumT1 = await call(tablesByNumber, {
+      method: 'GET',
+      query: { tableNumber: '1' },
+      headers: { 'x-device-credential': tokT1 },
+    });
+    expect(byNumT1.statusCode).toBe(200);
+    for (const s of byNumT1.body.data.seats) {
+      expect(s).not.toHaveProperty('member_id');
+      expect(s).not.toHaveProperty('member_number');
+      expect(s).not.toHaveProperty('time_balance_minutes');
+      expect(s).not.toHaveProperty('verified_by');
+    }
+
+    // tablet-data VIEW_PUBLIC (anonymous) strips entry_id AND verified_by on tournament table
+    const pubT3 = await call(tabletData, {
+      method: 'GET',
+      query: { table: '3', venue_id: String(VENUE_A) },
+      headers: {},
+    });
+    expect(pubT3.statusCode).toBe(200);
+    expect(pubT3.body.data.access).toBe('public');
+    expect(pubT3.body.data.players).toHaveLength(2);
+    for (const p of pubT3.body.data.players) {
+      expect(p).not.toHaveProperty('entry_id');
+      expect(p).not.toHaveProperty('verified_by');
+    }
+    expect(JSON.stringify(pubT3.body)).not.toContain(ENTRY_A_UUID);
+  });
+
+  it('Finding 6: hand-for-hand refuses table_complete when H4H is inactive (409), refuses non-tournament cash table (403), and audits valid table_complete', async () => {
+    const db = seedFullRoom();
+    const tokT3 = mintTablet(VENUE_A, 3, 1);
+    const tokT1 = mintTablet(VENUE_A, 1, 1);
+
+    // H4H not active -> 409 H4H_NOT_ACTIVE and NEVER activates clock_state.hand_for_hand!
+    const inactiveRes = await call(handForHand, {
+      method: 'POST',
+      query: { id: TOURN_UUID },
+      headers: { 'x-device-credential': tokT3 },
+      body: { action: 'table_complete', table_number: 3 },
+    });
+    expect(inactiveRes.statusCode).toBe(409);
+    expect(inactiveRes.body.error.code).toBe('H4H_NOT_ACTIVE');
+    expect(db.tables.commander_tournaments[0].settings?.clock_state?.hand_for_hand).toBeFalsy();
+
+    // Start H4H as floor director
+    const started = await call(handForHand, {
+      method: 'POST',
+      query: { id: TOURN_UUID },
+      headers: await staffHeader(FLOOR_A),
+      body: { action: 'start' },
+    });
+    expect(started.statusCode).toBe(200);
+
+    // Cash Table 1 device attempting table_complete -> 403 TABLE_NOT_IN_TOURNAMENT, NOT injected into active_tables!
+    const cashTblRes = await call(handForHand, {
+      method: 'POST',
+      query: { id: TOURN_UUID },
+      headers: { 'x-device-credential': tokT1 },
+      body: { action: 'table_complete', table_number: 1 },
+    });
+    expect(cashTblRes.statusCode).toBe(403);
+    expect(cashTblRes.body.error.code).toBe('TABLE_NOT_IN_TOURNAMENT');
+    expect(db.tables.commander_tournaments[0].settings.hand_for_hand_state.active_tables).toEqual([3, 4]);
+
+    // Valid Table 3 table_complete writes an audit log entry
+    const okRes = await call(handForHand, {
+      method: 'POST',
+      query: { id: TOURN_UUID },
+      headers: { 'x-device-credential': tokT3 },
+      body: { action: 'table_complete', table_number: 3 },
+    });
+    expect(okRes.statusCode).toBe(200);
+    expect(db.tables.commander_audit_logs.some((l) => l.action === 'hand_for_hand_table_complete')).toBe(true);
+  });
+
+  it('Finding 7: verify.js rejects closed tournaments, alternate/bagged entries, unseated device claims, and unassigned tables; floor-view refuses cash-table device and strips admin settings', async () => {
+    const db = seedFullRoom();
+    db.tables.commander_tournaments[0].settings = {
+      clock_state: { isRunning: true },
+      clock_color: '#1877F2',
+      secret_admin_webhook: 'https://internal.example.invalid/hook',
+      internal_notes: 'VIP comp override',
+    };
+    const tokT3 = mintTablet(VENUE_A, 3, 1);
+    const tokT1 = mintTablet(VENUE_A, 1, 1);
+    const dealerHeaders = await staffHeader(DEALER_A);
+
+    // floor-view refuses cash-table device (Table 1 not assigned to TOURN_UUID) -> 403 TABLE_MISMATCH
+    const badFloor = await call(floorView, {
+      method: 'GET',
+      query: { id: TOURN_UUID },
+      headers: { 'x-device-credential': tokT1 },
+    });
+    expect(badFloor.statusCode).toBe(403);
+    expect(badFloor.body.error.code).toBe('TABLE_MISMATCH');
+
+    // floor-view for assigned Table 3 device strips arbitrary admin keys from tournament.settings
+    const goodFloor = await call(floorView, {
+      method: 'GET',
+      query: { id: TOURN_UUID },
+      headers: { 'x-device-credential': tokT3 },
+    });
+    expect(goodFloor.statusCode).toBe(200);
+    expect(goodFloor.body.data.tournament.settings.clock_color).toBe('#1877F2');
+    expect(goodFloor.body.data.tournament.settings.secret_admin_webhook).toBeUndefined();
+    expect(goodFloor.body.data.tournament.settings.internal_notes).toBeUndefined();
+
+    // verify.js: device CANNOT claim unseated entry -> 409 SEAT_NOT_ASSIGNED
+    const unseatedDev = await call(verifyEntry, {
+      method: 'POST',
+      query: { id: TOURN_UUID, entryId: ENTRY_UNSEATED_UUID },
+      headers: { 'x-device-credential': tokT3 },
+      body: { table_number: 3, seat_number: 6 },
+    });
+    expect(unseatedDev.statusCode).toBe(409);
+    expect(unseatedDev.body.error.code).toBe('SEAT_NOT_ASSIGNED');
+
+    // verify.js: staff attempting to verify unseated entry onto unassigned cash Table 1 -> 403 TABLE_NOT_IN_TOURNAMENT
+    const badTblStaff = await call(verifyEntry, {
+      method: 'POST',
+      query: { id: TOURN_UUID, entryId: ENTRY_UNSEATED_UUID },
+      headers: dealerHeaders,
+      body: { table_number: 1, seat_number: 6 },
+    });
+    expect(badTblStaff.statusCode).toBe(403);
+    expect(badTblStaff.body.error.code).toBe('TABLE_NOT_IN_TOURNAMENT');
+
+    // verify.js: rejects 'alternate' and 'bagged' statuses with 409 ENTRY_NOT_VERIFIABLE
+    db.tables.commander_tournament_entries.push({
+      id: '22222222-2222-4222-8222-222222222212',
+      tournament_id: TOURN_UUID,
+      player_name: 'Alt Al',
+      table_number: 3,
+      seat_number: 7,
+      status: 'alternate',
+      metadata: {},
+    });
+    expect(
+      (await call(verifyEntry, {
+        method: 'POST',
+        query: { id: TOURN_UUID, entryId: '22222222-2222-4222-8222-222222222212' },
+        headers: dealerHeaders,
+        body: {},
+      })).statusCode
+    ).toBe(409);
+    db.tables.commander_tournament_entries.at(-1).status = 'bagged';
+    expect(
+      (await call(verifyEntry, {
+        method: 'POST',
+        query: { id: TOURN_UUID, entryId: '22222222-2222-4222-8222-222222222212' },
+        headers: dealerHeaders,
+        body: {},
+      })).statusCode
+    ).toBe(409);
+
+    // verify.js: closed tournament -> 409 TOURNAMENT_CLOSED
+    db.tables.commander_tournaments[0].status = 'completed';
+    const closedVer = await call(verifyEntry, {
+      method: 'POST',
+      query: { id: TOURN_UUID, entryId: ENTRY_A_UUID },
+      headers: dealerHeaders,
+      body: {},
+    });
+    expect(closedVer.statusCode).toBe(409);
+    expect(closedVer.body.error.code).toBe('TOURNAMENT_CLOSED');
+  });
+
+  it('Finding 8: register.js catches cross-channel walk-in/QR double-registration, enforces daily spend limits via hydrated member.user_id, and blocks member_id-scoped self-exclusions', async () => {
+    const db = seedFullRoom();
+    const mgrHeaders = await staffHeader(MANAGER_A);
+
+    // 1. Cross-channel duplicate: Bob is live as walk-in (player_id: null, metadata.member_id: MEMBER_BOB_UUID).
+    // Now link Bob to a user_id and scan his QR -> BOTH player_id & venueMemberId exist, MUST still catch 400 ALREADY_REGISTERED!
+    const bob = db.tables.commander_members.find((m) => m.id === MEMBER_BOB_UUID);
+    bob.user_id = '44444444-4444-4444-8444-444444444402';
+    const crossDupQr = await call(registerTournament, {
+      method: 'POST',
+      query: { id: TOURN_UUID },
+      headers: mgrHeaders,
+      body: { qr_code: 'CMD-101-BOB', payment_method: 'cash' },
+    });
+    expect(crossDupQr.statusCode).toBe(400);
+    expect(crossDupQr.body.error.code).toBe('ALREADY_REGISTERED');
+
+    // 2. Walk-in with member_id hydrates member.user_id BEFORE spending limit gate -> 403 LIMIT_EXCEEDED!
+    db.tables.commander_spending_limits.push({
+      id: 'lim-cash-1',
+      player_id: USER_CASH_UUID,
+      daily_limit: 50,
+    });
+    const limWalkIn = await call(registerTournament, {
+      method: 'POST',
+      query: { id: TOURN_UUID },
+      headers: mgrHeaders,
+      body: { member_id: MEMBER_CASH_UUID, player_name: 'Cash Carter', payment_method: 'cash' },
+    });
+    expect(limWalkIn.statusCode).toBe(403);
+    expect(limWalkIn.body.error.code).toBe('LIMIT_EXCEEDED');
+
+    // 3. Walk-in with member_id who has a commander_self_exclusions row keyed on member_id -> 403 SELF_EXCLUDED!
+    db.tables.commander_self_exclusions.push({
+      id: 'ex-wendy-member',
+      venue_id: VENUE_A,
+      member_id: MEMBER_WALKUP_UUID,
+      player_id: null,
+      scope: 'venue',
+      exclusion_type: 'permanent',
+      exclusion_status: 'active',
+      lifted_at: null,
+      expires_at: null,
+    });
+    const exclWalkIn = await call(registerTournament, {
+      method: 'POST',
+      query: { id: TOURN_UUID },
+      headers: mgrHeaders,
+      body: { member_id: MEMBER_WALKUP_UUID, player_name: 'Walkup Wendy', payment_method: 'cash' },
+    });
+    expect(exclWalkIn.statusCode).toBe(403);
+    expect(exclWalkIn.body.error.code).toBe('SELF_EXCLUDED');
+  });
+
+  it('Finding 9.2: resolveTableTabletCaller fails closed on missing device.kind and propagates 503/401 staffError without running guardStaff bridge', async () => {
+    const makeMockRes = () => ({
+      statusCode: 200,
+      headers: {},
+      body: null,
+      headersSent: false,
+      setHeader(k, v) { this.headers[k] = v; },
+      status(c) { this.statusCode = c; return this; },
+      json(b) { this.body = b; this.headersSent = true; return this; },
+    });
+
+    // Missing device.kind -> 403 TABLE_MISMATCH
+    const resKind = makeMockRes();
+    const outKind = await resolveTableTabletCaller(
+      { headers: { 'x-device-credential': 'tok' } },
+      resKind,
+      harness.client(),
+      {
+        resolveFloorCallerImpl: async () => ({
+          kind: 'device',
+          venue_id: VENUE_A,
+          device: { table_number: 3, venue_id: VENUE_A }, // kind missing!
+        }),
+      }
+    );
+    expect(outKind.ok).toBe(false);
+    expect(resKind.statusCode).toBe(403);
+    expect(resKind.body.error.code).toBe('TABLE_MISMATCH');
+
+    // 503 staffError propagated verbatim without calling guardStaff bridge
+    const bridgeSpy = vi.fn(async () => ({ id: 'should-not-run', venue_id: VENUE_A }));
+    const res503 = makeMockRes();
+    const out503 = await resolveTableTabletCaller(
+      { headers: { 'x-staff-session': '{}' } },
+      res503,
+      harness.client(),
+      {
+        resolveFloorCallerImpl: async () => ({
+          kind: 'none',
+          staffError: { status: 503, code: 'SESSION_CHECK_UNAVAILABLE', message: 'DB unavailable' },
+        }),
+        guardStaffImpl: bridgeSpy,
+      }
+    );
+    expect(out503.ok).toBe(false);
+    expect(bridgeSpy).not.toHaveBeenCalled();
+    expect(res503.statusCode).toBe(503);
+    expect(res503.body.error.code).toBe('SESSION_CHECK_UNAVAILABLE');
+  });
+
+  it('Finding 9.3: seat-change blocks fabricated players on device (409), deduplicates (from_table, from_seat, request_kind), and caps active requests per table at 12 (429)', async () => {
+    const db = seedFullRoom();
+    const tokT1 = mintTablet(VENUE_A, 1, 1);
+
+    // Fabricated player not seated at Table 1 -> 409 PLAYER_NOT_SEATED
+    const ghost = await call(seatChange, {
+      method: 'POST',
+      headers: { 'x-device-credential': tokT1 },
+      body: { from_table: 1, from_seat: 5, player_name: 'Ghost Spammer', request_kind: 'seat_change' },
+    });
+    expect(ghost.statusCode).toBe(409);
+    expect(ghost.body.code).toBe('PLAYER_NOT_SEATED');
+
+    // Seated player Early Bird at seat 1 succeeds; a second request for same seat/kind with different spelling deduplicates
+    const first = await call(seatChange, {
+      method: 'POST',
+      headers: { 'x-device-credential': tokT1 },
+      body: { from_table: 1, from_seat: 1, player_name: 'Early Bird', request_kind: 'seat_change' },
+    });
+    expect(first.statusCode).toBe(201);
+
+    const dupSeat = await call(seatChange, {
+      method: 'POST',
+      headers: await staffHeader(DEALER_A),
+      body: { from_table: 1, from_seat: 1, player_name: 'Different Label Same Seat', request_kind: 'seat_change' },
+    });
+    expect(dupSeat.statusCode).toBe(200);
+    expect(dupSeat.body.duplicate).toBe(true);
+
+    // Seed 12 waiting requests on Table 1 -> 13th is refused 429 TABLE_QUEUE_FULL
+    db.tables.commander_venue_settings[0].desk_customization.tc_config.table_changes = Array.from({ length: 12 }, (_, idx) => ({
+      id: `tc-cap-${idx}`,
+      from_table: 1,
+      from_seat: null,
+      player_name: `Player ${idx}`,
+      request_kind: 'table_change',
+      status: 'waiting',
+    }));
+    const capped = await call(seatChange, {
+      method: 'POST',
+      headers: { 'x-device-credential': tokT1 },
+      body: { from_table: 1, from_seat: 1, player_name: 'Early Bird', request_kind: 'table_change' },
+    });
+    expect(capped.statusCode).toBe(429);
+    expect(capped.body.code).toBe('TABLE_QUEUE_FULL');
   });
 });

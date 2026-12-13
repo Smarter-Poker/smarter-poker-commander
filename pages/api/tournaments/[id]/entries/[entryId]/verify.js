@@ -34,7 +34,7 @@ function getSupabase() {
   return _supabase;
 }
 
-const NON_VERIFIABLE_STATUSES = new Set(['eliminated', 'cancelled', 'winner', 'cashed']);
+const VERIFIABLE_STATUSES = new Set(LIVE_SEAT_STATUSES);
 const ENTRY_SELECT =
   'id, tournament_id, player_id, player_name, table_number, seat_number, current_chips, status, metadata, rebuy_count, addon_taken';
 
@@ -109,6 +109,13 @@ export default async function handler(req, res) {
       });
     }
 
+    if (['completed', 'cancelled'].includes(tournament.status)) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'TOURNAMENT_CLOSED', message: 'Cannot Verify Players In A Closed Tournament' },
+      });
+    }
+
     if (!entry) {
       return res.status(404).json({
         success: false,
@@ -124,16 +131,23 @@ export default async function handler(req, res) {
       ? Number(body.seat_number)
       : null;
 
-    const finalTable = entry.table_number != null ? Number(entry.table_number) : bodyTable;
-    const finalSeat = entry.seat_number != null ? Number(entry.seat_number) : bodySeat;
-
-    // Device credentials are strictly locked to their own table.
+    // Device credentials can ONLY verify entries already assigned to their own table.
+    // Unseated entries cannot be claimed via verify by a paired table device.
     if (caller.access === 'device') {
-      if (denyWrongDeviceTable(res, caller, finalTable)) return;
+      if (entry.table_number == null || entry.seat_number == null) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'SEAT_NOT_ASSIGNED',
+            message: 'Player Must Be Assigned A Table And Seat Before Tablet Verification',
+          },
+        });
+      }
+      if (denyWrongDeviceTable(res, caller, entry.table_number)) return;
       if (bodyTable != null && denyWrongDeviceTable(res, caller, bodyTable)) return;
     }
 
-    if (NON_VERIFIABLE_STATUSES.has(entry.status)) {
+    if (!VERIFIABLE_STATUSES.has(entry.status)) {
       return res.status(409).json({
         success: false,
         error: {
@@ -142,6 +156,9 @@ export default async function handler(req, res) {
         },
       });
     }
+
+    const finalTable = entry.table_number != null ? Number(entry.table_number) : bodyTable;
+    const finalSeat = entry.seat_number != null ? Number(entry.seat_number) : bodySeat;
 
     if (
       !Number.isInteger(finalTable) ||
@@ -157,6 +174,50 @@ export default async function handler(req, res) {
           message: 'A Valid Table Number And Seat Number (1 To 12) Are Required To Verify',
         },
       });
+    }
+
+    // Confirm finalTable is actually assigned to this tournament.
+    const { data: assignedTable, error: assignedTableErr } = await supabase
+      .from('commander_tables')
+      .select('id')
+      .eq('venue_id', tournament.venue_id)
+      .eq('tournament_id', tournamentId)
+      .eq('table_number', finalTable)
+      .maybeSingle();
+    if (assignedTableErr) {
+      console.error('[tournaments/entries/verify] table assignment lookup failed:', assignedTableErr.message || assignedTableErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Tournament Table Assignment' },
+      });
+    }
+    if (!assignedTable) {
+      let mustReject = caller.access === 'device';
+      if (!mustReject) {
+        const { data: anyAssigned, error: anyAssignedErr } = await supabase
+          .from('commander_tables')
+          .select('id')
+          .eq('venue_id', tournament.venue_id)
+          .eq('tournament_id', tournamentId)
+          .limit(1);
+        if (anyAssignedErr) {
+          console.error('[tournaments/entries/verify] tournament tables lookup failed:', anyAssignedErr.message || anyAssignedErr);
+          return res.status(500).json({
+            success: false,
+            error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Tournament Table Assignment' },
+          });
+        }
+        mustReject = Array.isArray(anyAssigned) && anyAssigned.length > 0;
+      }
+      if (mustReject) {
+        return res.status(403).json({
+          success: false,
+          error: {
+            code: 'TABLE_NOT_IN_TOURNAMENT',
+            message: 'Table Is Not Assigned To This Tournament',
+          },
+        });
+      }
     }
 
     // Idempotent fast path: already active and stamped verified_at at this seat.

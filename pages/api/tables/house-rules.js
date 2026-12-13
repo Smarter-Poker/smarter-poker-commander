@@ -143,14 +143,15 @@ export default async function handler(req, res) {
     }
 
     const supabase = getSupabase();
-    const caller = await resolveTableTabletCaller(req, res, supabase);
+    const caller = await resolveTableTabletCaller(req, res, supabase, {
+      allowDevice: req.method === 'GET',
+    });
     if (!caller.ok) return;
 
     // Route audit 2026-12-10 (CMD-G): a table's live rules (straddle, bomb
     // pots, run it twice) are set from the dealer and table tablets and the
-    // floor. A cashier or security session cannot change them. Paired table
-    // tablets are bound to their own table below.
-    if (req.method === 'POST' && caller.access === 'staff') {
+    // floor (staff session only). A cashier or security session cannot change them.
+    if (req.method === 'POST') {
       if (denyUnlessRole(res, caller.staff, TABLE_HOUSE_RULE_ROLES, 'Changing Table House Rules')) return;
     }
 

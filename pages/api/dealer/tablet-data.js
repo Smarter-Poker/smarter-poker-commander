@@ -67,7 +67,7 @@ export function shapePlayerForView(player, view) {
     }
     const { member_id: _mid, member_number: _mn, ...deviceView } = player;
     if (view === VIEW_DEVICE) return deviceView;
-    const { verified_by: _vb, ...publicView } = deviceView;
+    const { verified_by: _vb, entry_id: _eid, ...publicView } = deviceView;
     return {
         ...publicView,
         // No row id for a stranger: a stable per-seat key keeps list rendering steady.

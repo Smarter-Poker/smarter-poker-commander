@@ -15,7 +15,6 @@ import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 import {
   resolveTableTabletCaller,
-  denyWrongDeviceTable,
   isTournamentTableRow,
   broadcastTableSync,
 } from '../../../../../src/lib/commander/tableTabletAuth';
@@ -32,7 +31,7 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: STAFF session OR table-locked paired device credential
+// Auth: STAFF - requires valid staff session
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -45,7 +44,7 @@ export default async function handler(req, res) {
     }
 
     const supabase = getSupabase();
-    const caller = await resolveTableTabletCaller(req, res, supabase);
+    const caller = await resolveTableTabletCaller(req, res, supabase, { allowDevice: false });
     if (!caller.ok) return;
 
     const { id } = req.query;
@@ -89,7 +88,6 @@ export default async function handler(req, res) {
       // 2026-12-08 (F3.10): this compared only when BOTH sides had a venue, so
       // a session row with no venue was open to every room's staff.
       if (denyCrossVenue(res, { venue_id: caller.venueId }, session, 'Table Session')) return;
-      if (denyWrongDeviceTable(res, caller, session.table_number)) return;
 
       // TOURNAMENT GUARD: Never add time to tournament sessions
       const { data: tableRow, error: tableErr } = await supabase
@@ -129,9 +127,40 @@ export default async function handler(req, res) {
       const timeRemaining = Math.max(0, totalAllocatedSeconds - elapsedSeconds);
 
       // Deduct from member's prepaid balance if available.
-      // CRITICAL FINANCIAL FIX: if commander_adjust_member_balances fails with
-      // any non-P0001/P0002 error (or throws), immediately roll back the added
-      // session minutes (-requestedMinutes) so no free time is granted on error.
+      // CRITICAL FINANCIAL FIX:
+      //  - On P0001 (insufficient prepaid balance), ONLY fall back to cash_at_table
+      //    when staff explicitly passes allow_cash_at_table: true or
+      //    payment_method: 'cash_at_table' (and record a commander_audit_logs entry).
+      //    Otherwise immediately roll back the added session minutes and refuse 400.
+      //  - On P0002 or any other balance deduction error, immediately roll back the
+      //    added session minutes (-requestedMinutes) so no free time is ever minted.
+      const allowCashAtTable =
+        req.body?.allow_cash_at_table === true || req.body?.payment_method === 'cash_at_table';
+      const rollbackAddedMinutes = async (reasonErr) => {
+        let rollbackFailed = false;
+        try {
+          const { error: rollbackErr } = await supabase
+            .rpc('commander_adjust_session_added_minutes', {
+              p_session_id: id,
+              p_delta: -requestedMinutes,
+            });
+          if (rollbackErr) {
+            rollbackFailed = true;
+            console.error('[CRITICAL][dealer/sessions/add-time] balance deduction failed AND session minutes rollback failed:', {
+              session_id: id,
+              member_id: session.member_id,
+              minutes: requestedMinutes,
+              deduct_error: reasonErr?.message || reasonErr,
+              rollback_error: rollbackErr.message || rollbackErr,
+            });
+          }
+        } catch (rbThrown) {
+          rollbackFailed = true;
+          console.error('[CRITICAL][dealer/sessions/add-time] session minutes rollback threw:', rbThrown?.message || rbThrown);
+        }
+        return rollbackFailed;
+      };
+
       let paymentMethod = 'cash_at_table';
       if (session.member_id) {
         let deductError = null;
@@ -151,28 +180,65 @@ export default async function handler(req, res) {
 
         if (!deductError) {
           paymentMethod = 'from_balance';
-        } else if (deductError.code !== 'P0001' && deductError.code !== 'P0002') {
-          let rollbackFailed = false;
+        } else if (deductError.code === 'P0001') {
+          if (!allowCashAtTable) {
+            const rollbackFailed = await rollbackAddedMinutes(deductError);
+            return res.status(400).json({
+              success: false,
+              code: 'INSUFFICIENT_TIME_BALANCE',
+              error: 'Insufficient Prepaid Time Balance',
+              ...(rollbackFailed ? { rollback_failed: true } : {}),
+            });
+          }
+          paymentMethod = 'cash_at_table';
           try {
-            const { error: rollbackErr } = await supabase
-              .rpc('commander_adjust_session_added_minutes', {
-                p_session_id: id,
-                p_delta: -requestedMinutes,
-              });
-            if (rollbackErr) {
-              rollbackFailed = true;
-              console.error('[CRITICAL][dealer/sessions/add-time] balance deduction failed AND session minutes rollback failed:', {
-                session_id: id,
+            let safeStaffId = null;
+            let safeUserId = caller.staff?.user_id || caller.staff?.linked_user_id || null;
+            if (caller.staffId) {
+              const { data: staffRow, error: staffLookupErr } = await supabase
+                .from('commander_staff')
+                .select('id')
+                .eq('id', caller.staffId)
+                .maybeSingle();
+              if (!staffLookupErr && staffRow?.id) safeStaffId = staffRow.id;
+              else if (!safeUserId) safeUserId = caller.staffId;
+            }
+            const { error: auditErr } = await supabase.from('commander_audit_logs').insert({
+              venue_id: session.venue_id,
+              staff_id: safeStaffId,
+              user_id: safeUserId,
+              actor_type: 'staff',
+              actor_name: caller.label,
+              action: 'time_added_cash_at_table',
+              action_category: 'table',
+              target_type: 'commander_table_sessions',
+              target_id: String(id),
+              target_name: session.player_name || null,
+              metadata: {
+                category_detail: 'billing',
                 member_id: session.member_id,
                 minutes: requestedMinutes,
-                deduct_error: deductError.message || deductError,
-                rollback_error: rollbackErr.message || rollbackErr,
-              });
+                table_number: session.table_number,
+                seat_number: session.seat_number,
+                payment_method: 'cash_at_table',
+              },
+            });
+            if (auditErr) {
+              console.warn('[dealer/sessions/add-time] cash_at_table audit warning:', auditErr.message || auditErr);
             }
-          } catch (rbThrown) {
-            rollbackFailed = true;
-            console.error('[CRITICAL][dealer/sessions/add-time] session minutes rollback threw:', rbThrown?.message || rbThrown);
+          } catch (auditThrown) {
+            console.warn('[dealer/sessions/add-time] cash_at_table audit exception:', auditThrown?.message || auditThrown);
           }
+        } else if (deductError.code === 'P0002') {
+          const rollbackFailed = await rollbackAddedMinutes(deductError);
+          return res.status(404).json({
+            success: false,
+            code: 'MEMBER_NOT_FOUND',
+            error: 'Member Not Found For Time Deduction',
+            ...(rollbackFailed ? { rollback_failed: true } : {}),
+          });
+        } else {
+          const rollbackFailed = await rollbackAddedMinutes(deductError);
           return res.status(500).json({
             success: false,
             error: 'Failed To Charge Member Balance For Added Time',
@@ -188,7 +254,8 @@ export default async function handler(req, res) {
             member_id: session.member_id,
             minutes_purchased: requestedMinutes,
             payment_method: paymentMethod,
-            purchased_by: caller.access === 'device' ? 'tablet' : 'dealer'
+            purchased_by: 'dealer',
+            created_at: now.toISOString(),
           });
         if (purchaseLogError) {
           console.error('[dealer/add-time] FAILED to record time purchase - time was added but no ledger row was written:', {

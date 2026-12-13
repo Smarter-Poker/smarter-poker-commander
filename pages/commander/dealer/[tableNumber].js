@@ -16,7 +16,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, ShieldOff, Timer, Plus, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Users, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand, Radio, Wifi, WifiOff, MessageSquare } from 'lucide-react';
+import { AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, ShieldOff, Timer, Plus, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Users, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand, Radio, Wifi, WifiOff, MessageSquare, Delete } from 'lucide-react';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { startNfcScan, isWebNfcSupported, parseCardPayload } from '../../../src/lib/commander/nfcReader';
 import {
@@ -168,6 +168,9 @@ export default function DealerTablet() {
   const [currentDealer, setCurrentDealer] = useState(null); // { name, started_at, rotation_id }
   const [dealerPushMenu, setDealerPushMenu] = useState(false);
   const [screenLocked, setScreenLocked] = useState(false);
+  const [unlockPin, setUnlockPin] = useState('');
+  const [unlockPinError, setUnlockPinError] = useState('');
+  const [unlockPinBusy, setUnlockPinBusy] = useState(false);
   const [dealerScanMode, setDealerScanMode] = useState(false); // true when scanning for dealer (not player)
   const [tournamentPlayerScanMode, setTournamentPlayerScanMode] = useState(false);
   const [verifyingEntryId, setVerifyingEntryId] = useState('');
@@ -1516,6 +1519,7 @@ export default function DealerTablet() {
       });
       const json = await readJson(res);
       if (res.ok && json?.success !== false) {
+        clearKioskPinHandoff();
         router.push('/commander/poker-room');
       } else {
         setToast({ type: 'error', text: apiMessage(json, 'Close Table Failed.') });
@@ -1529,6 +1533,78 @@ export default function DealerTablet() {
     if (queryVenue) return queryVenue;
     if (venueId) return venueId;
     try { return JSON.parse(getStaffSession() || '{}').venue_id || ''; } catch { return ''; }
+  };
+
+  const clearKioskPinHandoff = () => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (window.sessionStorage.getItem('commander_kiosk_pin_handoff') === '1') {
+        window.localStorage.removeItem('commander_staff');
+        window.sessionStorage.removeItem('commander_kiosk_pin_handoff');
+      }
+    } catch { /* ignore unavailable storage */ }
+  };
+
+  const handleExitDealer = () => {
+    clearKioskPinHandoff();
+    router.push('/commander/poker-room');
+  };
+
+  const verifyUnlockPin = async () => {
+    if (!unlockPin || unlockPin.length !== 4) {
+      setUnlockPinError('Enter 4-Digit Staff PIN');
+      return;
+    }
+    const vid = resolveVenueId();
+    if (!vid) {
+      setUnlockPinError('Venue Not Loaded Yet');
+      return;
+    }
+    setUnlockPinBusy(true);
+    setUnlockPinError('');
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      const staffSess = getStaffSession();
+      if (staffSess) headers['x-staff-session'] = staffSess;
+      const res = await fetch('/api/commander/staff/verify-pin', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          venue_id: vid,
+          pin_code: unlockPin,
+          purpose: 'override',
+        }),
+      });
+      const json = await readJson(res);
+      const payload = apiData(json);
+      const verifiedStaff = payload?.staff || payload?.session || null;
+      if (res.ok && json?.success && verifiedStaff) {
+        if (typeof window !== 'undefined') {
+          try {
+            if (window.sessionStorage.getItem('commander_kiosk_pin_handoff') === '1' || !window.localStorage.getItem('commander_staff')) {
+              const persistedStaff = {
+                ...verifiedStaff,
+                auth_type: verifiedStaff.auth_type || 'pin',
+                pin_verified: true,
+                ...(payload?.permissions ? { permissions: payload.permissions } : {}),
+              };
+              window.localStorage.setItem('commander_staff', JSON.stringify(persistedStaff));
+              window.sessionStorage.setItem('commander_kiosk_pin_handoff', '1');
+            }
+          } catch { /* ignore unavailable storage */ }
+        }
+        setScreenLocked(false);
+        setUnlockPin('');
+        setUnlockPinError('');
+      } else {
+        setUnlockPin('');
+        setUnlockPinError(apiMessage(json, 'Invalid Staff PIN'));
+      }
+    } catch {
+      setUnlockPinError('Network Error - Try Again');
+    } finally {
+      setUnlockPinBusy(false);
+    }
   };
 
   const requestFloor = async () => {
@@ -1967,11 +2043,96 @@ export default function DealerTablet() {
         )}
 
         {screenLocked && (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-40 bg-black/80 flex items-center justify-center" onClick={() => setScreenLocked(false)}>
-            <div className="text-center">
-              <Lock className="w-16 h-16 text-[#BDD0E2] mx-auto mb-4" />
-              <p className="text-xl font-bold text-white mb-2">Screen Locked</p>
-              <p className="text-sm text-[#BDD0E2]">Tap Anywhere To Unlock</p>
+          <div role="dialog" aria-modal="true" aria-label="Screen Locked - Enter Staff PIN" className="fixed inset-0 z-[60] bg-black/90 flex items-center justify-center p-5"
+            onKeyDown={(e) => {
+              if (/^[0-9]$/.test(e.key) && unlockPin.length < 4 && !unlockPinBusy) {
+                setUnlockPin((v) => v + e.key);
+                setUnlockPinError('');
+              } else if (e.key === 'Backspace' && !unlockPinBusy) {
+                setUnlockPin((v) => v.slice(0, -1));
+                setUnlockPinError('');
+              } else if (e.key === 'Enter' && unlockPin.length === 4 && !unlockPinBusy) {
+                verifyUnlockPin();
+              }
+            }}
+          >
+            <div className="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-xs w-full space-y-4">
+              <div className="text-center">
+                <Lock className="w-10 h-10 text-[#F2F7FF] mx-auto mb-2" aria-hidden="true" />
+                <h2 className="text-xl font-bold text-white">Screen Locked</h2>
+                <p className="text-xs text-[#BDD0E2] mt-1">Enter Staff 4-Digit PIN To Unlock</p>
+              </div>
+
+              <div className="flex justify-center gap-2.5" aria-label="PIN Progress">
+                {[0, 1, 2, 3].map((i) => (
+                  <div
+                    key={i}
+                    className={`w-10 h-12 rounded-xl border-2 flex items-center justify-center ${
+                      unlockPin.length > i ? 'bg-[#0C55C0] border-[#1054AE]' : 'bg-[#040D18] border-[#445E77]'
+                    }`}
+                  >
+                    {unlockPin.length > i && <div className="w-3 h-3 rounded-full bg-white" />}
+                  </div>
+                ))}
+              </div>
+
+              {unlockPinError && (
+                <p role="alert" className="text-xs font-semibold text-[#EF4444] text-center">{unlockPinError}</p>
+              )}
+
+              <div className="grid grid-cols-3 gap-2">
+                {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
+                  <SatinButton
+                    variant="secondary"
+                    key={d}
+                    type="button"
+                    disabled={unlockPinBusy}
+                    onClick={() => { if (unlockPin.length < 4) { setUnlockPin((v) => v + d); setUnlockPinError(''); } }}
+                    className="py-3 rounded-xl border border-[#445E77] text-white text-xl font-bold"
+                  >
+                    {d}
+                  </SatinButton>
+                ))}
+                <SatinButton
+                  variant="danger"
+                  type="button"
+                  disabled={unlockPinBusy}
+                  onClick={() => { setUnlockPin(''); setUnlockPinError(''); }}
+                  className="py-3 rounded-xl border border-[#445E77] text-[#EF4444] text-xs font-bold"
+                >
+                  Clear
+                </SatinButton>
+                <SatinButton
+                  variant="secondary"
+                  type="button"
+                  disabled={unlockPinBusy}
+                  onClick={() => { if (unlockPin.length < 4) { setUnlockPin((v) => v + '0'); setUnlockPinError(''); } }}
+                  className="py-3 rounded-xl border border-[#445E77] text-white text-xl font-bold"
+                >
+                  0
+                </SatinButton>
+                <SatinButton
+                  variant="secondary"
+                  type="button"
+                  aria-label="Backspace"
+                  disabled={unlockPinBusy}
+                  onClick={() => { setUnlockPin((v) => v.slice(0, -1)); setUnlockPinError(''); }}
+                  className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] flex items-center justify-center"
+                >
+                  <Delete className="w-5 h-5" />
+                </SatinButton>
+              </div>
+
+              <SatinButton
+                variant="primary"
+                type="button"
+                onClick={verifyUnlockPin}
+                disabled={unlockPinBusy || unlockPin.length !== 4}
+                className="w-full py-3 rounded-xl text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-1.5"
+              >
+                {unlockPinBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Unlock className="w-4 h-4" />}
+                Unlock Screen
+              </SatinButton>
             </div>
           </div>
         )}
@@ -2187,7 +2348,13 @@ export default function DealerTablet() {
                 {currentDealer ? currentDealer.name?.split(' ')[0] : 'Scan Dealer'}
               </SatinButton>
               {/* Lock Screen Button - in dealer position */}
-              <SatinButton variant={screenLocked ? 'danger' : 'secondary'} onClick={() => setScreenLocked(!screenLocked)}
+              <SatinButton variant={screenLocked ? 'danger' : 'secondary'} onClick={() => {
+                if (!screenLocked) {
+                  setUnlockPin('');
+                  setUnlockPinError('');
+                  setScreenLocked(true);
+                }
+              }}
                 className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 select-none ${screenLocked ? 'border border-[#EF4444]/40 text-[#EF4444]' : 'border border-[#5A7590]/40 text-[#9FB3C8]'}`}>
                 {screenLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
                 {screenLocked ? 'Locked' : 'Lock'}
@@ -2614,7 +2781,7 @@ export default function DealerTablet() {
             }} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-xs font-medium flex items-center justify-center gap-1 active:bg-[#1B3753]"><RotateCcw className="w-3.5 h-3.5" /> Reset</SatinButton>
             <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('time_collection', 'Time Collection')} disabled={quickCallBusy !== ''}
               className="flex-1 py-2.5 rounded-lg text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#1B3753] disabled:opacity-50"><Clock className="w-3.5 h-3.5" /> Time Collect</SatinButton>
-            <SatinButton variant="secondary" onClick={() => router.push('/commander/poker-room')} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-xs font-medium active:bg-[#1B3753]">Exit</SatinButton>
+            <SatinButton variant="secondary" onClick={handleExitDealer} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-xs font-medium active:bg-[#1B3753]">Exit</SatinButton>
           </div>
         </div>
 
@@ -3354,6 +3521,7 @@ export default function DealerTablet() {
                 onClick={() => {
                   clearDeviceCredential(effectiveVenueId, tableNumber);
                   clearRevokedState();
+                  clearKioskPinHandoff();
                   router.push('/commander/table-tablets').catch(() => {});
                 }}
                 style={{ minHeight: 48, width: '100%' }}

@@ -319,6 +319,13 @@ export default async function handler(req, res) {
         };
         shouldAudit = true;
       } else if (action === 'table_complete' || action === 'table_in_progress' || action === 'table_reset') {
+        if (!currentActive) {
+          return res.status(409).json({
+            success: false,
+            error: { code: 'H4H_NOT_ACTIVE', message: 'Hand-For-Hand Is Not Active' },
+          });
+        }
+
         const rawTable = body.table_number !== undefined && body.table_number !== null && body.table_number !== ''
           ? body.table_number
           : (caller.access === 'device' ? caller.tableNumber : null);
@@ -330,6 +337,34 @@ export default async function handler(req, res) {
           });
         }
         if (denyWrongDeviceTable(res, caller, tableNum)) return;
+
+        let tableAssignedToTournament = activeTables.includes(tableNum);
+        if (!tableAssignedToTournament) {
+          const { data: assignedTbl, error: assignedTblErr } = await supabase
+            .from('commander_tables')
+            .select('id')
+            .eq('venue_id', tournament.venue_id)
+            .eq('tournament_id', tournamentId)
+            .eq('table_number', tableNum)
+            .maybeSingle();
+          if (assignedTblErr) {
+            console.error('[tournaments/hand-for-hand] table assignment lookup failed', {
+              tournamentId, tableNum, code: assignedTblErr.code, message: assignedTblErr.message,
+            });
+            return res.status(500).json({
+              success: false,
+              error: { code: 'DB_ERROR', message: 'Failed To Verify Tournament Table Assignment' },
+            });
+          }
+          tableAssignedToTournament = Boolean(assignedTbl);
+        }
+        if (!tableAssignedToTournament) {
+          return res.status(403).json({
+            success: false,
+            error: { code: 'TABLE_NOT_IN_TOURNAMENT', message: 'Table Is Not Assigned To This Tournament' },
+          });
+        }
+
         actionTableNum = tableNum;
 
         const prevCompleted = Array.isArray(existingH4H.completed_tables)
@@ -340,10 +375,7 @@ export default async function handler(req, res) {
           ? [...new Set([...prevCompleted, tableNum])].sort((a, b) => a - b)
           : prevCompleted.filter((t) => t !== tableNum);
 
-        const effectiveActiveTables = activeTables.length > 0 && !activeTables.includes(tableNum) && action === 'table_complete'
-          ? [...activeTables, tableNum].sort((a, b) => a - b)
-          : activeTables;
-        const progressPreview = computeHandForHandProgress(effectiveActiveTables, nextCompletedRaw);
+        const progressPreview = computeHandForHandProgress(activeTables, nextCompletedRaw);
 
         nextH4HState = {
           active: true,
@@ -353,13 +385,7 @@ export default async function handler(req, res) {
           started_at: existingH4H.started_at || clockState.hand_for_hand_started_at || nowIso,
           updated_at: nowIso
         };
-        if (!clockState.hand_for_hand) {
-          updatedClockState = {
-            ...clockState,
-            hand_for_hand: true,
-            hand_for_hand_started_at: nextH4HState.started_at
-          };
-        }
+        shouldAudit = true;
       } else if (action === 'next_hand' || action === 'advance' || action === 'reset_round') {
         const currentRound = Math.max(1, Number(existingH4H.round_number) || 1);
         nextH4HState = {

@@ -128,7 +128,10 @@ export async function resolveTableTabletCaller(req, res, supabase, options = {})
   // to `verifyStaffSession` and fails closed returning null when no valid
   // `x-staff-session` header is present).
   const hasDeviceHeader = Boolean(readHeaderCaseInsensitive(req, DEVICE_CREDENTIAL_HEADER));
-  if (!hasDeviceHeader && caller.kind === 'none' && typeof staffGuardFn === 'function') {
+  const hasStructuredStaffError = Boolean(
+    caller.staffError && typeof caller.staffError === 'object' && caller.staffError.code
+  );
+  if (!hasDeviceHeader && caller.kind === 'none' && !hasStructuredStaffError && typeof staffGuardFn === 'function') {
     const safeReq = req?.headers ? req : { ...(req || {}), headers: {} };
     const probeRes = {
       headersSent: false,
@@ -188,7 +191,7 @@ export async function resolveTableTabletCaller(req, res, supabase, options = {})
     const deviceTableNumber = rawDeviceTable != null ? Number(rawDeviceTable) : null;
     const venueId = normalizeVenueId(caller.venueId ?? caller.venue_id ?? caller.device?.venue_id);
 
-    if (options.allowKiosk !== true && caller.device?.kind && caller.device.kind !== 'tablet') {
+    if (options.allowKiosk !== true && caller.device?.kind !== 'tablet') {
       res.status(403).json({
         success: false,
         error: {
@@ -266,6 +269,14 @@ export async function resolveTableTabletCaller(req, res, supabase, options = {})
     res.status(caller.error.status || 401).json({
       success: false,
       error: caller.error,
+    });
+    return { ok: false };
+  }
+
+  if (!hasDeviceHeader && hasStructuredStaffError) {
+    res.status(caller.staffError.status || 401).json({
+      success: false,
+      error: caller.staffError,
     });
     return { ok: false };
   }

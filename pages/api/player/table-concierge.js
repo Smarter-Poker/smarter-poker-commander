@@ -418,8 +418,8 @@ export default async function handler(req, res) {
       });
     }
 
-    // ── PATCH: Staff (guardStaff) OR table-locked paired device status transition ('acknowledged' | 'completed' | 'cancelled') ──
-    const caller = await resolveTableTabletCaller(req, res, supabase);
+    // ── PATCH: Staff-only status transition ('acknowledged' | 'completed' | 'cancelled') ──
+    const caller = await resolveTableTabletCaller(req, res, supabase, { allowDevice: false });
     if (!caller.ok) return;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
