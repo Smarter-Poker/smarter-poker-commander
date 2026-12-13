@@ -1,3 +1,6 @@
+import VenueBrandMark from '../../src/components/commander/displays/VenueBrandMark';
+import useVenueDisplayBrand from '../../src/hooks/useVenueDisplayBrand';
+import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../src/lib/commander/clockDisplayDefaults';
 import { ClockThemePreview } from '../../src/components/commander/displays/TournamentClockBoard';
 /**
  * Tournament Clock Setup - Named Preset Manager
@@ -24,15 +27,10 @@ import { normalizeClockPreset } from '../../src/lib/commander/sdPalette';
 import { asArray, apiData, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 import { playSoundPack } from '../../src/lib/commander/soundEngine';
 
-const DEFAULT_THEME = {
-    background: '#0D192E',
-    text: '#FFFFFF',
-    accent: '#1054AE',
-    blinds: '#FFFFFF',
-    headerBg: 'rgba(0,0,0,0.3)'
-};
+const DEFAULT_THEME = DEFAULT_CLOCK_THEME;
 
 const DEFAULT_DISPLAY_OPTIONS = {
+    ...DEFAULT_CLOCK_DISPLAY_OPTIONS,
     chip_denominations: [
         { value: 25, color: '#F2F7FF', label: '25' },
         { value: 100, color: '#000000', label: '100' },
@@ -46,7 +44,7 @@ const DEFAULT_DISPLAY_OPTIONS = {
     show_payouts: true,
     show_icm: false,
     show_chip_chop: false,
-    show_chip_colors: true,
+    show_chip_colors: false,
     show_next_round: true,
     show_schedule_preview: false,
     show_seating: false,
@@ -136,6 +134,7 @@ export default function ClockSetup() {
     useEffect(() => { busEmit.sessionStart('commander-clock-setup'); }, []);
     const router = useRouter();
     const [staff, setStaff] = useState(null);
+    const previewBrand = useVenueDisplayBrand(staff?.venue_id);
     const [presets, setPresets] = useState([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(null);
@@ -419,7 +418,7 @@ export default function ClockSetup() {
                         {/* Live Preview (reflects every display toggle live) */}
                         <div style={{ ...panelStyle, overflow: 'hidden' }} data-tour="cs-preview">
                             <p style={{ fontSize: 12, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 }}>Sample Theme</p>
-                            <ClockThemePreview theme={formTheme} displayOptions={formDisplay} venueName={staff?.venue_name} />
+                            <ClockThemePreview theme={formTheme} displayOptions={formDisplay} venueName={previewBrand.name || staff?.venue_name} venueLogo={previewBrand.logo_url} venueFallbackLogo={previewBrand.custom_logo_url} />
                             <p style={{ fontSize: 12, color: '#BDD0E2', marginTop: 8 }}>Sample Data. Chip Leaders Scroll Through The Top 10 Stacks; Payouts Scroll When They Exceed The Panel.</p>
                         </div>
 
@@ -445,7 +444,7 @@ export default function ClockSetup() {
                             </div>
 
                             <p style={{ ...sectionTitle, marginTop: 16 }}>Quick Themes</p>
-                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} data-dark-surface="">
                                 {STARTER_THEMES.map(st => (
                                     <button
                                         key={st.name}
@@ -623,21 +622,12 @@ export default function ClockSetup() {
                         {/* Custom Branding */}
                         <div style={panelStyle}>
                             <p style={sectionTitle}>Custom Branding</p>
-                            <label style={labelStyle}>Logo URL</label>
-                            <input type="text" value={formDisplay.logo_url || ''} onChange={e => setFormDisplay({ ...formDisplay, logo_url: e.target.value })} placeholder="https://your-venue.com/logo.png" style={inputStyle} />
-                            {formDisplay.logo_url && (
-                                <div style={{ marginTop: 8, padding: '8px 12px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', gap: 10 }}>
-                                    <img
-                                        src={formDisplay.logo_url}
-                                        alt="Logo Preview"
-                                        style={{ height: 36, maxWidth: 200, objectFit: 'contain', borderRadius: 4 }}
-                                        onError={e => { e.target.style.display = 'none'; }}
-                                        loading="lazy"
-                                        decoding="async"
-                                    />
-                                    <span style={{ fontSize: 12, color: '#9FB3C8' }}>Logo Preview</span>
-                                </div>
-                            )}
+                            <p style={labelStyle}>Venue Logo</p>
+                            <div style={{display:'flex',alignItems:'center',gap:12}}>
+                                <VenueBrandMark logo={previewBrand.logo_url} fallbackLogo={previewBrand.custom_logo_url} name={previewBrand.name || staff?.venue_name || 'Club Commander'} className="h-10 w-10 object-contain" />
+                                <span>{previewBrand.name || staff?.venue_name || 'Club Commander'}</span>
+                            </div>
+                            <p style={{fontSize:12,color:'#BDD0E2',marginTop:8}}>Your Venue Logo Is Shared Across Waiting Lists And Tournament Clocks.</p>
                             <label style={{ ...labelStyle, marginTop: 12 }}>Background Image URL</label>
                             <input type="text" value={formDisplay.background_image_url || ''} onChange={e => setFormDisplay({ ...formDisplay, background_image_url: e.target.value })} placeholder="https://your-venue.com/background.jpg" style={inputStyle} />
                         </div>
@@ -697,7 +687,7 @@ export default function ClockSetup() {
                                     <img alt="" src={`${process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || ''}/images/smarterdesign/headers/training-goals-seal.webp`} width="80" height="80" className="rounded-full mx-auto mb-3" />
                                     <p style={{ color: '#9FB3C8', marginBottom: 4 }}>No Clock Presets Yet</p>
                                     <p style={{ color: '#7F97B0', fontSize: 12, marginBottom: 16 }}>Choose A Starting Theme Or Create A Custom Preset</p>
-                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
+                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }} data-dark-surface="">
                                         {STARTER_THEMES.map(st => (
                                             <button
                                                 key={st.name}
@@ -718,7 +708,7 @@ export default function ClockSetup() {
                                         <div key={preset.id} style={{ ...panelStyle, padding: 0, overflow: 'hidden', display: 'flex', alignItems: 'stretch' }}>
                                             <div style={{ width: 6, background: preset.theme?.accent || '#1054AE', flexShrink: 0 }} />
                                             <div style={{ flex: 1, padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                                                <div style={{
+                                                <div data-dark-surface="" style={{
                                                     width: 44, height: 44, borderRadius: 10, flexShrink: 0,
                                                     background: preset.theme?.background || '#0D192E',
                                                     display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -779,7 +769,7 @@ export default function ClockSetup() {
 
                                     <div style={{ marginTop: 8 }} data-tour="cs-templates">
                                         <p style={{ fontSize: 12, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 6 }}>Quick Add From Template</p>
-                                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} data-dark-surface="">
                                             {STARTER_THEMES.map(st => (
                                                 <button
                                                     key={st.name}

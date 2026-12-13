@@ -6,7 +6,8 @@
  * Auth: STAFF (GET via `guardStaff`, POST via `guardWriteStaff` + venue scoping)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
+import { guardWriteStaff } from '../../../src/lib/commander/auth';
+import { guardStaffOrTvRead } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -242,7 +243,7 @@ export default async function handler(req, res) {
     }
 
     const staff = req.method === 'GET'
-      ? await guardStaff(req, res)
+      ? await guardStaffOrTvRead(req, res, getSupabase)
       : await guardWriteStaff(req, res);
     if (!staff) return;
 
@@ -309,7 +310,10 @@ export default async function handler(req, res) {
         });
       }
 
-      const dealers = dealersRes.data || [];
+      const rawDealers = dealersRes.data || [];
+      const dealers = staff.isTvDevice
+        ? rawDealers.map(({ employee_id: _omit, ...rest }) => rest)
+        : rawDealers;
       const fetchedTables = tablesRes.data || [];
       const rotations = rotationsRes.data || [];
 

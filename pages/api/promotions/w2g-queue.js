@@ -19,6 +19,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 import { logAction } from '../../../src/lib/commander/audit';
+import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
 import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
 import { businessDateKey, yearOfKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
@@ -207,6 +208,10 @@ async function handleGet(req, res, staff, venueId) {
   const statusFilter = firstParam(req.query.status).toLowerCase() || 'all';
   const format = firstParam(req.query.format).toLowerCase() === 'csv' ? 'csv' : 'json';
 
+  if (format === 'csv') {
+    if (denyExportPermission(res, staff, 'w2g', 'IRS W-2G Queue CSV Export')) return;
+  }
+
   const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
   const currentYear = yearOfKey(businessDateKey(new Date(), timeZone, rolloverHour)) || new Date().getFullYear();
 
@@ -294,12 +299,17 @@ async function handleGet(req, res, staff, venueId) {
     const csv = buildW2gQueueCsv(filtered, venueInfo);
     const yearSlug = targetYear !== null ? String(targetYear) : 'all';
     try {
-      await logAction({ action: 'w2g_queue_export_csv', category: 'export' }, {
+      await logExportAudit(supabase, {
         venueId,
-        staffId: staff.id || null,
+        staff,
+        exportType: 'w2g',
+        format: 'csv',
+        dateFrom: targetYear !== null ? `${targetYear}-01-01` : null,
+        dateTo: targetYear !== null ? `${targetYear}-12-31` : null,
+        rowCount: filtered.length,
+        action: 'w2g_queue_export_csv',
         targetType: 'commander_tax_events',
         targetId: yearSlug,
-        targetName: `W-2G Batch CSV (${yearSlug})`,
         metadata: {
           year: targetYear ?? 'all',
           status_filter: statusFilter,
@@ -307,7 +317,7 @@ async function handleGet(req, res, staff, venueId) {
         },
         req,
       });
-    } catch { /* audit is best effort */ }
+    } catch { /* export audit is best effort */ }
 
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -384,7 +394,19 @@ async function handlePost(req, res, staff, venueId) {
   if (foundRows.length === 0) {
     return res.status(404).json({
       success: false,
-      error: { code: 'NOT_FOUND', message: 'Tax Events Not Found' },
+      error: { code: 'NOT_FOUND', message: 'Tax Events Not Found', missing_ids: ids },
+    });
+  }
+  if (foundRows.length !== ids.length) {
+    const foundIdSet = new Set(foundRows.map((r) => String(r.id)));
+    const missingIds = ids.filter((id) => !foundIdSet.has(String(id)));
+    return res.status(404).json({
+      success: false,
+      error: {
+        code: 'NOT_FOUND',
+        message: 'One Or More Tax Events Were Not Found',
+        missing_ids: missingIds,
+      },
     });
   }
 
@@ -394,6 +416,20 @@ async function handlePost(req, res, staff, venueId) {
       return res.status(403).json({
         success: false,
         error: { code: 'FORBIDDEN', message: 'Tax Event Does Not Belong To This Venue' },
+      });
+    }
+  }
+
+  if (action === 'update_tin_status') {
+    const alreadyFiled = foundRows.filter((r) => Boolean(r.w2g_generated));
+    if (alreadyFiled.length > 0) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'W2G_ALREADY_GENERATED',
+          message: 'Cannot Change Taxpayer ID Status After Form W-2G Has Been Generated',
+          filed_ids: alreadyFiled.map((r) => r.id),
+        },
       });
     }
   }
@@ -518,7 +554,11 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
-    if (denyUnless(res, staff, 'report.tax')) return;
+    if (req.method === 'POST') {
+      if (denyUnless(res, staff, 'report.tax.write')) return;
+    } else if (denyUnless(res, staff, 'report.tax')) {
+      return;
+    }
 
     const venueId = (req.method === 'GET' ? firstParam(req.query.venue_id) : firstParam(req.body?.venue_id))
       || staff.venue_id;

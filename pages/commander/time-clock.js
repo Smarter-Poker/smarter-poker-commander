@@ -41,6 +41,12 @@ import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../..
 import { browserTimeZone, businessDateKey, zonedParts } from '../../src/lib/commander/businessDate';
 import useClientNow from '../../src/hooks/useClientNow';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
+import {
+  HARDWARE_SCAN_EVENT,
+  isMemberCardScan,
+  isStaffBadgeScan,
+} from '../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
 
 const TokePoolModal = dynamic(
   () => import('../../src/components/commander/dealers/TokePoolModal'),
@@ -303,6 +309,14 @@ export default function TimeClock() {
         setScanResult(resultData);
         setPinDigits('');
         setManualQR('');
+        playScanTone('success');
+        if (qr_code) {
+          recordScanTelemetry({
+            venueId: vid,
+            eventType: 'time_clock_qr_punch',
+            message: `Staff Badge QR Punch (${resultData.action || 'auto'}): ${resultData.staff_name || 'Staff'}`,
+          });
+        }
         broadcastChange('staff');
         if (resultData.action === 'clock_in') {
           busEmit.celebration('confetti');
@@ -311,6 +325,7 @@ export default function TimeClock() {
         if (resultTimerRef.current) clearTimeout(resultTimerRef.current);
         resultTimerRef.current = setTimeout(() => setScanResult(null), 5000);
       } else {
+        playScanTone('error');
         setError(extractError(data, `Failed To Process Punch (${res.status})`));
         if (pin_code) setPinDigits('');
       }
@@ -326,6 +341,22 @@ export default function TimeClock() {
   useEffect(() => {
     handlePunchRef.current = handlePunch;
   }, [handlePunch]);
+
+  // Socket Mobile S740 / USB Wedge Staff Badge QR -> instant Clock-In / Clock-Out / Break
+  useEffect(() => {
+    const onHardwareScan = (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isStaffBadgeScan(parsed) && !isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      setPunchMode('qr');
+      handlePunchRef.current?.({ qr_code: code });
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, []);
 
   // Start camera: request MediaStream first, then setScanning(true) so <video> mounts
   const startCamera = useCallback(async () => {

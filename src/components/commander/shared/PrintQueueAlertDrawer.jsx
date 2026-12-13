@@ -67,7 +67,7 @@ export default function PrintQueueAlertDrawer({ venueId, onNotify }) {
   const [alertJobs, setAlertJobs] = useState([]);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [busyId, setBusyId] = useState(null);
+  const [busyAction, setBusyAction] = useState(null);
   const [drawerError, setDrawerError] = useState('');
 
   const loadJobs = useCallback(async (signal) => {
@@ -106,14 +106,17 @@ export default function PrintQueueAlertDrawer({ venueId, onNotify }) {
   }, [venueId, loadJobs]);
 
   const handleJobAction = async (job, action) => {
-    if (!job?.id || busyId) return;
-    setBusyId(job.id);
+    if (!job?.id || busyAction) return;
+    setBusyAction({ id: job.id, action });
     setDrawerError('');
     try {
+      const payload = action === 'reprint'
+        ? { action, void_original: true }
+        : { action };
       const res = await commanderFetch(`/api/commander/print-jobs/${encodeURIComponent(job.id)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify(payload),
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
@@ -132,7 +135,7 @@ export default function PrintQueueAlertDrawer({ venueId, onNotify }) {
       setDrawerError(msg);
       onNotify?.({ type: 'error', text: msg });
     } finally {
-      setBusyId(null);
+      setBusyAction(null);
     }
   };
 
@@ -154,8 +157,8 @@ export default function PrintQueueAlertDrawer({ venueId, onNotify }) {
       <SatinDialog
         id="print-queue-alert-drawer"
         open={open}
-        onDismiss={() => { if (!busyId) setOpen(false); }}
-        disableEscape={Boolean(busyId)}
+        onDismiss={() => { if (!busyAction) setOpen(false); }}
+        disableEscape={Boolean(busyAction)}
         labelledBy="print-queue-alert-title"
         tone="warning"
         sheetClassName="w-full max-w-lg max-h-[85vh] flex flex-col"
@@ -182,7 +185,7 @@ export default function PrintQueueAlertDrawer({ venueId, onNotify }) {
               variant="ghost"
               size="sm"
               onClick={() => setOpen(false)}
-              disabled={Boolean(busyId)}
+              disabled={Boolean(busyAction)}
               aria-label="Close Print Queue Drawer"
               className="min-w-[44px] min-h-[44px] flex items-center justify-center"
             >
@@ -199,7 +202,8 @@ export default function PrintQueueAlertDrawer({ venueId, onNotify }) {
           )}
 
           {alertJobs.map((job) => {
-            const isBusy = busyId === job.id;
+            const isReprinting = busyAction?.id === job.id && busyAction?.action === 'reprint';
+            const isVoiding = busyAction?.id === job.id && busyAction?.action === 'void';
             return (
               <div
                 key={job.id}
@@ -232,23 +236,23 @@ export default function PrintQueueAlertDrawer({ venueId, onNotify }) {
                   <SatinButton
                     variant="primary"
                     size="sm"
-                    disabled={busyId !== null}
+                    disabled={busyAction !== null}
                     onClick={() => handleJobAction(job, 'reprint')}
                     data-testid="print-queue-reprint-btn"
                     className="flex-1 min-h-[44px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                   >
-                    {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Printer className="w-3.5 h-3.5" aria-hidden="true" />}
+                    {isReprinting ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Printer className="w-3.5 h-3.5" aria-hidden="true" />}
                     Reprint Slip
                   </SatinButton>
                   <SatinButton
                     variant="secondary"
                     size="sm"
-                    disabled={busyId !== null}
+                    disabled={busyAction !== null}
                     onClick={() => handleJobAction(job, 'void')}
                     data-testid="print-queue-void-btn"
                     className="flex-1 min-h-[44px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                   >
-                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    {isVoiding ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
                     Dismiss / Void Job
                   </SatinButton>
                 </div>

@@ -9,7 +9,7 @@
  * - "Set Once" persistent format & printer setup (80mm Thermal / CR80 Card / Star TSP100III)
  * - Zero tiny popups: dispatches through `autoPrintMemberCard` (direct Star TSP100III -> hidden iframe)
  */
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Printer, Search, Loader2, Users, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import useDebounce from '../../../hooks/useDebounce';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -20,6 +20,9 @@ import {
   autoPrintMemberCard,
   getMemberCardPrintPrefs,
   setMemberCardPrintPrefs,
+  getCardCr80PhotoPref,
+  setCardCr80PhotoPref,
+  resolvePrintableCardPhotoUrl,
 } from './cashierUtils';
 
 export default function PrintMemberCardModal({
@@ -36,13 +39,24 @@ export default function PrintMemberCardModal({
   const [hydrating, setHydrating] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [printPrefs, setPrintPrefs] = useState(() => getMemberCardPrintPrefs());
+  const [includeCr80Photo, setIncludeCr80Photo] = useState(() => getCardCr80PhotoPref());
   const [printerConnected, setPrinterConnected] = useState(false);
   const [printerName, setPrinterName] = useState('');
+  const hydratedIdsRef = useRef(new Set());
   const debouncedQuery = useDebounce(searchQuery, 300);
 
-  // Check once-paired Star TSP100III / ESC-POS direct thermal printer on mount
+  // Check once-paired direct thermal printer & hydrate venue's saved card sticker theme on mount
   useEffect(() => {
     let active = true;
+    commanderFetch('/api/commander/settings')
+      .then((r) => (r.ok ? r.json().catch(() => null) : null))
+      .then((json) => {
+        const venueTheme = json?.data?.member_card_theme;
+        if (active && (venueTheme === 'dark' || venueTheme === 'light')) {
+          setPrintPrefs(setMemberCardPrintPrefs({ theme: venueTheme }));
+        }
+      })
+      .catch(() => {});
     import('../../../lib/commander/escposPrinter')
       .then((mod) => {
         if (!active) return;
@@ -63,11 +77,15 @@ export default function PrintMemberCardModal({
     return () => { active = false; };
   }, []);
 
-  // Hydrate qr_code & member_number from authoritative member detail endpoint when missing
+  // Hydrate qr_code, member_number, and photo fields from authoritative member detail endpoint when missing
   useEffect(() => {
     if (!selectedMember?.id || !venueId) return;
     if (String(selectedMember.id).startsWith('wl-')) return;
-    if (selectedMember.qr_code) return;
+    const needsQr = !selectedMember.qr_code;
+    const needsPhoto = selectedMember.effective_photo_url === undefined && selectedMember.photo_url === undefined;
+    if (!needsQr && !needsPhoto) return;
+    if (hydratedIdsRef.current.has(selectedMember.id) && !needsQr) return;
+    hydratedIdsRef.current.add(selectedMember.id);
 
     let cancelled = false;
     (async () => {
@@ -82,7 +100,7 @@ export default function PrintMemberCardModal({
         if (!cancelled && json?.success) {
           const payload = apiData(json);
           const full = payload.member || payload;
-          if (full && (full.qr_code || full.member_number)) {
+          if (full && (full.qr_code || full.member_number || full.effective_photo_url || full.photo_url)) {
             setSelectedMember(prev => prev && prev.id === selectedMember.id
               ? {
                   ...prev,
@@ -90,6 +108,9 @@ export default function PrintMemberCardModal({
                   member_number: full.member_number || prev.member_number || null,
                   membership_tier: full.membership_tier || prev.membership_tier || null,
                   phone: full.phone || prev.phone || null,
+                  photo_url: full.photo_url ?? prev.photo_url ?? null,
+                  effective_photo_url: full.effective_photo_url ?? prev.effective_photo_url ?? null,
+                  ...(payload.linked_profile ? { linked_profile: payload.linked_profile } : {}),
                   created_at: full.created_at || prev.created_at || null,
                 }
               : prev
@@ -102,7 +123,7 @@ export default function PrintMemberCardModal({
       }
     })();
     return () => { cancelled = true; };
-  }, [selectedMember?.id, selectedMember?.qr_code, venueId]);
+  }, [selectedMember?.id, selectedMember?.qr_code, selectedMember?.effective_photo_url, selectedMember?.photo_url, venueId]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -140,6 +161,25 @@ export default function PrintMemberCardModal({
     setPrintPrefs(next);
   };
 
+  const updateTheme = (theme) => {
+    const next = setMemberCardPrintPrefs({ theme });
+    setPrintPrefs(next);
+    commanderFetch('/api/commander/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ member_card_theme: theme }),
+    }).catch(() => {});
+  };
+
+  const toggleCr80Photo = () => {
+    const next = setCardCr80PhotoPref(!includeCr80Photo);
+    setIncludeCr80Photo(next);
+  };
+
+  const portraitPreviewUrl = useMemo(() => {
+    if (!selectedMember || printPrefs.format !== 'cr80' || !includeCr80Photo) return null;
+    return resolvePrintableCardPhotoUrl(selectedMember);
+  }, [selectedMember, printPrefs.format, includeCr80Photo]);
   const handleConnectThermal = async () => {
     try {
       const mod = await import('../../../lib/commander/escposPrinter');
@@ -168,6 +208,8 @@ export default function PrintMemberCardModal({
         venueName: venueName || 'SMARTER.POKER',
         format: printPrefs.format,
         mode: printPrefs.mode,
+        theme: printPrefs.theme,
+        includePhoto: includeCr80Photo,
         queueFn: venueId ? async (receipt) => {
           const qRes = await commanderFetch('/api/commander/print-jobs', {
             method: 'POST',
@@ -219,10 +261,33 @@ export default function PrintMemberCardModal({
           </button>
         </div>
 
-        {/* Set-Once Print Format & Star TSP100III Direct Auto-Print Bar */}
+        {/* Set-Once Print Format, Sticker Theme & Direct Auto-Print Bar */}
         <div className="bg-[#040D18] border border-[#445E77] rounded-xl p-3 mb-4 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[11px] font-semibold text-[#9FB3C8] uppercase tracking-wider mr-1">Card Size (Saved):</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-[#9FB3C8] uppercase tracking-wider mr-1">Sticker Style:</span>
+            <button
+              type="button"
+              onClick={() => updateTheme('light')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                printPrefs.theme !== 'dark'
+                  ? 'bg-[#0C55C0] text-white'
+                  : 'bg-[#132A42] text-[#BDD0E2]'
+              }`}
+            >
+              White
+            </button>
+            <button
+              type="button"
+              onClick={() => updateTheme('dark')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                printPrefs.theme === 'dark'
+                  ? 'bg-[#0C55C0] text-white'
+                  : 'bg-[#132A42] text-[#BDD0E2]'
+              }`}
+            >
+              Black
+            </button>
+            <span className="text-[11px] font-semibold text-[#9FB3C8] uppercase tracking-wider ml-2 mr-1">Size:</span>
             <button
               type="button"
               onClick={() => updateFormat('80mm')}
@@ -232,7 +297,7 @@ export default function PrintMemberCardModal({
                   : 'bg-[#132A42] text-[#BDD0E2]'
               }`}
             >
-              80mm Thermal
+              62x48mm Sticker
             </button>
             <button
               type="button"
@@ -244,6 +309,20 @@ export default function PrintMemberCardModal({
               }`}
             >
               CR80 Card
+            </button>
+            <button
+              type="button"
+              onClick={toggleCr80Photo}
+              aria-pressed={includeCr80Photo}
+              data-testid="cr80-photo-toggle"
+              title="Include Member Photo When Printing CR80 Card"
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                includeCr80Photo
+                  ? 'bg-[#0C55C0] text-white'
+                  : 'bg-[#132A42] text-[#BDD0E2]'
+              }`}
+            >
+              Include Member Photo
             </button>
           </div>
           {printerConnected ? (
@@ -344,14 +423,32 @@ export default function PrintMemberCardModal({
                 </div>
               ) : previewQrUrl ? (
                 <>
-                  <div className="my-3 w-[176px] h-[176px] bg-white rounded-lg p-2 flex items-center justify-center">
-                    <img
-                      src={previewQrUrl}
-                      alt="Member QR Code"
-                      className="w-full h-full block"
-                      style={{ imageRendering: 'pixelated' }}
-                    />
-                  </div>
+                  {portraitPreviewUrl ? (
+                    <div className="my-3 flex items-center justify-center gap-3">
+                      <img
+                        src={portraitPreviewUrl}
+                        alt=""
+                        className="w-[74px] h-[92px] object-cover rounded-lg border border-[#445E77] bg-white shrink-0"
+                      />
+                      <div className="w-[128px] h-[128px] bg-white rounded-lg p-1.5 flex items-center justify-center">
+                        <img
+                          src={previewQrUrl}
+                          alt="Member QR Code"
+                          className="w-full h-full block"
+                          style={{ imageRendering: 'pixelated' }}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="my-3 w-[176px] h-[176px] bg-white rounded-lg p-2 flex items-center justify-center">
+                      <img
+                        src={previewQrUrl}
+                        alt="Member QR Code"
+                        className="w-full h-full block"
+                        style={{ imageRendering: 'pixelated' }}
+                      />
+                    </div>
+                  )}
                   <p className="text-xs font-mono font-bold text-[#F2F7FF]">
                     {selectedMember.member_number || qrPayload}
                   </p>

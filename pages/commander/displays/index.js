@@ -8,7 +8,7 @@ import ClockDisplayThemes from '../../../src/components/commander/displays/Clock
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Monitor, Tv, ExternalLink, Copy, CheckCircle2, Clock, Users, Trophy,
   Megaphone, Loader2, Timer, Wifi, WifiOff, Plus, Trash2, RefreshCw,
@@ -44,6 +44,11 @@ import PublicEmbedSnippetCard from '../../../src/components/commander/displays/P
 
 const TvAudioProfileEditor = dynamic(
   () => import('../../../src/components/commander/displays/TvAudioProfileEditor'),
+  { ssr: false }
+);
+
+const AutomationPauseBanner = dynamic(
+  () => import('../../../src/components/commander/shared/AutomationPauseBanner'),
   { ssr: false }
 );
 
@@ -195,6 +200,7 @@ export default function DisplayManagement() {
   const [updatingDeviceId, setUpdatingDeviceId] = useState(null);
   // Lane 2 (2026-12-11): Send To TV, Reset All TVs, Save As Standard.
   const timeZone = useVenueTimeZone();
+  const [staff, setStaff] = useState(null);
   const [staffRole, setStaffRole] = useState(null);
   const [sendState, setSendState] = useState({});
   const sendInFlight = useRef(false);
@@ -216,7 +222,14 @@ export default function DisplayManagement() {
     } catch {
       setVenueId(null);
     }
-    try { setStaffRole(String(getStaffData()?.role || '').toLowerCase() || null); } catch { setStaffRole(null); }
+    try {
+      const staffData = getStaffData();
+      setStaff(staffData || null);
+      setStaffRole(String(staffData?.role || '').toLowerCase() || null);
+    } catch {
+      setStaff(null);
+      setStaffRole(null);
+    }
   }, []);
 
   useEffect(() => {
@@ -321,8 +334,11 @@ export default function DisplayManagement() {
 
   useCommanderSync(venueId, () => fetchData(), { entities: ['tournaments', 'tables', 'displays', 'settings'] });
 
-  const activeTournaments = tournaments.filter(t =>
-    ['running', 'paused', 'break', 'final_table', 'hand_for_hand', 'registration', 'registering', 'scheduled'].includes(t.status)
+  const activeTournaments = useMemo(
+    () => tournaments.filter(t =>
+      ['running', 'paused', 'break', 'final_table', 'hand_for_hand', 'registration', 'registering', 'scheduled'].includes(t.status)
+    ),
+    [tournaments]
   );
 
   useEffect(() => {
@@ -357,6 +373,10 @@ export default function DisplayManagement() {
 
   const handleTakeoverBlast = async ({ kind, headline, subtext = '', amount = '', duration_seconds = 15 }) => {
     if (!venueId || takeoverBusy) return false;
+    if (staffRole && !SUPERVISOR_ROLES.includes(staffRole)) {
+      setToast({ type: 'error', text: 'Owner, Manager, Or Floor Role Required For Room-Wide TV Controls' });
+      return false;
+    }
     setTakeoverBusy(kind);
     try {
       const res = await commanderFetch('/api/commander/displays/takeover', {
@@ -412,6 +432,10 @@ export default function DisplayManagement() {
 
   const handleClearTakeover = async () => {
     if (!venueId) return;
+    if (staffRole && !SUPERVISOR_ROLES.includes(staffRole)) {
+      setToast({ type: 'error', text: 'Owner, Manager, Or Floor Role Required For Room-Wide TV Controls' });
+      return;
+    }
     setTakeoverBusy('clear');
     try {
       const res = await commanderFetch('/api/commander/displays/takeover', {
@@ -437,6 +461,10 @@ export default function DisplayManagement() {
 
   const handleRemoteReloadAll = async () => {
     if (!venueId) return;
+    if (staffRole && !SUPERVISOR_ROLES.includes(staffRole)) {
+      setToast({ type: 'error', text: 'Owner, Manager, Or Floor Role Required For Room-Wide TV Controls' });
+      return;
+    }
     setTakeoverBusy('reload_all');
     try {
       const res = await commanderFetch('/api/commander/displays/takeover', {
@@ -462,6 +490,10 @@ export default function DisplayManagement() {
   const handleBroadcastEmergency = async (e) => {
     e.preventDefault();
     if (!venueId || takeoverBusy) return;
+    if (staffRole && !SUPERVISOR_ROLES.includes(staffRole)) {
+      setToast({ type: 'error', text: 'Manager, Owner, Or Floor Role Required To Broadcast Emergency Notice' });
+      return;
+    }
     const cleanTitle = emergencyDraft.headline.trim();
     const cleanMessage = emergencyDraft.message.trim();
     if (!cleanTitle) {
@@ -539,6 +571,10 @@ export default function DisplayManagement() {
   const handleBilingualModeChange = async (nextRaw) => {
     const nextMode = normalizeBilingualTvMode(nextRaw);
     if (!venueId || savingBilingual) return;
+    if (staffRole && !SUPERVISOR_ROLES.includes(staffRole)) {
+      setToast({ type: 'error', text: 'Owner, Manager, Or Floor Role Required For Room-Wide TV Controls' });
+      return;
+    }
     setSavingBilingual(true);
     try {
       const res = await commanderFetch('/api/commander/displays/takeover', {
@@ -605,23 +641,33 @@ export default function DisplayManagement() {
     }
   };
 
+  const CONFLICT_TOAST = 'Modified By Another Manager. Refreshing Device Settings.';
+  const isConcurrentConflict = (res, json) =>
+    res?.status === 409 || json?.error?.code === 'CONCURRENT_MODIFICATION';
+
   const handleUpdateDeviceConfig = async (deviceId, updates, successText = 'TV Display Configuration Updated') => {
     if (deviceInFlight.current) return;
     deviceInFlight.current = true;
     setUpdatingDeviceId(deviceId);
+    const matchedDev = devices.find((d) => d.device_id === deviceId);
+    const payload = matchedDev?.updated_at && !Object.prototype.hasOwnProperty.call(updates, 'expected_updated_at')
+      ? { ...updates, expected_updated_at: matchedDev.updated_at }
+      : updates;
     try {
       const res = await commanderFetch(`/api/commander/displays/${encodeURIComponent(deviceId)}/config`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updates),
+        body: JSON.stringify(payload),
       });
       const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) {
+      if (isConcurrentConflict(res, json)) {
+        setToast({ type: 'error', text: CONFLICT_TOAST });
+        await fetchData();
+      } else if (!res.ok || !json?.success) {
         setToast({ type: 'error', text: extractError(json, 'Failed To Update TV Assignment') });
       } else {
         setToast({ type: 'success', text: successText });
         broadcastChange('displays');
-        const matchedDev = devices.find((d) => d.device_id === deviceId);
         broadcastTvSignal(
           venueId,
           updates.force_reload ? 'force_reload' : (updates.identify ? 'identify' : 'config'),
@@ -652,13 +698,22 @@ export default function DisplayManagement() {
 
   // A schedule save answers its own editor (inline result) as well as a toast.
   const patchDeviceQuiet = async (deviceId, updates) => {
+    const matchedDev = devices.find((d) => d.device_id === deviceId);
+    const payload = matchedDev?.updated_at && !Object.prototype.hasOwnProperty.call(updates, 'expected_updated_at')
+      ? { ...updates, expected_updated_at: matchedDev.updated_at }
+      : updates;
     try {
       const res = await commanderFetch(`/api/commander/displays/${encodeURIComponent(deviceId)}/config`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updates),
+        body: JSON.stringify(payload),
       });
       const json = await res.json().catch(() => null);
+      if (isConcurrentConflict(res, json)) {
+        setToast({ type: 'error', text: CONFLICT_TOAST });
+        await fetchData();
+        return { ok: false, conflict: true, message: CONFLICT_TOAST };
+      }
       if (!res.ok || !json?.success) {
         const message = extractError(json, 'Failed To Save TV Settings');
         setToast({ type: 'error', text: message });
@@ -687,13 +742,18 @@ export default function DisplayManagement() {
     try {
       const updates = { display_mode: screen };
       if (screen === 'clock') updates.clock_tournament_id = tournamentId || null;
+      if (target?.updated_at) updates.expected_updated_at = target.updated_at;
       const res = await commanderFetch(`/api/commander/displays/${encodeURIComponent(deviceId)}/config`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updates),
       });
       const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) {
+      if (isConcurrentConflict(res, json)) {
+        setSendState(prev => ({ ...prev, [key]: { status: 'failed', deviceName, message: CONFLICT_TOAST } }));
+        setToast({ type: 'error', text: CONFLICT_TOAST });
+        await fetchData();
+      } else if (!res.ok || !json?.success) {
         const message = extractError(json, 'Failed To Send Screen');
         setSendState(prev => ({ ...prev, [key]: { status: 'failed', deviceName, message } }));
         setToast({ type: 'error', text: `${title} Not Sent To ${deviceName}: ${message}` });
@@ -801,6 +861,7 @@ export default function DisplayManagement() {
   const offlineCount = devices.length - onlineCount;
   const tvList = devices.filter(isTvDevice);
   const outdatedTvCount = tvList.filter(d => isTvVersionOutdated(d.config?.telemetry?.app_version, serverVersion)).length;
+  const canOperateTakeovers = !staffRole || SUPERVISOR_ROLES.includes(staffRole);
   const canResetTvs = !staffRole || MANAGER_ROLES.includes(staffRole);
   const formatSeen = (iso) => {
     const t = iso ? new Date(iso) : null;
@@ -838,7 +899,9 @@ export default function DisplayManagement() {
           summary="Choose A Screen, Preview It, Or Copy Its TV Link. Pair A Device To Control It Remotely."
           steps={DISPLAY_STEPS}
           className="px-4 pt-2 pb-1"
-        />
+        >
+          {venueId && <AutomationPauseBanner venueId={venueId} staff={staff} onNotify={setToast} />}
+        </PageBar>
 
         {!clockOnly && <nav aria-label="TV Display Sections" className="mx-4 mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           {[
@@ -892,7 +955,8 @@ export default function DisplayManagement() {
                 <SatinButton
                   variant="danger"
                   size="sm"
-                  disabled={Boolean(takeoverBusy) || Boolean(staffRole && !SUPERVISOR_ROLES.includes(staffRole))}
+                  disabled={Boolean(takeoverBusy) || !canOperateTakeovers}
+                  title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                   onClick={handleClearEmergency}
                   className="min-h-[44px] px-4 text-xs font-bold flex items-center gap-1.5"
                 >
@@ -925,7 +989,8 @@ export default function DisplayManagement() {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <SatinButton variant="primary"
                 type="button"
-                disabled={Boolean(takeoverBusy) || !venueId}
+                disabled={Boolean(takeoverBusy) || !venueId || !canOperateTakeovers}
+                title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                 onClick={() => handleTakeoverBlast({
                   kind: 'high_hand',
                   headline: 'High Hand Winner!',
@@ -940,7 +1005,8 @@ export default function DisplayManagement() {
 
               <SatinButton variant="danger"
                 type="button"
-                disabled={Boolean(takeoverBusy) || !venueId}
+                disabled={Boolean(takeoverBusy) || !venueId || !canOperateTakeovers}
+                title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                 onClick={() => handleTakeoverBlast({
                   kind: 'bbj',
                   headline: 'Bad Beat Jackpot Hit!',
@@ -955,7 +1021,8 @@ export default function DisplayManagement() {
 
               <SatinButton variant="primary"
                 type="button"
-                disabled={Boolean(takeoverBusy) || !venueId}
+                disabled={Boolean(takeoverBusy) || !venueId || !canOperateTakeovers}
+                title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                 onClick={() => handleTakeoverBlast({
                   kind: 'break',
                   headline: 'Tournament Break',
@@ -970,7 +1037,8 @@ export default function DisplayManagement() {
 
               <SatinButton variant={showCustomAlert ? 'primary' : 'secondary'}
                 type="button"
-                disabled={Boolean(takeoverBusy) || !venueId}
+                disabled={Boolean(takeoverBusy) || !venueId || !canOperateTakeovers}
+                title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                 onClick={() => setShowCustomAlert(v => !v)}
                 className={`px-3 py-2.5 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50 ${
                   showCustomAlert
@@ -1098,7 +1166,8 @@ export default function DisplayManagement() {
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#445E77]/40">
               <SatinButton variant="secondary"
                 type="button"
-                disabled={Boolean(takeoverBusy) || !venueId}
+                disabled={Boolean(takeoverBusy) || !venueId || !canOperateTakeovers}
+                title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                 onClick={handleClearTakeover}
                 className="px-3 py-2 rounded-lg border border-[#445E77] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 hover:text-white disabled:opacity-50"
               >
@@ -1107,7 +1176,8 @@ export default function DisplayManagement() {
               </SatinButton>
               <SatinButton variant="primary"
                 type="button"
-                disabled={Boolean(takeoverBusy) || !venueId}
+                disabled={Boolean(takeoverBusy) || !venueId || !canOperateTakeovers}
+                title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                 onClick={handleRemoteReloadAll}
                 className="px-3.5 py-2 rounded-lg hover:bg-[#1054AE] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
               >
@@ -1119,12 +1189,13 @@ export default function DisplayManagement() {
             <div className="pt-2 border-t border-[#445E77]/40 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-[#9FB3C8] max-w-md">
-                  Sticky High-Contrast Safety Override Shown Above All Dimmed Screens And Takeovers Until Cleared.
+                  Sticky High-Contrast Safety Override Shown Above All Dimmed Screens And Takeovers Until Cleared. Owners, Managers, And Floor Supervisors.
                 </p>
                 <SatinButton
                   variant="danger"
                   size="sm"
-                  disabled={Boolean(takeoverBusy) || !venueId}
+                  disabled={Boolean(takeoverBusy) || !venueId || !canOperateTakeovers}
+                  title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                   onClick={() => setShowEmergencyForm(v => !v)}
                   className="min-h-[44px] px-3.5 text-xs font-bold flex items-center gap-1.5"
                 >
@@ -1241,7 +1312,8 @@ export default function DisplayManagement() {
                   id="bilingual-tv-display-select"
                   aria-label="Bilingual TV Display (EN / ES)"
                   value={bilingualMode}
-                  disabled={!venueId || savingBilingual}
+                  disabled={!venueId || savingBilingual || !canOperateTakeovers}
+                  title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                   onChange={(e) => handleBilingualModeChange(e.target.value)}
                   className="px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] min-h-[44px]"
                 >

@@ -15,6 +15,7 @@ import crypto from 'crypto';
 
 export const RELAY_TICKET_MAX_SKEW_MS = 5 * 60 * 1000;
 export const RELAY_PURPOSE_EMAIL = 'commander-email';
+export const RELAY_PURPOSE_SMS = 'commander-sms';
 export const RELAY_PURPOSE_WEEKLY_REPORT = 'commander-weekly-owner-report';
 export const RELAY_PURPOSE_BILLING = 'commander-billing';
 export const RELAY_PURPOSE_BILLING_EVENT = 'commander-billing-event';

@@ -114,7 +114,9 @@ export function buildSeatedPlayersList({
 
     let exclusionVerdict = evaluateMemberExclusionRecord({ member, nowMs });
     if (!exclusionVerdict.excluded && seat.member_id) {
-      const byMember = activeExclusionByMemberId.get(String(seat.member_id));
+      const byMember =
+        activeExclusionByMemberId.get(String(seat.member_id)) ||
+        activeExclusionByPlayerId.get(String(seat.member_id));
       if (byMember) exclusionVerdict = byMember;
     }
     if (!exclusionVerdict.excluded && userId) {
@@ -219,9 +221,10 @@ export default async function handler(req, res) {
     }
 
     const playerIds = [...new Set(
-      members
-        .map((m) => m?.user_id)
-        .filter((id) => id !== null && id !== undefined && String(id).trim() !== '')
+      [
+        ...members.map((m) => m?.user_id),
+        ...memberIds,
+      ].filter((id) => id !== null && id !== undefined && String(id).trim() !== '')
     )];
 
     // Fail-closed responsible gaming / self-exclusion lookup: if the exclusion

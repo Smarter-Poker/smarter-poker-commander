@@ -108,6 +108,7 @@ for (const width of [390, 768, 1440]) {
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await page.getByText('Enter Player Details', { exact: true }).click();
     await page.getByRole('button', { name: 'Search By Phone', exact: true }).click();
+    await expect(page.locator('.kiosk-telephone-keypad button')).toHaveCount(11);
     await verifySurface(page, `${width}-checkin-phone`);
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await page.getByRole('button', { name: 'Scan Player Card', exact: true }).click();
@@ -136,12 +137,15 @@ for (const width of [390, 768, 1440]) {
     await page.getByRole('button', { name: 'Done', exact: true }).click();
     await page.getByRole('button', { name: /^Check Balances/ }).click();
     await verifySurface(page, `${width}-account-lookup`);
-    await page.getByLabel('Player QR Card Code', { exact: true }).fill(MEMBER.qr_code);
+    await page.getByLabel('Or Enter Player Card Code', { exact: true }).fill(MEMBER.qr_code);
     await page.getByRole('button', { name: 'Open My Account' }).click();
     await expect(page.getByText('2,450', { exact: true })).toBeVisible();
     await expectReferencePosition(page, '.kiosk-stats', 43, 136);
     for (const tab of ['Overview','Visit History','Transactions','Personal Info']) {
+      if (tab === 'Transactions' || tab === 'Personal Info') await page.getByRole('button', { name: 'Back', exact: true }).click();
       await page.getByRole('tab', { name: tab, exact: true }).click();
+      if (tab === 'Visit History') await expect(page.getByRole('columnheader')).toHaveText(['Date', 'Time In', 'Time Out', 'Table', 'Game']);
+      if (tab === 'Transactions') await expect(page.getByRole('columnheader')).toHaveText(['Date', 'Description', 'Amount', 'Balance']);
       await verifySurface(page, `${width}-account-${tab.replace(/ /g, '-').toLowerCase()}`);
     }
     await page.getByLabel('Email (Optional)').fill('updated@example.com');
@@ -160,10 +164,14 @@ for (const width of [390, 768, 1440]) {
     await page.getByRole('checkbox', { name: /I Agree/ }).check();
     await page.getByRole('button', { name: 'Create Account' }).click();
     await expect(page.getByText('Membership Payment Required', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Account Created' })).toBeVisible();
     await expect(page.getByAltText('Your Player Card QR Code')).toBeVisible();
     await verifySurface(page, `${width}-signup-confirmation`);
     await page.getByRole('button', { name: 'Done', exact: true }).click();
     await page.getByRole('button', { name: /^Redeem Points/ }).click();
+    await expect(page.getByLabel('Select Available Reward')).toBeVisible();
+    await expect(page.getByLabel('Select Available Reward')).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Redeem Reward', exact: true })).toBeDisabled();
     await verifySurface(page, `${width}-redeem-points`);
     expect(errors).toEqual([]);
   });
@@ -178,9 +186,13 @@ test('account failure, denied camera and idle privacy recovery', async ({ page, 
   await page.evaluate(() => { (navigator.mediaDevices as any).getUserMedia = async () => { throw new Error('Denied'); }; });
   await page.getByRole('button', { name: 'Scan Player Card', exact: true }).click();
   await expect(page.locator('[data-player-kiosk]').getByRole('alert')).toContainText('Camera Access Denied');
+  const retry = page.getByRole('button', { name: 'Retry Camera' });
+  expect(await retry.evaluate(node => getComputedStyle(node, '::after').display)).toBe('block');
+  expect(await retry.evaluate(node => getComputedStyle(node, '::after').backgroundImage)).toContain('player-kiosk-companion.png');
   await verifySurface(page, 'denied-camera');
+  await page.getByRole('button', { name: 'Enter Player Details' }).click();
   await page.route('**/api/commander/kiosk/account', route => route.fulfill({ status: 503, json: { success: false, error: 'Account Service Is Unavailable' } }));
-  await page.getByLabel('Player QR Card Code', { exact: true }).fill(MEMBER.qr_code);
+  await page.getByLabel('Or Enter Player Card Code', { exact: true }).fill(MEMBER.qr_code);
   await page.getByRole('button', { name: 'Open My Account' }).click();
   await expect(page.locator('[data-player-kiosk]').getByRole('alert')).toContainText('Account Service Is Unavailable');
   await verifySurface(page, 'account-unavailable');

@@ -1,3 +1,4 @@
+import useVenueDisplayBrand from '../../../hooks/useVenueDisplayBrand';
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -10,6 +11,7 @@ import { ClockThemePreview, DEFAULT_CLOCK_THEME } from './TournamentClockBoard';
 
 // Edits the same saved presets used by Clock Setup and the TV clock.
 export default function ClockDisplayThemes({ venueId, canEdit }) {
+  const previewBrand = useVenueDisplayBrand(venueId);
   const [presets, setPresets] = useState([]), [selected, setSelected] = useState('');
   const [theme, setTheme] = useState(DEFAULT_CLOCK_THEME), [busy, setBusy] = useState(false);
   const [error, setError] = useState(''), [saved, setSaved] = useState(false);
@@ -52,7 +54,7 @@ export default function ClockDisplayThemes({ venueId, canEdit }) {
       <label className="block mb-3">Saved Theme <select aria-label="Saved Clock Theme" value={selected} disabled={busy} className="ml-2 rounded p-2 bg-[#0A1829] text-white" onChange={e => {
         const row = presets.find(p => p.id === e.target.value); setSelected(e.target.value); setTheme({ ...DEFAULT_CLOCK_THEME, ...row?.theme }); setSaved(false);
       }}>{presets.map(p => <option key={p.id} value={p.id}>{p.name}{p.is_default ? ' (Default)' : ''}</option>)}</select></label>
-      <div className="grid gap-4 lg:grid-cols-2"><ClockThemePreview theme={theme} displayOptions={preset?.display_options} />
+      <div className="grid gap-4 lg:grid-cols-2"><ClockThemePreview theme={theme} displayOptions={preset?.display_options} venueName={previewBrand.name || 'Club Commander'} venueLogo={previewBrand.logo_url} venueFallbackLogo={previewBrand.custom_logo_url} />
         <div className="space-y-3"><fieldset disabled={!canEdit || busy} className="space-y-3">
           {[['background','Background'],['text','Clock Text'],['accent','Accent And Level Info'],['blinds','Blinds Text']].map(([key,label]) => <SdSwatchPicker key={key} label={label} value={theme[key]} onChange={hex => { setTheme(t => ({ ...t, [key]: hex })); setSaved(false); }} />)}
         </fieldset>

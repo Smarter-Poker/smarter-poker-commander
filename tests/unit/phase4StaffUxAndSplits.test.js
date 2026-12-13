@@ -92,6 +92,9 @@ import {
 import {
   buildWeeklyPromoCalendar,
   buildNextWeekClonePayload,
+  normalizePromoCloneName,
+  selectCloneableNextWeekPromos,
+  parsePromoDays,
 } from '../../src/components/commander/promotions/PromoWeeklyCalendarPanel';
 import seatedPlayersHandler, { buildSeatedPlayersList } from '../../pages/api/high-hands/seated-players';
 
@@ -318,15 +321,41 @@ describe('Item #15 - Explicit Weak-Wi-Fi Pending Action Queue (zero auto-retry l
     clearPendingActions(42);
   });
 
-  it('replays the exact original Idempotency-Key header on explicit Retry Now and removes on 2xx', async () => {
+  it('strips sensitive auth headers and PIN fields before localStorage persistence, flags requiresPinReauth, and replays exact Idempotency-Key with ephemeral re-auth', async () => {
     const entry = enqueuePendingAction(42, {
       url: '/api/commander/comps/redeem',
       method: 'POST',
-      body: { member_id: 'm2', amount: 15, idempotency_key: 'redeem_m2_key99' },
-      headers: { 'x-staff-override': '{"sig":"abc"}' },
+      body: {
+        member_id: 'm2',
+        amount: 15,
+        idempotency_key: 'redeem_m2_key99',
+        override_staff_session: '{"sig":"secret-override"}',
+        approver_pin: '1234',
+        owner_pin: '9999',
+      },
+      headers: {
+        authorization: 'Bearer secret-jwt',
+        'x-staff-session': '{"sig":"session"}',
+        'x-staff-override': '{"sig":"abc"}',
+        cookie: 'sb=token',
+        'x-csrf-token': 'csrf-123',
+        'x-custom-safe': 'keep-me',
+      },
       idempotencyKey: 'redeem_m2_key99',
       label: 'Redeem $15 For Bob',
     });
+
+    // Zero sensitive credentials stored in localStorage!
+    expect(entry.requiresPinReauth).toBe(true);
+    const rawStored = JSON.stringify(listPendingActions(42));
+    expect(rawStored).not.toContain('secret-jwt');
+    expect(rawStored).not.toContain('secret-override');
+    expect(rawStored).not.toContain('x-staff-override');
+    expect(rawStored).not.toContain('x-staff-session');
+    expect(rawStored).not.toContain('1234');
+    expect(rawStored).not.toContain('9999');
+    expect(rawStored).not.toContain('csrf-123');
+    expect(entry.headers['x-custom-safe']).toBe('keep-me');
 
     const calls = [];
     const mockFetch = async (url, opts) => {
@@ -338,15 +367,65 @@ describe('Item #15 - Explicit Weak-Wi-Fi Pending Action Queue (zero auto-retry l
       };
     };
 
-    const result = await retryPendingAction(42, entry.id, mockFetch);
+    const result = await retryPendingAction(42, entry.id, mockFetch, {
+      extraHeaders: { 'x-staff-override': '{"sig":"fresh-pin"}' },
+      extraBody: { override_staff_session: '{"sig":"fresh-pin"}' },
+    });
     expect(result.ok).toBe(true);
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe('/api/commander/comps/redeem');
     expect(calls[0].opts.method).toBe('POST');
     expect(calls[0].opts.headers['Idempotency-Key']).toBe('redeem_m2_key99');
-    expect(calls[0].opts.headers['x-staff-override']).toBe('{"sig":"abc"}');
-    expect(JSON.parse(calls[0].opts.body)).toMatchObject({ member_id: 'm2', amount: 15, idempotency_key: 'redeem_m2_key99' });
+    expect(calls[0].opts.headers['x-staff-override']).toBe('{"sig":"fresh-pin"}');
+    expect(JSON.parse(calls[0].opts.body)).toMatchObject({
+      member_id: 'm2',
+      amount: 15,
+      idempotency_key: 'redeem_m2_key99',
+      override_staff_session: '{"sig":"fresh-pin"}',
+    });
     expect(listPendingActions(42)).toHaveLength(0);
+  });
+
+  it('resolves 409 idempotent replays cleanly and classifies 401 authExpired, 403 forbidden, and 409 conflicts', async () => {
+    const eReplay = enqueuePendingAction(42, {
+      url: '/api/commander/comps/redeem',
+      method: 'POST',
+      body: { member_id: 'm3', amount: 10 },
+      idempotencyKey: 'key-409-replay',
+      label: 'Replay Item',
+    });
+    const replayRes = await retryPendingAction(42, eReplay.id, async () => ({
+      ok: false,
+      status: 409,
+      json: async () => ({ success: false, code: 'ALREADY_PROCESSED', error: { code: 'ALREADY_PROCESSED', message: 'Already Processed' } }),
+    }));
+    expect(replayRes.ok).toBe(true);
+    expect(replayRes.resolvedReplay).toBe(true);
+    expect(listPendingActions(42)).toHaveLength(0);
+
+    const eAuth = enqueuePendingAction(42, {
+      url: '/api/commander/comps/redeem',
+      method: 'POST',
+      body: { member_id: 'm4', amount: 10 },
+      idempotencyKey: 'key-401',
+      label: 'Auth Expired Item',
+    });
+    const res401 = await retryPendingAction(42, eAuth.id, async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({ success: false, error: 'Unauthorized' }),
+    }));
+    expect(res401.ok).toBe(false);
+    expect(res401.authExpired).toBe(true);
+
+    const res403 = await retryPendingAction(42, eAuth.id, async () => ({
+      ok: false,
+      status: 403,
+      json: async () => ({ success: false, error: 'Forbidden' }),
+    }));
+    expect(res403.ok).toBe(false);
+    expect(res403.forbidden).toBe(true);
+    clearPendingActions(42);
   });
 
   it('retains queued item with lastError when retry still fails on network or server error', async () => {
@@ -506,6 +585,26 @@ describe('Item #21 - Seated-Players API fail-closed self-exclusion & 1-tap eligi
     expect(list[1].linked).toBe(true);
   });
 
+  it('flags unlinked seated member excluded via commander_self_exclusions.player_id = member.id', async () => {
+    harness.tables.commander_self_exclusions.push({
+      id: 'excl-unlinked-mem3',
+      venue_id: 42,
+      player_id: 'mem-3',
+      member_id: null,
+      exclusion_type: 'permanent',
+      exclusion_status: 'active',
+      scope: 'venue',
+      expires_at: null,
+      lifted_at: null,
+    });
+    const res = makeRes();
+    await seatedPlayersHandler({ method: 'GET', query: { table_number: '7', venue_id: '42' }, headers: {} }, res);
+    expect(res.statusCode).toBe(200);
+    const cara = res.body.data.players.find((p) => p.member_id === 'mem-3');
+    expect(cara.linked).toBe(false);
+    expect(cara.excluded).toBe(true);
+  });
+
   it('wires SeatedPlayersPicker and eligibility badges into RecordHighHandModal and HighHandsPayoutModal', () => {
     const pickerSrc = read('src/components/commander/high-hands/SeatedPlayersPicker.jsx');
     expect(pickerSrc).toContain('/api/commander/high-hands/seated-players?table_number=');
@@ -628,6 +727,25 @@ describe('Item #17 - PromoWeeklyCalendarPanel overlap, dead-hour, and +7 day clo
     expect(payload.settings.interval_minutes).toBe(60);
     expect(payload.settings.period_started_at).toBeUndefined();
     expect(payload.settings.drawing?.draws).toBeUndefined();
+
+    // Strips trailing (Next Week) suffixes, falls back to parsePromoDays, restricts to dated promos, and deduplicates
+    expect(normalizePromoCloneName('Friday High Hand (Next Week) (Next Week)')).toBe('Friday High Hand');
+    const repeatedPayload = buildNextWeekClonePayload({
+      id: 'p-2',
+      name: 'Friday High Hand (Next Week)',
+      start_date: '2026-12-18',
+      days_active: ['Fri', 'Sat'],
+    }, 42);
+    expect(repeatedPayload.name).toBe('Friday High Hand (Next Week)');
+    expect(repeatedPayload.days_of_week).toEqual(parsePromoDays({ days_active: ['Fri', 'Sat'] }));
+
+    const cloneList = selectCloneableNextWeekPromos([
+      { id: 'undated', name: 'Always On', status: 'active', is_recurring: true, start_date: null },
+      { id: 'dated-1', name: 'Friday High Hand', status: 'active', start_date: '2026-12-11' },
+      { id: 'dated-2', name: 'Saturday Splash', status: 'active', start_date: '2026-12-12' },
+      { id: 'already-cloned', name: 'Saturday Splash (Next Week)', status: 'scheduled', start_date: '2026-12-19' },
+    ]);
+    expect(cloneList.map((p) => p.id)).toEqual(['dated-1']);
   });
 });
 
@@ -669,6 +787,8 @@ describe('Item #14 - PrintQueueAlertDrawer stuck/failed filtering and reprint/vo
 
     expect(read('pages/commander/comps.js')).toContain('<PrintQueueAlertDrawer');
     expect(read('pages/commander/promotions.js')).toContain('<PrintQueueAlertDrawer');
+    expect(drawerSrc).toContain('void_original: true');
+    expect(drawerSrc).toContain('busyAction');
   });
 });
 
@@ -728,16 +848,20 @@ describe('Item #5 Page Splits & Phase 4 Integration Slots (#9, #19, #23)', () =>
     expect(allHighHands).toContain('data-testid="hh-row-photo-thumb"');
   });
 
-  it('wires AutomationPauseBanner (#23) and PromoPhase4FinancePanel (#9, #19) with graceful 404 degradation', () => {
+  it('wires AutomationPauseBanner (#23) with PUT + 503 fail-safe and PromoPhase4FinancePanel (#9, #19) lazily mounting real panels', () => {
     const pauseSrc = read('src/components/commander/shared/AutomationPauseBanner.jsx');
     expect(pauseSrc).toContain('/api/commander/promotions/automation-pause');
-    expect(pauseSrc).toContain('res.status === 404');
+    expect(pauseSrc).toContain("method: 'PUT'");
+    expect(pauseSrc).not.toContain("method: 'POST'");
+    expect(pauseSrc).toContain('AUTOMATION_PAUSE_UNAVAILABLE');
     expect(pauseSrc).toContain('data-testid="automation-status-pill"');
+    expect(pauseSrc).toContain('data-testid="automation-pause-unavailable"');
+    expect(pauseSrc).toContain('data-testid="automation-paused-readonly"');
 
     const finSrc = read('src/components/commander/promotions/PromoPhase4FinancePanel.jsx');
-    expect(finSrc).toContain('/api/commander/promotions/w2g-queue');
-    expect(finSrc).toContain('/api/commander/promotions/solvency-forecast');
-    expect(finSrc).toContain('res.status === 404');
+    expect(finSrc).toContain("import('./W2gFilingQueuePanel')");
+    expect(finSrc).toContain("import('./JackpotSolvencyForecastPanel')");
+    expect(finSrc).toContain('ssr: false');
     expect(finSrc).toContain('data-testid="promo-w2g-queue-panel"');
     expect(finSrc).toContain('data-testid="promo-solvency-forecast-panel"');
 
@@ -745,12 +869,15 @@ describe('Item #5 Page Splits & Phase 4 Integration Slots (#9, #19, #23)', () =>
     expect(promoPage).toContain('<AutomationPauseBanner');
     expect(promoPage).toContain('<PromoWeeklyCalendarPanel');
     expect(promoPage).toContain('<PromoPhase4FinancePanel');
+    expect(promoPage).toContain('<MilestoneRewardsPanel');
     expect(read('pages/commander/comps.js')).toContain('<AutomationPauseBanner');
     expect(read('pages/commander/comps.js')).toContain('<PendingSyncBanner');
+    expect(read('pages/commander/high-hands.js')).toContain('<AutomationPauseBanner');
     expect(read('pages/commander/high-hands.js')).toContain('<PendingSyncBanner');
+    expect(read('pages/commander/reports/tax-compliance.js')).toContain('<W2gFilingQueuePanel');
   });
 
-  it('stacks Comps PIN authorization modal above Rate Editor and keeps High-Hand dropped payout errors clear and retry-safe', () => {
+  it('stacks Comps PIN authorization modal above Rate Editor, marks CompsModals successOverlay dark-surface, and keeps Comps Issue/Rates hardened', () => {
     const modalsSrc = read('src/components/commander/comps/tabs/CompsModals.jsx');
     const rateEditorPos = modalsSrc.indexOf('id="comps-rate-editor"');
     const pinAuthPos = modalsSrc.indexOf('id="comps-pin-authorize"');
@@ -758,11 +885,21 @@ describe('Item #5 Page Splits & Phase 4 Integration Slots (#9, #19, #23)', () =>
     expect(pinAuthPos).toBeGreaterThan(rateEditorPos);
     expect(modalsSrc).toContain('pauseFocusTrap={Boolean(pinContext && pinModalMeta)}');
     expect(modalsSrc).toContain('className="z-[100010]"');
+    expect(modalsSrc).toContain('data-dark-surface=""');
+
+    const issueTabSrc = read('src/components/commander/comps/tabs/CompsIssueTab.jsx');
+    expect(issueTabSrc).not.toContain('setRedeemedVoucher');
+
+    const compsSrc = read('pages/commander/comps.js');
+    expect(compsSrc).toContain('Failed To Load Comp Rates');
+    expect(compsSrc).toContain('handlePendingActionSynced');
+    expect(compsSrc).toContain('onReauthorizeRetry');
 
     const hhSrc = read('pages/commander/high-hands.js');
     expect(hhSrc).toContain('Connection Failed. Saved Offline. Tap Retry Now Or Try Again.');
     expect(hhSrc).toContain('existingPending?.idempotencyKey');
     expect(hhSrc).toContain('removePendingAction(venueId, existingPending.id)');
+    expect(hhSrc).toContain('player_id: member.user_id || null');
   });
 
   it('contains zero em-dashes, en-dashes, or emojis across all newly created Phase 4 files', () => {

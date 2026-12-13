@@ -182,7 +182,7 @@ describe('every read and write of a saved colour goes through the normaliser', (
     expect(read('pages/api/membership-plans.js')).toMatch(/updates\.color = normalizeSdColor\(updates\.color/);
     expect(read('pages/api/settings.js')).toMatch(/normalizeSdColors\(filtered\.desk_customization, DESK_COLOR_KEYS\)/);
     const cp = read('pages/api/clock-presets.js');
-    expect(cp).toMatch(/theme: normalizeSdColors\(theme \|\| \{\}, CLOCK_THEME_KEYS\)/);
+    expect(cp).toMatch(/theme: \{ \.\.\.DEFAULT_CLOCK_THEME, \.\.\.normalizeSdColors\(theme \|\| \{\}, CLOCK_THEME_KEYS\)/);
     expect(cp).toMatch(/updates\.theme = normalizeSdColors\(theme, CLOCK_THEME_KEYS\)/);
     expect(cp.match(/normalizeClockDisplayOptions\(display_options/g).length).toBe(2);
   });

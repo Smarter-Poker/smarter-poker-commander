@@ -10,27 +10,19 @@
  * Built exclusively on #SmarterDesign Satin primitives with >= 44x44px touch targets.
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import {
-  ArrowLeft,
-  CheckCircle2,
-  Gift,
-  Loader2,
-  Printer,
-  QrCode,
-  Receipt,
-  ShoppingBag,
-  Ticket,
-  Timer,
-  UtensilsCrossed,
-} from 'lucide-react';
+import { CheckCircle2, Loader2 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, asNumber } from '../../../lib/commander/apiShape';
 import { cashTimeMinutes } from '../../../lib/commander/compRules';
 import { parseCardPayload } from '../../../lib/commander/nfcReader';
-import { autoPrintReceipt } from '../../../lib/commander/receiptTemplates';
+import {
+  autoPrintReceipt,
+  buildReceiptVerificationHtmlBlock,
+  resolveReceiptVerificationUrl,
+} from '../../../lib/commander/receiptTemplates';
 import { isSilentAutoPrintEnabled } from '../../../lib/commander/escposPrinter';
-import { KioskIcon } from './KioskChrome';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
+import styles from './KioskCompRedemptionPanel.module.css';
 
 const DEFAULT_MENU = [
   { key: 'food_beverage', label: 'Food & Beverage', description: 'Kitchen, Bar, Or Tableside Dining Voucher', enabled: true },
@@ -40,13 +32,6 @@ const DEFAULT_MENU = [
 ];
 
 const QUICK_AMOUNTS = [5, 10, 20, 25, 50];
-
-const CATEGORY_ICONS = {
-  food_beverage: UtensilsCrossed,
-  cash_time: Timer,
-  merchandise: ShoppingBag,
-  tournament_credit: Ticket,
-};
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -234,6 +219,8 @@ export default function KioskCompRedemptionPanel({
     const safeName = escapeHtml(r.member_name || 'Member');
     const safeLabel = escapeHtml(r.redemption_label || 'Comp Voucher');
     const safeDate = escapeHtml(r.created_at ? new Date(r.created_at).toLocaleString() : new Date().toLocaleString());
+    const verifyUrl = resolveReceiptVerificationUrl(r);
+    const verifyHtml = buildReceiptVerificationHtmlBlock(r);
     const html = `<!DOCTYPE html>
 <html>
 <head>
@@ -263,6 +250,7 @@ export default function KioskCompRedemptionPanel({
   <div class="amt">$${Number(r.amount || 0).toFixed(2)}</div>
   <div class="divider"></div>
   <div class="row"><span>Remaining Comps:</span><strong>$${Number(r.new_balance || 0).toFixed(2)}</strong></div>
+  ${verifyHtml}
   <p class="center" style="font-size:10px;margin-top:12px;">Present This Voucher At Point Of Service.</p>
 </body>
 </html>`;
@@ -278,6 +266,7 @@ export default function KioskCompRedemptionPanel({
         { label: 'Remaining', value: `$${Number(r.new_balance || 0).toFixed(2)}` },
       ],
       total: `$${Number(r.amount || 0).toFixed(2)}`,
+      ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: 'Scan To Verify Voucher', verification_url: verifyUrl } : {}),
       footer: ['Present This Voucher At Point Of Service.', 'Smarter.Poker Club Commander'],
     }];
     await autoPrintReceipt({ html, thermalReceipts, title: 'Comp Redemption Voucher' });
@@ -350,189 +339,109 @@ export default function KioskCompRedemptionPanel({
   }
 
   return (
-    <SatinPanel className="w-full max-w-xl mx-auto rounded-2xl p-5 sm:p-6 space-y-4" data-testid="kiosk-comp-panel">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <KioskIcon name="points" className="kiosk-heading-icon" />
-          <h2 className={'reference-title ' + (member ? 'reward-exception' : 'points-companion')}>{member ? 'Select Reward' : 'Redeem Points'}</h2>
-        </div>
-        <div className="w-12 shrink-0" />
-      </div>
+    <SatinPanel className={styles.panel} data-testid="kiosk-comp-panel">
+      <h2 className="reference-title points-companion">Redeem Points</h2>
 
-      {(error || cameraError) && (
-        <div role="alert" className="p-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/40 text-sm text-[#FCA5A5]">
-          {error || cameraError}
-        </div>
-      )}
+      {(error || cameraError) && <p role="alert" className="kiosk-message">{error || cameraError}</p>}
 
-      {/* ── STEP 1: Scan Card Or Enter Member Number ── */}
-      {!member ? (
-        <form
-          onSubmit={(e) => { e.preventDefault(); handleLookup(); }}
-          className="space-y-4"
-        >
-          <div className="text-center space-y-1">
-            <div className="flex justify-center mx-auto mb-2">
-              <KioskIcon name="checkin" className="kiosk-heading-icon" />
-            </div>
-            <p className="text-base font-semibold text-[#F2F7FF]">Scan Your Member Card</p>
-            <p className="text-sm text-[#BDD0E2]">
-              Hold Your Card QR Code To The Scanner Or Enter Your Member Number
-            </p>
+      {member ? (
+        <div className={styles.identification}>
+          <SatinButton variant="secondary" disabled={submitting} onClick={() => {
+            setMember(null); setSelectedCategory(null); setAmountInput(''); setScanInput(''); setIntentKey(''); setError('');
+          }}>Switch Card</SatinButton>
+          <div className={styles.member}><strong>{member.first_name} {member.last_name}</strong>
+            {member.member_number && <span>Member #{member.member_number}</span>}
           </div>
-
-          {onStartCamera && <SatinButton variant="primary" className="w-full py-4" onClick={() => onStartCamera(handleLookup)}>Scan Player Card</SatinButton>}
-          {cameraActive && <div><video ref={videoRef} playsInline muted className="w-full aspect-[4/3] object-cover rounded-xl" /><SatinButton variant="secondary" className="w-full py-3" onClick={onStopCamera}>Stop Camera</SatinButton></div>}
-          <input
-            type="text"
-            value={scanInput}
-            onChange={(e) => setScanInput(e.target.value)}
-            placeholder="Scan QR Or Enter Member Number..."
-            aria-label="Member QR Code Or Member Number"
-            autoFocus
-            className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-[#040D18] border border-[#5A7590] text-white text-lg text-center placeholder-[#93A9C0] focus:outline-none focus:border-[#1054AE]"
-          />
-
-          <SatinButton
-            type="submit"
-            variant="primary"
-            size="lg"
-            disabled={!scanInput.trim() || lookingUp}
-            className="w-full min-h-[52px] justify-center gap-2 text-base font-bold"
-          >
-            {lookingUp ? <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" /> : <Gift className="w-5 h-5" aria-hidden="true" />}
-            Check Reward Balance
-          </SatinButton>
-        </form>
-      ) : (
-        /* ── STEP 2: Live Balance & Redemption Menu ── */
-        <div className="space-y-4">
-          <SatinPanel depth="inset" className="rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-base font-bold text-white truncate">
-                {member.first_name} {member.last_name}
-              </p>
-              <p className="text-xs text-[#BDD0E2]">
-                {member.member_number ? `Member #${member.member_number}` : 'Club Member'}
-              </p>
-            </div>
-            <div className="text-right">
-              <p className="text-xs uppercase tracking-wider text-[#BDD0E2]">Available Reward Credit</p>
-              <p className="text-2xl font-black text-[#F2F7FF] font-mono" data-testid="kiosk-comp-balance">
-                ${availableBalance.toFixed(2)}
-              </p>
-            </div>
-            <SatinButton
-              variant="ghost"
-              size="sm"
-              onClick={() => { setMember(null); setSelectedCategory(null); setAmountInput(''); setIntentKey(''); setError(''); }}
-              className="min-h-[44px] px-3"
-            >
-              Switch Card
-            </SatinButton>
-          </SatinPanel>
-
-          {availableBalance <= 0 ? (
-            <div className="p-4 rounded-xl bg-[#040D18] border border-[#445E77] text-center space-y-2">
-              <p className="text-sm font-semibold text-[#F2F7FF]">No Available Comp Balance</p>
-              <p className="text-xs text-[#BDD0E2]">Earn Comps By Playing Cash Games Or Registering For Tournaments.</p>
-            </div>
-          ) : (
-            <>
-              <div className="space-y-2">
-                <p className="text-xs uppercase tracking-wider text-[#BDD0E2] font-semibold">Select Redemption Option</p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {menu.map((item) => {
-                    const Icon = CATEGORY_ICONS[item.key] || Gift;
-                    const isSelected = selectedCategory === item.key;
-                    const disabled = item.enabled === false;
-                    return (
-                      <SatinButton
-                        key={item.key}
-                        variant="card"
-                        pressed={isSelected}
-                        disabled={disabled}
-                        onClick={() => selectCategory(item.key)}
-                        className="w-full min-h-[64px] p-3.5 text-left flex items-center gap-3 justify-start"
-                      >
-                        <Icon className="w-5 h-5 text-[#F2F7FF] shrink-0" aria-hidden="true" />
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-white truncate">{item.label}</p>
-                          <p className="text-xs text-[#BDD0E2] line-clamp-2">{item.description}</p>
-                        </div>
-                      </SatinButton>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {selectedCategory && (
-                <div className="space-y-3 pt-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs uppercase tracking-wider text-[#BDD0E2] font-semibold">Redemption Amount</p>
-                    <SatinChip
-                      selected={amountInput === availableBalance.toFixed(2)}
-                      onClick={() => selectAmount(availableBalance.toFixed(2))}
-                      className="min-h-[44px] px-3"
-                    >
-                      Use Full Balance (${availableBalance.toFixed(2)})
-                    </SatinChip>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    {QUICK_AMOUNTS.map((amt) => (
-                      <SatinChip
-                        key={amt}
-                        selected={amountInput === String(amt)}
-                        disabled={amt > availableBalance}
-                        onClick={() => selectAmount(String(amt))}
-                        className="min-h-[44px] min-w-[56px] justify-center font-mono font-bold"
-                      >
-                        ${amt}
-                      </SatinChip>
-                    ))}
-                  </div>
-
-                  <input
-                    type="number"
-                    min="0.01"
-                    max={availableBalance}
-                    step="0.01"
-                    value={amountInput}
-                    onChange={(e) => selectAmount(e.target.value)}
-                    placeholder="Enter Custom Amount ($)"
-                    aria-label="Custom Comp Redemption Amount"
-                    className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-[#040D18] border border-[#5A7590] text-white text-xl font-mono text-center placeholder-[#93A9C0] focus:outline-none focus:border-[#1054AE]"
-                  />
-
-                  {exceedsBalance && (
-                    <p className="text-xs text-[#FCA5A5] text-center font-semibold">
-                      Amount Exceeds Available Comp Balance (${availableBalance.toFixed(2)})
-                    </p>
-                  )}
-
-                  {selectedCategory === 'cash_time' && parsedAmount > 0 && timeBillingRate > 0 && (
-                    <p className="text-xs text-[#F2F7FF] text-center font-semibold">
-                      Adds {formatMinutes(cashTimeMinutes(parsedAmount, timeBillingRate))} Of Prepaid Table Time At ${timeBillingRate.toFixed(2)}/hr
-                    </p>
-                  )}
-
-                  <SatinButton
-                    variant="primary"
-                    size="lg"
-                    disabled={redeemDisabled}
-                    onClick={handleRedeem}
-                    className="w-full min-h-[52px] justify-center gap-2 text-base font-bold"
-                  >
-                    {submitting ? <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" /> : <Receipt className="w-5 h-5" aria-hidden="true" />}
-                    Redeem ${parsedAmount > 0 ? parsedAmount.toFixed(2) : '0.00'} Comp Voucher
-                  </SatinButton>
-                </div>
-              )}
-            </>
-          )}
         </div>
+      ) : (
+        <form className={styles.lookup} onSubmit={event => { event.preventDefault(); handleLookup(); }}>
+          {onStartCamera && <>
+            <SatinButton variant="primary" disabled={lookingUp || cameraActive} className="companion-face face-scan-card" onClick={() => onStartCamera(handleLookup)}>Scan Player Card</SatinButton>
+            <span aria-hidden="true" className={styles.or}>Or</span>
+          </>}
+          <label className={styles.memberField} htmlFor="reward-member">Member Number
+            <input id="reward-member" type="text" value={scanInput} disabled={lookingUp}
+              onChange={event => setScanInput(event.target.value)} placeholder="Member Number"
+              aria-label="Member QR Code Or Member Number" autoFocus />
+          </label>
+          {cameraActive && <div className={styles.camera}><video ref={videoRef} playsInline muted />
+            <SatinButton variant="secondary" onClick={onStopCamera}>Stop Camera</SatinButton></div>}
+          {scanInput.trim() && <SatinButton type="submit" variant="primary" disabled={lookingUp} className={styles.lookupSubmit}>
+            {lookingUp && <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />} Check Reward Balance
+          </SatinButton>}
+        </form>
       )}
+
+      <div className={styles.rewards}>
+        <div className={styles.balance}>
+          <img src="/images/commander/kiosk/points-reference.webp" alt="" />
+          <div><span>Reward Credit</span>
+            <strong data-testid="kiosk-comp-balance">{member ? '$' + availableBalance.toFixed(2) : 'Scan Card'}</strong>
+          </div>
+        </div>
+        <label className={styles.choice}>Select Available Reward
+          <select disabled={!member || availableBalance <= 0 || submitting} value={selectedCategory || ''} onChange={event => selectCategory(event.target.value)}>
+            <option value="" disabled>{member && availableBalance <= 0 ? 'No Available Comp Balance' : 'Choose Reward'}</option>
+            {menu.map(item => <option key={item.key} value={item.key} disabled={item.enabled === false}>{item.label}</option>)}
+          </select>
+        </label>
+      </div>
+      {member && selectedCategory && <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs uppercase tracking-wider text-[#BDD0E2] font-semibold">Redemption Amount</p>
+          <SatinChip
+            selected={amountInput === availableBalance.toFixed(2)}
+            onClick={() => selectAmount(availableBalance.toFixed(2))}
+            className="min-h-[44px] px-3"
+          >
+            Use Full Balance (${availableBalance.toFixed(2)})
+          </SatinChip>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {QUICK_AMOUNTS.map((amt) => (
+            <SatinChip
+              key={amt}
+              selected={amountInput === String(amt)}
+              disabled={amt > availableBalance}
+              onClick={() => selectAmount(String(amt))}
+              className="min-h-[44px] min-w-[56px] justify-center font-mono font-bold"
+            >
+              ${amt}
+            </SatinChip>
+          ))}
+        </div>
+
+        <input
+          type="number"
+          min="0.01"
+          max={availableBalance}
+          step="0.01"
+          value={amountInput}
+          onChange={(e) => selectAmount(e.target.value)}
+          placeholder="Enter Custom Amount ($)"
+          aria-label="Custom Comp Redemption Amount"
+          className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-[#040D18] border border-[#5A7590] text-white text-xl font-mono text-center placeholder-[#93A9C0] focus:outline-none focus:border-[#1054AE]"
+        />
+
+        {exceedsBalance && (
+          <p className="text-xs text-[#FCA5A5] text-center font-semibold">
+            Amount Exceeds Available Comp Balance (${availableBalance.toFixed(2)})
+          </p>
+        )}
+
+        {selectedCategory === 'cash_time' && parsedAmount > 0 && timeBillingRate > 0 && (
+          <p className="text-xs text-[#F2F7FF] text-center font-semibold">
+            Adds {formatMinutes(cashTimeMinutes(parsedAmount, timeBillingRate))} Of Prepaid Table Time At ${timeBillingRate.toFixed(2)}/hr
+          </p>
+        )}
+
+      </div>}
+      <SatinButton variant="primary" size="lg" disabled={redeemDisabled} onClick={handleRedeem}
+        className={parsedAmount > 0 ? styles.redeem : 'companion-face ' + styles.redeem}>
+        {submitting && <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />}
+        {parsedAmount > 0 ? `Redeem $${parsedAmount.toFixed(2)} Comp Voucher` : 'Redeem Reward'}
+      </SatinButton>
     </SatinPanel>
   );
 }

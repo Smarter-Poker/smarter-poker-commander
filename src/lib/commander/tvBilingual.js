@@ -10,9 +10,11 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import { loadDisplayPrefs } from './displayPrefs';
-import { subscribeTvTakeoverStore } from './tvTakeoverStore';
+import { subscribeTvTakeoverStore, refreshTvTakeoverStore } from './tvTakeoverStore';
+import { useTvRealtime } from './tvRealtime';
 
 export const BILINGUAL_TV_MODES = Object.freeze(['off', 'rotate', 'dual']);
+export const BILINGUAL_QUERY_MODES = Object.freeze(['off', 'rotate', 'dual', 'es', 'en', 'bilingual']);
 export const DEFAULT_BILINGUAL_INTERVAL_MS = 12000;
 
 export const BILINGUAL_TV_OPTIONS = Object.freeze([
@@ -21,9 +23,12 @@ export const BILINGUAL_TV_OPTIONS = Object.freeze([
   Object.freeze({ value: 'dual', label: 'Dual Badge (EN / ES)' }),
 ]);
 
-/** Normalize any input into a valid bilingual TV mode ('off' | 'rotate' | 'dual'). */
+/** Normalize any input into a valid bilingual TV mode ('off' | 'rotate' | 'dual' | 'es'). */
 export function normalizeBilingualTvMode(mode) {
   const clean = String(mode || '').trim().toLowerCase();
+  if (clean === 'bilingual') return 'rotate';
+  if (clean === 'es') return 'es';
+  if (clean === 'en') return 'off';
   return BILINGUAL_TV_MODES.includes(clean) ? clean : 'off';
 }
 
@@ -125,6 +130,44 @@ export const TV_ES_DICTIONARY = Object.freeze({
   'checked in': 'Registrado',
   'emergency room notice': 'Aviso De Emergencia',
   'please follow floor staff instructions': 'Siga Las Instrucciones Del Personal',
+  'now calling': 'Llamando Ahora',
+  'table status': 'Estado De Mesas',
+  playing: 'Jugando',
+  'interest list': 'Lista De Interes',
+  'no games currently running': 'Sin Juegos Activos Actualmente',
+  'tap a table to lock display': 'Toca Una Mesa Para Fijar Pantalla',
+  'tap to lock': 'Toca Para Fijar',
+  'see the front desk or join the waitlist for an open seat': 'Acude A Recepcion O Unete A La Lista De Espera Para Un Asiento',
+  open: 'Libres',
+  full: 'Llena',
+  called: 'Llamado',
+  'live tournament clock': 'Reloj De Torneo En Vivo',
+  'auto-follow active': 'Seguimiento Automatico',
+  'live event in progress': 'Evento En Vivo En Curso',
+  'next scheduled tournament': 'Proximo Torneo Programado',
+  'standing by for next tournament': 'En Espera Del Proximo Torneo',
+  'pit boss command wallboard': 'Panel De Comando De Piso',
+  'active tables': 'Mesas Activas',
+  'seat occupancy': 'Ocupacion De Asientos',
+  'active floor calls': 'Llamados De Piso Activos',
+  'waitlist players': 'Jugadores En Espera',
+  maintenance: 'Mantenimiento',
+  'all floor calls clear': 'Sin Llamados De Piso',
+  'no players waiting': 'Sin Jugadores En Espera',
+  'total entries': 'Entradas Totales',
+  'players remaining': 'Jugadores Restantes',
+  'average stack': 'Fichas Promedio',
+  'chips in play': 'Fichas En Juego',
+  'current blinds': 'Ciegas Actuales',
+  'next level': 'Siguiente Nivel',
+  'next break': 'Proximo Descanso',
+  payouts: 'Premios',
+  'chip leaders': 'Lideres En Fichas',
+  'live updates': 'Actualizaciones En Vivo',
+  'hand for hand': 'Mano Por Mano',
+  'registration open': 'Registro Abierto',
+  'late reg open': 'Registro Tardio Abierto',
+  'late reg closed': 'Registro Tardio Cerrado',
 });
 
 function isAllCapsLabel(text) {
@@ -202,6 +245,7 @@ export function tvTranslate(en, locale = 'en') {
 export function formatBilingualTvText(en, mode = 'off', activeLocale = 'en') {
   const cleanMode = normalizeBilingualTvMode(mode);
   if (cleanMode === 'off') return en;
+  if (cleanMode === 'es') return tvTranslate(en, 'es');
   if (cleanMode === 'rotate') return tvTranslate(en, activeLocale);
   const es = tvTranslate(en, 'es');
   if (!es || es.toLowerCase() === String(en || '').trim().toLowerCase()) return en;
@@ -210,13 +254,18 @@ export function formatBilingualTvText(en, mode = 'off', activeLocale = 'en') {
 
 /**
  * Hook that manages the active display locale ('en' | 'es') for Wall TVs.
- * Rotates cleanly between 'en' and 'es' every `intervalMs` when `mode === 'rotate'`.
+ * Rotates cleanly between 'en' and 'es' every `intervalMs` when `mode === 'rotate'`,
+ * or pins Spanish when `mode === 'es'` (via `?lang=es`).
  */
 export function useTvBilingualLocale(mode = 'off', intervalMs = DEFAULT_BILINGUAL_INTERVAL_MS) {
   const cleanMode = normalizeBilingualTvMode(mode);
-  const [locale, setLocale] = useState('en');
+  const [locale, setLocale] = useState(cleanMode === 'es' ? 'es' : 'en');
 
   useEffect(() => {
+    if (cleanMode === 'es') {
+      setLocale('es');
+      return undefined;
+    }
     if (cleanMode !== 'rotate') {
       setLocale('en');
       return undefined;
@@ -237,12 +286,14 @@ export function useTvBilingualLocale(mode = 'off', intervalMs = DEFAULT_BILINGUA
     ? ''
     : cleanMode === 'dual'
       ? 'EN / ES'
-      : (locale === 'es' ? 'ES' : 'EN');
+      : cleanMode === 'es'
+        ? 'ES'
+        : (locale === 'es' ? 'ES' : 'EN');
 
   return {
     mode: cleanMode,
     locale,
-    isSpanish: cleanMode === 'rotate' && locale === 'es',
+    isSpanish: cleanMode === 'es' || (cleanMode === 'rotate' && locale === 'es'),
     isDual: cleanMode === 'dual',
     tr,
     badgeLabel,
@@ -251,8 +302,9 @@ export function useTvBilingualLocale(mode = 'off', intervalMs = DEFAULT_BILINGUA
 
 /**
  * Subscribe a Wall TV screen to the venue's configured `bilingual_tv_mode`
- * (synced via tvTakeoverStore + localStorage displayPrefs fallback + optional
- * ?bilingual=rotate|dual|off URL query preview override).
+ * (synced via tvTakeoverStore + <1s Realtime 'config' broadcasts + localStorage
+ * displayPrefs fallback + optional ?bilingual=rotate|dual|off or ?lang=es|bilingual
+ * URL query override).
  */
 export function useVenueBilingualMode(venueId, queryMode = null, intervalMs = DEFAULT_BILINGUAL_INTERVAL_MS) {
   const [roomMode, setRoomMode] = useState('off');
@@ -275,9 +327,21 @@ export function useVenueBilingualMode(venueId, queryMode = null, intervalMs = DE
     return () => unsubscribe();
   }, [venueId]);
 
+  useTvRealtime(venueId, (batch) => {
+    const directMode = batch?.payload?.bilingual_tv_mode;
+    if (directMode) {
+      setRoomMode(normalizeBilingualTvMode(directMode));
+    }
+    refreshTvTakeoverStore(venueId);
+  }, {
+    events: ['config'],
+    enabled: Boolean(venueId),
+  });
+
   const rawQuery = Array.isArray(queryMode) ? queryMode[0] : queryMode;
-  const effectiveMode = rawQuery && BILINGUAL_TV_MODES.includes(String(rawQuery).trim().toLowerCase())
-    ? normalizeBilingualTvMode(rawQuery)
+  const cleanQuery = String(rawQuery || '').trim().toLowerCase();
+  const effectiveMode = cleanQuery && BILINGUAL_QUERY_MODES.includes(cleanQuery)
+    ? normalizeBilingualTvMode(cleanQuery)
     : roomMode;
 
   return useTvBilingualLocale(effectiveMode, intervalMs);

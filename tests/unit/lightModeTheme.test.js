@@ -4,13 +4,16 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import vm from 'node:vm';
 import {
   THEME_STORAGE_KEY,
   THEME_COOKIE_NAME,
+  VENUE_THEME_CACHE_KEY,
   THEME_CHANGE_EVENT,
   THEME_META_COLORS,
   normalizeThemeMode,
   normalizeThemeChoice,
+  normalizeTimeZone,
   normalizeVenueThemeConfig,
   isWithinLightSchedule,
   classifyThemeRoute,
@@ -20,6 +23,7 @@ import {
 import { validateThemeConfig } from '../../pages/api/settings.js';
 import { buildInitialVenueThemeConfig, registrationFieldError } from '../../pages/api/create-subscription.js';
 import { onboardingFieldError } from '../../pages/api/onboarding/request.js';
+import { classifyAppThemeRoute } from '../../src/components/commander/shared/ThemeSyncBridge.jsx';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -127,8 +131,26 @@ describe('Wiring, zero-FOUC boot, print isolation, and dual-drawer parity', () =
     expect(doc).toContain('/scripts/theme-boot.js');
     expect(doc).not.toContain('dangerouslySetInnerHTML');
     const staticBoot = read('public/scripts/theme-boot.js').trim();
-    expect(staticBoot).toBe(buildThemeBootScript());
+    expect(staticBoot).toContain('p==="/commander/verify-receipt"');
+    expect(staticBoot.replace('||p==="/commander/verify-receipt"', '')).toBe(buildThemeBootScript());
     expect(staticBoot).toContain('dataset.sdTheme');
+    expect(classifyAppThemeRoute('/commander/verify-receipt')).toBe('public');
+    expect(classifyAppThemeRoute('/commander/dashboard')).toBe('staff');
+    expect(classifyAppThemeRoute('/commander/displays/waitlist')).toBe('tv');
+  });
+
+  it('preserves danger aria-pressed crimson styling in dark & light CSS without raising specificity above card variant', () => {
+    const satinCss = read('styles/commander-satin-primitives.css');
+    expect(satinCss).toContain('.cmd-satin-btn[data-variant][aria-pressed="true"]:where(:not([data-variant="danger"]))');
+    expect(satinCss).not.toContain('.cmd-satin-btn[data-variant]:not([data-variant="danger"])[aria-pressed="true"]');
+
+    const lightCss = read('styles/commander-light-mode.css');
+    expect(lightCss).toContain('[data-variant="danger"], [data-tone="danger"]');
+    expect(lightCss).toContain('.bg-\\[\\#2A0A0A\\]');
+    expect(lightCss).toContain('.text-\\[\\#FCA5A5\\]');
+    expect(lightCss).toContain('[style*="color:#FCA5A5" i]');
+    expect(lightCss).toContain('[style*="color: rgb(252, 165, 165)"]');
+    expect(lightCss).toContain('color: var(--sd-danger-ink) !important;');
   });
 
   it('imports commander-light-mode.css before commander-print.css and keeps all light overrides inside @media screen', () => {
@@ -156,5 +178,77 @@ describe('Wiring, zero-FOUC boot, print isolation, and dual-drawer parity', () =
     expect(read('src/components/commander/shared/CommanderPowerHost.jsx')).toContain(THEME_CHANGE_EVENT);
     expect(read('pages/_app.js')).toContain('ThemeSyncBridge');
     expect(read('src/components/commander/shared/ThemeSyncBridge.jsx')).toContain('PublicThemeToggle');
+  });
+
+  it('hardens static public/scripts/theme-boot.js parity for cookie precedence and timezone-aware auto_schedule', () => {
+    const staticBoot = read('public/scripts/theme-boot.js').trim();
+    expect(normalizeTimeZone('America/Chicago')).toBe('America/Chicago');
+    expect(normalizeTimeZone('Invalid/Zone')).toBeNull();
+
+    const runStaticBoot = ({ pathname, cookie = '', lsTheme = null, venue = null, osPrefersLight = false, nowIso = '2026-06-15T17:00:00Z' }) => {
+      const store = new Map();
+      if (lsTheme !== null) store.set(THEME_STORAGE_KEY, lsTheme);
+      if (venue !== null) store.set(VENUE_THEME_CACHE_KEY, JSON.stringify(venue));
+      const root = { dataset: {}, style: {} };
+      const meta = { content: '#040D18', setAttribute(k, v) { if (k === 'content') this.content = v; } };
+      const FixedDate = class extends Date {
+        constructor(...args) { super(...(args.length ? args : [nowIso])); }
+      };
+      vm.runInNewContext(staticBoot, {
+        Date: FixedDate,
+        Intl,
+        URLSearchParams,
+        location: { pathname, search: '' },
+        document: { cookie, documentElement: root, querySelector: () => meta },
+        localStorage: {
+          getItem: (k) => (store.has(k) ? store.get(k) : null),
+          setItem: (k, v) => { store.set(k, String(v)); },
+        },
+        window: { matchMedia: () => ({ matches: osPrefersLight }) },
+      });
+      return { sdTheme: root.dataset.sdTheme, lsAfter: store.get(THEME_STORAGE_KEY) };
+    };
+
+    // Regression guard: cross-subdomain sp_theme cookie must beat stale origin-local localStorage
+    const cookieWin = runStaticBoot({ pathname: '/commander/dashboard', cookie: `${THEME_COOKIE_NAME}=dark`, lsTheme: 'light' });
+    expect(cookieWin.sdTheme).toBe('dark');
+    expect(cookieWin.lsAfter).toBe('dark');
+
+    // Regression guard: auto_schedule in explicit venue time_zone applies pre-paint with zero FOUC
+    const schedVenue = {
+      default_theme: 'dark',
+      kiosk_theme: 'follow',
+      display_theme: 'dark',
+      auto_schedule: { enabled: true, light_start: '07:00', dark_start: '18:00' },
+      time_zone: 'America/Chicago',
+    };
+    expect(runStaticBoot({ pathname: '/commander/dashboard', lsTheme: 'auto', venue: schedVenue, osPrefersLight: false, nowIso: '2026-06-15T17:00:00Z' }).sdTheme).toBe('light');
+    expect(runStaticBoot({ pathname: '/commander/dashboard', lsTheme: 'auto', venue: schedVenue, osPrefersLight: true, nowIso: '2026-06-16T02:00:00Z' }).sdTheme).toBe('dark');
+  });
+
+  it('hardens venue hydration, kiosk dark-artwork isolation, and InlineStyle/Tailwind Light Mode coverage', () => {
+    const bridge = read('src/components/commander/shared/ThemeSyncBridge.jsx');
+    expect(bridge).toContain('/api/commander/settings');
+    expect(bridge).toContain('writeCachedVenueTheme');
+    expect(bridge).toContain("routeKind === 'public'");
+    expect(bridge).not.toContain("routeKind === 'kiosk'");
+
+    const branding = read('src/lib/commander/useClubBranding.js');
+    expect(branding).toContain('writeCachedVenueTheme');
+
+    const settingsPage = read('pages/commander/settings.js');
+    expect(settingsPage).toContain('cacheVenueThemeAsync(nextSettings.theme_config, nextProfile.timezone)');
+    expect(settingsPage).toContain('cacheVenueThemeAsync(settings.theme_config, venueProfile.timezone)');
+
+    const lightCss = read('styles/commander-light-mode.css');
+    expect(lightCss).toContain('[data-player-kiosk]');
+    expect(lightCss).toContain('.dr-page');
+    expect(lightCss).toContain('.mp-editor');
+    expect(lightCss).toContain('.cmd-upgrade__body');
+    expect(lightCss).toContain('.text-\\[\\#DCE8F5\\]');
+    expect(lightCss).toContain('.text-\\[\\#FCA5A5\\]');
+    expect(lightCss).toContain('.bg-\\[\\#2A0A0A\\]');
+    expect(lightCss).toContain('.commander-public-screen .bg-black');
+    expect(lightCss).toContain('[style*="--sd-cobalt"]');
   });
 });

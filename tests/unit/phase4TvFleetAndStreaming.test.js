@@ -89,7 +89,13 @@ import {
   parseReloadRequestToken,
   isTakeoverActiveInDom,
   resolveBuildShaFromEnv,
+  buildScreenUrl,
+  shouldNavigateToTargetScreen,
 } from '../../src/hooks/useDisplayHeartbeat';
+import {
+  validateObsWsUrl,
+  formatCashFeatureTableSummary,
+} from '../../src/components/commander/streaming/streamOverlayUtils';
 import {
   BILINGUAL_TV_MODES,
   normalizeBilingualTvMode,
@@ -132,6 +138,15 @@ describe('Item #7: Broadcast Telemetry Health API & OBS WebSocket v5 Bridge', ()
       'https://192.168.1.50/obs',
       'https://172.16.0.1/status',
       'https://[::1]/loopback',
+      'https://[::ffff:169.254.169.254]/latest/meta-data',
+      'https://[::ffff:127.0.0.1]/admin',
+      'https://[::ffff:10.0.0.1]/internal',
+      'https://[::ffff:c0a8:101]/lan',
+      'https://[::ffff:a9fe:a9fe]/metadata',
+      'https://[64:ff9b::169.254.169.254]/nat64',
+      'https://[fc00::1]/ula',
+      'https://[fd12:3456::1]/ula',
+      'https://[fe80::1]/link-local',
       'https://studio.local/stream',
       'https://user:pass@youtube.com/watch?v=dQw4w9WgXcQ',
       'https://www.youtube.com:8443/watch?v=dQw4w9WgXcQ',
@@ -345,10 +360,108 @@ describe('Item #7: Broadcast Telemetry Health API & OBS WebSocket v5 Bridge', ()
     });
     expect(restoreAfterPush.statusCode).toBe(200);
     expect(harness.db.tables.commander_table_displays[0].display_mode).toBe('waitlist');
+    expect(harness.db.tables.commander_table_displays[0].config.stream_overlay).toBeUndefined();
 
     // API hygiene 0/0/0 check on new route
     const hygiene = scanApiHygieneFile(read('pages/api/streaming/health.js'));
     expect(hygiene).toEqual({ missing_no_store: 0, raw_error_leak: 0, soft_200_failure: 0 });
+  });
+
+  it('rejects cross-venue tournament_id and non-TV devices on sync_lobby_tv, and restores null clock_tournament_id on off_air', async () => {
+    const validTid = '11111111-1111-4111-8111-111111111111';
+    const otherVenueTid = '22222222-2222-4222-8222-222222222222';
+    resetCmdg({
+      commander_staff: [OWNER, FLOOR],
+      commander_tournaments: [
+        { id: validTid, venue_id: 12, name: 'Main Event', status: 'running' },
+        { id: otherVenueTid, venue_id: 99, name: 'Other Club Event', status: 'running' },
+      ],
+      commander_table_displays: [
+        {
+          id: 'disp-tv',
+          venue_id: 12,
+          device_id: 'tv-stream-1',
+          device_name: 'Lobby TV',
+          device_type: 'tv',
+          display_mode: 'waitlist',
+          clock_tournament_id: null,
+          rotation_screens: ['waitlist'],
+          rotation_interval: 30,
+          updated_at: '2026-12-13T00:00:00.000Z',
+          config: { keep: true },
+        },
+        {
+          id: 'disp-tab',
+          venue_id: 12,
+          device_id: 'tablet-1',
+          device_name: 'Table 1 Tablet',
+          device_type: 'tablet',
+          display_mode: 'table',
+          config: {},
+        },
+      ],
+    });
+
+    // Cross-venue tournament -> 400
+    const badTourn = await call(streamHealthHandler, {
+      method: 'POST',
+      headers: await staffHeader(FLOOR),
+      body: {
+        venue_id: 12,
+        action: 'sync_lobby_tv',
+        device_id: 'tv-stream-1',
+        mode: 'live',
+        tournament_id: otherVenueTid,
+      },
+    });
+    expect(badTourn.statusCode).toBe(400);
+
+    // Non-TV tablet -> 400
+    const badDev = await call(streamHealthHandler, {
+      method: 'POST',
+      headers: await staffHeader(FLOOR),
+      body: {
+        venue_id: 12,
+        action: 'sync_lobby_tv',
+        device_id: 'tablet-1',
+        mode: 'live',
+      },
+    });
+    expect(badDev.statusCode).toBe(400);
+
+    // Valid live switch with tournament_id sets clock_tournament_id, then off_air restores null cleanly
+    const goLive = await call(streamHealthHandler, {
+      method: 'POST',
+      headers: await staffHeader(FLOOR),
+      body: {
+        venue_id: 12,
+        action: 'sync_lobby_tv',
+        device_id: 'tv-stream-1',
+        mode: 'live',
+        tournament_id: validTid,
+        table_number: 4,
+      },
+    });
+    expect(goLive.statusCode).toBe(200);
+    expect(harness.db.tables.commander_table_displays[0].clock_tournament_id).toBe(validTid);
+
+    const goOff = await call(streamHealthHandler, {
+      method: 'POST',
+      headers: await staffHeader(FLOOR),
+      body: {
+        venue_id: 12,
+        action: 'sync_lobby_tv',
+        device_id: 'tv-stream-1',
+        mode: 'off_air',
+      },
+    });
+    expect(goOff.statusCode).toBe(200);
+    const afterOff = harness.db.tables.commander_table_displays[0];
+    expect(afterOff.display_mode).toBe('waitlist');
+    expect(afterOff.clock_tournament_id).toBeNull();
+    expect(afterOff.config.stream_overlay).toBeUndefined();
+    expect(afterOff.config.pre_stream_restore).toBeUndefined();
+    expect(afterOff.updated_at).not.toBe('2026-12-13T00:00:00.000Z');
   });
 
   it('implements OBS WebSocket v5 auth, status parsing, transparent Browser Source URL, and clean UI contracts', async () => {
@@ -734,16 +847,218 @@ describe('Item #20: Bilingual Wall TV Display Rotation (EN / ES)', () => {
     expect(hubSrc).toContain('set_bilingual_mode');
 
     for (const pagePath of [
+      'pages/commander/displays/waitlist.js',
       'pages/commander/displays/announcements.js',
       'pages/commander/displays/promotions.js',
       'pages/commander/displays/leaderboard.js',
       'pages/commander/displays/combined.js',
       'pages/commander/displays/dealers.js',
+      'pages/commander/displays/tables.js',
     ]) {
       const src = read(pagePath);
       expect(src, pagePath).toContain('useVenueBilingualMode');
       expect(src, pagePath).toContain('requestElementFullscreen');
       expect(src, pagePath).toContain('<TvOrientationFrame');
     }
+  });
+});
+
+describe('Phase 5 Hardening: Audio Profiles, Full Bilingual Coverage, Takeover RBAC, Cash Stream Overlay & CAS', () => {
+  it('defaults chime profile quiet-hours timezone to deviceConfig.time_zone and wires waitlist_call + emergency + break chimes', () => {
+    const devCfg = {
+      time_zone: 'America/Chicago',
+      config: {
+        audio_chimes: true,
+        audio_profile: {
+          chimes: {
+            high_hand: { enabled: true, volume: 0.8 },
+            table_break: { enabled: true, volume: 0.7 },
+            emergency: { enabled: true, volume: 1 },
+          },
+          quiet_hours: { enabled: true, start: '22:00', end: '08:00', mute_emergency: false },
+        },
+      },
+    };
+    // 2026-12-13T05:00:00Z = 23:00 America/Chicago (inside 22:00-08:00 quiet hours)
+    expect(resolveTvChimeProfile(devCfg, 'high_hand', { now: new Date('2026-12-13T05:00:00Z') }).quietMuted).toBe(true);
+    // 2026-12-13T20:00:00Z = 14:00 America/Chicago (outside quiet hours)
+    expect(resolveTvChimeProfile(devCfg, 'high_hand', { now: new Date('2026-12-13T20:00:00Z') }).enabled).toBe(true);
+    // Emergency cuts through quiet hours when mute_emergency is false
+    expect(resolveTvChimeProfile(devCfg, 'emergency', { now: new Date('2026-12-13T05:00:00Z') }).enabled).toBe(true);
+    // Waitlist callout text
+    expect(buildTvCalloutText('waitlist_call', { playerName: 'Alex M.', game: '1/3 NLH' })).toContain('Alex M.');
+
+    // Source contracts for all 5 audio profile hardening points
+    expect(read('src/components/commander/displays/TvEmergencyOverlay.jsx')).toMatch(/triggerTvAudioAlert\(\s*'emergency'/);
+    expect(read('src/components/commander/displays/TvTakeoverOverlay.jsx')).toContain("active.kind === 'break' || active.kind === 'table_break'");
+    expect(read('src/components/commander/displays/TvAudioProfileEditor.jsx')).toContain('audio_chimes');
+    expect(read('pages/commander/displays/waitlist.js')).toMatch(/triggerTvAudioAlert\(\s*'waitlist_call'/);
+    expect(read('pages/commander/tournaments/[id]/clock-display.js')).toContain('isWithinTvQuietHours');
+    for (const p of [
+      'pages/commander/displays/waitlist.js',
+      'pages/commander/displays/tables.js',
+      'pages/commander/displays/promotions.js',
+      'pages/commander/displays/leaderboard.js',
+      'pages/commander/displays/combined.js',
+      'pages/commander/displays/dealers.js',
+      'pages/commander/displays/announcements.js',
+      'pages/commander/displays/live-clock.js',
+      'pages/commander/displays/floor-wallboard.js',
+      'pages/commander/displays/stream-overlay.js',
+      'pages/commander/tournaments/[id]/clock-display.js',
+    ]) {
+      expect(read(p), `${p} must pass deviceConfig to TvEmergencyOverlay`).toMatch(/<TvEmergencyOverlay[^>]*deviceConfig=\{deviceConfig\}/);
+    }
+  });
+
+  it('supports ?lang=es and ?lang=bilingual, extended waitlist/tables Spanish labels, realtime config sync, and all wall TV screens', () => {
+    expect(normalizeBilingualTvMode('es')).toBe('es');
+    expect(normalizeBilingualTvMode('bilingual')).toBe('rotate');
+    expect(formatBilingualTvText('Waiting List', 'es', 'en')).toBe('Lista De Espera');
+    expect(tvTranslate('Now Calling', 'es')).toBe('Llamando Ahora');
+    expect(tvTranslate('Table Status', 'es')).toBe('Estado De Mesas');
+    expect(tvTranslate('Playing', 'es')).toBe('Jugando');
+    expect(tvTranslate('Interest List', 'es')).toBe('Lista De Interes');
+    expect(tvTranslate('No Games Currently Running', 'es')).toBe('Sin Juegos Activos Actualmente');
+    expect(tvTranslate('Tap A Table To Lock Display', 'es')).toBe('Toca Una Mesa Para Fijar Pantalla');
+
+    const bilingualSrc = read('src/lib/commander/tvBilingual.js');
+    expect(bilingualSrc).toContain('useTvRealtime');
+    expect(bilingualSrc).toContain('refreshTvTakeoverStore');
+
+    for (const p of [
+      'pages/commander/displays/waitlist.js',
+      'pages/commander/displays/promotions.js',
+      'pages/commander/displays/leaderboard.js',
+      'pages/commander/displays/combined.js',
+      'pages/commander/displays/dealers.js',
+      'pages/commander/displays/announcements.js',
+      'pages/commander/displays/tables.js',
+      'pages/commander/displays/live-clock.js',
+      'pages/commander/displays/floor-wallboard.js',
+      'pages/commander/tournaments/[id]/clock-display.js',
+    ]) {
+      const src = read(p);
+      expect(src, `${p} must use useVenueBilingualMode`).toContain('useVenueBilingualMode');
+      expect(src, `${p} must accept router.query.lang`).toContain('router.query.lang');
+    }
+  });
+
+  it('permits Floor Supervisors to broadcast & clear emergencies and takeovers while keeping reset_all_tvs strictly Manager+', async () => {
+    resetCmdg({
+      commander_staff: [OWNER, MANAGER, FLOOR, DEALER],
+      commander_venue_settings: [{ id: 'vs-1', venue_id: 12, desk_customization: {} }],
+      commander_table_displays: [],
+    });
+
+    // Floor supervisor CAN broadcast emergency
+    const floorBroadcast = await call(takeoverHandler, {
+      method: 'POST',
+      headers: await staffHeader(FLOOR),
+      body: {
+        venue_id: 12,
+        priority: 'emergency',
+        category: 'security',
+        headline: 'Floor Hold',
+        message: 'Hold Action Until Floor Clears.',
+      },
+    });
+    expect(floorBroadcast.statusCode).toBe(200);
+    expect(floorBroadcast.body.data.active_emergency.headline).toBe('Floor Hold');
+
+    // Floor supervisor CAN clear emergency
+    const floorClear = await call(takeoverHandler, {
+      method: 'DELETE',
+      query: { venue_id: '12', emergency: '1' },
+      headers: await staffHeader(FLOOR),
+    });
+    expect(floorClear.statusCode).toBe(200);
+    expect(floorClear.body.data.active_emergency).toBeNull();
+
+    // Floor supervisor CANNOT reset_all_tvs -> 403
+    const floorReset = await call(takeoverHandler, {
+      method: 'POST',
+      headers: await staffHeader(FLOOR),
+      body: { venue_id: 12, action: 'reset_all_tvs' },
+    });
+    expect(floorReset.statusCode).toBe(403);
+
+    // Dealer CANNOT broadcast emergency -> 403
+    const dealerBroadcast = await call(takeoverHandler, {
+      method: 'POST',
+      headers: await staffHeader(DEALER),
+      body: { venue_id: 12, priority: 'emergency', headline: 'Nope' },
+    });
+    expect(dealerBroadcast.statusCode).toBe(403);
+  });
+
+  it('supports cash feature table stream-overlay, OBS URL hardening, timeout cancel, UI CAS, AutomationPauseBanner, and waitlist burn-in yield', () => {
+    const url = buildScreenUrl('stream_overlay', 'tv-1', 12, null, {
+      table_number: 4,
+      bg: 'transparent',
+      position: 'bottom',
+    });
+    expect(url).toContain('/commander/displays/stream-overlay?');
+    expect(url).toContain('table=4');
+    expect(url).toContain('bg=transparent');
+
+    expect(shouldNavigateToTargetScreen({
+      mode: 'stream_overlay',
+      currentScreen: 'stream_overlay',
+      currentUrl: '/commander/displays/stream-overlay?device_id=tv-1&venue_id=12&table=4&bg=transparent',
+      targetUrl: '/commander/displays/stream-overlay?device_id=tv-1&venue_id=12&table=7&bg=transparent',
+    })).toBe(true);
+    expect(shouldNavigateToTargetScreen({
+      mode: 'stream_overlay',
+      currentScreen: 'stream_overlay',
+      currentUrl: '/commander/displays/stream-overlay?device_id=tv-1&venue_id=12&table=4&bg=transparent',
+      targetUrl: '/commander/displays/stream-overlay?device_id=tv-1&venue_id=12&table=4&bg=transparent',
+    })).toBe(false);
+
+    expect(validateObsWsUrl('ws://127.0.0.1:4455', { pageProtocol: 'https:' })).toEqual({ ok: true, value: 'ws://127.0.0.1:4455', warning: '' });
+    expect(validateObsWsUrl('ws://not a valid host:4455').ok).toBe(false);
+    expect(validateObsWsUrl('ws://user:pass@127.0.0.1:4455').ok).toBe(false);
+    const mixedWarn = validateObsWsUrl('ws://192.168.1.20:4455', { pageProtocol: 'https:' });
+    expect(mixedWarn.ok).toBe(true);
+    expect(mixedWarn.warning).toContain('wss://');
+
+    const cashSummary = formatCashFeatureTableSummary({
+      venue: { name: 'Club Twelve' },
+      table: {
+        table_number: 4,
+        table_name: 'Feature Table 4',
+        game_type: 'NLH',
+        stakes: '5/10',
+        max_seats: 9,
+        house_rules: ['straddle', 'bomb_pots'],
+        seats: [
+          { seat_number: 1, player_name: 'Alex Rivera' },
+          { seat_number: 3, player_name: 'Sam Patel' },
+        ],
+      },
+      stream: { status: 'live', delay_minutes: 15, overlay_config: { showPlayerNames: true } },
+    });
+    expect(cashSummary.venueName).toBe('Club Twelve');
+    expect(cashSummary.tableNumber).toBe(4);
+    expect(cashSummary.gameLine).toBe('NLH 5/10');
+    expect(cashSummary.seatedCount).toBe(2);
+    expect(cashSummary.seats[0].alias).toBe('Alex R.');
+    expect(cashSummary.houseRules).toEqual(['Straddle', 'Bomb Pots']);
+    expect(cashSummary.streamStatus).toBe('Live');
+    expect(read('pages/commander/displays/stream-overlay.js')).toContain('/api/commander/public/stream-table');
+
+    const bridgeSrc = read('src/components/commander/streaming/ObsBridgePanel.jsx');
+    expect(bridgeSrc).toContain('isTvDevice');
+    expect(bridgeSrc).toContain('OBS_CONNECT_TIMEOUT_MS');
+    expect(bridgeSrc).toContain('Cancel Connection');
+
+    const hubSrc = read('pages/commander/displays/index.js');
+    expect(hubSrc).toContain('expected_updated_at');
+    expect(hubSrc).toContain('CONCURRENT_MODIFICATION');
+    expect(hubSrc).toContain('AutomationPauseBanner');
+
+    const waitlistSrc = read('pages/commander/displays/waitlist.js');
+    expect(waitlistSrc).toContain('tvBurnInOrbit');
+    expect(waitlistSrc).toContain('prefers-reduced-motion: reduce');
   });
 });

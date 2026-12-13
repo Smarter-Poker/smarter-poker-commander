@@ -18,6 +18,7 @@ import { isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { DISPLAY_SCREENS } from '../../../../src/lib/commander/displayRegistration';
 import { sanitizeTvTelemetry } from '../../../../src/lib/commander/displayPrefs';
+import { isInternalPairingRow } from '../../../../src/lib/commander/tvPairing';
 
 let _supabase = null;
 function getSupabase() {
@@ -67,6 +68,12 @@ export default async function handler(req, res) {
       return res.status(401).json({
         success: false,
         error: { code: 'AUTH_REQUIRED', message: 'A Staff Session Or A Paired Device Is Required' }
+      });
+    }
+    if (isInternalPairingRow({ device_id: deviceId })) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Display Not Registered' }
       });
     }
     const venueId = caller.venue_id;

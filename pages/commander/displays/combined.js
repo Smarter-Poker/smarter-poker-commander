@@ -136,7 +136,7 @@ export default function CombinedDisplay() {
   const { clubName, logoUrl: clubLogoUrl } = useClubBranding();
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: rawLayout === 'clock' ? 'clock' : 'combined', tournamentId: clockData?.tournament?.id || null });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
-  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
+  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual || router.query.lang);
   const tr = bilingual.tr;
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
   const customSlides = useVenueDisplaySlides(venueId, deviceConfig);
@@ -285,7 +285,7 @@ export default function CombinedDisplay() {
                   hand: stripPaidTag(nextHh.hand_description || nextHh.notes || '') || nextHh.hand_rank,
                   tableNumber: nextHh.table_number,
                   prizeAmount: nextHh.prize_amount,
-                }, deviceConfigRef.current);
+                }, deviceConfigRef.current, { timeZone: deviceConfigRef.current?.time_zone });
               }
               setHighHand(nextHh);
               setRecentHighHands(handFeed.recent ?? []);
@@ -479,7 +479,7 @@ export default function CombinedDisplay() {
       <TvStaleNote label={tr(staleLabel)} />
       <TvDimOverlay config={deviceConfig} venueName={clubName || ''} />
       <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} venueName={clubName || ''} />
+      <TvEmergencyOverlay venueId={venueId} venueName={clubName || ''} deviceConfig={deviceConfig} />
     </>
   );
 

@@ -30,7 +30,7 @@ export default function CompsModals({ ctx }) {
   return (
     <>
       {successOverlay && (
-        <div role="status" className="fixed inset-0 z-[100020] flex items-center justify-center bg-black/80">
+        <div role="status" data-dark-surface="" className="fixed inset-0 z-[100020] flex items-center justify-center bg-black/80">
           <div className="text-center px-6">
             <div className="w-24 h-24 rounded-full bg-[#1054AE]/20 flex items-center justify-center mx-auto mb-5">
               <Check className="w-14 h-14 text-[#F2F7FF]" />
@@ -319,6 +319,9 @@ export default function CompsModals({ ctx }) {
                 autoFocus
                 className="w-full px-4 py-4 bg-[#040D18] border border-[#5A7590] rounded-xl text-white text-center text-2xl tracking-[0.5em] placeholder:text-[#93A9C0] placeholder:tracking-normal placeholder:text-base focus:outline-none focus:border-[#1054AE]"
               />
+              <p className="text-xs text-[#9FB3C8] text-center">
+                Or Scan Supervisor Badge QR (Socket S740 Ready)
+              </p>
               {pinError && (
                 <p className="text-sm text-[#EF4444] text-center">{pinError}</p>
               )}

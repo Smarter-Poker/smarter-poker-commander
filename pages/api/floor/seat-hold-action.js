@@ -1,41 +1,55 @@
 /**
- * Seat Hold & Meal Break Floor Action API (Wave 3 - Lane 3)
+ * Seat Hold & Meal Break Floor Action API (Wave 3 - Lane 3; Wave 4 Tablet Incoming Holds)
  * POST /api/commander/floor/seat-hold-action
  *
  * Body:
  *   {
- *     action: 'extend' | 'pickup',
+ *     action: 'extend' | 'pickup' | 'hold_arrived' | 'hold_release_expired',
  *     venue_id?,
  *     table_number: number (1..999),
  *     seat_number: number (1..10),
  *     seat_id?: uuid,
  *     game_id?: uuid,
  *     session_id?: uuid,
+ *     waitlist_id?: uuid,
+ *     release_status?: 'waiting' | 'no_show' | 'passed',
  *     extend_minutes?: number (5..60, default 15)
  *   }
  *
- * - 'extend': resets away_since / paused_at cleanly (folding prior paused span
+ * - 'extend' (STAFF ONLY): resets away_since / paused_at cleanly (folding prior paused span
  *   into total_paused_minutes on timed sessions so players are never overcharged)
  *   and logs `seat_hold_extended`.
- * - 'pickup': verifies seat belongs to venue and is currently held / away /
+ * - 'pickup' (STAFF ONLY): verifies seat belongs to venue and is currently held / away /
  *   paused / on meal break (refuses 409 if the player is actively seated),
  *   releases commander_seats + commander_table_seats + paused session, safely
  *   recounts commander_games.current_players, looks up the top matching waiting
  *   player on commander_waitlist, logs `seat_hold_picked_up`, and returns
  *   `{ success: true, ok: true, released: true, table_number, seat_number, next_waitlist_player }`.
+ * - 'hold_arrived' (STAFF OR TABLE-LOCKED PAIRED TABLET): marks a called waitlist / must-move
+ *   incoming hold at (table_number, seat_number) as actively seated and broadcasts table_sync.
+ * - 'hold_release_expired' (STAFF OR TABLE-LOCKED PAIRED TABLET): releases an incoming hold back
+ *   to open seat + waitlist 'waiting' (or 'passed' for no_show). Paired device callers are
+ *   strictly blocked with 409 unless `hold_expires_at` is in the past; staff may release early.
  *
- * Auth: STAFF (`guardStaff` + `denyCrossVenue` + `enforceVenueFloorPermission`).
+ * Auth: STAFF (`guardStaff` / `resolveTableTabletCaller({ allowDevice: false })`) for extend/pickup;
+ *       STAFF or table-locked DEVICE (`resolveTableTabletCaller({ allowDevice: true })`) for hold_arrived/hold_release_expired.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { enforceVenueFloorPermission } from '../../../src/lib/commander/floorPermissions';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import {
+  resolveTableTabletCaller,
+  denyWrongDeviceTable,
+  isTournamentTableRow,
+  broadcastTableSync,
+} from '../../../src/lib/commander/tableTabletAuth';
 
-export const SEAT_HOLD_ACTIONS = Object.freeze(['extend', 'pickup']);
+export const SEAT_HOLD_ACTIONS = Object.freeze(['extend', 'pickup', 'hold_arrived', 'hold_release_expired']);
+export const TABLET_HOLD_ACTIONS = new Set(['hold_arrived', 'hold_release_expired']);
 export const DEFAULT_EXTEND_MINUTES = 15;
 export const MIN_EXTEND_MINUTES = 5;
 export const MAX_EXTEND_MINUTES = 60;
@@ -43,6 +57,9 @@ export const MAX_EXTEND_MINUTES = 60;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HELD_GAME_SEAT_STATUSES = new Set(['away', 'reserved']);
 const HELD_SESSION_STATUSES = new Set(['paused', 'meal_break']);
+const SEAT_HOLD_TAG_RE = /\[SEAT_HOLD:T(\d+)(?::S(\d+))?\]/i;
+const SEAT_HOLD_TAG_GLOBAL_RE = /\[SEAT_HOLD:T\d+(?::S\d+)?\]/gi;
+const VALID_RELEASE_STATUSES = new Set(['waiting', 'no_show', 'passed']);
 
 let _supabase = null;
 function getSupabase() {
@@ -68,7 +85,7 @@ export function validateSeatHoldActionBody(body) {
   }
   const action = String(body.action || '').trim().toLowerCase();
   if (!SEAT_HOLD_ACTIONS.includes(action)) {
-    return { ok: false, error: 'Action Must Be Extend Or Pickup' };
+    return { ok: false, error: 'Action Must Be Extend, Pickup, Hold Arrived, Or Hold Release Expired' };
   }
 
   const tableNumber = Number(body.table_number);
@@ -82,7 +99,7 @@ export function validateSeatHoldActionBody(body) {
   }
 
   const optionalUuids = {};
-  for (const field of ['seat_id', 'game_id', 'session_id']) {
+  for (const field of ['seat_id', 'game_id', 'session_id', 'waitlist_id']) {
     const raw = body[field];
     if (raw === undefined || raw === null || raw === '') {
       optionalUuids[field] = null;
@@ -93,6 +110,16 @@ export function validateSeatHoldActionBody(body) {
       return { ok: false, error: `Invalid ${field.replace('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase())}` };
     }
     optionalUuids[field] = text;
+  }
+
+  let releaseStatus = 'waiting';
+  const rawRelease = body.release_status ?? body.waitlist_status;
+  if (rawRelease !== undefined && rawRelease !== null && String(rawRelease).trim() !== '') {
+    const normalized = String(rawRelease).trim().toLowerCase();
+    if (!VALID_RELEASE_STATUSES.has(normalized)) {
+      return { ok: false, error: 'Release Status Must Be Waiting Or No Show' };
+    }
+    releaseStatus = normalized === 'no_show' ? 'passed' : normalized;
   }
 
   let extendMinutes = DEFAULT_EXTEND_MINUTES;
@@ -115,6 +142,8 @@ export function validateSeatHoldActionBody(body) {
     seatId: optionalUuids.seat_id,
     gameId: optionalUuids.game_id,
     sessionId: optionalUuids.session_id,
+    waitlistId: optionalUuids.waitlist_id,
+    releaseStatus,
     extendMinutes,
   };
 }
@@ -153,6 +182,7 @@ export function selectNextWaitlistPlayer(waitlistRows, game) {
 async function logSeatHoldAudit(supabase, {
   venueId,
   staff,
+  actorType = 'staff',
   action,
   targetId,
   metadata,
@@ -179,14 +209,15 @@ async function logSeatHoldAudit(supabase, {
       venue_id: venueId,
       staff_id: staffId,
       user_id: userId,
-      actor_type: 'staff',
+      actor_type: actorType === 'api' ? 'api' : 'staff',
       action,
       action_category: normalizeAuditCategory('floor'),
       target_type: 'seat_hold',
       target_id: String(targetId),
       metadata: {
         ...metadata,
-        staff_role: staff?.role || 'staff',
+        actor_access: actorType === 'api' ? 'device' : 'staff',
+        staff_role: staff?.role || (actorType === 'api' ? 'table_tablet' : 'staff'),
       },
     });
     if (auditErr) {
@@ -224,19 +255,31 @@ export default async function handler(req, res) {
 
     if (!applyRateLimit(req, res, LIMITS.write)) return;
 
-    const staff = await guardStaff(req, res);
-    if (!staff) return;
-
     const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const rawAction = String(body.action || '').trim().toLowerCase();
+    const isTabletHoldAction = TABLET_HOLD_ACTIONS.has(rawAction);
+    const supabase = getSupabase();
+
+    // Paired table devices are permitted STRICTLY for table-scoped incoming hold actions
+    // (`hold_arrived` and `hold_release_expired`). All existing staff actions (`extend`, `pickup`)
+    // remain strictly staff-only (`allowDevice: false`).
+    const caller = await resolveTableTabletCaller(req, res, supabase, {
+      allowDevice: isTabletHoldAction,
+    });
+    if (!caller.ok) return;
+
+    const staff = caller.access === 'staff' ? caller.staff : null;
+    const scopeActor = { venue_id: caller.venueId };
     const requestedVenue = body.venue_id;
     const venueId = requestedVenue !== undefined && requestedVenue !== null && requestedVenue !== ''
       ? requestedVenue
-      : staff.venue_id;
-    if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Seat Hold Action')) return;
+      : caller.venueId;
+    if (denyCrossVenue(res, scopeActor, { venue_id: venueId }, 'Seat Hold Action')) return;
 
-    const supabase = getSupabase();
-    if (!(await enforceVenueFloorPermission(supabase, res, staff, 'seat_waitlist', 'Managing Seat Holds'))) {
-      return;
+    if (caller.access === 'staff') {
+      if (!(await enforceVenueFloorPermission(supabase, res, staff, 'seat_waitlist', 'Managing Seat Holds'))) {
+        return;
+      }
     }
 
     const parsed = validateSeatHoldActionBody(body);
@@ -244,12 +287,24 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: parsed.error });
     }
 
-    const { action, tableNumber, seatNumber, seatId, gameId, sessionId, extendMinutes } = parsed;
+    const {
+      action,
+      tableNumber,
+      seatNumber,
+      seatId,
+      gameId,
+      sessionId,
+      waitlistId,
+      releaseStatus,
+      extendMinutes,
+    } = parsed;
+
+    if (denyWrongDeviceTable(res, caller, tableNumber)) return;
 
     // 1. Verify table belongs to this venue.
     const { data: tableRow, error: tableErr } = await supabase
       .from('commander_tables')
-      .select('id, venue_id, table_number, game_type, stakes, mode, table_purpose')
+      .select('id, venue_id, table_number, game_type, stakes, mode, table_purpose, tournament_id')
       .eq('venue_id', venueId)
       .eq('table_number', tableNumber)
       .maybeSingle();
@@ -261,7 +316,433 @@ export default async function handler(req, res) {
     if (!tableRow) {
       return res.status(404).json({ success: false, error: 'Table Not Found At This Venue' });
     }
-    if (denyCrossVenue(res, staff, tableRow, 'Table')) return;
+    if (denyCrossVenue(res, scopeActor, tableRow, 'Table')) return;
+
+    // 1b. Handle table-scoped incoming hold arrival / expired hold release (waitlist / must-move)
+    if (isTabletHoldAction) {
+      if (isTournamentTableRow(tableRow)) {
+        return res.status(400).json({
+          success: false,
+          code: 'TOURNAMENT_TABLE_UNSUPPORTED',
+          error: 'Cash Seat Hold Actions Are Not Supported On Tournament Tables',
+        });
+      }
+
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+
+      const [gamesResp, tableSeatResp, settingsResp, waitlistResp] = await Promise.all([
+        supabase
+          .from('commander_games')
+          .select('id, venue_id, table_id, game_type, stakes, status, current_players')
+          .eq('venue_id', venueId)
+          .eq('table_id', tableRow.id)
+          .in('status', ['waiting', 'running', 'breaking'])
+          .limit(5),
+        supabase
+          .from('commander_table_seats')
+          .select('venue_id, table_number, seat_number, status, player_name, member_id, away_status, away_since, seated_at')
+          .eq('venue_id', venueId)
+          .eq('table_number', tableNumber)
+          .eq('seat_number', seatNumber)
+          .maybeSingle(),
+        supabase
+          .from('commander_venue_settings')
+          .select('call_timeout_minutes')
+          .eq('venue_id', venueId)
+          .maybeSingle(),
+        waitlistId
+          ? supabase
+            .from('commander_waitlist')
+            .select('id, venue_id, player_id, player_name, game_id, game_type, stakes, status, notes, call_expires_at, hold_expires_at, last_called_at')
+            .eq('id', waitlistId)
+            .maybeSingle()
+          : supabase
+            .from('commander_waitlist')
+            .select('id, venue_id, player_id, player_name, game_id, game_type, stakes, status, notes, call_expires_at, hold_expires_at, last_called_at')
+            .eq('venue_id', venueId)
+            .eq('status', 'called')
+            .limit(100),
+      ]);
+
+      if (gamesResp.error || tableSeatResp.error || waitlistResp.error) {
+        console.warn('[Seat Hold Action] Incoming hold read error:', {
+          gamesErr: gamesResp.error?.message || null,
+          tableSeatErr: tableSeatResp.error?.message || null,
+          waitlistErr: waitlistResp.error?.message || null,
+        });
+        return res.status(500).json({ success: false, error: 'Failed To Load Incoming Hold State' });
+      }
+
+      const tableGames = Array.isArray(gamesResp.data) ? gamesResp.data : [];
+      const tableGameIds = new Set(tableGames.map((g) => String(g.id)));
+      const targetGame = (gameId ? tableGames.find((g) => String(g.id) === String(gameId)) : null) || tableGames[0] || null;
+      const tableSeat = tableSeatResp.data || null;
+      const callTimeoutMin = Number(settingsResp.data?.call_timeout_minutes) > 0
+        ? Number(settingsResp.data.call_timeout_minutes)
+        : 5;
+
+      let gameSeat = null;
+      if (targetGame) {
+        const { data: gsRow, error: gsErr } = await supabase
+          .from('commander_seats')
+          .select('id, game_id, seat_number, status, player_id, player_name, away_since, seated_at, session_id')
+          .eq('game_id', targetGame.id)
+          .eq('seat_number', seatNumber)
+          .maybeSingle();
+        if (gsErr) {
+          return res.status(500).json({ success: false, error: 'Failed To Load Game Seat' });
+        }
+        gameSeat = gsRow || null;
+      }
+
+      let waitlistRow = null;
+      if (waitlistId) {
+        const row = waitlistResp.data || null;
+        if (!row) {
+          return res.status(404).json({ success: false, error: 'Waitlist Hold Not Found' });
+        }
+        if (denyCrossVenue(res, scopeActor, row, 'Waitlist Entry')) return;
+        if (row.status !== 'called') {
+          return res.status(409).json({ success: false, error: 'Waitlist Entry Is No Longer Called For This Seat' });
+        }
+        const tag = SEAT_HOLD_TAG_RE.exec(typeof row.notes === 'string' ? row.notes : '');
+        const tagTable = tag ? Number(tag[1]) : null;
+        const tagSeat = tag && tag[2] ? Number(tag[2]) : null;
+        if (tagTable !== null && tagTable !== tableNumber) {
+          return res.status(403).json({ success: false, error: 'Seat Hold Belongs To Another Table' });
+        }
+        if (tagSeat !== null && tagSeat !== seatNumber) {
+          return res.status(400).json({ success: false, error: 'Seat Hold Does Not Match This Seat' });
+        }
+        if (tagTable === null && (!row.game_id || !tableGameIds.has(String(row.game_id)))) {
+          return res.status(403).json({
+            success: false,
+            code: 'WAITLIST_NOT_ON_TABLE',
+            error: 'Seat Hold Belongs To Another Table Or Is Not Linked To This Table',
+          });
+        }
+        waitlistRow = row;
+      } else {
+        const candidates = Array.isArray(waitlistResp.data) ? waitlistResp.data : [];
+        waitlistRow = candidates.find((row) => {
+          if (!row || row.status !== 'called') return false;
+          const tag = SEAT_HOLD_TAG_RE.exec(typeof row.notes === 'string' ? row.notes : '');
+          if (tag) {
+            return Number(tag[1]) === tableNumber && (!tag[2] || Number(tag[2]) === seatNumber);
+          }
+          if (row.game_id && tableGameIds.has(String(row.game_id))) {
+            if (tableSeat?.player_name && row.player_name) {
+              return String(tableSeat.player_name).trim().toLowerCase() === String(row.player_name).trim().toLowerCase();
+            }
+            return true;
+          }
+          return false;
+        }) || null;
+      }
+
+      const isTableSeatIncomingHeld = Boolean(tableSeat && String(tableSeat.away_status || '').toLowerCase() === 'held');
+      const isGameSeatReserved = Boolean(gameSeat && String(gameSeat.status || '').toLowerCase() === 'reserved');
+      if (!waitlistRow && !isTableSeatIncomingHeld && !isGameSeatReserved) {
+        return res.status(404).json({
+          success: false,
+          error: 'No Incoming Seat Hold Found At This Seat',
+        });
+      }
+
+      const holdExpiresAt = waitlistRow?.hold_expires_at
+        || waitlistRow?.call_expires_at
+        || (waitlistRow?.last_called_at && Number.isFinite(Date.parse(waitlistRow.last_called_at))
+          ? new Date(Date.parse(waitlistRow.last_called_at) + callTimeoutMin * 60000).toISOString()
+          : (tableSeat?.away_since && Number.isFinite(Date.parse(tableSeat.away_since))
+            ? new Date(Date.parse(tableSeat.away_since) + callTimeoutMin * 60000).toISOString()
+            : null));
+      const holdPlayerName = waitlistRow?.player_name || tableSeat?.player_name || gameSeat?.player_name || 'Player';
+      const actorType = caller.access === 'device' ? 'api' : 'staff';
+
+      if (action === 'hold_arrived') {
+        const { data: liveSessions, error: liveSessionErr } = await supabase
+          .from('commander_table_sessions')
+          .select('id, status, player_name')
+          .eq('venue_id', venueId)
+          .eq('table_number', tableNumber)
+          .eq('seat_number', seatNumber)
+          .in('status', ['active', 'paused', 'meal_break'])
+          .limit(1);
+
+        if (liveSessionErr) {
+          console.warn('[Seat Hold Action] hold_arrived live session check error:', liveSessionErr.message || liveSessionErr);
+          return res.status(503).json({
+            success: false,
+            code: 'SEAT_CHECK_UNAVAILABLE',
+            error: 'Could Not Verify Seat Occupancy - Try Again',
+          });
+        }
+
+        const hasLiveTimedSession = Array.isArray(liveSessions) && liveSessions.length > 0;
+        const occupiedByTableSeat = Boolean(
+          tableSeat
+          && tableSeat.status === 'occupied'
+          && String(tableSeat.away_status || '').toLowerCase() !== 'held'
+        );
+        const occupiedByGameSeat = Boolean(
+          gameSeat
+          && (gameSeat.status === 'occupied' || gameSeat.status === 'away')
+        );
+        if (hasLiveTimedSession || occupiedByTableSeat || occupiedByGameSeat) {
+          return res.status(409).json({
+            success: false,
+            code: 'SEAT_OCCUPIED',
+            error: 'Seat Is Already Occupied Or Has An Active Timed Session',
+          });
+        }
+
+        if (waitlistRow) {
+          const { data: wlUpdated, error: wlErr } = await supabase
+            .from('commander_waitlist')
+            .update({ status: 'seated', seated_at: nowIso })
+            .eq('id', waitlistRow.id)
+            .eq('venue_id', venueId)
+            .eq('status', 'called')
+            .select('id');
+          if (wlErr) {
+            console.warn('[Seat Hold Action] hold_arrived waitlist update error:', wlErr.message || wlErr);
+            return res.status(500).json({ success: false, error: 'Failed To Mark Waitlist Entry Seated' });
+          }
+          if (!Array.isArray(wlUpdated) || wlUpdated.length === 0) {
+            return res.status(409).json({
+              success: false,
+              error: 'Seat Hold Status Changed - Refresh And Try Again',
+            });
+          }
+        }
+
+        const seatMirrorPayload = {
+          status: 'occupied',
+          player_name: holdPlayerName,
+          member_id: tableSeat?.member_id || null,
+          seated_at: nowIso,
+          away_status: null,
+          away_since: null,
+        };
+        if (tableSeat) {
+          const { error: tsErr } = await supabase
+            .from('commander_table_seats')
+            .update(seatMirrorPayload)
+            .eq('venue_id', venueId)
+            .eq('table_number', tableNumber)
+            .eq('seat_number', seatNumber);
+          if (tsErr) {
+            console.warn('[Seat Hold Action] hold_arrived table_seats update error:', tsErr.message || tsErr);
+            return res.status(500).json({ success: false, error: 'Failed To Seat Arrived Player' });
+          }
+        } else {
+          const { error: tsInsErr } = await supabase
+            .from('commander_table_seats')
+            .insert({
+              venue_id: venueId,
+              table_number: tableNumber,
+              seat_number: seatNumber,
+              ...seatMirrorPayload,
+            });
+          if (tsInsErr) {
+            console.warn('[Seat Hold Action] hold_arrived table_seats insert error:', tsInsErr.message || tsInsErr);
+            return res.status(500).json({ success: false, error: 'Failed To Seat Arrived Player' });
+          }
+        }
+
+        if (targetGame) {
+          if (gameSeat?.id) {
+            const { error: gsUpdErr } = await supabase
+              .from('commander_seats')
+              .update({
+                status: 'occupied',
+                player_id: waitlistRow?.player_id || gameSeat.player_id || null,
+                player_name: holdPlayerName,
+                seated_at: nowIso,
+                away_since: null,
+              })
+              .eq('id', gameSeat.id);
+            if (gsUpdErr) {
+              console.warn('[Seat Hold Action] hold_arrived commander_seats update error:', gsUpdErr.message || gsUpdErr);
+            }
+          } else {
+            const { error: gsInsErr } = await supabase
+              .from('commander_seats')
+              .insert({
+                game_id: targetGame.id,
+                seat_number: seatNumber,
+                status: 'occupied',
+                player_id: waitlistRow?.player_id || null,
+                player_name: holdPlayerName,
+                seated_at: nowIso,
+              });
+            if (gsInsErr) {
+              console.warn('[Seat Hold Action] hold_arrived commander_seats insert error:', gsInsErr.message || gsInsErr);
+            }
+          }
+          await recountRunningGamePlayers(supabase, targetGame.id);
+        }
+
+        await logSeatHoldAudit(supabase, {
+          venueId,
+          staff,
+          actorType,
+          action: 'seat_hold_arrived',
+          targetId: waitlistRow?.id || gameSeat?.id || `T${tableNumber}-S${seatNumber}`,
+          metadata: {
+            table_number: tableNumber,
+            seat_number: seatNumber,
+            waitlist_id: waitlistRow?.id || null,
+            game_id: targetGame?.id || null,
+            player_name: holdPlayerName,
+            caller_access: caller.access,
+          },
+        });
+
+        broadcastTableSync({
+          venueId,
+          tableNumber,
+          reason: 'seat_hold_arrived',
+          event_type: 'seat_hold_arrived',
+        });
+
+        return res.status(200).json({
+          success: true,
+          ok: true,
+          arrived: true,
+          action: 'hold_arrived',
+          table_number: tableNumber,
+          seat_number: seatNumber,
+          player_name: holdPlayerName,
+          waitlist_id: waitlistRow?.id || null,
+          seated_at: nowIso,
+        });
+      }
+
+      // action === 'hold_release_expired'
+      if (caller.access === 'device') {
+        const expiresMs = holdExpiresAt ? Date.parse(holdExpiresAt) : NaN;
+        if (!Number.isFinite(expiresMs) || expiresMs > nowMs) {
+          return res.status(409).json({
+            success: false,
+            code: 'HOLD_NOT_EXPIRED',
+            error: 'Seat Hold Has Not Expired Yet - Only Staff May Release Early',
+            hold_expires_at: holdExpiresAt,
+          });
+        }
+      }
+
+      if (waitlistRow) {
+        const rawNotes = typeof waitlistRow.notes === 'string' ? waitlistRow.notes : '';
+        const strippedNotes = rawNotes.replace(SEAT_HOLD_TAG_GLOBAL_RE, '').replace(/\s+/g, ' ').trim();
+        const nextNotes = releaseStatus === 'passed'
+          ? (strippedNotes ? `${strippedNotes} [Hold Expired]` : '[Hold Expired]')
+          : (strippedNotes || null);
+
+        const { data: wlUpdated, error: wlErr } = await supabase
+          .from('commander_waitlist')
+          .update({
+            status: releaseStatus,
+            hold_expires_at: null,
+            call_expires_at: null,
+            notes: nextNotes,
+          })
+          .eq('id', waitlistRow.id)
+          .eq('venue_id', venueId)
+          .eq('status', 'called')
+          .select('id');
+        if (wlErr) {
+          console.warn('[Seat Hold Action] hold_release_expired waitlist error:', wlErr.message || wlErr);
+          return res.status(500).json({ success: false, error: 'Failed To Release Waitlist Hold' });
+        }
+        if (!Array.isArray(wlUpdated) || wlUpdated.length === 0) {
+          return res.status(409).json({
+            success: false,
+            error: 'Seat Hold Status Changed - Refresh And Try Again',
+          });
+        }
+      }
+
+      if (tableSeat && (isTableSeatIncomingHeld || tableSeat.status === 'reserved')) {
+        const { error: tsRelErr } = await supabase
+          .from('commander_table_seats')
+          .update({
+            status: 'empty',
+            player_name: null,
+            member_id: null,
+            seated_at: null,
+            away_status: null,
+            away_since: null,
+          })
+          .eq('venue_id', venueId)
+          .eq('table_number', tableNumber)
+          .eq('seat_number', seatNumber);
+        if (tsRelErr) {
+          console.warn('[Seat Hold Action] hold_release_expired table_seats error:', tsRelErr.message || tsRelErr);
+          return res.status(500).json({ success: false, error: 'Failed To Release Table Seat' });
+        }
+      }
+
+      if (gameSeat?.id && isGameSeatReserved) {
+        const { error: gsRelErr } = await supabase
+          .from('commander_seats')
+          .update({
+            status: 'empty',
+            player_id: null,
+            player_name: null,
+            buyin_amount: null,
+            seated_at: null,
+            away_since: null,
+            session_id: null,
+          })
+          .eq('id', gameSeat.id)
+          .eq('status', 'reserved');
+        if (gsRelErr) {
+          console.warn('[Seat Hold Action] hold_release_expired commander_seats error:', gsRelErr.message || gsRelErr);
+        } else if (gameSeat.game_id) {
+          await recountRunningGamePlayers(supabase, gameSeat.game_id);
+        }
+      }
+
+      await logSeatHoldAudit(supabase, {
+        venueId,
+        staff,
+        actorType,
+        action: 'seat_hold_released_expired',
+        targetId: waitlistRow?.id || gameSeat?.id || `T${tableNumber}-S${seatNumber}`,
+        metadata: {
+          table_number: tableNumber,
+          seat_number: seatNumber,
+          waitlist_id: waitlistRow?.id || null,
+          waitlist_status: waitlistRow ? releaseStatus : null,
+          player_name: holdPlayerName,
+          hold_expires_at: holdExpiresAt,
+          caller_access: caller.access,
+        },
+      });
+
+      broadcastTableSync({
+        venueId,
+        tableNumber,
+        reason: 'seat_hold_released',
+        event_type: 'seat_hold_released',
+      });
+
+      return res.status(200).json({
+        success: true,
+        ok: true,
+        released: true,
+        action: 'hold_release_expired',
+        table_number: tableNumber,
+        seat_number: seatNumber,
+        player_name: holdPlayerName,
+        waitlist_id: waitlistRow?.id || null,
+        waitlist_status: waitlistRow ? releaseStatus : null,
+        marked_no_show: releaseStatus === 'passed',
+        hold_expires_at: holdExpiresAt,
+      });
+    }
 
     // 2. Load running/breaking game on this table + seat records + live session at (tableNumber, seatNumber) in parallel.
     const SESSION_SELECT = 'id, venue_id, table_number, seat_number, player_name, member_id, status, paused_at, total_paused_minutes, started_at, time_allocated_minutes, time_added_minutes';
@@ -540,6 +1021,12 @@ export default async function handler(req, res) {
         },
       });
 
+      broadcastTableSync({
+        venueId,
+        tableNumber,
+        reason: 'seat_hold_extended',
+      });
+
       return res.status(200).json({
         success: true,
         ok: true,
@@ -719,6 +1206,12 @@ export default async function handler(req, res) {
         player_name: playerName,
         next_waitlist_player: nextWaitlistPlayer,
       },
+    });
+
+    broadcastTableSync({
+      venueId,
+      tableNumber,
+      reason: 'seat_hold_picked_up',
     });
 
     return res.status(200).json({

@@ -26,6 +26,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { signWaitlistSelfToken, getUser } from '../../../src/lib/commander/auth';
+import { mintMobilePassToken } from '../../../src/lib/commander/mobilePassToken';
 import { resolveFloorCaller } from '../../../src/lib/commander/deviceCredential';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import {
@@ -383,6 +384,11 @@ export default async function handler(req, res) {
       data.time_balance_minutes = member.time_balance_minutes || 0;
       data.comp_balance = Number(member.comp_balance || 0);
       try {
+        if (member?.id && member?.venue_id) {
+          data.mobile_pass_qr = mintMobilePassToken({ venueId: member.venue_id, memberId: member.id });
+        }
+      } catch { /* non-fatal if signing secret unavailable in isolated test */ }
+      try {
         const { data: rewardRow, error: rewardErr } = await getSupabase().rpc('commander_member_play_rewards', {
           p_venue: member.venue_id,
           p_member: member.id,
@@ -393,8 +399,11 @@ export default async function handler(req, res) {
           const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
           if (earned && typeof earned === 'object') {
             data.play_rewards = {
+              configured: earned.configured !== false,
               enabled: earned.enabled !== false,
               tier: earned.tier || 'Standard',
+              tier_label: earned.tier_label || earned.tier || 'Standard',
+              program_name: earned.program_name || 'Earned Venue Rewards',
               points: Number(earned.points || 0),
               hours_played: Number(earned.hours ?? earned.hours_played ?? 0),
             };

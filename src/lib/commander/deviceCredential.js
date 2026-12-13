@@ -41,9 +41,14 @@ import { patchDeskKeyIfUnchanged } from './deskCustomizationWrite';
 export const DEVICE_CREDENTIAL_HEADER = 'x-device-credential';
 export const DEVICE_CREDENTIAL_TTL_MS = 180 * 24 * 60 * 60 * 1000;
 export const DEVICE_KINDS = Object.freeze(['tablet', 'kiosk', 'tv']);
+export const PAIRING_CODE_TTL_SECONDS = 900;
+export const PAIRING_CODE_TTL_MS = PAIRING_CODE_TTL_SECONDS * 1000;
+export const PAIRING_CODE_PREFIX = 'pair1.';
 
 const TOKEN_VERSION = 1;
 const SUBKEY_LABEL = 'floor-device-credential-v1';
+const PAIRING_CODE_TYPE = 'pairing-v1';
+const PAIRING_CODE_HMAC_DOMAIN = 'pairing-v1:';
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 const MAX_TOKEN_LENGTH = 700;
 const MAX_REVOKED_DEVICE_IDS = 2000;
@@ -55,6 +60,12 @@ const HEARTBEAT_DEVICE_ID_RE = /^paired-[^-]+-table-(\d+)-v(\d+)-([a-zA-Z0-9_-]{
 function sign(payloadPart) {
   return crypto.createHmac('sha256', deriveSessionSubkey(SUBKEY_LABEL))
     .update(payloadPart)
+    .digest('base64url');
+}
+
+function signPairing(payloadPart) {
+  return crypto.createHmac('sha256', deriveSessionSubkey(SUBKEY_LABEL))
+    .update(`${PAIRING_CODE_HMAC_DOMAIN}${payloadPart}`)
     .digest('base64url');
 }
 
@@ -171,12 +182,178 @@ export function signDeviceCredential({
 }
 
 /**
+ * Mint a short-lived, domain-separated pairing code (default/max 15 minutes).
+ * Signed with HMAC-SHA256 over `'pairing-v1:' + payloadB64` and prefixed with
+ * `pair1.` so `parseDeviceCredential` strictly rejects it as an API bearer token.
+ * Must be redeemed via POST /api/commander/dealer/device-token { action: 'redeem_pairing_code' }.
+ */
+export function signPairingCode({
+  deviceId = null,
+  device_id = null,
+  venueId,
+  venue_id,
+  tableNumber,
+  table_number,
+  version = 0,
+  ttlSeconds,
+  ttlMs,
+  nonce = null,
+  now = Date.now(),
+  issued_at,
+} = {}) {
+  const resolvedVenueId = venueId !== undefined ? venueId : venue_id;
+  if (resolvedVenueId === undefined || resolvedVenueId === null || String(resolvedVenueId).trim() === '') {
+    throw new Error('[device-credential] venue required');
+  }
+  const table = normalizeTable(tableNumber !== undefined ? tableNumber : table_number);
+  if (table === null || Number.isNaN(table)) {
+    throw new Error('[device-credential] valid table required');
+  }
+  const rawDeviceId = deviceId !== undefined && deviceId !== null ? deviceId : device_id;
+  let resolvedDeviceId = null;
+  if (rawDeviceId !== undefined && rawDeviceId !== null && String(rawDeviceId).trim() !== '') {
+    const trimmed = String(rawDeviceId).trim();
+    if (trimmed.length > 160) throw new Error('[device-credential] invalid device_id');
+    resolvedDeviceId = trimmed;
+  }
+  const parsedVersion = Number(version);
+  const resolvedVersion = Number.isInteger(parsedVersion) && parsedVersion >= 0 ? parsedVersion : 0;
+
+  let effectiveTtlMs = PAIRING_CODE_TTL_MS;
+  if (ttlMs !== undefined && ttlMs !== null) {
+    const parsedMs = Number(ttlMs);
+    if (!Number.isFinite(parsedMs)) throw new Error('[device-credential] invalid ttlMs');
+    effectiveTtlMs = Math.min(parsedMs, PAIRING_CODE_TTL_MS);
+  } else if (ttlSeconds !== undefined && ttlSeconds !== null) {
+    const parsedSec = Number(ttlSeconds);
+    if (!Number.isFinite(parsedSec)) throw new Error('[device-credential] invalid ttlSeconds');
+    effectiveTtlMs = Math.min(parsedSec * 1000, PAIRING_CODE_TTL_MS);
+  }
+
+  const iat = Number.isFinite(Number(issued_at !== undefined ? issued_at : now))
+    ? Number(issued_at !== undefined ? issued_at : now)
+    : Date.now();
+  const exp = iat + effectiveTtlMs;
+
+  const explicitNonce = typeof nonce === 'string' && PAIRING_ID_RE.test(nonce.trim())
+    ? nonce.trim()
+    : null;
+  const resolvedNonce = explicitNonce || crypto.randomBytes(8).toString('hex');
+
+  const payload = {
+    typ: PAIRING_CODE_TYPE,
+    purpose: PAIRING_CODE_TYPE,
+    venue_id: String(resolvedVenueId),
+    table_number: table,
+    version: resolvedVersion,
+    ...(resolvedDeviceId ? { device_id: resolvedDeviceId } : {}),
+    iat,
+    exp,
+    nonce: resolvedNonce,
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  return `${PAIRING_CODE_PREFIX}${payloadB64}.${signPairing(payloadB64)}`;
+}
+
+/**
+ * Verify a short-lived domain-separated pairing code.
+ * Returns { ok: true, payload } or { ok: false, code: 'PAIRING_CODE_EXPIRED' | 'INVALID_PAIRING_CODE' }.
+ */
+export function verifyPairingCode(rawCode, now = Date.now()) {
+  if (typeof rawCode !== 'string') return { ok: false, code: 'INVALID_PAIRING_CODE' };
+  const trimmed = rawCode.trim();
+  if (!trimmed || trimmed.length > MAX_TOKEN_LENGTH || !trimmed.startsWith(PAIRING_CODE_PREFIX)) {
+    return { ok: false, code: 'INVALID_PAIRING_CODE' };
+  }
+  const body = trimmed.slice(PAIRING_CODE_PREFIX.length);
+  const parts = body.split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    return { ok: false, code: 'INVALID_PAIRING_CODE' };
+  }
+  const [payloadB64, sigPart] = parts;
+
+  let expected;
+  try {
+    expected = signPairing(payloadB64);
+  } catch {
+    return { ok: false, code: 'INVALID_PAIRING_CODE' };
+  }
+  const a = Buffer.from(sigPart, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return { ok: false, code: 'INVALID_PAIRING_CODE' };
+  }
+
+  let payload;
+  try {
+    payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+  } catch {
+    return { ok: false, code: 'INVALID_PAIRING_CODE' };
+  }
+
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return { ok: false, code: 'INVALID_PAIRING_CODE' };
+  }
+  if (payload.typ !== PAIRING_CODE_TYPE || payload.purpose !== PAIRING_CODE_TYPE) {
+    return { ok: false, code: 'INVALID_PAIRING_CODE' };
+  }
+  if (typeof payload.venue_id !== 'string' || !payload.venue_id.trim()) {
+    return { ok: false, code: 'INVALID_PAIRING_CODE' };
+  }
+  const table = normalizeTable(payload.table_number);
+  if (table === null || Number.isNaN(table)) {
+    return { ok: false, code: 'INVALID_PAIRING_CODE' };
+  }
+  if (!Number.isInteger(payload.version) || payload.version < 0) {
+    return { ok: false, code: 'INVALID_PAIRING_CODE' };
+  }
+  if (!Number.isFinite(payload.iat) || !Number.isFinite(payload.exp)) {
+    return { ok: false, code: 'INVALID_PAIRING_CODE' };
+  }
+  if (payload.exp - payload.iat > PAIRING_CODE_TTL_MS) {
+    return { ok: false, code: 'INVALID_PAIRING_CODE' };
+  }
+  if (payload.iat > now + MAX_CLOCK_SKEW_MS) {
+    return { ok: false, code: 'INVALID_PAIRING_CODE' };
+  }
+  if (typeof payload.nonce !== 'string' || !PAIRING_ID_RE.test(payload.nonce)) {
+    return { ok: false, code: 'INVALID_PAIRING_CODE' };
+  }
+  if (
+    payload.device_id !== undefined &&
+    payload.device_id !== null &&
+    (typeof payload.device_id !== 'string' || !payload.device_id.trim() || payload.device_id.length > 160)
+  ) {
+    return { ok: false, code: 'INVALID_PAIRING_CODE' };
+  }
+  if (now > payload.exp) {
+    return { ok: false, code: 'PAIRING_CODE_EXPIRED' };
+  }
+
+  return {
+    ok: true,
+    payload: {
+      typ: payload.typ,
+      purpose: payload.purpose,
+      device_id: payload.device_id ? payload.device_id.trim() : null,
+      venue_id: payload.venue_id.trim(),
+      table_number: table,
+      version: payload.version,
+      iat: payload.iat,
+      exp: payload.exp,
+      nonce: payload.nonce,
+    },
+  };
+}
+
+/**
  * Check a token's shape, signature and age. Does NOT check revocation (that
  * needs the room's current revocation state; see checkDeviceCredential).
  * Returns { credential } or { error: <code> }.
  */
 export function parseDeviceCredential(token, now = Date.now()) {
   if (typeof token !== 'string' || !token || token.length > MAX_TOKEN_LENGTH) return { error: 'MALFORMED' };
+  if (token.startsWith(PAIRING_CODE_PREFIX)) return { error: 'MALFORMED' };
   const parts = token.split('.');
   if (parts.length !== 2 || !parts[0] || !parts[1]) return { error: 'MALFORMED' };
   const [payloadPart, sigPart] = parts;
@@ -199,6 +376,7 @@ export function parseDeviceCredential(token, now = Date.now()) {
     return { error: 'MALFORMED' };
   }
   if (!payload || typeof payload !== 'object' || payload.v !== TOKEN_VERSION) return { error: 'MALFORMED' };
+  if (payload.typ === PAIRING_CODE_TYPE || payload.purpose === PAIRING_CODE_TYPE) return { error: 'MALFORMED' };
   if (!DEVICE_KINDS.includes(payload.k)) return { error: 'MALFORMED' };
   if (typeof payload.vn !== 'string' || !payload.vn) return { error: 'MALFORMED' };
   if (!Number.isInteger(payload.r) || payload.r < 0) return { error: 'MALFORMED' };
@@ -279,13 +457,35 @@ export function isDeviceCredentialRevoked(credential, revocationState, now = Dat
       ? `paired-${credential.venue_id}-table-${credential.table_number}-v${credential.version}-${pid}-${credential.issued_at}`
       : null;
     const tvDid = credential.kind === 'tv' && credential.device_id ? credential.device_id : null;
-    const rawRevoked = (pid && revokedDevices[pid])
+    // Reusable TV device_id keys (e.g. `tv-lobby-1` or `/tv` kiosk tokens where
+    // pairing_id === device_id) act as an issued_at cutoff so deleting a TV
+    // revokes every credential issued up to deletion without permanently
+    // locking out a brand-new re-pairing of the same device_id for 180 days.
+    const isReusableTvPid = Boolean(
+      pid && (
+        (credential.kind === 'kiosk' && pid.startsWith('tv-'))
+        || (tvDid && pid === tvDid)
+      )
+    );
+    const sessionRevoked = (!isReusableTvPid && pid && revokedDevices[pid])
       || (fullHeartbeatId && revokedDevices[fullHeartbeatId])
-      || (tvDid && revokedDevices[tvDid])
       || null;
-    if (rawRevoked) {
-      const revokedTs = typeof rawRevoked === 'number' ? rawRevoked : Date.parse(String(rawRevoked));
+    if (sessionRevoked) {
+      const revokedTs = typeof sessionRevoked === 'number' ? sessionRevoked : Date.parse(String(sessionRevoked));
       if (!Number.isFinite(revokedTs) || now - revokedTs <= DEVICE_CREDENTIAL_TTL_MS) {
+        return { revoked: true, reason: 'device' };
+      }
+    }
+    const reusableRevoked = (tvDid && revokedDevices[tvDid])
+      || (isReusableTvPid && revokedDevices[pid])
+      || null;
+    if (reusableRevoked) {
+      const revokedTs = typeof reusableRevoked === 'number' ? reusableRevoked : Date.parse(String(reusableRevoked));
+      const issuedAtMs = Number(credential.issued_at);
+      if (
+        !Number.isFinite(revokedTs)
+        || (now - revokedTs <= DEVICE_CREDENTIAL_TTL_MS && (!Number.isFinite(issuedAtMs) || issuedAtMs <= revokedTs))
+      ) {
         return { revoked: true, reason: 'device' };
       }
     }
@@ -639,10 +839,15 @@ const deviceCredential = {
   DEVICE_CREDENTIAL_HEADER,
   DEVICE_CREDENTIAL_TTL_MS,
   DEVICE_KINDS,
+  PAIRING_CODE_TTL_SECONDS,
+  PAIRING_CODE_TTL_MS,
+  PAIRING_CODE_PREFIX,
   extractPairingId,
   parseHeartbeatDeviceId,
   pruneRevokedDeviceIds,
   signDeviceCredential,
+  signPairingCode,
+  verifyPairingCode,
   parseDeviceCredential,
   checkDeviceCredential,
   verifyDeviceCredential,

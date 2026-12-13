@@ -23,7 +23,7 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import {
   Clock, DollarSign, Users, Calendar, Loader2, Plus, Ban, Check,
   ShieldAlert, ShieldCheck, Printer, Lock, AlertTriangle, Save, X, ArrowLeft,
-  CreditCard, Award, FileText, Eye, EyeOff, ScanLine, QrCode, ExternalLink,
+  CreditCard, Award, FileText, Eye, EyeOff, ScanLine, QrCode, ExternalLink, RefreshCw,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
@@ -48,6 +48,21 @@ function formatSafeDate(raw) {
   if (formatted) return formatted;
   const d = new Date(raw);
   return Number.isNaN(d.getTime()) ? '--' : d.toLocaleDateString();
+}
+
+function generateOperationUuid() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  return '00000000-0000-4000-8000-000000000000'.replace(/[0]/g, () => Math.floor(Math.random() * 16).toString(16));
 }
 
 function buildPinOverrideHeaders(verifiedStaff) {
@@ -183,14 +198,15 @@ export default function MemberProfile() {
   const cardAttempt = useRef(null);
   function cardOperation(action, value, reason) {
     const key = JSON.stringify([venueId, id, action, value, reason]);
-    if (cardAttempt.current?.key !== key) cardAttempt.current = { key, id: crypto.randomUUID() };
+    if (cardAttempt.current?.key !== key) cardAttempt.current = { key, id: generateOperationUuid() };
     return cardAttempt.current.id;
   }
   const [addTimeAmount, setAddTimeAmount] = useState('');
   const [showAddTime, setShowAddTime] = useState(false);
   const [showCardModal, setShowCardModal] = useState(false);
   const [printingCard, setPrintingCard] = useState(false);
-  const [cardPrintPrefs, setCardPrintPrefs] = useState({ format: '80mm', mode: 'auto' });
+  const [cardPrintPrefs, setCardPrintPrefs] = useState({ format: '80mm', mode: 'auto', theme: 'light' });
+  const [includeCr80Photo, setIncludeCr80Photo] = useState(true);
   const [printerConnected, setPrinterConnected] = useState(false);
   const [printerName, setPrinterName] = useState('');
   const [notesDraft, setNotesDraft] = useState('');
@@ -597,8 +613,7 @@ export default function MemberProfile() {
       }
 
       const verifiedStaff = apiData(pinJson).staff || {};
-      const allowedRoles = ['floor', 'manager', 'dualrate', 'owner', 'cashier'];
-      if (verifiedStaff.role && !allowedRoles.includes(verifiedStaff.role)) {
+      if (verifiedStaff.role && !hasRole(verifiedStaff, CASHIER_VIEW_ROLES)) {
         setPinError('Insufficient Role Permissions');
         return;
       }
@@ -615,18 +630,15 @@ export default function MemberProfile() {
     }
   };
 
-  // PIN-protected Add Time (atomic delta)
+  // PIN-protected Add Time (atomic delta; reason is optional)
   const requestAddTime = () => {
     const minutes = Number(addTimeAmount);
     if (!Number.isInteger(minutes) || minutes <= 0 || minutes > 100000) {
       setToast({ type: 'error', text: 'Enter A Valid Number Of Minutes' });
       return;
     }
-    if (!cardReason.trim()) {
-      setToast({ type: 'error', text: 'Enter A Reason For The Card Adjustment' });
-      return;
-    }
-    const operation = cardOperation('manual', minutes, cardReason.trim());
+    const reason = cardReason.trim();
+    const operation = cardOperation('manual', minutes, reason);
     openPinPrompt(
       'Verify Staff PIN',
       `Add ${minutes} Minutes To ${member.first_name} ${member.last_name}, Card #${member.member_number || member.id}?`,
@@ -635,7 +647,10 @@ export default function MemberProfile() {
           method: 'PUT',
           headers: buildPinOverrideHeaders(verifiedStaff),
           body: JSON.stringify({
-            time_balance_delta: minutes, card_action: 'manual', card_reason: cardReason.trim(), card_operation_id: operation,
+            time_balance_delta: minutes,
+            card_action: 'manual',
+            ...(reason ? { card_reason: reason } : {}),
+            card_operation_id: operation,
             override_staff_session: verifiedStaff?.sig ? verifiedStaff : undefined,
           }),
         });
@@ -655,14 +670,18 @@ export default function MemberProfile() {
   };
 
   const requestReversal = () => {
+    if (!reverseReceipt) return;
     const reason = cardReason.trim();
-    if (!reason || !reverseReceipt) return;
     const operation = cardOperation('reversal', reverseReceipt, reason);
     openPinPrompt('Manager PIN Required', `Reverse This Adjustment On Card #${member.member_number || member.id}?`, async (verifiedStaff) => {
       const res = await commanderFetch(`/api/commander/members/${id}`, {
         method: 'PUT', headers: buildPinOverrideHeaders(verifiedStaff),
-        body: JSON.stringify({ reverse_receipt_id: reverseReceipt, card_reason: reason, card_operation_id: operation,
-          override_staff_session: verifiedStaff?.sig ? verifiedStaff : undefined }),
+        body: JSON.stringify({
+          reverse_receipt_id: reverseReceipt,
+          ...(reason ? { card_reason: reason } : {}),
+          card_operation_id: operation,
+          override_staff_session: verifiedStaff?.sig ? verifiedStaff : undefined,
+        }),
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) throw new Error(extractErrText(json, 'Reversal Failed'));
@@ -741,12 +760,24 @@ export default function MemberProfile() {
     );
   };
 
-  // Load saved "Set Once" card print preferences & reconnect any paired Star TSP100III printer
+  // Load saved "Set Once" card print preferences, hydrate venue's saved sticker theme, & reconnect any paired printer
   useEffect(() => {
     let active = true;
     import('../../../src/lib/commander/memberCardPrint')
       .then((mod) => {
-        if (active) setCardPrintPrefs(mod.getMemberCardPrintPrefs());
+        if (active) {
+          setCardPrintPrefs(mod.getMemberCardPrintPrefs());
+          setIncludeCr80Photo(mod.getCardCr80PhotoPref());
+        }
+        commanderFetch('/api/commander/settings')
+          .then((r) => (r.ok ? r.json().catch(() => null) : null))
+          .then((json) => {
+            const venueTheme = json?.data?.member_card_theme;
+            if (active && (venueTheme === 'dark' || venueTheme === 'light')) {
+              setCardPrintPrefs(mod.setMemberCardPrintPrefs({ theme: venueTheme }));
+            }
+          })
+          .catch(() => {});
       })
       .catch(() => {});
     import('../../../src/lib/commander/escposPrinter')
@@ -774,9 +805,30 @@ export default function MemberProfile() {
       const mod = await import('../../../src/lib/commander/memberCardPrint');
       const next = mod.setMemberCardPrintPrefs(patch);
       setCardPrintPrefs(next);
+      if (patch && (patch.theme === 'dark' || patch.theme === 'light')) {
+        commanderFetch('/api/commander/settings', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ member_card_theme: patch.theme }),
+        }).catch(() => {});
+      }
       setToast({ type: 'success', text: 'Card Printer Preference Saved' });
     } catch {
       setToast({ type: 'error', text: 'Could Not Save Printer Preference' });
+    }
+  };
+
+  const toggleCr80Photo = async () => {
+    try {
+      const mod = await import('../../../src/lib/commander/memberCardPrint');
+      const next = mod.setCardCr80PhotoPref(!includeCr80Photo);
+      setIncludeCr80Photo(next);
+      setToast({
+        type: 'success',
+        text: next ? 'Member Photo Enabled On CR80 Cards' : 'Member Photo Hidden On CR80 Cards',
+      });
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Save Card Photo Preference' });
     }
   };
 
@@ -836,6 +888,51 @@ export default function MemberProfile() {
     }
   };
 
+  const handleReplaceLostCard = async () => {
+    if (!member || printingCard) return;
+    const confirmed = await requestConfirm({
+      title: 'Replace Lost Member Card?',
+      message: `Revoke ${member.qr_code || 'Current Card'} Immediately And Issue A Brand-New QR Card For ${memberName}? Any Future Scan Of The Old Card Will Flash A Revoked Alert.`,
+      confirmLabel: 'Revoke & Issue New Card',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    setPrintingCard(true);
+    try {
+      const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(member.id)}/rotate-qr`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'Lost Card Replaced From Member Profile' }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: apiError(res, json, 'Could Not Replace Lost Card') });
+        return;
+      }
+      const rotated = apiData(json);
+      const updatedMember = rotated.member || { ...member, qr_code: rotated.new_qr };
+      setMember(updatedMember);
+      broadcastChange('members');
+      const { autoPrintMemberCard, getMemberCardPrintPrefs } = await import('../../../src/lib/commander/memberCardPrint');
+      const prefs = getMemberCardPrintPrefs();
+      const printRes = await autoPrintMemberCard(updatedMember, {
+        venueName: venueName || 'Club Commander',
+        format: prefs.format,
+        mode: prefs.mode,
+      });
+      setToast({
+        type: 'success',
+        text: printRes?.printed
+          ? `Old Card Revoked & New Card (${rotated.new_qr}) Sent To Printer`
+          : `Old Card Revoked & New Card Issued (${rotated.new_qr})`,
+      });
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Replacing Lost Card' });
+    } finally {
+      setPrintingCard(false);
+    }
+  };
+
   // Zero-popup, "Set Once" auto-print card handler (direct Star TSP100III -> Print Station -> hidden iframe)
   const handlePrintCard = async () => {
     if (!member || printingCard) return;
@@ -844,10 +941,15 @@ export default function MemberProfile() {
       const { autoPrintMemberCard, getMemberCardPrintPrefs } = await import('../../../src/lib/commander/memberCardPrint');
       const prefs = getMemberCardPrintPrefs();
       setCardPrintPrefs(prefs);
-      const res = await autoPrintMemberCard(member, {
+      const printableMember = linkedProfile
+        ? { ...member, linked_profile: linkedProfile }
+        : member;
+      const res = await autoPrintMemberCard(printableMember, {
         venueName: venueName || 'Club Commander',
         format: prefs.format,
         mode: prefs.mode,
+        theme: prefs.theme,
+        includePhoto: includeCr80Photo,
         queueFn: venueId ? async (receipt) => {
           const qRes = await commanderFetch('/api/commander/print-jobs', {
             method: 'POST',
@@ -1135,6 +1237,14 @@ export default function MemberProfile() {
                 >
                   <ExternalLink className="w-4 h-4" /> Mobile Pass Link
                 </SatinButton>
+                <SatinButton variant="secondary"
+                  type="button"
+                  disabled={printingCard}
+                  onClick={handleReplaceLostCard}
+                  className="py-3 px-4 rounded-xl hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <RefreshCw className="w-4 h-4" /> Replace Lost Card
+                </SatinButton>
               </div>
 
               {/* Status Controls (Ban / Suspend / Reinstate) */}
@@ -1179,8 +1289,14 @@ export default function MemberProfile() {
                         <Lock className="w-3 h-3" /> Staff PIN Required
                       </span>
                     </div>
-                    <label className="block mb-3 text-sm text-white">Reason
-                      <input className="block w-full rounded-lg bg-[#132A42] p-2" maxLength={240} value={cardReason} onChange={e => setCardReason(e.target.value)} />
+                    <label className="block mb-3 text-sm text-white">Reason (Optional)
+                      <input
+                        className="block w-full mt-1 px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-white text-sm focus:outline-none focus:border-[#1054AE]"
+                        maxLength={240}
+                        placeholder="Optional Note"
+                        value={cardReason}
+                        onChange={e => setCardReason(e.target.value)}
+                      />
                     </label>
                     <div className="grid grid-cols-4 gap-2 mb-3">
                       {[30, 60, 120, 180].map((mins) => (
@@ -1225,8 +1341,8 @@ export default function MemberProfile() {
                     <button type="button" className="ml-3 underline" onClick={() => { setReverseReceipt(receipt.id); setCardReason(''); setShowAddTime(false); }}>Reverse Adjustment</button>}
                 </li>)}</ul>
                 {receipts.some(r => r.id === reverseReceipt) && <div className="py-2">
-                  <label>Reason For Reversal <input className="bg-[#132A42] p-2" value={cardReason} maxLength={240} onChange={e => setCardReason(e.target.value)} /></label>
-                  <button type="button" className="ml-2 underline" disabled={!cardReason.trim() || submittingAction} onClick={requestReversal}>Reverse With Manager PIN</button>
+                  <label>Reason For Reversal (Optional) <input className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2 py-1 text-white" placeholder="Optional Note" value={cardReason} maxLength={240} onChange={e => setCardReason(e.target.value)} /></label>
+                  <button type="button" className="ml-2 underline" disabled={submittingAction} onClick={requestReversal}>Reverse With Manager PIN</button>
                 </div>}
               </details>}
 
@@ -1651,6 +1767,8 @@ export default function MemberProfile() {
                   member={{ ...m, membership_tier: m.membership_tier || formatTier(m.membership_tier) }}
                   venueName={venueName}
                   onPrint={handlePrintCard}
+                  printFormat={cardPrintPrefs.format}
+                  cardTheme={cardPrintPrefs.theme}
                 />
               </div>
               <div className="mt-4 pt-4 border-t border-[#445E77]/60 space-y-2.5">
@@ -1664,16 +1782,36 @@ export default function MemberProfile() {
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   <SatinChip
+                    selected={cardPrintPrefs.theme !== 'dark'}
+                    onClick={() => updateCardPrintPrefs({ theme: 'light' })}
+                  >
+                    White Sticker
+                  </SatinChip>
+                  <SatinChip
+                    selected={cardPrintPrefs.theme === 'dark'}
+                    onClick={() => updateCardPrintPrefs({ theme: 'dark' })}
+                  >
+                    Black Sticker
+                  </SatinChip>
+                  <SatinChip
                     selected={cardPrintPrefs.format === '80mm'}
                     onClick={() => updateCardPrintPrefs({ format: '80mm' })}
                   >
-                    80mm Thermal
+                    62x48mm Sticker
                   </SatinChip>
                   <SatinChip
                     selected={cardPrintPrefs.format === 'cr80'}
                     onClick={() => updateCardPrintPrefs({ format: 'cr80' })}
                   >
                     CR80 Card
+                  </SatinChip>
+                  <SatinChip
+                    selected={includeCr80Photo}
+                    onClick={toggleCr80Photo}
+                    data-testid="cr80-photo-toggle"
+                    title="Include Member Photo When Printing CR80 Card"
+                  >
+                    Include Member Photo
                   </SatinChip>
                   <SatinChip
                     selected={cardPrintPrefs.mode === 'auto'}

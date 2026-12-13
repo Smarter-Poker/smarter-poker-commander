@@ -873,8 +873,17 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
       '/commander/room-presets',
       '/commander/tournaments',
       '/commander/dealers',
+      '/commander/dealer-rotation',
+      '/commander/floor-calls',
+      '/commander/promotions',
+      '/commander/clock-setup',
+      '/commander/reports',
+      '/commander/docs/troubleshooting',
       '/commander/register',
       '/commander/lobby',
+      '/commander/displays/promotions?theme=light',
+      '/commander/displays/tables?theme=light',
+      '/commander/displays/dealers?theme=light',
     ];
 
     const contrastFailures: string[] = [];
@@ -916,7 +925,7 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
           let cur: Element | null = el;
           while (cur) {
             const st = getComputedStyle(cur);
-            if (st.backgroundImage && st.backgroundImage.includes('linear-gradient')) {
+            if (st.backgroundClip !== 'text' && st.webkitBackgroundClip !== 'text' && st.backgroundImage && st.backgroundImage.includes('linear-gradient')) {
               // Sample the center stop (solid body of a satin control/panel) rather than the 0% top specular highlight
               const allRgbs = [...st.backgroundImage.matchAll(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/g)]
                 .map((m) => [Number(m[1]), Number(m[2]), Number(m[3]), m[4] !== undefined ? Number(m[4]) : 1] as [number, number, number, number])
@@ -1009,6 +1018,37 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
     await page.waitForTimeout(300);
     expect(await page.evaluate(() => document.documentElement.dataset.sdTheme)).toBe('light');
 
+    // 6a. Approved Player Kiosk ([data-player-kiosk]) keeps crisp bright text on its dark WebP
+    //     flow-board artwork even while Light Mode is active, and omits the dead floating pill.
+    await page.goto('/commander/kiosk', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(350);
+    await expect(page.locator('[data-player-kiosk]')).toBeVisible({ timeout: 5_000 });
+    await expect(page.locator('[data-public-theme-toggle]')).toHaveCount(0);
+    const kioskInvertedDarkText = await page.locator('[data-player-kiosk]').evaluate((kioskEl) => {
+      const bad: Array<{ text: string; fg: string }> = [];
+      const walker = document.createTreeWalker(kioskEl, NodeFilter.SHOW_TEXT);
+      let node: Node | null;
+      while ((node = walker.nextNode())) {
+        const text = (node.nodeValue || '').trim();
+        if (text.length < 3) continue;
+        const el = node.parentElement;
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 2 || rect.height < 2) continue;
+        const st = getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden') continue;
+        const m = st.color.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+        if (!m) continue;
+        // Dark navy ink (#0B1C2E / #334D68) leaked onto opaque dark kiosk art has luminance < 0.1
+        const lum = (0.2126 * Number(m[1]) + 0.7152 * Number(m[2]) + 0.0722 * Number(m[3])) / 255;
+        if (lum < 0.35 && bad.length < 6) bad.push({ text: text.slice(0, 32), fg: st.color });
+      }
+      return bad;
+    });
+    if (kioskInvertedDarkText.length > 0) {
+      contrastFailures.push(`/commander/kiosk [light] dark-text leak on dark kiosk artwork: ${JSON.stringify(kioskInvertedDarkText)}`);
+    }
+
     // 6b. Public /commander/login in Light Mode (unauthenticated context so it does not auto-redirect)
     //     Audits the frosted sign-in card inside the dark entry hero so labels, OAuth button, and inputs keep crisp contrast.
     const loginCtx = await page.context().browser()!.newContext({
@@ -1051,7 +1091,7 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
           let cur: Element | null = el;
           while (cur) {
             const st = getComputedStyle(cur);
-            if (st.backgroundImage && st.backgroundImage.includes('linear-gradient')) {
+            if (st.backgroundClip !== 'text' && st.webkitBackgroundClip !== 'text' && st.backgroundImage && st.backgroundImage.includes('linear-gradient')) {
               const allRgbs = [...st.backgroundImage.matchAll(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/g)]
                 .map((m) => [Number(m[1]), Number(m[2]), Number(m[3]), m[4] !== undefined ? Number(m[4]) : 1] as [number, number, number, number])
                 .filter((c) => c[3] >= 0.5);

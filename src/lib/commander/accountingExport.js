@@ -182,14 +182,22 @@ export function buildAccountingJournalLines(summary = {}, opts = {}) {
     pushLine(lines, accounts.cashClearing, 0, absAdj, `Manager Adjusting Entries Net Debit - ${dateKey}`);
   }
 
-  // 6. Promotional Jackpot Drops & Promotion / High-Hand / Jackpot Payouts
+  // 6. Promotional Jackpot Drops & Promotion / High-Hand / Jackpot Payouts (symmetric reversals supported)
   if (promoDropsCents > 0) {
     pushLine(lines, accounts.cageCashVault, promoDropsCents, 0, `Daily Jackpot Drops Collected - ${dateKey}`);
     pushLine(lines, accounts.promoFundLiability, 0, promoDropsCents, `Promotional Jackpot Fund Liability - ${dateKey}`);
+  } else if (promoDropsCents < 0) {
+    const absDrops = Math.abs(promoDropsCents);
+    pushLine(lines, accounts.promoFundLiability, absDrops, 0, `Promotional Jackpot Drop Reversal - ${dateKey}`);
+    pushLine(lines, accounts.cageCashVault, 0, absDrops, `Cage Jackpot Drop Reversal - ${dateKey}`);
   }
   if (promoPayoutsCents > 0) {
     pushLine(lines, accounts.promoPayoutExpense, promoPayoutsCents, 0, `Daily Promotions & Jackpot Payouts - ${dateKey}`);
     pushLine(lines, accounts.cageCashVault, 0, promoPayoutsCents, `Cage Promotional Payout Disbursements - ${dateKey}`);
+  } else if (promoPayoutsCents < 0) {
+    const absPayouts = Math.abs(promoPayoutsCents);
+    pushLine(lines, accounts.cageCashVault, absPayouts, 0, `Cage Promotional Payout Reversal - ${dateKey}`);
+    pushLine(lines, accounts.promoPayoutExpense, 0, absPayouts, `Daily Promotions & Jackpot Payout Reversal - ${dateKey}`);
   }
 
   return lines;

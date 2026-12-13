@@ -5,7 +5,7 @@
  * Manage dealer roster, certifications, live status (On Break / Return / Clock Off),
  * per-shift down counts, 30-min push-due alerts, table rotations, and shift rotation history.
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
@@ -27,6 +27,8 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import useClientNow, { formatClientTime, formatClientDate } from '../../src/hooks/useClientNow';
+import { HARDWARE_SCAN_EVENT, isStaffBadgeScan } from '../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
 
 const TokePoolModal = dynamic(
   () => import('../../src/components/commander/dealers/TokePoolModal'),
@@ -631,6 +633,57 @@ export default function DealersPage() {
   }, [router]);
 
   const [rosterVersion, setRosterVersion] = useState(0);
+  const dealersRef = useRef(dealers);
+  dealersRef.current = dealers;
+
+  // Staff Badge QR Scan -> selects matching dealer and opens Rotate / Break modal in 1 tap
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isStaffBadgeScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch(`/api/commander/staff?venue_id=${encodeURIComponent(venueId)}`);
+        const json = await readJson(res);
+        const staffRows = asArray(apiData(json).staff).length > 0 ? asArray(apiData(json).staff) : asArray(json?.staff);
+        const normCode = String(code).trim().toLowerCase();
+        const staffMatch = staffRows.find((s) => String(s?.qr_code || '').trim().toLowerCase() === normCode);
+        if (!staffMatch) {
+          playScanTone('error');
+          setToast({ type: 'error', text: 'Dealer Badge QR Not Found At This Club' });
+          return;
+        }
+        const staffName = String(staffMatch.display_name || '').trim().toLowerCase();
+        const dealerMatch = dealersRef.current.find((d) =>
+          (staffName && String(d.name || '').trim().toLowerCase() === staffName) ||
+          (staffMatch.id && d.employee_id && String(d.employee_id) === String(staffMatch.id))
+        );
+        if (!dealerMatch) {
+          playScanTone('alert');
+          setToast({ type: 'error', text: `${staffMatch.display_name || 'Staff'} Is Not In The Active Dealer Roster` });
+          return;
+        }
+        playScanTone('success');
+        setSearchQuery(dealerMatch.name || '');
+        setRotatingDealer(dealerMatch);
+        recordScanTelemetry({
+          venueId,
+          eventType: 'dealer_qr_action',
+          message: `Dealer Badge QR Opened Rotation: ${dealerMatch.name}`,
+        });
+        setToast({ type: 'success', text: `Loaded Dealer ${dealerMatch.name} For Push / Break` });
+      } catch {
+        playScanTone('error');
+        setToast({ type: 'error', text: 'Could Not Verify Dealer Badge QR' });
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [venueId]);
   const fetchAll = useCallback(async (signal) => {
     if (!venueId) return;
     const sigOpt = signal instanceof AbortSignal ? { signal } : {};

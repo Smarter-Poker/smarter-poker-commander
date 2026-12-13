@@ -199,14 +199,39 @@ export function writeThemeCookie(mode) {
   } catch { /* cookie write blocked */ }
 }
 
+export function normalizeTimeZone(raw) {
+  if (typeof raw !== 'string') return null;
+  const tz = raw.trim();
+  if (!tz || tz.length > 64) return null;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return tz;
+  } catch {
+    return null;
+  }
+}
+
 export function readStoredThemeMode() {
+  // Check the cross-subdomain (.smarter.poker) cookie FIRST so toggling on
+  // smarter.poker/commander/* or commander.smarter.poker always propagates
+  // cleanly in both directions without being shadowed by stale origin-local
+  // localStorage. Fall back to localStorage when cookies are absent/blocked.
+  const cookieMode = readThemeCookie();
+  if (cookieMode) {
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage.getItem(THEME_STORAGE_KEY) !== cookieMode) {
+        localStorage.setItem(THEME_STORAGE_KEY, cookieMode);
+      }
+    } catch { /* storage unavailable */ }
+    return cookieMode;
+  }
   try {
     if (typeof localStorage !== 'undefined') {
       const saved = localStorage.getItem(THEME_STORAGE_KEY);
       if (saved === 'dark' || saved === 'light' || saved === 'auto') return saved;
     }
   } catch { /* storage unavailable */ }
-  return readThemeCookie();
+  return null;
 }
 
 export function writeStoredThemeMode(mode) {
@@ -229,25 +254,32 @@ export function readCachedVenueTheme() {
   try {
     if (typeof localStorage !== 'undefined') {
       const raw = localStorage.getItem(VENUE_THEME_CACHE_KEY);
-      if (raw) return normalizeVenueThemeConfig(JSON.parse(raw));
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const normalized = normalizeVenueThemeConfig(parsed);
+        const tz = normalizeTimeZone(parsed?.time_zone);
+        return tz ? { ...normalized, time_zone: tz } : normalized;
+      }
     }
   } catch { /* ignore */ }
   return null;
 }
 
-export function writeCachedVenueTheme(config) {
+export function writeCachedVenueTheme(config, timeZone = null) {
   const normalized = normalizeVenueThemeConfig(config);
+  const tz = normalizeTimeZone(timeZone !== null ? timeZone : config?.time_zone);
+  const stored = tz ? { ...normalized, time_zone: tz } : normalized;
   try {
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(VENUE_THEME_CACHE_KEY, JSON.stringify(normalized));
+      localStorage.setItem(VENUE_THEME_CACHE_KEY, JSON.stringify(stored));
     }
   } catch { /* ignore */ }
   try {
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT, { detail: { venueConfig: normalized } }));
+      window.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT, { detail: { venueConfig: stored } }));
     }
   } catch { /* ignore */ }
-  return normalized;
+  return stored;
 }
 
 export function detectOsPrefersLight() {
@@ -285,13 +317,14 @@ export function syncCurrentDocumentTheme({ pathname = null, venueConfig = null, 
   const mode = readStoredThemeMode();
   const venue = venueConfig || readCachedVenueTheme();
   const osPrefersLight = detectOsPrefersLight();
+  const resolvedTimeZone = normalizeTimeZone(timeZone) || normalizeTimeZone(venue?.time_zone) || null;
   const effective = resolveEffectiveTheme({
     mode,
     venueConfig: venue,
     osPrefersLight,
     routeKind,
     urlThemeOverride: urlOverride,
-    timeZone,
+    timeZone: resolvedTimeZone,
   });
   return applyThemeToDocument(effective, mode || effective);
 }
@@ -299,7 +332,11 @@ export function syncCurrentDocumentTheme({ pathname = null, venueConfig = null, 
 /**
  * Compact synchronous pre-paint script for Next.js _document.js so SSR HTML
  * paints directly in Light or Dark Mode with zero flash of wrong theme.
+ *
+ * Mirrors resolveEffectiveTheme() exactly (including cross-subdomain cookie
+ * precedence, TV/kiosk/public route classification, and venue auto_schedule
+ * with room time_zone).
  */
 export function buildThemeBootScript() {
-  return `(function(){try{var p=location.pathname||"";var tv=p.indexOf("/commander/displays/")===0||/\\/commander\\/tournaments\\/[^/]+\\/(?:clock|seating|structure)-display$/.test(p);var pub=p==="/commander/lobby"||p==="/commander/my-promos"||p.indexOf("/commander/check-in/")===0||p.indexOf("/commander/waitlist/status/")===0||/\\/commander\\/tournaments\\/[^/]+\\/public$/.test(p);var kiosk=p==="/commander/kiosk";var q=new URLSearchParams(location.search).get("theme");var m=null;try{m=localStorage.getItem("${THEME_STORAGE_KEY}");}catch(e){}if(m!=="light"&&m!=="dark"&&m!=="auto"){var c=document.cookie.match(/(?:^|;\\s*)${THEME_COOKIE_NAME}=(light|dark|auto)(?:;|$)/);if(c)m=c[1];}var v=null;try{var vr=localStorage.getItem("${VENUE_THEME_CACHE_KEY}");if(vr)v=JSON.parse(vr);}catch(e){}var os=false;try{os=window.matchMedia&&window.matchMedia("(prefers-color-scheme: light)").matches;}catch(e){}var t="dark";if(q==="light"||q==="dark"){t=q;}else if(tv){t=v&&v.display_theme==="light"?"light":(v&&v.display_theme==="follow"?(m==="light"||m==="dark"?m:(m==="auto"?(os?"light":"dark"):(v.default_theme==="light"?"light":"dark"))):"dark");}else if(kiosk&&v&&(v.kiosk_theme==="light"||v.kiosk_theme==="dark")){t=v.kiosk_theme;}else if(pub){t=m==="light"||m==="dark"?m:(os?"light":(v&&v.default_theme==="light"?"light":"dark"));}else if(m==="light"||m==="dark"){t=m;}else if(m==="auto"){t=os?"light":"dark";}else if(v&&v.default_theme==="light"){t="light";}var r=document.documentElement;r.dataset.sdTheme=t;r.dataset.sdThemeMode=m||t;r.style.colorScheme=t;var mt=document.querySelector('meta[name="theme-color"]');if(mt)mt.setAttribute("content",t==="light"?"${THEME_META_COLORS.light}":"${THEME_META_COLORS.dark}");}catch(e){}})();`;
+  return `(function(){try{var p=location.pathname||"";var tv=p.indexOf("/commander/displays/")===0||/\\/commander\\/tournaments\\/[^/]+\\/(?:clock|seating|structure)-display$/.test(p);var pub=p==="/commander/lobby"||p==="/commander/my-promos"||p.indexOf("/commander/check-in/")===0||p.indexOf("/commander/waitlist/status/")===0||/\\/commander\\/tournaments\\/[^/]+\\/public$/.test(p);var kiosk=p==="/commander/kiosk";var q=new URLSearchParams(location.search).get("theme");var m=null;var c=document.cookie.match(/(?:^|;\\s*)${THEME_COOKIE_NAME}=(light|dark|auto)(?:;|$)/);if(c){m=c[1];try{if(localStorage.getItem("${THEME_STORAGE_KEY}")!==m)localStorage.setItem("${THEME_STORAGE_KEY}",m);}catch(e){}}if(!m){try{var ls=localStorage.getItem("${THEME_STORAGE_KEY}");if(ls==="light"||ls==="dark"||ls==="auto")m=ls;}catch(e){}}var v=null;try{var vr=localStorage.getItem("${VENUE_THEME_CACHE_KEY}");if(vr)v=JSON.parse(vr);}catch(e){}var os=false;try{os=window.matchMedia&&window.matchMedia("(prefers-color-scheme: light)").matches;}catch(e){}var sch=null;if(v&&v.auto_schedule&&v.auto_schedule.enabled===true){var lsA=String(v.auto_schedule.light_start||"07:00").split(":"),dsA=String(v.auto_schedule.dark_start||"18:00").split(":");var st=(+lsA[0]*60)+(+lsA[1]||0),en=(+dsA[0]*60)+(+dsA[1]||0);if(st===en){sch=false;}else{var d=new Date(),hr=d.getHours(),mn=d.getMinutes();try{if(v.time_zone){var ps=new Intl.DateTimeFormat("en-US",{hour:"2-digit",minute:"2-digit",hourCycle:"h23",timeZone:v.time_zone}).formatToParts(d);for(var i=0;i<ps.length;i++){if(ps[i].type==="hour")hr=+ps[i].value;if(ps[i].type==="minute")mn=+ps[i].value;}}}catch(e){}var nw=((hr%24)*60)+(mn%60);sch=st<en?(nw>=st&&nw<en):(nw>=st||nw<en);}}var av=sch!==null?(sch?"light":"dark"):(os?"light":"dark");var uv=sch!==null?(sch?"light":"dark"):(v&&v.default_theme==="light"?"light":"dark");var t="dark";if(q==="light"||q==="dark"){t=q;}else if(tv){t=v&&v.display_theme==="light"?"light":(v&&v.display_theme==="follow"?(m==="light"||m==="dark"?m:(m==="auto"?av:uv)):"dark");}else if(kiosk&&v&&(v.kiosk_theme==="light"||v.kiosk_theme==="dark")){t=v.kiosk_theme;}else if(pub){t=m==="light"||m==="dark"?m:(os?"light":(v&&v.default_theme==="light"?"light":"dark"));}else if(m==="light"||m==="dark"){t=m;}else if(m==="auto"){t=av;}else{t=uv;}var r=document.documentElement;r.dataset.sdTheme=t;r.dataset.sdThemeMode=m||t;r.style.colorScheme=t;var mt=document.querySelector('meta[name="theme-color"]');if(mt)mt.setAttribute("content",t==="light"?"${THEME_META_COLORS.light}":"${THEME_META_COLORS.dark}");}catch(e){}})();`;
 }

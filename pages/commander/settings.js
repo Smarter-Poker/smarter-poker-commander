@@ -42,9 +42,13 @@ const SettingsMorePanel = dynamic(
   () => import('../../src/components/commander/settings/SettingsMorePanel'),
   { ssr: false }
 );
+const SettingsTabletOpsPanel = dynamic(
+  () => import('../../src/components/commander/settings/SettingsTabletOpsPanel'),
+  { ssr: false }
+);
 import { apiData, apiFailed, apiError, asArray, isPlainObject, readJson } from '../../src/lib/commander/apiShape';
 import s from '../../src/components/commander/settings/SettingsPage.module.css';
-import { FLOOR_ALERT_SWITCHES, floorAlertSwitches } from '../../src/lib/commander/floorAttention';
+import { FLOOR_ALERT_SWITCHES, floorAlertSwitches, extractTabletOps } from '../../src/lib/commander/floorAttention';
 import {
   FLOOR_PERMISSION_KEYS,
   FLOOR_PERMISSION_LABELS,
@@ -67,9 +71,9 @@ const DEFAULT_THEME_CONFIG = {
   auto_schedule: { enabled: false, light_start: '07:00', dark_start: '18:00' },
 };
 
-function cacheVenueThemeAsync(cfg) {
+function cacheVenueThemeAsync(cfg, timeZone = null) {
   import('@smarter-poker/commander-shared/lib/commander/themeMode')
-    .then((m) => m.writeCachedVenueTheme(cfg))
+    .then((m) => m.writeCachedVenueTheme(cfg, timeZone))
     .catch(() => {});
 }
 
@@ -86,7 +90,7 @@ export const SETTINGS_TABS = [
   { id: 'alerts', label: 'Notifications', title: 'Notifications', sub: 'Seat-Call Texts, App Alerts, Owner Email Reports And Message Wording',
     keys: ['owner_report_emails_text', 'scheduled_reports', 'sms_cooldown_minutes', 'sms_seat_call_template', 'sms_timeout_template'], profile: [] },
   { id: 'floor', label: 'Waitlist & Floor', title: 'Waitlist & Floor', sub: 'Waitlist Rules, Public Screens, Kiosk Lock, Floor Call Categories And Needs Attention Alerts',
-    keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'theme_config', 'kiosk_exit_pin', 'floor_call_types', 'floor_role_permissions', 'seat_hold_alert_minutes', 'meal_break_alert_minutes', 'runner_sla_alert_minutes'], profile: [] },
+    keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'theme_config', 'member_card_theme', 'kiosk_exit_pin', 'floor_call_types', 'floor_role_permissions', 'seat_hold_alert_minutes', 'meal_break_alert_minutes', 'runner_sla_alert_minutes'], profile: [] },
   { id: 'billing', label: 'Time Billing', title: 'Time Billing & Comps', sub: 'Hourly Rates, Comp Earn Rate, Per-Game Overrides And Bulk Time Packages',
     keys: ['venue_type', 'time_billing_rate', 'auto_comp_rate', 'game_rate_overrides', 'bulk_time_packages'], profile: [] },
   { id: 'security', label: 'Security & Approvals', title: 'Security & Approvals', sub: 'Your Two-Factor Sign In, PIN Gate For Sensitive Pages And Dollar Limits That Need A Second Sign-Off',
@@ -286,6 +290,7 @@ const DEFAULT_SETTINGS = {
   urgent_call_owner_delegation: true,
   floor_role_permissions: DEFAULT_FLOOR_ROLE_PERMISSIONS,
   theme_config: DEFAULT_THEME_CONFIG,
+  member_card_theme: 'light',
 };
 
 /**
@@ -379,6 +384,7 @@ export default function CommanderSettingsPage() {
 
   // Settings & Venue profile state
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [tabletOps, setTabletOps] = useState(null);
   const [venueProfile, setVenueProfile] = useState(DEFAULT_PROFILE);
   const [savedSnapshot, setSavedSnapshot] = useState({ settings: DEFAULT_SETTINGS, profile: DEFAULT_PROFILE });
 
@@ -510,8 +516,11 @@ export default function CommanderSettingsPage() {
             },
           }
         : DEFAULT_THEME_CONFIG,
+      member_card_theme: d.member_card_theme === 'dark' ? 'dark' : 'light',
     };
-    cacheVenueThemeAsync(nextSettings.theme_config);
+    import('../../src/lib/commander/memberCardPrint')
+      .then((mod) => mod.setMemberCardPrintPrefs({ theme: nextSettings.member_card_theme }))
+      .catch(() => {});
 
     const vp = isPlainObject(d.venue_profile) ? d.venue_profile : {};
     const rawHours = vp.hours ?? vp.hours_weekday ?? vp.hours_of_operation ?? '';
@@ -528,8 +537,10 @@ export default function CommanderSettingsPage() {
         ? rawHours
         : (rawHours ? JSON.stringify(rawHours) : ''),
     };
+    cacheVenueThemeAsync(nextSettings.theme_config, nextProfile.timezone);
 
     setSettings(nextSettings);
+    setTabletOps(extractTabletOps(d));
     setVenueProfile(nextProfile);
     if (typeof d.hard_stop_available === 'boolean') {
       setServerHardStopAvailable(d.hard_stop_available);
@@ -773,6 +784,7 @@ export default function CommanderSettingsPage() {
         game_rate_overrides: settings.game_rate_overrides,
         dual_approval_thresholds: hydrateDualApprovalThresholds(settings.dual_approval_thresholds),
         theme_config: settings.theme_config || DEFAULT_THEME_CONFIG,
+        member_card_theme: settings.member_card_theme === 'dark' ? 'dark' : 'light',
         venue_profile: venueProfile,
       };
       if (staff?.role === 'owner') {
@@ -796,7 +808,10 @@ export default function CommanderSettingsPage() {
       broadcastChange('settings');
       busEmit.celebration('confetti');
       safeWriteSecurityGate(settings.security_gate_enabled);
-      cacheVenueThemeAsync(settings.theme_config);
+      cacheVenueThemeAsync(settings.theme_config, venueProfile.timezone);
+      import('../../src/lib/commander/memberCardPrint')
+        .then((mod) => mod.setMemberCardPrintPrefs({ theme: settings.member_card_theme === 'dark' ? 'dark' : 'light' }))
+        .catch(() => {});
       // The PIN is write-only: once stored, the field empties and the page
       // says a PIN is set, the same as after a reload.
       const savedSettings = settings.kiosk_exit_pin ? { ...settings, kiosk_exit_pin: '' } : settings;
@@ -1800,6 +1815,30 @@ export default function CommanderSettingsPage() {
                   onChangeThemeConfig={(nextCfg) => handleChange('theme_config', nextCfg)}
                   disabled={controlsDisabled}
                 />
+                <div className="pt-4 border-t border-[#445E77]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="font-medium text-white">Member Card Sticker Style</div>
+                    <p className="text-sm text-[#BDD0E2]">
+                      Choose White Background With Black Letters Or Solid Black Background With White Letters For All Printed Member Stickers
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <SatinChip
+                      selected={settings.member_card_theme !== 'dark'}
+                      disabled={controlsDisabled}
+                      onClick={() => handleChange('member_card_theme', 'light')}
+                    >
+                      White Background
+                    </SatinChip>
+                    <SatinChip
+                      selected={settings.member_card_theme === 'dark'}
+                      disabled={controlsDisabled}
+                      onClick={() => handleChange('member_card_theme', 'dark')}
+                    >
+                      Black Background
+                    </SatinChip>
+                  </div>
+                </div>
               </div>
             </section>
 
@@ -2006,6 +2045,20 @@ export default function CommanderSettingsPage() {
                 />
               </div>
             </section>
+
+            {/* Table Tablet Operations (lazy-loaded to keep Settings first-load JS flat) */}
+            {currentTab.id === 'floor' && (
+              <SettingsTabletOpsPanel
+                initialTabletOps={tabletOps}
+                controlsDisabled={controlsDisabled}
+                canManageSettings={canManageSettings}
+                settingsLoaded={settingsLoaded}
+                onSaved={(nextOps) => {
+                  setTabletOps(nextOps);
+                  broadcastChange('settings');
+                }}
+              />
+            )}
 
             {/* Floor Role Permissions matrix */}
             <section id="floor-role-permissions" className="cmd-panel scroll-mt-40">

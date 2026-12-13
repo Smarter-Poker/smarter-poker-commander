@@ -1,8 +1,13 @@
 /**
  * Client-side helpers for promotion payout idempotency keys, dual-custody 409
- * detection, and local 80mm thermal payout voucher printing.
+ * detection, and local 80mm thermal payout voucher printing with signed QR
+ * verification payloads.
  */
-import { autoPrintReceipt, buildActionReceiptsHtml } from './receiptTemplates';
+import {
+  autoPrintReceipt,
+  buildActionReceiptsHtml,
+  resolveReceiptVerificationUrl,
+} from './receiptTemplates';
 
 export function makeIdempotencyKey() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -38,6 +43,9 @@ export function printPromoPayoutSlip({
   prizeDescription = '',
   approverName = '',
   venueName = 'Poker Room',
+  verificationToken = '',
+  verificationUrl = '',
+  verificationQrDataUrl = '',
 } = {}) {
   const numAmount = Number(amount) || 0;
   const lines = [];
@@ -52,6 +60,11 @@ export function printPromoPayoutSlip({
   }
   lines.push({ label: 'Winner Signature:', value: '____________________' });
 
+  const verifyUrl = resolveReceiptVerificationUrl({
+    verification_token: verificationToken,
+    verification_url: verificationUrl,
+  });
+
   const timestamp = new Date().toISOString();
   const html = buildActionReceiptsHtml(
     [
@@ -62,6 +75,9 @@ export function printPromoPayoutSlip({
         amount: numAmount,
         lines,
         timestamp,
+        ...(verificationToken ? { verification_token: verificationToken } : {}),
+        ...(verifyUrl ? { verification_url: verifyUrl } : {}),
+        ...(verificationQrDataUrl ? { verification_qr_data_url: verificationQrDataUrl } : {}),
       },
     ],
     { title }
@@ -82,6 +98,7 @@ export function printPromoPayoutSlip({
         venueName: venueName || 'Poker Room',
         title: String(title || 'PROMOTION PAYOUT SLIP').toUpperCase(),
         lines: thermalLines,
+        ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: 'Scan To Verify Receipt', verification_url: verifyUrl } : {}),
         footer: 'WINNER COPY',
         cut: true,
       },
