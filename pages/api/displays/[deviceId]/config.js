@@ -23,6 +23,7 @@ import { cleanTvSchedule, effectiveDisplay } from '../../../../src/lib/commander
 import { TV_ORIENTATIONS, sanitizeTvChimeProfiles } from '../../../../src/lib/commander/displayPrefs';
 import { TV_ROTATIONS, TV_TEXT_SCALE_PCTS, normalizeOverscanPct, normalizeTvTextScale } from '../../../../src/lib/commander/tvViewportFit';
 import { sanitizeDisplaySlides } from '../../../../src/lib/commander/tvSlides';
+import { normalizeTvZone } from '../../../../src/lib/commander/tvZones';
 import { logAction } from '../../../../src/lib/commander/audit';
 import {
   readExpectedUpdatedAt,
@@ -299,10 +300,15 @@ async function handlePatch(req, res, deviceId, staff) {
     }
     if (body.force_reload === true || body.action === 'force_reload') {
       const nowMs = Date.now();
+      const rawDelay = Number(body.reload_delay_ms);
+      const reloadDelayMs = Number.isFinite(rawDelay) && rawDelay > 0
+        ? Math.min(120000, Math.round(rawDelay))
+        : 0;
       nextConfig = {
         ...(nextConfig || baseConfig),
         force_reload_nonce: nowMs,
         reload_requested_at: new Date(nowMs).toISOString(),
+        reload_delay_ms: reloadDelayMs,
       };
     }
     if (body.orientation !== undefined) {
@@ -334,6 +340,22 @@ async function handlePatch(req, res, deviceId, staff) {
       }
       nextConfig = { ...(nextConfig || baseConfig), overscan_pct: normalizeOverscanPct(rawOver) };
     }
+    if (body.theme_override !== undefined) {
+      if (body.theme_override === null) {
+        nextConfig = { ...(nextConfig || baseConfig) };
+        delete nextConfig.theme_override;
+      } else if (typeof body.theme_override === 'string') {
+        const cleanTheme = body.theme_override.trim().toLowerCase();
+        if (!['follow', 'dark', 'light'].includes(cleanTheme)) {
+          return bad('Theme Override Must Be Follow, Dark, Or Light');
+        }
+        nextConfig = { ...(nextConfig || baseConfig) };
+        if (cleanTheme === 'follow') delete nextConfig.theme_override;
+        else nextConfig.theme_override = cleanTheme;
+      } else {
+        return bad('Theme Override Must Be Follow, Dark, Or Light');
+      }
+    }
     if (body.text_scale !== undefined) {
       const rawScale = Number(body.text_scale);
       if (!TV_TEXT_SCALE_PCTS.includes(rawScale)) {
@@ -356,6 +378,87 @@ async function handlePatch(req, res, deviceId, staff) {
     }
     if (body.identify === true || body.action === 'identify') {
       nextConfig = { ...(nextConfig || baseConfig), identify_until: Date.now() + 10000 };
+    }
+    if (body.zone !== undefined) {
+      const cleanZone = normalizeTvZone(body.zone);
+      if (cleanZone === null) return bad('Zone Name Must Be Letters, Numbers, Hyphens, Or Underscores (Max 32)');
+      nextConfig = { ...(nextConfig || baseConfig) };
+      if (cleanZone) nextConfig.zone = cleanZone;
+      else delete nextConfig.zone;
+    }
+    if (body.is_canary !== undefined) {
+      nextConfig = { ...(nextConfig || baseConfig), is_canary: Boolean(body.is_canary) };
+    }
+    if (body.sync_playlist !== undefined) {
+      nextConfig = { ...(nextConfig || baseConfig), sync_playlist: Boolean(body.sync_playlist) };
+    }
+    if (body.playlist_offset !== undefined) {
+      const offNum = Number(body.playlist_offset);
+      if (!Number.isInteger(offNum) || offNum < 0 || offNum > 10) {
+        return bad('Playlist Offset Must Be Between 0 And 10');
+      }
+      nextConfig = { ...(nextConfig || baseConfig), playlist_offset: offNum };
+    }
+    if (body.calibration_grid !== undefined || body.action === 'calibration_grid') {
+      nextConfig = { ...(nextConfig || baseConfig) };
+      if (body.calibration_grid === false) {
+        delete nextConfig.calibration_until;
+      } else {
+        nextConfig.calibration_until = Date.now() + 20000;
+      }
+    }
+    if (body.test_audio === true || body.action === 'test_audio') {
+      nextConfig = { ...(nextConfig || baseConfig), audio_test_nonce: Date.now() };
+    }
+    const isHardRepair = body.hard_repair === true || body.action === 'hard_repair';
+    if (isHardRepair) {
+      nextConfig = { ...(nextConfig || baseConfig), hard_repair_nonce: Date.now() };
+    }
+    const isCloneFrom = body.action === 'clone_from';
+    let clonedSourceId = '';
+    if (isCloneFrom) {
+      const srcId = typeof body.source_device_id === 'string' ? body.source_device_id.trim().slice(0, 128) : '';
+      if (!srcId || srcId === deviceId || isInternalPairingRow({ device_id: srcId })) {
+        return bad('Select A Different Source TV To Clone From');
+      }
+      const { data: srcRow, error: srcErr } = await getSupabase()
+        .from('commander_table_displays')
+        .select('device_id, device_name, device_type, venue_id, display_mode, rotation_screens, rotation_interval, clock_tournament_id, config')
+        .eq('device_id', srcId)
+        .eq('venue_id', existing.venue_id)
+        .maybeSingle();
+      if (srcErr) {
+        console.warn('[displays/config] clone_from source lookup error:', srcErr.message || srcErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SERVER_ERROR', message: 'Could Not Load Source TV Settings' },
+        });
+      }
+      if (!srcRow || isInternalPairingRow(srcRow)) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'Source TV Not Found In This Venue' },
+        });
+      }
+      const srcCfg = srcRow.config && typeof srcRow.config === 'object' && !Array.isArray(srcRow.config)
+        ? srcRow.config
+        : {};
+      const CLONEABLE_KEYS = [
+        'orientation', 'rotation_deg', 'overscan_pct', 'text_scale', 'zone',
+        'tv_schedule', 'standard', 'audio_chimes', 'voice_callouts', 'audio_profile',
+        'sync_playlist', 'playlist_offset', 'stream_overlay', 'custom_slides',
+      ];
+      const merged = { ...(nextConfig || baseConfig) };
+      for (const k of CLONEABLE_KEYS) {
+        if (srcCfg[k] !== undefined) merged[k] = srcCfg[k];
+        else delete merged[k];
+      }
+      nextConfig = merged;
+      updates.display_mode = srcRow.display_mode || 'rotation';
+      updates.rotation_screens = Array.isArray(srcRow.rotation_screens) ? srcRow.rotation_screens : ['waitlist', 'high_hand', 'promotions'];
+      updates.rotation_interval = Math.min(300, Math.max(5, Number(srcRow.rotation_interval) || 30));
+      updates.clock_tournament_id = srcRow.clock_tournament_id || null;
+      clonedSourceId = srcRow.device_id;
     }
     if (body.audio_chimes !== undefined) {
       nextConfig = { ...(nextConfig || baseConfig), audio_chimes: Boolean(body.audio_chimes) };
@@ -494,9 +597,46 @@ async function handlePatch(req, res, deviceId, staff) {
       } catch { /* non-fatal audit warning */ }
     }
 
+    if (isHardRepair) {
+      try {
+        await logAction(
+          { action: 'tv_hard_repair_requested', category: 'settings' },
+          {
+            venueId: existing.venue_id,
+            staffId: staff?.id || null,
+            targetType: 'commander_device',
+            targetId: display.device_id,
+            targetName: display.device_name || display.device_id,
+            metadata: { hard_repair_nonce: display.config?.hard_repair_nonce || null },
+            req,
+          }
+        );
+      } catch { /* non-fatal audit warning */ }
+    }
+    if (isCloneFrom && clonedSourceId) {
+      try {
+        await logAction(
+          { action: 'tv_settings_cloned', category: 'settings' },
+          {
+            venueId: existing.venue_id,
+            staffId: staff?.id || null,
+            targetType: 'commander_device',
+            targetId: display.device_id,
+            targetName: display.device_name || display.device_id,
+            metadata: { source_device_id: clonedSourceId },
+            req,
+          }
+        );
+      } catch { /* non-fatal audit warning */ }
+    }
+
     return res.status(200).json({
       success: true,
-      data: { display, ...(isUnpairStick ? { unpaired: true } : {}) }
+      data: {
+        display,
+        ...(isUnpairStick ? { unpaired: true } : {}),
+        ...(isCloneFrom && clonedSourceId ? { cloned_from: clonedSourceId } : {}),
+      }
     });
   } catch (error) {
     console.warn('Update config error:', error);

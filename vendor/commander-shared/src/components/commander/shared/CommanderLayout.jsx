@@ -1154,8 +1154,8 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
           padding: 12px;
           border-radius: 10px;
           border: none;
-          background: linear-gradient(135deg, #1054AE, #1054AE);
-          color: #000;
+          background: linear-gradient(180deg, #3C82E0 0%, #1054AE 45%, #0B3672 100%);
+          color: #FFFFFF;
           font-size: 14px;
           font-weight: 700;
           cursor: pointer;
@@ -1353,14 +1353,14 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
         {/* ── GLOBAL HEADER BAR ── */}
         {/* ── OFFLINE DETECTION BANNER ── */}
         {isOffline && (
-          <div style={{
+          <div className="cmd-status-banner cmd-status-banner--danger" data-offline-banner="" style={{
             background: 'linear-gradient(90deg, #EF444422, #DC262622)',
             borderBottom: '1px solid #EF444444',
             padding: '8px 16px',
             display: 'flex', alignItems: 'center', gap: 8,
           }}>
-            <AlertCircle size={16} color="#EF4444" />
-            <span style={{ fontSize: 12, color: '#EF4444', fontWeight: 600 }}>
+            <AlertCircle size={16} style={{ color: 'var(--sd-danger-ink, #EF4444)', flexShrink: 0 }} />
+            <span style={{ fontSize: 12, color: 'var(--sd-danger-ink, #EF4444)', fontWeight: 600 }}>
               You Are Offline - Entries Queue And Send On Reconnect; Some Actions Need A Connection
             </span>
           </div>
@@ -1368,22 +1368,22 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
 
         {/* ── UNAUTHORIZED BANNER ── */}
         {unauthorized && !isOffline && (
-          <div style={{
+          <div className="cmd-status-banner cmd-status-banner--danger" style={{
             background: 'linear-gradient(90deg, #EF444422, #DC262622)',
             borderBottom: '1px solid #EF444444',
             padding: '8px 16px',
             display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between',
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <AlertCircle size={16} color="#EF4444" />
-              <span style={{ fontSize: 12, color: '#EF4444', fontWeight: 600 }}>
+              <AlertCircle size={16} style={{ color: 'var(--sd-danger-ink, #EF4444)', flexShrink: 0 }} />
+              <span style={{ fontSize: 12, color: 'var(--sd-danger-ink, #EF4444)', fontWeight: 600 }}>
                 Your Session Is Not Valid For This Data. Some Panels May Be Empty.
               </span>
             </div>
             <button
               onClick={() => { window.location.href = '/commander/login?expired=1'; }}
               style={{
-                background: '#EF4444', color: '#fff', border: 'none', borderRadius: 6,
+                background: '#DC2626', color: '#fff', border: 'none', borderRadius: 6,
                 padding: '6px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer',
               }}
             >
@@ -1394,20 +1394,20 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
 
         {/* ── SESSION EXPIRY WARNING BANNER ── */}
         {sessionExpiring && !isOffline && (
-          <div style={{
+          <div className="cmd-status-banner cmd-status-banner--warning" style={{
             background: 'linear-gradient(90deg, #1054AE22, #EF444422)',
             borderBottom: '1px solid #1054AE44',
             padding: '8px 16px',
             display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between',
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <AlertCircle size={16} color="#F2F7FF" />
-              <span style={{ fontSize: 12, color: '#F2F7FF', fontWeight: 600 }}>
+              <AlertCircle size={16} style={{ color: 'var(--sd-text, #F2F7FF)', flexShrink: 0 }} />
+              <span style={{ fontSize: 12, color: 'var(--sd-text, #F2F7FF)', fontWeight: 600 }}>
                 Session Expires In ~{sessionExpiring.minutesLeft} Min - Save Your Work
               </span>
             </div>
             <button onClick={() => setSessionExpiring(null)} style={{
-              background: 'none', border: 'none', color: '#F2F7FF', cursor: 'pointer', padding: 4,
+              background: 'none', border: 'none', color: 'var(--sd-text, #F2F7FF)', cursor: 'pointer', padding: 4,
               fontSize: 16, lineHeight: 1,
             }}>×</button>
           </div>

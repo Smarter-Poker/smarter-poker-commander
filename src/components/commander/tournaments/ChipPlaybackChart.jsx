@@ -9,7 +9,18 @@ import { Activity, Play, Pause } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { stacksAt } from '../../../lib/commander/chipPlaybackView';
 
-const COLORS = ['#1054AE', '#F2F7FF', '#1054AE', '#EF4444', '#1054AE', '#1054AE', '#1054AE', '#BDD0E2', '#1054AE', '#1054AE'];
+const COLORS = [
+  'var(--sd-chart-1, #1054AE)',
+  'var(--sd-text, #F2F7FF)',
+  'var(--sd-chart-2, #1D6AD4)',
+  'var(--sd-danger-ink, #EF4444)',
+  'var(--sd-chart-3, #2E7BE0)',
+  'var(--sd-silver, #BDD0E2)',
+  'var(--sd-chart-1, #1054AE)',
+  'var(--sd-muted, #9FB3C8)',
+  'var(--sd-chart-2, #1D6AD4)',
+  'var(--sd-text, #F2F7FF)',
+];
 const W = 640;
 const H = 220;
 const PAD = { l: 48, r: 12, t: 10, b: 22 };
@@ -86,13 +97,13 @@ export default function ChipPlaybackChart({ tournamentId, refreshKey = 0, top = 
       </div>
       <div className="px-2 pt-2">
         <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="img" aria-label="Chip Counts Over Time">
-          <line x1={PAD.l} y1={H - PAD.b} x2={W - PAD.r} y2={H - PAD.b} stroke="#2A4560" />
-          <text x={PAD.l - 6} y={PAD.t + 8} textAnchor="end" fontSize="10" fill="#9FB3C8">{fmtChips(view.maxChips)}</text>
-          <text x={PAD.l - 6} y={H - PAD.b} textAnchor="end" fontSize="10" fill="#9FB3C8">0</text>
+          <line x1={PAD.l} y1={H - PAD.b} x2={W - PAD.r} y2={H - PAD.b} stroke="var(--sd-chart-grid, #2A4560)" />
+          <text x={PAD.l - 6} y={PAD.t + 8} textAnchor="end" fontSize="10" fill="var(--sd-muted, #9FB3C8)">{fmtChips(view.maxChips)}</text>
+          <text x={PAD.l - 6} y={H - PAD.b} textAnchor="end" fontSize="10" fill="var(--sd-muted, #9FB3C8)">0</text>
           {view.lines.map((l) => (
             <path key={l.key} d={l.d} fill="none" stroke={l.color} strokeWidth="2" strokeLinejoin="round" />
           ))}
-          <line x1={view.x(view.cursorMs)} y1={PAD.t} x2={view.x(view.cursorMs)} y2={H - PAD.b} stroke="#445E77" strokeDasharray="3 3" />
+          <line x1={view.x(view.cursorMs)} y1={PAD.t} x2={view.x(view.cursorMs)} y2={H - PAD.b} stroke="var(--sd-border, #445E77)" strokeDasharray="3 3" />
         </svg>
       </div>
       <div className="px-4 pb-2 flex items-center gap-3">

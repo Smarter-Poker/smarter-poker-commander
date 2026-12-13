@@ -9,16 +9,90 @@
  */
 
 /* ── Hamburger Menu & Settings Appearance Mode Segmented Control ─────────── */
+.cmd-theme-toggle-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 8px;
+}
 .cmd-theme-toggle {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
   padding: 4px;
-  margin: 6px 0 8px;
   border: 1px solid var(--sd-line, #445e77);
   border-radius: 10px;
   background-color: var(--sd-surface-inset, #040d18);
   box-shadow: var(--sd-field-depth);
+}
+.cmd-theme-toggle__reset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--sd-border, #2a4560);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sd-silver, #bdd0e2);
+  font: 600 0.75rem/1.1 var(--sd-type, 'Arial Narrow', sans-serif);
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+.cmd-theme-toggle__reset:hover {
+  border-color: var(--sd-blue, #1054ae);
+  color: var(--sd-text, #f2f7ff);
+  background: rgba(16, 84, 174, 0.12);
+}
+.cmd-theme-toggle__reset:focus-visible {
+  outline: 2px solid var(--sd-focus-ring, #1054ae);
+  outline-offset: 2px;
+}
+
+/* Smooth reduced-motion-safe transition ONLY during explicit user toggles (never on boot) */
+@media (prefers-reduced-motion: no-preference) {
+  html.sd-theme-transitioning,
+  html.sd-theme-transitioning body,
+  html.sd-theme-transitioning .cmd-sd,
+  html.sd-theme-transitioning .cmd-sd :is(div, section, nav, aside, main, button, input, select, textarea) {
+    transition: background-color 180ms ease, color 160ms ease, border-color 160ms ease !important;
+  }
+}
+
+/* Overnight Low-Glare Night Shift Luminance Cap (Dark Mode only — tablets & wall TVs) */
+@media screen {
+  html[data-sd-theme="dark"][data-sd-night-dim="true"],
+  html[data-sd-theme="dark"][data-sd-night-dim="true"] .smarterdesign,
+  html[data-sd-theme="dark"][data-sd-night-dim="true"] .cmd-sd {
+    --sd-text: #dce6f2;
+    --sd-ice: #dce6f2;
+    --sd-silver: #a9bfd6;
+    --sd-ink-muted: #96aec7;
+    --cmd-text: #dce6f2;
+  }
+  html[data-sd-theme="dark"][data-sd-night-dim="true"] .cmd-sd :is(.text-white, .text-\[\#FFFFFF\], .text-\[\#F2F7FF\]) {
+    color: #dce6f2 !important;
+  }
+  html[data-sd-theme="dark"][data-sd-night-dim="true"] .commander-public-screen {
+    filter: brightness(0.88) contrast(0.96);
+  }
+
+  /* Native browser autofill, selection & focus-ring hardening for Dark Mode */
+  html:not([data-sd-theme="light"]) .cmd-sd :is(input, textarea, select):-webkit-autofill,
+  html:not([data-sd-theme="light"]) .cmd-sd :is(input, textarea, select):-webkit-autofill:hover,
+  html:not([data-sd-theme="light"]) .cmd-sd :is(input, textarea, select):-webkit-autofill:focus {
+    -webkit-text-fill-color: #f2f7ff !important;
+    box-shadow: 0 0 0 1000px #0a1829 inset !important;
+    caret-color: #f2f7ff;
+  }
+  html:not([data-sd-theme="light"]) .cmd-sd ::selection {
+    background: rgba(16, 84, 174, 0.55);
+    color: #ffffff;
+  }
 }
 .cmd-theme-toggle__btn {
   display: inline-flex;
@@ -66,15 +140,21 @@
     color-scheme: light;
     --sd-ink: #e4ecf5;
     --sd-surface: #f7fafd;
+    --sd-surface-base: #e4ecf5;
+    --sd-surface-subtle: #edf3f9;
+    --sd-surface-elevated: #eaf1f8;
     --sd-surface-inset: #ffffff;
     --sd-text: #0b1c2e;
     --sd-silver: #334d68;
+    --sd-muted: #3d5873;
     --sd-ink-muted: #334d68;
     --sd-ice: #0b1c2e;
     --sd-line: #8ea7c0;
     --sd-line-strong: #6d89a6;
     --sd-border: #b4c7da;
     --sd-border-strong: #6d89a6;
+    --sd-chart-grid: #c2d3e4;
+    --sd-connection-bg: rgba(16, 84, 174, 0.10);
     --sd-field-bg: #ffffff;
     --sd-switch-off: #9db2c8;
     --sd-danger-ink: #b91c1c;
@@ -832,12 +912,12 @@
   }
   html[data-sd-theme="light"] .cmd-sd .mp-plan__desc,
   html[data-sd-theme="light"] .cmd-sd .mp-plan__price span,
-  html[data-sd-theme="light"] .cmd-sd .mp-plan__state,
   html[data-sd-theme="light"] .cmd-sd .mp-empty,
   html[data-sd-theme="light"] .cmd-sd .mp-field > span,
   html[data-sd-theme="light"] .cmd-sd .mp-color-row__label {
     color: var(--sd-silver) !important;
   }
+  html[data-sd-theme="light"] .cmd-sd .mp-plan__state,
   html[data-sd-theme="light"] .cmd-sd .mp-plan__error {
     color: var(--sd-danger-ink) !important;
   }
@@ -882,10 +962,14 @@
     background: var(--sd-ink) !important;
     border-top-color: var(--sd-border) !important;
   }
-  html[data-sd-theme="light"] .cmd-sd :is(.dr-string-pill, .dr-push-table, .dr-push-cancel, .dr-history-toggle) {
+  html[data-sd-theme="light"] .cmd-sd :is(.dr-string-pill, .dr-string-pill.incoming, .dr-string-pill.outgoing, .dr-push-table, .dr-push-table:hover, .dr-push-cancel, .dr-history-toggle, .dr-history-toggle:hover) {
     background: var(--sd-control) !important;
     border-color: var(--sd-line) !important;
     color: var(--sd-text) !important;
+  }
+  html[data-sd-theme="light"] .cmd-sd .dr-warning-box {
+    background: #eaf2fc !important;
+    border-color: rgba(16, 84, 174, 0.35) !important;
   }
   html[data-sd-theme="light"] .cmd-sd :is(.dr-name, .dr-warning-title, .dr-timeline-text b, .dr-action-btn.push-btn, .dr-action-btn.break-btn, .dr-badge.push, .dr-avatar.dealing, .dr-avatar.warning) {
     color: var(--sd-text) !important;
@@ -929,11 +1013,64 @@
   html[data-sd-theme="light"] .wl-desk .wl-card :is(div, p, span)[style*="242, 247, 255"] {
     color: var(--sd-silver) !important;
   }
-  html[data-sd-theme="light"] .wl-desk :is(.wl-toolbar, .wl-tools) button:not(.wl-primary),
-  html[data-sd-theme="light"] .wl-desk :is(.wl-game-add, .wl-close, .wl-row-actions button:not(.wl-next)) {
+  html[data-sd-theme="light"] .wl-desk :is(.wl-toolbar, .wl-tools) :is(button:not(.wl-primary), select),
+  html[data-sd-theme="light"] .wl-desk :is(.wl-game-selector select, .wl-game-add, .wl-close, .wl-call-receipt button, .wl-signup-result button, .wl-row-actions button:not(.wl-next)) {
     background: var(--sd-control) !important;
     border-color: var(--sd-line) !important;
     color: var(--sd-text) !important;
+  }
+  html[data-sd-theme="light"] .wl-desk .wl-search {
+    background: #ffffff !important;
+    border-color: var(--sd-line) !important;
+    color: var(--sd-silver) !important;
+  }
+  html[data-sd-theme="light"] .wl-desk .wl-search input {
+    color: var(--sd-text) !important;
+  }
+  html[data-sd-theme="light"] .wl-desk :focus-visible {
+    outline: 2px solid var(--sd-focus-ring) !important;
+    outline-offset: 2px;
+  }
+
+  /* Native browser autofill, selection, focus rings, scrollbars & status banners in Light Mode */
+  html[data-sd-theme="light"] .cmd-sd :is(input, textarea, select):-webkit-autofill,
+  html[data-sd-theme="light"] .cmd-sd :is(input, textarea, select):-webkit-autofill:hover,
+  html[data-sd-theme="light"] .cmd-sd :is(input, textarea, select):-webkit-autofill:focus {
+    -webkit-text-fill-color: #0b1c2e !important;
+    box-shadow: 0 0 0 1000px #ffffff inset !important;
+    caret-color: #0b1c2e;
+  }
+  html[data-sd-theme="light"] .cmd-sd ::selection {
+    background: rgba(16, 84, 174, 0.22);
+    color: #0b1c2e;
+  }
+  html[data-sd-theme="light"] .cmd-sd :focus-visible {
+    outline-color: var(--sd-focus-ring);
+  }
+  html[data-sd-theme="light"] ::-webkit-scrollbar-track {
+    background: #e4ecf5;
+  }
+  html[data-sd-theme="light"] ::-webkit-scrollbar-thumb {
+    background: #9eb5cc;
+    border-radius: 6px;
+  }
+  html[data-sd-theme="light"] ::-webkit-scrollbar-thumb:hover {
+    background: #7d9ab7;
+  }
+  html[data-sd-theme="light"] .cmd-status-banner--danger {
+    background: #fff1f2 !important;
+    border-bottom-color: #fda4af !important;
+  }
+  html[data-sd-theme="light"] .cmd-status-banner--warning {
+    background: #eff6ff !important;
+    border-bottom-color: rgba(16, 84, 174, 0.35) !important;
+  }
+  html[data-sd-theme="light"] .cmd-connection-pill {
+    border: 1px solid var(--sd-border);
+  }
+  /* Prevent dark-mode drop-shadow halos on icons inside light frost panels */
+  html[data-sd-theme="light"] .cmd-sd :is(.cmd-panel, .cmd-satin-panel) svg:not([data-keep-shadow]) {
+    filter: none;
   }
   html[data-sd-theme="light"] .wl-desk .wl-card-header,
   html[data-sd-theme="light"] .wl-desk .wl-card-header * {

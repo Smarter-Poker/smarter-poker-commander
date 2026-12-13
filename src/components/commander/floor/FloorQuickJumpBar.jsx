@@ -25,6 +25,7 @@ import {
   RefreshCw,
   ArrowRightLeft,
   Table2,
+  Sun,
   X,
 } from 'lucide-react';
 import { SatinButton, SatinDialog } from '../shared/Satin';
@@ -174,6 +175,15 @@ export function buildQuickJumpActions(rawQuery = '', { tables = [] } = {}) {
       href: '/commander/tables',
       keywords: 'tables floor seats ovals cash',
     },
+    {
+      id: 'toggle-theme',
+      group: 'Appearance',
+      label: 'Toggle Light / Dark Mode',
+      subtitle: 'Switch Appearance Immediately (Alt+Shift+T)',
+      icon: 'sun',
+      action: 'toggle_theme',
+      keywords: 'light dark mode theme appearance bright silver',
+    },
   ];
 
   const matchingQuick = !qLower || tableNum !== null
@@ -189,7 +199,7 @@ export function buildQuickJumpActions(rawQuery = '', { tables = [] } = {}) {
 }
 
 function renderActionIcon(iconKey) {
-  const props = { size: 16, color: '#F2F7FF', 'aria-hidden': true };
+  const props = { size: 16, className: 'text-current shrink-0', 'aria-hidden': true };
   switch (iconKey) {
     case 'map': return <Map {...props} />;
     case 'layers': return <Layers {...props} />;
@@ -202,6 +212,7 @@ function renderActionIcon(iconKey) {
     case 'play': return <Play {...props} />;
     case 'refresh': return <RefreshCw {...props} />;
     case 'arrows': return <ArrowRightLeft {...props} />;
+    case 'sun': return <Sun {...props} />;
     default: return <Table2 {...props} />;
   }
 }
@@ -290,6 +301,17 @@ export default function FloorQuickJumpBar({
       }
       return;
     }
+    if (item.action === 'toggle_theme') {
+      import('@smarter-poker/commander-shared/lib/commander/themeMode')
+        .then((m) => {
+          const cur = typeof document !== 'undefined' && document.documentElement.dataset.sdTheme === 'light' ? 'light' : 'dark';
+          m.triggerThemeTransition();
+          m.writeStoredThemeMode(cur === 'light' ? 'dark' : 'light');
+          m.syncCurrentDocumentTheme();
+        })
+        .catch(() => {});
+      return;
+    }
     if (item.href) {
       router.push(item.href).catch(() => {});
     }
@@ -304,12 +326,11 @@ export default function FloorQuickJumpBar({
       onDismiss={() => setOpen(false)}
       label="Quick Floor Jump"
       className="fixed inset-0 z-50 bg-black/75 flex items-start justify-center p-4 pt-16 sm:pt-24"
-      sheetClassName="w-full max-w-xl rounded-2xl border border-[#445E77] overflow-hidden"
-      style={{ background: '#0A1829' }}
+      sheetClassName="w-full max-w-xl rounded-2xl border border-[#445E77] bg-[#0A1829] overflow-hidden"
     >
         {/* Search Header */}
         <div className="px-4 py-3 border-b border-[#2A4560] bg-[#0D192E] flex items-center gap-2.5">
-          <Search size={18} color="#F2F7FF" aria-hidden="true" />
+          <Search size={18} className="text-[#F2F7FF] shrink-0" aria-hidden="true" />
           <input
             ref={inputRef}
             type="text"
@@ -337,7 +358,7 @@ export default function FloorQuickJumpBar({
             aria-label="Close Quick Jump"
             style={{ minWidth: 44, minHeight: 44, padding: 0 }}
           >
-            <X size={16} color="#BDD0E2" aria-hidden="true" />
+            <X size={16} className="text-[#BDD0E2]" aria-hidden="true" />
           </SatinButton>
         </div>
 
