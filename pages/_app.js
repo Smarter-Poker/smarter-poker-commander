@@ -57,7 +57,7 @@ const VenuePushBridge = dynamic(
   () => import('../src/components/commander/shared/VenuePushBridge'),
   { ssr: false }
 );
-const VENUE_PUSH_EXCLUDED_ROUTES = new Set(['/commander/choose-club', '/commander/login', '/commander/register', '/commander/install', '/commander/downloads']);
+const VENUE_PUSH_EXCLUDED_ROUTES = new Set(['/commander/choose-club', '/commander/login', '/commander/register', '/commander/install', '/commander/downloads', '/commander/verify-receipt']);
 function shouldMountVenuePush(pathname) {
   return Boolean(pathname) && pathname.startsWith('/commander/') && !VENUE_PUSH_EXCLUDED_ROUTES.has(pathname);
 }
@@ -89,6 +89,7 @@ const STAFF_LANGUAGE_EXCLUDED_ROUTES = new Set([
   '/commander/kiosk',
   '/commander/lobby',
   '/commander/my-promos',
+  '/commander/verify-receipt',
   '/commander/check-in/[code]',
   '/commander/waitlist/status/[id]',
   '/commander/tournaments/[id]/public',
@@ -128,9 +129,11 @@ const COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT = new Set([
 // Public player screens, table tablets, and TV displays. Staff controls stay on
 // authenticated staff routes.
 const PUBLIC_SCREEN_ROUTES = new Set([
+  '/tv',
   '/commander/kiosk',
   '/commander/lobby',
   '/commander/my-promos',
+  '/commander/verify-receipt',
   '/commander/check-in/[code]',
   '/commander/waitlist/status/[id]',
   '/commander/player/[tableNumber]',
@@ -151,6 +154,7 @@ export function isPublicScreenRoute(pathname) {
 // Display pages and TV-connected screens never render the global header in any
 // mode (direct TV output, staff ?preview=1, or ?manage=1).
 const DISPLAY_AND_TV_ROUTES = new Set([
+  '/tv',
   '/commander/lobby',
   '/commander/player/[tableNumber]',
   '/commander/tablet/[tableNumber]',

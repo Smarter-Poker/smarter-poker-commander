@@ -38,6 +38,7 @@ import TvOrientationFrame from '../../../src/components/commander/displays/TvOri
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import TvSlideRotation, { useVenueDisplaySlides } from '../../../src/components/commander/displays/TvSlideRotation';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
@@ -135,6 +136,8 @@ export default function CombinedDisplay() {
   const { clubName, logoUrl: clubLogoUrl } = useClubBranding();
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: rawLayout === 'clock' ? 'clock' : 'combined', tournamentId: clockData?.tournament?.id || null });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
+  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
+  const tr = bilingual.tr;
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
   const customSlides = useVenueDisplaySlides(venueId, deviceConfig);
   const lastHighHandIdRef = useRef(undefined);
@@ -412,6 +415,11 @@ export default function CombinedDisplay() {
             <span className="text-lg font-extrabold tracking-wider uppercase truncate">
               {clubName || 'Club Commander'}
             </span>
+            {bilingual.badgeLabel && (
+              <span data-tv-bilingual-badge={bilingual.mode} className="text-lg font-extrabold bg-[#040D18]/45 border border-white/25 px-2.5 py-0.5 rounded-full text-[#F2F7FF]">
+                {bilingual.badgeLabel}
+              </span>
+            )}
             {fetchError && !boardLoaded && (
               <span className="inline-flex items-center gap-1.5 text-lg font-bold bg-black/30 px-2.5 py-0.5 rounded-full text-[#F2F7FF]">
                 <AlertTriangle className="w-3.5 h-3.5 text-[#F2F7FF]" /> {fetchError}
@@ -435,15 +443,15 @@ export default function CombinedDisplay() {
             panels.map(panel => {
               switch (panel) {
                 case 'clock':
-                  return <ClockPanel key="clock" data={clockData} seconds={clockSeconds} />;
+                  return <ClockPanel key="clock" data={clockData} seconds={clockSeconds} tr={tr} />;
                 case 'waitlist':
-                  return <WaitlistPanel key="waitlist" entries={waitlists} venueId={venueId} showNames={showNames} publicMode={publicWaitlistMode} />;
+                  return <WaitlistPanel key="waitlist" entries={waitlists} venueId={venueId} showNames={showNames} publicMode={publicWaitlistMode} tr={tr} />;
                 case 'tables':
-                  return <TablesPanel key="tables" tables={tables} />;
+                  return <TablesPanel key="tables" tables={tables} tr={tr} />;
                 case 'promotions':
-                  return <PromotionsPanel key="promotions" promotions={promotions} customSlides={customSlides} />;
+                  return <PromotionsPanel key="promotions" promotions={promotions} customSlides={customSlides} tr={tr} />;
                 case 'high_hand':
-                  return <HighHandPanel key="high_hand" highHand={highHand} recent={recentHighHands} />;
+                  return <HighHandPanel key="high_hand" highHand={highHand} recent={recentHighHands} tr={tr} />;
                 default:
                   return (
                     <div key={panel} className="cmd-tv-panel flex items-center justify-center">
@@ -468,7 +476,7 @@ export default function CombinedDisplay() {
         </div>
       </div>
       </TvOrientationFrame>
-      <TvStaleNote label={staleLabel} />
+      <TvStaleNote label={tr(staleLabel)} />
       <TvDimOverlay config={deviceConfig} />
       <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
       <TvEmergencyOverlay venueId={venueId} venueName={clubName || ''} />
@@ -478,12 +486,12 @@ export default function CombinedDisplay() {
   return content;
 }
 
-function ClockPanel({ data, seconds }) {
+function ClockPanel({ data, seconds, tr = (s) => s }) {
   if (!data) {
     return (
       <div className="cmd-tv-panel flex flex-col items-center justify-center p-6 text-center">
         <Clock className="w-12 h-12 text-[#BDD0E2] mb-3" />
-        <p className="text-2xl text-[#BDD0E2] font-bold">No Active Tournament</p>
+        <p className="text-2xl text-[#BDD0E2] font-bold">{tr('No Active Tournament')}</p>
       </div>
     );
   }
@@ -496,10 +504,10 @@ function ClockPanel({ data, seconds }) {
   return (
     <div className="cmd-tv-panel flex flex-col items-center justify-center p-6 text-center overflow-hidden">
       <p className="text-lg font-bold text-[#F2F7FF] uppercase tracking-[0.2em] mb-1 truncate max-w-full">
-        {tournament?.name || 'Tournament Clock'}
+        {tournament?.name || tr('Tournament Clock')}
       </p>
       <p className="text-lg text-[#BDD0E2] uppercase tracking-wider mb-1 font-bold">
-        {isBreak ? (currentBlind?.label || 'Break') : `Level ${levelNum}`}
+        {isBreak ? (currentBlind?.label || tr('Break')) : tr(`Level ${levelNum}`)}
       </p>
 
       {!isBreak && currentBlind && (
@@ -518,12 +526,12 @@ function ClockPanel({ data, seconds }) {
       <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
         {clock.isPaused && (
           <span className="inline-flex items-center gap-1.5 px-4 py-1 bg-[#1054AE]/20 border border-[#1054AE] text-[#F2F7FF] rounded-full text-lg font-extrabold">
-            <Pause className="w-4 h-4" /> PAUSED
+            <Pause className="w-4 h-4" /> {tr('PAUSED')}
           </span>
         )}
         {isBreak && (
           <span className="px-4 py-1 bg-[#1054AE] rounded-full text-lg font-extrabold text-white animate-pulse">
-            BREAK
+            {tr('BREAK')}
           </span>
         )}
       </div>
@@ -543,16 +551,16 @@ function ClockPanel({ data, seconds }) {
       )}
 
       <div className="mt-4 flex flex-wrap justify-center gap-5 text-lg text-[#BDD0E2]">
-        <span>Players: <strong className="text-white">{Number(tournament?.players_remaining || 0).toLocaleString()}</strong>{tournament?.current_entries ? ` / ${Number(tournament.current_entries).toLocaleString()}` : ''}</span>
+        <span>{tr('Players')}: <strong className="text-white">{Number(tournament?.players_remaining || 0).toLocaleString()}</strong>{tournament?.current_entries ? ` / ${Number(tournament.current_entries).toLocaleString()}` : ''}</span>
         {Number(tournament?.average_stack || 0) > 0 && (
-          <span>Avg Stack: <strong className="text-white">{Number(tournament.average_stack).toLocaleString()}</strong></span>
+          <span>{tr('Avg Stack')}: <strong className="text-white">{Number(tournament.average_stack).toLocaleString()}</strong></span>
         )}
       </div>
     </div>
   );
 }
 
-function WaitlistPanel({ entries, venueId, showNames = true, publicMode = 'desk' }) {
+function WaitlistPanel({ entries, venueId, showNames = true, publicMode = 'desk', tr = (s) => s }) {
   const byGame = useMemo(() => groupWaitlistByGameAndStakes(entries), [entries]);
   const gameList = useMemo(() => Object.entries(byGame), [byGame]);
   const [page, setPage] = useState(0);
@@ -582,16 +590,16 @@ function WaitlistPanel({ entries, venueId, showNames = true, publicMode = 'desk'
       <div className="flex items-center justify-between mb-3 flex-shrink-0">
         <div className="flex items-center gap-2">
           <Users className="w-5 h-5 text-[#F2F7FF]" />
-          <h2 className="text-lg font-extrabold text-[#F2F7FF] uppercase tracking-[0.2em]">Waitlist</h2>
+          <h2 className="text-lg font-extrabold text-[#F2F7FF] uppercase tracking-[0.2em]">{tr('Waitlist')}</h2>
         </div>
         {totalPages > 1 && (
-          <span className="text-lg font-bold text-[#BDD0E2]">Page {page + 1}/{totalPages}</span>
+          <span className="text-lg font-bold text-[#BDD0E2]">{tr(`Page ${page + 1}/${totalPages}`)}</span>
         )}
       </div>
 
       {gameList.length === 0 ? (
         <div className="flex-1 flex items-center justify-center">
-          <p className="text-2xl text-[#BDD0E2] font-bold">No Waitlist Players</p>
+          <p className="text-2xl text-[#BDD0E2] font-bold">{tr('No Waitlist Players')}</p>
         </div>
       ) : (
         <div className="space-y-4 flex-1 overflow-hidden">
@@ -602,7 +610,7 @@ function WaitlistPanel({ entries, venueId, showNames = true, publicMode = 'desk'
                 <div className="flex items-center justify-between mb-1.5 border-b border-[#445E77]/40 pb-1">
                   <span className="text-lg font-extrabold text-white">{game}</span>
                   <span className="text-lg font-bold px-2 py-0.5 rounded-full bg-[#132A42] text-[#F2F7FF]">
-                    {players.length} Waiting
+                    {tr(`${players.length} Waiting`)}
                   </span>
                 </div>
                 <div className="space-y-1">
@@ -616,12 +624,12 @@ function WaitlistPanel({ entries, venueId, showNames = true, publicMode = 'desk'
                         {displayPlayerName(p.player_name, showNames)}
                       </span>
                       {p.status === 'called' && (
-                        <span className="ml-auto text-lg text-[#F2F7FF] font-extrabold">SEAT OPEN</span>
+                        <span className="ml-auto text-lg text-[#F2F7FF] font-extrabold">{tr('SEAT OPEN')}</span>
                       )}
                     </div>
                   ))}
                   {overflow > 0 && (
-                    <p className="text-lg font-bold text-[#F2F7FF] pl-2 pt-0.5">+{overflow} More Waiting</p>
+                    <p className="text-lg font-bold text-[#F2F7FF] pl-2 pt-0.5">{tr(`+${overflow} More Waiting`)}</p>
                   )}
                 </div>
               </div>
@@ -637,23 +645,23 @@ function WaitlistPanel({ entries, venueId, showNames = true, publicMode = 'desk'
           </div>
           <div className="min-w-0">
             <p className="text-lg font-extrabold text-[#F2F7FF] uppercase flex items-center gap-1">
-              <QrCode className="w-3.5 h-3.5" /> {publicMode === 'join' ? 'Scan To Join' : 'Scan To View'}
+              <QrCode className="w-3.5 h-3.5" /> {tr(publicMode === 'join' ? 'Scan To Join' : 'Scan To View')}
             </p>
             <p className="text-lg text-[#BDD0E2] truncate">
-              {publicMode === 'join' ? 'Join Mobile Waitlist' : 'View Live Room Page'}
+              {tr(publicMode === 'join' ? 'Join Mobile Waitlist' : 'View Live Room Page')}
             </p>
           </div>
         </div>
       ) : (
         <div className="mt-3 pt-2 border-t border-[#445E77]/40 flex items-center justify-between flex-shrink-0">
-          <p className="text-lg font-bold text-[#BDD0E2]">Join At The Desk</p>
+          <p className="text-lg font-bold text-[#BDD0E2]">{tr('Join At The Desk')}</p>
         </div>
       )}
     </div>
   );
 }
 
-function TablesPanel({ tables }) {
+function TablesPanel({ tables, tr = (s) => s }) {
   const active = useMemo(() => asArray(tables).filter(t => t.is_active !== false && t.status !== 'maintenance'), [tables]);
   const [page, setPage] = useState(0);
   const PER_SLICE = 12;
@@ -673,15 +681,15 @@ function TablesPanel({ tables }) {
   return (
     <div className="cmd-tv-panel p-5 overflow-hidden flex flex-col">
       <div className="flex items-center justify-between mb-3 flex-shrink-0">
-        <h2 className="text-lg font-extrabold text-[#F2F7FF] uppercase tracking-[0.2em]">Tables</h2>
+        <h2 className="text-lg font-extrabold text-[#F2F7FF] uppercase tracking-[0.2em]">{tr('Tables')}</h2>
         {totalPages > 1 && (
-          <span className="text-lg font-bold text-[#BDD0E2]">Page {page + 1}/{totalPages}</span>
+          <span className="text-lg font-bold text-[#BDD0E2]">{tr(`Page ${page + 1}/${totalPages}`)}</span>
         )}
       </div>
 
       {active.length === 0 ? (
         <div className="flex-1 flex items-center justify-center">
-          <p className="text-2xl text-[#BDD0E2] font-bold">No Active Tables</p>
+          <p className="text-2xl text-[#BDD0E2] font-bold">{tr('No Active Tables')}</p>
         </div>
       ) : (
         <div className="grid grid-cols-3 gap-2.5 flex-1 content-start">
@@ -707,7 +715,7 @@ function TablesPanel({ tables }) {
                 <p className="text-lg font-extrabold text-white">T{t.table_number}</p>
                 <p className="text-lg text-[#BDD0E2] truncate">{gType}{gStakes ? ` ${gStakes}` : ''}</p>
                 <p className="text-lg font-bold text-[#DCE8F5] mt-0.5">{seated}/{max}</p>
-                {t.status === 'in_use' && open > 0 && <p className="text-lg text-[#F2F7FF] font-extrabold">{open} OPEN</p>}
+                {t.status === 'in_use' && open > 0 && <p className="text-lg text-[#F2F7FF] font-extrabold">{tr(`${open} OPEN`)}</p>}
               </div>
             );
           })}
@@ -717,7 +725,7 @@ function TablesPanel({ tables }) {
   );
 }
 
-function PromotionsPanel({ promotions, customSlides = [] }) {
+function PromotionsPanel({ promotions, customSlides = [], tr = (s) => s }) {
   const deck = useMemo(() => {
     const items = asArray(promotions).map((promo, i) => ({
       kind: 'promo',
@@ -770,13 +778,13 @@ function PromotionsPanel({ promotions, customSlides = [] }) {
 
   return (
     <div className="cmd-tv-panel p-6 flex flex-col items-center justify-center overflow-hidden text-center">
-      <h2 className="text-lg font-extrabold text-[#F2F7FF] uppercase tracking-[0.2em] mb-4">Promotions</h2>
+      <h2 className="text-lg font-extrabold text-[#F2F7FF] uppercase tracking-[0.2em] mb-4">{tr('Promotions')}</h2>
       {!promo ? (
-        <p className="text-2xl text-[#BDD0E2] font-bold">No Active Promotions</p>
+        <p className="text-2xl text-[#BDD0E2] font-bold">{tr('No Active Promotions')}</p>
       ) : (
         <div className="max-w-md">
           <p className="text-lg text-[#F2F7FF] font-extrabold uppercase tracking-widest mb-2">
-            {typeLabel}
+            {tr(typeLabel)}
           </p>
           <p className="text-3xl font-black text-white mb-3 leading-tight">{promo.name}</p>
           {prizeDisplay && (
@@ -793,7 +801,7 @@ function PromotionsPanel({ promotions, customSlides = [] }) {
   );
 }
 
-function HighHandPanel({ highHand, recent }) {
+function HighHandPanel({ highHand, recent, tr = (s) => s }) {
   const handTitle = stripPaidTag(highHand?.hand_description || highHand?.notes || '') || highHand?.hand_rank || '';
   const cards = Array.isArray(highHand?.cards || highHand?.hand_cards)
     ? (highHand.cards || highHand.hand_cards).join(' ')
@@ -803,24 +811,24 @@ function HighHandPanel({ highHand, recent }) {
     <div className="cmd-tv-panel p-6 flex flex-col items-center justify-center overflow-hidden text-center">
       <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/50 mb-4">
         <Trophy className="w-5 h-5 text-[#F2F7FF]" />
-        <h2 className="text-lg font-extrabold text-[#F2F7FF] uppercase tracking-[0.2em]">Live High Hand</h2>
+        <h2 className="text-lg font-extrabold text-[#F2F7FF] uppercase tracking-[0.2em]">{tr('Live High Hand')}</h2>
       </div>
 
       {!highHand ? (
-        <p className="text-2xl text-[#BDD0E2] font-bold">No High Hand Posted Yet</p>
+        <p className="text-2xl text-[#BDD0E2] font-bold">{tr('No High Hand Posted Yet')}</p>
       ) : (
         <div className="w-full max-w-md">
-          <p className="text-4xl font-black text-white leading-tight mb-2">{handTitle || 'Qualifying Hand'}</p>
+          <p className="text-4xl font-black text-white leading-tight mb-2">{handTitle || tr('Qualifying Hand')}</p>
           {Number(highHand.prize_amount) > 0 && (
             <p className="text-5xl font-black text-[#F2F7FF] mb-3">
               ${Number(highHand.prize_amount).toLocaleString()}
             </p>
           )}
           <div className="flex flex-wrap items-center justify-center gap-2 text-lg font-bold text-[#F2F7FF]">
-            <span>{highHand.player_name || 'Player'}</span>
+            <span>{highHand.player_name || tr('Player')}</span>
             {highHand.table_number && (
               <span className="px-3 py-0.5 rounded-full bg-[#132A42] text-[#F2F7FF] text-lg">
-                Table {highHand.table_number}
+                {tr(`Table ${highHand.table_number}`)}
               </span>
             )}
           </div>
@@ -832,7 +840,7 @@ function HighHandPanel({ highHand, recent }) {
 
           {asArray(recent).length > 0 && (
             <div className="mt-5 pt-3 border-t border-[#445E77]/40 text-left space-y-1.5">
-              <p className="text-lg font-bold uppercase tracking-wider text-[#BDD0E2]">Recent Today</p>
+              <p className="text-lg font-bold uppercase tracking-wider text-[#BDD0E2]">{tr('Recent Today')}</p>
               {recent.slice(0, 3).map((h, i) => (
                 <div key={h.id || i} className="flex items-center justify-between text-lg text-[#BDD0E2]">
                   <span className="truncate pr-2">{stripPaidTag(h.hand_description || h.notes || '') || h.hand_rank} · {h.player_name || 'Player'}</span>

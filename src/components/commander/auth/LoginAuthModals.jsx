@@ -159,6 +159,7 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
           id: payload.staff.user_id || payload.staff.id,
           user_metadata: { full_name: payload.staff.display_name || payload.staff.role },
         },
+        security_gate_enabled: payload.security_gate_enabled,
       });
       try {
         localStorage.setItem(

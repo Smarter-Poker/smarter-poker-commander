@@ -382,6 +382,26 @@ export default function MemberProfile() {
     }
   }, [id, venueId]);
 
+  // Clear prior member's profile state immediately when navigating to another member (e.g. consecutive QR scans)
+  useEffect(() => {
+    if (!id) return;
+    setMember(null);
+    setLinkedProfile(null);
+    setSessions([]);
+    setTransactions([]);
+    setCompHistory([]);
+    setTournamentResults([]);
+    setTournamentSummary(null);
+    setRgStatus(null);
+    setRgError(false);
+    setReceipts([]);
+    setShowCardModal(false);
+    setShowAddTime(false);
+    setShowIdImages(false);
+    setShowIdCapture(false);
+    setLoadError(null);
+  }, [id]);
+
   useEffect(() => {
     if (!router.isReady || !authReady || !id || !venueId) return;
     const _c = new AbortController();
@@ -997,8 +1017,8 @@ export default function MemberProfile() {
                 <div className="bg-gradient-to-br from-[#0A1829] to-[#132A42] border border-[#5A7590] rounded-2xl p-5">
                   <div className="flex items-start gap-4">
                     <div className="w-16 h-16 rounded-full bg-[#0C55C0]/20 flex items-center justify-center flex-shrink-0 overflow-hidden border border-[#445E77]">
-                      {m.photo_url ? (
-                        <img src={m.photo_url} alt={memberName} className="w-16 h-16 rounded-full object-cover" />
+                      {(m.effective_photo_url || linkedProfile?.avatar_url || m.photo_url) ? (
+                        <img src={m.effective_photo_url || linkedProfile?.avatar_url || m.photo_url} alt={memberName} className="w-16 h-16 rounded-full object-cover" />
                       ) : (
                         <Users className="w-8 h-8 text-[#F2F7FF]" />
                       )}

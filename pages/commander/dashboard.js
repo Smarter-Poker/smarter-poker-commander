@@ -18,6 +18,7 @@ import PokerToolArtwork from '../../src/components/commander/dashboard/PokerTool
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
 import { canAccessRoute } from '../../src/lib/commander/tierConfig';
+import { SUBSCRIPTION_UPDATED_EVENT } from '../../src/lib/commander/routeGate';
 import { canRoleAccessRoute } from '../../src/lib/commander/roleAccess';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -131,7 +132,7 @@ export const CARDS = [
     id: 'waitlist',
     image: 'waitlist',
     featuredHrefs: ['/commander/waitlist/desk', '/commander/members'],
-    title: 'Waitlist',
+    title: 'Waiting List & Player Management',
     subtitle: 'Players, Memberships, Kiosk',
     seal: '/images/smarterdesign/headers/players-seal.webp',
     features: [
@@ -263,6 +264,7 @@ export default function CommanderDashboard() {
   const venueName = resolvedVenueName || 'Club Commander';
   const activeCard = typeof router.query.card === 'string' && CARDS.some(card => card.id === router.query.card) ? router.query.card : null;
   const [currentTier, setCurrentTier] = useState('home_game');
+  const [tierKnown, setTierKnown] = useState(false);
   const [showUpgradeModal, setShowUpgradeModal] = useState(null);
   const [hardStop, setHardStop] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -311,6 +313,21 @@ export default function CommanderDashboard() {
     }
   }, [router]);
 
+  const syncSubscriptionTier = useCallback((expectedVenueId) => {
+    try {
+      const sub = JSON.parse(localStorage.getItem('commander_subscription') || '{}') || {};
+      const matchesVenue = !expectedVenueId || !sub.venue_id || venueKey(sub.venue_id) === venueKey(expectedVenueId);
+      if (matchesVenue && sub.tier) {
+        setCurrentTier(sub.tier);
+        setTierKnown(true);
+      } else {
+        setTierKnown(false);
+      }
+    } catch {
+      setTierKnown(false);
+    }
+  }, []);
+
   // Auth guard - validate localStorage AND Supabase session
   useEffect(() => {
     const controller = new AbortController();
@@ -337,6 +354,9 @@ export default function CommanderDashboard() {
           return;
         }
         parsedStaff = data;
+        // Read subscription tier BEFORE setStaff so the first rendered frame
+        // never flashes home_game lock icons on paid Charity/Club rooms.
+        syncSubscriptionTier(data.venue_id);
         setStaff(data);
       } catch {
         login();
@@ -366,15 +386,10 @@ export default function CommanderDashboard() {
           }
         } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
       }
-
-      try {
-        const sub = JSON.parse(localStorage.getItem('commander_subscription') || '{}');
-        if (sub.tier) setCurrentTier(sub.tier);
-      } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
     }
     validateSession();
     return () => controller.abort();
-  }, [router, activeCard]);
+  }, [router, activeCard, syncSubscriptionTier]);
 
   // A cached display name is useful only for this session's actual venue.
   useEffect(() => {
@@ -387,17 +402,21 @@ export default function CommanderDashboard() {
   // current venue. Read that authority; never mint or edit a session here.
   useEffect(() => {
     const onSessionChange = (event) => {
-      if (event.type === 'storage' && event.key !== null && event.key !== 'commander_staff') return;
+      if (event.type === 'storage' && event.key !== null && event.key !== 'commander_staff' && event.key !== 'commander_subscription') return;
+      if (event.type === SUBSCRIPTION_UPDATED_EVENT || (event.type === 'storage' && event.key === 'commander_subscription')) {
+        syncSubscriptionTier(activeVenueId);
+        return;
+      }
       settingsRequest.current += 1;
       try {
         const current = JSON.parse(getStaffSession() || 'null');
         if (current && (current.id || current.user_id)) {
           if (venueKey(current.venue_id) !== activeVenueKey) {
-            let subscription = {};
-            try { subscription = JSON.parse(localStorage.getItem('commander_subscription') || '{}') || {}; } catch { /* unavailable subscription cache */ }
-            setCurrentTier(venueKey(subscription.venue_id) === venueKey(current.venue_id) ? subscription.tier || 'home_game' : 'home_game');
+            syncSubscriptionTier(current.venue_id);
+            setTileBadges({});
+          } else {
+            syncSubscriptionTier(current.venue_id);
           }
-          if (venueKey(current.venue_id) !== activeVenueKey) setTileBadges({});
           setStaff(current);
         }
         else setVenueIdentity({ id: '', name: '' });
@@ -405,11 +424,13 @@ export default function CommanderDashboard() {
     };
     window.addEventListener('storage', onSessionChange);
     window.addEventListener('commander:staff-session-refreshed', onSessionChange);
+    window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, onSessionChange);
     return () => {
       window.removeEventListener('storage', onSessionChange);
       window.removeEventListener('commander:staff-session-refreshed', onSessionChange);
+      window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, onSessionChange);
     };
-  }, [activeVenueKey]);
+  }, [activeVenueKey, activeVenueId, syncSubscriptionTier]);
 
   // Hard Stop countdown logic (venue timezone aware)
   const fetchHardStop = useCallback(async (signal) => {
@@ -458,13 +479,13 @@ export default function CommanderDashboard() {
 
   const handleFeatureClick = useCallback((feat) => {
     const baseHref = stripQuery(feat.href);
-    const allowed = canAccessRoute(currentTier, baseHref);
+    const allowed = !tierKnown || canAccessRoute(currentTier, baseHref);
     if (allowed) {
       router.push(feat.href);
     } else {
       setShowUpgradeModal({ href: baseHref, label: feat.label });
     }
-  }, [currentTier, router]);
+  }, [currentTier, tierKnown, router]);
 
   const staffRole = staff?.role || 'dealer';
   const canOpenRoom = ['owner', 'manager', 'dualrate', 'floor', 'admin'].includes(String(staffRole).toLowerCase());
@@ -477,6 +498,7 @@ export default function CommanderDashboard() {
         return { ...card, features: roleAllowed };
       }
       const sectionMatches =
+        card.id.toLowerCase().includes(normalizedQuery) ||
         card.title.toLowerCase().includes(normalizedQuery) ||
         card.subtitle.toLowerCase().includes(normalizedQuery);
       const matchedFeatures = roleAllowed.filter(
@@ -503,7 +525,7 @@ export default function CommanderDashboard() {
     const features = card.features.filter(feature => canRoleAccessRoute(staffRole, stripQuery(feature.href)));
     return features.length ? { ...card, features } : null;
   }, [activeCard, staffRole]);
-  const featureIsLocked = feature => !canAccessRoute(currentTier, stripQuery(feature.href));
+  const featureIsLocked = feature => tierKnown && !canAccessRoute(currentTier, stripQuery(feature.href));
   const renderFeature = (feature, extraClass = '') => {
     const locked = featureIsLocked(feature);
     const count = tileBadges[stripQuery(feature.href)] || 0;

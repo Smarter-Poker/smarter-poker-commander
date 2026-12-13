@@ -180,6 +180,65 @@ async function setupMembersScannerFixture(
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
     if (url.pathname.startsWith('/api/')) {
       const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+      if (path === '/membership-plans') {
+        return route.fulfill({
+          headers,
+          json: {
+            success: true,
+            data: {
+              plans: [
+                { id: '11111111-1111-4111-8111-111111111111', venue_id: 990001, tier: 'daily', name: 'Daily Membership', description: 'One-Day Access Pass', price_daily: 5, is_active: true, sort_order: 0 },
+                { id: '22222222-2222-4222-8222-222222222222', venue_id: 990001, tier: 'monthly', name: 'Monthly Membership', description: '30-Day Access Pass', price_monthly: 25, is_active: true, sort_order: 1 },
+              ],
+            },
+          },
+        });
+      }
+      if (path === '/members/enroll' && route.request().method() === 'POST') {
+        const body = (route.request().postDataJSON?.() || {}) as Record<string, unknown>;
+        createdMembers.push(body);
+        const created: MockMember = {
+          id: `mem-created-${createdMembers.length}`,
+          first_name: String(body.first_name || ''),
+          last_name: String(body.last_name || ''),
+          date_of_birth: body.date_of_birth ? String(body.date_of_birth) : undefined,
+          id_number: body.id_number ? String(body.id_number) : undefined,
+          id_type: body.id_type ? String(body.id_type) : 'drivers_license',
+          id_state: body.id_state ? String(body.id_state) : undefined,
+          membership_status: 'active',
+          membership_tier: 'monthly',
+          member_number: `CMD-${2000 + createdMembers.length}`,
+          time_balance_minutes: 0,
+          comp_balance: 0,
+        };
+        rows.unshift(created);
+        return route.fulfill({
+          status: 201,
+          headers,
+          json: {
+            success: true,
+            data: {
+              member: { ...created, qr_code: `CMD-990001-${createdMembers.length}` },
+              transaction: {
+                id: 'tx-enroll-1',
+                venue_id: 990001,
+                type: 'membership',
+                amount: 25,
+                payment_method: String(body.payment_method || 'cash'),
+                created_at: new Date().toISOString(),
+              },
+              plan_name: 'Monthly Membership',
+              expires_at: new Date(Date.now() + 30 * 864e5).toISOString(),
+              amount_due: 25,
+              amount_collected: Number(body.amount_collected || 25),
+              change_due: Math.max(0, Number(body.amount_collected || 25) - 25),
+              cashier_name: 'Desk Staff',
+              venue_name: 'Fixture Poker Club',
+              account_link: { status: 'invite_sent', email_sent: true },
+            },
+          },
+        });
+      }
       if (path === '/members' && route.request().method() === 'POST') {
         const body = (route.request().postDataJSON?.() || {}) as Record<string, unknown>;
         createdMembers.push(body);
@@ -687,32 +746,67 @@ test('iPad Scan ID (no native BarcodeDetector): decodes PDF417 via zxing-wasm, p
   await expect(step1Badge).toContainText('ID Images Ready (Club Database Only - Never Saved To Device)');
   await expect(step1Badge).toContainText('Front & Back');
 
-  // Step 2: verify address fields populated
+  // Step 2: verify address fields populated + mandatory Email & 10-digit Phone gate
   await dialog.getByRole('button', { name: 'Next' }).click();
   await expect(dialog.locator('input[placeholder="123 Main St"]')).toHaveValue('420 Flamingo Rd');
   await expect(dialog.locator('input[placeholder="City"]')).toHaveValue('Las Vegas');
   await expect(dialog.locator('select').first()).toHaveValue('NV');
   await expect(dialog.locator('input[placeholder="40202"]')).toHaveValue('89109');
 
-  // Step 3 -> Step 4 Review
+  // Cannot advance until valid Email and complete 10-digit Phone are filled in
+  const nextBtn = dialog.getByRole('button', { name: 'Next' });
+  await expect(nextBtn).toBeDisabled();
+  await dialog.locator('input[type="email"]').fill('maya.rivera@example.com');
+  await dialog.locator('input[type="tel"]').fill('708');
+  await expect(nextBtn).toBeDisabled();
+  await dialog.locator('input[type="tel"]').fill('(708) 555-0199');
+  await expect(nextBtn).toBeEnabled();
+
+  // Step 3: No "No Plan" option; displays real prices; must select a paid plan
+  await nextBtn.click();
+  await expect(dialog.getByText('No Plan')).toHaveCount(0);
+  await expect(dialog.getByText('$5.00')).toBeVisible();
+  await expect(dialog.getByText('$25.00')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Next' })).toBeDisabled();
+  await dialog.getByTestId('membership-plan-option-monthly').click();
+  await expect(dialog.getByRole('button', { name: 'Next' })).toBeEnabled();
   await dialog.getByRole('button', { name: 'Next' }).click();
-  await dialog.getByRole('button', { name: 'Next' }).click();
+
+  // Step 4: Payment + Employee PIN confirmation
   const reviewBadge = dialog.getByTestId('review-id-images-ready-badge');
   await expect(reviewBadge).toBeVisible();
   await expect(reviewBadge).toContainText('ID Images Ready (Club Database Only - Never Saved To Device)');
+  await expect(dialog.getByTestId('enrollment-amount-due')).toContainText('$25.00');
 
-  // Submit -> POST /api/commander/members AND POST /api/commander/members/:id/id-images
-  await dialog.getByRole('button', { name: 'Create Member' }).click();
+  const submitBtn = dialog.getByRole('button', { name: /Confirm Payment & Create Account/i });
+  await expect(submitBtn).toBeDisabled();
+  await dialog.getByLabel('Employee PIN').fill('4321');
+  await expect(submitBtn).toBeEnabled();
+
+  // Submit -> POST /api/commander/members/enroll AND POST /api/commander/members/:id/id-images
+  await submitBtn.click();
+  await expect(dialog.getByTestId('enrollment-complete-panel')).toBeVisible();
+  await expect(dialog.getByText('Member Account Created')).toBeVisible();
+  await expect(dialog.getByText('Signup & Profile Photo Link Emailed')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Reprint Receipt' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Reprint QR Sticker' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByRole('heading', { name: 'New Club Member' })).toHaveCount(0);
 
   expect(createdMembers).toHaveLength(1);
   expect(createdMembers[0]).toMatchObject({
     first_name: 'Maya',
     last_name: 'Rivera',
+    email: 'maya.rivera@example.com',
+    phone: '(708) 555-0199',
     date_of_birth: '1992-04-18',
     id_number: 'NV8877665',
     id_state: 'NV',
     id_expiry: '2030-04-18',
+    plan_id: '22222222-2222-4222-8222-222222222222',
+    payment_method: 'cash',
+    amount_collected: 25,
+    staff_pin: '4321',
     address: {
       street: '420 Flamingo Rd',
       city: 'Las Vegas',
@@ -720,6 +814,7 @@ test('iPad Scan ID (no native BarcodeDetector): decodes PDF417 via zxing-wasm, p
       zip: '89109',
     },
   });
+  expect(String(createdMembers[0].photo_url || '')).toMatch(/^data:image\/jpeg;base64,/);
 
   expect(uploadedIdImages).toHaveLength(1);
   expect(uploadedIdImages[0].memberId).toBe('mem-created-1');

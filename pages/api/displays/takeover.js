@@ -27,6 +27,8 @@ import { isTvDevice, standardFor } from '../../../src/lib/commander/tvSchedule';
 import { runInBatches } from '../../../src/lib/commander/batchAsync';
 
 const VALID_KINDS = ['high_hand', 'bbj', 'break', 'announcement'];
+const VALID_EMERGENCY_CATEGORIES = ['weather', 'evacuation', 'security', 'power', 'general'];
+const VALID_BILINGUAL_MODES = ['off', 'rotate', 'dual'];
 const MIN_DURATION_SECONDS = 5;
 const MAX_DURATION_SECONDS = 120;
 const DEFAULT_DURATION_SECONDS = 15;
@@ -119,6 +121,9 @@ function getUnexpiredEmergency(raw) {
     title: headline,
     message,
     subtext: message,
+    category: VALID_EMERGENCY_CATEGORIES.includes(String(raw.category || '').toLowerCase())
+      ? String(raw.category).toLowerCase()
+      : 'general',
     venue_name: typeof raw.venue_name === 'string' ? raw.venue_name : '',
     duration_seconds: Number(raw.duration_seconds) || EMERGENCY_TTL_SECONDS,
     expires_at: raw.expires_at,
@@ -151,6 +156,9 @@ function resolveActiveEmergency(dedicatedRead, rawEmergency) {
         title: emergencyRow.title || sameMirror?.headline || '',
         message: sameMirror?.message || emergencyRow.message || '',
         subtext: sameMirror?.subtext || emergencyRow.message || '',
+        category: VALID_EMERGENCY_CATEGORIES.includes(String(sameMirror?.category || '').toLowerCase())
+          ? String(sameMirror.category).toLowerCase()
+          : 'general',
         venue_name: sameMirror?.venue_name || '',
         duration_seconds: EMERGENCY_TTL_SECONDS,
         expires_at: emergencyRow.expires_at,
@@ -263,6 +271,8 @@ export default async function handler(req, res) {
     const displaySlides = Array.isArray(currentDesk.display_slides)
       ? currentDesk.display_slides
       : sponsorSlides;
+    const rawBilingualMode = String(currentTcConfig.bilingual_tv_mode || 'off').trim().toLowerCase();
+    const bilingualTvMode = VALID_BILINGUAL_MODES.includes(rawBilingualMode) ? rawBilingualMode : 'off';
 
     if (req.method === 'GET') {
       const dedicatedRead = await readDedicatedRows(supabase, 'display_takeovers', venue_id, {
@@ -279,6 +289,7 @@ export default async function handler(req, res) {
           reload_nonce: prevReloadNonce,
           sponsor_slides: sponsorSlides,
           display_slides: displaySlides,
+          bilingual_tv_mode: bilingualTvMode,
         },
       });
     }
@@ -388,14 +399,45 @@ export default async function handler(req, res) {
       });
     }
 
-    // POST - trigger, emergency, clear, clear_emergency, reload_all, or reset_all_tvs
-    const { action, priority } = body;
+    // POST - trigger, emergency, clear, clear_emergency, reload_all, reset_all_tvs, or set_bilingual_mode
+    const { action, priority, type, kind: bodyKind } = body;
+
+    if (action === 'set_bilingual_mode') {
+      const nextMode = String(body.bilingual_tv_mode || '').trim().toLowerCase();
+      if (!VALID_BILINGUAL_MODES.includes(nextMode)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Bilingual TV Mode Must Be Off, Rotate, Or Dual',
+        });
+      }
+      const { error: saveErr } = await setDeskKey(supabase, {
+        venueId: venue_id,
+        path: ['tc_config', 'bilingual_tv_mode'],
+        value: nextMode,
+        updatedBy: staff.id || null,
+      });
+      if (saveErr) {
+        console.warn('Bilingual TV mode save error:', saveErr);
+        return res.status(500).json({ success: false, error: 'Failed To Save Bilingual TV Mode' });
+      }
+      return res.status(200).json({
+        success: true,
+        data: {
+          bilingual_tv_mode: nextMode,
+        },
+      });
+    }
 
     if (action === 'clear_emergency') {
       return clearEmergencyNotice();
     }
 
-    if (String(priority || '').toLowerCase() === 'emergency' || action === 'emergency') {
+    if (
+      String(priority || '').toLowerCase() === 'emergency'
+      || String(type || '').toLowerCase() === 'emergency'
+      || String(bodyKind || '').toLowerCase() === 'emergency'
+      || action === 'emergency'
+    ) {
       const cleanHeadline = typeof (body.headline ?? body.title) === 'string'
         ? String(body.headline ?? body.title).trim().slice(0, 120)
         : '';
@@ -408,6 +450,8 @@ export default async function handler(req, res) {
       const cleanMessage = typeof (body.message ?? body.subtext) === 'string'
         ? String(body.message ?? body.subtext).trim().slice(0, 400)
         : '';
+      const rawCat = String(body.category || 'general').trim().toLowerCase();
+      const cleanCategory = VALID_EMERGENCY_CATEGORIES.includes(rawCat) ? rawCat : 'general';
       const cleanVenueName = typeof body.venue_name === 'string'
         ? body.venue_name.trim().slice(0, 80)
         : (staff.venue_name ? String(staff.venue_name).trim().slice(0, 80) : '');
@@ -416,7 +460,9 @@ export default async function handler(req, res) {
       const emergencyNotice = {
         id: crypto.randomUUID(),
         priority: 'emergency',
+        type: 'emergency',
         kind: 'emergency',
+        category: cleanCategory,
         sticky: true,
         headline: cleanHeadline,
         title: cleanHeadline,

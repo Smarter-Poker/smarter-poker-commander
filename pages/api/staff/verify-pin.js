@@ -260,7 +260,7 @@ export default async function handler(req, res) {
       const permissions = { ...DEFAULT_PERMISSIONS[staff.role], ...(staff.permissions || {}) };
       const name = staff.profiles?.display_name || staff.display_name || staff.role.charAt(0).toUpperCase() + staff.role.slice(1);
 
-      const [venueRes, subRes] = await Promise.all([
+      const [venueRes, subRes, settingsRes] = await Promise.all([
         getSupabase()
           .from('poker_venues')
           .select('id, name, commander_tier, timezone, state')
@@ -274,6 +274,12 @@ export default async function handler(req, res) {
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle(),
+        getSupabase()
+          .from('commander_venue_settings')
+          .select('security_gate_enabled')
+          .eq('venue_id', staff.venue_id)
+          .maybeSingle()
+          .catch(() => ({ data: null, error: null })),
       ]);
       const venue = (!venueRes.error && venueRes.data)
         ? venueRes.data
@@ -281,6 +287,9 @@ export default async function handler(req, res) {
       const tier = (!subRes.error && subRes.data?.tier)
         || venue?.commander_tier
         || 'club';
+      const securityGateEnabled = !settingsRes?.error && typeof settingsRes?.data?.security_gate_enabled === 'boolean'
+        ? settingsRes.data.security_gate_enabled
+        : undefined;
 
       // Audit log
       await logAction(AuditActions.AUTH_PIN_VERIFY, {
@@ -314,6 +323,7 @@ export default async function handler(req, res) {
           permissions,
           venue,
           tier,
+          ...(typeof securityGateEnabled === 'boolean' ? { security_gate_enabled: securityGateEnabled } : {}),
         }
       });
     } catch (error) {

@@ -12,6 +12,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import { commanderFetch } from '../lib/commander/commanderFetch';
+import { deviceCredentialHeaders } from '../lib/commander/deviceCredentialClient';
 import { apiData, asArray } from '../lib/commander/apiShape';
 import {
   claimTvForceReload,
@@ -37,6 +38,7 @@ const SCREEN_TO_PATH = {
   dealers: '/commander/displays/dealers',
   leaderboard: '/commander/displays/leaderboard',
   clock: '/commander/displays/combined',
+  live_clock: '/commander/displays/live-clock',
   combined: '/commander/displays/combined',
   stream_overlay: '/commander/displays/stream-overlay',
 };
@@ -45,9 +47,42 @@ let cachedAppVersion = '';
 let versionFetchPromise = null;
 
 function envAppVersion() {
+  const rawSha = process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA || '';
+  const sha = String(rawSha).trim();
+  if (sha && !['local', 'dev', 'unknown'].includes(sha.toLowerCase())) {
+    return sha.slice(0, 8);
+  }
   const raw = process.env.NEXT_PUBLIC_APP_VERSION || process.env.NEXT_PUBLIC_COMMANDER_VERSION || '';
   const trimmed = String(raw).trim();
   return ['local', 'dev', 'unknown'].includes(trimmed.toLowerCase()) ? '' : trimmed;
+}
+
+/** Resolve current build SHA from NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA or app version env. */
+export function resolveBuildShaFromEnv() {
+  return envAppVersion();
+}
+
+/** Convert server-sent reload_requested_at or force_reload_nonce into a single comparable numeric/string token. */
+export function parseReloadRequestToken({ reloadRequestedAt = null, forceReloadNonce = null } = {}) {
+  if (reloadRequestedAt && typeof reloadRequestedAt === 'string' && reloadRequestedAt.trim()) {
+    const parsedMs = new Date(reloadRequestedAt.trim()).getTime();
+    if (Number.isFinite(parsedMs) && parsedMs > 0) return String(parsedMs);
+    return reloadRequestedAt.trim();
+  }
+  if (forceReloadNonce !== undefined && forceReloadNonce !== null && String(forceReloadNonce).trim() !== '') {
+    return String(forceReloadNonce).trim();
+  }
+  return '';
+}
+
+/** True when a takeover card or emergency banner is currently visible on screen. */
+export function isTakeoverActiveInDom(doc) {
+  if (!doc || typeof doc.querySelector !== 'function') return false;
+  try {
+    return Boolean(doc.querySelector('.tv-takeover-card, [data-tv-emergency]'));
+  } catch {
+    return false;
+  }
 }
 
 async function resolveAppVersion(signal) {
@@ -73,15 +108,9 @@ async function resolveAppVersion(signal) {
   return versionFetchPromise;
 }
 
-/** True when a non-emergency timed takeover card is currently visible on screen. */
-function hasNonEmergencyTakeover(doc) {
-  if (!doc || typeof doc.querySelector !== 'function') return false;
-  try {
-    if (doc.querySelector('[data-tv-emergency]')) return false;
-    return Boolean(doc.querySelector('.tv-takeover-card'));
-  } catch {
-    return false;
-  }
+/** True when a takeover or emergency alert is currently visible on screen (never reload mid-takeover). */
+function hasActiveTakeover(doc) {
+  return isTakeoverActiveInDom(doc);
 }
 
 export function buildScreenUrl(screen, deviceId, venueId, tournamentId, extra = null) {
@@ -145,6 +174,11 @@ export function shouldNavigateToTargetScreen({
   const cur = currentUrl ? parseLocalScreenUrl(currentUrl) : null;
   const tgt = parseLocalScreenUrl(targetUrl);
   if (cur && tgt) {
+    // Auto-following live clock stays on the active tournament's clock-display
+    // until that event completes or staff switches the TV's display_mode.
+    if (cleanMode === 'live_clock' && cur.pathname.endsWith('/clock-display') && cur.params.get('auto_follow') === '1') {
+      return false;
+    }
     if (cur.pathname !== tgt.pathname) return true;
     if (cleanMode === 'stream_overlay') {
       for (const key of ['tournamentId', 'bg', 'position']) {
@@ -204,7 +238,7 @@ export default function useDisplayHeartbeat({
     const attempt = () => {
       forceReloadRetryRef.current = null;
       const waited = deferredSince ? Date.now() - deferredSince : 0;
-      if (hasNonEmergencyTakeover(document) && waited < FORCE_RELOAD_MAX_DEFER_MS) {
+      if (hasActiveTakeover(document) && waited < FORCE_RELOAD_MAX_DEFER_MS) {
         if (!deferredSince) deferredSince = Date.now();
         forceReloadRetryRef.current = setTimeout(attempt, FORCE_RELOAD_RETRY_MS);
         return;
@@ -229,36 +263,77 @@ export default function useDisplayHeartbeat({
     const syncDevice = async () => {
       if (cancelled) return;
 
-      // 1. Send heartbeat with live fleet telemetry when venueId is known
+      const credHeaders = deviceCredentialHeaders(venueId || deviceConfigRef.current?.venue_id, null);
+
+      // 1. Send heartbeat with live fleet telemetry (rendered_screen, build_sha, viewport, orientation, Fire TV state)
       if (venueId && screenReady) {
         try {
-          const appVersion = await resolveAppVersion(controller.signal);
+          const buildSha = await resolveAppVersion(controller.signal);
           const viewport = typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0
             ? `${Math.round(window.innerWidth)}x${Math.round(window.innerHeight)}`
             : undefined;
+          const renderedScreen = (typeof window !== 'undefined' && window.location?.pathname)
+            ? window.location.pathname
+            : (currentScreen || undefined);
           const orientation = resolveTvOrientation(router?.query?.orientation, deviceConfigRef.current);
-          await commanderFetch('/api/commander/displays/heartbeat', {
+          const tvTele = typeof window !== 'undefined' && window.__commanderTvTelemetry && typeof window.__commanderTvTelemetry === 'object'
+            ? window.__commanderTvTelemetry
+            : null;
+          const hbRes = await commanderFetch('/api/commander/displays/heartbeat', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...credHeaders },
             body: JSON.stringify({
               device_id: deviceId,
               venue_id: venueId,
               screen: currentScreen || undefined,
+              rendered_screen: renderedScreen,
               tournament_id: tournamentId,
-              ...(appVersion ? { app_version: appVersion } : {}),
+              ...(buildSha ? { app_version: buildSha, build_sha: buildSha } : {}),
               ...(viewport ? { viewport } : {}),
               orientation,
+              ...(tvTele && typeof tvTele.is_fullscreen === 'boolean' ? { is_fullscreen: tvTele.is_fullscreen } : {}),
+              ...(tvTele && tvTele.wake_lock ? { wake_lock: tvTele.wake_lock } : {}),
+              ...(tvTele && Number.isFinite(tvTele.stage_scale) ? { stage_scale: tvTele.stage_scale } : {}),
+              ...(tvTele && Number.isFinite(tvTele.rotation_deg) ? { rotation_deg: tvTele.rotation_deg } : {}),
+              ...(tvTele && Number.isFinite(tvTele.overscan_pct) ? { overscan_pct: tvTele.overscan_pct } : {}),
+              ...(tvTele && typeof tvTele.is_fire_tv === 'boolean' ? { is_fire_tv: tvTele.is_fire_tv } : {}),
+              ...(tvTele && typeof tvTele.audio_unlocked === 'boolean' ? { audio_unlocked: tvTele.audio_unlocked } : {}),
             }),
             signal: controller.signal,
           });
+          if (hbRes?.ok && !cancelled) {
+            const hbJson = await hbRes.json().catch(() => null);
+            const hbReloadToken = parseReloadRequestToken({ reloadRequestedAt: hbJson?.reload_requested_at });
+            if (hbReloadToken) {
+              let storage = null;
+              try { storage = window.sessionStorage; } catch { storage = null; }
+              const decision = shouldTriggerForceReload({
+                storage,
+                deviceId,
+                nonce: hbReloadToken,
+                pageLoadedAtMs: pageLoadedAtRef.current,
+                lastSeenNonce: lastSeenReloadNonceRef.current,
+              });
+              lastSeenReloadNonceRef.current = hbReloadToken;
+              if (decision.recordOnly && storage) {
+                claimTvForceReload(storage, deviceId, hbReloadToken);
+              } else if (decision.reload) {
+                scheduleForceReload(deviceId, hbReloadToken);
+                return;
+              }
+            }
+          }
         } catch { /* non-fatal network blip */ }
       }
 
-      // 2. Poll remote config (display_mode, rotation, orientation, audio, force_reload_nonce)
+      // 2. Poll remote config (display_mode, rotation, orientation, overscan, audio, identify, force_reload_nonce / reload_requested_at)
       try {
         const res = await commanderFetch(
           `/api/commander/displays/${encodeURIComponent(deviceId)}/config`,
-          { signal: controller.signal }
+          {
+            headers: credHeaders,
+            signal: controller.signal,
+          }
         );
         if (!res || !res.ok || cancelled) return;
         const json = await res.json().catch(() => null);
@@ -266,27 +341,35 @@ export default function useDisplayHeartbeat({
         const display = apiData(json).display || null;
         if (!display) return;
         setDeviceConfig(display);
+        if (typeof window !== 'undefined') {
+          try {
+            window.dispatchEvent(new CustomEvent('commander-tv-config', { detail: display }));
+          } catch { /* ignore */ }
+        }
         if (typeof onConfigRef.current === 'function') {
           onConfigRef.current(display);
         }
 
-        // Check per-TV remote force_reload_nonce (single-shot per nonce via sessionStorage)
-        const remoteNonce = display?.config?.force_reload_nonce;
-        if (remoteNonce !== undefined && remoteNonce !== null && String(remoteNonce).trim() !== '') {
+        // Check per-TV remote reload_requested_at / force_reload_nonce (single-shot via sessionStorage)
+        const remoteToken = parseReloadRequestToken({
+          reloadRequestedAt: display?.config?.reload_requested_at,
+          forceReloadNonce: display?.config?.force_reload_nonce,
+        });
+        if (remoteToken) {
           let storage = null;
           try { storage = window.sessionStorage; } catch { storage = null; }
           const decision = shouldTriggerForceReload({
             storage,
             deviceId,
-            nonce: remoteNonce,
+            nonce: remoteToken,
             pageLoadedAtMs: pageLoadedAtRef.current,
             lastSeenNonce: lastSeenReloadNonceRef.current,
           });
-          lastSeenReloadNonceRef.current = String(remoteNonce).trim();
+          lastSeenReloadNonceRef.current = remoteToken;
           if (decision.recordOnly && storage) {
-            claimTvForceReload(storage, deviceId, remoteNonce);
+            claimTvForceReload(storage, deviceId, remoteToken);
           } else if (decision.reload) {
-            scheduleForceReload(deviceId, remoteNonce);
+            scheduleForceReload(deviceId, remoteToken);
             return;
           }
         } else if (lastSeenReloadNonceRef.current === undefined) {
@@ -336,11 +419,19 @@ export default function useDisplayHeartbeat({
     };
   }, [disabled, deviceId, venueId, currentScreen, tournamentId, screenReady, isPreview, router, scheduleForceReload]);
 
-  // React immediately (<1s) to remote config or force_reload broadcast signals
-  useTvRealtime(venueId, () => {
-    syncNowRef.current?.();
+  // React immediately (<1s) to remote config, identify, or force_reload broadcast signals
+  useTvRealtime(venueId, (batch) => {
+    const events = Array.isArray(batch?.events) ? batch.events : (batch?.event ? [batch.event] : []);
+    if (events.includes('identify') && typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent('commander-tv-identify', { detail: batch?.payload || {} }));
+      } catch { /* ignore */ }
+    }
+    if (events.length === 0 || events.includes('config') || events.includes('force_reload')) {
+      syncNowRef.current?.();
+    }
   }, {
-    events: ['config', 'force_reload'],
+    events: ['config', 'force_reload', 'identify'],
     enabled: Boolean(!disabled && !isPreview && deviceId && venueId),
   });
 

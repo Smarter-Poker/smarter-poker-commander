@@ -6,6 +6,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { resolveFloorCaller, DEVICE_CREDENTIAL_HEADER } from '../../../../src/lib/commander/deviceCredential';
 import { denyUnlessRole, DISPLAY_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { cleanDeviceType, cleanDisplayMode, cleanRotationScreens, cleanDeviceName } from '../../../../src/lib/commander/displayRegistration';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
@@ -14,7 +15,8 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { cleanTvSchedule, effectiveDisplay } from '../../../../src/lib/commander/tvSchedule';
-import { TV_ORIENTATIONS } from '../../../../src/lib/commander/displayPrefs';
+import { TV_ORIENTATIONS, sanitizeTvChimeProfiles } from '../../../../src/lib/commander/displayPrefs';
+import { TV_ROTATIONS, normalizeOverscanPct } from '../../../../src/lib/commander/tvViewportFit';
 import { sanitizeDisplaySlides } from '../../../../src/lib/commander/tvSlides';
 import {
   readExpectedUpdatedAt,
@@ -42,11 +44,24 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
+    const { deviceId } = req.query;
+
+    // Paired wall TVs without a staff login read their own room-scoped config
+    // using their signed floor device credential (x-device-credential).
+    if (req.method === 'GET' && !req.headers['x-staff-session'] && req.headers[DEVICE_CREDENTIAL_HEADER]) {
+      const caller = await resolveFloorCaller(req, getSupabase());
+      if (caller.kind === 'error') {
+        return res.status(caller.error.status).json({ success: false, error: caller.error });
+      }
+      if (caller.kind === 'device') {
+        const _deviceCaller = { venue_id: caller.venue_id, role: 'device', device: caller.device };
+        return handleGet(req, res, deviceId, _deviceCaller);
+      }
+    }
+
     // Auth guard: require staff auth
     const _staff = await guardStaff(req, res);
     if (!_staff) return;
-
-    const { deviceId } = req.query;
 
     if (req.method === 'GET') {
       return handleGet(req, res, deviceId, _staff);
@@ -144,7 +159,7 @@ async function handlePatch(req, res, deviceId, staff) {
     // venue - a valid session at any venue could previously edit any display.
     const { data: existing, error: loadError } = await getSupabase()
       .from('commander_table_displays')
-      .select('id, venue_id, config, display_mode, rotation_screens, rotation_interval, updated_at')
+      .select('id, venue_id, config, display_mode, rotation_screens, rotation_interval, clock_tournament_id, updated_at')
       .eq('device_id', deviceId)
       .maybeSingle();
 
@@ -265,18 +280,55 @@ async function handlePatch(req, res, deviceId, staff) {
       };
     }
     if (body.force_reload === true || body.action === 'force_reload') {
-      nextConfig = { ...(nextConfig || baseConfig), force_reload_nonce: Date.now() };
+      const nowMs = Date.now();
+      nextConfig = {
+        ...(nextConfig || baseConfig),
+        force_reload_nonce: nowMs,
+        reload_requested_at: new Date(nowMs).toISOString(),
+      };
     }
     if (body.orientation !== undefined) {
       const orient = String(body.orientation || '').trim().toLowerCase();
       if (!TV_ORIENTATIONS.includes(orient)) return bad('Orientation Must Be Landscape Or Portrait');
       nextConfig = { ...(nextConfig || baseConfig), orientation: orient };
     }
+    if (body.rotation_deg !== undefined) {
+      const rot = Number(body.rotation_deg);
+      if (!TV_ROTATIONS.includes(rot)) return bad('Rotation Must Be 0, 90, Or 270 Degrees');
+      nextConfig = {
+        ...(nextConfig || baseConfig),
+        rotation_deg: rot,
+        ...(rot === 90 || rot === 270 ? { orientation: 'portrait' } : {}),
+      };
+    }
+    if (body.overscan_pct !== undefined) {
+      const rawOver = Number(body.overscan_pct);
+      if (!Number.isFinite(rawOver) || rawOver < 0 || rawOver > 5) {
+        return bad('Overscan Must Be Between 0 And 5 Percent');
+      }
+      nextConfig = { ...(nextConfig || baseConfig), overscan_pct: normalizeOverscanPct(rawOver) };
+    }
+    if (body.identify === true || body.action === 'identify') {
+      nextConfig = { ...(nextConfig || baseConfig), identify_until: Date.now() + 10000 };
+    }
     if (body.audio_chimes !== undefined) {
       nextConfig = { ...(nextConfig || baseConfig), audio_chimes: Boolean(body.audio_chimes) };
     }
     if (body.voice_callouts !== undefined) {
       nextConfig = { ...(nextConfig || baseConfig), voice_callouts: Boolean(body.voice_callouts) };
+    }
+    if (body.audio_profile !== undefined) {
+      if (body.audio_profile === null) {
+        nextConfig = { ...(nextConfig || baseConfig) };
+        delete nextConfig.audio_profile;
+      } else if (typeof body.audio_profile === 'object' && !Array.isArray(body.audio_profile)) {
+        nextConfig = {
+          ...(nextConfig || baseConfig),
+          audio_profile: sanitizeTvChimeProfiles(body.audio_profile),
+        };
+      } else {
+        return bad('Invalid Audio Profile');
+      }
     }
     if (body.stream_overlay !== undefined) {
       if (body.stream_overlay === null) {
@@ -294,6 +346,21 @@ async function handlePatch(req, res, deviceId, staff) {
       } else {
         return bad('Invalid Stream Overlay Config');
       }
+    }
+    if (
+      updates.display_mode === 'stream_overlay'
+      && existing.display_mode !== 'stream_overlay'
+      && !(nextConfig || baseConfig).pre_stream_restore
+    ) {
+      nextConfig = {
+        ...(nextConfig || baseConfig),
+        pre_stream_restore: {
+          display_mode: existing.display_mode || 'rotation',
+          rotation_screens: Array.isArray(existing.rotation_screens) ? existing.rotation_screens : [],
+          rotation_interval: Number(existing.rotation_interval) || 30,
+          clock_tournament_id: existing.clock_tournament_id || null,
+        },
+      };
     }
     if (body.custom_slides !== undefined) {
       if (body.custom_slides === null) {
