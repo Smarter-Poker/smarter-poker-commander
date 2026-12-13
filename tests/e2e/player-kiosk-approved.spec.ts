@@ -78,6 +78,14 @@ for (const width of [390, 768, 1440]) {
     await page.goto('/commander/kiosk');
     await expect(page.getByRole('heading', { name: 'Welcome To Club JAQK' })).toBeVisible();
     await expect(page.locator('.kiosk-club-logo')).toHaveJSProperty('complete', true);
+    if (width >= 701) {
+      const faces = ['checkin', 'waiting', 'balances', 'member', 'points'];
+      for (const face of faces) {
+        const key = page.locator('button.kiosk-destination').filter({ has: page.locator(`[data-kiosk-icon="${face}"]`) });
+        await expect(key).toHaveCSS('background-image', new RegExp('home-' + face + '\\.webp'));
+        await expect(key).toHaveCSS('border-image-source', 'none');
+      }
+    }
     await verifySurface(page, `${width}-welcome`);
     await expect(page.getByRole('button', { name: /Tournament Self/ })).toHaveCount(0);
     await page.getByRole('button', { name: /^Check In/ }).click();

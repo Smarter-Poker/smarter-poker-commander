@@ -245,7 +245,7 @@
   [data-player-kiosk] .kiosk-stage:has(.kiosk-welcome) .kiosk-club-logo {width:26cqw;height:16cqw;max-height:25vh}
   [data-player-kiosk] .kiosk-stage h1 {font-style:normal;font-size:clamp(32px,5.4vw,82px);margin:0}
   [data-player-kiosk] .kiosk-tagline {font-size:clamp(18px,2.75vw,41px);margin-bottom:2cqw}
-  [data-player-kiosk][lang="en"] .kiosk-destination-copy {opacity:0}
+
   [data-player-kiosk][lang="en"] .kiosk-destination:has([data-kiosk-icon="checkin"]) {--home-key:url('/images/commander/kiosk/home-checkin.webp')}
   [data-player-kiosk][lang="en"] .kiosk-destination:has([data-kiosk-icon="waiting"]) {--home-key:url('/images/commander/kiosk/home-waiting.webp')}
   [data-player-kiosk][lang="en"] .kiosk-destination:has([data-kiosk-icon="balances"]) {--home-key:url('/images/commander/kiosk/home-balances.webp')}
@@ -407,4 +407,18 @@
  [data-player-kiosk][data-kiosk-mode="join_game"] .kiosk-flow>div>.kiosk-game-options {margin-top:6px}
  [data-player-kiosk] .kiosk-flow .kiosk-registration-result {margin-top:24px}
  [data-player-kiosk] .kiosk-stats {margin-top:4px}
+}
+
+@media(min-width:701px) {
+ [data-player-kiosk][data-kiosk-mode="home"] .kiosk-stage .kiosk-destinations button.kiosk-destination {
+   --blue-art:none;--steel-art:none;
+   background-image:var(--home-key)!important;background-size:100% 100%!important;background-repeat:no-repeat!important;
+   background-position:center!important;border:0!important;border-image:none!important;box-shadow:none!important;
+ }
+ [data-player-kiosk][data-kiosk-mode="home"][lang="en"] button.kiosk-destination .kiosk-destination-copy {opacity:0}
+}
+@media(forced-colors:active) {
+ [data-player-kiosk][data-kiosk-mode="home"][lang="en"] button.kiosk-destination .kiosk-destination-copy {opacity:1}
+ [data-player-kiosk][lang="en"] .kiosk-stage button,
+ [data-player-kiosk][lang="en"] .kiosk-stage .kiosk-manual summary {color:ButtonText!important}
 }
