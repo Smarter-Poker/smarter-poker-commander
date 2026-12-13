@@ -15696,7 +15696,6 @@
   "Failed To Unpair Old TV Stick": "No se pudo desvincular el dispositivo de TV anterior",
   "Revoke The Old Stick On {{1}}, Preserve All Display Settings, Zones, Schedules, And Impressions, And Immediately Generate A Fresh Pairing QR / Code For The Replacement Stick": "¿Revocar el dispositivo anterior en {{1}}, conservar toda la configuración, zonas, horarios e impresiones y generar de inmediato un nuevo código QR / emparejamiento para el dispositivo de reemplazo?",
   "All Visible Members Already Have Printed Cards": "Todos Los Miembros Visibles Ya Tienen Tarjetas Impresas",
-  "Sticker Printer": "Impresora De Etiquetas",
   "Member Card Auto-Printed ({{1}} {{2}}": "Tarjeta De Miembro Impresa Automáticamente ({{1}} {{2}}",
   "TV Fleet Offline] {{1}} Of {{2}} TVs Offline{{3}}": "Flota TV Desconectada] {{1}} De {{2}} TVs Desconectadas{{3}}",
   "TV Fleet Degraded] {{1}} TVs Degraded{{2}}{{3}}": "Flota TV Degradada] {{1}} TVs Degradadas{{2}}{{3}}",
