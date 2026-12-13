@@ -100,7 +100,7 @@ vi.mock('../../src/lib/commander/auth', () => ({
       try {
         const parsed = JSON.parse(raw);
         if (parsed?.sig === 'valid-mgr-sig') {
-          return { staff: parsed };
+          return { staff: parsed, receiptAuthorization: 'pin_override' };
         }
         if (parsed?.sig === 'invalid-sig') {
           return { error: { status: 401, code: 'SESSION_EXPIRED', message: 'Invalid Session' } };

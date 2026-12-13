@@ -33,6 +33,7 @@ import {
   buildDisplayContainerStyle,
   resolveTvOrientation,
 } from '../../../lib/commander/displayPrefs';
+import { armRoomAudio } from '../../../lib/commander/announcementVoices';
 import {
   getTvAudioPrefs,
   isTvSecondaryAudioMuted,
@@ -629,6 +630,7 @@ export default function TvDisplayShell({
 
     const unlock = () => {
       if (!ctx) return;
+      try { armRoomAudio(); } catch { /* ignore */ }
       Promise.resolve(ctx.resume?.())
         .then(() => {
           if (ctx && ctx.state !== 'suspended') setAudioSuspended(false);

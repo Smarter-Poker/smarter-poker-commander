@@ -1,3 +1,5 @@
+import styles from '../../../../styles/Director.module.css';
+import { DirectorNav, PhotoKey, money } from '../../../../src/components/commander/td/DirectorUI';
 /**
  * Tournament Settings & Structure Editor
  * /commander/tournaments/[id]/settings
@@ -26,7 +28,7 @@ import { apiData, asArray, asObject, readJson } from '../../../../src/lib/comman
 
 import useVenueTimeZone from '../../../../src/hooks/useVenueTimeZone';
 import { tournamentStartLabel } from '../../../../src/lib/commander/tournamentSchedule';
-import { SatinButton } from '../../../../src/components/commander/shared/Satin';
+import { SatinPanel, SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 const TournamentScheduleDialog = dynamic(() => import('../../../../src/components/commander/tournaments/TournamentScheduleDialog'), { ssr: false });
 const TournamentProMathDrawer = dynamic(
@@ -987,16 +989,17 @@ export default function TournamentSettings() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col">
+      <div className={styles.root}>
+        <DirectorNav id={id} active="settings" />
 
         {/* Header */}
-        <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5 flex items-center justify-between gap-2 flex-shrink-0" data-page-bar="">
+        <div className={styles.eventBar} data-page-bar="">
           <div className="flex items-center gap-3 min-w-0">
             <SatinButton variant="secondary" type="button" onClick={() => router.back()} aria-label="Back"
               className="w-11 h-11 flex items-center justify-center rounded-lg transition-colors flex-shrink-0" style={{ border: '1px solid #3A5873' }}>
               <ArrowLeft className="w-5 h-5 text-white" />
             </SatinButton>
-            <p className="text-xs font-semibold text-[#BDD0E2] truncate" role="status">{name}</p>
+            <p className="text-lg font-bold text-white break-words" role="status">{name}</p>
           </div>
           <SatinButton variant="primary"
             type="button"
@@ -1024,6 +1027,9 @@ export default function TournamentSettings() {
           />
         </div>
 
+        {saveBlocked && <SatinButton onClick={() => setActiveTab(structureErrorList.length || !warningsAcknowledged ? 'structure' : 'payouts')}>
+          <AlertTriangle size={18}/>{structureErrorList.length ? 'Review Blind Structure Errors' : !warningsAcknowledged ? 'Review Structure Warnings' : 'Review Payout Percentages'}
+        </SatinButton>}
         {/* Paid Entries Warning Banner */}
         {hasPaidEntries && (
           <div className="bg-[#1054AE]/10 border-b border-[#1054AE]/35 px-4 py-2 flex items-center gap-2">
@@ -1035,21 +1041,14 @@ export default function TournamentSettings() {
         )}
 
         {/* Tabs */}
-        <div className="bg-[#0A1829] border-b border-[#445E77] px-4 flex gap-1 overflow-x-auto" data-settings-tabs="">
+        <div className="px-4 flex gap-1 overflow-x-auto" data-settings-tabs="">
           {TABS.map(tab => (
-            <button type="button" key={tab.key} onClick={() => setActiveTab(tab.key)}
-              className={`px-4 py-3 text-sm font-medium flex items-center gap-2 border-b-2 -mb-px flex-shrink-0 whitespace-nowrap ${activeTab === tab.key
-                ? 'text-[#F2F7FF] border-[#1054AE]'
-                : 'text-[#BDD0E2] border-transparent'
-                }`}>
-              <tab.icon className="w-4 h-4" /> {tab.label}
-              {tab.key === 'payouts' && !payoutSumOk && (
-                <span className="w-2 h-2 rounded-full bg-[#EF4444]" aria-label="Payout Total Invalid" />
-              )}
-            </button>
+            <PhotoKey key={tab.key} onClick={() => setActiveTab(tab.key)} pressed={activeTab === tab.key}
+              title={tab.label} art={{structure:'tournament-calendar', config:'commander-tables', payouts:'cashier'}[tab.key]}
+              detail={tab.key === 'structure' ? levelCount + ' Levels · ' + breakCount + ' Breaks'
+                : tab.key === 'config' ? money(buyinAmount) + ' Buy-In' : payoutSumOk ? 'Prize Distribution' : 'Review Total'} />
           ))}
         </div>
-
         {/* Saved Venue Templates toolbar */}
         <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-2 flex items-center gap-2 flex-wrap">
           <SatinButton variant="secondary" type="button" onClick={openTemplatePicker}
@@ -1125,7 +1124,7 @@ export default function TournamentSettings() {
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto pb-20">
+        <SatinPanel className={styles.editor}>
 
           {/* ===== BLIND STRUCTURE TAB ===== */}
           {activeTab === 'structure' && (
@@ -1303,7 +1302,7 @@ export default function TournamentSettings() {
 
           {/* ===== CONFIGURATION TAB ===== */}
           {activeTab === 'config' && (
-            <div className="p-4 space-y-4">
+            <div className={styles.config}>
               {/* Tournament Name + Scheduled Start */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
@@ -1755,7 +1754,7 @@ export default function TournamentSettings() {
               )}
             </div>
           )}
-        </div>
+        </SatinPanel>
       </div>
 
       {showMathDrawer && (
@@ -1781,7 +1780,7 @@ export default function TournamentSettings() {
       {/* TOAST */}
       {toast && (
         <div style={{
-          position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
+          position: 'fixed', top: 18, right: 16, left: 'auto', width: 'calc(100% - 32px)', zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
           background: toast.type === 'success' ? '#1054AE' : '#EF4444',
           color: '#FFFFFF', fontSize: 13, fontWeight: 600,

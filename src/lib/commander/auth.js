@@ -243,9 +243,17 @@ export function tokenSessionId(token) {
   }
 }
 
+function receiptAuthorizationClaim(session) {
+  return session?.receipt_auth === 'pin_override' || session?.receipt_auth === 'badge_override'
+    ? session.receipt_auth
+    : null;
+}
+
 function canonicalSessionString(s) {
   const base = [s.id || '', s.user_id || '', s.venue_id ?? '', s.role || '', s.session_ts ?? ''].join('|');
-  return s.sid ? `${base}|sid:${s.sid}` : base;
+  const platformClaim = s.sid ? `|sid:${s.sid}` : '';
+  const receiptClaim = receiptAuthorizationClaim(s);
+  return `${base}${platformClaim}${receiptClaim ? `|receipt-auth:${receiptClaim}` : ''}`;
 }
 
 /**
@@ -661,7 +669,8 @@ export async function verifyStaffSession(req) {
       return { error: { status: 403, code: 'NO_VENUE', message: 'This Staff Account Is Not Assigned To A Venue' } };
     }
 
-    return { staff };
+    const receiptAuthorization = receiptAuthorizationClaim(sessionData);
+    return receiptAuthorization ? { staff, receiptAuthorization } : { staff };
   }
 
   // Path 2: Owner login - session contains `user_id` + `venue_id`

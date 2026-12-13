@@ -68,13 +68,14 @@ export function normalizeClockPayload(rawJson) {
     clock: {
       isRunning: Boolean(clock?.isRunning),
       isPaused: Boolean(clock?.isPaused || tournament?.status === 'paused'),
+      pauseReason: (clock?.isPaused || tournament?.status === 'paused') ? (clock?.pauseReason || null) : null,
       timeRemaining,
       levelDuration: Number(clock?.levelDuration || currentBlind?.duration || 0),
     },
     currentBlind,
     nextBlind,
     currentMessage: d.currentMessage || null,
-    isBreak: Boolean(currentBlind?.isBreak || tournament?.status === 'break'),
+    isBreak: Boolean(currentBlind?.isBreak || clock?.onBreak || tournament?.status === 'break'),
   };
 }
 
@@ -134,7 +135,7 @@ export default function CombinedDisplay() {
   const boardLoadedRef = useRef(false);
   boardLoadedRef.current = boardLoaded;
   const customSlides = useVenueDisplaySlides(venueId, deviceConfig, {
-    isTournamentBreak: Boolean(clockData?.current_level?.is_break || clockData?.tournament?.is_break),
+    isTournamentBreak: Boolean(clockData?.isBreak || clockData?.currentBlind?.isBreak),
     isIdle: !loading && promotions.length === 0,
   });
   const lastHighHandIdRef = useRef(undefined);
@@ -342,6 +343,7 @@ export default function CombinedDisplay() {
         setOfflineSnapLabel('');
         if (vid) {
           saveTvBoardSnapshot(vid, 'combined', {
+            ...(snap.clockData ? { clockData: snap.clockData } : {}),
             ...(nextWaitlists ? { waitlists: nextWaitlists } : {}),
             ...(nextTables ? { tables: nextTables } : {}),
             ...(nextPromos ? { promotions: nextPromos } : {}),
@@ -591,9 +593,10 @@ function ClockPanel({ data, seconds, tr = (s) => s }) {
       </p>
 
       <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
-        {clock.isPaused && (
+        {clock.isPaused && !isBreak && (
           <span className="inline-flex items-center gap-1.5 px-4 py-1 bg-[#1054AE]/20 border border-[#1054AE] text-[#F2F7FF] rounded-full text-lg font-extrabold">
             <Pause className="w-4 h-4" /> {tr('PAUSED')}
+            {clock.pauseReason ? ` · ${clock.pauseReason}` : ''}
           </span>
         )}
         {isBreak && (
@@ -603,7 +606,7 @@ function ClockPanel({ data, seconds, tr = (s) => s }) {
         )}
       </div>
 
-      {currentMessage?.text && (
+      {currentMessage?.text && (!currentMessage.expires_at || new Date(currentMessage.expires_at).getTime() > Date.now()) && (
         <div className="mt-3 px-4 py-1.5 rounded-lg bg-[#EF4444]/20 border border-[#EF4444]/50 text-lg font-bold text-white max-w-full truncate">
           {currentMessage.text}
         </div>
