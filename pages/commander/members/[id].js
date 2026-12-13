@@ -382,6 +382,26 @@ export default function MemberProfile() {
     }
   }, [id, venueId]);
 
+  // Clear prior member's profile state immediately when navigating to another member (e.g. consecutive QR scans)
+  useEffect(() => {
+    if (!id) return;
+    setMember(null);
+    setLinkedProfile(null);
+    setSessions([]);
+    setTransactions([]);
+    setCompHistory([]);
+    setTournamentResults([]);
+    setTournamentSummary(null);
+    setRgStatus(null);
+    setRgError(false);
+    setReceipts([]);
+    setShowCardModal(false);
+    setShowAddTime(false);
+    setShowIdImages(false);
+    setShowIdCapture(false);
+    setLoadError(null);
+  }, [id]);
+
   useEffect(() => {
     if (!router.isReady || !authReady || !id || !venueId) return;
     const _c = new AbortController();
