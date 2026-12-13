@@ -49,6 +49,10 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
       if (path === '/displays') data = { displays: [device] };
       if (path === '/displays/status') data = [device];
       if (path === '/settings') data = { venue_profile: { id: 990001, name: 'Screen Test Room' } };
+      if (path === '/displays/live-clock') {
+        expect(url.searchParams.get('venue_id')).toBe('990001');
+        data = { venue_id:990001, venue_name:'Screen Test Room', venue_logo_url:'/fixture-venue-logo.svg' };
+      }
       if (path === '/displays/room-board' && url.searchParams.get('section') === 'floor') {
         if (publicScreen) return route.fulfill({status:401,headers,json:{success:false}});
         data = state.floor;
@@ -78,11 +82,24 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
       } : { tournament: event };
       return route.fulfill({ headers, json: { success:true, data } });
     }
+    if (url.pathname === '/fixture-venue-logo.svg') return route.fulfill({ contentType:'image/svg+xml', body:'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="blue"/></svg>' });
     if (url.origin !== origin) return route.fulfill({ headers, json: [] });
     return route.continue();
   });
   return { device, state, writes, observedEvents };
 }
+
+test('premium clock keeps translated labels after the material and bilingual integration', async ({ page, context, baseURL }) => {
+  await screens(context, baseURL);
+  await page.setViewportSize({ width: 960, height: 540 });
+  await page.goto('/commander/tournaments/' + a + '/clock-display?venue_id=990001&bilingual=es');
+  await expect(page.getByRole('heading', { name: 'Ciegas Actuales', exact: true })).toBeVisible();
+  await expect(page.getByText('Entradas Totales', { exact: true })).toBeVisible();
+  await expect(page.getByText('Jugadores Restantes', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Lideres En Fichas · Top 10' })).toBeVisible();
+  await expect(page.getByRole('timer')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
 
 test('a selected event and saved preset render the level and scheduled break without clock writes', async ({ page, context, baseURL }) => {
   const { writes } = await screens(context, baseURL);
@@ -95,10 +112,13 @@ test('a selected event and saved preset render the level and scheduled break wit
     await panel.getByRole('button', {name:'Preview Clock'}).click();
     const clock = await opened;
     await expect(clock).toHaveURL(new RegExp(b + '.*preset=navy'));
+    expect(new URL(clock.url()).searchParams.get('venue_id')).toBe('990001');
+    await expect(clock.getByRole('img', {name:'Screen Test Room Logo'})).toBeVisible();
+    await expect(clock.getByText('Screen Test Room', {exact:true})).toBeVisible();
     await expect(clock.getByText('Night Flight · Preview', {exact:true})).toBeVisible();
     if (scene === 'level') {
       await expect(clock.getByText('75 / 150', {exact:true})).toBeVisible();
-      await expect(clock.getByText(/BBA 150/).first()).toBeVisible();
+      await expect(clock.getByText(/Big Blind Ante 150/).first()).toBeVisible();
       await expect(clock.getByText(/Break \(7 Min\)/)).toBeVisible();
     } else {
       await expect(clock.getByText('BREAK', {exact:true})).toBeVisible();
@@ -107,6 +127,15 @@ test('a selected event and saved preset render the level and scheduled break wit
     await expect(clock.getByText(/^(12:00|11:5\d|7:00|6:5\d)$/).first()).toHaveCSS('color', 'rgb(16, 84, 174)');
     await clock.close();
   }
+  expect(writes.filter(p => p.endsWith('/clock') || p.includes('/displays/heartbeat'))).toEqual([]);
+});
+
+test('legacy rehearsal deep links recover branding from the authoritative tournament room', async ({ page, context, baseURL }) => {
+  const { writes } = await screens(context, baseURL);
+  await page.goto('/commander/tournaments/' + b + '/clock-display?preview=1&muted=1&scene=level');
+  await expect(page.getByText('Night Flight · Preview', {exact:true})).toBeVisible();
+  await expect(page.getByRole('img', {name:'Screen Test Room Logo'})).toBeVisible();
+  await expect(page.getByText('Screen Test Room', {exact:true})).toBeVisible();
   expect(writes.filter(p => p.endsWith('/clock') || p.includes('/displays/heartbeat'))).toEqual([]);
 });
 
@@ -304,6 +333,63 @@ for (const size of [{width:1920,height:1080},{width:1280,height:720}]) {
     const footer=await page.locator('[data-tv-bottom-bar]').boundingBox();
     expect(footer!.y+footer!.height).toBeLessThanOrEqual(size.height+1);
     await page.screenshot({path:'test-results/premium-clock-'+size.width+'.png'});
+  });
+}
+
+for (const width of [960, 1920]) {
+  test('premium clock chrome, raised materials and readable type at ' + width, async ({page,context,baseURL}) => {
+    await page.setViewportSize({width,height:width * 9 / 16});
+    await page.clock.setFixedTime(new Date('2026-12-13T07:40:00Z'));
+    const { state } = await screens(context,baseURL);
+    await page.route('**/displays/live-clock?*', route => route.fulfill({json:{success:true,data:{venue_id:990001,venue_name:'Club JAQK',venue_logo_url:'/fixture-jaqk-logo.png'}}}));
+    state.presetTheme = {background:'#10264A',accent:'#1054AE'};
+    state.presetColor = '#FFFFFF';
+    await page.route('**/fixture-jaqk-logo.png', route => route.fulfill(process.env.CLOCK_MATERIAL_LOGO ? {path:process.env.CLOCK_MATERIAL_LOGO,contentType:'image/png'} : {body:'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><path d="M20 2L4 22Q0 34 16 32L12 39H28L24 32Q40 34 36 22Z" fill="silver"/></svg>',contentType:'image/svg+xml'}));
+    await page.route('**/tournaments/'+a+'/floor-view?*', route => route.fulfill({json:{success:true,data:{
+      tournament:{...events[0],name:'10PM Late Night Hyper NLH',venue_name:'Club JAQK',starting_chips:12000,late_registration_levels:6,blind_structure:Array.from({length:10},()=>({small_blind:5000,big_blind:10000,ante:10000,duration:10}))},server_now_ms:Date.now(),
+      preset:{id:'navy',theme:{background:'#10264A',text:'#FFFFFF',accent:'#1054AE'},display_options:{}},
+      clock:{current_level:9,current_blinds:{small_blind:5000,big_blind:10000,ante:10000},clock_state:{status:'running',remaining_seconds:386}},
+      stats:{late_reg_open:false,total_entries:17,players_remaining:17,total_chips:204000,average_stack:12000,prize_pool:850,
+        payouts:[{place:1,amount:425},{place:2,amount:255},{place:3,amount:170}],
+        player_stacks:[{name:'Alexander C.',chips:12000},{name:'Test C.',chips:12000},{name:'Dylan E.',chips:12000}]},alerts:{},tables:[]
+    }}}));
+    state.floor={dealer_rotation_tables:[1,2,3,4,5],table_breaks:[]};
+    await page.goto('/commander/tournaments/'+a+'/clock-display?venue_id=990001');
+    const board=page.locator('[data-clock-board="premium"]');
+    await expect(board).toBeVisible();
+    await expect(page.getByRole('timer')).toContainText('6:26');
+    await expect(page.getByRole('complementary',{name:'Tournament Statistics'})).toContainText('Average Stack12,000Chips In Play204,000');
+    await expect(page.getByText('Late Reg Closed',{exact:true})).toBeVisible();
+    await expect(page.getByText('Big Blind Ante 10,000',{exact:true})).toBeVisible();
+    await expect(page.getByRole('complementary',{name:'Dealer Rotation And Table Breaks'})).toContainText('T1, T2, T3, T4, T5');
+    await page.keyboard.press('Enter'); // Accept only the local fixture fullscreen prompt before the screenshot.
+    await page.screenshot({path:(process.env.CLOCK_MATERIAL_SHOTS || 'test-results')+'/clock-material-'+width+'.png'});
+    const material=await board.evaluate(el=>{
+      const frame=el.parentElement!, timer=el.querySelector('[data-clock-section="timer"]')!, stat=el.querySelector('aside > div')!;
+      const heading=timer.firstElementChild!;
+      return {rim:getComputedStyle(frame).borderImageSource,well:getComputedStyle(stat).backgroundImage,
+        shadow:getComputedStyle(stat).boxShadow,badge:getComputedStyle(heading).clipPath,
+        timerFont:parseFloat(getComputedStyle(timer.querySelector('[role="timer"]')!).fontSize),
+        targetTimerFont:parseFloat(getComputedStyle(timer.querySelector('[role="timer"]')!.parentElement!).fontSize),
+        timerAvailableHeight:parseFloat(getComputedStyle(timer.querySelector('[role="timer"]')!.parentElement!).height),
+        width:frame.clientWidth,bg:getComputedStyle(frame).getPropertyValue('--clock-bg').trim()};
+    });
+    expect(material.rim).toContain('gradient');
+    expect(material.well).toContain('gradient');
+    expect(material.shadow.match(/inset/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(material.badge).toContain('polygon');
+    expect(material.targetTimerFont/material.width).toBeGreaterThan(.18);
+    expect(material.timerFont, 'Countdown retains the approved width target and caps only to its actual available height').toBeCloseTo(Math.min(material.targetTimerFont, material.timerAvailableHeight), 0);
+    expect(material.bg).toBe('#10264A'); // Explicit saved palette remains authoritative.
+    const clipped=await board.evaluate(el=>Array.from(el.querySelectorAll('aside > div > strong, [role="timer"], [data-clock-section="blinds"] > strong')).filter(child=>{
+      const a=child.getBoundingClientRect(),b=child.parentElement!.getBoundingClientRect();
+      return a.left<b.left-1 || a.right>b.right+1 || a.top<b.top-1 || a.bottom>b.bottom+1;
+    }).map(el=>el.textContent));
+    expect(clipped).toEqual([]);
+    const timer=await page.locator('[data-clock-section="timer"]').boundingBox();
+    const blinds=await page.locator('[data-clock-section="blinds"]').boundingBox();
+    expect(timer!.height/(timer!.height+blinds!.height)).toBeCloseTo(.66,1);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   });
 }
 

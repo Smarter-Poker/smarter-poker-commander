@@ -618,6 +618,8 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
     try {
       const sessionSensitivePrefixes = [
         'pin_unlock_',
+        'cmd_verified_pin_',
+        'commander.card_adj.',
         'commander.prepaid.',
         'commander.membership.',
         'cmd_cage_bank_',

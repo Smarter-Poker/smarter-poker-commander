@@ -8,9 +8,10 @@
 import { useState, useEffect, useRef } from 'react';
 import {
   Loader2, PhoneCall, Armchair, SkipForward, Trash2, X, Settings,
-  Upload, Plus, Trash, GripVertical, CheckCircle, ArrowUp, ArrowDown,
+  Upload, Trash, CheckCircle, ArrowUp, ArrowDown,
   Clock, UserX, Volume2,
 } from 'lucide-react';
+import { isEnterableStaffPin, STAFF_PIN_ENTRY_MAX } from '../../../lib/commander/staffPinRules';
 import { lighten } from '../../../lib/commander/colorUtils';
 import { titleCase } from '../../../lib/commander/formatters';
 import { SMARTERDESIGN_WAITLIST_COLORS as SD_STD, applySmarterDesignWaitlistColors, isSmarterDesignWaitlistColors } from '../../../lib/commander/waitlistBoardPreset';
@@ -269,17 +270,25 @@ export function WaitlistAddGameModal({
   onSubmit,
   onClose,
 }) {
+  const [pin, setPin] = useState('');
+  const operation = useRef(null);
+  const submit = () => {
+    const signature = JSON.stringify([newGameType.trim().toUpperCase(), newGameStakes.trim(), newGameTable.trim()]);
+    if (operation.current?.signature !== signature) operation.current = { signature, id: crypto.randomUUID() };
+    onSubmit(pin, operation.current.id);
+  };
   return (
-    <div onClick={onClose} style={overlayStyle}>
+    <div onClick={busy ? undefined : onClose} style={overlayStyle}>
       <div onClick={(e) => e.stopPropagation()} style={{ ...modalStyle(c), maxWidth: '400px' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
           <h3 style={{ fontSize: '18px', fontWeight: 700, color: c.accentColor, margin: 0 }}>Add Game / Interest List</h3>
-          <button type="button" onClick={onClose} aria-label="Close Add Game Modal" style={modalCloseStyle(c)}><X size={16} /></button>
+          <button type="button" disabled={busy} onClick={onClose} aria-label="Close Add Game Modal" style={modalCloseStyle(c)}><X size={16} /></button>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <div>
             <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Game Type</label>
             <input
+              disabled={busy}
               value={newGameType}
               onChange={(e) => setNewGameType(e.target.value)}
               placeholder="NLH, PLO, Etc."
@@ -290,6 +299,7 @@ export function WaitlistAddGameModal({
           <div>
             <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Stakes</label>
             <input
+              disabled={busy}
               value={newGameStakes}
               onChange={(e) => setNewGameStakes(e.target.value)}
               placeholder="$1/$3, $2/$5, Etc."
@@ -299,6 +309,7 @@ export function WaitlistAddGameModal({
           <div>
             <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Table Number (Optional)</label>
             <input
+              disabled={busy}
               value={newGameTable}
               onChange={(e) => setNewGameTable(e.target.value)}
               placeholder="Table Number"
@@ -307,9 +318,14 @@ export function WaitlistAddGameModal({
               style={formInputStyle(c)}
             />
           </div>
+          <label style={{ fontSize: '13px', color: '#BDD0E2' }}>
+            Staff PIN
+            <input disabled={busy} type="password" inputMode="numeric" autoComplete="off" maxLength={STAFF_PIN_ENTRY_MAX}
+              value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, ''))} style={formInputStyle(c)} />
+          </label>
           <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
-            <button type="button" onClick={onClose} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: '#132A42', color: '#F2F7FF', border: `1px solid ${c.borderColor}` }}>Cancel</button>
-            <button type="button" onClick={onSubmit} disabled={busy || !newGameType.trim() || !newGameStakes.trim()} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: c.accentColor, color: '#040D18', fontWeight: 800, opacity: (!newGameType.trim() || !newGameStakes.trim()) ? 0.5 : 1 }}>Add Game</button>
+            <button type="button" disabled={busy} onClick={onClose} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: '#132A42', color: '#F2F7FF', border: `1px solid ${c.borderColor}` }}>Cancel</button>
+            <button type="button" onClick={submit} disabled={busy || !newGameType.trim() || !newGameStakes.trim() || !isEnterableStaffPin(pin)} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: c.accentColor, color: '#040D18', fontWeight: 800, opacity: (!newGameType.trim() || !newGameStakes.trim()) ? 0.5 : 1 }}>Add Game</button>
           </div>
         </div>
       </div>
@@ -330,7 +346,6 @@ export function WaitlistDeskSettingsModal({
   const snapshotRef = useRef({ ...defaultCustom, ...custom });
   const [draft, setDraft] = useState({ ...defaultCustom, ...custom });
   const [activeTab, setActiveTab] = useState('colors');
-  const [newGame, setNewGame] = useState('');
   const [uploading, setUploading] = useState(false);
   const [toast, setToast] = useState(null);
   const logoInputRef = useRef(null);
@@ -380,7 +395,6 @@ export function WaitlistDeskSettingsModal({
   const tabs = [
     { id: 'colors', label: 'Colors' },
     { id: 'branding', label: 'Logo & Branding' },
-    { id: 'games', label: 'Game Types' },
   ];
 
   const colorFields = [
@@ -514,48 +528,6 @@ export function WaitlistDeskSettingsModal({
             </div>
           )}
 
-          {activeTab === 'games' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <p style={{ fontSize: '13px', color: '#9FB3C8', margin: 0 }}>
-                Add Custom Game Types. If Empty, Games Auto-Detect From Your Active Tables.
-              </p>
-              {(draft.gameTypes || []).map((g, i) => (
-                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <GripVertical size={16} color="#445E77" />
-                  <span style={{ flex: 1, padding: '8px 12px', background: '#0F2236', border: '1px solid #2A4560', borderRadius: '6px', color: '#F2F7FF', fontSize: '14px' }}>{g}</span>
-                  <button type="button" aria-label={`Remove ${g}`} onClick={() => {
-                    const next = draft.gameTypes.filter((_, idx) => idx !== i);
-                    update('gameTypes', next);
-                  }} style={{ width: '32px', height: '32px', borderRadius: '6px', background: 'rgba(239,68,68,0.15)', border: '1px solid #EF4444', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#F87171' }}>
-                    <Trash size={14} />
-                  </button>
-                </div>
-              ))}
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <input
-                  type="text"
-                  value={newGame}
-                  onChange={(e) => setNewGame(e.target.value)}
-                  placeholder="NLH $5/$10"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && newGame.trim()) {
-                      update('gameTypes', [...(draft.gameTypes || []), newGame.trim()]);
-                      setNewGame('');
-                    }
-                  }}
-                  style={{ flex: 1, padding: '8px 12px', background: '#0F2236', border: '1px solid #2A4560', borderRadius: '6px', color: '#F2F7FF', fontSize: '14px' }}
-                />
-                <button type="button" onClick={() => {
-                  if (newGame.trim()) {
-                    update('gameTypes', [...(draft.gameTypes || []), newGame.trim()]);
-                    setNewGame('');
-                  }
-                }} style={{ padding: '8px 14px', background: '#1054AE', color: '#FFFFFF', borderRadius: '6px', border: 'none', fontWeight: 700, fontSize: '13px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <Plus size={14} /> Add
-                </button>
-              </div>
-            </div>
-          )}
         </div>
 
         {/* Footer */}
@@ -652,7 +624,7 @@ function WaitlistDeskForms(props) {
           newGameTable={props.newGameTable}
           setNewGameTable={props.setNewGameTable}
           custom={props.custom}
-          onSubmit={() => submit(props.onAddGame)}
+          onSubmit={(pin, requestId) => submit(() => props.onAddGame(pin, requestId))}
           onClose={props.onCloseAddGame}
         />
       )}

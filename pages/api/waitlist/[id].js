@@ -464,6 +464,7 @@ export default async function handler(req, res) {
           .select()
           .maybeSingle();
 
+        if (error?.code === 'PWL04') return res.status(409).json({ success: false, error: { code: 'WAITLIST_GAME_CLOSED', message: 'This Waitlist Is Closed.' } });
         if (error?.message === 'WAITLIST_DEADLINE_ELAPSED') return waitlistChanged(res);
         if (error) {
           console.warn('Waitlist update db error:', error);

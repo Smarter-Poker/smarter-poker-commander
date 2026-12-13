@@ -7,16 +7,50 @@
  */
 
 import { commanderFetch } from './commanderFetch';
+import { isAudioMuted } from './soundEngine';
 
 export const SCAN_SOUND_PREF_KEY = 'commander_scan_sound_enabled';
+export const SCAN_SOUND_CHANGE_EVENT = 'commander-scan-sound-change';
 export const TABLET_CAMERA_FACING_KEY = 'commander_tablet_camera_facing';
 export const PENDING_AAMVA_HANDOFF_KEY = 'commander_pending_aamva_member_v1';
 const PENDING_AAMVA_TTL_MS = 30_000;
+
+/**
+ * Single authoritative set of every hardware/camera QR & ID scan telemetry event_type
+ * emitted across Club Commander so ScannerHardwarePanel never drops active telemetry.
+ */
+export const SCAN_TELEMETRY_EVENT_TYPES = Object.freeze([
+  'qr_scan',
+  'qr_scan_blocked',
+  'qr_card_revoked',
+  'id_scan',
+  'id_scan_walkin',
+  'receipt_qr_verify',
+  'waitlist_qr_scan',
+  'waitlist_qr_join',
+  'waitlist_qr_call',
+  'waitlist_qr_seat',
+  'cashier_qr_seat',
+  'cashier_qr_register',
+  'cashier_qr_rebuy',
+  'cashier_qr_addon',
+  'td_qr_scan',
+  'td_qr_register',
+  'td_qr_rebuy',
+  'td_qr_addon',
+  'td_qr_eliminate',
+  'comp_quick_redeem',
+  'tablet_qr_seat',
+  'dealer_qr_seat',
+  'staff_badge_override',
+  'time_clock_qr_punch',
+]);
 
 let sharedAudioCtx = null;
 
 export function isScanSoundEnabled() {
   if (typeof window === 'undefined') return true;
+  if (isAudioMuted()) return false;
   try {
     return window.localStorage.getItem(SCAN_SOUND_PREF_KEY) !== 'false';
   } catch {
@@ -28,6 +62,7 @@ export function setScanSoundEnabled(enabled) {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(SCAN_SOUND_PREF_KEY, enabled ? 'true' : 'false');
+    window.dispatchEvent(new CustomEvent(SCAN_SOUND_CHANGE_EVENT, { detail: { enabled: Boolean(enabled) } }));
   } catch {
     // ignore storage errors
   }
@@ -167,48 +202,41 @@ export function evaluateMemberScanAlerts(member, now = new Date()) {
   return alerts;
 }
 
-/**
- * Ephemeral sessionStorage handoff for S740 AAMVA PDF417 walk-in scans.
- * Stores ONLY structured registration form fields (never ID images or raw barcode dumps)
- * and expires automatically after 30 seconds or on first read.
- */
-export function stashPendingAamvaMember(fields) {
-  if (typeof window === 'undefined' || !fields) return false;
-  try {
-    const safe = {
-      first_name: fields.first_name || '',
-      last_name: fields.last_name || '',
-      date_of_birth: fields.date_of_birth || '',
-      id_number: fields.id_number || '',
-      id_type: fields.id_type || 'drivers_license',
-      id_state: fields.id_state || '',
-      id_expiry: fields.id_expiry || '',
-      address_street: fields.address_street || '',
-      address_city: fields.address_city || '',
-      address_state: fields.address_state || '',
-      address_zip: fields.address_zip || '',
-      expiresAt: Date.now() + PENDING_AAMVA_TTL_MS,
-    };
-    window.sessionStorage.setItem(PENDING_AAMVA_HANDOFF_KEY, JSON.stringify(safe));
-    return true;
-  } catch {
-    return false;
-  }
+// A scan belongs only to the originating staff member and venue, in this tab.
+// Discard any legacy browser-storage copy without reading its contents.
+if (typeof window !== 'undefined') {
+  try { window.sessionStorage.removeItem(PENDING_AAMVA_HANDOFF_KEY); } catch { /* storage may be disabled */ }
+}
+let pendingId = null;
+let expiryTimer = null;
+function clearPendingId() {
+  clearTimeout(expiryTimer);
+  expiryTimer = null;
+  pendingId = null;
+}
+function scanOwner(staff) {
+  const id = staff?.id || staff?.user_id;
+  return staff?.venue_id && id ? JSON.stringify([String(staff.venue_id), String(id)]) : null;
 }
 
-export function consumePendingAamvaMember() {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.sessionStorage.getItem(PENDING_AAMVA_HANDOFF_KEY);
-    window.sessionStorage.removeItem(PENDING_AAMVA_HANDOFF_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || (parsed.expiresAt && Date.now() > parsed.expiresAt)) return null;
-    const { expiresAt: _drop, ...fields } = parsed;
-    return fields;
-  } catch {
-    return null;
+export function stashPendingAamvaMember(fields, staff) {
+  clearPendingId();
+  const owner = scanOwner(staff);
+  if (typeof window === 'undefined' || !fields || !owner) return false;
+  const form = {};
+  for (const key of ['first_name', 'last_name', 'date_of_birth', 'id_number', 'id_type', 'id_state',
+    'id_expiry', 'address_street', 'address_city', 'address_state', 'address_zip']) {
+    if (typeof fields[key] === 'string') form[key] = fields[key];
   }
+  pendingId = { owner, fields: form, expiresAt: Date.now() + PENDING_AAMVA_TTL_MS };
+  expiryTimer = setTimeout(clearPendingId, PENDING_AAMVA_TTL_MS);
+  return true;
+}
+
+export function consumePendingAamvaMember(staff) {
+  const pending = pendingId;
+  clearPendingId();
+  return pending && pending.owner === scanOwner(staff) && pending.expiresAt > Date.now() ? pending.fields : null;
 }
 
 /**
@@ -223,6 +251,7 @@ export function recordScanTelemetry({
   memberId = null,
   tableNumber = null,
   metadata = {},
+  fetchImpl = null,
 } = {}) {
   if (!venueId || !message || typeof window === 'undefined') return;
   try {
@@ -238,7 +267,8 @@ export function recordScanTelemetry({
         recorded_at: new Date().toISOString(),
       },
     };
-    commanderFetch('/api/commander/activity', {
+    const doFetch = typeof fetchImpl === 'function' ? fetchImpl : commanderFetch;
+    doFetch('/api/commander/activity', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -250,6 +280,8 @@ export function recordScanTelemetry({
 
 export default {
   SCAN_SOUND_PREF_KEY,
+  SCAN_SOUND_CHANGE_EVENT,
+  SCAN_TELEMETRY_EVENT_TYPES,
   TABLET_CAMERA_FACING_KEY,
   PENDING_AAMVA_HANDOFF_KEY,
   isScanSoundEnabled,

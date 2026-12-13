@@ -87,7 +87,7 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method === 'GET') {
-      return handleList(req, res, _authResult);
+      return await handleList(req, res, _authResult);
     } else if (req.method === 'POST') {
       // Signing up members is desk work (floor, cashier, managers); a dealer
       // or brush tablet session may look members up but not create them.
@@ -140,7 +140,7 @@ async function handleList(req, res, staff) {
     visits: 'total_visits',
     created_at: 'created_at',
   };
-  const sortCol = SORT_COLUMNS[sort] || 'created_at';
+  const sortCol = Object.hasOwn(SORT_COLUMNS, sort) ? SORT_COLUMNS[sort] : 'created_at';
   const ascending = String(dir).toLowerCase() === 'asc';
 
   let query = getSupabase()
@@ -193,14 +193,23 @@ async function handleList(req, res, staff) {
     query = query.is('user_id', null);
   }
 
-  if (search) {
-    // Sanitize and escape LIKE wildcards to prevent PostgREST filter injection
-    const s = escapeIlike(String(search).trim().replace(/[,().]/g, ' ').trim());
-    if (s) {
-      query = query.or(
-        `first_name.ilike.%${s}%,last_name.ilike.%${s}%,member_number.ilike.%${s}%,phone.ilike.%${s}%,email.ilike.%${s}%`
-      );
+  const term = String(search || '').trim();
+  if (term) {
+    // PostgreSQL's ***= director treats the entire case-insensitive match as
+    // literal text. Quote the operand separately for PostgREST's OR grammar.
+    const literal = value => '"***=' + value.replace(/["\\]/g, '\\$&') + '"';
+    const pattern = literal(term);
+    const fields = ['first_name', 'last_name', 'member_number', 'phone', 'email'];
+    const alternatives = fields.map(field => `${field}.imatch.${pattern}`);
+    const words = term.split(/\s+/);
+    if (words.length > 1) {
+      const names = words.map(word => {
+        const part = literal(word);
+        return `or(first_name.imatch.${part},last_name.imatch.${part})`;
+      });
+      alternatives.push(`and(${names.join(',')})`);
     }
+    query = query.or(alternatives.join(','));
   }
 
   const offset = (pageNum - 1) * limit;

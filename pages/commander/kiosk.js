@@ -1139,10 +1139,13 @@ export default function MembershipKiosk() {
     setMode('account');
   };
 
+  const [compScannedCode, setCompScannedCode] = useState(null);
+
   kioskWedgeHandlerRef.current = (code) => {
-    if (submitting) return;
+    if (submitting || unlockPrompt) return;
     setScanQR(code);
-    if (mode === 'account_scan') handleAccountCard(code);
+    if (mode === 'account_scan' || mode === 'account') handleAccountCard(code);
+    else if (mode === 'comps') { stopCamera(); setCompScannedCode({ code, nonce: Date.now() }); }
     else if (mode === 'scan_join' || mode === 'join_name') { stopCamera(); handleScanJoinWaitlist(code); }
     else if (['checkin_scan', 'checkin_pick', 'home'].includes(mode)) {
       stopCamera(); setMode('checkin_scan'); handleScanCheckIn(code);
@@ -1353,6 +1356,7 @@ export default function MembershipKiosk() {
               venueId={venueId}
               staffHeader={staffHeader}
               venueName={displayVenueName}
+              scannedCode={compScannedCode}
               onBack={reset}
               onStartCamera={startCameraScan}
               cameraActive={cameraActive}
@@ -1835,6 +1839,16 @@ export default function MembershipKiosk() {
             {mode === 'join_name' && (
               <div className="w-full max-w-md space-y-4">
                 <h2 className="reference-title waiting-title text-center">{lang === 'es' ? 'Unirse A La Lista' : 'Join Waiting List'}</h2><div className="kiosk-steps" aria-label="Waiting List Progress"><span aria-current="step">1. Identify</span><span>2. Select Game</span></div>
+
+                {scanError && (
+                  <div
+                    role="alert"
+                    data-testid="kiosk-join-name-scan-error"
+                    className="rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/50 px-4 py-3 text-sm font-semibold text-[#F2F7FF] text-center"
+                  >
+                    {scanError}
+                  </div>
+                )}
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <SatinButton variant="primary"

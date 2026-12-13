@@ -23,7 +23,12 @@ import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { lookupVenueMemberByScan } from '../../../src/lib/commander/memberQrLookup';
+import {
+  lookupVenueMemberByScan,
+  parseScanPayload,
+  assertCardMatchesVenue,
+  escapeIlikeExact,
+} from '../../../src/lib/commander/memberQrLookup';
 import {
   resolveTableTabletCaller,
   denyWrongDeviceTable,
@@ -92,22 +97,65 @@ export default async function handler(req, res) {
               return res.status(404).json({ success: false, error: 'Table Not Found At This Venue' });
           }
 
-          // Authoritative case-insensitive, venue-scoped QR / member_number lookup + cross-club guard
-          const lookup = await lookupVenueMemberByScan(getSupabase(), {
-              venueId: resolvedVenueId,
-              rawInput: qr_code,
-              detectOtherClubQr: true,
-          });
-          if (!lookup.ok) {
-              return res.status(lookup.status).json({
+          // 1. Check official commander_staff.qr_code first (e.g., STAFF-<venueId>-<hex> badges)
+          const cleanCode = parseScanPayload(qr_code);
+          const staffVenueRefusal = assertCardMatchesVenue(cleanCode, resolvedVenueId);
+          if (staffVenueRefusal) {
+              return res.status(staffVenueRefusal.status).json({
                   success: false,
-                  ...(lookup.code ? { code: lookup.code } : {}),
-                  error: lookup.status === 404
-                      ? 'Employee Not Found. QR Code Not Recognized.'
-                      : lookup.error,
+                  code: staffVenueRefusal.code,
+                  error: staffVenueRefusal.error,
               });
           }
-          const member = lookup.member;
+
+          let member = null;
+          let staffBadge = null;
+          if (cleanCode && !cleanCode.includes('*')) {
+              const { data: staffRows, error: staffLookupErr } = await getSupabase()
+                  .from('commander_staff')
+                  .select('id, venue_id, display_name, role, is_active, member_id')
+                  .eq('venue_id', resolvedVenueId)
+                  .ilike('qr_code', escapeIlikeExact(cleanCode))
+                  .eq('is_active', true)
+                  .limit(1);
+              if (staffLookupErr) throw staffLookupErr;
+              staffBadge = staffRows?.[0] || null;
+          }
+
+          if (staffBadge) {
+              if (!['dealer', 'dualrate', 'floor', 'manager', 'owner', 'admin'].includes(String(staffBadge.role || '').toLowerCase())) {
+                  return res.status(403).json({
+                      success: false,
+                      error: `${staffBadge.display_name || 'Staff Member'} Is A ${staffBadge.role}, Not A Dealer`,
+                  });
+              }
+              const parts = String(staffBadge.display_name || 'Dealer').trim().split(/\s+/);
+              member = {
+                  id: staffBadge.member_id || staffBadge.id,
+                  venue_id: staffBadge.venue_id,
+                  first_name: parts[0] || 'Dealer',
+                  last_name: parts.slice(1).join(' '),
+                  member_type: 'employee',
+                  membership_status: 'active',
+              };
+          } else {
+              // 2. Fallback: authoritative case-insensitive, venue-scoped member QR / CMDV2 / member_number lookup
+              const lookup = await lookupVenueMemberByScan(getSupabase(), {
+                  venueId: resolvedVenueId,
+                  rawInput: qr_code,
+                  detectOtherClubQr: true,
+              });
+              if (!lookup.ok) {
+                  return res.status(lookup.status).json({
+                      success: false,
+                      ...(lookup.code ? { code: lookup.code } : {}),
+                      error: lookup.status === 404
+                          ? 'Employee Not Found. QR Code Not Recognized.'
+                          : lookup.error,
+                  });
+              }
+              member = lookup.member;
+          }
 
           if (denyCrossVenue(res, { venue_id: caller.venueId }, member, 'Employee')) return;
 

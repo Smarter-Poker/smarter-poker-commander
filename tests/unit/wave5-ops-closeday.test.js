@@ -46,7 +46,7 @@ describe('Wave 5B — Close Day P0 Fixes & P1 Upgrades', () => {
 
   it('CD-P0-5 & CD-P0-6: enforces Owner/Manager role on POST & PIN sign-off and parses error JSON before !res.ok', () => {
     expect(api).toMatch(/req\.method === 'POST'[\s\S]*guardManager/);
-    expect(page).toMatch(/!\['owner',\s*'manager'\]\.includes\(pinRole\)/);
+    expect(page).toMatch(/!hasRole\(pinStaff,\s*MANAGER_ROLES\)/);
     expect(page).toContain('Invalid PIN. Please Try Again.');
     expect(page).toContain('Owner Or Manager PIN Required To Close The Day');
     expect(page).toMatch(/const json = await readJson\(res\);\s*if \(!res\.ok\)/);
