@@ -6,6 +6,9 @@ import {
   autoPrintMemberCard,
   getMemberCardPrintPrefs,
   setMemberCardPrintPrefs,
+  getCardCr80PhotoPref,
+  setCardCr80PhotoPref,
+  resolvePrintableCardPhotoUrl,
 } from '../../../lib/commander/memberCardPrint';
 import { normalizeSdColor } from '../../../lib/commander/sdPaletteRuntime';
 /**
@@ -429,6 +432,9 @@ export {
   autoPrintMemberCard,
   getMemberCardPrintPrefs,
   setMemberCardPrintPrefs,
+  getCardCr80PhotoPref,
+  setCardCr80PhotoPref,
+  resolvePrintableCardPhotoUrl,
 };
 
 /**

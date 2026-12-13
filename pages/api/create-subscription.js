@@ -1,9 +1,11 @@
 // pages/api/commander/create-subscription.js
+import { randomUUID } from 'node:crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import Stripe from 'stripe';
 import { checkMemoryRateLimit } from '../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { normalizeThemeChoice, normalizeVenueThemeConfig } from '@smarter-poker/commander-shared/lib/commander/themeMode';
+import { parseRewardRules } from '../../src/lib/commander/venueRewards';
 
 export function buildInitialVenueThemeConfig(rawTheme) {
   return normalizeVenueThemeConfig({ default_theme: normalizeThemeChoice(rawTheme) });
@@ -16,6 +18,7 @@ import { setDeskKey } from '../../src/lib/commander/deskCustomizationWrite';
 import { callBilling } from '../../src/lib/commander/billingRelay';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { verifyPhoneProof } from '../../src/lib/commander/phoneProof';
+import { ensureVenueSocialPage } from '../../src/lib/commander/clubAccountLink';
 // Note: No auth guard - this route is called during REGISTRATION before any session exists.
 // It creates the user account itself, so no pre-existing auth is possible.
 // What it may NOT do is attach a room that already has an owner to the caller:
@@ -150,7 +153,7 @@ const REGISTER_TEXT_LIMITS = Object.freeze({
 });
 
 /** Error message for an out-of-bounds registration form, or null. Pure. */
-export function registrationFieldError({ clubInfo = {}, ownerInfo = {} } = {}) {
+export function registrationFieldError({ clubInfo = {}, ownerInfo = {}, rewardsSetup = null } = {}) {
   const tooLong = (v, max) => v !== undefined && v !== null && (typeof v !== 'string' || v.trim().length > max);
   for (const [key, max] of Object.entries(REGISTER_TEXT_LIMITS)) {
     if (tooLong(clubInfo[key], max)) return `Club ${key.charAt(0).toUpperCase() + key.slice(1)} Is Too Long`;
@@ -167,6 +170,20 @@ export function registrationFieldError({ clubInfo = {}, ownerInfo = {} } = {}) {
   if (clubInfo.gamesOffered !== undefined && clubInfo.gamesOffered !== null) {
     if (!Array.isArray(clubInfo.gamesOffered) || clubInfo.gamesOffered.length > 30
         || clubInfo.gamesOffered.some((g) => typeof g !== 'string' || g.length > 40)) return 'Games Offered Must Be A Short List';
+  }
+  if (rewardsSetup !== undefined && rewardsSetup !== null) {
+    if (typeof rewardsSetup !== 'object' || Array.isArray(rewardsSetup)) {
+      return 'Invalid Earned Rewards Settings';
+    }
+    if (rewardsSetup.wantRewards !== undefined && typeof rewardsSetup.wantRewards !== 'boolean') {
+      return 'Invalid Earned Rewards Selection';
+    }
+    if (rewardsSetup.wantRewards === true) {
+      const parsed = parseRewardRules({ ...(rewardsSetup.rules || {}), enabled: true });
+      if (!parsed) {
+        return 'Enter A Valid Earned Rewards Configuration With Increasing Tier Thresholds';
+      }
+    }
   }
   return null;
 }
@@ -194,6 +211,7 @@ export default async function handler(req, res) {
     const { paymentMethodId, selectedTier, existingAccount } = body;
     const clubInfo = body.clubInfo && typeof body.clubInfo === 'object' ? body.clubInfo : {};
     const ownerInfo = body.ownerInfo && typeof body.ownerInfo === 'object' ? body.ownerInfo : {};
+    const rewardsSetup = body.rewardsSetup && typeof body.rewardsSetup === 'object' ? body.rewardsSetup : null;
     // Defense-in-depth: while COMMANDER_FREE_MODE is on, billing is waived
     // regardless of what the client sent. Never reach Stripe for these users
     // even if a malicious caller sets skipPayment=false in the body.
@@ -209,7 +227,7 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Invalid Subscription Tier' });
     }
 
-    const signupFieldError = registrationFieldError({ clubInfo, ownerInfo });
+    const signupFieldError = registrationFieldError({ clubInfo, ownerInfo, rewardsSetup });
     if (signupFieldError) {
       return res.status(400).json({ error: signupFieldError, code: 'VALIDATION_ERROR' });
     }
@@ -749,22 +767,71 @@ export default async function handler(req, res) {
         }
       }
 
+      // ─── 5.7 Opt-in Earned Venue Rewards setup (only when owner opts in) ──
+      // Never write a rewards row when the owner declined or skipped setup:
+      // absence of a row keeps Earned Venue Rewards hidden until configured.
+      let rewardsConfigured = false;
+      const initialRewardRules = !isExistingOwnedVenue && rewardsSetup?.wantRewards === true
+        ? parseRewardRules({ ...(rewardsSetup.rules || {}), enabled: true })
+        : null;
+      if (initialRewardRules && venueId) {
+        try {
+          const rewardsWriteResult = await getSupabase()
+            .from('commander_venue_reward_rules')
+            .insert({
+              venue_id: venueId,
+              ...initialRewardRules,
+              revision: randomUUID(),
+            })
+            .select('venue_id')
+            .maybeSingle();
+          noteWrite(rewardsWriteResult, 'create-subscription:commander_venue_reward_rules.insert', { venueId });
+          if (!rewardsWriteResult.error && rewardsWriteResult.data) {
+            rewardsConfigured = true;
+          }
+        } catch (e) {
+          console.warn('[create-subscription] reward rules init failed (non-critical):', e?.message || e);
+        }
+      }
+
       // ─── 6. Social Hub page (best-effort) ────────────────────────────
+      let provisionedSocialPage = null;
       try {
-        await fetch(`${process.env.SOCIAL_HUB_API_URL}/api/create-club-page`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${process.env.SOCIAL_HUB_API_KEY}`
-          },
-          body: JSON.stringify({
-            venue_id: venueId, name: clubInfo.name,
-            description: `${clubInfo.name}${venueCity && venueState ? ` - Poker Room in ${venueCity}, ${venueState}` : ''}`,
-            address: venueAddress || null, city: venueCity || null, state: venueState || null,
-            website: clubInfo.website || null, owner_id: userId
-          })
+        const socialRes = await ensureVenueSocialPage(getSupabase(), {
+          venueId,
+          venueName: clubInfo.name,
+          ownerUserId: userId,
+          city: venueCity || null,
+          state: venueState || null,
+          country: 'US',
+          phone: clubInfo.phone || ownerInfo.phone || null,
+          website: clubInfo.website || null,
         });
-      } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+        if (socialRes?.ok) {
+          provisionedSocialPage = socialRes.socialPage || null;
+        } else if (socialRes?.error) {
+          console.warn('[create-subscription] Social page provisioning warning:', socialRes.error.message || socialRes.error);
+        }
+      } catch (e) {
+        console.warn('[create-subscription] Social page provisioning warning:', e?.message || e);
+      }
+      if (!provisionedSocialPage?.id && process.env.SOCIAL_HUB_API_URL) {
+        try {
+          await fetch(`${process.env.SOCIAL_HUB_API_URL}/api/create-club-page`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${process.env.SOCIAL_HUB_API_KEY}`
+            },
+            body: JSON.stringify({
+              venue_id: venueId, name: clubInfo.name,
+              description: `${clubInfo.name}${venueCity && venueState ? ` - Poker Room in ${venueCity}, ${venueState}` : ''}`,
+              address: venueAddress || null, city: venueCity || null, state: venueState || null,
+              website: clubInfo.website || null, owner_id: userId
+            })
+          });
+        } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+      }
 
       // ─── 7. Welcome email (best-effort) ──────────────────────────────
       try {
@@ -812,6 +879,7 @@ export default async function handler(req, res) {
         subscriptionId: subscriptionData?.id,
         stripeCustomerId,
         stripeSubscriptionId,
+        rewardsConfigured,
         trialEndsAt: new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString()
       });
 

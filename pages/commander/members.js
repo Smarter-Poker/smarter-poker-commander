@@ -45,6 +45,8 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
+import { hasRole, PRINT_QUEUE_ROLES } from '../../src/lib/commander/roleGuard';
+import { autoPrintMemberCard } from '../../src/lib/commander/memberCardPrint';
 import TestDataFilter from '../../src/components/commander/shared/TestDataFilter';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -1497,6 +1499,27 @@ export default function MembersPage() {
             venueName={venueName}
             onClose={closeMemberDetail}
             onUpdate={handleMemberUpdated}
+            onPrintCard={(m, opts) => autoPrintMemberCard(m, {
+              venueName,
+              ...opts,
+              ...(hasRole(staff, PRINT_QUEUE_ROLES) && venueId ? {
+                queueFn: async (receipt) => {
+                  const qRes = await commanderFetch('/api/commander/print-jobs', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      venue_id: venueId,
+                      job_type: 'custom',
+                      title: `Member Card - ${receipt.member_name}`,
+                      source: 'members',
+                      receipts: [receipt],
+                    }),
+                  });
+                  const qJson = await readJson(qRes);
+                  return Boolean(qRes.ok && qJson?.success);
+                },
+              } : {}),
+            })}
             onPrepareIdCapture={handlePrepareIdCapture}
             onReleaseFaceReader={handleReleaseFaceReader}
           />

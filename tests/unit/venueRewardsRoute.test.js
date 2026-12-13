@@ -10,7 +10,7 @@ vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMIT
 vi.mock('../../src/lib/commander/serviceRoleKey', () => ({ requireServiceRoleKey: () => 'unused-test-key' }));
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
 import handler from '../../pages/api/memberships/rewards';
-import { DEFAULT_REWARD_RULES } from '../../src/lib/commander/venueRewards';
+import { DEFAULT_REWARD_RULES, buildRewardRulesFromTemplate } from '../../src/lib/commander/venueRewards';
 
 const member = '10000000-0000-4000-8000-000000000001';
 const revision = '10000000-0000-4000-8000-000000000002';
@@ -30,10 +30,15 @@ beforeEach(() => {
 });
 
 describe('venue rewards requests', () => {
-  it('loads default rules without creating venue state', async () => {
+  it('loads opt-in unconfigured state without creating venue state', async () => {
     const res = await request('GET');
     expect(res.json).toHaveBeenCalledWith({
-      success: true, data: { rules: { ...DEFAULT_REWARD_RULES, revision: null }, can_edit: true },
+      success: true,
+      data: {
+        configured: false,
+        rules: { ...DEFAULT_REWARD_RULES, enabled: false, revision: null },
+        can_edit: true,
+      },
     });
     expect(mock.insert).not.toHaveBeenCalled();
   });
@@ -59,10 +64,23 @@ describe('venue rewards requests', () => {
     expect(mock.eq).toHaveBeenCalledWith('revision', revision);
   });
 
-  it('returns the stored configuration and revision on the first write', async () => {
-    mock.maybeSingle.mockResolvedValue({ data: { ...DEFAULT_REWARD_RULES, revision, venue_id: 41 } });
-    const res = await request('PUT', { body: { ...DEFAULT_REWARD_RULES, expected_revision: null, venue_id: 700 } });
+  it('persists a customized template and returns configured=true on first write', async () => {
+    const customTemplate = buildRewardRulesFromTemplate('high_stakes_elite', {
+      program_name: 'Club Elite Custom',
+      vip_label: 'Diamond',
+      vip_points: 4000,
+    });
+    mock.maybeSingle.mockResolvedValue({ data: { ...customTemplate, revision, venue_id: 41 } });
+    const res = await request('PUT', { body: { ...customTemplate, expected_revision: null, venue_id: 700 } });
     expect(res.status).toHaveBeenCalledWith(200);
-    expect(mock.insert).toHaveBeenCalledWith({ ...DEFAULT_REWARD_RULES, venue_id: 41, revision: expect.any(String) });
+    expect(mock.insert).toHaveBeenCalledWith({ ...customTemplate, venue_id: 41, revision: expect.any(String) });
+    expect(res.json).toHaveBeenCalledWith({
+      success: true,
+      data: {
+        configured: true,
+        rules: { ...customTemplate, revision, venue_id: 41 },
+        can_edit: true,
+      },
+    });
   });
 });

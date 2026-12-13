@@ -9,7 +9,7 @@
  *  - A drawing keeps its dispute record.
  *  - The award route takes a role stored in any case.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 import { resetWithExtras } from './helpers/cmdbHarness';
 import { installDeskPatch } from './helpers/cmdRpcHarness';
@@ -76,7 +76,13 @@ const hand = (id, rank, createdMinutesAgo, extra = {}) => ({
 });
 
 describe('high-hand period: Ready To Award on read, never paid on read', () => {
-  beforeEach(() => seed({ commander_promotions: [hhPromo()], commander_high_hands: [hand('a', 8, 15), hand('b', 6, 14)] }));
+  beforeEach(() => {
+    // This fixture is one ended interval within a single room business day.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-10T18:02:00Z'));
+    seed({ commander_promotions: [hhPromo()], commander_high_hands: [hand('a', 8, 15), hand('b', 6, 14)] });
+  });
+  afterEach(() => vi.useRealTimers());
 
   it('reports the ended period with its winner and writes nothing, read after read', async () => {
     const before = harness.db.writes.length;

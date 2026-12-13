@@ -17,6 +17,8 @@ import {
     XCircle,
     UtensilsCrossed,
     Plus,
+    UserMinus,
+    Bell,
 } from 'lucide-react';
 import { apiData, apiError } from '../../../lib/commander/apiShape';
 import { SatinButton } from '../shared/Satin';
@@ -48,6 +50,10 @@ export default function TableTabletModals({
     restoreTournamentEntry,
     updateTournamentChipCount,
     onVerifyTournamentPlayer,
+    onMarkAbsentTournamentPlayer,
+    runnerRequests = [],
+    onCompleteRunnerRequest,
+    runnerActionId = null,
     removePlayer,
     callSessionAction,
     fetchAll,
@@ -167,12 +173,24 @@ export default function TableTabletModals({
                                         || taken.status === 'seated'
                                     )
                                 );
+                                const incomingMove = Boolean(isTournHdr && taken.incoming_move);
+                                const blindedOff = Boolean(isTournHdr && taken.absent_marked);
                                 if (!isTournHdr) return null;
                                 return (
-                                    <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                    <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, flexWrap: 'wrap' }}>
                                         {taken.current_chips != null && (
                                             <span style={{ padding: '3px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700, background: 'rgba(16, 84, 174, 0.22)', border: '1px solid rgba(16, 84, 174, 0.6)', color: '#F2F7FF', fontFamily: 'monospace' }}>
                                                 {Number(taken.current_chips).toLocaleString()} Chips
+                                            </span>
+                                        )}
+                                        {incomingMove && (
+                                            <span style={{ padding: '3px 10px', borderRadius: 999, fontSize: 12, fontWeight: 800, background: 'rgba(16, 84, 174, 0.28)', border: '1px solid #1054AE', color: '#F2F7FF' }}>
+                                                Incoming Move
+                                            </span>
+                                        )}
+                                        {blindedOff && (
+                                            <span style={{ padding: '3px 10px', borderRadius: 999, fontSize: 12, fontWeight: 800, background: 'rgba(239, 68, 68, 0.22)', border: '1px solid rgba(239, 68, 68, 0.75)', color: '#FCA5A5' }}>
+                                                Blinded Off
                                             </span>
                                         )}
                                         {pendingVerify && (
@@ -244,8 +262,84 @@ export default function TableTabletModals({
                                     { label: '30-Min Meal Break', icon: React.createElement(UtensilsCrossed, { size: iconSize }), color: '#F2F7FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'meal_break'); if (json.success) { setToast({ type: 'success', text: `30-Min Meal Break For ${apiData(json).player_name}` }); } else { setToast({ type: 'error', text: apiError(json, 'Failed') }); } setShowPlayerMenu(null); fetchAll(); } },
                                     { label: 'Add Time', icon: React.createElement(Plus, { size: iconSize }), color: '#F2F7FF', action: () => { setAddTimeMinutes('60'); setAddTimeModal({ tableNumber: showPlayerMenu.tableNumber, seatNumber: showPlayerMenu.number, playerName: pName }); setShowPlayerMenu(null); } },
                                 ];
+                                const openRunnerTickets = (Array.isArray(runnerRequests) ? runnerRequests : []).filter((req) => {
+                                    if (!req || ['completed', 'cancelled'].includes(String(req.status || '').toLowerCase())) return false;
+                                    const runnerKind = String(req.runner_type || req.details?.runner_type || req.request_type || '').toLowerCase();
+                                    if (runnerKind !== 'rebuy_runner' && runnerKind !== 'addon_runner') return false;
+                                    const reqTable = Number(req.details?.table_number ?? req.table_number);
+                                    const reqEntryId = req.details?.entry_id ?? req.entry_id;
+                                    if (entryId && reqEntryId && String(reqEntryId) === String(entryId)) return true;
+                                    return !Number.isFinite(reqTable) || reqTable === Number(showPlayerMenu.tableNumber);
+                                });
                                 return (
                                     <>
+                                        {openRunnerTickets.length > 0 && (
+                                            <div
+                                                data-testid="open-runner-queue"
+                                                style={{
+                                                    padding: '10px 12px',
+                                                    borderRadius: 12,
+                                                    background: 'rgba(16, 84, 174, 0.14)',
+                                                    border: '1px solid rgba(16, 84, 174, 0.5)',
+                                                    display: 'flex',
+                                                    flexDirection: 'column',
+                                                    gap: 8,
+                                                }}
+                                            >
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 800, color: '#F2F7FF', textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                                                    <Bell size={14} color="#F2F7FF" aria-hidden="true" />
+                                                    <span>Open Runner Queue ({openRunnerTickets.length})</span>
+                                                </div>
+                                                {openRunnerTickets.map((ticket) => {
+                                                    const runnerKind = String(ticket.runner_type || ticket.details?.runner_type || ticket.request_type || '').toLowerCase();
+                                                    const isAddon = runnerKind === 'addon_runner';
+                                                    const det = ticket.details || {};
+                                                    const amountNum = Number(det.amount);
+                                                    const chipsNum = Number(det.chips);
+                                                    const statusLabel = String(ticket.status || 'pending')
+                                                        .replaceAll('_', ' ')
+                                                        .replace(/\b\w/g, (ch) => ch.toUpperCase());
+                                                    return (
+                                                        <div
+                                                            key={ticket.id}
+                                                            style={{
+                                                                padding: '8px 10px',
+                                                                borderRadius: 8,
+                                                                background: '#061321',
+                                                                border: '1px solid #2A4560',
+                                                                display: 'flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'space-between',
+                                                                gap: 8,
+                                                            }}
+                                                        >
+                                                            <div style={{ minWidth: 0, flex: 1 }}>
+                                                                <div style={{ fontSize: 12, fontWeight: 800, color: '#F2F7FF' }}>
+                                                                    {isAddon ? 'Add-On Runner' : 'Rebuy Runner'} · {statusLabel}
+                                                                </div>
+                                                                <div style={{ fontSize: 11, color: '#BDD0E2', marginTop: 2 }}>
+                                                                    {det.player_name || pName}
+                                                                    {det.seat_number ? ` · Seat ${det.seat_number}` : ''}
+                                                                    {Number.isFinite(amountNum) && amountNum > 0 ? ` · $${amountNum.toLocaleString()}` : ''}
+                                                                    {Number.isFinite(chipsNum) && chipsNum > 0 ? ` · ${chipsNum.toLocaleString()} Chips` : ''}
+                                                                </div>
+                                                            </div>
+                                                            {typeof onCompleteRunnerRequest === 'function' && (
+                                                                <SatinButton
+                                                                    variant="secondary"
+                                                                    size="sm"
+                                                                    disabled={runnerActionId === ticket.id}
+                                                                    onClick={() => { haptic(); onCompleteRunnerRequest(ticket.id, showPlayerMenu.tableNumber); }}
+                                                                    style={{ minHeight: 36, flexShrink: 0 }}
+                                                                >
+                                                                    {runnerActionId === ticket.id ? 'Saving...' : 'Mark Complete'}
+                                                                </SatinButton>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
                                         {needsVerify && typeof onVerifyTournamentPlayer === 'function' && (
                                             <SatinButton
                                                 variant="primary"
@@ -257,6 +351,19 @@ export default function TableTabletModals({
                                             >
                                                 <CheckCircle size={18} color="#F2F7FF" aria-hidden="true" />
                                                 <span>Verify Player Active</span>
+                                            </SatinButton>
+                                        )}
+                                        {isTournMenu && typeof onMarkAbsentTournamentPlayer === 'function' && (
+                                            <SatinButton
+                                                variant={taken.absent_marked ? 'secondary' : 'danger'}
+                                                size="md"
+                                                disabled={playerActionLoading || Boolean(taken.absent_marked)}
+                                                data-testid="mark-absent-blinded-off-btn"
+                                                onClick={() => { haptic('heavy'); onMarkAbsentTournamentPlayer(showPlayerMenu); }}
+                                                style={{ width: '100%', minHeight: 50, justifyContent: 'flex-start', padding: '14px 16px', gap: 10, fontSize: 15, fontWeight: 800 }}
+                                            >
+                                                <UserMinus size={18} color="#F2F7FF" aria-hidden="true" />
+                                                <span>{taken.absent_marked ? 'Blinded Off (Marked Absent)' : 'Mark Absent / Blinded-Off'}</span>
                                             </SatinButton>
                                         )}
                                         {actions.map((btn, i) => (
