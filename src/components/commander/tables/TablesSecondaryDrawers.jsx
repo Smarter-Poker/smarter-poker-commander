@@ -216,10 +216,10 @@ function FilterAndSearchBar({
             width: '100%',
             minHeight: 44,
             padding: '0 12px 0 36px',
-            background: '#0A1829',
-            border: '1px solid #2A4560',
+            background: 'var(--sd-field-bg, #0A1829)',
+            border: '1px solid var(--sd-line, #2A4560)',
             borderRadius: 8,
-            color: '#F2F7FF',
+            color: 'var(--sd-text, #F2F7FF)',
             fontSize: 13,
             outline: 'none',
           }}

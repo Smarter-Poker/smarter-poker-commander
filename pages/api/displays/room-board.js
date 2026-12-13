@@ -12,7 +12,9 @@
  * Auth: STAFF (`guardStaff` + `denyCrossVenue`)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaffOrTvRead } from '../../../src/lib/commander/deviceCredential';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { resolveFloorCaller, DEVICE_CREDENTIAL_HEADER } from '../../../src/lib/commander/deviceCredential';
+import { readTvWaitlistSettings, readTvWaitlistBoard } from '../../../src/lib/commander/tvWaitlistRead';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -150,7 +152,22 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const staff = await guardStaffOrTvRead(req, res, getSupabase);
+    // Dedicated 'tv' credentials can read room-board projections; general 'kiosk'
+    // device credentials are restricted to explicit TV sections only.
+    const deviceSection = ['floor', 'waitlist', 'waitlist-settings', 'supplement'].includes(req.query.section);
+    let staff;
+    if (req.headers[DEVICE_CREDENTIAL_HEADER]) {
+      const caller = await resolveFloorCaller(req, getSupabase);
+      if (caller.kind === 'error') {
+        return res.status(caller.error.status).json({ success: false, error: caller.error });
+      }
+      if (caller.kind === 'staff') {
+        staff = caller.staff;
+      } else if (caller.kind === 'device' && (caller.device.kind === 'tv' || deviceSection)) {
+        staff = { venue_id: caller.venue_id, role: 'tv_display', isTvDevice: true, device: caller.device };
+      }
+    }
+    if (!staff) staff = await guardStaff(req, res);
     if (!staff) return;
 
     const venueId = req.query.venue_id || (staff && staff !== true ? staff.venue_id : null);
@@ -160,6 +177,13 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Room Board Display')) return;
 
     const supabase = getSupabase();
+    if (req.query.section === 'waitlist-settings') {
+      const { settings } = await readTvWaitlistSettings(supabase, venueId);
+      return res.status(200).json({ success: true, data: settings });
+    }
+    if (req.query.section === 'waitlist') {
+      return res.status(200).json({ success: true, data: await readTvWaitlistBoard(supabase, venueId) });
+    }
     if (req.query.section === 'floor') {
       const [tables, games, rotations] = await Promise.all([
         supabase.from('commander_tables').select('id, table_number, status').eq('venue_id', venueId),
@@ -212,7 +236,10 @@ export default async function handler(req, res) {
 
     return res.status(200).json({
       success: true,
-      data: payload,
+      data: req.query.section === 'supplement' ? {
+        jackpots: payload.jackpots, must_move_chains: payload.must_move_chains,
+        table_tags: payload.table_tags, high_hand_leader: payload.high_hand_leader,
+      } : payload,
     });
   } catch (err) {
     try { reportApiError(err, req); } catch { /* non-fatal */ }
