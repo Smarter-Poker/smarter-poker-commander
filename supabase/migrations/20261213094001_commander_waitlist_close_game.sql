@@ -11,7 +11,7 @@ CREATE TABLE public.commander_waitlist_closed_games (
   PRIMARY KEY (venue_id,game_key)
 );
 ALTER TABLE public.commander_waitlist_closed_games ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.commander_waitlist_closed_games FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.commander_waitlist_closed_games FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.commander_waitlist_closed_games TO service_role;
 
 CREATE FUNCTION public.commander_waitlist_game_key(p_type text,p_stakes text)
