@@ -1,3 +1,4 @@
+import { readActiveReceiptVenueBrand } from '../../../../src/lib/commander/receiptVenueBrand';
 /**
  * Tournament Director - Reports & Cash Drawer Reconciliation
  * /commander/td/[tournamentId]/reports
@@ -263,6 +264,19 @@ export function buildReportCSV(tab, reportData, tournamentId) {
     (reportData.activities || []).forEach(a => {
         lines.push([a.type || '', a.player_name || '', a.details || '', a.timestamp || ''].map(csvCell).join(','));
     });
+    if ((reportData.pause_history || []).length > 0) {
+        lines.push('');
+        lines.push(['Clock Pause Reason', 'Paused At', 'Resumed At', 'Duration Seconds', 'Actor'].map(csvCell).join(','));
+        (reportData.pause_history || []).forEach(p => {
+            lines.push([
+                p.reason || 'Clock Paused',
+                p.pausedAt || '',
+                p.resumedAt || '',
+                Number.isFinite(Number(p.durationSeconds)) ? Number(p.durationSeconds) : '',
+                p.actor || ''
+            ].map(csvCell).join(','));
+        });
+    }
     return { csv: lines.join('\n') + '\n', filename: `activity_report_${tournamentId}.csv` };
 }
 
@@ -402,6 +416,9 @@ export default function TDReports() {
 
         setBusy(true);
         try {
+            const brand = await readActiveReceiptVenueBrand(reportData.tournament?.venue_id ?? staff.venue_id);
+            receipt.venue_name = brand.venueName || receipt.venue_name;
+            receipt.venue_logo_url = brand.venueLogoUrl;
             const title = `Cash Drawer Reconciliation, ${reportData.tournament?.name || 'Tournament'}`;
             const html = buildReconciliationHtml([receipt], { title });
             const thermalReceipts = buildThermalReceiptsForJob({ job_type: 'payout', payload: { receipts: [receipt] } });

@@ -25,7 +25,7 @@ import {
 } from '../../../lib/commander/escposPrinter';
 import { extractErrorMessage, formatCurrency } from './cashierUtils';
 
-const DUAL_SIGNOFF_THRESHOLD = 1000;
+import { buildFillReceiptConfig, DUAL_SIGNOFF_THRESHOLD } from './chipFillReceipt';
 
 const TICKET_TYPES = [
   { key: 'table_fill', label: 'Table Fill', Icon: Layers },
@@ -71,51 +71,6 @@ const QUICK_FILL_AMOUNTS = [100, 300, 500, 1000, 2500, 5000];
 function getTypeLabel(type) {
   const match = TICKET_TYPES.find((t) => t.key === type);
   return match ? match.label : 'Table Fill';
-}
-
-function buildFillReceiptConfig(ticket, venueName) {
-  const typeLabel = getTypeLabel(ticket.ticket_type);
-  const statusLabel = STATUS_META[ticket.status]?.label || 'Requested';
-  const lines = [
-    { label: 'Ticket', value: ticket.ticket_number || String(ticket.id || '').slice(0, 8) },
-    { label: 'Type', value: typeLabel },
-    { label: 'Table', value: `Table ${ticket.table_number}` },
-  ];
-  if (ticket.seat_number) {
-    lines.push({ label: 'Seat', value: `Seat ${ticket.seat_number}` });
-  }
-  if (ticket.player_name) {
-    lines.push({ label: 'Player', value: ticket.player_name });
-  }
-  if (ticket.runner_name) {
-    lines.push({ label: 'Runner', value: ticket.runner_name });
-  }
-  lines.push({ label: 'Status', value: statusLabel });
-  lines.push({ label: 'Requested By', value: ticket.requested_by || 'Staff' });
-  if (ticket.co_sign_verified) {
-    lines.push({ label: 'Dual Co-Sign', value: ticket.co_sign_actor || 'Manager Verified' });
-  } else if (Number(ticket.amount) >= DUAL_SIGNOFF_THRESHOLD) {
-    lines.push({ label: 'Dual Co-Sign', value: 'Manager PIN Required' });
-  }
-  if (ticket.note) {
-    lines.push({ label: 'Notes', value: ticket.note });
-  }
-  lines.push({
-    label: 'Time',
-    value: ticket.updated_at ? new Date(ticket.updated_at).toLocaleString() : new Date().toLocaleString(),
-  });
-
-  return {
-    venueName: venueName || 'Club Commander',
-    title: `${typeLabel.toUpperCase()} SLIP`,
-    lines,
-    total: formatCurrency(ticket.amount || 0),
-    footer: [
-      'Cage Sig: ________________________',
-      'Floor / Dealer Sig: ______________',
-      'Retain For Cage Reconciliation',
-    ],
-  };
 }
 
 export default function ChipFillRunnerDrawer({
@@ -326,7 +281,14 @@ export default function ChipFillRunnerDrawer({
   };
 
   const handlePrintSlip = async (ticket) => {
-    const receiptConfig = { ...buildFillReceiptConfig(ticket, venueName || clubName), venueLogoUrl: logoUrl };
+    if (ticket.ticket_type === 'table_credit' &&
+        (!ticket.receipt_previous_dealer?.dealer_name || !(ticket.authorized_by || ticket.co_sign_actor || ticket.signed_by))) {
+      notify('error', 'Record The Previous Dealer And Complete Sign-Off Before Printing The Table Credit');
+      return;
+    }
+    const receiptConfig = { ...buildFillReceiptConfig(
+      ticket, venueName || clubName, getTypeLabel(ticket.ticket_type), STATUS_META[ticket.status]?.label || 'Requested',
+    ), venueLogoUrl: logoUrl };
     const result = await autoPrintReceipt({
       html: buildCashierReceiptHtml(receiptConfig),
       thermalReceipts: [receiptConfig],

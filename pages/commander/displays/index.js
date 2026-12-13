@@ -425,9 +425,10 @@ export default function DisplayManagement() {
 
   const handleTournamentClockToggle = async (t) => {
     if (!t?.id || clockToggleBusyId) return;
-    const isPaused = t.status === 'paused' || t.status === 'break';
+    const isOnBreak = t.status === 'break' || t.settings?.clock_state?.on_break === true;
+    const isPaused = t.status === 'paused';
     const isNotStarted = ['scheduled', 'registration', 'registering'].includes(t.status);
-    const action = isNotStarted ? 'start' : isPaused ? 'resume' : 'pause';
+    const action = isNotStarted ? 'start' : isOnBreak ? 'end_break' : isPaused ? 'resume' : 'pause';
     setClockToggleBusyId(t.id);
     try {
       const res = await commanderFetch(`/api/commander/tournaments/${t.id}/clock`, {
@@ -1067,7 +1068,10 @@ export default function DisplayManagement() {
       await fetchData();
       return { ok: true };
     } catch {
-      setToast({ type: 'error', text: 'Network Error Saving TV Schedule' });
+      setToast({
+        type: 'error',
+        text: updates.audio_profile ? 'Failed To Save TV Settings' : 'Network Error Saving TV Schedule',
+      });
       return { ok: false, message: 'Network Error. Try Again.' };
     }
   };

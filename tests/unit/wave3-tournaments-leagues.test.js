@@ -45,6 +45,8 @@ function makeV2Builder(resultOrFn) {
     neq: (...a) => { calls.push(['neq', ...a]); return builder; },
     in: (...a) => { calls.push(['in', ...a]); return builder; },
     not: (...a) => { calls.push(['not', ...a]); return builder; },
+    gt: (...a) => { calls.push(['gt', ...a]); return builder; },
+    or: (...a) => { calls.push(['or', ...a]); return builder; },
     gte: (...a) => { calls.push(['gte', ...a]); return builder; },
     lte: (...a) => { calls.push(['lte', ...a]); return builder; },
     lt: (...a) => { calls.push(['lt', ...a]); return builder; },
@@ -240,6 +242,51 @@ describe('POST & GET /api/tournaments (P0-04, P0-06, P0-07)', () => {
     expect(insertedRow.resume_time).toBe('2026-12-14T18:00:00.000Z');
     expect(insertedRow.settings.bag_and_tag_level).toBe(14);
     expect(insertedRow.settings.day_number).toBe(1);
+  });
+
+  it('keeps the manager cursor private and rejects invalid cursors', async () => {
+    const { default: handler } = await import('../../pages/api/tournaments/index.js');
+    for (const [query, code] of [[{}, 400], [{ venue_id: '43' }, 403], [{ venue_id: '42', after: 'bad' }, 400]]) {
+      const { req, res } = mockReqRes({ query: { view: 'manager', ...query } });
+      await handler(req, res);
+      expect(res.statusCode).toBe(code);
+    }
+    mockState.staff = null;
+    const { req, res } = mockReqRes({ query: { view: 'manager', venue_id: '42' } });
+    await handler(req, res);
+    expect(res.statusCode).toBe(403);
+  });
+
+  it('walks tied tournament starts past 250 by stable id, keeping venue and test-data scope', async () => {
+    const rows = Array.from({ length: 257 }, (_, n) => ({
+      id: '01234567-89ab-cdef-0123-' + String(n).padStart(12, '0'), venue_id: 42,
+      scheduled_start: '2099-10-10T21:00:00Z', status: 'scheduled', buyin_amount: 50, guaranteed_pool: 500,
+    }));
+    const pages = [];
+    mockState.fromImpl = table => makeV2Builder(calls => {
+      if (table === 'commander_tournament_entries') return { data: [], error: null };
+      pages.push(calls);
+      const cursor = calls.find(c => c[0] === 'gt' && c[1] === 'id')?.[2];
+      return { data: rows.filter(t => !cursor || t.id > cursor).slice(0, calls.find(c => c[0] === 'limit')[1]), error: null };
+    });
+    const { default: handler } = await import('../../pages/api/tournaments/index.js');
+    const ids = [];
+    let after;
+    for (let i = 0; i < 3; i++) {
+      const { req, res } = mockReqRes({ query: { view: 'manager', venue_id: '42', test_data: 'only', after } });
+      await handler(req, res);
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['cache-control']).toBe('private, no-store');
+      expect(pages[i]).toContainEqual(['eq', 'venue_id', '42']);
+      expect(pages[i]).toContainEqual(['not', 'settings->>test_batch', 'is', null]);
+      expect(pages[i]).toContainEqual(['order', 'id', { ascending: true }]);
+      expect(pages[i]).toContainEqual(['or', expect.stringContaining('status.eq.completed,ended_at.gte.')]);
+      expect(res.body.data.tournaments[0].prize_pool).toBe(500);
+      ids.push(...res.body.data.tournaments.map(t => t.id));
+      after = res.body.data.next_cursor;
+    }
+    expect(after).toBeNull();
+    expect(ids).toEqual(rows.map(t => t.id));
   });
 
   it('includes break & hand_for_hand in status=active and resolves business-date bounds (P0-07, P0-10)', async () => {

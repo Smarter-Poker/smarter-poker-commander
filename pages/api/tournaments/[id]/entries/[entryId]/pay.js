@@ -64,6 +64,8 @@
  *
  * Auth: STAFF, venue-scoped.
  */
+import { getTournamentInvestment } from '../../../../../../src/lib/commander/tournamentInvestment.server';
+import { readLiveTournamentPayouts } from '../../../../../../src/lib/commander/tournamentPayoutReceipt.server';
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
@@ -78,6 +80,7 @@ import {
 import { isSameVenue } from '../../../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../../../src/lib/commander/roleGuard';
+import { readCashierStaffAttribution } from '../../../../../../src/lib/commander/cashierReceiptDetails.server';
 import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../../../../src/lib/commander/dualCustody';
 
 let _supabase = null;
@@ -163,13 +166,14 @@ export default async function handler(req, res) {
     }
 
     const action = String(req.body?.action || 'pay').toLowerCase();
+    if (action === 'receipt') return readPaidReceipt(res, loaded);
     if (action === 'void') {
       return voidPayment(req, res, loaded, staff);
     }
     if (action !== 'pay') {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: "action Must Be 'pay' Or 'void'" }
+        error: { code: 'VALIDATION_ERROR', message: "action Must Be 'pay', 'void', Or 'receipt'" }
       });
     }
     return payEntry(req, res, loaded, staff);
@@ -193,7 +197,7 @@ export default async function handler(req, res) {
 async function loadContext(tournamentId, entryId, staff) {
   const { data: tournament, error: tErr } = await getSupabase()
     .from('commander_tournaments')
-    .select('id, venue_id, name, status')
+    .select('id, venue_id, name, status, parent_tournament_id, settings')
     .eq('id', tournamentId)
     .maybeSingle();
 
@@ -217,7 +221,7 @@ async function loadContext(tournamentId, entryId, staff) {
   // bounty_winnings arrived in a later migration; fall back so a deploy that
   // lands before it still pays people.
   const columns = `id, tournament_id, player_id, player_name, status, finish_position,
-    payout_amount, payout_position, payout_status, paid_at, paid_by, metadata,
+    payout_amount, payout_position, payout_status, paid_at, paid_by, total_invested, metadata,
     profiles (id, display_name)`;
 
   let { data: entry, error: eErr } = await getSupabase()
@@ -316,6 +320,40 @@ async function approveCashRowVoid(req, res, staff, tournament, row, what) {
 /** The one live (non-voided) payout row, if there is one. */
 function liveRow(rows) {
   return (rows || []).find(r => !r.voided_at && r.type === 'cash_out') || null;
+}
+
+async function readPaidReceipt(res, { tournament, entry }) {
+  const { data: payments, error } = await readLiveTournamentPayouts(getSupabase(), {
+    venue_id: tournament.venue_id, tournament_id: tournament.id,
+  }, entry.id);
+  if (error) throw error;
+  if (payments.length !== 1 || !(money(payments[0].amount) > 0)) {
+    return res.status(409).json({
+      success: false,
+      error: { code: 'PAID_RECEIPT_UNAVAILABLE', message: 'No Verified Current Payment Receipt Was Found.' },
+    });
+  }
+  const payment = payments[0];
+  const hasSnapshot = entry.metadata?.payout_transaction_id === payment.id &&
+    Object.hasOwn(entry.metadata, 'payout_total_invested');
+  const totalInvested = hasSnapshot
+    ? entry.metadata.payout_total_invested
+    : await getTournamentInvestment(getSupabase(), tournament, entry);
+  const { staff_name: paidBy } = await readCashierStaffAttribution(getSupabase(), { ...payment, venue_id: tournament.venue_id });
+  return res.status(200).json({
+    success: true,
+    data: {
+      tournament_name: tournament.name || 'Tournament',
+      player_name: payment.player_name || entryName(entry),
+      position: entry.payout_position || entry.finish_position || null,
+      amount: money(payment.amount),
+      payment_method: payment.payment_method || null,
+      transaction_id: payment.id,
+      staff_name: paidBy,
+      total_invested: totalInvested,
+      paid_at: payment.created_at,
+    },
+  });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -524,6 +562,11 @@ async function payEntry(req, res, { tournament, entry }, staff) {
   // safe direction: reconciliation reports an unexplained cash_out (loud) rather
   // than a paid entry with no money leaving the drawer (silent).
   const paidAt = transaction?.created_at || new Date().toISOString();
+  const hasSnapshot = transaction?.id && entry.metadata?.payout_transaction_id === transaction.id &&
+    Object.hasOwn(entry.metadata, 'payout_total_invested');
+  const totalInvested = hasSnapshot
+    ? entry.metadata.payout_total_invested
+    : await getTournamentInvestment(getSupabase(), tournament, entry);
   const metadata = {
     ...(entry.metadata && typeof entry.metadata === 'object' ? entry.metadata : {}),
     // Deliberately NOT written to entry.payment_method, which holds the BUY-IN
@@ -532,6 +575,7 @@ async function payEntry(req, res, { tournament, entry }, staff) {
     payout_transaction_id: transaction?.id || null,
     payout_paid_amount: amount,
     payout_attempt: attempt,
+    payout_total_invested: totalInvested,
     ...(staffNote ? { payout_note: staffNote } : {})
   };
 
@@ -602,6 +646,8 @@ async function payEntry(req, res, { tournament, entry }, staff) {
       payout_status: PAYOUT_STATUS_PAID,
       paid_at: paidAt,
       transaction_id: transaction?.id || null,
+      total_invested: totalInvested,
+      staff_name: staff.display_name || (staff.id ? `Staff ID ${staff.id}` : ''),
       attempt,
       replayed,
       voided_prior: voidedPrior,
@@ -686,6 +732,7 @@ async function voidPayment(req, res, { tournament, entry }, staff) {
     payout_voided_transaction_id: voidedTransaction?.id || existing?.id || null
   };
   delete metadata.payout_transaction_id;
+  delete metadata.payout_total_invested;
   delete metadata.payout_paid_amount;
   delete metadata.payout_payment_method;
 
@@ -740,6 +787,10 @@ async function voidPayment(req, res, { tournament, entry }, staff) {
       player_name: entryName(entry),
       payout_status: PAYOUT_STATUS_VOIDED,
       voided_transaction: voidedTransaction,
+      tournament_name: tournament.name || 'Tournament',
+      voided_by_name: voidActor?.display_name || (voidActor?.id ? `Staff ID ${voidActor.id}` : ''),
+      staff_name: staff.display_name || (staff.id ? `Staff ID ${staff.id}` : ''),
+      voided_at: metadata.payout_voided_at,
       reason,
       message: voidedTransaction
         ? `Payment Of ${voidedTransaction.amount.toLocaleString()} To ${entryName(entry)} Voided. The Entry Is Owed That Money Again.`

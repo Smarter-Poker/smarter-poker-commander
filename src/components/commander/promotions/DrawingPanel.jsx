@@ -437,11 +437,16 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
                             variant="secondary"
                             size="sm"
                             onClick={() => printPromoPayoutSlip({
+                              venueId: venueId,
                               title: 'Drawing Payout Slip',
                               playerName: d.winner?.player_name || 'Winner',
                               amount: d.prize_value,
                               prizeDescription: state?.promotion?.name || 'Drawing Winner',
                               approverName: award?.metadata?.dual_custody?.display_name || award?.metadata?.dual_custody?.approver_name || '',
+                              referenceId: award.id ? `AW-${award.id}` : '',
+                              paidAt: award.paid_at,
+                              paidBy: award.metadata?.receipt_paid_by_name,
+                              approverMethod: award.metadata?.dual_custody?.authorization_method,
                               verificationToken: d.verification_token || award?.verification_token || award?.metadata?.verification_token || '',
                               verificationUrl: d.verification_url || award?.verification_url || award?.metadata?.verification_url || '',
                               verificationQrDataUrl: d.verification_qr_data_url || award?.verification_qr_data_url || '',

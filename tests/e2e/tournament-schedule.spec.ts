@@ -68,13 +68,16 @@ async function scheduleFixture(context: BrowserContext, baseURL: string | undefi
 test('director previews a recurring venue-time change and confirms it before the list reloads', async ({ page, context, baseURL }) => {
   const { id, venue, requests, listFilters, changes } = await scheduleFixture(context, baseURL);
   await page.goto('/commander/tournaments');
-  await expect(page.getByText('6:00 PM EST venue · 5:00 PM CST local')).toBeVisible();
+  const row = page.locator('[data-tournament-card]').filter({ hasText: 'Schedule Qualification' });
+  await expect(row.locator('time')).toHaveAttribute('title', '6:00 PM EST venue · 5:00 PM CST local');
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
   await page.getByLabel('Filter Test Data').selectOption('only');
   await expect.poll(() => listFilters.at(-1)).toBe('only');
   await page.getByRole('button', { name: /From Template/i }).click();
   await expect(page).toHaveURL(/\/commander\/tournament-settings/);
   await page.goBack();
   await expect(page.getByLabel('Filter Test Data')).toHaveValue('only');
+  await row.click();
   const readinessControl = page.getByRole('button', {name: 'Event Readiness',exact:true});
   await expect(readinessControl).toHaveCSS('box-shadow', /inset.*0px [2-9]px/);
   await readinessControl.click();
@@ -88,6 +91,9 @@ test('director previews a recurring venue-time change and confirms it before the
   await page.goBack();
   await expect(readiness).toBeVisible();
   await readiness.getByRole('button',{name:'Close'}).click();
+  await row.click();
+  await page.getByRole('button', { name: 'More Tournament Actions' }).click();
+  await expect(page.getByText('6:00 PM EST venue · 5:00 PM CST local')).toBeVisible();
   await page.getByRole('button', { name: /^Edit Schedule$/i }).click();
   const dialog = page.getByRole('dialog', { name: /^Edit Schedule$/i });
   await dialog.getByLabel(/New Start/i).fill('2099-12-10T19:00');
@@ -97,7 +103,8 @@ test('director previews a recurring venue-time change and confirms it before the
   expect(requests.map(r => r.action)).toEqual(['preview']);
   await dialog.getByRole('button', { name: /^Apply Changes$/i }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByText('7:00 PM EST venue · 6:00 PM CST local')).toBeVisible();
+  await expect(row.locator('time')).toHaveAttribute('title', '7:00 PM EST venue · 6:00 PM CST local');
+  await expect(row.locator('time')).toContainText('7:00 PM');
   expect(requests[1]).toMatchObject({ action: 'apply', expected: changes, scope: 'future', venue_id: venue, local_start: '2099-12-10T19:00' });
 });
 
@@ -106,6 +113,8 @@ test('Manager, Maintenance and Free Rolls save venue wall times across DST on a 
   const { id, dateWrites } = await scheduleFixture(context, baseURL, '2026-03-08T00:00:00Z');
 
   await page.goto('/commander/tournaments');
+  await page.locator('[data-tournament-card]').filter({ hasText: 'Schedule Qualification' }).click();
+  await page.getByRole('button', { name: 'More Tournament Actions' }).click();
   await page.getByRole('button', { name: 'Clone Tournament', exact: true }).click();
   const managerClone = page.getByLabel('New Start Date And Time (America/New_York)', { exact: true });
   await expect(managerClone).toHaveValue('2026-03-14T19:00');
@@ -243,4 +252,49 @@ test('League standings refresh on reopen and ignore a superseded request', async
   await page.getByRole('button', { name: 'Try Again', exact: true }).click();
   await expect(page.getByText('50 Pts', { exact: true })).toBeVisible();
   await expect(exportButton).toBeEnabled();
+});
+
+test('manager separates venue days, keeps all upcoming starts and shows the selected event', async ({ page, context, baseURL }) => {
+  await page.clock.setFixedTime(new Date('2026-12-13T16:00:00Z'));
+  const { venue } = await scheduleFixture(context, baseURL);
+  const event = { venue_id: venue, status: 'scheduled', tournament_type: 'turbo', buyin_amount: 60, buyin_fee: 10 };
+  await page.route('**/api/commander/tournaments?**', route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('view') !== 'manager') return route.fallback();
+    const next = '00000000-0000-0000-0000-000000000003';
+    const second = params.get('after') === next;
+    const tournaments = second ? [
+      { ...event, id: '4', name: 'Midnight Special', scheduled_start: '2026-12-14T05:00:00Z' },
+      { ...event, id: '5', name: 'Recent', status: 'completed', ended_at: '2026-11-13T16:00:01Z' },
+      { ...event, id: '6', name: 'Old', status: 'completed', ended_at: '2026-11-13T15:59:59Z' },
+    ] : [
+      { ...event, id: '1', name: 'Overnight', status: 'paused', scheduled_start: '2026-12-13T04:30:00Z' },
+      { ...event, id: '2', name: 'Noon Turbo', status: 'registration', scheduled_start: '2026-12-13T17:00:00Z', prize_pool: 1200 },
+      { ...event, id: next, name: 'Last Flight', scheduled_start: '2026-12-14T04:30:00Z', prize_pool: 2400 },
+    ];
+    return route.fulfill({ json: { success: true, data: { tournaments, next_cursor: second ? null : next } } });
+  });
+  await page.goto('/commander/tournaments');
+  const rows = page.locator('[data-tournament-card]');
+  await expect(page.locator('.cmd-metric-card .cmd-metric-value')).toHaveText(['1', '3', '1']);
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText('Noon Turbo');
+  await expect(page.getByLabel('Filter Test Data')).toHaveCount(0);
+  await rows.last().click();
+  const details = page.getByLabel('Tournament Details', { exact: true });
+  await expect(details.getByRole('heading', { name: 'Last Flight' })).toBeVisible();
+  await expect(details.getByText('$2,400')).toBeVisible();
+  await expect(details.getByText('$60 + $10')).toBeVisible();
+  if (await details.getAttribute('role') === 'dialog') await details.getByRole('button', { name: 'Close Details' }).click();
+  const groups = page.getByRole('group', { name: 'Tournament Groups' });
+  await groups.getByRole('button', { name: /Future Events/ }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Midnight Special');
+  await groups.getByRole('button', { name: /Active/ }).click();
+  await expect(rows).toContainText('Overnight');
+  await page.locator('.cmd-metric-card').filter({ hasText: 'Upcoming' }).click();
+  await expect(rows).toHaveCount(3);
+  await page.locator('.cmd-metric-card').filter({ hasText: 'Completed' }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Recent');
 });

@@ -339,6 +339,9 @@ test('Dealer Rotation stays in a locked bottom frame and Waiting List joins sit 
       await expect(attribution.locator('[data-tv-powered-by="1"]')).toHaveText(
         name === 'waitlist' ? 'Powered By Smarter.Poker' : 'Powered By Smarter Poker'
       );
+      if (name === 'clock-display') {
+        await expect(page.locator('[data-clock-qr-panel] svg')).toHaveAttribute('data-qr-grid-ready', 'true');
+      }
 
       const geom = await page.evaluate(() => {
         const bar = document.querySelector('[data-tv-bottom-bar="1"]')!;
@@ -350,7 +353,10 @@ test('Dealer Rotation stays in a locked bottom frame and Waiting List joins sit 
         const frameBottom = frameRect.bottom - (parseFloat(frameStyle.borderBottomWidth || '0') + parseFloat(frameStyle.paddingBottom || '0')) * scale;
         const qr = frame.querySelector('header [aria-label="Mobile Waiting List"] a')?.getBoundingClientRect();
         const d = document.querySelector('[data-tv-bottom-bar="1"] aside')!.getBoundingClientRect();
-        const p = document.querySelector('[data-tv-powered-by="1"]')!.getBoundingClientRect();
+        const powered = document.createRange();
+        powered.selectNodeContents(document.querySelector('[data-tv-powered-by="1"]')!);
+        const p = powered.getBoundingClientRect();
+        const clockQr = frame.querySelector('[data-clock-qr-panel]')?.getBoundingClientRect();
         const nothingBelow = Array.from(document.querySelectorAll('main > *, [data-tv-stage-canvas] > *'))
           .filter((el) => !el.contains(document.querySelector('[data-tv-bottom-bar="1"]')))
           .every((el) => el.getBoundingClientRect().top < b.bottom - 1);
@@ -368,6 +374,8 @@ test('Dealer Rotation stays in a locked bottom frame and Waiting List joins sit 
           barTop: b.top,
           poweredTop: p.top,
           poweredBottom: p.bottom,
+          clockQrCenterX: clockQr ? (clockQr.left + clockQr.right) / 2 : null,
+          clockQrBottom: clockQr?.bottom,
           nothingBelow,
         };
       });
@@ -387,7 +395,9 @@ test('Dealer Rotation stays in a locked bottom frame and Waiting List joins sit 
         expect(geom.poweredBottom).toBeLessThanOrEqual(geom.barBottom + 1);
         expect(geom.poweredLeft).toBeGreaterThanOrEqual(geom.dealerRight - 1);
         expect(Math.abs(geom.dealerCenterY - geom.poweredCenterY), `${name} @ ${vw}x${vh}: same row as Dealer Rotation`).toBeLessThanOrEqual(8);
-        expect(geom.barRight - geom.poweredRight, 'Clock attribution stays on the right').toBeLessThanOrEqual(30);
+        expect(geom.clockQrCenterX, 'The clock has a Live Updates panel').not.toBeNull();
+        expect(geom.poweredTop).toBeGreaterThanOrEqual(geom.clockQrBottom!);
+        expect(Math.abs((geom.poweredLeft + geom.poweredRight) / 2 - geom.clockQrCenterX!)).toBeLessThan(2);
       }
 
       if (process.env.FIRETV_SHOTS && vw === 960) {
@@ -604,33 +614,51 @@ test('clock conveyors retain motion across polls and fill short leader lists by 
     return { start:track.getAnimations()[0].startTime, width:track.firstElementChild!.getBoundingClientRect().width, visible:el.getBoundingClientRect().width };
   });
   expect(initial.width).toBeGreaterThanOrEqual(initial.visible - 1);
-  for (const viewport of [leaders, payouts]) {
-    const seam = await viewport.evaluate(el => {
-      const track = el.firstElementChild as HTMLElement;
-      const groups = Array.from(track.children) as HTMLElement[];
-      const end = new DOMMatrix((track.getAnimations()[0].effect!.getKeyframes().at(-1) as Keyframe).transform as string);
-      const axis = (el as HTMLElement).dataset.clockTicker;
-      return { first:groups[0].textContent, second:groups[1].textContent,
-        distance:Math.abs(axis === 'x' ? end.m41 : end.m42),
-        length:parseFloat(getComputedStyle(groups[0])[axis === 'x' ? 'width' : 'height']) };
-    });
-    expect(seam.first).toBe(seam.second);
-    expect(seam.distance).toBeCloseTo(seam.length, 1);
-  }
+  const seam = await leaders.evaluate(el => {
+    const track = el.firstElementChild as HTMLElement;
+    const groups = Array.from(track.children) as HTMLElement[];
+    const end = new DOMMatrix((track.getAnimations()[0].effect!.getKeyframes().at(-1) as Keyframe).transform as string);
+    return { first:groups[0].textContent, second:groups[1].textContent,
+      distance:Math.abs(end.m41), length:parseFloat(getComputedStyle(groups[0]).width) };
+  });
+  expect(seam.first).toBe(seam.second);
+  expect(seam.distance).toBeCloseTo(seam.length, 1);
+  const payoutAnimation = await payouts.evaluateHandle(el => el.firstElementChild!.getAnimations()[0]);
   payload.stats.player_stacks[0].chips = 44000;
   await page.waitForResponse(response => response.url().includes(`/tournaments/${TOURNAMENT_ID}/floor-view`));
   await expect(leaders.locator('[aria-hidden]').first()).toBeAttached();
   await expect(leaders).toContainText('44,000');
   expect(await leaders.evaluate((el, animation) => el.firstElementChild!.getAnimations()[0] === animation, initialAnimation)).toBe(true);
   expect(await leaders.evaluate(el => el.firstElementChild!.getAnimations()[0].startTime)).toBe(initial.start);
+  expect(await payouts.evaluate((el, animation) => el.firstElementChild!.getAnimations()[0] === animation, payoutAnimation)).toBe(true);
   await payouts.focus();
-  const samples = await payouts.evaluate(async el => {
-    const track = el.firstElementChild as HTMLElement;
-    const result:number[]=[];
-    for(let i=0;i<8;i++) { await new Promise(resolve=>setTimeout(resolve,100)); result.push(track.getBoundingClientRect().top); }
-    return result;
+  const loop = await payouts.evaluate(el => {
+    const track = el.firstElementChild!;
+    const rows = track.firstElementChild!.firstElementChild!;
+    const animation = track.getAnimations()[0];
+    animation.pause();
+    const duration = Number(animation.effect!.getTiming().duration);
+    const viewport = el.getBoundingClientRect();
+    const positionAt = (time: number) => {
+      animation.currentTime = time;
+      const first = rows.firstElementChild!.getBoundingClientRect();
+      const last = rows.lastElementChild!.getBoundingClientRect();
+      return { first: first.top, lastTop: last.top, lastBottom: last.bottom };
+    };
+    return {
+      copies: track.children.length, viewportTop: viewport.top, viewportBottom: viewport.bottom,
+      start: positionAt(1000), middle: positionAt(duration / 2), end: positionAt(duration - 1500),
+      held: positionAt(duration - 500), restart: positionAt(duration + 1000),
+    };
   });
-  for(let i=1;i<samples.length;i++) expect(samples[i]).toBeLessThan(samples[i-1]);
+  expect(loop.copies).toBe(1);
+  expect(Math.abs(loop.start.first - loop.viewportTop)).toBeLessThan(1);
+  expect(loop.middle.first).toBeLessThan(loop.start.first);
+  expect(loop.end.first).toBeLessThan(loop.middle.first);
+  expect(loop.end.lastTop).toBeGreaterThanOrEqual(loop.viewportTop);
+  expect(Math.abs(loop.end.lastBottom - loop.viewportBottom)).toBeLessThan(1);
+  expect(loop.held).toEqual(loop.end);
+  expect(loop.restart).toEqual(loop.start);
   const geometry = await payouts.evaluate(el => ({ client:el.clientWidth, scroll:el.scrollWidth, hidden:getComputedStyle(el).overflow }));
   expect(geometry.hidden).toBe('hidden');
   expect(geometry.scroll).toBe(geometry.client);
@@ -783,6 +811,13 @@ for (const dpr of [1, 2]) {
       expect(bounds.qr.bottom).toBeLessThanOrEqual(bounds.box.bottom + .5);
       expect(bounds.qr.right).toBeLessThanOrEqual(viewport.width);
       expect(bounds.qr.bottom).toBeLessThanOrEqual(viewport.height);
+      await expect.poll(() => svg.evaluate(el => {
+        const panel = el.parentElement!.getBoundingClientRect();
+        const attribution = document.createRange();
+        attribution.selectNodeContents(document.querySelector('[data-tv-powered-by="1"]')!);
+        const text = attribution.getBoundingClientRect();
+        return Math.abs((panel.left + panel.right - text.left - text.right) / 2);
+      }), {message:'Attribution remains centered when the physical QR changes the panel width'}).toBeLessThan(2);
       const clippedStats = await page.getByRole('complementary', { name: 'Tournament Statistics' }).evaluate(aside => Array.from(aside.children).flatMap(frame => {
         const f=frame.getBoundingClientRect();
         return Array.from(frame.children).filter(el=>{const r=el.getBoundingClientRect(); return r.top<f.top-.5||r.bottom>f.bottom+.5||r.left<f.left-.5||r.right>f.right+.5;}).map(el=>el.textContent);

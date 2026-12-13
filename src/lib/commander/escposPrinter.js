@@ -12,6 +12,9 @@
  *  - Auto-Print enabled by default as the Club Commander receipt standard
  */
 
+import { solidReceiptLogo } from './receiptInk';
+import { capitalizeReceiptLine, capitalizeReceiptText } from './receiptText';
+import { configuredReceiptLogo, DEFAULT_RECEIPT_LOGO_URL } from './receiptBrand';
 import { normalizeReceiptCopyCount, POS_PRINT_SETTINGS_KEY } from './receiptCopyPolicy';
 import {
   normalizeVenuePosPrintSettings,
@@ -1930,23 +1933,23 @@ function normalizeReceipt(receipt) {
     : rawFooter;
   return {
     venueLogoUrl: String(r.venueLogoUrl ?? r.venue_logo_url ?? '').trim(),
-    venueName: String(r.venueName ?? r.venue_name ?? '').trim(),
-    subtitle: String(r.subtitle ?? '').trim(),
-    title: String(r.title ?? '').trim(),
-    eventName: String(r.eventName ?? r.event_name ?? '').trim(),
-    eventSubtitle: String(r.eventSubtitle ?? r.event_subtitle ?? '').trim(),
-    centeredName: String(r.centeredName ?? r.centered_name ?? '').trim(),
+    venueName: capitalizeReceiptText(r.venueName ?? r.venue_name ?? '').trim(),
+    subtitle: capitalizeReceiptText(r.subtitle ?? '').trim(),
+    title: capitalizeReceiptText(r.title ?? '').trim(),
+    eventName: capitalizeReceiptText(r.eventName ?? r.event_name ?? '').trim(),
+    eventSubtitle: capitalizeReceiptText(r.eventSubtitle ?? r.event_subtitle ?? '').trim(),
+    centeredName: capitalizeReceiptText(r.centeredName ?? r.centered_name ?? '').trim(),
     qrCode: String(r.qrCode ?? r.qr_code ?? '').trim(),
-    qrCaption: String(r.qrCaption ?? r.qr_caption ?? '').trim(),
-    lines: Array.isArray(r.lines) ? r.lines.filter((x) => x !== null && x !== undefined) : [],
-    highlightBoxes: Array.isArray(r.highlightBoxes) ? r.highlightBoxes.filter(Boolean) : [],
+    qrCaption: capitalizeReceiptText(r.qrCaption ?? r.qr_caption ?? '').trim(),
+    lines: Array.isArray(r.lines) ? r.lines.filter((x) => x !== null && x !== undefined).map(capitalizeReceiptLine) : [],
+    highlightBoxes: Array.isArray(r.highlightBoxes) ? r.highlightBoxes.filter(Boolean).map(capitalizeReceiptLine) : [],
     alternateCallout: r.alternateCallout && typeof r.alternateCallout === 'object' ? r.alternateCallout : null,
     totalLabel: String(r.totalLabel ?? 'TOTAL').trim() || 'TOTAL',
     total: r.total !== null && r.total !== undefined ? String(r.total).trim() : '',
     ticketNumber: String(r.ticketNumber ?? r.ticket_number ?? '').trim(),
-    receivedLines: Array.isArray(r.receivedLines) ? r.receivedLines.filter(Boolean).map((s) => String(s).trim()) : [],
-    mediaRelease: String(r.mediaRelease ?? '').trim(),
-    disclaimer: String(r.disclaimer ?? '').trim(),
+    receivedLines: Array.isArray(r.receivedLines) ? r.receivedLines.filter(Boolean).map((s) => capitalizeReceiptText(s).trim()) : [],
+    mediaRelease: capitalizeReceiptText(r.mediaRelease ?? '').trim(),
+    disclaimer: capitalizeReceiptText(r.disclaimer ?? '').trim(),
     signatureLine: Boolean(r.signatureLine),
     signatureCaption: String(r.signatureCaption ?? r.signature_caption ?? '').trim() || 'FLOOR / PLAYER INITIALS',
     dualSignatures: Array.isArray(r.dualSignatures)
@@ -1970,7 +1973,7 @@ function normalizeReceipt(receipt) {
     density: r.density === 'normal' || r.density === 'dark' || r.density === 'extra-dark' ? r.density : '',
     cutMode: r.cutMode === 'full' || r.cutMode === 'partial' ? r.cutMode : '',
     marginTrim: r.marginTrim === 'compact' || r.marginTrim === 'standard' ? r.marginTrim : '',
-    footer,
+    footer: footer.map(line => /^Transaction #:/i.test(line) ? line : capitalizeReceiptText(line)),
   };
 }
 
@@ -4453,8 +4456,8 @@ async function loadReceiptLogo(url, rowBytes, density = 'normal') {
     if (!ctx) return [];
     ctx.drawImage(image, 0, 0, natW, natH);
     const { data } = ctx.getImageData(0, 0, natW, natH);
-    const threshold = density === 'extra-dark' ? 172 : (density === 'dark' ? 158 : 144);
-    const rows = ditherImageDataToMonoRows(data, natW, natH, rowBytes, { threshold });
+    const ink = solidReceiptLogo(data, natW, natH);
+    const rows = ditherImageDataToMonoRows(ink, natW, natH, rowBytes, { autoInvertDarkBg: false });
     if (_logoBitmapCache.size >= MAX_LOGO_CACHE_ENTRIES) {
       const oldestKey = _logoBitmapCache.keys().next().value;
       _logoBitmapCache.delete(oldestKey);
@@ -4468,6 +4471,22 @@ async function loadReceiptLogo(url, rowBytes, density = 'normal') {
     image.onload = null;
     image.onerror = null;
   }
+}
+
+async function loadBrandedReceiptLogo(url, rowBytes, density) {
+  const source = configuredReceiptLogo(url);
+  const rows = await loadReceiptLogo(source, rowBytes, density);
+  if (rows.some((row) => row.some(Boolean)) || source === DEFAULT_RECEIPT_LOGO_URL) return rows;
+  return loadReceiptLogo(DEFAULT_RECEIPT_LOGO_URL, rowBytes, density);
+}
+
+function createBatchLogoLoader() {
+  const cache = new Map();
+  return (url, rowBytes, density) => {
+    const key = JSON.stringify([url, rowBytes, density]);
+    if (!cache.has(key)) cache.set(key, loadBrandedReceiptLogo(url, rowBytes, density));
+    return cache.get(key);
+  };
 }
 
 function encodeReceiptForTarget(receipt, info, isReprint, logoRows) {
@@ -4523,7 +4542,7 @@ export async function printEscPosReceipt(receipt, options = {}) {
     : receipt;
   const payload = normalizeReceipt(original);
   const { rowBytes, density } = resolveRasterMetrics(payload);
-  const logoRows = await loadReceiptLogo(payload.venueLogoUrl, rowBytes, density);
+  const logoRows = original ? await (options?.loadLogo || loadBrandedReceiptLogo)(payload.venueLogoUrl, rowBytes, density) : [];
   const bytes = encodeReceiptForTarget(receipt, info, isReprint, logoRows);
 
   // Serialize writes so multi-copy tournament receipts never interleave transfers
@@ -4605,6 +4624,7 @@ export async function printReceiptsDirect(receipts, options = {}) {
     };
   }
 
+  const loadLogo = createBatchLogoLoader();
   const settings = getPosPrintSettings();
   const roleHost = options?.role ? sanitizeRoleHost(settings.rolePrinters?.[options.role]) : '';
   if (roleHost && !getDesktopLanBridge()) {
@@ -4637,7 +4657,8 @@ export async function printReceiptsDirect(receipts, options = {}) {
     for (const item of list) {
       const norm = normalizeReceipt(item);
       const { rowBytes, density } = resolveRasterMetrics(norm);
-      const logoRows = await loadReceiptLogo(norm.venueLogoUrl, rowBytes, density);
+      const logoRows = item instanceof Uint8Array && !_escposPayloads.has(item)
+        ? [] : await loadLogo(norm.venueLogoUrl, rowBytes, density);
       const encoded = encodeReceiptForTarget(item, info, Boolean(options?.isReprint || item?.isReprint), logoRows);
       encodedList.push(encoded);
       totalDotRows += info.protocol === 'star-graphic'
@@ -4712,6 +4733,7 @@ export async function printReceiptsDirect(receipts, options = {}) {
     const item = list[idx];
     const isLast = idx === list.length - 1;
     const res = await printEscPosReceipt(item, {
+      loadLogo,
       isReprint: Boolean(options?.isReprint || item?.isReprint),
       role: options?.role || '',
       title: options?.title || item?.title || '',

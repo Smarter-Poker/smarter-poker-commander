@@ -20,14 +20,14 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Head from 'next/head';
 import Link from 'next/link';
-import { createClient } from '@supabase/supabase-js';
 import {
   Printer, RefreshCw, Check, X, RotateCcw, AlertTriangle,
   Loader2, Bell, Layers, Zap, ZapOff, Volume2, VolumeX,
   FileText, CreditCard, Armchair, TestTube2, Usb, Monitor, Wifi
 } from 'lucide-react';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
-import { getPrintJobRole, isExpiredPrintClaim, PREPARED_PRINT_COPY } from '../../src/lib/commander/printDeliveryReview';
+import { readActiveReceiptVenueBrand } from '../../src/lib/commander/receiptVenueBrand';
+import { getPrintJobRole, isManualCashSeatJob, isExpiredPrintClaim, PREPARED_PRINT_COPY } from '../../src/lib/commander/printDeliveryReview';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -89,12 +89,6 @@ const PrinterHealthBanner = dynamic(
   { ssr: false }
 );
 
-const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
-const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
-const supabase = (typeof window !== 'undefined' && supabaseUrl && supabaseAnonKey)
-  ? createClient(supabaseUrl, supabaseAnonKey)
-  : null;
-
 const POLL_INTERVAL = 15000;
 const AUTO_PRINT_KEY = 'commander_print_station_autoprint';
 const CHIME_KEY = 'commander_print_station_chime';
@@ -137,6 +131,7 @@ export function buildTestReceiptHtml(options = {}) {
   const stationName = options.stationName || 'Primary Print Station';
   const stamp = options.timestamp ? new Date(options.timestamp) : new Date();
   const body = `<div class="slip">
+    ${receiptLogoHtml(options.venueLogoUrl || options.venue_logo_url)}
     <div class="venue">${escapeHtml(venueName)}</div>
     <div class="title">80mm Thermal Printer Test Slip</div>
     <div class="row"><span>Station:</span><span class="b">${escapeHtml(stationName)}</span></div>
@@ -257,11 +252,13 @@ export function buildW2GReceiptHtml(data = {}) {
   const taxYear = data.tax_year || (eventDate ? String(eventDate).slice(0, 4) : '');
   const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
 
-  const body = `<div class="slip">
+  const body = ['CLUB / CASINO COPY', 'PLAYER COPY'].map(copyLabel => `<div class="slip">
     ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url)}
     <div class="venue">${escapeHtml(payerName)}</div>
-    <div class="title">IRS Form W-2G Tax Receipt${taxYear ? ` (${escapeHtml(taxYear)})` : ''}</div>
+    <div class="title">W-2G Payment Summary${taxYear ? ` (${escapeHtml(taxYear)})` : ''}</div>
     <div class="row"><span>Winner:</span><span class="b">${escapeHtml(winnerName)}</span></div>
+    ${data.event_name ? `<div class="row"><span>Event:</span><span class="b">${escapeHtml(data.event_name)}</span></div>` : ''}
+    ${data.id ? `<div class="row"><span>Tax Event Reference:</span><span class="b">${escapeHtml(data.id)}</span></div>` : ''}
     <div class="row"><span>Box 2 Date Won:</span><span class="b">${escapeHtml(eventDate || '--')}</span></div>
     <div class="row"><span>Box 3 Wager Type:</span><span class="b">${escapeHtml(wagerType)}</span></div>
     <div class="divider"></div>
@@ -276,8 +273,10 @@ export function buildW2GReceiptHtml(data = {}) {
     <div class="sig-lbl">Cage / Manager Signature</div>
     <div class="sig-line"></div>
     <div class="foot">Printed ${escapeHtml(stamp.toLocaleDateString('en-US'))} ${escapeHtml(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</div>
-    <div class="foot">Retain For Tax Reporting · IRS Form W-2G</div>
-  </div>`;
+    ${data.employee_name ? `<div class="foot">Employee: ${escapeHtml(data.employee_name)}</div>` : ''}
+    <div class="foot">Payment Summary Only - Use Tax Compliance For Official Filing</div>
+    <div class="foot b">${copyLabel}</div>
+  </div>`).join('');
 
   return wrapThermalDoc('IRS Form W-2G Receipt', body);
 }
@@ -387,7 +386,10 @@ function buildHtmlForAnyJob(job) {
   if (firstKind === 'member_card') return buildMemberCardBatchHtml(receipts);
   if (firstKind === 'w2g') return buildW2GReceiptHtml(receipts[0]);
   if (firstKind === 'test_slip') return buildTestReceiptHtml(receipts[0]);
-  if (firstKind === 'cashier_receipt') return buildCashierReceiptHtml(receipts, { title: titleFor(job) });
+  if (firstKind === 'cashier_receipt') {
+    const copies = job.source === 'reprint' ? receipts.map((receipt) => ({ ...receipt, isReprint: true })) : receipts;
+    return buildCashierReceiptHtml(copies, { title: titleFor(job) });
+  }
   return buildJobHtml(job);
 }
 
@@ -705,19 +707,22 @@ export default function PrintStation() {
 
   useCommanderSync(venueId, () => fetchJobs(), { entities: ['print_jobs', 'tables'] });
 
-  // Supabase Realtime
+  // Supabase Realtime (lazy-loaded via shared publishable-key client)
   useEffect(() => {
-    if (!supabase || !venueId) return undefined;
+    if (!venueId) return undefined;
+    let disposed = false;
     let reconnects = 0;
     const MAX_RECONNECT = 3;
     let currentChannel = null;
     let reconnectTimer = null;
+    let sbClient = null;
 
-    function connectChannel() {
+    function connectChannel(sb) {
+      if (disposed || !sb || typeof sb.channel !== 'function') return;
       if (currentChannel) {
-        try { supabase.removeChannel(currentChannel); } catch { /* ignore */ }
+        try { sb.removeChannel(currentChannel); } catch { /* ignore */ }
       }
-      const channel = supabase
+      const channel = sb
         .channel(`print-station-${venueId}-${Date.now()}`)
         .on('postgres_changes', {
           event: '*',
@@ -726,22 +731,35 @@ export default function PrintStation() {
           filter: `venue_id=eq.${venueId}`,
         }, () => fetchJobs())
         .subscribe((status) => {
+          if (disposed) return;
           if (status === 'SUBSCRIBED') {
             reconnects = 0;
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
             if (reconnects < MAX_RECONNECT) {
               reconnects++;
-              reconnectTimer = setTimeout(connectChannel, 3000 * reconnects);
+              reconnectTimer = setTimeout(() => connectChannel(sb), 3000 * reconnects);
             }
           }
         });
       currentChannel = channel;
     }
 
-    connectChannel();
+    import('../../src/lib/supabase')
+      .then((mod) => {
+        if (disposed) return;
+        const sb = mod?.supabase || mod?.default || null;
+        if (!sb) return;
+        sbClient = sb;
+        connectChannel(sb);
+      })
+      .catch(() => { /* poll fallback remains active */ });
+
     return () => {
+      disposed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
-      if (currentChannel) supabase.removeChannel(currentChannel);
+      if (currentChannel && sbClient && typeof sbClient.removeChannel === 'function') {
+        try { sbClient.removeChannel(currentChannel); } catch { /* ignore */ }
+      }
     };
   }, [venueId, fetchJobs]);
 
@@ -776,32 +794,37 @@ export default function PrintStation() {
   useEffect(() => {
     if (!venueId) return undefined;
     let current = true;
-    commanderFetch('/api/commander/settings', {})
-      .then((res) => res.ok ? res.json() : null)
-      .then((json) => {
-        if (current && json?.success) {
-          const settings = apiData(json);
-          setReceiptBrand({ venueId, logoUrl: settings?.club_logo_url || '' });
-          if (settings?.venue_profile?.name) setVenueName(settings.venue_profile.name);
-        }
-      })
-      .catch(() => {});
+    readActiveReceiptVenueBrand(venueId).then((brand) => {
+      if (current && (brand.venueLogoUrl || brand.venueName)) {
+        setReceiptBrand({ venueId, logoUrl: brand.venueLogoUrl || '' });
+        if (brand.venueName) setVenueName(brand.venueName);
+      }
+    });
     return () => { current = false; };
   }, [venueId]);
 
   const printJob = useCallback(async (jobArg, { silent = false, isReprint = false } = {}) => {
     const loaded = await withReceipts(jobArg);
+    if (silent && isManualCashSeatJob(loaded)) return 'manual';
     const loadedReceipts = loaded?.payload?.receipts;
-    const stationLogo = receiptBrand?.venueId === venueId &&
-      String(loaded?.venue_id) === String(venueId) ? receiptBrand.logoUrl : '';
+    const isStationVenue = String(loaded?.venue_id) === String(venueId);
+    let stationLogo = isStationVenue && receiptBrand?.venueId === venueId ? receiptBrand?.logoUrl : '';
+    let stationVenueName = venueName;
+    if (isStationVenue && receiptBrand?.venueId !== venueId && Array.isArray(loadedReceipts) &&
+        loadedReceipts.some((receipt) => !receipt.venueLogoUrl && !receipt.venue_logo_url)) {
+      const brand = await readActiveReceiptVenueBrand(loaded.venue_id);
+      stationLogo = brand.venueLogoUrl || '';
+      stationVenueName = brand.venueName || venueName;
+    }
     const job = Array.isArray(loadedReceipts) ? {
       ...loaded,
       payload: {
         ...loaded.payload,
         receipts: loadedReceipts.map((receipt) => ({
           ...receipt,
-          venue_name: receipt.venue_name || receipt.venueName || venueName,
+          venue_name: receipt.venue_name || receipt.venueName || stationVenueName,
           venue_logo_url: receipt.venue_logo_url || receipt.venueLogoUrl || stationLogo,
+          venueLogoUrl: receipt.venueLogoUrl || receipt.venue_logo_url || stationLogo,
         })),
       },
     } : loaded;
@@ -833,6 +856,7 @@ export default function PrintStation() {
     const firstKind = firstReceipt?.receipt_kind || job?.job_type || 'receipt';
     const prepared = firstKind === PREPARED_PRINT_COPY;
     const effectiveReprint = isReprint || job?.source === 'reprint';
+    const payoutDue = Boolean(job.payload?.tournament_bust_payout);
     const role = getPrintJobRole(job);
     const receiptKind = firstKind === 'cashier_receipt'
       ? 'cashier'
@@ -860,7 +884,7 @@ export default function PrintStation() {
       isReprint: effectiveReprint,
       isRemoteQueue: true,
       deferCopyReview: true,
-      openDrawer: firstKind === 'w2g' || prepared ? false : undefined,
+      openDrawer: payoutDue || firstKind === 'w2g' || prepared ? false : undefined,
       disableDualCopy: true,
       dedupeKey: !isReprint && job?.id ? `job:${job.id}` : '',
       ...(isMemberCardJob
@@ -921,6 +945,7 @@ export default function PrintStation() {
         if (attemptedRef.current.has(job.id)) continue;
         attemptedRef.current.add(job.id);
         const ok = await printJob(job, { silent: true });
+        if (ok === 'manual') continue;
         if (!ok) break;
         await new Promise(resolve => setTimeout(resolve, 900));
       }
@@ -1020,7 +1045,7 @@ export default function PrintStation() {
       }
       const result = await act(job.id, action, { claimed_at: job.claimed_at ?? null });
       if (result.ok) {
-        if (action === 'printed' || action === 'void') {
+        if (['printed', 'void', 'void_stale_payout'].includes(action)) {
           setReviewJob((previous) => previous?.id === job.id ? null : previous);
           setOpenReviews((previous) => previous.filter((item) => item.id !== job.id));
         }
@@ -1037,6 +1062,7 @@ export default function PrintStation() {
         const msg = {
           printed: 'Marked As Printed.',
           void: 'Job Voided.',
+          void_stale_payout: 'Outdated Payout Slip Closed.',
           reprint: 'Reprint Queued.',
           requeue: 'Job Put Back In The Queue.',
         }[action] || 'Done.';
@@ -1455,7 +1481,15 @@ export default function PrintStation() {
 
   const handlePrintW2G = async (ev) => {
     const data = {
-      ...ev,
+      id: ev.id,
+      event_name: ev.event_name,
+      event_date: ev.event_date || ev.box2_date_won,
+      wager: ev.wager ?? ev.buy_in,
+      gross_proceeds: ev.gross_proceeds ?? ev.gross_amount,
+      net_amount: ev.net_amount ?? ev.box1_reportable_winnings,
+      withholding_amount: ev.withholding_amount ?? ev.box4_federal_withheld,
+      event_type: ev.event_type || ev.box3_wager_type,
+      tax_year: ev.tax_year,
       payer_name: venueName || 'Poker Room',
       venue_logo_url: receiptBrand?.venueId === venueId ? receiptBrand.logoUrl : '',
       winner_name: ev.player_name || 'Player',
@@ -1468,7 +1502,7 @@ export default function PrintStation() {
     const res = await autoPrintReceipt({
       html,
       thermalReceipts,
-      title: 'IRS Form W-2G Receipt',
+      title: 'W-2G Payment Summary',
       role: 'cage',
       receiptKind: 'w2g',
       openDrawer: false,
@@ -1547,7 +1581,10 @@ export default function PrintStation() {
 
   const totalCards = queued.reduce((sum, j) => sum + (Number(j.receipt_count) || 0), 0);
   const notMineCount = allQueued.filter(j => !isMine(j)).length;
-  const reviewComplete = reviewJob?.payload?.print_delivery_review?.copies.every(({ state }, index) =>
+  const reviewCopies = Array.isArray(reviewJob?.payload?.print_delivery_review?.copies)
+    ? reviewJob.payload.print_delivery_review.copies
+    : [];
+  const reviewComplete = reviewCopies.length > 0 && reviewCopies.every(({ state }, index) =>
     state === 'sent' || reviewJob.recovery_jobs?.some((job) => job.index === index && job.status === 'printed')
   );
   const list = tab === 'queue' ? queued : tab === 'all' ? allQueued : tab === 'review' ? openReviews : recent;
@@ -1695,10 +1732,15 @@ export default function PrintStation() {
                   Mark Printed
                 </SatinButton>
               )}
+              {reviewJob.payload?.tournament_bust_payout && (
+                <SatinButton type="button" variant="secondary" onClick={() => runAction(reviewJob, 'void_stale_payout')}>
+                  Close If Payout Changed
+                </SatinButton>
+              )}
               <SatinButton variant="ghost" onClick={() => setReviewJob(null)}>Close</SatinButton>
             </div>
             <ul className="mt-3 space-y-2">
-              {reviewJob.payload.print_delivery_review.copies.map(({ receipt, state }, index) => {
+              {reviewCopies.map(({ receipt, state }, index) => {
                 const recovered = reviewJob.recovery_jobs?.find((job) => job.index === index);
                 const status = recovered?.found ? 'Copy Confirmed On Paper'
                   : recovered?.needsReview ? 'Recovery Needs Review'

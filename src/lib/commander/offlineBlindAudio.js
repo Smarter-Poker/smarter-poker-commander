@@ -10,8 +10,10 @@
 
 import {
   getSelectedAnnouncerVoice,
-  playAnnouncementClip,
+  isAnnouncementDuplicate,
+  playAnnouncementClipDetailed,
 } from './announcementVoices';
+import { playToneSequence } from './soundEngine';
 
 export const AUDIO_PACKS = Object.freeze([
   { id: 'classic_bell', label: 'Classic Room Chime', freqs: [880, 1174.66, 1760] },
@@ -41,46 +43,42 @@ export function formatBlindAnnouncementText(level = {}) {
   return `${base}.`;
 }
 
-export function playLocalChimePack(packId = 'classic_bell') {
+export function playLocalChimePack(packId = 'classic_bell', { volume = 1.0 } = {}) {
   if (typeof window === 'undefined') return false;
-  const AudioCtx = window.AudioContext || window.webkitAudioContext;
-  if (!AudioCtx) return false;
+  const safeVol = Number.isFinite(Number(volume)) ? Math.min(1, Math.max(0, Number(volume))) : 1.0;
+  if (safeVol <= 0) return false;
   const pack = AUDIO_PACKS.find((p) => p.id === packId) || AUDIO_PACKS[0];
   try {
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    pack.freqs.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = packId === 'soft_gong' ? 'sine' : 'triangle';
-      osc.frequency.setValueAtTime(freq, now + idx * 0.14);
-      gain.gain.setValueAtTime(0.0001, now + idx * 0.14);
-      gain.gain.exponentialRampToValueAtTime(0.22, now + idx * 0.14 + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.14 + 0.45);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + idx * 0.14);
-      osc.stop(now + idx * 0.14 + 0.48);
-    });
-    setTimeout(() => {
-      try { ctx.close(); } catch { /* ignore */ }
-    }, pack.freqs.length * 200 + 600);
-    return true;
+    const type = packId === 'soft_gong' ? 'sine' : 'triangle';
+    const notes = pack.freqs.map((freq, idx) => ({
+      freq,
+      delay: idx * 0.14,
+      duration: 0.45,
+      type,
+      gain: Math.max(0.005, Math.round(0.22 * safeVol * 1000) / 1000),
+    }));
+    return Boolean(playToneSequence(notes, { force: true }));
   } catch {
     return false;
   }
 }
 
-export function speakOfflineAnnouncement(text, { rate = 0.96, pitch = 1.0, lang = 'en-US' } = {}) {
+export function speakOfflineAnnouncement(text, { rate = 0.96, pitch = 1.0, lang = 'en-US', volume = 1.0 } = {}) {
   const clean = String(text || '').trim();
-  if (!clean || typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+  if (!clean || typeof window === 'undefined') return false;
+  const synth = window.speechSynthesis;
+  const UtteranceCtor = window.SpeechSynthesisUtterance;
+  if (!synth || typeof synth.speak !== 'function' || typeof UtteranceCtor !== 'function') return false;
+  const safeVol = Number.isFinite(Number(volume)) ? Math.min(1, Math.max(0, Number(volume))) : 1.0;
+  if (safeVol <= 0) return false;
   try {
-    window.speechSynthesis.cancel();
-    const utter = new window.SpeechSynthesisUtterance(clean);
+    if (typeof synth.cancel === 'function') synth.cancel();
+    const utter = new UtteranceCtor(clean);
     utter.rate = rate;
     utter.pitch = pitch;
     utter.lang = lang;
-    window.speechSynthesis.speak(utter);
+    utter.volume = safeVol;
+    synth.speak(utter);
     return true;
   } catch {
     return false;
@@ -89,19 +87,24 @@ export function speakOfflineAnnouncement(text, { rate = 0.96, pitch = 1.0, lang 
 
 export function announceBlindLevelChange(level, { packId = 'classic_bell', voiceEnabled = true, muted = false, voiceId, volume = 1.0, dedupeKey } = {}) {
   if (muted) return { playedChime: false, spokeText: '' };
-  const playedChime = playLocalChimePack(packId);
+  const safeVol = Number.isFinite(Number(volume)) ? Math.min(1, Math.max(0, Number(volume))) : 1.0;
+  if (safeVol <= 0) return { playedChime: false, spokeText: '' };
+  if (dedupeKey && isAnnouncementDuplicate(dedupeKey)) {
+    return { playedChime: false, spokeText: '', suppressed: true };
+  }
+  const playedChime = playLocalChimePack(packId, { volume: safeVol });
   const text = formatBlindAnnouncementText(level);
   const clipKey = level?.is_break ? 'break_started' : 'level_up';
   if (voiceEnabled && text) {
-    const played = playAnnouncementClip(clipKey, {
+    const result = playAnnouncementClipDetailed(clipKey, {
       voiceId: voiceId || getSelectedAnnouncerVoice(),
-      volume,
-      delayMs: 450,
+      volume: safeVol,
+      delayMs: playedChime ? 450 : 0,
       dedupeKey,
-      onError: () => speakOfflineAnnouncement(text),
+      onError: () => speakOfflineAnnouncement(text, { volume: safeVol }),
     });
-    if (!played) {
-      setTimeout(() => speakOfflineAnnouncement(text), 450);
+    if (!result.played && !result.suppressed) {
+      setTimeout(() => speakOfflineAnnouncement(text, { volume: safeVol }), playedChime ? 450 : 0);
     }
   }
   return { playedChime, spokeText: text, clipKey };

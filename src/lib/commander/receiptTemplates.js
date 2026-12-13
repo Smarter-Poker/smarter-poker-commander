@@ -21,6 +21,9 @@
  * caller can requeue instead of silently losing the cards.
  */
 
+import { solidReceiptLogo } from './receiptInk';
+import { capitalizeReceiptLine, capitalizeReceiptText, isLiteralReceiptValue } from './receiptText';
+import { configuredReceiptLogo, DEFAULT_RECEIPT_LOGO_URL } from './receiptBrand';
 import { PREPARED_PRINT_COPY } from './printDeliveryReview';
 import { resolveConfiguredReceiptCopies } from './receiptCopyPolicy';
 import { SEAT_SLIP_HASH_KEY, SEAT_SLIP_REFERENCE_PATTERN } from './seatSlipLink';
@@ -53,9 +56,9 @@ function safeImageUrl(url) {
 }
 
 export function receiptLogoHtml(url) {
-  const logo = safeImageUrl(url);
+  const logo = escapeHtml(configuredReceiptLogo(url));
   return logo
-    ? `<div class="logo-wrap" style="text-align:center;margin-bottom:2mm"><img src="${logo}" alt="" style="max-width:28mm;max-height:14mm;object-fit:contain" /></div>`
+    ? `<div class="logo-wrap" style="text-align:center;margin-bottom:2mm"><img src="${logo}" alt="" data-receipt-logo="1" crossorigin="anonymous" style="max-width:28mm;max-height:14mm;object-fit:contain" /></div>`
     : '';
 }
 
@@ -166,6 +169,8 @@ function fmtMoney(v) {
 function htmlDoc(title, css, body) {
   return `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>${escapeHtml(title)}</title>
 <style>
+body { text-transform: capitalize; }
+.literal-receipt-value { text-transform: none; }
 ${css}
 </style></head><body>
 ${body}
@@ -971,7 +976,9 @@ function actionReceiptFragment(receipt) {
   const memberNum = String(r.memberNumber ?? r.member_number ?? '').trim();
   const tableNum = r.tableNumber ?? r.table_number ?? '';
   const seatNum = r.seatNumber ?? r.seat_number ?? '';
-  const staffName = String(r.staffName ?? r.staff_name ?? '').trim();
+  const staffName = String(r.employee_name ?? r.staffName ?? r.staff_name ?? '').trim();
+  const authorizerName = String(r.authorized_by ?? r.authorizerName ?? '').trim();
+  const transactionNumber = String(r.transaction_number ?? r.transactionNumber ?? '').trim();
   const cost = r.cost ?? r.amount ?? null;
   const fee = r.fee ?? r.buyin_fee ?? null;
   const chips = r.chips ?? r.chips_added ?? null;
@@ -986,7 +993,7 @@ function actionReceiptFragment(receipt) {
   return `<div class="r" data-action-receipt="${escapeHtml(String(r.actionType ?? r.action_type ?? 'receipt').toLowerCase())}">
   ${receiptLogoHtml(r.venueLogoUrl || r.venue_logo_url)}
   <div class="c b lg">${escapeHtml(r.venueName || r.venue_name || 'Club Commander')}</div>
-  <div class="badge">${escapeHtml(meta.badge)}</div>
+  <div class="badge">${escapeHtml(r.receipt_label || meta.badge)}</div>
   <div class="c b md">${escapeHtml(tournamentName)}</div>
   <div class="solid"></div>
   <div class="c b lg" style="margin:1.5mm 0">${escapeHtml(String(playerName).toUpperCase())}</div>
@@ -997,11 +1004,13 @@ function actionReceiptFragment(receipt) {
   ${Number.isFinite(feeNum) && feeNum > 0 ? `<div class="rw md"><span>House / Entry Fee:</span><span class="b">${escapeHtml(fmtMoney(feeNum))}</span></div>` : ''}
   ${extraLines.map(line => `<div class="rw md"><span>${escapeHtml(line?.label ?? '')}</span><span class="b">${escapeHtml(line?.value ?? line ?? '')}</span></div>`).join('')}
   ${Number.isFinite(costNum) && costNum > 0 ? `<div class="total-rw"><span>${escapeHtml(meta.amountLabel)}:</span><span>${escapeHtml(fmtMoney(costNum))}</span></div>` : ''}
-  ${staffName ? `<div class="rw sm"><span>Processed By:</span><span class="b">${escapeHtml(staffName)}</span></div>` : ''}
   ${verificationHtml}
   ${meta.sigLabels.map((cap) => `<div class="sig-wrap"><div class="sig-line"></div><div class="sig-cap">${escapeHtml(cap)}</div></div>`).join('')}
   <div class="d"></div>
   <div class="c sm" style="margin-top:2mm">${escapeHtml(fmtDate(stamp))}  ${escapeHtml(fmtTime(stamp))}</div>
+  ${transactionNumber ? `<div class="rw sm"><span>Transaction #:</span><span class="b">${escapeHtml(transactionNumber)}</span></div>` : ''}
+  ${staffName ? `<div class="rw sm"><span>Employee:</span><span class="b">${escapeHtml(staffName)}</span></div>` : ''}
+  ${authorizerName ? `<div class="rw sm"><span>Authorized By:</span><span class="b">${escapeHtml(authorizerName)}</span></div>` : ''}
   <div class="c sm" style="margin-top:1mm">Smarter.Poker</div>
 </div>`;
 }
@@ -1016,10 +1025,12 @@ export function buildVoidReceiptHtml(receipt = {}, options = {}) {
   const isEs = labels.lang === 'es';
   const venueName = String(r.venueName ?? r.venue_name ?? 'Club Commander').trim();
   const origReceipt = String(r.originalReceiptNumber ?? r.original_receipt_number ?? r.receiptNumber ?? r.receipt_number ?? r.txId ?? '--').trim();
+  const transactionNumber = String(r.transactionNumber ?? r.transaction_number ?? '').trim();
+  const authorizerName = String(r.authorizerName ?? r.authorized_by ?? '').trim();
   const amountNum = Math.abs(Number(r.amount ?? r.voidAmount ?? 0) || 0);
   const playerName = String(r.playerName ?? r.player_name ?? 'Player').trim();
   const txType = String(r.transactionType ?? r.transaction_type ?? r.type ?? 'Transaction').trim();
-  const reason = String(r.reason ?? r.voidReason ?? 'Supervisor Approved Void').trim();
+  const reason = String(r.reason ?? r.voidReason ?? 'Reason Unavailable').trim();
   const staffName = String(r.staffName ?? r.staff_name ?? 'Cashier').trim();
   const supervisorName = String(r.supervisorName ?? r.supervisor_name ?? '').trim();
   const stamp = r.timestamp ? new Date(r.timestamp) : new Date();
@@ -1030,12 +1041,13 @@ export function buildVoidReceiptHtml(receipt = {}, options = {}) {
   <div class="c b lg">${escapeHtml(venueName.toUpperCase())}</div>
   <div class="badge">${escapeHtml(titleText)}</div>
   <div class="rw md"><span>${isEs ? 'Recibo Original:' : 'Original Receipt #:'}</span><span class="b">${escapeHtml(origReceipt)}</span></div>
+  ${transactionNumber ? `<div class="rw md"><span>${isEs ? 'Transacción #:' : 'Transaction #:'}</span><span class="b">${escapeHtml(transactionNumber)}</span></div>` : ''}
   <div class="rw md"><span>${isEs ? 'Tipo:' : 'Type:'}</span><span class="b">${escapeHtml(txType.toUpperCase())}</span></div>
   <div class="rw md"><span>${isEs ? 'Jugador:' : 'Player:'}</span><span class="b">${escapeHtml(playerName.toUpperCase())}</span></div>
   <div class="rw md"><span>${isEs ? 'Motivo:' : 'Reason:'}</span><span class="b">${escapeHtml(reason)}</span></div>
   <div class="total-rw"><span>${isEs ? 'MONTO ANULADO:' : 'VOIDED AMOUNT:'}</span><span>-${escapeHtml(fmtMoney(amountNum))}</span></div>
-  <div class="rw sm"><span>${isEs ? 'Cajero:' : 'Cashier:'}</span><span class="b">${escapeHtml(staffName)}</span></div>
-  ${supervisorName ? `<div class="rw sm"><span>${isEs ? 'Supervisor:' : 'Supervisor:'}</span><span class="b">${escapeHtml(supervisorName)}</span></div>` : ''}
+  <div class="rw sm"><span>${isEs ? 'Empleado:' : 'Employee:'}</span><span class="b">${escapeHtml(staffName)}</span></div>
+  ${authorizerName || supervisorName ? `<div class="rw sm"><span>${authorizerName ? (isEs ? 'Autorizado Por:' : 'Authorized By:') : 'Supervisor:'}</span><span class="b">${escapeHtml(authorizerName || supervisorName)}</span></div>` : ''}
   <div class="rw sm"><span>${isEs ? 'Fecha / Hora:' : 'Date / Time:'}</span><span>${escapeHtml(fmtDate(stamp))} ${escapeHtml(fmtTime(stamp))}</span></div>
   <div class="sig-wrap"><div class="sig-line"></div><div class="sig-cap">${isEs ? 'FIRMA DEL CAJERO' : 'CASHIER SIGNATURE'}</div></div>
   <div class="sig-wrap"><div class="sig-line"></div><div class="sig-cap">${isEs ? 'FIRMA DEL SUPERVISOR' : 'SUPERVISOR SIGNATURE'}</div></div>
@@ -1051,6 +1063,8 @@ export function buildVoidThermalPayload(receipt = {}, options = {}) {
   const labels = getReceiptLabels(options.lang || r.lang);
   const isEs = labels.lang === 'es';
   const origReceipt = String(r.originalReceiptNumber ?? r.original_receipt_number ?? r.receiptNumber ?? r.receipt_number ?? r.txId ?? '--').trim();
+  const transactionNumber = String(r.transactionNumber ?? r.transaction_number ?? '').trim();
+  const authorizerName = String(r.authorizerName ?? r.authorized_by ?? '').trim();
   const amountNum = Math.abs(Number(r.amount ?? r.voidAmount ?? 0) || 0);
   const stamp = r.timestamp ? new Date(r.timestamp) : new Date();
   return {
@@ -1060,11 +1074,13 @@ export function buildVoidThermalPayload(receipt = {}, options = {}) {
     templateId: 'modern-high-contrast',
     lines: [
       { label: isEs ? 'Recibo Original' : 'Original Receipt #', value: origReceipt, bold: true },
+      ...(transactionNumber ? [{ label: isEs ? 'Transacción #' : 'Transaction #', value: transactionNumber }] : []),
       { label: isEs ? 'Tipo' : 'Type', value: String(r.transactionType ?? r.transaction_type ?? r.type ?? 'Transaction').toUpperCase() },
       { label: isEs ? 'Jugador' : 'Player', value: String(r.playerName ?? r.player_name ?? 'Player').toUpperCase(), bold: true },
-      { label: isEs ? 'Motivo' : 'Reason', value: String(r.reason ?? r.voidReason ?? 'Supervisor Approved Void') },
-      { label: isEs ? 'Cajero' : 'Cashier', value: String(r.staffName ?? r.staff_name ?? 'Cashier') },
-      ...(r.supervisorName || r.supervisor_name ? [{ label: 'Supervisor', value: String(r.supervisorName || r.supervisor_name) }] : []),
+      { label: isEs ? 'Motivo' : 'Reason', value: String(r.reason ?? r.voidReason ?? 'Reason Unavailable') },
+      { label: isEs ? 'Empleado' : 'Employee', value: String(r.staffName ?? r.staff_name ?? 'Unavailable') },
+      ...(authorizerName ? [{ label: isEs ? 'Autorizado Por' : 'Authorized By', value: authorizerName }]
+        : r.supervisorName || r.supervisor_name ? [{ label: 'Supervisor', value: String(r.supervisorName || r.supervisor_name) }] : []),
       { label: isEs ? 'Fecha' : 'Date / Time', value: `${fmtDate(stamp)} ${fmtTime(stamp)}`.trim() },
     ],
     totalLabel: isEs ? 'MONTO ANULADO' : 'VOIDED AMOUNT',
@@ -1310,6 +1326,7 @@ function resultsSheetFragment(receipt) {
     .join('');
 
   return `<div class="sheet">
+  ${receiptLogoHtml(r.venueLogoUrl || r.venue_logo_url)}
   <div class="venue">${escapeHtml(r.venue_name ?? r.venueName ?? 'Poker Room')}</div>
   ${location ? `<div class="venue-sub">${escapeHtml(location)}</div>` : ''}
   <div class="title">Official Final Results</div>
@@ -1447,6 +1464,7 @@ function reconciliationSheetFragment(receipt) {
     .join('');
 
   return `<div class="sheet">
+  ${receiptLogoHtml(r.venueLogoUrl || r.venue_logo_url)}
   <div class="venue">${escapeHtml(r.venue_name ?? r.venueName ?? 'Poker Room')}</div>
   ${location ? `<div class="venue-sub">${escapeHtml(location)}</div>` : ''}
   <div class="title">Cash Drawer Reconciliation</div>
@@ -1695,9 +1713,10 @@ function cashierReceiptFragment(receipt) {
 
   const lineHtml = lines.map((item) => {
     if (item && typeof item === 'object') {
-      const label = String(item.label ?? item.key ?? '').trim();
-      const value = String(item.value ?? '').trim();
-      return `<div class="rw"><span>${escapeHtml(label ? `${label}:` : '')}</span><span class="rw-val">${escapeHtml(value)}</span></div>`;
+      const line = capitalizeReceiptLine(item);
+      const label = String(line.label ?? line.key ?? '').trim();
+      const value = String(line.value ?? '').trim();
+      return `<div class="rw"><span>${escapeHtml(label ? `${label}:` : '')}</span><span class="rw-val${isLiteralReceiptValue(label, value) ? ' literal-receipt-value' : ''}">${escapeHtml(value)}</span></div>`;
     }
     return `<div class="line">${escapeHtml(String(item))}</div>`;
   }).join('\n  ');
@@ -1709,6 +1728,7 @@ function cashierReceiptFragment(receipt) {
   return `<div class="r">
   ${receiptLogoHtml(r.venueLogoUrl || r.venue_logo_url)}
   <div class="venue">${escapeHtml(venueName)}</div>
+  ${r.isReprint || r.is_reprint ? '<div class="sub">*** REPRINT ***</div>' : ''}
   ${subtitle ? `<div class="sub">${escapeHtml(subtitle)}</div>` : ''}
   <div class="d"></div>
   <div class="title">${escapeHtml(title)}</div>
@@ -1763,6 +1783,9 @@ export function buildCompVoucherHtml(receipts, options = {}) {
   <div style="text-align:center;font-size:24px;font-weight:bold;margin:6px 0;">$${Number(r.amount || 0).toFixed(2)}</div>
   <div style="border-top:1px dashed #000;margin:6px 0;"></div>
   <div style="display:flex;justify-content:space-between;margin:3px 0;"><span>Remaining Comps:</span><strong>$${Number(r.new_balance || 0).toFixed(2)}</strong></div>
+  ${r.comp_log_id ? `<div>Reference: ${escapeHtml(r.comp_log_id)}</div>` : ''}
+  ${r.reason ? `<div>Reason: ${escapeHtml(r.reason)}</div>` : ''}
+  ${r.authorized_by ? `<div>Processed By: ${escapeHtml(r.authorized_by)}</div>` : ''}
   ${receiptVerificationHtmlBlock(r)}
   <div style="text-align:center;font-size:10px;margin-top:8px;">Present This Voucher At Point Of Service.</div>
 </div>`).join('\n');
@@ -1977,14 +2000,16 @@ function buildSeatChangeThermalPayload(r, copyLabel) {
 
 function buildActionThermalPayload(r, defaultAction = 'Receipt') {
   const receipt = r || {};
-  const meta = resolveCasinoActionMeta({ actionType: defaultAction, ...receipt });
+  const meta = resolveCasinoActionMeta({ ...receipt, actionType: receipt.actionType ?? receipt.action_type ?? defaultAction });
   const costNum = Number(receipt.cost ?? receipt.amount);
   const feeNum = Number(receipt.fee ?? receipt.buyin_fee);
   const chipsNum = Number(receipt.chips ?? receipt.chips_added);
   const memberNum = String(receipt.memberNumber ?? receipt.member_number ?? '').trim();
   const tableNum = receipt.tableNumber ?? receipt.table_number ?? '';
   const seatNum = receipt.seatNumber ?? receipt.seat_number ?? '';
-  const staffName = String(receipt.staffName ?? receipt.staff_name ?? '').trim();
+  const staffName = String(receipt.employee_name ?? receipt.staffName ?? receipt.staff_name ?? '').trim();
+  const authorizerName = String(receipt.authorized_by ?? receipt.authorizerName ?? '').trim();
+  const transactionNumber = String(receipt.transaction_number ?? receipt.transactionNumber ?? '').trim();
   const lines = [
     { label: 'Event', value: receipt.tournamentName ?? receipt.tournament_name ?? 'Tournament' },
     { label: 'Player', value: String(receipt.playerName ?? receipt.player_name ?? 'Player').toUpperCase(), bold: true },
@@ -2005,21 +2030,25 @@ function buildActionThermalPayload(r, defaultAction = 'Receipt') {
       lines.push(String(line));
     }
   }
-  if (staffName) lines.push({ label: 'Processed By', value: staffName });
   lines.push({ label: 'Time', value: `${fmtDate(receipt.timestamp)} ${fmtTime(receipt.timestamp)}`.trim() });
   const verifyUrl = resolveReceiptVerificationUrl(receipt);
 
   return {
     venueName: receipt.venueName ?? receipt.venue_name ?? 'Club Commander',
     venueLogoUrl: receipt.venueLogoUrl || receipt.venue_logo_url,
-    title: meta.badge,
+    title: receipt.receipt_label || meta.badge,
     templateId: 'modern-high-contrast',
     lines,
     totalLabel: meta.amountLabel.toUpperCase(),
     total: Number.isFinite(costNum) && costNum > 0 ? fmtMoney(costNum) : '',
     ...(meta.sigLabels.length >= 2 ? { dualSignatures: meta.sigLabels } : meta.sigLabels.length === 1 ? { signatureLine: true, signatureCaption: meta.sigLabels[0] } : {}),
     ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: 'Scan To Verify Receipt', verification_url: verifyUrl } : {}),
-    footer: ['Smarter.Poker Club Commander'],
+    footer: [
+      transactionNumber ? `Transaction #: ${transactionNumber}` : '',
+      staffName ? `Employee: ${staffName}` : '',
+      authorizerName ? `Authorized By: ${authorizerName}` : '',
+      'Smarter.Poker Club Commander',
+    ].filter(Boolean),
   };
 }
 
@@ -2090,12 +2119,15 @@ export function buildThermalReceiptsForJob(job, options = {}) {
     const buyIn = Number(d.wager ?? d.buy_in ?? 0) || 0;
     const net = Number(d.box1_reportable_winnings ?? d.net_amount ?? (gross - buyIn)) || 0;
     const withheld = Number(d.box4_federal_withheld ?? d.withholding_amount ?? 0) || 0;
-    return [{
+    return ['CLUB / CASINO COPY', 'PLAYER COPY'].map((copyLabel) => ({
       venueName: d.payer_name || d.venue_name || fallbackVenue,
       venueLogoUrl: d.venueLogoUrl || d.venue_logo_url,
-      title: 'IRS FORM W-2G TAX RECEIPT',
+      title: 'W-2G PAYMENT SUMMARY',
+      copyLabel,
       lines: [
         { label: 'Winner', value: d.winner_name || d.player_name || 'Player' },
+        ...(d.event_name ? [{ label: 'Event', value: d.event_name }] : []),
+        ...(d.id ? [{ label: 'Tax Event Reference', value: d.id }] : []),
         { label: 'Date Won', value: d.box2_date_won || d.event_date || '--' },
         { label: 'Wager Type', value: d.box3_wager_type || d.event_type || 'Poker Tournament' },
         { label: 'Gross Proceeds', value: `$${gross.toFixed(2)}` },
@@ -2105,8 +2137,11 @@ export function buildThermalReceiptsForJob(job, options = {}) {
         'Manager Signature: ___________________',
       ],
       total: `$${net.toFixed(2)}`,
-      footer: ['Retain For Tax Reporting - IRS Form W-2G', 'Smarter.Poker'],
-    }];
+      footer: [
+        ...(d.employee_name ? [`Employee: ${d.employee_name}`] : []),
+        'Payment Summary Only - Use Tax Compliance For Official Filing',
+      ],
+    }));
   }
 
   if (firstKind === 'member_card') {
@@ -2135,6 +2170,7 @@ export function buildThermalReceiptsForJob(job, options = {}) {
         const tierLabel = tierRaw ? tierRaw.replace(/_/g, ' ').toUpperCase() : 'MEMBER';
         return {
           venueName: venue,
+          venueLogoUrl: rec.venueLogoUrl || rec.venue_logo_url,
           subtitle: tierLabel,
           title: '',
           centeredName: name,
@@ -2173,6 +2209,9 @@ export function buildThermalReceiptsForJob(job, options = {}) {
           ...(r.member_number ? [{ label: 'Member #', value: r.member_number }] : []),
           { label: 'Redeem For', value: r.redemption_label || r.redemption_type || 'Comp Voucher' },
           ...(Number(r.time_minutes_added) > 0 ? [{ label: 'Table Time', value: `+${r.time_minutes_added} Min` }] : []),
+          ...(r.comp_log_id ? [{ label: 'Reference', value: r.comp_log_id }] : []),
+          ...(r.reason ? [{ label: 'Reason', value: r.reason }] : []),
+          ...(r.authorized_by ? [{ label: 'Processed By', value: r.authorized_by }] : []),
           { label: 'Remaining', value: `$${Number(r.new_balance || 0).toFixed(2)}` },
         ],
         total: `$${Number(r.amount || 0).toFixed(2)}`,
@@ -2216,6 +2255,7 @@ export function buildThermalReceiptsForJob(job, options = {}) {
     for (const r of receipts) {
       out.push({
         venueName: r.venue_name || fallbackVenue,
+        venueLogoUrl: r.venueLogoUrl || r.venue_logo_url,
         title: 'SEAT TRANSFER TICKET',
         highlightBoxes: [
           { label: 'Destination', value: `T${r.to_table || '?'}${r.to_seat ? ` S${r.to_seat}` : ''}` },
@@ -2291,14 +2331,48 @@ export function buildThermalReceiptsForJob(job, options = {}) {
           };
         });
       }
-      return receipts.map((r) => buildActionThermalPayload({ venue_name: fallbackVenue, actionType: 'payout', ...r }, 'payout'));
+      return receipts.map((r) => buildActionThermalPayload({ venue_name: fallbackVenue, ...r }, 'payout'));
     }
     default:
-      return receipts.map((r) => buildActionThermalPayload({ venue_name: fallbackVenue, actionType: job?.job_type || 'custom', ...r }, job?.job_type || 'custom'));
+      return receipts.map((r) => buildActionThermalPayload({ venue_name: fallbackVenue, ...r }, job?.job_type || 'custom'));
   }
 }
 
 /* ── The browser-side auto-print helpers ──────────────────────── */
+
+export async function prepareBrowserPrintImage(img, logos) {
+  const isLogo = img.hasAttribute?.('data-receipt-logo');
+  try {
+    await img.decode();
+  } catch {
+    if (!isLogo || img.getAttribute('src') === DEFAULT_RECEIPT_LOGO_URL) return;
+    img.src = DEFAULT_RECEIPT_LOGO_URL;
+    await img.decode();
+  }
+  if (!isLogo || !img.naturalWidth || !img.naturalHeight) return;
+  try {
+    const source = img.src;
+    if (!logos.has(source)) {
+      const canvas = img.ownerDocument.createElement('canvas');
+      const scale = Math.min(1, 576 / img.naturalWidth, 576 / img.naturalHeight);
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const raster = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const ink = solidReceiptLogo(raster.data, canvas.width, canvas.height);
+      if (!ink.some(Boolean)) return;
+      raster.data.set(ink);
+      ctx.putImageData(raster, 0, 0);
+      logos.set(source, canvas.toDataURL('image/png'));
+    }
+    img.src = logos.get(source);
+    await img.decode();
+  } catch {
+    // Preserve the original branding if the image is unavailable to canvas.
+  }
+}
 
 function printHtmlViaIframe(html, opts = {}) {
   if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') {
@@ -2372,7 +2446,8 @@ function printHtmlViaIframe(html, opts = {}) {
         };
         const hasPendingImg = imgs.some((img) => img.complete === false);
         const safetyTimer = setTimeout(once, Math.max(delay, hasPendingImg ? 2500 : 900));
-        Promise.allSettled(imgs.map((img) => img.decode())).then(() => {
+        const logos = new Map();
+        Promise.allSettled(imgs.map(img => prepareBrowserPrintImage(img, logos))).then(() => {
           clearTimeout(safetyTimer);
           once();
         });
@@ -2569,11 +2644,12 @@ body { font-family: Arial, Helvetica, sans-serif; background: #fff; color: #000;
   ${p.alternateCallout ? `<div class="alt">${escapeHtml(p.alternateCallout.label || 'ALTERNATE')}: ${escapeHtml(p.alternateCallout.value ?? '--')}</div>` : ''}
   ${lines.length > 0 ? `<div class="div"></div>${lines.map((item) => {
     if (item && typeof item === 'object') {
-      const label = String(item.label ?? item.key ?? '').trim();
-      const value = String(item.value ?? '').trim();
-      return `<div class="rw"><span>${escapeHtml(label ? `${label}:` : '')}</span><span class="rw-v">${escapeHtml(value)}</span></div>`;
+      const line = capitalizeReceiptLine(item);
+      const label = String(line.label ?? line.key ?? '').trim();
+      const value = String(line.value ?? '').trim();
+      return `<div class="rw"><span>${escapeHtml(label ? `${label}:` : '')}</span><span class="rw-v${isLiteralReceiptValue(label, value) ? ' literal-receipt-value' : ''}">${escapeHtml(value)}</span></div>`;
     }
-    return `<div class="line">${escapeHtml(String(item ?? ''))}</div>`;
+    return `<div class="line">${escapeHtml(capitalizeReceiptText(item))}</div>`;
   }).join('')}` : ''}
   ${p.total ? (p.totalLabel
     ? `<div class="tot"><span>${escapeHtml(p.totalLabel)}</span><span>${escapeHtml(p.total)}</span></div>`
@@ -2616,6 +2692,8 @@ function ensureReprintBannerInHtml(html, bannerText = '*** REPRINT ***') {
   if (!html || typeof html !== 'string') return html;
   if (html.includes('reprint-banner') || /REPRINT|REIMPRESI/i.test(html)) return html;
   const banner = `<div class="reprint-banner" style="text-align:center;font-family:Arial,Helvetica,sans-serif;font-size:13px;font-weight:900;letter-spacing:2px;border:2px double #000;background:#F3F4F6;color:#000;padding:1.5mm 2mm;margin:2mm auto;max-width:72mm;text-transform:uppercase;">${escapeHtml(bannerText)}</div>`;
+  const logoBlock = /<div class="logo-wrap"[^>]*>\s*<img[^>]*>\s*<\/div>/i;
+  if (logoBlock.test(html)) return html.replace(logoBlock, (logo) => `${logo}\n${banner}`);
   if (/<body[^>]*>/i.test(html)) {
     return html.replace(/<body[^>]*>/i, (m) => `${m}\n${banner}`);
   }

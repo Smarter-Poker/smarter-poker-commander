@@ -238,8 +238,8 @@ export default function TableChangeBoardPanel({
     <section
       aria-label="Table-Change Seat-Preference Board"
       style={{
-        background: '#071422',
-        borderBottom: '1px solid #2A4560',
+        background: 'var(--sd-surface-base, #040D18)',
+        borderBottom: '1px solid var(--sd-border, #2A4560)',
         padding: '8px 16px',
       }}
     >
@@ -255,7 +255,7 @@ export default function TableChangeBoardPanel({
             color: '#F2F7FF',
           }}
         >
-          <ArrowRightLeft size={15} color="#F2F7FF" />
+          <ArrowRightLeft size={15} color="currentColor" aria-hidden="true" />
           <span style={{ fontSize: '13px', fontWeight: 800, letterSpacing: '0.3px', textTransform: 'uppercase', color: '#F2F7FF' }}>
             Seat Preferences
           </span>
@@ -278,7 +278,7 @@ export default function TableChangeBoardPanel({
             style={{
               display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
               width: '32px', height: '32px', borderRadius: '6px',
-              background: '#0F2236', border: '1px solid #2A4560', color: '#BDD0E2',
+              background: '#132A42', border: '1px solid #2A4560', color: '#BDD0E2',
               cursor: loading ? 'wait' : 'pointer',
             }}
           >
@@ -453,7 +453,7 @@ export default function TableChangeBoardPanel({
                     <span style={{
                       width: '20px', height: '20px', borderRadius: '5px', flexShrink: 0,
                       background: idx === 0 ? '#1054AE' : '#132A42',
-                      color: idx === 0 ? '#040D18' : '#BDD0E2',
+                      color: idx === 0 ? '#FFFFFF' : '#BDD0E2',
                       fontSize: '11px', fontWeight: 800,
                       display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                     }}>
@@ -474,7 +474,7 @@ export default function TableChangeBoardPanel({
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', fontSize: '11px' }}>
                   <span style={{ color: '#BDD0E2', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                    {originText} <ArrowRight size={11} color="#F2F7FF" /> {targetText}
+                    {originText} <ArrowRight size={11} color="currentColor" aria-hidden="true" /> {targetText}
                   </span>
                   <span style={{
                     padding: '2px 7px', borderRadius: '999px',
