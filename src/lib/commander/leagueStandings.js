@@ -201,11 +201,12 @@ function matchesEventFilter(league, tournament, fieldSize) {
 async function rebuildLeagueStandings(supabase, leagueId, scoringSystem = null) {
   let sys = scoringSystem;
   if (sys === null) {
-    const { data: lg } = await supabase
+    const { data: lg, error: lgErr } = await supabase
       .from('commander_leagues')
       .select('scoring_system')
       .eq('id', leagueId)
       .maybeSingle();
+    if (lgErr) throw lgErr;
     sys = lg?.scoring_system ?? null;
   }
   const { rows } = await readAllPages(
