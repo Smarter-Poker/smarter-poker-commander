@@ -737,8 +737,11 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
     expect(read('pages/commander/check-in/[code].js')).toContain('mobile-pass-qr-card');
     expect(read('pages/commander/verify-receipt.js')).toContain('extractReceiptVerifyToken');
     expect(read('src/components/commander/shared/CommanderPowerHost.jsx')).toContain('isReceiptVerifyScan');
-    expect(read('src/components/commander/shared/CommanderPowerHost.jsx')).toContain('commander-scanner-armed-pill');
-    expect(read('src/components/commander/shared/CommanderPowerHost.jsx')).toContain('CARD_REVOKED');
+    const powerHostSrc = read('src/components/commander/shared/CommanderPowerHost.jsx');
+    expect(powerHostSrc).toContain('commander-scanner-armed-pill');
+    expect(powerHostSrc).toContain('bottom-3 right-3');
+    expect(powerHostSrc).toContain('pointer-events-none');
+    expect(powerHostSrc).toContain('CARD_REVOKED');
     expect(read('src/components/commander/settings/ScannerHardwarePanel.jsx')).toContain('scanner-health-telemetry');
     expect(read('src/components/commander/settings/ScannerHardwarePanel.jsx')).toContain('scanner-bench-checklist');
     expect(read('src/components/commander/system/SystemHealthOpsPanel.jsx')).toContain('ScannerHardwarePanel');

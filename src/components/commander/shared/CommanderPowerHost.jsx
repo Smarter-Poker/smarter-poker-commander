@@ -1909,20 +1909,22 @@ export default function CommanderPowerHost() {
         />
       )}
 
-      {/* Live Desktop Window-Focus "Scanner Armed" Pill */}
-      {venueId && !undoToast && (
+      {/* Live Desktop Window-Focus "Scanner Armed" Pill (bottom-right, non-blocking when armed) */}
+      {venueId && !scanHud && (
         <button
           type="button"
+          data-power-host=""
+          data-device-check-skip=""
           data-testid="commander-scanner-armed-pill"
           onClick={() => {
             try { window.focus(); } catch { /* ignore */ }
             setWindowFocused(true);
           }}
           title={windowFocused ? 'Socket Mobile S740 Keyboard Wedge Is Armed On This Tab' : 'Click To Re-Arm Socket Mobile S740 Scanner Focus On This Tab'}
-          className={`hidden md:inline-flex items-center gap-1.5 fixed bottom-3 left-3 z-[74] px-2.5 py-1 rounded-full text-[11px] font-semibold border shadow-lg transition-opacity print:hidden ${
+          className={`hidden md:inline-flex items-center gap-1.5 fixed bottom-3 right-3 z-30 px-2.5 py-1 rounded-full text-xs font-semibold border shadow-lg transition-opacity print:hidden ${
             windowFocused
-              ? 'bg-[#0A1829]/85 border-[#2A4560] text-[#BDD0E2] opacity-80 hover:opacity-100'
-              : 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF] opacity-100'
+              ? 'bg-[#0A1829]/85 border-[#2A4560] text-[#BDD0E2] opacity-80 pointer-events-none'
+              : 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF] opacity-100 pointer-events-auto'
           }`}
         >
           <span
