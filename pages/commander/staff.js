@@ -274,71 +274,27 @@ export default function CommanderStaffPage() {
     const rawName = staff.profiles?.display_name || staff.display_name || 'Staff';
     const rawRole = ROLES.find((r) => r.value === staff.role)?.label || staff.role || 'Employee';
     const rawVenue = venue?.name || 'Club Commander';
-    const safeName = escapeHtml(rawName);
-    const safeRole = escapeHtml(rawRole);
-    const safeVenue = escapeHtml(rawVenue);
-    const safeQrText = escapeHtml(qrCode);
-    const badgeImage = qrImageUrl(qrCode);
-
-    const html = `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <title>Staff QR Badge - ${safeName}</title>
-  <style>
-    @page { margin: 0; size: 80mm auto; }
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    html, body { background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; }
-    .badge { width: 72mm; margin: 0 auto; padding: 5mm 3mm 6mm; text-align: center; }
-    .badge-venue { font-size: 18px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.6px; }
-    .badge-role { display: inline-block; margin: 2mm 0 2.5mm; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; padding: 2px 8px; border: 1.5px solid #000; border-radius: 3px; }
-    .badge-divider { border-top: 1.5px solid #000; margin: 2mm 0; }
-    .badge-name { font-size: 18px; font-weight: 900; text-transform: uppercase; margin: 2mm 0 1mm; }
-    .badge-qr { width: 52mm; height: 52mm; margin: 3mm auto; padding: 2mm; background: #fff; border: 1.5px solid #000; display: flex; align-items: center; justify-content: center; }
-    .badge-qr img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
-    .badge-code { font-family: monospace; font-size: 13px; font-weight: 800; word-break: break-all; margin-top: 1.5mm; }
-    .badge-foot { font-size: 10px; font-weight: 700; margin-top: 2.5mm; padding-top: 2mm; border-top: 1px dashed #000; }
-  </style>
-</head>
-<body>
-  <div class="badge">
-    <div class="badge-venue">${safeVenue}</div>
-    <div><span class="badge-role">${safeRole}</span></div>
-    <div class="badge-divider"></div>
-    <div class="badge-name">${safeName}</div>
-    <div class="badge-qr">
-      <img id="badge-qr-image" src="${badgeImage}" alt="Staff QR Code" />
-    </div>
-    <div class="badge-code">${safeQrText}</div>
-    <div class="badge-foot">Valid At ${safeVenue} Only · CLUB COMMANDER</div>
-  </div>
-</body>
-</html>`;
 
     try {
-      const { autoPrintReceipt } = await import('../../src/lib/commander/receiptTemplates');
-      const res = await autoPrintReceipt({
-        html,
-        thermalReceipts: [{
+      const { autoPrintStaffBadge } = await import('../../src/lib/commander/memberCardPrint');
+      const res = await autoPrintStaffBadge(
+        {
+          display_name: rawName,
+          role: rawRole,
+          qr_code: qrCode,
+        },
+        {
           venueName: rawVenue,
-          subtitle: `${String(rawRole).toUpperCase()} BADGE`,
-          title: 'STAFF QR BADGE',
-          centeredName: rawName,
-          qrCode,
-          qrCaption: qrCode,
-          lines: [],
-          footer: [`Valid At ${rawVenue} Only`, 'Smarter.Poker Club Commander'],
-        }],
-        title: `Staff QR Badge - ${rawName}`,
-      });
+        }
+      );
       if (!res?.printed) {
-        setToast({ type: 'error', text: 'Could Not Print Staff QR Badge' });
+        setToast({ type: 'error', text: res?.error || 'Could Not Print Staff QR Badge' });
       } else {
         setToast({
           type: 'success',
           text: res.method === 'direct'
             ? `Staff QR Badge Auto-Printed On ${res.printer?.name || 'Thermal Printer'}`
-            : 'Staff QR Badge Sent To Printer',
+            : 'Staff QR Badge Sent To Sticker Printer',
         });
       }
     } catch {
