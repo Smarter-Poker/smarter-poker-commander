@@ -7,7 +7,7 @@
  * against the authoritative room ledger and hash-chained audit trail without
  * exposing sensitive player PII.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -24,6 +24,7 @@ import {
 import { SatinButton, SatinPanel } from '../../src/components/commander/shared/Satin';
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
 import {
+  attachWindowHardwareWedge,
   extractReceiptVerifyToken,
   HARDWARE_SCAN_EVENT,
   isReceiptVerifyScan,
@@ -107,34 +108,74 @@ export default function VerifyReceiptPage() {
     }
   }, []);
 
+  const activeCtrlRef = useRef(null);
+
   useEffect(() => {
     if (!router.isReady) return undefined;
-    const rawParam = Array.isArray(router.query.t) ? router.query.t[0] : router.query.t;
+    const rawT = router.query.t ?? router.query.token;
+    const rawParam = Array.isArray(rawT) ? rawT[0] : rawT;
     const clean = String(rawParam || '').trim();
     if (!clean) return undefined;
     setTokenInput(clean);
+    if (activeCtrlRef.current) activeCtrlRef.current.abort();
     const controller = new AbortController();
+    activeCtrlRef.current = controller;
     verifyToken(clean, controller.signal);
     return () => controller.abort();
-  }, [router.isReady, router.query.t, verifyToken]);
+  }, [router.isReady, router.query.t, router.query.token, verifyToken]);
 
   useEffect(() => {
-    const onHardwareScan = (event) => {
-      if (event?.defaultPrevented) return;
-      const parsed = event?.detail;
-      if (!isReceiptVerifyScan(parsed)) return;
-      event.preventDefault();
+    const triggerVerifiedScan = (parsed) => {
+      if (!isReceiptVerifyScan(parsed)) return false;
       const clean = parsed.token;
       setTokenInput(clean);
-      router.replace(
-        { pathname: '/commander/verify-receipt', query: { t: clean } },
-        undefined,
-        { shallow: true }
-      );
-      verifyToken(clean);
+      const currentT = String(
+        (Array.isArray(router.query.t) ? router.query.t[0] : router.query.t) ||
+        (Array.isArray(router.query.token) ? router.query.token[0] : router.query.token) ||
+        ''
+      ).trim();
+      if (clean === currentT) {
+        if (activeCtrlRef.current) activeCtrlRef.current.abort();
+        const ctrl = new AbortController();
+        activeCtrlRef.current = ctrl;
+        verifyToken(clean, ctrl.signal);
+      } else {
+        router.replace(
+          { pathname: '/commander/verify-receipt', query: { t: clean } },
+          undefined,
+          { shallow: true }
+        );
+      }
+      return true;
+    };
+
+    const onHardwareScan = (event) => {
+      if (event?.defaultPrevented) return;
+      if (triggerVerifiedScan(event?.detail)) {
+        event.preventDefault();
+      }
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+
+    // /commander/verify-receipt is a PUBLIC_SCREEN_ROUTE where CommanderPowerHost does NOT mount,
+    // so attach standalone Socket S740 / USB wedge capture directly unless PowerHost is active.
+    let detachWedge = window.__commanderPowerHostActive
+      ? () => {}
+      : attachWindowHardwareWedge({
+          onScan: (parsed) => {
+            triggerVerifiedScan(parsed);
+          },
+        });
+    const onPowerHostReady = () => {
+      detachWedge();
+      detachWedge = () => {};
+    };
+    window.addEventListener('commander-power-host-ready', onPowerHostReady);
+    return () => {
+      window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+      window.removeEventListener('commander-power-host-ready', onPowerHostReady);
+      detachWedge();
+    };
   }, [router, verifyToken]);
 
   const handleSubmit = (e) => {
@@ -145,12 +186,23 @@ export default function VerifyReceiptPage() {
       setResult(null);
       return;
     }
-    router.replace(
-      { pathname: '/commander/verify-receipt', query: { t: clean } },
-      undefined,
-      { shallow: true }
-    );
-    verifyToken(clean);
+    const currentT = String(
+      (Array.isArray(router.query.t) ? router.query.t[0] : router.query.t) ||
+      (Array.isArray(router.query.token) ? router.query.token[0] : router.query.token) ||
+      ''
+    ).trim();
+    if (clean === currentT) {
+      if (activeCtrlRef.current) activeCtrlRef.current.abort();
+      const ctrl = new AbortController();
+      activeCtrlRef.current = ctrl;
+      verifyToken(clean, ctrl.signal);
+    } else {
+      router.replace(
+        { pathname: '/commander/verify-receipt', query: { t: clean } },
+        undefined,
+        { shallow: true }
+      );
+    }
   };
 
   const isAuthentic = Boolean(result?.authentic);

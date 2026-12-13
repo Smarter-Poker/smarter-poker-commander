@@ -219,6 +219,15 @@ export default async function handler(req, res) {
   const rawToken = firstQueryParam(req.query.t || req.query.token);
   const verified = verifyReceiptVerificationToken(rawToken);
   if (!verified.valid) {
+    if (verified.reason === 'SIGNING_KEY_UNAVAILABLE') {
+      return res.status(503).json({
+        success: false,
+        error: {
+          code: 'VERIFICATION_UNAVAILABLE',
+          message: 'Receipt Verification Is Temporarily Unavailable',
+        },
+      });
+    }
     return res.status(400).json({
       success: false,
       error: {

@@ -6,7 +6,7 @@
  * high-visibility compliance/balance badges (ID Expired, Low Time, Comps Ready,
  * VIP, Banned/Self-Excluded), and a quick sound toggle.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -20,6 +20,7 @@ import { SatinButton } from '../shared/Satin';
 import {
   evaluateMemberScanAlerts,
   isScanSoundEnabled,
+  SCAN_SOUND_CHANGE_EVENT,
   setScanSoundEnabled,
 } from '../../../lib/commander/scanFeedback';
 
@@ -32,6 +33,15 @@ function initialsFor(member, title) {
 
 export default function ScanResultHud({ hud, onDismiss, onAction, onSecondaryAction }) {
   const [soundOn, setSoundOn] = useState(() => isScanSoundEnabled());
+  useEffect(() => {
+    const syncSound = () => setSoundOn(isScanSoundEnabled());
+    window.addEventListener(SCAN_SOUND_CHANGE_EVENT, syncSound);
+    window.addEventListener('storage', syncSound);
+    return () => {
+      window.removeEventListener(SCAN_SOUND_CHANGE_EVENT, syncSound);
+      window.removeEventListener('storage', syncSound);
+    };
+  }, []);
   if (!hud) return null;
 
   const member = hud.member || null;
@@ -40,7 +50,7 @@ export default function ScanResultHud({ hud, onDismiss, onAction, onSecondaryAct
     : (member ? evaluateMemberScanAlerts(member) : []);
   const isError = hud.tone === 'error';
   const isDuplicate = hud.tone === 'duplicate';
-  const photoUrl = member?.photo_url || member?.avatar_url || null;
+  const photoUrl = member?.effective_photo_url || member?.photo_url || member?.avatar_url || null;
   const memberNumber = member?.member_number || member?.qr_code || '';
 
   const toggleSound = () => {

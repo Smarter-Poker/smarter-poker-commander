@@ -20,11 +20,18 @@ import { deriveSessionSubkey } from './auth';
 export const MOBILE_PASS_PREFIX = 'CMDV2';
 export const MOBILE_PASS_WINDOW_SECONDS = 60;
 const MOBILE_PASS_SUBKEY_LABEL = 'mobile-pass-qr-v1';
-const MOBILE_PASS_TOKEN_RE = /^CMDV2\.([A-Za-z0-9_-]{1,32})\.([A-Za-z0-9-]{4,64})\.(\d{5,14})\.([a-f0-9]{16})$/i;
+const MOBILE_PASS_TOKEN_RE = /^CMDV2\.([A-Za-z0-9_-]{1,64})\.([A-Za-z0-9-]{4,64})\.(\d{5,14})\.([a-f0-9]{16})$/i;
 
-function computeSignature(venueId, memberId, windowIndex) {
+function normalizeCardBinding(cardQrCode) {
+  return String(cardQrCode ?? '').trim().toUpperCase();
+}
+
+function computeSignature(venueId, memberId, windowIndex, cardQrCode = '') {
   const key = deriveSessionSubkey(MOBILE_PASS_SUBKEY_LABEL);
-  const payload = `${MOBILE_PASS_PREFIX}.${venueId}.${memberId}.${windowIndex}`;
+  const binding = normalizeCardBinding(cardQrCode);
+  const payload = binding
+    ? `${MOBILE_PASS_PREFIX}.${venueId}.${memberId}.${windowIndex}.${binding}`
+    : `${MOBILE_PASS_PREFIX}.${venueId}.${memberId}.${windowIndex}`;
   return crypto.createHmac('sha256', key).update(payload).digest('hex').slice(0, 16);
 }
 
@@ -36,16 +43,77 @@ export function isMobilePassTokenFormat(raw) {
 }
 
 /**
- * Mint a short-lived rotating mobile pass QR token for a verified member.
+ * Parse and validate format, venue binding, and time window without checking the HMAC
+ * yet — used when the caller needs to load `member.qr_code` from Postgres first so
+ * lost-card rotation invalidates in-flight rotating passes instantaneously.
  */
-export function mintMobilePassToken({ venueId, memberId, nowMs = Date.now() }) {
+export function parseMobilePassTokenUnverified(
+  rawToken,
+  { expectedVenueId = null, nowMs = Date.now(), toleranceWindows = 1 } = {}
+) {
+  const clean = String(rawToken || '').trim();
+  const match = MOBILE_PASS_TOKEN_RE.exec(clean);
+  if (!match) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_MOBILE_PASS',
+      error: 'Invalid Mobile Pass QR Format',
+    };
+  }
+  const [, venueId, memberId, windowStr, suppliedSig] = match;
+  if (
+    expectedVenueId !== null &&
+    expectedVenueId !== undefined &&
+    String(venueId) !== String(expectedVenueId)
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'CARD_OTHER_VENUE',
+      error: 'This Mobile Pass Belongs To A Different Club',
+    };
+  }
+  const parsedWindow = Number.parseInt(windowStr, 10);
+  if (!Number.isSafeInteger(parsedWindow) || parsedWindow <= 0) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_MOBILE_PASS',
+      error: 'Invalid Mobile Pass Window',
+    };
+  }
+  const currentWindow = Math.floor(nowMs / (MOBILE_PASS_WINDOW_SECONDS * 1000));
+  if (Math.abs(currentWindow - parsedWindow) > toleranceWindows) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'MOBILE_PASS_EXPIRED',
+      error: 'Mobile Pass QR Expired. Ask Player To Refresh Their Phone Pass.',
+    };
+  }
+  return {
+    ok: true,
+    venueId,
+    memberId,
+    window: parsedWindow,
+    suppliedSig: suppliedSig.toLowerCase(),
+  };
+}
+
+/**
+ * Mint a short-lived rotating mobile pass QR token for a verified member.
+ * Pass `cardQrCode: member.qr_code` so rotating a lost card immediately revokes
+ * every in-flight mobile pass QR without waiting for the 60s window to expire.
+ */
+export function mintMobilePassToken({ venueId, memberId, cardQrCode = '', nowMs = Date.now() }) {
   const v = String(venueId ?? '').trim();
   const m = String(memberId ?? '').trim();
   if (!v || !m) {
     throw new Error('venueId and memberId are required to mint a mobile pass token');
   }
   const windowIndex = Math.floor(nowMs / (MOBILE_PASS_WINDOW_SECONDS * 1000));
-  const sig = computeSignature(v, m, windowIndex);
+  const sig = computeSignature(v, m, windowIndex, cardQrCode);
   const token = `${MOBILE_PASS_PREFIX}.${v}.${m}.${windowIndex}.${sig}`;
   const windowEndMs = (windowIndex + 1) * MOBILE_PASS_WINDOW_SECONDS * 1000;
   return {
@@ -58,11 +126,11 @@ export function mintMobilePassToken({ venueId, memberId, nowMs = Date.now() }) {
 
 /**
  * Verify a scanned rotating mobile pass QR token.
- * Fails closed on tampered signature, wrong venue, or expired window.
+ * Fails closed on tampered signature, rotated cardQrCode mismatch, wrong venue, or expired window.
  */
 export function verifyMobilePassToken(
   rawToken,
-  { expectedVenueId = null, nowMs = Date.now(), toleranceWindows = 1 } = {}
+  { expectedVenueId = null, cardQrCode = '', nowMs = Date.now(), toleranceWindows = 1 } = {}
 ) {
   const clean = String(rawToken || '').trim();
   const match = MOBILE_PASS_TOKEN_RE.exec(clean);
@@ -100,7 +168,7 @@ export function verifyMobilePassToken(
 
   let expectedSig;
   try {
-    expectedSig = computeSignature(venueId, memberId, parsedWindow);
+    expectedSig = computeSignature(venueId, memberId, parsedWindow, cardQrCode);
   } catch {
     return {
       ok: false,

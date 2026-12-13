@@ -13,7 +13,17 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { memberSearchRowFor } from '../../../src/lib/commander/memberPrivacy';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { parseScanPayload, assertCardMatchesVenue } from '../../../src/lib/commander/memberQrLookup';
+import {
+  parseScanPayload,
+  assertCardMatchesVenue,
+  lookupVenueMemberByScan,
+  escapeIlikeExact,
+} from '../../../src/lib/commander/memberQrLookup';
+import { isMobilePassTokenFormat } from '../../../src/lib/commander/mobilePassToken';
+import {
+  evaluateMemberExclusionRecord,
+  exclusionAppliesToVenue,
+} from '../../../src/lib/commander/selfExclusionGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -54,6 +64,7 @@ const MEMBER_SEARCH_SELECT = [
   'time_balance_minutes',
   'member_number',
   'qr_code',
+  'notes',
 ].join(', ');
 
 export default async function handler(req, res) {
@@ -92,6 +103,33 @@ export default async function handler(req, res) {
         card_other_venue: true,
         error_notice: 'This Card Belongs To A Different Club',
       });
+    }
+
+    // Rotating signed mobile pass QR (`CMDV2.<venue>.<member>.<window>.<sig>`)
+    if (isMobilePassTokenFormat(searchQuery)) {
+      const mobileLookup = await lookupVenueMemberByScan(getSupabase(), {
+        venueId: venueFilter,
+        rawInput: searchQuery,
+        detectOtherClubQr: true,
+      });
+      if (!mobileLookup.ok) {
+        return res.status(200).json({
+          success: true,
+          data: [],
+          ...(mobileLookup.code === 'CARD_OTHER_VENUE' ? { card_other_venue: true } : {}),
+          ...(mobileLookup.code === 'CARD_REVOKED' ? { card_revoked: true } : {}),
+          error_notice: mobileLookup.error,
+        });
+      }
+      const m = mobileLookup.member;
+      const safeRow = memberSearchRowFor(staff, {
+        ...m,
+        phone: formatPhone(m.phone),
+        is_banned: (m.membership_status || '').toLowerCase() === 'banned',
+        is_suspended: (m.membership_status || '').toLowerCase() === 'suspended',
+        is_excluded: Boolean(evaluateMemberExclusionRecord({ member: m }).excluded),
+      });
+      return res.status(200).json({ success: true, data: [safeRow] });
     }
 
     const results = [];
@@ -282,7 +320,31 @@ export default async function handler(req, res) {
       }
     }
 
-    // 4. Enrich with active self-exclusion and ban/suspension flags (single batch query)
+    // 3b. Detect lost / revoked card QR searches so staff see a clear warning instead of empty results
+    if (results.length === 0 && /^(?:CMD|MBR|SP)-[A-Za-z0-9-]{3,}$/i.test(searchQuery)) {
+      try {
+        const { data: revRows, error: revErr } = await getSupabase()
+          .from('commander_members')
+          .select('id, first_name, last_name')
+          .eq('venue_id', venueFilter)
+          .ilike('notes', `%[REVOKED_QR:${escapeIlikeExact(searchQuery)}]%`)
+          .limit(1);
+        if (revErr) console.warn('[members/search] revoked-card check warning:', revErr.message || revErr);
+        if (revRows?.length > 0) {
+          const revName = `${revRows[0].first_name || ''} ${revRows[0].last_name || ''}`.trim();
+          return res.status(200).json({
+            success: true,
+            data: [],
+            card_revoked: true,
+            error_notice: revName
+              ? `Revoked / Lost Card For ${revName}. Ask Member For Their Replacement Card.`
+              : 'This Card Was Replaced Or Revoked. Ask Member For Their Current Card.',
+          });
+        }
+      } catch { /* non-fatal */ }
+    }
+
+    // 4. Enrich with active self-exclusion and ban/suspension flags (query BOTH member_id & player_id)
     const lookupIds = new Set();
     for (const r of results) {
       if (r.user_id) lookupIds.add(String(r.user_id));
@@ -292,25 +354,34 @@ export default async function handler(req, res) {
     const exclusionByPlayerId = new Map();
     if (lookupIds.size > 0) {
       try {
-        const safeVenueId = String(venueFilter).replace(/[^a-zA-Z0-9-]/g, '');
-        let exQuery = getSupabase()
-          .from('commander_self_exclusions')
-          .select('id, player_id, venue_id, exclusion_type, reason, expires_at, lifted_at')
-          .in('player_id', Array.from(lookupIds))
-          .is('lifted_at', null)
-          .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
-          .limit(200);
-
-        if (safeVenueId) {
-          exQuery = exQuery.or(`venue_id.eq.${safeVenueId},scope.eq.network`);
-        }
-
-        const { data: exclusions } = await exQuery;
-        if (Array.isArray(exclusions)) {
-          for (const ex of exclusions) {
-            if (ex.player_id && !exclusionByPlayerId.has(String(ex.player_id))) {
-              exclusionByPlayerId.set(String(ex.player_id), ex);
-            }
+        const idList = Array.from(lookupIds);
+        const nowIso = new Date().toISOString();
+        const [byPlayerRes, byMemberRes] = await Promise.all([
+          getSupabase()
+            .from('commander_self_exclusions')
+            .select('id, player_id, member_id, venue_id, scope, exclusion_type, exclusion_status, reason, expires_at, lifted_at')
+            .in('player_id', idList)
+            .is('lifted_at', null)
+            .limit(200),
+          getSupabase()
+            .from('commander_self_exclusions')
+            .select('id, player_id, member_id, venue_id, scope, exclusion_type, exclusion_status, reason, expires_at, lifted_at')
+            .in('member_id', idList)
+            .is('lifted_at', null)
+            .limit(200),
+        ]);
+        const allExclusions = [
+          ...(Array.isArray(byPlayerRes?.data) ? byPlayerRes.data : []),
+          ...(Array.isArray(byMemberRes?.data) ? byMemberRes.data : []),
+        ];
+        for (const ex of allExclusions) {
+          if (ex.expires_at && ex.expires_at <= nowIso) continue;
+          if (!exclusionAppliesToVenue(ex, venueFilter)) continue;
+          if (ex.player_id && !exclusionByPlayerId.has(String(ex.player_id))) {
+            exclusionByPlayerId.set(String(ex.player_id), ex);
+          }
+          if (ex.member_id && !exclusionByPlayerId.has(String(ex.member_id))) {
+            exclusionByPlayerId.set(String(ex.member_id), ex);
           }
         }
       } catch (exErr) {
@@ -319,9 +390,11 @@ export default async function handler(req, res) {
     }
 
     const enriched = results.map((r) => {
-      const ex = (r.user_id && exclusionByPlayerId.get(String(r.user_id)))
+      const dbEx = (r.user_id && exclusionByPlayerId.get(String(r.user_id)))
         || exclusionByPlayerId.get(String(r.id))
         || null;
+      const noteEval = evaluateMemberExclusionRecord({ member: r });
+      const ex = dbEx || (noteEval.excluded ? noteEval.exclusion : null);
       const status = (r.membership_status || '').toLowerCase();
       return {
         ...r,

@@ -8,7 +8,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { isPendingKioskMembership } from '../../../src/lib/commander/kioskMembership';
-import { parseScanPayload, escapeIlikeExact } from '../../../src/lib/commander/memberQrLookup';
+import { parseScanPayload, lookupVenueMemberByScan } from '../../../src/lib/commander/memberQrLookup';
 
 const MEMBER_FIELDS = 'id,venue_id,first_name,last_name,phone,email,address,member_number,membership_status,membership_active,membership_expires,total_visits,total_hours_played,last_visit,time_balance_minutes,comp_balance,created_at';
 function publicMember(row) {
@@ -58,14 +58,45 @@ export default async function handler(req, res) {
   if (!['read', 'update'].includes(req.body?.action || 'read')) return res.status(400).json({ success: false, error: 'Unknown Account Action' });
   try {
     const sb = db();
-    const found = await sb.from('commander_members').select(MEMBER_FIELDS + ',user_id').eq('venue_id', venueId).ilike('qr_code', escapeIlikeExact(token)).maybeSingle();
-    if (found.error) throw found.error;
-    let member = found.data;
-    if (!member) return res.status(404).json({ success: false, error: 'QR Card Not Recognized At This Venue. Please Scan Your Card Or See The Desk.' });
+    // Card-only lookup (allowMemberNumber: false, allowUuid: false, allowPhone: false)
+    // supports static CMD-... cards AND signed rotating CMDV2. mobile passes, while
+    // preserving zero cross-club oracle (other-club cards return 404 on self-service kiosks).
+    const lookup = await lookupVenueMemberByScan(sb, {
+      venueId,
+      rawInput: req.body?.qr_code,
+      allowMemberNumber: false,
+      allowUuid: false,
+      allowPhone: false,
+      detectOtherClubQr: false,
+    });
+    if (!lookup.ok) {
+      if (
+        (lookup.status === 403 && lookup.code !== 'CARD_OTHER_VENUE') ||
+        lookup.status === 503 ||
+        lookup.status === 400
+      ) {
+        return res.status(lookup.status).json({
+          success: false,
+          ...(lookup.code ? { code: lookup.code } : {}),
+          error: lookup.error,
+        });
+      }
+      return res.status(404).json({ success: false, error: 'QR Card Not Recognized At This Venue. Please Scan Your Card Or See The Desk.' });
+    }
+    const member = lookup.member;
     if (req.body?.action === 'update') {
       const clean = cleanKioskProfile(req.body?.profile);
       if (clean.error) return res.status(400).json({ success: false, error: clean.error });
-      const saved = await sb.from('commander_members').update({ ...clean.value, updated_at: new Date().toISOString() }).eq('id', member.id).eq('venue_id', venueId).ilike('qr_code', escapeIlikeExact(token)).select(MEMBER_FIELDS).maybeSingle();
+      // Guard update against member.qr_code (works for both static cards and CMDV2 rotating passes)
+      let updateQuery = sb
+        .from('commander_members')
+        .update({ ...clean.value, updated_at: new Date().toISOString() })
+        .eq('id', member.id)
+        .eq('venue_id', venueId);
+      if (member.qr_code) {
+        updateQuery = updateQuery.eq('qr_code', member.qr_code);
+      }
+      const saved = await updateQuery.select(MEMBER_FIELDS).maybeSingle();
       if (saved.error) throw saved.error;
       if (!saved.data) return res.status(409).json({ success: false, error: 'Card Changed. Please Scan Again.' });
       // Return only the persisted row. History reads cannot turn a committed save into an apparent failed write.

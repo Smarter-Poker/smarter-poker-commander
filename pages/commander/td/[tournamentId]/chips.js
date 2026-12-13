@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getVenueId } from '../../../../src/lib/commander/clientAuth';
-import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../../src/lib/commander/hardwareWedge';
+import { HARDWARE_SCAN_EVENT, isBagTagScan, isMemberCardScan } from '../../../../src/lib/commander/hardwareWedge';
 import { playScanTone } from '../../../../src/lib/commander/scanFeedback';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import ChipPlaybackChart from '../../../../src/components/commander/tournaments/ChipPlaybackChart';
@@ -215,97 +215,8 @@ export default function TDChipCounts() {
   const entryMetaByIdRef = useRef(entryMetaById);
   entryMetaByIdRef.current = entryMetaById;
 
-  // Bag & Tag QR Scan: scanning a player's card jumps straight to their chip count input
-  useEffect(() => {
-    const onHardwareScan = async (event) => {
-      if (event?.defaultPrevented) return;
-      const parsed = event?.detail;
-      if (!isMemberCardScan(parsed)) return;
-      const code = parsed.code || parsed.raw;
-      const resolvedVenueId = getVenueId();
-      if (!code || !resolvedVenueId) return;
-      event.preventDefault();
-      try {
-        const res = await commanderFetch('/api/commander/members/scan', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ qr_code: code, venue_id: resolvedVenueId, record_visit: false }),
-        });
-        const json = await readJson(res);
-        const member = apiData(json).member;
-        if (!res.ok || !json?.success || !member?.id) {
-          playScanTone('error');
-          setScanNotice('Member Card Not Found');
-          return;
-        }
-        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim().toLowerCase();
-        const ids = new Set([member.id, member.user_id].filter(Boolean).map(String));
-        const match = allPlayersRef.current.find((p) => {
-          const meta = entryMetaByIdRef.current.get(String(p.entry_id));
-          if (meta?.member_id && ids.has(String(meta.member_id))) return true;
-          if (meta?.user_id && ids.has(String(meta.user_id))) return true;
-          return fullName && String(p.player_name || '').trim().toLowerCase() === fullName;
-        });
-        if (!match) {
-          playScanTone('alert');
-          setScanNotice(`${member.first_name || 'Member'} ${member.last_name || ''}`.trim() + ' Is Not Active In This Tournament');
-          return;
-        }
-        playScanTone('success');
-        setHighlightedEntryId(String(match.entry_id));
-        setScanNotice(`Focused ${match.player_name} (Table ${match.table_number || 'Bagged'} Seat ${match.seat_number || '-'})`);
-        const el = inputRefs.current[String(match.entry_id)];
-        if (el && typeof el.focus === 'function') {
-          el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-          el.focus();
-          el.select?.();
-        }
-      } catch {
-        playScanTone('error');
-        setScanNotice('Could Not Look Up Scanned Player');
-      }
-    };
-    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-  }, []);
-
-  const handlePrintBagTags = async (playerList) => {
-    const targets = Array.isArray(playerList) ? playerList : [playerList].filter(Boolean);
-    if (targets.length === 0) return;
-    try {
-      const { buildBagTagsHtml, printHtml } = await import('../../../../src/lib/commander/receiptTemplates');
-      const nowIso = new Date().toISOString();
-      const receipts = targets.map((p) => {
-        const parsed = parsedValue(p);
-        const chipsVal = parsed !== null ? parsed : (Number(p.current_chips) || 0);
-        const meta = entryMetaById.get(String(p.entry_id));
-        const qrPayload = meta?.member_id
-          ? `BAG-${tournamentId}-${p.entry_id}`
-          : `BAG-${p.entry_id}`;
-        return {
-          receipt_kind: 'bag_tag',
-          venue_name: floor?.tournament?.venue_name || 'Club Commander',
-          tournament_name: floor?.tournament?.name || 'Tournament',
-          day: floor?.tournament?.current_day || 1,
-          total_days: floor?.tournament?.total_days || null,
-          player_name: p.player_name || 'Player',
-          table_number: p.table_number ?? null,
-          seat_number: p.seat_number ?? null,
-          chips: chipsVal,
-          qr_payload: qrPayload,
-          timestamp: nowIso,
-        };
-      });
-      const html = buildBagTagsHtml(receipts, { title: `Chip Bag Tags - ${floor?.tournament?.name || 'Tournament'}` });
-      printHtml(html, { title: 'Chip Bag Tags' });
-      playScanTone('success');
-    } catch {
-      setScanNotice('Could Not Print Bag Tag Labels');
-    }
-  };
-
   // Value shown in a row's input: the typed value if the TD touched it,
-  // otherwise the live server count.
+  // otherwise the live server count (declared above handlePrintBagTags to avoid TDZ fragility).
   const inputValue = useCallback((player) => {
     const typed = counts[player.entry_id];
     if (typed !== undefined) return typed;
@@ -324,6 +235,157 @@ export default function TDChipCounts() {
     if (n === null) return false;
     return n !== (Number(player.current_chips) || 0);
   }, [counts, parsedValue]);
+
+  // Focus & scroll to highlighted entry reliably even after switching table filter tab
+  useEffect(() => {
+    if (!highlightedEntryId) return undefined;
+    const raf = requestAnimationFrame(() => {
+      const el = inputRefs.current[String(highlightedEntryId)];
+      if (el && typeof el.focus === 'function') {
+        el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        el.focus();
+        el.select?.();
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [highlightedEntryId, selectedTable]);
+
+  // Bag & Tag QR Scan: scanning EITHER a printed Bag Tag QR (`BAG-<tournamentId>-<entryId>`)
+  // OR a player's Member Card QR jumps straight to their chip count input (auto-switching table tab if filtered).
+  useEffect(() => {
+    const focusMatchedPlayer = (match) => {
+      playScanTone('success');
+      if (selectedTable !== 'all') {
+        if (match.table_number != null && String(selectedTable) !== String(match.table_number)) {
+          setSelectedTable(String(match.table_number));
+        } else if (match.table_number == null) {
+          setSelectedTable('all');
+        }
+      }
+      setHighlightedEntryId(String(match.entry_id));
+      setScanNotice(`Focused ${match.player_name} (Table ${match.table_number || 'Bagged'} Seat ${match.seat_number || '-'})`);
+    };
+
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed) && !isBagTagScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+
+      // 1. Direct Bag & Tag QR (`BAG-<tournamentId>-<entryId>` or `BAG-<entryId>`)
+      if (isBagTagScan(parsed)) {
+        event.preventDefault();
+        const withoutPrefix = String(code).replace(/^BAG-/i, '');
+        const tidPrefix = `${tournamentId}-`;
+        let targetEntryId = withoutPrefix;
+        if (tournamentId && withoutPrefix.toLowerCase().startsWith(tidPrefix.toLowerCase())) {
+          targetEntryId = withoutPrefix.slice(tidPrefix.length);
+        } else {
+          // If it looks like BAG-<otherUuid>-<entryUuid>, alert tournament mismatch cleanly
+          const uuidPair = withoutPrefix.match(/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
+          if (uuidPair && tournamentId && uuidPair[1].toLowerCase() !== String(tournamentId).toLowerCase()) {
+            playScanTone('error');
+            setScanNotice('Bag Tag Belongs To A Different Tournament');
+            return;
+          }
+          if (uuidPair) targetEntryId = uuidPair[2];
+        }
+        const match = allPlayersRef.current.find((p) => String(p.entry_id).toLowerCase() === targetEntryId.toLowerCase());
+        if (!match) {
+          playScanTone('alert');
+          setScanNotice('Bag Tag Entry Not Found In Active Chip Count Roster');
+          return;
+        }
+        focusMatchedPlayer(match);
+        return;
+      }
+
+      // 2. Member Card QR (`CMD-...` / `CMDV2....`)
+      const resolvedVenueId = getVenueId();
+      if (!resolvedVenueId) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: resolvedVenueId, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          setScanNotice(apiError(res, json, 'Member Card Not Found'));
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim().toLowerCase();
+        const ids = new Set([member.id, member.user_id].filter(Boolean).map(String));
+        const match = allPlayersRef.current.find((p) => {
+          const meta = entryMetaByIdRef.current.get(String(p.entry_id));
+          if (meta?.member_id && ids.has(String(meta.member_id))) return true;
+          if (meta?.user_id && ids.has(String(meta.user_id))) return true;
+          return fullName && String(p.player_name || '').trim().toLowerCase() === fullName;
+        });
+        if (!match) {
+          playScanTone('alert');
+          setScanNotice(`${member.first_name || 'Member'} ${member.last_name || ''}`.trim() + ' Is Not Active In This Tournament');
+          return;
+        }
+        focusMatchedPlayer(match);
+      } catch {
+        playScanTone('error');
+        setScanNotice('Could Not Look Up Scanned Player');
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [tournamentId, selectedTable]);
+
+  const handlePrintBagTags = async (playerList) => {
+    const targets = Array.isArray(playerList) ? playerList : [playerList].filter(Boolean);
+    if (targets.length === 0) return;
+    try {
+      const { buildBagTagsHtml, buildThermalReceiptsForJob, autoPrintReceipt } = await import('../../../../src/lib/commander/receiptTemplates');
+      const nowIso = new Date().toISOString();
+      const receipts = targets.map((p) => {
+        const parsed = parsedValue(p);
+        const chipsVal = parsed !== null ? parsed : (Number(p.current_chips) || 0);
+        const meta = entryMetaById.get(String(p.entry_id));
+        const qrPayload = meta?.member_id
+          ? `BAG-${tournamentId}-${p.entry_id}`
+          : `BAG-${p.entry_id}`;
+        return {
+          receipt_kind: 'bag_tag',
+          venue_name: floor?.tournament?.venue_name || 'Club Commander',
+          venue_logo_url: floor?.tournament?.venue_logo_url || null,
+          tournament_name: floor?.tournament?.name || 'Tournament',
+          flight_label: floor?.tournament?.flight_label || null,
+          resume_time: floor?.tournament?.resume_time || null,
+          day: floor?.tournament?.current_day || 1,
+          total_days: floor?.tournament?.total_days || null,
+          player_name: p.player_name || 'Player',
+          table_number: p.table_number ?? null,
+          seat_number: p.seat_number ?? null,
+          chips: chipsVal,
+          qr_payload: qrPayload,
+          timestamp: nowIso,
+        };
+      });
+      const html = buildBagTagsHtml(receipts, { title: `Chip Bag Tags - ${floor?.tournament?.name || 'Tournament'}` });
+      const thermalReceipts = buildThermalReceiptsForJob(
+        { job_type: 'custom', payload: { receipts } },
+        { fallbackVenueName: floor?.tournament?.venue_name || 'Club Commander' }
+      );
+      await autoPrintReceipt({
+        html,
+        title: 'Chip Bag Tags',
+        thermalReceipts,
+      });
+      playScanTone('success');
+    } catch {
+      setScanNotice('Could Not Print Bag Tag Labels');
+    }
+  };
 
   // ── Chips Accounted For (P0-26) ──
   const accounting = useMemo(() => {
@@ -845,7 +907,11 @@ ${unseatedBlock}
                             <QrCode className="w-3.5 h-3.5" /> Bag Tag
                           </SatinButton>
                           <input
-                            ref={(el) => { if (el) inputRefs.current[String(player.entry_id)] = el; }}
+                            ref={(el) => {
+                              const k = String(player.entry_id);
+                              if (el) inputRefs.current[k] = el;
+                              else delete inputRefs.current[k];
+                            }}
                             type="text"
                             inputMode="text"
                             value={rawVal}
@@ -905,8 +971,12 @@ ${unseatedBlock}
                   const rawVal = inputValue(player);
                   const parsed = parsedValue(player);
                   const invalid = rawVal !== '' && parsed === null;
+                  const isHighlighted = highlightedEntryId === String(player.entry_id);
                   return (
-                    <div key={player.entry_id} className="px-4 py-3 flex items-center gap-3">
+                    <div
+                      key={player.entry_id}
+                      className={`px-4 py-3 flex items-center gap-3 ${isHighlighted ? 'bg-[#1054AE]/20 ring-1 ring-[#1054AE]' : ''}`}
+                    >
                       <span className="px-2 py-1 rounded-lg bg-[#1054AE]/15 text-[#F2F7FF] text-xs font-bold uppercase flex-shrink-0">
                         {player.status === 'bagged' ? 'Bagged' : 'Unseated'}
                       </span>
@@ -918,7 +988,23 @@ ${unseatedBlock}
                           {state === 'failed' ? ', Failed' : ''}
                         </p>
                       </div>
+                      <SatinButton
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => handlePrintBagTags([player])}
+                        title={`Print Bag Tag QR For ${player.player_name}`}
+                        aria-label={`Print Bag Tag QR For ${player.player_name}`}
+                        className="h-11 px-2.5 rounded-xl text-xs font-semibold flex items-center gap-1"
+                      >
+                        <QrCode className="w-3.5 h-3.5" /> Bag Tag
+                      </SatinButton>
                       <input
+                        ref={(el) => {
+                          const k = String(player.entry_id);
+                          if (el) inputRefs.current[k] = el;
+                          else delete inputRefs.current[k];
+                        }}
                         type="text"
                         inputMode="text"
                         value={rawVal}

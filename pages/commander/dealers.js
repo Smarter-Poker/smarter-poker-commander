@@ -633,12 +633,11 @@ export default function DealersPage() {
   }, [router]);
 
   const [rosterVersion, setRosterVersion] = useState(0);
-  const dealersRef = useRef(dealers);
-  dealersRef.current = dealers;
+  const enrichedDealersRef = useRef([]);
 
-  // Staff Badge QR Scan -> selects matching dealer and opens Rotate / Break modal in 1 tap
+  // Staff Badge QR Scan -> selects matching active dealer (with live current_table) and opens Rotate modal
   useEffect(() => {
-    if (!venueId) return undefined;
+    if (!venueId || showAddModal || editingDealer) return undefined;
     const onHardwareScan = async (event) => {
       if (event?.defaultPrevented) return;
       const parsed = event?.detail;
@@ -649,6 +648,16 @@ export default function DealersPage() {
       try {
         const res = await commanderFetch(`/api/commander/staff?venue_id=${encodeURIComponent(venueId)}`);
         const json = await readJson(res);
+        if (!res.ok) {
+          playScanTone('error');
+          setToast({
+            type: 'error',
+            text: res.status === 403
+              ? 'Manager Or Owner Role Required To Look Up Staff Directory Badges'
+              : extractErrorMsg(json, 'Could Not Verify Dealer Badge QR'),
+          });
+          return;
+        }
         const staffRows = asArray(apiData(json).staff).length > 0 ? asArray(apiData(json).staff) : asArray(json?.staff);
         const normCode = String(code).trim().toLowerCase();
         const staffMatch = staffRows.find((s) => String(s?.qr_code || '').trim().toLowerCase() === normCode);
@@ -657,25 +666,26 @@ export default function DealersPage() {
           setToast({ type: 'error', text: 'Dealer Badge QR Not Found At This Club' });
           return;
         }
-        const staffName = String(staffMatch.display_name || '').trim().toLowerCase();
-        const dealerMatch = dealersRef.current.find((d) =>
-          (staffName && String(d.name || '').trim().toLowerCase() === staffName) ||
-          (staffMatch.id && d.employee_id && String(d.employee_id) === String(staffMatch.id))
+        const staffName = String(staffMatch.display_name || staffMatch.profiles?.display_name || '').trim().toLowerCase();
+        const dealerMatch = enrichedDealersRef.current.find((d) =>
+          d.is_active !== false && (
+            (staffName && String(d.name || '').trim().toLowerCase() === staffName) ||
+            (staffMatch.id && d.employee_id && String(d.employee_id) === String(staffMatch.id))
+          )
         );
         if (!dealerMatch) {
           playScanTone('alert');
-          setToast({ type: 'error', text: `${staffMatch.display_name || 'Staff'} Is Not In The Active Dealer Roster` });
+          setToast({ type: 'error', text: `${staffMatch.display_name || staffMatch.profiles?.display_name || 'Staff'} Is Not In The Active Dealer Roster` });
           return;
         }
         playScanTone('success');
-        setSearchQuery(dealerMatch.name || '');
         setRotatingDealer(dealerMatch);
         recordScanTelemetry({
           venueId,
           eventType: 'dealer_qr_action',
           message: `Dealer Badge QR Opened Rotation: ${dealerMatch.name}`,
         });
-        setToast({ type: 'success', text: `Loaded Dealer ${dealerMatch.name} For Push / Break` });
+        setToast({ type: 'success', text: `Loaded Dealer ${dealerMatch.name} For Table Push` });
       } catch {
         playScanTone('error');
         setToast({ type: 'error', text: 'Could Not Verify Dealer Badge QR' });
@@ -683,7 +693,7 @@ export default function DealersPage() {
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-  }, [venueId]);
+  }, [venueId, showAddModal, editingDealer]);
   const fetchAll = useCallback(async (signal) => {
     if (!venueId) return;
     const sigOpt = signal instanceof AbortSignal ? { signal } : {};
@@ -981,6 +991,17 @@ export default function DealersPage() {
         (d.employee_id || '').toLowerCase().includes(debouncedSearchQuery.toLowerCase())
       );
   }, [dealers, showArchived, activeRotationByDealer, tables, debouncedSearchQuery]);
+
+  // Keep full active dealer roster with live current_table available to badge QR scans regardless of search filter
+  enrichedDealersRef.current = useMemo(() => {
+    return dealers
+      .filter((d) => d.is_active !== false)
+      .map((d) => {
+        const rot = activeRotationByDealer[d.id];
+        const tableNum = rot ? (rot.commander_tables?.table_number ?? rot.table_number) : null;
+        return rot ? { ...d, current_table: tableNum, rotation_started: rot.started_at } : d;
+      });
+  }, [dealers, activeRotationByDealer]);
 
   const activeDealers = enrichedDealers.filter(d => d.current_table != null);
   const breakDealers = enrichedDealers.filter(d => d.current_table == null && d.current_status === 'on_break');

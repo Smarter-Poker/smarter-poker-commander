@@ -11,7 +11,7 @@ import { useRouter } from 'next/router';
 import {
   BarChart3, Users, Trophy, Clock, DollarSign, FileText, Activity,
   ChevronRight, TrendingUp, RefreshCw, Download, Printer, ShieldAlert,
-  Radio, Database, LayoutGrid, Loader2, ClipboardList
+  Radio, Database, LayoutGrid, Loader2, ClipboardList, History
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
@@ -58,6 +58,15 @@ const CORE_REPORTS = [
     icon: BarChart3,
     title: 'Daily Summary (Z-Report)',
     description: 'Cashier Drop, Cash-Outs, Floor Ops, Comps, And Voids',
+    color: '#F2F7FF',
+    supportsRange: false,
+  },
+  {
+    id: 'card-time-adjustments',
+    href: '/commander/reports/daily-summary?section=card-time',
+    icon: History,
+    title: 'Manual Time Adjustments',
+    description: 'Manual Card Time Additions, Deductions, Reversals, And Staff Breakdown',
     color: '#F2F7FF',
     supportsRange: false,
   },
