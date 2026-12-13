@@ -25,7 +25,6 @@ import {
   sendWinnerDigitalReceipt,
   sendOptedInBigWinRoomAlerts,
 } from '../../../../src/lib/commander/promotionCompliance';
-import { createSignedReceiptVerification } from '../../../../src/lib/commander/receiptVerification';
 
 let _supabase = null;
 function getSupabase() {
