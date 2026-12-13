@@ -12,6 +12,22 @@ const TIME_FIELDS = ['start_time', 'end_time'];
 const INTEGER_FIELDS = ['prize_value', 'min_buyin'];
 const NUMERIC_FIELDS = ['min_hours_played'];
 
+export const VALID_PROMOTION_TYPES = Object.freeze([
+  'high_hand',
+  'bad_beat',
+  'splash_pot',
+  'happy_hour',
+  'new_player',
+  'referral',
+  'loyalty',
+  'tournament_bonus',
+  'cash_back',
+  'drawing',
+  'other',
+]);
+
+const VALID_PROMOTION_TYPE_SET = new Set(VALID_PROMOTION_TYPES);
+
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
 
@@ -19,8 +35,37 @@ function isBlank(v) {
   return v === null || v === undefined || (typeof v === 'string' && v.trim() === '');
 }
 
+export function normalizePromotionType(raw) {
+  if (isBlank(raw)) return { error: 'Invalid Promotion Type' };
+  const lower = String(raw).trim().toLowerCase();
+  const mapped = lower === 'custom' ? 'other' : lower;
+  if (!VALID_PROMOTION_TYPE_SET.has(mapped)) {
+    return { error: 'Invalid Promotion Type' };
+  }
+  return { value: mapped };
+}
+
 export function normalizePromotionFields(input) {
   const out = { ...input };
+  // Map legacy aliases onto real commander_promotions columns so nonexistent
+  // columns (promo_type, prize_amount) never reach PostgREST.
+  if ('promo_type' in out) {
+    if (out.promotion_type === undefined && out.promo_type !== undefined) {
+      out.promotion_type = out.promo_type;
+    }
+    delete out.promo_type;
+  }
+  if ('prize_amount' in out) {
+    if (out.prize_value === undefined && out.prize_amount !== undefined) {
+      out.prize_value = out.prize_amount;
+    }
+    delete out.prize_amount;
+  }
+  if ('promotion_type' in out) {
+    const typeRes = normalizePromotionType(out.promotion_type);
+    if (typeRes.error) return { error: typeRes.error };
+    out.promotion_type = typeRes.value;
+  }
   for (const f of DATE_FIELDS) {
     if (!(f in out)) continue;
     if (isBlank(out[f])) { out[f] = null; continue; }

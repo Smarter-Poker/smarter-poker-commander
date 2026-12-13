@@ -402,15 +402,24 @@ describe('payout controls follow the server roles (follow-up)', () => {
   ].map((p) => readFileSync(resolve(__dirname, '../..', p), 'utf8')).join('\n');
 
   it('disables Record Award, Approve, Mark Paid and Void for roles the award routes refuse', () => {
-    expect(page).toContain("const canPayPromotions = canDo(staff, 'award.pay');");
-    expect(page.match(/disabled=\{isBusy \|\| !canPayPromotions\}/g)).toHaveLength(4);
-    expect(page).toContain('disabled={!canPayPromotions}');
-    expect(page).toContain('{showNewAwardForm && canPayPromotions && (');
+    expect(page).toContain("const canRecordAward = canDo(staff, 'award.record');");
+    expect(page).toContain("const canApproveAward = canDo(staff, 'award.approve');");
+    expect(page).toContain("const canPayAward = canDo(staff, 'award.pay');");
+    expect(page).toContain("const canVoidAward = canDo(staff, 'award.void');");
+    expect(page).toContain('disabled={!canRecordAward}');
+    expect(page).toContain('{showNewAwardForm && canRecordAward && (');
+    expect(page).toContain('disabled={isBusy || !canApproveAward}');
+    expect(page).toContain('disabled={isBusy || !canPayAward}');
+    expect(page.match(/disabled=\{isBusy \|\| !canVoidAward\}/g)).toHaveLength(2);
   });
 
-  it('disables the High Hands tab Mark Paid the same way', () => {
+  it('disables the High Hands tab Mark Paid and Verify with explicit per-action roles', () => {
+    expect(page).toContain("const canPayHighHand = canDo(staff, 'highhand.pay');");
+    expect(page).toContain("const canVerifyHighHand = canDo(staff, 'highhand.verify');");
     expect(page).toContain('disabled={busy || !canPay}');
-    expect(page).toContain('canPay={canPayPromotions}');
+    expect(page).toContain('disabled={busy || !canVerify}');
+    expect(page).toContain('canPay={resolvedCanPayHighHand}');
+    expect(page).toContain('canVerify={canVerifyHighHand}');
   });
 
   it('the announcements list heading no longer calls scheduled rows active', () => {

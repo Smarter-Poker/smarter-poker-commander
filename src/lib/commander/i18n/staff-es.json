@@ -13901,5 +13901,10 @@
   "Preserved On Save": "Conservado Al Guardar",
   "Loading Comp Liability Aging Report": "Cargando Informe De Antigüedad De Comps",
   "Policy Saved, But Aging Report Exceeded Row Limit": "Política Guardada, Pero El Informe De Antigüedad Excedió El Límite De Filas",
-  "Manager Access Required For Comp Liability & Aging Report": "Se Requiere Acceso De Gerente Para El Informe De Pasivo Y Antigüedad De Comps"
+  "Manager Access Required For Comp Liability & Aging Report": "Se Requiere Acceso De Gerente Para El Informe De Pasivo Y Antigüedad De Comps",
+  "Promotions & Jackpot Tie-Out": "Conciliación De Promociones Y Jackpots",
+  "Cage Tied Out": "Caja Conciliada",
+  "Cage Variance Detected": "Diferencia De Caja Detectada",
+  "Promo Payouts": "Pagos De Promociones",
+  "Cage Tie-Out Variance": "Diferencia De Conciliación De Caja"
 }

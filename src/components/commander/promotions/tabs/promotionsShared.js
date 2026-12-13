@@ -68,3 +68,25 @@ export function extractError(json, fallback) {
 
 // The role rules live in src/lib/commander/promotionRoles.js.
 export const PAYOUT_ROLE_REASON = reasonFor('award.pay');
+
+/**
+ * Strips live runtime state (drawing entries/draws and high-hand rollover/period
+ * timestamps) when duplicating a promotion so the draft copy starts clean.
+ */
+export function sanitizeDuplicatedPromoSettings(rawSettings) {
+  if (!rawSettings || typeof rawSettings !== 'object' || Array.isArray(rawSettings)) {
+    return {};
+  }
+  const next = { ...rawSettings };
+  delete next.current_rollover;
+  delete next.last_period_closed_at;
+  delete next.period_started_at;
+  delete next.last_rollover_at;
+  if (next.drawing && typeof next.drawing === 'object' && !Array.isArray(next.drawing)) {
+    const cleanDrawing = { ...next.drawing };
+    delete cleanDrawing.entries;
+    delete cleanDrawing.draws;
+    next.drawing = cleanDrawing;
+  }
+  return next;
+}

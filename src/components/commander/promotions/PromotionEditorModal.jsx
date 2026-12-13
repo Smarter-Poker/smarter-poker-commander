@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import PromotionEditor from './PromotionEditor';
 import PromotionBuilder from './PromotionBuilder';
@@ -27,6 +28,21 @@ export default function PromotionEditorModal({
   fetchPromotions,
   requestConfirm,
 }) {
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+
+  const runGuarded = async (fn) => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      await fn();
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
   return (
     <>
       {/* Create Promotion Modal (Wizard or Full Editor) */}
@@ -39,15 +55,17 @@ export default function PromotionEditorModal({
                 <button
                   type="button"
                   aria-label="Close Promotion Wizard"
+                  disabled={saving}
                   onClick={() => { setUseWizard(false); setShowCreateModal(false); }}
-                  className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-[#132A42] rounded-lg"
+                  className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-[#132A42] rounded-lg disabled:opacity-50"
                 >
                   <X className="w-5 h-5 text-[#BDD0E2]" />
                 </button>
               </div>
               <PromotionBuilder
                 venueId={venueId}
-                onSubmit={async (data) => {
+                isLoading={saving}
+                onSubmit={(data) => runGuarded(async () => {
                   try {
                     const res = await commanderFetch('/api/commander/promotions', {
                       method: 'POST',
@@ -67,15 +85,16 @@ export default function PromotionEditorModal({
                   } catch (error) {
                     setToast({ type: 'error', text: `Create Failed: ${error?.message || 'Unknown Error'}` });
                   }
-                }}
-                onCancel={() => { setUseWizard(false); setShowCreateModal(false); }}
+                })}
+                onCancel={() => { if (!saving) { setUseWizard(false); setShowCreateModal(false); } }}
               />
             </div>
           </div>
         ) : (
           <PromotionEditor
             venueId={venueId}
-            onSave={async (data) => {
+            isLoading={saving}
+            onSave={(data) => runGuarded(async () => {
               try {
                 const res = await commanderFetch('/api/commander/promotions', {
                   method: 'POST',
@@ -94,8 +113,8 @@ export default function PromotionEditorModal({
               } catch (error) {
                 setToast({ type: 'error', text: `Create Failed: ${error?.message || 'Unknown Error'}` });
               }
-            }}
-            onClose={() => setShowCreateModal(false)}
+            })}
+            onClose={() => { if (!saving) setShowCreateModal(false); }}
           />
         )
       )}
@@ -105,7 +124,8 @@ export default function PromotionEditorModal({
         <PromotionEditor
           promotion={editingPromo}
           venueId={venueId}
-          onSave={async (data) => {
+          isLoading={saving}
+          onSave={(data) => runGuarded(async () => {
             try {
               const res = await commanderFetch(`/api/commander/promotions/${editingPromo.id}`, {
                 method: 'PUT',
@@ -125,8 +145,8 @@ export default function PromotionEditorModal({
             } catch (error) {
               setToast({ type: 'error', text: `Update Failed: ${error?.message || 'Unknown Error'}` });
             }
-          }}
-          onDelete={async (id) => {
+          })}
+          onDelete={(id) => runGuarded(async () => {
             const ok = await requestConfirm({
               title: 'Delete Promotion',
               message: 'Delete This Promotion? This Action Cannot Be Undone.',
@@ -149,8 +169,9 @@ export default function PromotionEditorModal({
             } catch (error) {
               setToast({ type: 'error', text: error?.message || 'Failed To Delete Promotion. Please Try Again.' });
             }
-          }}
+          })}
           onClose={() => {
+            if (saving) return;
             setShowEditModal(false);
             setEditingPromo(null);
           }}
