@@ -171,18 +171,26 @@ function writeTvStore(store) {
 export function setTvCredential({ token, device_id, venue_id, device_name = '', expires_at = null, source = 'tv_pair' }) {
   if (typeof token !== 'string' || !token.trim() || !device_id) return false;
   const cleanId = String(device_id).trim();
+  const cleanVenue = venue_id !== undefined && venue_id !== null ? String(venue_id) : '';
   const store = readTvStore();
   store.byId[cleanId] = {
     token: token.trim(),
     source: source === 'tv_short' ? 'tv_short' : 'tv_pair',
     device_id: cleanId,
-    venue_id: venue_id !== undefined && venue_id !== null ? String(venue_id) : '',
+    venue_id: cleanVenue,
     device_name: typeof device_name === 'string' ? device_name.trim() : '',
     expires_at: expires_at || null,
     stored_at: new Date().toISOString(),
   };
   store.active = cleanId;
   writeTvStore(store);
+  // Clear any older room-scoped `/tv` kiosk credential for this venue on
+  // dedicated `/commander/displays/pair` (`tv_pair`) pairings so a stale legacy
+  // token can never shadow the newly stored TV token (while keeping `tv_short`
+  // renewal compatibility intact).
+  if (cleanVenue && source !== 'tv_short') {
+    clearDeviceCredential(cleanVenue, null);
+  }
   return getTvCredential(cleanId)?.token === token.trim();
 }
 

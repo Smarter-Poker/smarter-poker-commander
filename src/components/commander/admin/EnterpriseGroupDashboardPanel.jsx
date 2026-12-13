@@ -349,6 +349,7 @@ export default function EnterpriseGroupDashboardPanel({
               <option value="daily_drop">Sort By Daily Drop</option>
               <option value="active_tables">Sort By Active Tables</option>
               <option value="waitlist_count">Sort By Waitlist</option>
+              <option value="online_tvs">Sort By TVs Online</option>
               <option value="venue_name">Sort By Property Name</option>
             </select>
           </div>
@@ -450,9 +451,11 @@ export default function EnterpriseGroupDashboardPanel({
                               <span
                                 key={al.code}
                                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
-                                  al.code === 'high_waitlist' || al.code === 'open_table_recommended'
-                                    ? 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'
-                                    : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                                  al.code === 'tv_offline'
+                                    ? 'bg-[#2A0A0A] border-[#DC2626]/60 text-[#FCA5A5]'
+                                    : (al.code === 'high_waitlist' || al.code === 'open_table_recommended' || al.code === 'tv_degraded')
+                                      ? 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'
+                                      : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                                 }`}
                               >
                                 <AlertTriangle className="w-3 h-3" />

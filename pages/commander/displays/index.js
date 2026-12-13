@@ -696,17 +696,24 @@ export default function DisplayManagement() {
     if (!focusDeviceParam || devices.length === 0) return;
     const match = devices.find((d) => d.device_id === focusDeviceParam);
     if (!match) return;
+    setSelectedZoneFilter('');
     setHighlightedDeviceId(match.device_id);
     if (typeof document !== 'undefined') {
-      const el = document.getElementById(`tv-card-${match.device_id}`);
-      if (el && typeof el.scrollIntoView === 'function') {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
+      requestAnimationFrame(() => {
+        const el = document.getElementById(`tv-card-${match.device_id}`);
+        if (el && typeof el.scrollIntoView === 'function') {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      });
     }
   }, [focusDeviceParam, devices]);
 
   const handleSaveTvAutomation = async (patch) => {
     if (!venueId || savingAutomation) return;
+    if (staffRole && !SUPERVISOR_ROLES.includes(staffRole)) {
+      setToast({ type: 'error', text: 'Owner, Manager, Or Floor Role Required For Room-Wide TV Controls' });
+      return;
+    }
     const next = { ...tvAutomation, ...patch };
     setSavingAutomation(true);
     try {
@@ -1592,7 +1599,8 @@ export default function DisplayManagement() {
                 <div className="flex flex-wrap items-center gap-2">
                   <SatinChip
                     selected={tvAutomation.auto_dim_when_room_closed}
-                    disabled={!venueId || savingAutomation}
+                    disabled={!venueId || savingAutomation || !canOperateTakeovers}
+                    title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                     data-testid="tv-auto-dim-closed-chip"
                     onClick={() => handleSaveTvAutomation({ auto_dim_when_room_closed: !tvAutomation.auto_dim_when_room_closed })}
                     className="min-h-[38px] px-3 text-xs font-semibold"
@@ -1601,7 +1609,8 @@ export default function DisplayManagement() {
                   </SatinChip>
                   <SatinChip
                     selected={tvAutomation.auto_high_hand_takeover}
-                    disabled={!venueId || savingAutomation}
+                    disabled={!venueId || savingAutomation || !canOperateTakeovers}
+                    title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                     data-testid="tv-auto-hh-takeover-chip"
                     onClick={() => handleSaveTvAutomation({ auto_high_hand_takeover: !tvAutomation.auto_high_hand_takeover })}
                     className="min-h-[38px] px-3 text-xs font-semibold"
@@ -1613,7 +1622,8 @@ export default function DisplayManagement() {
                       aria-label="Auto High-Hand Takeover Zone"
                       data-testid="tv-auto-hh-zone-select"
                       value={tvAutomation.high_hand_takeover_zone}
-                      disabled={!venueId || savingAutomation}
+                      disabled={!venueId || savingAutomation || !canOperateTakeovers}
+                      title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                       onChange={(e) => handleSaveTvAutomation({ high_hand_takeover_zone: e.target.value })}
                       className="px-2.5 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-white min-h-[38px]"
                     >
@@ -1753,6 +1763,7 @@ export default function DisplayManagement() {
               onFocusDevice={focusDeviceCard}
               onReloadCanary={() => handleRemoteReloadAll({ canaryOnly: true })}
               onStaggeredReload={() => handleRemoteReloadAll({ staggerSeconds: 3 })}
+              canOperateReloads={canOperateTakeovers}
               busy={Boolean(takeoverBusy) || Boolean(updatingDeviceId)}
             />
           )}
