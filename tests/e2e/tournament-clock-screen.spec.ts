@@ -515,8 +515,29 @@ test('clock gallery and editor preview both scenes without writing the event or 
   await page.setViewportSize({width:850,height:1100});
   await page.goto('/commander/displays?filter=clock');
   const gallery = page.getByRole('region', {name:'Preset Gallery'});
-  await expect(gallery.locator('img[src$="/displays-filter-clock.webp"]')).toHaveCount(6);
-  await expect(page.locator('[data-header-art="training-goals-seal"]')).toBeVisible();
+  const artwork = gallery.locator('img[src$="/clock-studio.webp"]');
+  await expect(artwork).toHaveCount(6);
+  await expect(page.locator('[data-header-art="clock-studio"]')).toBeVisible();
+  await expect.poll(() => artwork.evaluateAll(images => images.every(img => (img as HTMLImageElement).naturalWidth > 0))).toBe(true);
+  await expect(gallery.getByRole('button',{name:'Royal Blue'})).toHaveAttribute('aria-pressed','true');
+  for (const width of [390, 1366, 850]) {
+    await page.setViewportSize({width, height:1100});
+    const layout = await gallery.evaluate(el => {
+      const cards = Array.from(el.querySelectorAll('[data-variant="card"]'));
+      const rects = cards.map(card => card.getBoundingClientRect());
+      const photos = cards.map(card => card.querySelector('img')!.getBoundingClientRect());
+      const tabs = el.querySelector('[role="group"]')!.getBoundingClientRect();
+      return {
+        columns: new Set(rects.map(r => Math.round(r.left))).size,
+        rows: new Set(rects.map(r => Math.round(r.top))).size,
+        covered: photos.every((photo,i) => photo.width >= rects[i].width - 6 && photo.height > rects[i].height * .55),
+        fullTabs: tabs.width > el.clientWidth * .85 && tabs.bottom < rects[0].top,
+        fits: el.scrollWidth <= el.clientWidth + 1 && rects.every(r => r.left >= 0 && r.right <= window.innerWidth + 1),
+      };
+    });
+    expect(layout, 'Two columns of full-width artwork at ' + width).toEqual({columns:2, rows:3, covered:true, fullTabs:true, fits:true});
+  }
+  await gallery.screenshot({path:(process.env.CLOCK_MATERIAL_SHOTS || 'test-results')+'/clock-gallery.png',animations:'disabled'});
   await gallery.getByRole('button',{name:'Royal Blue'}).click();
   await gallery.getByRole('button',{name:'Preview Clock'}).click();
   await expect(gallery.locator('[data-clock-board="premium"]')).toBeVisible();
@@ -527,6 +548,15 @@ test('clock gallery and editor preview both scenes without writing the event or 
   await expect(editor.getByLabel('Preset Name')).toHaveValue('Royal Blue');
   await editor.getByRole('button',{name:'Blind Level'}).click();
   await expect(editor.getByRole('timer')).toHaveText('15:00');
+  const rows = editor.locator('[data-tour="cs-colors"] button[aria-expanded="false"]');
+  await expect(rows).toHaveCount(4);
+  await expect(editor.locator('.sd-swatch-picker')).toHaveCount(0);
+  const order = await editor.evaluate(el => [
+    '#clock-preset-name', '[data-clock-board]', '[aria-label="Sample Scene"]',
+    '[aria-label="Preset Settings"]', '[data-tour="cs-colors"]', '[data-tour="cs-save"]',
+  ].map(selector => el.querySelector(selector)!.getBoundingClientRect().top));
+  expect(order.every((top,i) => i === 0 || top > order[i-1])).toBe(true);
+  await editor.screenshot({path:(process.env.CLOCK_MATERIAL_SHOTS || 'test-results')+'/clock-editor.png',animations:'disabled'});
   await editor.getByLabel('Preset Name').fill('Draft Only');
   await editor.getByRole('button',{name:'Reset',exact:true}).click();
   await expect(editor.getByLabel('Preset Name')).toHaveValue('Royal Blue');
@@ -557,7 +587,10 @@ test('Displays colors persist through the existing preset API and are used by th
     await expect(editor.getByLabel('Preset Name')).toHaveValue('Screen Theme');
   };
   await editSaved();
+  await editor.getByRole('button',{name:'Background',exact:true}).click();
   await editor.getByRole('button',{name:'Background: Deep Red',exact:true}).click();
+  await editor.getByRole('button',{name:'Accent And Level Info',exact:true}).click();
+  await expect(editor.locator('.sd-swatch-picker')).toHaveCount(1);
   await editor.getByRole('button',{name:'Accent And Level Info: Red',exact:true}).click();
   await editor.getByRole('button',{name:'Save Preset',exact:true}).click();
   await expect(page.getByText('Preset Saved.',{exact:true})).toBeVisible();
@@ -574,6 +607,7 @@ test('Displays colors persist through the existing preset API and are used by th
   }
   await page.reload();
   await editSaved();
+  await editor.getByRole('button',{name:'Background',exact:true}).click();
   await expect(editor.getByRole('button',{name:'Background: Deep Red',exact:true})).toHaveAttribute('aria-pressed','true');
   await page.goto('/commander/tournaments/'+a+'/clock-display');
   await expect(page.locator('[data-clock-board="premium"]')).toBeVisible();
