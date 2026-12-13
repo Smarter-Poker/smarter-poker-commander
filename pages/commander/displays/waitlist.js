@@ -1,3 +1,6 @@
+import { cashWaitlistProjection } from '../../../src/lib/commander/cashWaitlist';
+import VenueBrandMark from '../../../src/components/commander/displays/VenueBrandMark';
+import useVenueDisplayBrand from '../../../src/hooks/useVenueDisplayBrand';
 /**
  * Waitlist Player View - TV Display
  * /commander/displays/waitlist
@@ -130,6 +133,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
 
   const [tables, setTables] = useState([]);
   const [waitlists, setWaitlists] = useState([]);
+  const [cashExcludedKeys, setCashExcludedKeys] = useState([]);
   const [highHand, setHighHand] = useState(null);
   const [badBeatJackpot, setBadBeatJackpot] = useState(null);
   const [announcements, setAnnouncements] = useState([]);
@@ -169,6 +173,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     return () => clearInterval(t);
   }, []);
 
+  const publicBrand = useVenueDisplayBrand(pairedRead ? null : venueId);
   const [showNames, setShowNames] = useState(false);
   const [refreshMs, setRefreshMs] = useState(30000);
 
@@ -242,6 +247,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         if (String(payload.settings?.venue_profile?.id) !== String(vid)) throw new Error('Paired TV Venue Mismatch');
         if (payload.settings?.show_player_names_on_display !== true) setShowNames(false);
         setWaitlists(payload.waitlist); setTables(payload.tables);
+        setCashExcludedKeys(asArray(payload.excluded_game_keys));
         setAnnouncements(asArray(payload.announcements)); setPromotions(asArray(payload.promotions));
         setLastSuccessAt(new Date()); setFetchError(''); markGood();
         return;
@@ -377,17 +383,19 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     fetchSettings();
   }, { entities: ['settings'] });
 
+  const cashBoard = useMemo(() => cashWaitlistProjection({ tables, waitlist: waitlists, gameTypes: custom.gameTypes, excludedGameKeys: cashExcludedKeys }), [tables, waitlists, custom.gameTypes, cashExcludedKeys]);
+
   // Group & Sort Waitlist
   const waitlistByGame = useMemo(() => {
     const grouped = {};
-    if (Array.isArray(custom.gameTypes) && custom.gameTypes.length > 0) {
-      custom.gameTypes.forEach(label => {
+    if (cashBoard.gameTypes.length > 0) {
+      cashBoard.gameTypes.forEach(label => {
         const [type, ...stakes] = String(label).trim().split(/\s+/);
         const key = gameLabel(type, stakes.join(' '));
         if (!grouped[key]) grouped[key] = [];
       });
     }
-    tables.forEach(t => {
+    cashBoard.tables.forEach(t => {
       if (t.is_active === false || t.status === 'maintenance') return;
       const games = Array.isArray(t.commander_games) ? t.commander_games : [];
       const activeGame = games.find(g => g.status !== 'closed') || games[0];
@@ -397,7 +405,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       const key = gameLabel(gameType, stakes);
       if (!grouped[key]) grouped[key] = [];
     });
-    waitlists.filter(w => w.status === 'waiting' || w.status === 'called').forEach(w => {
+    cashBoard.waitlist.filter(w => w.status === 'waiting' || w.status === 'called').forEach(w => {
       const key = gameLabel(w.game_type || (w.stakes ? 'NLH' : 'Open'), w.stakes);
       if (!grouped[key]) grouped[key] = [];
       grouped[key].push(w);
@@ -413,16 +421,16 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       });
     });
     return grouped;
-  }, [custom.gameTypes, tables, waitlists]);
+  }, [cashBoard]);
 
-  const getTableNums = (label) => tables.filter(t => {
+  const getTableNums = (label) => cashBoard.tables.filter(t => {
     if (t.is_active === false || t.status === 'maintenance') return false;
     const games = asArray(t.commander_games);
     const active = games.find(g => g.status !== 'closed') || games[0];
     return gameLabel(t.game_type || active?.game_type, t.stakes || active?.stakes) === label;
   }).map(t => t.table_number).sort((a, b) => a - b);
 
-  const totalWaiting = waitlists.filter(w => w.status === 'waiting').length;
+  const totalWaiting = cashBoard.waitlist.filter(w => w.status === 'waiting').length;
   const gameEntries = Object.entries(waitlistByGame);
 
   const boardRef = useRef(null);
@@ -514,7 +522,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   };
 
   const nowMs = now ? now.getTime() : 0;
-  const activeCalls = waitlists.filter(entry => entry.status === 'called')
+  const activeCalls = cashBoard.waitlist.filter(entry => entry.status === 'called')
     .sort((a, b) => String(b.last_called_at || '').localeCompare(String(a.last_called_at || '')));
   const callIndex = useSlideIndex(activeCalls.length);
   const call = activeCalls[callIndex];
@@ -559,11 +567,12 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       >
         <header className={styles.header}>
           <div className={styles.identity}>
-            {isPreview && <button onClick={handleBack} aria-label="Back"><ArrowLeft size={18} /></button>}
-            {c.logoUrl ? <img src={c.logoUrl} alt="" className={styles.logo} /> : <Spade className={styles.spade} aria-hidden="true" />}
-            <span>{publicProfile?.name || staffRoomName || 'Poker Room'}</span>
+            <VenueBrandMark logo={publicProfile?.logo_url || publicBrand.logo_url} fallbackLogo={c.logoUrl}
+              name={publicProfile?.name || publicBrand.name || staffRoomName || 'Club Commander'} className={styles.logo} />
+            <span>{publicProfile?.name || publicBrand.name || staffRoomName || 'Club Commander'}</span>
           </div>
           <h1>Waiting List</h1>
+          {isPreview && <button onClick={handleBack} aria-label="Back"><ArrowLeft size={18} /></button>}
           <div className={styles.promos}>
             {highHand && <div><Trophy size={18} aria-hidden="true" /><span><small>Live High Hand</small>
               {stripPaidTag(highHand.hand_description || highHand.notes || '') || highHand.hand_rank}

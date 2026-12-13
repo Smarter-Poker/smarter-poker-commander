@@ -11,6 +11,7 @@
  * NO EMOJIS (per /no-emoji-commander)
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useFormExitGuard, useFormViewport } from '@smarter-poker/commander-shared/hooks/useFormExitGuard';
 import { useRouter } from 'next/router';
 import {
@@ -31,8 +32,12 @@ import { useConfirmAction } from '../../src/components/commander/shared/ConfirmM
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../src/lib/commander/apiShape';
 import { STANDARD_MEMBERSHIP_PERIODS, isEarnedRewardPlan } from '../../src/lib/commander/venueRewards';
-import { VenueRewardRules } from '../../src/components/commander/members/VenueRewards';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
+
+const VenueRewardRules = dynamic(
+  () => import('../../src/components/commander/members/VenueRewards').then((m) => m.VenueRewardRules),
+  { ssr: false }
+);
 
 const DEFAULT_TIER_ORDER = STANDARD_MEMBERSHIP_PERIODS;
 const ACCESS_LABELS = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
@@ -184,6 +189,7 @@ export default function MembershipPlansPage() {
   const [qrGraceDays, setQrGraceDays] = useState('7');
   const [qrReminderDays, setQrReminderDays] = useState('5');
   const [copiedPortal, setCopiedPortal] = useState(false);
+  const [rewardsActive, setRewardsActive] = useState(false);
 
   const initialEdit = useRef(null);
   const initialRevision = useRef(null);
@@ -573,7 +579,9 @@ export default function MembershipPlansPage() {
 
       <PageBar
         title="Membership Plans"
-        summary="Manage Daily, Weekly, Monthly, And Yearly Access, Custom Plans, And Earned Rewards."
+        summary={rewardsActive
+          ? 'Manage Daily, Weekly, Monthly, And Yearly Access, Custom Plans, And Earned Rewards.'
+          : 'Manage Daily, Weekly, Monthly, And Yearly Access And Custom Plans.'}
         status={`${activePlansCount} Active Plans · ${totalActiveSubscribers} Active Subscribers · ${autoRenewEnabledCount} Auto-Renew`}
         className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         innerClassName="max-w-4xl mx-auto"
@@ -604,7 +612,14 @@ export default function MembershipPlansPage() {
       </PageBar>
 
       <div className="mp-page">
-        {venueId && <VenueRewardRules key={venueId} venueId={venueId} />}
+        {venueId && (
+          <VenueRewardRules
+            key={venueId}
+            venueId={venueId}
+            hideUntilConfigured
+            onStatusChange={setRewardsActive}
+          />
+        )}
         {success && <div className="mp-toast ok" role="status">{success}</div>}
         {actionError && !editingId && !showCreateModal && (
           <div className="mp-toast err" role="alert">{actionError}</div>

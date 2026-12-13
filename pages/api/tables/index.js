@@ -128,6 +128,7 @@ async function handleGet(req, res, staff) {
             id,
             game_type,
             stakes,
+            table_id,
             status,
             current_players,
             test_batch:settings->>test_batch,
