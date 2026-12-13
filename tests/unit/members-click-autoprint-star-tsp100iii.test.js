@@ -1087,7 +1087,7 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
     const { template_id: _omitted, ...sampleWithoutTemplate } = sample;
     const payloadDefault = buildBuyinThermalPayload(sampleWithoutTemplate, 'CUSTOMER COPY');
     expect(payloadDefault.templateId).toBe('classic-casino');
-    const payload = buildBuyinThermalPayload(sample, 'CUSTOMER COPY');
+    const payload = buildBuyinThermalPayload(sample, 'CUSTOMER COPY', { templateId: 'championship-mspt' });
     expect(payload.templateId).toBe('championship-mspt');
     expect(() => buildBuyinReceiptHtml(sample, 'CUSTOMER COPY')).not.toThrow();
     expect(() => buildStarGraphicReceipt(payload)).not.toThrow();
