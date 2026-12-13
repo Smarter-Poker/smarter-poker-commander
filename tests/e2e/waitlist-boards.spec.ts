@@ -178,8 +178,13 @@ test('desk search finds namesakes across all games and sources on a phone', asyn
   const called = { ...entry('called', 'Jordan Lake', games[4], 1, 'called'), player_phone: '(555) 010-3344' };
   await room(page, context, baseURL, [entry('ahead', 'Alex', games[0], 1), first, called]);
   await page.goto('/commander/waitlist/desk');
+  const controls = page.getByRole('group', { name: 'Waitlist Controls' });
+  await expect(controls.getByRole('button')).toHaveText(['Add Game', 'Add Player', 'Table Change', 'More']);
   const filter = page.getByRole('combobox', { name: 'Source filter' });
+  await expect(filter).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add Player', exact: true }).click();
   await filter.selectOption('table_change');
+  await page.getByRole('button', { name: 'Close Modal' }).click();
   const search = page.getByRole('searchbox', { name: 'Search Waitlist Players' });
   await search.fill('Jordan');
   const firstGame = page.getByRole('region', { name: games[0], exact: true });
@@ -192,7 +197,9 @@ test('desk search finds namesakes across all games and sources on a phone', asyn
   await expect(secondGame).toBeVisible();
   await expect(firstGame).toHaveCount(0);
   await search.fill('');
+  await page.getByRole('button', { name: 'Add Player', exact: true }).click();
   await expect(filter).toHaveValue('table_change');
+  await page.getByRole('button', { name: 'Close Modal' }).click();
   await expect(page.getByText('No Players Match This Filter')).toBeVisible();
 });
 
@@ -211,10 +218,14 @@ test('a narrow desk holds its selected game through a rotation interval', async 
   await search.fill('Birch');
   await expect(page.getByRole('region', { name: 'PLO 2/5', exact: true })).toContainText('Taylor Birch');
   await search.fill('');
+  await page.getByRole('button', { name: 'Add Player', exact: true }).click();
   await page.getByRole('combobox', { name: 'Source filter' }).selectOption('table_change');
+  await page.getByRole('button', { name: 'Close Modal' }).click();
   await expect(selector.locator('option')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Add Player', exact: true }).click();
   await page.getByRole('combobox', { name: 'Source filter' }).selectOption('all');
-  await page.getByRole('button', { name: 'Table changes (2)' }).click();
+  await page.getByRole('button', { name: 'Close Modal' }).click();
+  await page.getByRole('button', { name: 'Table Change', exact: true }).click();
   const drawer = page.getByRole('dialog', { name: 'Table Change Queue' });
   await expect(drawer).toContainText('Taylor Birch');
   await expect(drawer).toContainText('Riley North');
@@ -511,7 +522,7 @@ test('the desk reads text outcomes across reloads, retries a failed text once, a
   expect(writes).toEqual(['retry-text', 'seat']);
 });
 
-test('desk uses venue deadlines, retains last update through an outage and refreshes on return', async ({ page, context, baseURL }) => {
+test('desk uses venue deadlines, warns through an outage and refreshes on return', async ({ page, context, baseURL }) => {
   await room(page, context, baseURL);
   const now = new Date();
   await page.clock.install({ time: now });
@@ -531,8 +542,7 @@ test('desk uses venue deadlines, retains last update through an outage and refre
   });
   await page.goto('/commander/waitlist/desk');
   const last = page.getByRole('status').filter({ hasText: 'Last Update' }).locator('time');
-  await expect(last).toBeVisible();
-  const confirmedAt = await last.getAttribute('datetime');
+  await expect(last).toHaveCount(0);
   await expect(page.getByText('Check In By', { exact: false })).toHaveAttribute('datetime', deadline);
   await page.getByRole('button', { name: 'Add Player', exact: true }).click();
   const form = page.getByRole('dialog', { name: 'Add Player To Waitlist' });
@@ -544,12 +554,12 @@ test('desk uses venue deadlines, retains last update through an outage and refre
   await expect(page.getByRole('button', { name: 'Seat Call Hold' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Call Phone Guest' })).toHaveCount(0);
   await expect(page.getByText(/Updates Paused/)).toBeVisible();
-  expect(await last.getAttribute('datetime')).toBe(confirmedAt);
+  await expect(last).toHaveCount(0);
   available = true;
   expired = true;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect(page.getByText(/Updates Paused/)).toHaveCount(0);
-  await expect(last).not.toHaveAttribute('datetime', confirmedAt!);
+  await expect(page.getByText('Check In By', { exact: false })).toHaveCount(0);
   expect(mutations).toEqual([]);
 });
 
@@ -1195,13 +1205,12 @@ test('desk add game reports partial table failure and retries only unfinished se
     return route.fallback();
   });
   await page.goto('/commander/waitlist/desk');
-  await page.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('button', { name: 'Add Game', exact: true }).click();
   await page.getByPlaceholder('NLH, PLO, Etc.').fill('Omaha');
   await page.getByPlaceholder('$1/$3, $2/$5, Etc.').fill('3/6');
   const table = page.getByPlaceholder('Table Number', { exact: true });
   await table.fill('1.5');
-  const add = page.getByRole('button', { name: 'Add Game', exact: true });
+  const add = page.locator('.wl-dialogs').getByRole('button', { name: 'Add Game', exact: true });
   await expect(add).toHaveCSS('box-shadow', /inset/);
   await expect(add).toHaveCSS('box-shadow', /rgba?\([^)]+\) 0px [1-9][\d.]*px [\d.]+px [\d.]+px(?:,|$)/);
   await add.click();

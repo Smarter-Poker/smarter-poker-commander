@@ -47,6 +47,7 @@ import {
   resolveTvOrientation,
 } from '../../../../src/lib/commander/displayPrefs';
 import { confirmedClock } from '../../../../src/lib/commander/clockScreenStatus';
+import { updateServerClockOffset } from '../../../../src/lib/commander/tvClockSync';
 import { announceBlindLevelChange } from '../../../../src/lib/commander/offlineBlindAudio';
 import DisplayAccessibilityBar from '../../../../src/components/commander/displays/DisplayAccessibilityBar';
 import { isFullscreenActive, requestElementFullscreen } from '../../../../src/lib/commander/tvViewportFit';
@@ -645,6 +646,7 @@ export default function ClockDisplay() {
       if (drift) {
         serverOffsetRef.current = drift.offsetMs;
         setServerOffsetMs(drift.offsetMs);
+        updateServerClockOffset(effectiveReqStart, rawServerNow, reqEndMs);
       }
 
       if (Number.isFinite(cs.remaining_seconds) && (cs.remaining_seconds > 0 || (cs.remaining_seconds === 0 && cs.status !== 'not_started'))) {

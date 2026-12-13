@@ -113,7 +113,24 @@ export default function useClubBranding() {
     setIsLoading(false);
   }, []);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    refresh();
+    if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return undefined;
+    let bc = null;
+    try {
+      bc = new BroadcastChannel('commander-sync');
+      bc.onmessage = (event) => {
+        const msg = event?.data;
+        if (msg && msg.type === 'data-changed' && msg.entity === 'settings') {
+          try { localStorage.removeItem(CACHE_KEY); } catch { /* ignore */ }
+          refresh();
+        }
+      };
+    } catch { /* ignore */ }
+    return () => {
+      try { bc?.close(); } catch { /* ignore */ }
+    };
+  }, [refresh]);
 
   // Expose a manual refresh for after logo upload
   const invalidateCache = useCallback(() => {

@@ -13,7 +13,7 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
-import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
+import { resolveFloorCaller, renewTvHeartbeatCredential } from '../../../../src/lib/commander/deviceCredential';
 import { isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { sanitizeTvTelemetry } from '../../../../src/lib/commander/displayPrefs';
@@ -177,8 +177,10 @@ export default async function handler(req, res) {
       }
 
       // Minimum the screen needs - no config, no rotation settings.
+      const credentialRenewal = await renewTvHeartbeatCredential(req, caller, deviceId, getSupabase());
       return res.status(200).json({
         success: true,
+        ...(credentialRenewal ? { credential_renewal: credentialRenewal } : {}),
         timestamp: now,
         reload_requested_at: reloadRequestedAt,
       });
