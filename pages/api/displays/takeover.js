@@ -25,6 +25,8 @@ import {
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
 import { isTvDevice, standardFor } from '../../../src/lib/commander/tvSchedule';
+import { normalizeTvZone, matchesTvZone } from '../../../src/lib/commander/tvZones';
+import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 import { runInBatches } from '../../../src/lib/commander/batchAsync';
 
 const VALID_KINDS = ['high_hand', 'bbj', 'break', 'announcement'];
@@ -95,6 +97,7 @@ function resolveActiveTakeover(dedicatedRead, rawTakeover, prevReloadNonce) {
       duration_seconds: Number(sameMirror?.duration_seconds) || computedDuration,
       expires_at: latest.expires_at,
       triggered_at: latest.created_at || sameMirror?.triggered_at || null,
+      target_zone: sameMirror?.target_zone || null,
       reload_nonce: prevReloadNonce,
     };
   }
@@ -195,6 +198,7 @@ function getUnexpiredTakeover(raw) {
     duration_seconds: Number(raw.duration_seconds) || DEFAULT_DURATION_SECONDS,
     expires_at: raw.expires_at,
     triggered_at: raw.triggered_at || null,
+    target_zone: raw.target_zone || null,
     reload_nonce: raw.reload_nonce ? String(raw.reload_nonce) : null,
   };
 }
@@ -573,6 +577,16 @@ export default async function handler(req, res) {
 
       const durationSeconds = Math.round(rawDuration);
       const expiresAt = new Date(nowMs + durationSeconds * 1000).toISOString();
+      const rawZone = body.target_zone ?? body.zone;
+      const cleanTargetZone = rawZone !== undefined && rawZone !== null && rawZone !== ''
+        ? normalizeTvZone(rawZone)
+        : '';
+      if (cleanTargetZone === null) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid Target TV Zone',
+        });
+      }
 
       const activeTakeover = {
         id: crypto.randomUUID(),
@@ -583,6 +597,7 @@ export default async function handler(req, res) {
         duration_seconds: durationSeconds,
         expires_at: expiresAt,
         triggered_at: nowIso,
+        target_zone: cleanTargetZone || null,
         reload_nonce: prevReloadNonce,
       };
 
@@ -629,6 +644,7 @@ export default async function handler(req, res) {
             amount: cleanAmount,
             duration_seconds: durationSeconds,
             expires_at: expiresAt,
+            target_zone: cleanTargetZone || null,
           },
         });
         if (logInsertErr) {
@@ -717,6 +733,102 @@ export default async function handler(req, res) {
 
     if (action === 'reload_all') {
       const nextNonce = String(nowMs);
+      const rawZone = body.target_zone ?? body.zone;
+      const cleanZone = rawZone !== undefined && rawZone !== null && rawZone !== ''
+        ? normalizeTvZone(rawZone)
+        : '';
+      if (cleanZone === null) {
+        return res.status(400).json({ success: false, error: 'Invalid Target TV Zone' });
+      }
+      const canaryOnly = body.canary_only === true;
+      const rawStagger = body.stagger_seconds;
+      const staggerSeconds = rawStagger !== undefined && rawStagger !== null && rawStagger !== ''
+        ? Math.max(0, Math.min(30, Math.round(Number(rawStagger) || 0)))
+        : 0;
+
+      // Targeted (zone / canary-only) or staggered rolling reloads stamp per-TV
+      // reload_requested_at + deterministic reload_delay_ms so non-targeted TVs
+      // stay untouched and large TV walls never storm the origin simultaneously.
+      if (cleanZone || canaryOnly || staggerSeconds > 0) {
+        const { data: rows, error: listErr } = await supabase
+          .from('commander_table_displays')
+          .select('device_id, device_name, device_type, config, venue_id')
+          .eq('venue_id', venue_id)
+          .limit(200);
+        if (listErr) {
+          console.warn('TV targeted reload list error:', listErr);
+          return res.status(500).json({ success: false, error: 'Failed To Load Displays For Remote Reload' });
+        }
+        const targets = (rows || [])
+          .filter((d) => !isInternalPairingRow(d) && isTvDevice(d))
+          .filter((d) => (!cleanZone || matchesTvZone(d, cleanZone)))
+          .filter((d) => (!canaryOnly || d?.config?.is_canary === true));
+
+        const results = await runInBatches(
+          targets.map((dev, idx) => ({ dev, delayMs: idx * staggerSeconds * 1000 })),
+          10,
+          async ({ dev, delayMs }) => {
+            const cfg = dev.config && typeof dev.config === 'object' && !Array.isArray(dev.config)
+              ? { ...dev.config }
+              : {};
+            cfg.force_reload_nonce = nowMs;
+            cfg.reload_requested_at = nowIso;
+            cfg.reload_delay_ms = delayMs;
+            const { data: updated, error: upErr } = await supabase
+              .from('commander_table_displays')
+              .update({ config: cfg })
+              .eq('device_id', dev.device_id)
+              .eq('venue_id', venue_id)
+              .select('device_id')
+              .maybeSingle();
+            return {
+              device_id: dev.device_id,
+              device_name: dev.device_name || dev.device_id,
+              delay_ms: delayMs,
+              ok: !upErr && Boolean(updated),
+            };
+          }
+        );
+
+        try {
+          const { error: logInsertErr } = await supabase.from('commander_activity_log').insert({
+            venue_id,
+            event_type: 'tv_fleet_reload',
+            message: canaryOnly
+              ? 'Canary TV Remote Reload Sent'
+              : (cleanZone ? `Remote Reload Sent To Zone: ${cleanZone}` : 'Staggered Rolling Reload Sent To Room TVs'),
+            detail: `${results.filter((r) => r.ok).length} Of ${results.length} TVs Scheduled (${staggerSeconds}s Stagger)`,
+            actor_id: staff.id || null,
+            actor_name: actor,
+            metadata: {
+              reload_nonce: nextNonce,
+              target_zone: cleanZone || null,
+              canary_only: canaryOnly,
+              stagger_seconds: staggerSeconds,
+              targeted_count: results.length,
+              triggered_at: nowIso,
+            },
+          });
+          if (logInsertErr) {
+            console.warn('TV targeted reload activity log insert warning:', logInsertErr?.message || logInsertErr);
+          }
+        } catch (logErr) {
+          console.warn('TV targeted reload activity log warning:', logErr?.message || logErr);
+        }
+
+        return res.status(200).json({
+          success: true,
+          data: {
+            active_takeover: getUnexpiredTakeover(rawTakeover),
+            reload_nonce: nextNonce,
+            target_zone: cleanZone || null,
+            canary_only: canaryOnly,
+            stagger_seconds: staggerSeconds,
+            devices: results,
+          },
+        });
+      }
+
       const existingActive = getUnexpiredTakeover(rawTakeover);
       const nextTakeover = existingActive
         ? { ...existingActive, reload_nonce: nextNonce }
@@ -773,32 +885,41 @@ export default async function handler(req, res) {
     }
 
     if (action === 'reset_all_tvs') {
-      let takeoverIdToExpire = rawTakeover?.id || null;
-      if (!takeoverIdToExpire) {
-        const latestSql = await readDedicatedRows(supabase, 'display_takeovers', venue_id, { limit: 5 });
-        if (latestSql.available && latestSql.rows.length > 0) {
-          const nonEmergency = latestSql.rows.find((r) => String(r?.priority || '').toLowerCase() !== 'emergency');
-          takeoverIdToExpire = nonEmergency?.id || null;
-        }
-      }
-      if (takeoverIdToExpire) {
-        await updateDedicatedRow(supabase, 'display_takeovers', takeoverIdToExpire, venue_id, {
-          expires_at: nowIso,
-        });
+      const rawResetZone = body.target_zone ?? body.zone;
+      const cleanResetZone = rawResetZone !== undefined && rawResetZone !== null && rawResetZone !== ''
+        ? normalizeTvZone(rawResetZone)
+        : '';
+      if (cleanResetZone === null) {
+        return res.status(400).json({ success: false, error: 'Invalid Target TV Zone' });
       }
       const nextNonce = String(nowMs);
-      const { error: clearErr } = await setDeskKey(supabase, {
-        venueId: venue_id,
-        path: ['tc_config', 'tv_takeover'],
-        value: {
-          id: null, kind: null, headline: '', subtext: '', amount: '',
-          duration_seconds: 0, expires_at: null, triggered_at: null, reload_nonce: nextNonce,
-        },
-        updatedBy: staff.id || null,
-      });
-      if (clearErr) {
-        console.warn('TV reset clear upsert error:', clearErr);
-        return res.status(500).json({ success: false, error: 'Failed To Clear The Active Takeover. No TV Was Changed.' });
+      if (!cleanResetZone) {
+        let takeoverIdToExpire = rawTakeover?.id || null;
+        if (!takeoverIdToExpire) {
+          const latestSql = await readDedicatedRows(supabase, 'display_takeovers', venue_id, { limit: 5 });
+          if (latestSql.available && latestSql.rows.length > 0) {
+            const nonEmergency = latestSql.rows.find((r) => String(r?.priority || '').toLowerCase() !== 'emergency');
+            takeoverIdToExpire = nonEmergency?.id || null;
+          }
+        }
+        if (takeoverIdToExpire) {
+          await updateDedicatedRow(supabase, 'display_takeovers', takeoverIdToExpire, venue_id, {
+            expires_at: nowIso,
+          });
+        }
+        const { error: clearErr } = await setDeskKey(supabase, {
+          venueId: venue_id,
+          path: ['tc_config', 'tv_takeover'],
+          value: {
+            id: null, kind: null, headline: '', subtext: '', amount: '',
+            duration_seconds: 0, expires_at: null, triggered_at: null, reload_nonce: nextNonce,
+          },
+          updatedBy: staff.id || null,
+        });
+        if (clearErr) {
+          console.warn('TV reset clear upsert error:', clearErr);
+          return res.status(500).json({ success: false, error: 'Failed To Clear The Active Takeover. No TV Was Changed.' });
+        }
       }
 
       const { data: rows, error: listErr } = await supabase
@@ -811,7 +932,9 @@ export default async function handler(req, res) {
         return res.status(500).json({ success: false, error: 'Takeover Cleared, But The TV List Could Not Be Read' });
       }
 
-      const tvDevices = (rows || []).filter(isTvDevice);
+      const tvDevices = (rows || [])
+        .filter((d) => !isInternalPairingRow(d) && isTvDevice(d))
+        .filter((d) => (!cleanResetZone || matchesTvZone(d, cleanResetZone)));
       const results = await runInBatches(tvDevices, 10, async (dev) => {
         const std = standardFor(dev);
         const cfg = dev.config && typeof dev.config === 'object' && !Array.isArray(dev.config) ? { ...dev.config } : null;

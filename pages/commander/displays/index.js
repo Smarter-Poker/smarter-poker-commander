@@ -35,7 +35,8 @@ import useVenueTimeZone from '../../../src/hooks/useVenueTimeZone';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { MANAGER_ROLES, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
-import { tvVersionStatus, isTvVersionOutdated, saveDisplayPrefs } from '../../../src/lib/commander/displayPrefs';
+import { tvVersionStatus, isTvVersionOutdated, saveDisplayPrefs, classifyTvHealth } from '../../../src/lib/commander/displayPrefs';
+import { STANDARD_TV_ZONES, deviceZoneOf, tvZoneLabel } from '../../../src/lib/commander/tvZones';
 import { BILINGUAL_TV_OPTIONS, normalizeBilingualTvMode } from '../../../src/lib/commander/tvBilingual';
 import { COMMANDER_HEALTH_PATH, extractVerifiedHealthVersion } from '../../../src/lib/commander/versionSkew';
 import { broadcastTvSignal } from '../../../src/lib/commander/tvRealtime';
@@ -44,6 +45,14 @@ import PublicEmbedSnippetCard from '../../../src/components/commander/displays/P
 
 const TvAudioProfileEditor = dynamic(
   () => import('../../../src/components/commander/displays/TvAudioProfileEditor'),
+  { ssr: false }
+);
+const TvWallGridOverview = dynamic(
+  () => import('../../../src/components/commander/displays/TvWallGridOverview'),
+  { ssr: false }
+);
+const TvCardPhaseBControls = dynamic(
+  () => import('../../../src/components/commander/displays/TvCardPhaseBControls'),
   { ssr: false }
 );
 
@@ -193,6 +202,8 @@ export default function DisplayManagement() {
   const [showPairForm, setShowPairForm] = useState(false);
   const [pairTargetDevice, setPairTargetDevice] = useState(null);
   const [updatingDeviceId, setUpdatingDeviceId] = useState(null);
+  const [selectedZoneFilter, setSelectedZoneFilter] = useState('');
+  const [takeoverTargetZone, setTakeoverTargetZone] = useState('');
   // Lane 2 (2026-12-11): Send To TV, Reset All TVs, Save As Standard.
   const timeZone = useVenueTimeZone();
   const [staffRole, setStaffRole] = useState(null);
@@ -373,6 +384,7 @@ export default function DisplayManagement() {
           subtext,
           amount,
           duration_seconds,
+          ...(takeoverTargetZone ? { target_zone: takeoverTargetZone } : {}),
         }),
       });
       const json = await res.json().catch(() => null);
@@ -382,8 +394,13 @@ export default function DisplayManagement() {
         const td = apiData(json);
         setActiveTakeover(td.active_takeover || null);
         broadcastChange('displays');
-        broadcastTvSignal(venueId, 'takeover', { kind, headline });
-        setToast({ type: 'success', text: `Room-Wide Takeover Sent: ${headline}` });
+        broadcastTvSignal(venueId, 'takeover', { kind, headline, ...(takeoverTargetZone ? { target_zone: takeoverTargetZone } : {}) });
+        setToast({
+          type: 'success',
+          text: takeoverTargetZone
+            ? `Zone Takeover Sent (${tvZoneLabel(takeoverTargetZone)}): ${headline}`
+            : `Room-Wide Takeover Sent: ${headline}`,
+        });
         return true;
       }
     } catch {
@@ -438,22 +455,40 @@ export default function DisplayManagement() {
     }
   };
 
-  const handleRemoteReloadAll = async () => {
+  const handleRemoteReloadAll = async ({ canaryOnly = false, staggerSeconds = 0 } = {}) => {
     if (!venueId) return;
     setTakeoverBusy('reload_all');
     try {
+      const targetZone = canaryOnly ? '' : takeoverTargetZone;
       const res = await commanderFetch('/api/commander/displays/takeover', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId, action: 'reload_all' }),
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'reload_all',
+          ...(targetZone ? { target_zone: targetZone } : {}),
+          ...(canaryOnly ? { canary_only: true } : {}),
+          ...(staggerSeconds > 0 ? { stagger_seconds: staggerSeconds } : {}),
+        }),
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
         setToast({ type: 'error', text: extractError(json, 'Failed To Reload Displays') });
       } else {
         broadcastChange('displays');
-        broadcastTvSignal(venueId, 'force_reload', { all: true });
-        setToast({ type: 'success', text: 'Remote Reload Signal Sent To All Displays' });
+        broadcastTvSignal(venueId, 'force_reload', {
+          all: !targetZone && !canaryOnly,
+          ...(targetZone ? { target_zone: targetZone } : {}),
+          ...(canaryOnly ? { canary_only: true } : {}),
+        });
+        setToast({
+          type: 'success',
+          text: canaryOnly
+            ? 'Canary TV Reload Signal Sent'
+            : (staggerSeconds > 0
+                ? 'Rolling Reload Scheduled Across Room TVs'
+                : (targetZone ? `Remote Reload Sent To Zone: ${tvZoneLabel(targetZone)}` : 'Remote Reload Signal Sent To All Displays')),
+        });
       }
     } catch {
       setToast({ type: 'error', text: 'Network Error Sending Remote Reload' });
@@ -653,6 +688,70 @@ export default function DisplayManagement() {
     );
   };
 
+  const handleCalibrateTv = async (dev) => {
+    await handleUpdateDeviceConfig(
+      dev.device_id,
+      { action: 'calibration_grid' },
+      `Overscan Grid Sent To ${dev.device_name || dev.device_id}`
+    );
+    if (venueId) {
+      broadcastTvSignal(venueId, 'calibrate', {
+        device_id: dev.device_id,
+        device_name: dev.device_name || dev.device_id,
+        duration_ms: 20000,
+      });
+    }
+  };
+
+  const handleTestAudioTv = async (dev) => {
+    await handleUpdateDeviceConfig(
+      dev.device_id,
+      { action: 'test_audio' },
+      `Audio Test Chime Sent To ${dev.device_name || dev.device_id}`
+    );
+    if (venueId) {
+      broadcastTvSignal(venueId, 'test_audio', {
+        device_id: dev.device_id,
+        device_name: dev.device_name || dev.device_id,
+      });
+    }
+  };
+
+  const handleHardRepairTv = async (dev) => {
+    const ok = await requestConfirm({
+      title: 'Hard Repair TV Cache',
+      message: `Purge Cached Assets And Reload ${dev.device_name || dev.device_id}? Its Signed TV Pairing Credential Stays Saved.`,
+      confirmLabel: 'Hard Repair TV',
+      destructive: true,
+    });
+    if (!ok) return;
+    await handleUpdateDeviceConfig(
+      dev.device_id,
+      { action: 'hard_repair' },
+      `Hard Repair Sent To ${dev.device_name || dev.device_id}`
+    );
+    if (venueId) {
+      broadcastTvSignal(venueId, 'hard_repair', { device_id: dev.device_id });
+    }
+  };
+
+  const handleCloneFromTv = async (targetDev, sourceDeviceId) => {
+    const srcDev = devices.find((d) => d.device_id === sourceDeviceId);
+    await handleUpdateDeviceConfig(
+      targetDev.device_id,
+      { action: 'clone_from', source_device_id: sourceDeviceId },
+      `Cloned Settings From ${srcDev?.device_name || sourceDeviceId} To ${targetDev.device_name || targetDev.device_id}`
+    );
+  };
+
+  const focusDeviceCard = (deviceId) => {
+    if (typeof document === 'undefined' || !deviceId) return;
+    const el = document.getElementById(`tv-card-${deviceId}`);
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  };
+
   // A schedule save answers its own editor (inline result) as well as a toast.
   const patchDeviceQuiet = async (deviceId, updates) => {
     try {
@@ -737,7 +836,11 @@ export default function DisplayManagement() {
       const res = await commanderFetch('/api/commander/displays/takeover', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId, action: 'reset_all_tvs' }),
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'reset_all_tvs',
+          ...(takeoverTargetZone ? { target_zone: takeoverTargetZone } : {}),
+        }),
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
@@ -965,6 +1068,23 @@ export default function DisplayManagement() {
               )}
             </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+              <label htmlFor="takeover-target-zone-select" className="text-xs font-semibold text-[#BDD0E2]">
+                Target TV Zone
+              </label>
+              <select
+                id="takeover-target-zone-select"
+                data-testid="takeover-target-zone-select"
+                value={takeoverTargetZone}
+                onChange={(e) => setTakeoverTargetZone(e.target.value)}
+                className="px-2.5 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-white"
+              >
+                <option value="">All Room TVs</option>
+                {STANDARD_TV_ZONES.map((z) => (
+                  <option key={z.value} value={z.value}>{z.label}</option>
+                ))}
+              </select>
+            </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <SatinButton variant="primary"
                 type="button"
@@ -1151,7 +1271,7 @@ export default function DisplayManagement() {
               <SatinButton variant="primary"
                 type="button"
                 disabled={Boolean(takeoverBusy) || !venueId}
-                onClick={handleRemoteReloadAll}
+                onClick={() => handleRemoteReloadAll()}
                 className="px-3.5 py-2 rounded-lg hover:bg-[#1054AE] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
               >
                 <RotateCw className={`w-4 h-4 ${takeoverBusy === 'reload_all' ? 'animate-spin' : ''}`} />
@@ -1411,6 +1531,20 @@ export default function DisplayManagement() {
             />
           )}
 
+          {devices.length > 0 && (
+            <TvWallGridOverview
+              devices={devices}
+              serverVersion={serverVersion}
+              selectedZone={selectedZoneFilter}
+              onSelectZone={setSelectedZoneFilter}
+              onIdentify={handleIdentifyTv}
+              onFocusDevice={focusDeviceCard}
+              onReloadCanary={() => handleRemoteReloadAll({ canaryOnly: true })}
+              onStaggeredReload={() => handleRemoteReloadAll({ staggerSeconds: 3 })}
+              busy={Boolean(takeoverBusy) || Boolean(updatingDeviceId)}
+            />
+          )}
+
           {loading && devices.length === 0 ? (
             <p role="status" className="text-sm text-[#BDD0E2]">Loading Devices</p>
           ) : screenFeed.unavailable && devices.length === 0 ? (
@@ -1428,7 +1562,13 @@ export default function DisplayManagement() {
           ) : (
             <div className="space-y-2">
               {screenFeed.unavailable && <p role="status" className="text-sm text-[#BDD0E2]">Device Status Unavailable. Showing Last Known Status.</p>}
-              {devices.map(dev => {
+              {devices
+                .filter((dev) => {
+                  if (!selectedZoneFilter) return true;
+                  const z = deviceZoneOf(dev);
+                  return selectedZoneFilter === '__unassigned__' ? !z : z === selectedZoneFilter;
+                })
+                .map(dev => {
                 const isBusy = Boolean(updatingDeviceId);
                 const isTv = ['tv', 'monitor', 'projector'].includes(dev.device_type);
                 const screens = asArray(dev.rotation_screens);
@@ -1445,20 +1585,51 @@ export default function DisplayManagement() {
                 const shortSha = reportedSha ? String(reportedSha).slice(0, 8) : '';
                 const renderedScreenLabel = telemetry?.rendered_screen || dev.reported_screen || dev.display_mode || '';
                 const verState = tvVersionStatus(reportedSha, serverVersion);
+                const tvHealth = classifyTvHealth(dev);
+                const tvZone = deviceZoneOf(dev);
                 const tvOrient = String(dev.config?.orientation || telemetry?.orientation || 'landscape').toLowerCase() === 'portrait' ? 'portrait' : 'landscape';
                 const audioChimesOn = dev.config?.audio_chimes === true;
                 const voiceCalloutsOn = dev.config?.voice_callouts === true;
                 return (
-                  <div key={dev.device_id} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3">
+                  <div key={dev.device_id} id={`tv-card-${dev.device_id}`} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-3 min-w-0">
                         <span
-                          className={`w-3 h-3 rounded-full shrink-0 ${dev.is_online ? 'bg-[#0C55C0]' : 'bg-[#EF4444]'}`}
-                          aria-label={dev.is_online ? 'Online' : 'Offline'}
+                          className={`w-3 h-3 rounded-full shrink-0 ${
+                            tvHealth.status === 'degraded'
+                              ? 'bg-[#1054AE]'
+                              : dev.is_online
+                                ? 'bg-[#0C55C0]'
+                                : 'bg-[#EF4444]'
+                          }`}
+                          aria-label={tvHealth.status === 'degraded' ? 'Degraded' : (dev.is_online ? 'Online' : 'Offline')}
                         />
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="text-sm font-bold text-white truncate">{dev.device_name || dev.device_id}</p>
+                            {isTv && tvHealth.status === 'degraded' && (
+                              <span
+                                data-testid={`tv-degraded-badge-${dev.device_id}`}
+                                className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#1054AE]/20 border border-[#1054AE]/60 text-[#F2F7FF]"
+                              >
+                                Degraded
+                              </span>
+                            )}
+                            {isTv && tvZone && (
+                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#132A42] border border-[#445E77]/60 text-[#BDD0E2]">
+                                {tvZoneLabel(tvZone)}
+                              </span>
+                            )}
+                            {isTv && dev.config?.is_canary === true && (
+                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/50 text-[#F2F7FF]">
+                                Canary
+                              </span>
+                            )}
+                            {isTv && tvHealth.warnings.map((warn) => (
+                              <span key={warn} className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#1054AE]/15 text-[#F2F7FF]">
+                                {warn}
+                              </span>
+                            ))}
                             {isTv && verState === 'current' && (
                               <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/45 text-[#F2F7FF]">
                                 Current
@@ -1775,6 +1946,18 @@ export default function DisplayManagement() {
                       );
                     })()}
 
+                    {isTv && (
+                      <TvCardPhaseBControls
+                        device={dev}
+                        allDevices={devices}
+                        disabled={isBusy}
+                        onUpdate={handleUpdateDeviceConfig}
+                        onCalibrate={handleCalibrateTv}
+                        onTestAudio={handleTestAudioTv}
+                        onHardRepair={handleHardRepairTv}
+                        onCloneFrom={handleCloneFromTv}
+                      />
+                    )}
                     {isTv && <TvAudioProfileEditor device={dev} disabled={isBusy} onSave={patchDeviceQuiet} />}
                     {isTv && <TvScheduleEditor device={dev} timeZone={timeZone} disabled={isBusy} onSave={patchDeviceQuiet} />}
                   </div>

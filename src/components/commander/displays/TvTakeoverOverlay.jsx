@@ -18,6 +18,7 @@ import {
 } from '../../../lib/commander/tvTakeoverStore';
 import { playUrgentFloorCall, playLevelEnd } from '../../../lib/commander/soundEngine';
 import { triggerTvAudioAlert } from '../../../lib/commander/tvAudio';
+import { matchesTvZone } from '../../../lib/commander/tvZones';
 import InlineStyle from '../shared/InlineStyle';
 
 export const TV_TAKEOVER_EMERGENCY_Z_INDEX = 110;
@@ -104,6 +105,15 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
 
       const active = snap.activeTakeover;
       if (active && active.id && active.expires_at) {
+        const isEmerg = isEmergencyTakeover(active);
+        const zoneMatched = !active.target_zone
+          || !deviceConfigRef.current
+          || matchesTvZone(deviceConfigRef.current, active.target_zone, { isEmergency: isEmerg });
+        if (!zoneMatched) {
+          setTakeover(null);
+          setRemainingMs(0);
+          return;
+        }
         const expiresMs = new Date(active.expires_at).getTime();
         const left = Number.isFinite(expiresMs) ? expiresMs - Date.now() : 0;
         if (left > 0) {
