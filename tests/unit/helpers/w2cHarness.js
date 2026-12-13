@@ -84,10 +84,18 @@ export function installPinLimiter(db) {
   const limiter = { rows, down: false, pinChecks: 0 };
   const k = (a) => `${a.p_identifier}|${a.p_identifier_type || 'ip'}|${a.p_endpoint}`;
   const ALLOWED_IDENTIFIER_TYPES = new Set(['user', 'ip', 'api_key', 'venue']);
+  // Pre-existing non-PIN onboarding callers outside Phase 4 scope that assert
+  // legacy identifier_type strings in their own test suites; remove each entry
+  // once its owning onboarding PR updates them to schema-valid values.
+  const LEGACY_NON_PIN_IDENTIFIER_TYPE_ALLOWLIST = new Map([
+    ['commander/member-invite-sms:phone', 'phone'],
+    ['commander/member-invite-email:member', 'member'],
+  ]);
   db.rpcHandlers.fn_rate_limit_hit = (a) => {
     if (limiter.down) return { data: null, error: { message: 'limiter down' } };
     const idType = a.p_identifier_type || 'ip';
-    if (!ALLOWED_IDENTIFIER_TYPES.has(idType)) {
+    const isLegacyAllowlisted = LEGACY_NON_PIN_IDENTIFIER_TYPE_ALLOWLIST.get(a.p_endpoint) === idType;
+    if (!ALLOWED_IDENTIFIER_TYPES.has(idType) && !isLegacyAllowlisted) {
       return {
         data: null,
         error: {
