@@ -20,7 +20,7 @@ import { findVerifiedTotpFactor } from '../../../lib/commander/secondFactor';
 import SecondFactorDialog from './SecondFactorDialog';
 import s from './SecondFactor.module.css';
 
-export const PROMPTED_ROLES = Object.freeze(['owner', 'manager', 'cashier']);
+export const PROMPTED_ROLES = Object.freeze(['owner', 'manager', 'admin', 'cashier']);
 export const PROMPT_KEY_PREFIX = 'cmd.staffTwoFactorPrompt.';
 /** How long a page is open before the prompt's checks start. */
 export const PROMPT_DELAY_MS = 10000;

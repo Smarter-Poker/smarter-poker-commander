@@ -21,6 +21,8 @@ import { cashTimeMinutes } from '../../../src/lib/commander/compRules';
 import { checkCompRedemptionEligibility } from '../../../src/lib/commander/compRedemptionGuard';
 import { enqueuePrintJob } from '../../../src/lib/commander/printQueue';
 import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
+import { canDo } from '../../../src/lib/commander/promotionRoles';
+import { lookupVenueMemberByScan } from '../../../src/lib/commander/memberQrLookup';
 
 const MAX_KIOSK_REDEEM_AMOUNT = 10000;
 
@@ -138,11 +140,22 @@ export default async function handler(req, res) {
     }
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const { member_id, amount, redemption_type, idempotency_key, notes, skip_print_queue } = body;
+    const {
+      member_id,
+      amount,
+      redemption_type,
+      idempotency_key,
+      notes,
+      skip_print_queue,
+      qr_code,
+      scan_input,
+      venue_id: bodyVenueId,
+    } = body;
 
     if (!member_id || typeof member_id !== 'string' || !member_id.trim()) {
       return res.status(400).json({ success: false, error: 'Member ID Is Required' });
     }
+    const cleanMemberId = member_id.trim();
 
     const menuOption = KIOSK_MENU_BY_KEY[redemption_type];
     if (!menuOption) {
@@ -164,16 +177,65 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Idempotency Key Is Required' });
     }
 
-    // Load club member
-    const { data: member, error: memberErr } = await supabase
-      .from('commander_members')
-      .select('id, venue_id, user_id, first_name, last_name, member_number, comp_balance, time_balance_minutes, membership_status, notes')
-      .eq('id', member_id.trim())
-      .maybeSingle();
+    const requestedVenueId = bodyVenueId ?? req.query?.venue_id;
+    if (requestedVenueId && staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null) {
+      if (denyCrossVenue(res, staff, { venue_id: requestedVenueId }, 'Venue')) return;
+    }
+    const scopedVenueId = (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null)
+      ? staff.venue_id
+      : requestedVenueId;
 
-    if (memberErr) throw memberErr;
-    if (!member) {
-      return res.status(404).json({ success: false, error: 'Member Not Found' });
+    const rawScan = typeof qr_code === 'string' && qr_code.trim()
+      ? qr_code.trim()
+      : (typeof scan_input === 'string' && scan_input.trim() ? scan_input.trim() : '');
+    const isElevatedDeskStaff = canDo(staff, 'promo.dual_custody_approve');
+
+    let member = null;
+    if (rawScan) {
+      if (!scopedVenueId) {
+        return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
+      }
+      const scanLookup = await lookupVenueMemberByScan(supabase, {
+        venueId: scopedVenueId,
+        rawInput: rawScan,
+        allowUuid: false,
+        allowPhone: false,
+        detectOtherClubQr: true,
+      });
+      if (!scanLookup.ok) {
+        return res.status(scanLookup.status || 400).json({
+          success: false,
+          code: scanLookup.code || 'CARD_SCAN_INVALID',
+          error: scanLookup.error || 'Member Card Scan Could Not Be Verified',
+        });
+      }
+      if (String(scanLookup.member.id) !== cleanMemberId) {
+        return res.status(403).json({
+          success: false,
+          code: 'SCAN_MEMBER_MISMATCH',
+          error: 'Scanned Member Card Does Not Match The Selected Member',
+        });
+      }
+      member = scanLookup.member;
+    } else if (!isElevatedDeskStaff) {
+      return res.status(403).json({
+        success: false,
+        code: 'CARD_SCAN_REQUIRED',
+        error: 'Physical Member Card Scan Is Required For Kiosk Comp Redemption',
+      });
+    } else {
+      // Elevated desk override (owner / manager / admin / dualrate / cashier)
+      const { data: loadedMember, error: memberErr } = await supabase
+        .from('commander_members')
+        .select('id, venue_id, user_id, first_name, last_name, member_number, comp_balance, time_balance_minutes, membership_status, notes')
+        .eq('id', cleanMemberId)
+        .maybeSingle();
+
+      if (memberErr) throw memberErr;
+      if (!loadedMember) {
+        return res.status(404).json({ success: false, error: 'Member Not Found' });
+      }
+      member = loadedMember;
     }
 
     if (denyCrossVenue(res, staff, member, 'Member')) return;

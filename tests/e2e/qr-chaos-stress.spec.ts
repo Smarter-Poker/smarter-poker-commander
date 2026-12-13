@@ -1,4 +1,4 @@
-import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { test, expect, type BrowserContext, type Page, type Route } from '@playwright/test';
 
 // Wave 5 QR Hardware Chaos & Stress E2E Suite (2026-12-13)
 //
@@ -11,6 +11,14 @@ import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 //   6. Floor Calls Desk/Kiosk zero-table display + Runner STAFF- badge delivery scan
 
 test.use({ serviceWorkers: 'block', video: 'off' });
+
+function fulfillExternal(route: Route) {
+  const type = route.request().resourceType();
+  if (type === 'stylesheet' || type === 'font') {
+    return route.fulfill({ status: 200, contentType: 'text/css', body: '' });
+  }
+  return route.fulfill({ status: 204, body: '' });
+}
 
 async function sendHardwareBurst(page: Page, text: string, { withEnter = true, delayMs = 6 } = {}) {
   for (const ch of text) {
@@ -67,6 +75,7 @@ test('Chaos 1: 50ms rapid double-scan dedupes API calls and preserves Waitlist C
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
     const headers = { 'access-control-allow-origin': origin };
+    if (url.origin !== origin) return fulfillExternal(route);
     if (!url.pathname.startsWith('/api/')) return route.continue();
     const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
     if (path === '/members/scan') {
@@ -141,6 +150,7 @@ test('Chaos 2: Cashier Station QR Scan Mode selector switches default and displa
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
     const headers = { 'access-control-allow-origin': origin };
+    if (url.origin !== origin) return fulfillExternal(route);
     if (!url.pathname.startsWith('/api/')) return route.continue();
     const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
 
@@ -242,6 +252,7 @@ test('Chaos 3: Verify-Receipt gates supervisor actions behind signed staff sessi
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
     const headers = { 'access-control-allow-origin': origin };
+    if (url.origin !== origin) return fulfillExternal(route);
     if (!url.pathname.startsWith('/api/')) return route.continue();
     const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
     if (path === '/public/verify-receipt' || path === '/receipts/verify') {
@@ -298,6 +309,7 @@ test('Chaos 4: TD Day 2 Unbag Check-In verifies bag tag once and rejects duplica
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
     const headers = { 'access-control-allow-origin': origin };
+    if (url.origin !== origin) return fulfillExternal(route);
     if (!url.pathname.startsWith('/api/')) return route.continue();
     const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
     if (path.includes(`/tournaments/${tournamentId}/floor-view`)) {
@@ -388,6 +400,7 @@ test('Chaos 5: Table Tablet shows persistent offline queue felt banner with Tap 
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
     const headers = { 'access-control-allow-origin': origin };
+    if (url.origin !== origin) return fulfillExternal(route);
     if (!url.pathname.startsWith('/api/')) return route.continue();
     const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
     if (path === '/dealer/tablet-data') {
@@ -428,6 +441,7 @@ test('Chaos 6: Floor Calls renders Desk / Kiosk for table_number 0 alerts and re
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
     const headers = { 'access-control-allow-origin': origin };
+    if (url.origin !== origin) return fulfillExternal(route);
     if (!url.pathname.startsWith('/api/')) return route.continue();
     const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
 

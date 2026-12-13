@@ -22,6 +22,7 @@ function getSupabase() {
     return _supabase;
 }
 
+// Auth: PUBLIC - read-only predicted cash-game wait times for a venue (zero PII)
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');

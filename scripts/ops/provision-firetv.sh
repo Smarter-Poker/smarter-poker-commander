@@ -27,6 +27,8 @@ set -euo pipefail
 declare -a FIRETV_IPS=()
 INSTALL_APK=0
 DRY_RUN=0
+SCAN_LAN=0
+SCAN_PREFIX=""
 VENUE_ID=""
 TARGET_URL="https://commander.smarter.poker/tv"
 CUSTOM_URL=0
@@ -40,6 +42,7 @@ Usage: bash scripts/ops/provision-firetv.sh <FIRE_TV_IP> [FIRE_TV_IP_2 ...] [opt
 
 Options:
   --ips <ip1,ip2,...>   Comma-separated list of Fire TV LAN IPs (batch mode)
+  --scan [prefix]       Auto-scan local /24 subnet on ADB port 5555 (e.g. --scan 192.168.1)
   --venue <id>          Pre-scope /tv?v=<id> Room Link for cross-VLAN discovery
   --install-apk         Install packaged APK & launch Commander TV (no rebuild)
   --apk <path>          Custom path to commander-tv-kiosk.apk
@@ -79,6 +82,15 @@ while [[ $# -gt 0 ]]; do
       require_opt_arg "$1" "$#"
       add_ips "$2"
       shift 2
+      ;;
+    --scan)
+      SCAN_LAN=1
+      if [[ $# -ge 2 && "${2}" != -* && "${2}" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(\.[0-9]{1,3}(/[0-9]{1,2})?)?$ ]]; then
+        SCAN_PREFIX="${2}"
+        shift 2
+      else
+        shift
+      fi
       ;;
     --venue)
       require_opt_arg "$1" "$#"
@@ -121,8 +133,77 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+detect_local_prefix() {
+  local raw=""
+  if command -v ipconfig >/dev/null 2>&1; then
+    raw="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true)"
+  fi
+  if [[ -z "${raw}" ]] && command -v hostname >/dev/null 2>&1; then
+    raw="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+  fi
+  if [[ "${raw}" =~ ^([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}$ ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+    return 0
+  fi
+  return 1
+}
+
+scan_lan_firetvs() {
+  local prefix="$1"
+  prefix="${prefix%%/*}"
+  if [[ "${prefix}" =~ ^([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}$ ]]; then
+    prefix="${BASH_REMATCH[1]}"
+  fi
+  if [[ -z "${prefix}" ]]; then
+    prefix="$(detect_local_prefix || true)"
+  fi
+  if [[ ! "${prefix}" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]]; then
+    echo "Error: Unable to auto-detect LAN /24 subnet. Pass --scan <A.B.C> (e.g. --scan 192.168.1)." >&2
+    exit 1
+  fi
+  echo "==> Scanning ${prefix}.1-${prefix}.254 for Fire TV Sticks listening on ADB port 5555..."
+  if [[ "${DRY_RUN}" -eq 1 ]]; then
+    echo "[dry-run] parallel TCP probe ${prefix}.1..254:5555 (1s timeout per host)"
+    return 0
+  fi
+  local found_file
+  found_file="$(mktemp "${TMPDIR:-/tmp}/firetv-scan.XXXXXX")"
+  trap 'rm -f "${found_file}"' RETURN
+  local i host
+  for i in $(seq 1 254); do
+    host="${prefix}.${i}"
+    (
+      if command -v nc >/dev/null 2>&1; then
+        nc -z -w 1 "${host}" 5555 >/dev/null 2>&1 && echo "${host}" >> "${found_file}"
+      else
+        (exec 3<>"/dev/tcp/${host}/5555") >/dev/null 2>&1 && echo "${host}" >> "${found_file}"
+      fi
+    ) &
+    if (( i % 32 == 0 )); then
+      wait
+    fi
+  done
+  wait
+  if [[ -s "${found_file}" ]]; then
+    while IFS= read -r discovered; do
+      if [[ -n "${discovered}" ]]; then
+        echo "  [+] Discovered Fire TV ADB host: ${discovered}:5555"
+        FIRETV_IPS+=("${discovered}")
+      fi
+    done < <(LC_ALL=C sort -u "${found_file}")
+  fi
+}
+
+if [[ "${SCAN_LAN}" -eq 1 ]]; then
+  scan_lan_firetvs "${SCAN_PREFIX}"
+fi
+
 if [[ "${#FIRETV_IPS[@]}" -eq 0 ]]; then
-  echo "Error: At least one Fire TV IP address is required (e.g. 192.168.1.50)." >&2
+  if [[ "${SCAN_LAN}" -eq 1 && "${DRY_RUN}" -eq 1 ]]; then
+    echo "==> Dry-run scan completed cleanly (no live network sockets opened)."
+    exit 0
+  fi
+  echo "Error: At least one Fire TV IP address is required (e.g. 192.168.1.50 or --scan 192.168.1)." >&2
   usage >&2
   exit 1
 fi

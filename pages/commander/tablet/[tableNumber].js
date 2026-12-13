@@ -28,6 +28,9 @@ import useAppHeaderOffset from '../../../src/hooks/useAppHeaderOffset';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 import { clearDeviceCredential, getDeviceCredential, pairDevice, storeDeviceCredential } from '../../../src/lib/commander/tabletCredentialClient';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
+import { STAFF_PIN_ENTRY_MAX } from '../../../src/lib/commander/staffPinRules';
+
+const STAFF_PIN_ENTRY_MIN = 4;
 import {
     useTabletBatteryTelemetry,
     useTabletPingAlert,
@@ -1320,8 +1323,9 @@ export default function TabletDisplay() {
 
     const verifyPinAndSwitch = async () => {
         if (preview) return;
-        if (!pinValue || pinValue.length !== 4) {
-            setPinError('Enter 4-Digit Staff PIN');
+        const cleanPin = String(pinValue || '').replace(/\D/g, '');
+        if (cleanPin.length < STAFF_PIN_ENTRY_MIN || cleanPin.length > STAFF_PIN_ENTRY_MAX) {
+            setPinError('Enter A 4 To 6 Digit Staff PIN');
             return;
         }
         setPinBusy(true);
@@ -1331,15 +1335,19 @@ export default function TabletDisplay() {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    pin_code: pinValue,
+                    pin_code: cleanPin,
                     venue_id: venueId || undefined,
                     purpose: 'override',
                 })
             });
+            if (res.status >= 500) {
+                setPinError('Server Error Checking PIN. Try Again.');
+                return;
+            }
             const json = await res.json().catch(() => ({}));
             const payload = apiData(json);
             const verifiedStaff = payload.staff || payload.session || null;
-            if (res.ok && json.success && verifiedStaff) {
+            if (res.ok && json.success && payload.valid !== false && verifiedStaff?.id) {
                 // Any staff PIN entered on this tablet pairs it with its table.
                 const paired = await pairDevice({ venueId, tableNumber: Number(tableNumber), staffSession: verifiedStaff });
                 if (paired) {

@@ -16,7 +16,8 @@
  *     hygiene across all Wave J files
  */
 import { describe, it, expect, vi } from 'vitest';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -470,13 +471,55 @@ describe('Wave J.3 — Hot-Query Composite Indexes Migration Idempotency', () =>
 });
 
 describe('Wave J.4 — Repo-Wide API Security, Rate-Limit, Cache-Control & Dead-Route Audit', () => {
-  it('auditAllApiRoutes executes cleanly across the repo, audits >= 300 API routes, and reports zero fatal security gaps', () => {
+  // Explicit allowlist of every intentionally unauthenticated API route in `pages/api/**`.
+  // Every route here MUST carry a standalone `// Auth: PUBLIC` marker line, and NO route
+  // outside this allowlist may remain unauthenticated (whether GET or mutating).
+  const EXPLICIT_PUBLIC_ROUTE_ALLOWLIST = new Set([
+    'pages/api/admin/pin-logout.js',
+    'pages/api/ai/wait-time/[venueId].js',
+    'pages/api/desktop-release.js',
+    'pages/api/download.js',
+    'pages/api/games/live.js',
+    'pages/api/leaderboards/active.js',
+    'pages/api/leads.js',
+    'pages/api/leagues/active.js',
+    'pages/api/onboarding/request.js',
+    'pages/api/promotions/active.js',
+    'pages/api/public/embed-feed.js',
+    'pages/api/public/stream-table.js',
+    'pages/api/public/venue-live-snapshot.js',
+    'pages/api/public/venue-offerings.js',
+    'pages/api/venues/index.js',
+  ]);
+
+  it('auditAllApiRoutes executes cleanly across the repo, audits >= 300 API routes, and reports zero unguarded or undocumented public routes', () => {
     const report = auditAllApiRoutes(ROOT);
 
     expect(report).toBeDefined();
     expect(report.summary.totalApis).toBeGreaterThanOrEqual(300);
-    expect(report.summary.unguardedCount, `unguarded mutating routes: ${report.findings.unguardedRoutes.join(', ')}`).toBe(0);
+    expect(report.summary.unguardedCount, `unguarded routes: ${report.findings.unguardedRoutes.join(', ')}`).toBe(0);
     expect(report.findings.unguardedRoutes).toEqual([]);
+    expect(report.summary.publicDocumentedCount).toBe(0);
+
+    // Every unauthenticated public route MUST carry an explicit `// Auth: PUBLIC` marker
+    // AND be registered in EXPLICIT_PUBLIC_ROUTE_ALLOWLIST.
+    const unexpectedPublic = [];
+    const unmarkedPublic = [];
+    for (const pub of report.findings.publicRoutes) {
+      if (!pub.explicitMarker) unmarkedPublic.push(pub.file);
+      if (!EXPLICIT_PUBLIC_ROUTE_ALLOWLIST.has(pub.file)) unexpectedPublic.push(pub.file);
+    }
+    expect(unmarkedPublic, `public routes missing explicit // Auth: PUBLIC marker: ${unmarkedPublic.join(', ')}`).toEqual([]);
+    expect(unexpectedPublic, `unlisted public routes not in EXPLICIT_PUBLIC_ROUTE_ALLOWLIST: ${unexpectedPublic.join(', ')}`).toEqual([]);
+
+    // Every allowlisted route present on disk must be classified public_explicit (prevents stale entries).
+    const foundPublicFiles = new Set(report.findings.publicRoutes.map((p) => p.file));
+    for (const allowedFile of EXPLICIT_PUBLIC_ROUTE_ALLOWLIST) {
+      if (existsSync(join(ROOT, allowedFile))) {
+        expect(foundPublicFiles.has(allowedFile), `allowlisted public route ${allowedFile} should be classified public_explicit`).toBe(true);
+      }
+    }
+
     expect(
       report.summary.rateLimitMissingCount,
       `routes missing rate limit: ${report.findings.rateLimitMissingRoutes.join(', ')}`
@@ -494,6 +537,83 @@ describe('Wave J.4 — Repo-Wide API Security, Rate-Limit, Cache-Control & Dead-
     ).toBe(0);
     expect(report.findings.unreferencedStubPages).toEqual([]);
   }, 30000);
+
+  it('catches unguarded GET and POST routes even when prose comments mention unauthenticated or public data', () => {
+    const synthRoot = mkdtempSync(join(tmpdir(), 'audit-api-sec-synth-'));
+    try {
+      const apiDir = join(synthRoot, 'pages', 'api');
+      mkdirSync(apiDir, { recursive: true });
+
+      // 1. Unguarded GET with prose comments trying to spoof the old heuristic -> MUST be caught as unguarded!
+      writeFileSync(
+        join(apiDir, 'leaky-get.js'),
+        [
+          '// TODO: reject unauthenticated callers before shipping public data',
+          'export default async function handler(req, res) {',
+          '  if (req.method !== "GET") return res.status(405).end();',
+          '  return res.status(200).json({ ok: true });',
+          '}',
+        ].join('\n'),
+        'utf8'
+      );
+
+      // 2. Unguarded POST with loose "no auth required" prose comment -> MUST be caught as unguarded!
+      writeFileSync(
+        join(apiDir, 'leaky-post.js'),
+        [
+          '// no auth required in dev',
+          'export default async function handler(req, res) {',
+          '  if (req.method !== "POST") return res.status(405).end();',
+          '  return res.status(200).json({ ok: true });',
+          '}',
+        ].join('\n'),
+        'utf8'
+      );
+
+      // 3. Explicit // Auth: PUBLIC marker -> classified public_explicit
+      writeFileSync(
+        join(apiDir, 'explicit-public.js'),
+        [
+          '// Auth: PUBLIC - catalog endpoint',
+          'export default async function handler(req, res) {',
+          '  if (req.method !== "GET") return res.status(405).end();',
+          '  return res.status(200).json({ ok: true });',
+          '}',
+        ].join('\n'),
+        'utf8'
+      );
+
+      // 4. Route guarded by guardStaffOrTvRead -> classified guarded + implicit Cache-Control covered
+      writeFileSync(
+        join(apiDir, 'tv-guarded.js'),
+        [
+          'export default async function handler(req, res) {',
+          '  const staff = await guardStaffOrTvRead(req, res, sb);',
+          '  if (!staff) return;',
+          '  return res.status(200).json({ ok: true });',
+          '}',
+        ].join('\n'),
+        'utf8'
+      );
+
+      const synthReport = auditAllApiRoutes(synthRoot);
+      expect(synthReport.summary.unguardedCount).toBe(2);
+      expect(synthReport.findings.unguardedRoutes).toEqual([
+        'pages/api/leaky-get.js',
+        'pages/api/leaky-post.js',
+      ]);
+      expect(synthReport.summary.publicDocumentedCount).toBe(0);
+      expect(synthReport.summary.publicExplicitCount).toBe(1);
+      expect(synthReport.summary.guardedCount).toBe(1);
+
+      const tvRoute = synthReport.routes.find((r) => r.file === 'pages/api/tv-guarded.js');
+      expect(tvRoute?.auth.category).toBe('guarded');
+      expect(tvRoute?.auth.guards).toContain('guardStaffOrTvRead');
+      expect(tvRoute?.cacheControl.covered).toBe(true);
+    } finally {
+      rmSync(synthRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('Wave J.5 — Global #SMARTERDESIGN Palette & Hygiene Laws', () => {

@@ -12,6 +12,7 @@
  * - POST action 'sync_lobby_tv' assigns a paired room TV to stream_overlay when
  *   a feature table goes live or restores its saved standard board off air.
  */
+import dns from 'node:dns/promises';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
@@ -21,7 +22,12 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { isTvDevice, standardFor } from '../../../src/lib/commander/tvSchedule';
 import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
-import { nextUpdatedAt } from '../../../src/lib/commander/optimisticConcurrency';
+import {
+  nextUpdatedAt,
+  readExpectedUpdatedAt,
+  timestampsMatch,
+  sendConcurrentModification,
+} from '../../../src/lib/commander/optimisticConcurrency';
 
 export const STREAM_HEALTH_TIMEOUT_MS = 4000;
 const UUID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -50,16 +56,24 @@ function isPrivateOrBlockedHost(hostname) {
   ) {
     return true;
   }
-  // IPv4 literal checks (loopback, RFC1918, link-local / cloud metadata, CGNAT)
+  // IPv4 literal checks (loopback, RFC1918, link-local / cloud metadata, CGNAT, reserved/benchmark)
   const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipv4) {
-    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    const [a, b, c, d] = [Number(ipv4[1]), Number(ipv4[2]), Number(ipv4[3]), Number(ipv4[4])];
+    if (a > 255 || b > 255 || c > 255 || d > 255) return true;
     if (a === 0 || a === 10 || a === 127) return true;
     if (a === 169 && b === 254) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
     if (a === 192 && b === 168) return true;
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+    if (a === 198 && (b === 18 || b === 19)) return true;
+    if (a === 198 && b === 51 && c === 100) return true;
+    if (a === 203 && b === 0 && c === 113) return true;
     if (a === 100 && b >= 64 && b <= 127) return true;
     if (a >= 224) return true;
+  }
+  if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) {
+    return true;
   }
   // IPv6 literal checks: unconditionally block loopback, unspecified, IPv4-mapped
   // (including hex-canonicalized ::ffff:a9fe:a9fe), NAT64, ULA, link-local,
@@ -165,6 +179,56 @@ async function fetchWithTimeout(fetchFn, url, options = {}, timeoutMs = STREAM_H
 }
 
 /**
+ * Resolve a hostname's A/AAAA records via `dns.lookup(..., { all: true })` and
+ * reject if ANY resolved IP falls inside loopback, RFC1918, link-local/metadata,
+ * CGNAT, ULA, or non-global-unicast ranges (prevents DNS-rebinding SSRF).
+ * Fails closed on DNS lookup error, empty answer, or timeout.
+ */
+export async function verifySafePublicHostDns(
+  hostname,
+  { lookupImpl = dns.lookup, timeoutMs = STREAM_HEALTH_TIMEOUT_MS } = {}
+) {
+  const host = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host || isPrivateOrBlockedHost(host)) {
+    return { safe: false, reason: 'BLOCKED_HOST', addresses: [] };
+  }
+  if (typeof lookupImpl !== 'function') {
+    return { safe: false, reason: 'DNS_UNAVAILABLE', addresses: [] };
+  }
+  const dnsBudgetMs = Math.max(200, Math.min(Number(timeoutMs) || STREAM_HEALTH_TIMEOUT_MS, 2000));
+  let timer = null;
+  try {
+    const records = await Promise.race([
+      Promise.resolve(lookupImpl(host, { all: true, verbatim: true })),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('DNS_TIMEOUT')), dnsBudgetMs);
+        if (typeof timer.unref === 'function') timer.unref();
+      }),
+    ]);
+    if (!Array.isArray(records) || records.length === 0) {
+      return { safe: false, reason: 'DNS_EMPTY', addresses: [] };
+    }
+    const addresses = records
+      .map((rec) => (typeof rec === 'string' ? rec : rec?.address))
+      .filter((addr) => typeof addr === 'string' && addr.trim().length > 0)
+      .map((addr) => addr.trim());
+    if (addresses.length === 0) {
+      return { safe: false, reason: 'DNS_EMPTY', addresses: [] };
+    }
+    for (const addr of addresses) {
+      if (isPrivateOrBlockedHost(addr)) {
+        return { safe: false, reason: 'PRIVATE_IP_RESOLVED', addresses };
+      }
+    }
+    return { safe: true, reason: 'OK', addresses };
+  } catch {
+    return { safe: false, reason: 'DNS_LOOKUP_FAILED', addresses: [] };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
  * Inspect a single feature table's broadcast URL with strict timeout and
  * truthful telemetry_mode ('api' | 'oembed' | 'manual'). Never fakes viewers.
  */
@@ -173,6 +237,7 @@ export async function inspectSingleStreamHealth(
   {
     env = process.env,
     fetchImpl = globalThis.fetch,
+    lookupImpl = dns.lookup,
     timeoutMs = STREAM_HEALTH_TIMEOUT_MS,
     nowIso = new Date().toISOString(),
   } = {}
@@ -364,10 +429,27 @@ export async function inspectSingleStreamHealth(
     }
   }
 
-  // 4. Safe public HTTPS HEAD reachability check for non-YouTube URLs when API keys are absent
+  // 4. Safe public HTTPS HEAD reachability check for non-YouTube URLs when API keys are absent.
+  // Resolve DNS via dns.lookup({ all: true }) FIRST and reject any private/loopback/metadata IP
+  // before making any outbound network connection, and reject all 3xx redirects.
   try {
+    const parsedWatch = new URL(watchUrl);
+    const dnsVerdict = await verifySafePublicHostDns(parsedWatch.hostname, {
+      lookupImpl,
+      timeoutMs,
+    });
+    if (!dnsVerdict.safe) {
+      return {
+        ...base,
+        telemetry_mode: 'manual',
+        reachable: false,
+        concurrent_viewers: null,
+        note: 'Watch URL Resolved To A Private Or Blocked Network Address.',
+      };
+    }
+
     const resp = await fetchWithTimeout(fetchImpl, watchUrl, { method: 'HEAD' }, timeoutMs);
-    const ok = Boolean(resp && resp.status >= 200 && resp.status < 400);
+    const ok = Boolean(resp && resp.status >= 200 && resp.status < 300);
     return {
       ...base,
       telemetry_mode: 'manual',
@@ -551,6 +633,11 @@ export default async function handler(req, res) {
     }
     if (denyCrossVenue(res, _staff, display, 'Lobby TV')) return;
 
+    const expectedUpdatedAt = readExpectedUpdatedAt(body, req.headers);
+    if (expectedUpdatedAt && !timestampsMatch(display.updated_at, expectedUpdatedAt)) {
+      return sendConcurrentModification(res, display.updated_at);
+    }
+
     const currentCfg = display.config && typeof display.config === 'object' && !Array.isArray(display.config)
       ? { ...display.config }
       : {};
@@ -644,20 +731,28 @@ export default async function handler(req, res) {
       syncedAction = 'restored_board';
     }
 
-    const { data: updated, error: updateErr } = await supabase
+    let casUpdate = supabase
       .from('commander_table_displays')
       .update(updates)
       .eq('device_id', deviceId)
-      .eq('venue_id', venueId)
+      .eq('venue_id', venueId);
+    casUpdate = display.updated_at != null
+      ? casUpdate.eq('updated_at', display.updated_at)
+      : casUpdate.is('updated_at', null);
+
+    const { data: updated, error: updateErr } = await casUpdate
       .select()
       .maybeSingle();
 
-    if (updateErr || !updated) {
+    if (updateErr) {
       console.warn('[streaming/health] display update error:', updateErr?.message || updateErr);
       return res.status(500).json({
         success: false,
         error: { code: 'SERVER_ERROR', message: 'Failed To Sync Lobby TV' },
       });
+    }
+    if (!updated) {
+      return sendConcurrentModification(res, null);
     }
 
     return res.status(200).json({

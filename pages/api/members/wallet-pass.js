@@ -8,13 +8,23 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { getMemberCardQrPayload } from '../../../src/lib/commander/memberCardQr';
 import { createMemberPassToken, buildMemberPassUrl } from '../../../src/lib/commander/memberPassToken';
+import { checkMemberScanEligibility } from '../../../src/lib/commander/memberQrLookup';
 import { resolveEffectiveCardTheme } from '@smarter-poker/commander-shared/components/commander/members/MemberCard';
+
+function isLawfullyErasedMember(member) {
+  if (!member || typeof member !== 'object') return false;
+  return (
+    String(member.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:') ||
+    (String(member.first_name || '') === 'REDACTED' && String(member.last_name || '') === 'ERASURE')
+  );
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -28,7 +38,8 @@ function getSupabase() {
 
 export default async function handler(req, res) {
   try {
-    if (!applyRateLimit(req, res, LIMITS.read)) return;
+    const rateBucket = req.method === 'POST' ? LIMITS.write : LIMITS.read;
+    if (!applyRateLimit(req, res, rateBucket)) return;
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
@@ -38,6 +49,8 @@ export default async function handler(req, res) {
     if (req.method !== 'GET' && req.method !== 'POST') {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
+
+    if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Digital Member Pass')) return;
 
     const memberId = String(
       (req.method === 'POST' ? req.body?.member_id || req.body?.memberId : null) ||
@@ -53,25 +66,46 @@ export default async function handler(req, res) {
     const sb = getSupabase();
     let { data: member, error } = await sb
       .from('commander_members')
-      .select('id, venue_id, first_name, last_name, member_number, membership_tier, membership_status, qr_code, card_version, venue:poker_venues(id, name)')
+      .select('id, user_id, venue_id, first_name, last_name, member_number, membership_tier, membership_status, membership_expires, qr_code, card_version, notes, venue:poker_venues(id, name)')
       .eq('id', memberId)
       .maybeSingle();
 
     if (error && String(error.code || '') === '42703') {
       const retry = await sb
         .from('commander_members')
-        .select('id, venue_id, first_name, last_name, member_number, membership_tier, membership_status, qr_code, venue:poker_venues(id, name)')
+        .select('id, user_id, venue_id, first_name, last_name, member_number, membership_tier, membership_status, membership_expires, qr_code, notes, venue:poker_venues(id, name)')
         .eq('id', memberId)
         .maybeSingle();
       member = retry.data;
       error = retry.error;
     }
 
-    if (error || !member) {
+    if (error) {
+      console.warn('[members/wallet-pass] member lookup failed:', error.message || error);
+      return res.status(500).json({ success: false, error: 'Failed To Load Member Record' });
+    }
+    if (!member) {
       return res.status(404).json({ success: false, error: 'Member Not Found' });
     }
 
     if (denyCrossVenue(res, staff, member, 'Member')) return;
+
+    if (isLawfullyErasedMember(member)) {
+      return res.status(409).json({
+        success: false,
+        code: 'ALREADY_ERASED',
+        error: 'Cannot Generate Digital Pass For A Lawfully Erased Member Record',
+      });
+    }
+
+    const elig = await checkMemberScanEligibility(sb, { member, venueId: member.venue_id });
+    if (!elig.ok && elig.code !== 'MEMBERSHIP_PAYMENT_REQUIRED') {
+      return res.status(elig.status).json({
+        success: false,
+        code: elig.code,
+        error: elig.error,
+      });
+    }
 
     const qrPayload = getMemberCardQrPayload(member);
     if (!qrPayload) {

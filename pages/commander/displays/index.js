@@ -36,7 +36,16 @@ import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { MANAGER_ROLES, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { isTournamentDirector } from '../../../src/lib/commander/tournamentRoles';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
-import { tvVersionStatus, isTvVersionOutdated, saveDisplayPrefs, classifyTvHealth } from '../../../src/lib/commander/displayPrefs';
+import {
+  tvVersionStatus,
+  isTvVersionOutdated,
+  saveDisplayPrefs,
+  classifyTvHealth,
+  isFireTvApkOutdated,
+  PUBLISHED_FIRETV_APK_VERSION,
+  DEFAULT_TV_AUTOMATION,
+  normalizeTvAutomation,
+} from '../../../src/lib/commander/displayPrefs';
 import { STANDARD_TV_ZONES, deviceZoneOf, tvZoneLabel } from '../../../src/lib/commander/tvZones';
 import { BILINGUAL_TV_OPTIONS, normalizeBilingualTvMode } from '../../../src/lib/commander/tvBilingual';
 import { COMMANDER_HEALTH_PATH, extractVerifiedHealthVersion } from '../../../src/lib/commander/versionSkew';
@@ -100,6 +109,10 @@ const FireTvSetupAndQuickStartPanel = dynamic(
 
 const TvPairingPanel = dynamic(
   () => import('../../../src/components/commander/displays/TvPairingPanel'),
+  { ssr: false }
+);
+const TvDiagnosticsDrawer = dynamic(
+  () => import('../../../src/components/commander/displays/TvDiagnosticsDrawer'),
   { ssr: false }
 );
 
@@ -192,12 +205,12 @@ export default function DisplayManagement() {
   const [emergencyDraft, setEmergencyDraft] = useState({ headline: '', message: '', category: 'general' });
   const [bilingualMode, setBilingualMode] = useState('off');
   const [savingBilingual, setSavingBilingual] = useState(false);
-  const [tvAutomation, setTvAutomation] = useState({
-    auto_dim_when_room_closed: false,
-    auto_high_hand_takeover: false,
-    high_hand_takeover_zone: '',
-  });
+  const [tvAutomation, setTvAutomation] = useState({ ...DEFAULT_TV_AUTOMATION });
   const [savingAutomation, setSavingAutomation] = useState(false);
+  const [lastFleetSnapshot, setLastFleetSnapshot] = useState(null);
+  const [undoingFleet, setUndoingFleet] = useState(false);
+  const [paMessage, setPaMessage] = useState('');
+  const [paBusy, setPaBusy] = useState(false);
   const [highlightedDeviceId, setHighlightedDeviceId] = useState('');
   const [serverVersion, setServerVersion] = useState('');
   const [reloadingOutdated, setReloadingOutdated] = useState(false);
@@ -205,6 +218,7 @@ export default function DisplayManagement() {
   const [showDistanceSim, setShowDistanceSim] = useState(false);
   const [showWallTemplates, setShowWallTemplates] = useState(false);
   const [commissioningDevice, setCommissioningDevice] = useState(null);
+  const [diagnosticsDeviceId, setDiagnosticsDeviceId] = useState('');
   const [requestingProofId, setRequestingProofId] = useState('');
   const [customAlert, setCustomAlert] = useState({
     headline: '',
@@ -312,14 +326,9 @@ export default function DisplayManagement() {
           setBilingualMode(normalizeBilingualTvMode(td.bilingual_tv_mode));
         }
         if (td.tv_automation && typeof td.tv_automation === 'object') {
-          setTvAutomation({
-            auto_dim_when_room_closed: td.tv_automation.auto_dim_when_room_closed === true,
-            auto_high_hand_takeover: td.tv_automation.auto_high_hand_takeover === true,
-            high_hand_takeover_zone: typeof td.tv_automation.high_hand_takeover_zone === 'string'
-              ? td.tv_automation.high_hand_takeover_zone
-              : '',
-          });
+          setTvAutomation(normalizeTvAutomation(td.tv_automation));
         }
+        setLastFleetSnapshot(td.last_fleet_snapshot || null);
       }
 
       if (tournJson?.success) {
@@ -744,6 +753,94 @@ export default function DisplayManagement() {
     }
   };
 
+  const handleBroadcastVoicePa = async (e) => {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    const cleanMsg = paMessage.trim();
+    if (!venueId || paBusy || !cleanMsg) return;
+    if (staffRole && !SUPERVISOR_ROLES.includes(staffRole)) {
+      setToast({ type: 'error', text: 'Owner, Manager, Or Floor Role Required For Room-Wide TV Controls' });
+      return;
+    }
+    setPaBusy(true);
+    try {
+      const res = await commanderFetch('/api/commander/displays/takeover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'announce_audio',
+          message: cleanMsg,
+          chime: true,
+          ...(takeoverTargetZone ? { target_zone: takeoverTargetZone } : {}),
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Send Voice PA Announcement') });
+      } else {
+        const callout = apiData(json)?.pa_callout;
+        setPaMessage('');
+        broadcastChange('displays');
+        if (callout) {
+          broadcastTvSignal(venueId, 'pa_callout', callout);
+        }
+        setToast({
+          type: 'success',
+          text: takeoverTargetZone
+            ? `Voice PA Broadcast To ${tvZoneLabel(takeoverTargetZone)}`
+            : 'Voice PA Broadcast To All Room TVs',
+        });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Sending Voice PA Announcement' });
+    } finally {
+      setPaBusy(false);
+    }
+  };
+
+  const handleUndoLastFleetAction = async () => {
+    if (!venueId || undoingFleet || !lastFleetSnapshot) return;
+    if (staffRole && !SUPERVISOR_ROLES.includes(staffRole)) {
+      setToast({ type: 'error', text: 'Owner, Manager, Or Floor Role Required For Room-Wide TV Controls' });
+      return;
+    }
+    const ok = await requestConfirm({
+      title: 'Undo Last Fleet Action',
+      message: `Restore ${lastFleetSnapshot.device_count} TVs To Their Previous State Before "${lastFleetSnapshot.label}"?`,
+      confirmLabel: 'Restore Previous Fleet State',
+    });
+    if (!ok) return;
+    setUndoingFleet(true);
+    try {
+      const res = await commanderFetch('/api/commander/displays/takeover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'undo_last_fleet_action',
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Undo Last Fleet Action') });
+      } else {
+        const d = apiData(json);
+        setLastFleetSnapshot(null);
+        broadcastChange('displays');
+        broadcastTvSignal(venueId, 'force_reload', { all: true, undo: true });
+        setToast({
+          type: 'success',
+          text: `Restored ${d.restored_count || 0} TVs From "${d.label || lastFleetSnapshot.label}"`,
+        });
+        await fetchData();
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Undoing Fleet Action' });
+    } finally {
+      setUndoingFleet(false);
+    }
+  };
+
   const handleForceReloadTv = async (dev) => {
     await handleUpdateDeviceConfig(
       dev.device_id,
@@ -1042,6 +1139,7 @@ export default function DisplayManagement() {
         const list = asArray(d.devices);
         const failed = list.filter(r => !r.ok).length;
         setActiveTakeover(null);
+        if (d.last_fleet_snapshot) setLastFleetSnapshot(d.last_fleet_snapshot);
         setResetState({ status: failed ? 'partial' : 'done', devices: list });
         setToast({ type: failed ? 'error' : 'success', text: failed ? `${list.length - failed} Of ${list.length} TVs Reset. ${failed} Failed.` : `${list.length} ${list.length === 1 ? 'TV' : 'TVs'} Reset To Standard` });
         broadcastChange('displays');
@@ -1061,6 +1159,43 @@ export default function DisplayManagement() {
       router.replace('/commander/displays', undefined, { shallow: true }).catch(() => {});
     }
   }, [queryPairCode, claimTvCode, claimTvDeviceId, router]);
+
+  const handleReplaceStick = async (dev) => {
+    const ok = await requestConfirm({
+      title: 'Replace Hardware Stick',
+      message: `Revoke The Old Stick On ${dev.device_name || dev.device_id}, Preserve All Display Settings, Zones, Schedules, And Impressions, And Immediately Generate A Fresh Pairing QR / Code For The Replacement Stick?`,
+      confirmLabel: 'Replace Stick',
+      destructive: true,
+    });
+    if (!ok) return;
+    setUpdatingDeviceId(dev.device_id);
+    try {
+      const res = await commanderFetch(`/api/commander/displays/${encodeURIComponent(dev.device_id)}/config`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'unpair_stick' }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Unpair Old TV Stick') });
+      } else {
+        setToast({
+          type: 'success',
+          text: `${dev.device_name || 'TV'} Ready For Replacement Stick. Scan QR Or Enter Code Now.`,
+        });
+        broadcastChange('displays');
+        if (venueId) broadcastTvSignal(venueId, 'config', { device_id: dev.device_id, unpaired: true });
+        await fetchData();
+        setDiagnosticsDeviceId('');
+        setPairTargetDevice(dev);
+        setShowPairForm(true);
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Starting Hardware Stick Swap' });
+    } finally {
+      setUpdatingDeviceId(null);
+    }
+  };
 
   const handleUnpairStick = async (dev) => {
     const ok = await requestConfirm({
@@ -1137,6 +1272,8 @@ export default function DisplayManagement() {
   const offlineCount = devices.length - onlineCount;
   const tvList = devices.filter(isTvDevice);
   const outdatedTvCount = tvList.filter(d => isTvVersionOutdated(d.config?.telemetry?.app_version, serverVersion)).length;
+  const outdatedApkCount = tvList.filter(d => isFireTvApkOutdated(d.config?.telemetry?.native_app_version)).length;
+  const canaryTvCount = tvList.filter(d => d.config?.is_canary === true).length;
   const canOperateTakeovers = !staffRole || SUPERVISOR_ROLES.includes(staffRole);
   const canResetTvs = !staffRole || MANAGER_ROLES.includes(staffRole);
   const formatSeen = (iso) => {
@@ -1646,6 +1783,36 @@ export default function DisplayManagement() {
                   >
                     Auto High-Hand Takeover
                   </SatinChip>
+                  <SatinChip
+                    selected={tvAutomation.auto_bbj_takeover}
+                    disabled={!venueId || savingAutomation || !canOperateTakeovers}
+                    title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
+                    data-testid="tv-auto-bbj-takeover-chip"
+                    onClick={() => handleSaveTvAutomation({ auto_bbj_takeover: !tvAutomation.auto_bbj_takeover })}
+                    className="min-h-[38px] px-3 text-xs font-semibold"
+                  >
+                    Auto BBJ Takeover
+                  </SatinChip>
+                  <SatinChip
+                    selected={tvAutomation.auto_tournament_takeover}
+                    disabled={!venueId || savingAutomation || !canOperateTakeovers}
+                    title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
+                    data-testid="tv-auto-ft-takeover-chip"
+                    onClick={() => handleSaveTvAutomation({ auto_tournament_takeover: !tvAutomation.auto_tournament_takeover })}
+                    className="min-h-[38px] px-3 text-xs font-semibold"
+                  >
+                    Auto Final Table Takeover
+                  </SatinChip>
+                  <SatinChip
+                    selected={tvAutomation.auto_new_game_takeover}
+                    disabled={!venueId || savingAutomation || !canOperateTakeovers}
+                    title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
+                    data-testid="tv-auto-new-game-takeover-chip"
+                    onClick={() => handleSaveTvAutomation({ auto_new_game_takeover: !tvAutomation.auto_new_game_takeover })}
+                    className="min-h-[38px] px-3 text-xs font-semibold"
+                  >
+                    Auto New Game Takeover
+                  </SatinChip>
                   {tvAutomation.auto_high_hand_takeover && (
                     <select
                       aria-label="Auto High-Hand Takeover Zone"
@@ -1666,19 +1833,97 @@ export default function DisplayManagement() {
               </div>
             </div>
 
+            {/* Floor PA Voice Announcement Composer */}
+            <form
+              onSubmit={handleBroadcastVoicePa}
+              data-testid="tv-floor-pa-form"
+              className="pt-2 border-t border-[#445E77]/40 space-y-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Volume2 className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />
+                  <div>
+                    <label htmlFor="tv-floor-pa-input" className="block text-xs font-bold text-[#F2F7FF]">
+                      Floor PA Voice Announcement
+                    </label>
+                    <p className="text-[11px] text-[#9FB3C8]">
+                      Speaks Over Paired TVs With Voice Callouts Enabled{takeoverTargetZone ? ` (${tvZoneLabel(takeoverTargetZone)})` : ' (All Room TVs)'}.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {[
+                    'Waitlist Registration Is Now Open',
+                    'Tournament Seating Is Now Open',
+                    'Color-Up Starting After Current Hand',
+                  ].map((phrase) => (
+                    <SatinChip
+                      key={phrase}
+                      selected={paMessage === phrase}
+                      disabled={!canOperateTakeovers || paBusy}
+                      onClick={() => setPaMessage(phrase)}
+                      className="min-h-[32px] px-2 text-[11px] font-semibold"
+                    >
+                      {phrase}
+                    </SatinChip>
+                  ))}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  id="tv-floor-pa-input"
+                  data-testid="tv-floor-pa-input"
+                  type="text"
+                  maxLength={180}
+                  value={paMessage}
+                  disabled={!venueId || paBusy || !canOperateTakeovers}
+                  onChange={(e) => setPaMessage(e.target.value)}
+                  placeholder="Type A Floor Announcement To Speak Over Room TVs..."
+                  className="flex-1 min-w-[220px] px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-xs text-[#F2F7FF] min-h-[44px]"
+                />
+                <SatinButton
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  data-testid="tv-floor-pa-send-btn"
+                  disabled={!venueId || paBusy || !paMessage.trim() || !canOperateTakeovers}
+                  title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
+                  className="min-h-[44px] px-4 text-xs font-bold flex items-center gap-1.5"
+                >
+                  <Volume2 className="w-4 h-4" aria-hidden="true" />
+                  {paBusy ? 'Broadcasting...' : 'Send Voice PA'}
+                </SatinButton>
+              </div>
+            </form>
+
             <div className="pt-2 border-t border-[#445E77]/40 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-[#9FB3C8] max-w-md">Clears Any Takeover And Returns Every Paired TV To Its Standard Screen. Owners And Managers.</p>
-                <SatinButton variant="danger"
-                  type="button"
-                  disabled={Boolean(takeoverBusy) || !venueId || !canResetTvs || tvList.length === 0}
-                  title={!canResetTvs ? 'Owners And Managers Only' : tvList.length === 0 ? 'No TV Is Paired' : undefined}
-                  onClick={handleResetAllTvs}
-                  className="px-3.5 py-2 rounded-lg border border-[#EF4444]/60 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 hover:bg-[#193554] disabled:opacity-50"
-                >
-                  {takeoverBusy === 'reset_all_tvs' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCw className="w-4 h-4 text-[#EF4444]" />}
-                  {takeoverBusy === 'reset_all_tvs' ? 'Resetting TVs...' : 'Reset All TVs To Standard'}
-                </SatinButton>
+                <div className="flex flex-wrap items-center gap-2">
+                  {lastFleetSnapshot && (
+                    <SatinButton
+                      variant="secondary"
+                      type="button"
+                      data-testid="tv-undo-last-fleet-action-btn"
+                      disabled={undoingFleet || Boolean(takeoverBusy) || !venueId || !canOperateTakeovers}
+                      onClick={handleUndoLastFleetAction}
+                      className="min-h-[40px] px-3 py-2 rounded-lg border border-[#1054AE]/60 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5"
+                    >
+                      {undoingFleet ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCw className="w-4 h-4 text-[#F2F7FF]" />}
+                      {`Undo Last Fleet Action (${lastFleetSnapshot.device_count})`}
+                    </SatinButton>
+                  )}
+                  <SatinButton variant="danger"
+                    type="button"
+                    disabled={Boolean(takeoverBusy) || !venueId || !canResetTvs || tvList.length === 0}
+                    title={!canResetTvs ? 'Owners And Managers Only' : tvList.length === 0 ? 'No TV Is Paired' : undefined}
+                    onClick={handleResetAllTvs}
+                    className="px-3.5 py-2 rounded-lg border border-[#EF4444]/60 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 hover:bg-[#193554] disabled:opacity-50"
+                  >
+                    {takeoverBusy === 'reset_all_tvs' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCw className="w-4 h-4 text-[#EF4444]" />}
+                    {takeoverBusy === 'reset_all_tvs' ? 'Resetting TVs...' : 'Reset All TVs To Standard'}
+                  </SatinButton>
+                </div>
               </div>
               {!canResetTvs && <p className="text-xs text-[#BDD0E2]">Reset All TVs Is For Owners And Managers.</p>}
               {resetState?.status === 'failed' && <p role="alert" className="text-xs font-semibold text-[#EF4444]">Reset Failed: {resetState.message}</p>}
@@ -1875,6 +2120,60 @@ export default function DisplayManagement() {
               onCopyUrl={copyUrl}
               onToast={setToast}
             />
+          )}
+
+          {(outdatedTvCount > 0 || outdatedApkCount > 0) && (
+            <div
+              role="status"
+              data-testid="tv-version-drift-banner"
+              className="mb-3 rounded-xl border border-[#1054AE]/60 bg-[#0A1829] px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="text-xs text-[#F2F7FF] space-y-0.5">
+                <p className="font-bold">
+                  Fleet Version Drift Detected
+                  {outdatedTvCount > 0 ? ` · ${outdatedTvCount} ${outdatedTvCount === 1 ? 'TV' : 'TVs'} Behind Current Web Build` : ''}
+                  {outdatedApkCount > 0 ? ` · ${outdatedApkCount} Fire TV ${outdatedApkCount === 1 ? 'Stick' : 'Sticks'} Behind Kiosk APK V${PUBLISHED_FIRETV_APK_VERSION}` : ''}
+                </p>
+                <p className="text-[#9FB3C8]">
+                  Test On Canary First Or Run A Staggered Rolling Reload So All Room Screens Stay In Sync.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {canaryTvCount > 0 && (
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={Boolean(takeoverBusy) || !canOperateTakeovers}
+                    onClick={() => handleRemoteReloadAll({ canaryOnly: true })}
+                    className="min-h-[38px] px-3 text-xs font-semibold"
+                  >
+                    Canary Reload
+                  </SatinButton>
+                )}
+                {outdatedTvCount > 0 && (
+                  <>
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      disabled={Boolean(takeoverBusy) || !canOperateTakeovers}
+                      onClick={() => handleRemoteReloadAll({ staggerSeconds: 3 })}
+                      className="min-h-[38px] px-3 text-xs font-semibold"
+                    >
+                      Staggered Reload (3s)
+                    </SatinButton>
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      disabled={reloadingOutdated || !venueId}
+                      onClick={handleReloadOutdatedTvs}
+                      className="min-h-[38px] px-3 text-xs font-bold"
+                    >
+                      {reloadingOutdated ? 'Reloading...' : `Update ${outdatedTvCount} Outdated`}
+                    </SatinButton>
+                  </>
+                )}
+              </div>
+            </div>
           )}
 
           {devices.length > 0 && (
@@ -2451,6 +2750,8 @@ export default function DisplayManagement() {
                         onTestAudio={handleTestAudioTv}
                         onHardRepair={handleHardRepairTv}
                         onCloneFrom={handleCloneFromTv}
+                        onOpenDiagnostics={(d) => setDiagnosticsDeviceId(d.device_id)}
+                        onReplaceStick={handleReplaceStick}
                       />
                     )}
                     {isTv && <TvAudioProfileEditor device={dev} disabled={isBusy} onSave={patchDeviceQuiet} />}
@@ -2970,6 +3271,20 @@ export default function DisplayManagement() {
           onClose={() => setCommissioningDevice(null)}
           onCompleted={fetchData}
           onToast={setToast}
+        />
+      )}
+      {diagnosticsDeviceId && (
+        <TvDiagnosticsDrawer
+          open={true}
+          device={devices.find((d) => d.device_id === diagnosticsDeviceId) || null}
+          serverVersion={serverVersion}
+          busy={Boolean(updatingDeviceId)}
+          capturingProof={requestingProofId === diagnosticsDeviceId}
+          formatSeen={formatSeen}
+          onClose={() => setDiagnosticsDeviceId('')}
+          onCaptureProof={handleRequestLiveProof}
+          onHardRepair={handleHardRepairTv}
+          onReplaceStick={handleReplaceStick}
         />
       )}
       <ConfirmDialog />

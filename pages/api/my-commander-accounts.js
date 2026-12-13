@@ -35,6 +35,11 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { logAction, AuditActions } from '../../src/lib/commander/audit';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { staffSubscriptionView } from '../../src/lib/commander/subscriptionView';
+import {
+    parseVenueIdInt,
+    resolveOwnerDisplayName,
+    resolveStaffDisplayName,
+} from '../../src/lib/commander/ownerDisplayName';
 
 let _supabase = null;
 function getSupabase() {
@@ -83,43 +88,6 @@ function dedupeSubsByVenue(subs) {
         }
     }
     return Array.from(byVenue.values());
-}
-
-async function resolveOwnerDisplayName(db, user) {
-    let profile = null;
-    try {
-        const { data, error } = await db
-            .from('profiles')
-            .select('display_name, full_name, first_name, last_name')
-            .eq('id', user.id)
-            .maybeSingle();
-        if (!error && data) {
-            profile = data;
-        } else if (error) {
-            console.warn('[my-commander-accounts] owner profile lookup warning:', error.message || error);
-        }
-    } catch (err) {
-        console.warn('[my-commander-accounts] owner profile lookup exception:', err?.message || err);
-    }
-
-    const combinedName = [profile?.first_name, profile?.last_name]
-        .map((part) => (typeof part === 'string' ? part.trim() : ''))
-        .filter(Boolean)
-        .join(' ');
-    const candidates = [
-        profile?.display_name,
-        profile?.full_name,
-        combinedName,
-        user?.user_metadata?.full_name,
-        user?.user_metadata?.display_name,
-        user?.email,
-    ];
-    for (const candidate of candidates) {
-        if (typeof candidate === 'string' && candidate.trim()) {
-            return candidate.trim();
-        }
-    }
-    return 'Owner';
 }
 
 export default async function handler(req, res) {
@@ -238,9 +206,13 @@ export default async function handler(req, res) {
         }
 
         // ── POST - switch active venue ──────────────────────────────────
-        const venueId = req.body?.venue_id;
-        if (venueId === undefined || venueId === null || venueId === '') {
-            return res.status(400).json({ error: 'venue_id required' });
+        const rawVenueId = req.body?.venue_id;
+        if (rawVenueId === undefined || rawVenueId === null || rawVenueId === '') {
+            return res.status(400).json({ error: 'Venue ID Required' });
+        }
+        const venueId = parseVenueIdInt(rawVenueId);
+        if (venueId === null) {
+            return res.status(400).json({ error: 'Invalid Venue ID' });
         }
 
         // Path 1: OWNER of the venue's subscription
@@ -260,7 +232,7 @@ export default async function handler(req, res) {
 
         if (ownSubs?.length) {
             const subscription = ownSubs[0];
-            const ownerDisplayName = await resolveOwnerDisplayName(db, user);
+            const ownerDisplayName = await resolveOwnerDisplayName(db, user, subscription.venue_id);
             const staff_session = signStaffSession({
                 sid: verifiedSessionId(req),
                 user_id: user.id,
@@ -336,8 +308,7 @@ export default async function handler(req, res) {
         }
 
         const subscription = venueSubs[0];
-        const name = staffRow.profiles?.display_name || staffRow.display_name ||
-            (staffRow.role.charAt(0).toUpperCase() + staffRow.role.slice(1));
+        const name = await resolveStaffDisplayName(db, user, staffRow);
         const permissions = { ...(DEFAULT_PERMISSIONS[staffRow.role] || {}), ...(staffRow.permissions || {}) };
         const staff_session = signStaffSession({
                 sid: verifiedSessionId(req),

@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { denyUnless } from '../../../src/lib/commander/promotionRoles';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import {
@@ -33,6 +34,7 @@ import {
   resolveMemberUserId,
   resolvePromoTaxContext,
 } from '../../../src/lib/commander/promotionCompliance';
+import { maybeTriggerAutomatedTvTakeover } from '../../../src/lib/commander/tvAutoTakeover';
 
 const VALID_POOLS = ['primary_bbj', 'backup_bbj', 'high_hand_pool', 'splash_pot_pool'];
 const VALID_ENTRY_TYPES = ['drop', 'seed', 'payout', 'transfer'];
@@ -172,6 +174,7 @@ export default async function handler(req, res) {
     const staff =
       req.method === 'GET' ? await guardStaff(req, res) : await guardManager(req, res);
     if (!staff) return;
+    if (req.method === 'GET' && denyUnless(res, staff, 'ledger.view')) return;
 
     const venue_id =
       (req.method === 'GET' ? req.query?.venue_id : req.body?.venue_id) || staff.venue_id;
@@ -209,15 +212,42 @@ export default async function handler(req, res) {
 
     // The table also holds the progressive jackpot cards' rows
     // (pool_key progressive:<id>, progressiveJackpotLedger.js). They are not
-    // reserve pools: read only this panel's four keys.
-    const dedicatedRead = await readDedicatedRows(supabase, 'jackpot_ledger', venue_id, {
-      limit: MAX_LEDGER_ENTRIES,
-      in: { pool_key: VALID_POOLS },
-    });
-    const { pools: currentPools, entries: currentEntries } =
+    // reserve pools: read recent feed rows AND one authoritative latest row per
+    // reserve pool so high volume in one pool never evicts quiet pools' balances.
+    const [dedicatedRead, ...perPoolReads] = await Promise.all([
+      readDedicatedRows(supabase, 'jackpot_ledger', venue_id, {
+        limit: MAX_LEDGER_ENTRIES,
+        in: { pool_key: VALID_POOLS },
+      }),
+      ...VALID_POOLS.map((poolKey) =>
+        readDedicatedRows(supabase, 'jackpot_ledger', venue_id, {
+          filters: { pool_key: poolKey },
+          limit: 1,
+        })
+      ),
+    ]);
+    const merged =
       dedicatedRead.available && dedicatedRead.rows.length > 0
         ? mergeDedicatedJackpotLedger(dedicatedRead.rows, jsonbPools, jsonbEntries)
-        : { pools: jsonbPools, entries: jsonbEntries };
+        : { pools: { ...jsonbPools }, entries: jsonbEntries };
+
+    const seenInRecent = new Set(
+      dedicatedRead.available
+        ? dedicatedRead.rows.map((r) => r?.pool_key).filter((k) => VALID_POOLS.includes(k))
+        : []
+    );
+    const currentPools = { ...merged.pools };
+    for (let i = 0; i < VALID_POOLS.length; i += 1) {
+      const poolKey = VALID_POOLS[i];
+      if (seenInRecent.has(poolKey)) continue;
+      const poolRead = perPoolReads[i];
+      const latestRow = poolRead?.available && Array.isArray(poolRead.rows) ? poolRead.rows[0] : null;
+      if (latestRow && latestRow.pool_key === poolKey) {
+        const bal = roundMoney(fromCents(latestRow.balance_after_cents));
+        currentPools[poolKey] = bal >= 0 ? bal : 0;
+      }
+    }
+    const currentEntries = merged.entries;
 
     const complianceSettings = readPromoComplianceSettings(currentDesk);
 
@@ -549,7 +579,7 @@ export default async function handler(req, res) {
 
       if (entry_type === 'payout') {
         const signedReceipt = createSignedReceiptVerification({
-          kind: pool === 'high_hand_pool' ? 'hh' : 'award',
+          kind: 'jackpot',
           id: entry.id,
           venueId: venueInt,
           amount: parsedAmount,
@@ -663,6 +693,23 @@ export default async function handler(req, res) {
         }
       } catch (logErr) {
         console.warn('Jackpot ledger activity log warning:', logErr?.message || logErr);
+      }
+
+      if (entry_type === 'payout' && pool === 'primary_bbj') {
+        await maybeTriggerAutomatedTvTakeover(supabase, {
+          venueId: venue_id,
+          flagKey: 'auto_bbj_takeover',
+          kind: 'bbj',
+          headline: 'Bad Beat Jackpot Hit!',
+          amount: `$${parsedAmount.toLocaleString('en-US')}`,
+          subtext: winner_name
+            ? `${String(winner_name).trim().slice(0, 60)} · All Qualifying Tables Hold Action For Verification`
+            : 'All Qualifying Tables Hold Action For Floor Verification',
+          durationSeconds: 30,
+          targetZoneOverride: '',
+          actor,
+          updatedBy: staff.id || null,
+        });
       }
 
       const responsePayload = {

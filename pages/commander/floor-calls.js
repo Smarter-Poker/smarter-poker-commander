@@ -942,7 +942,7 @@ export default function FloorCalls() {
           const vRes = await commanderFetch('/api/commander/staff/verify-pin', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ venue_id: venueId, qr_code: badgeCode, purpose: 'runner_delivery' }),
+            body: JSON.stringify({ venue_id: venueId, qr_code: badgeCode, purpose: 'override' }),
           });
           const vJson = await readJson(vRes);
           const verifiedStaff = apiData(vJson).staff || vJson?.staff || null;

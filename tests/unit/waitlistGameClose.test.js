@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import handler from '../../pages/api/waitlist/close-game';
+import { promiseLike } from './helpers/memoryDb';
 
 const mocks = vi.hoisted(() => ({ rpc: vi.fn(), guard: vi.fn(), signer: vi.fn() }));
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => ({ rpc: mocks.rpc }) }));
@@ -19,7 +20,7 @@ describe('closing a waitlist from the desk', () => {
     vi.resetAllMocks();
     mocks.guard.mockResolvedValue({ id: 'terminal', venue_id: 54, role: 'owner' });
     mocks.signer.mockResolvedValue({ id: 'verified-signer' });
-    mocks.rpc.mockResolvedValue({ data: { removed_count: 2 } });
+    mocks.rpc.mockImplementation(() => promiseLike({ data: { removed_count: 2 } }));
   });
   it('binds the closure to the signed staff member, room and stable request', async () => {
     const res = await call({ staff_id: 'untrusted', keep_if_running: true });
@@ -45,8 +46,8 @@ describe('closing a waitlist from the desk', () => {
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
   it('surfaces the authoritative in-play conflict', async () => {
-    mocks.rpc.mockResolvedValue({ error: { code: 'P0409', details: 'GAME_IN_PLAY',
-      message: 'End the running game on the dealer tablet before closing this waitlist.' } });
+    mocks.rpc.mockImplementation(() => promiseLike({ error: { code: 'P0409', details: 'GAME_IN_PLAY',
+      message: 'End the running game on the dealer tablet before closing this waitlist.' } }));
     const res = await call();
     expect(res.status).toHaveBeenCalledWith(409);
     expect(res.json).toHaveBeenCalledWith({ success: false, error: {
