@@ -11,6 +11,8 @@ const broadcastTableSyncMock = vi.hoisted(() => vi.fn());
 const escposMock = vi.hoisted(() => ({
   getConnectedPrinterInfo: vi.fn(() => ({ connected: false })),
   isSilentAutoPrintEnabled: vi.fn(() => false),
+  getSavedLanPrinter: vi.fn(() => null),
+  PRINTER_INFO_KEY: 'commander_printer_info',
   printReceiptsDirect: vi.fn(async () => ({ printed: false })),
   isDesktopSilentPrintAvailable: vi.fn(() => false),
   printHtmlSilentlyViaDesktop: vi.fn(async () => ({ printed: false })),
@@ -328,6 +330,7 @@ describe('2. src/lib/commander/cardTimeSlip.js formatting, escaping & zero-popup
   beforeEach(() => {
     escposMock.getConnectedPrinterInfo.mockReturnValue({ connected: false });
     escposMock.isSilentAutoPrintEnabled.mockReturnValue(false);
+    escposMock.getSavedLanPrinter.mockReturnValue(null);
     escposMock.printReceiptsDirect.mockResolvedValue({ printed: false });
     escposMock.isDesktopSilentPrintAvailable.mockReturnValue(false);
     escposMock.printHtmlSilentlyViaDesktop.mockResolvedValue({ printed: false });

@@ -79,6 +79,12 @@ export function createMemoryDb(seed = {}) {
         const [c, op, ...rest] = part.split('.');
         const v = rest.join('.');
         if (op === 'eq') return String(row[c]) === v;
+        if (op === 'like' || op === 'ilike') {
+          if (row[c] == null) return false;
+          const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.');
+          const re = new RegExp(`^${escaped}$`, op === 'ilike' ? 'i' : '');
+          return re.test(String(row[c]));
+        }
         if (op === 'gt') return row[c] != null && row[c] > v;
         if (op === 'gte') return row[c] != null && row[c] >= v;
         if (op === 'lt') return row[c] != null && row[c] < v;
