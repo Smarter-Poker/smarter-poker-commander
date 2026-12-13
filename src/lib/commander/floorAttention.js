@@ -1,5 +1,32 @@
 import { canRoleAccessRoute } from './roleAccess';
 import { canAccessRoute } from './tierConfig';
+import {
+  DEFAULT_MAX_SESSION_HOURS,
+  DEFAULT_SEAT_HOLD_ALERT_MINUTES,
+  DEFAULT_MEAL_BREAK_ALERT_MINUTES,
+  DEFAULT_RUNNER_SLA_ALERT_MINUTES,
+  DEFAULT_UNVERIFIED_TOURNAMENT_MINUTES,
+  clampInt,
+  floorAlertThresholds,
+  extractTabletOps,
+  resolveUnverifiedAlertMinutes,
+  FLOOR_ALERT_SWITCHES,
+  floorAlertSwitches,
+} from './floorAttentionConfig';
+
+export {
+  DEFAULT_MAX_SESSION_HOURS,
+  DEFAULT_SEAT_HOLD_ALERT_MINUTES,
+  DEFAULT_MEAL_BREAK_ALERT_MINUTES,
+  DEFAULT_RUNNER_SLA_ALERT_MINUTES,
+  DEFAULT_UNVERIFIED_TOURNAMENT_MINUTES,
+  clampInt,
+  floorAlertThresholds,
+  extractTabletOps,
+  resolveUnverifiedAlertMinutes,
+  FLOOR_ALERT_SWITCHES,
+  floorAlertSwitches,
+};
 
 // A paired tablet on an open table that has not checked in for this long is
 // shown in Needs Attention. Tablets heartbeat well inside it while their page
@@ -16,11 +43,6 @@ export const DEALER_PUSH_DUE_MINUTES = 30;
 
 // A timed seat whose clock has run longer than the room's longest sitting
 // (Settings, Rewards: Longest Sitting Counted) was most likely left running.
-export const DEFAULT_MAX_SESSION_HOURS = 24;
-export const DEFAULT_SEAT_HOLD_ALERT_MINUTES = 15;
-export const DEFAULT_MEAL_BREAK_ALERT_MINUTES = 45;
-export const DEFAULT_RUNNER_SLA_ALERT_MINUTES = 5;
-export const DEFAULT_UNVERIFIED_TOURNAMENT_MINUTES = 10;
 const CLOCK_STATUSES = ['active', 'paused', 'meal_break'];
 const CLOCK_STATUS_NOTES = { paused: ' · Paused', meal_break: ' · Meal Break' };
 const SEAT_HOLD_STATUSES = new Set(['away', 'reserved', 'held']);
@@ -31,62 +53,6 @@ const CHIP_FILL_STAGE_LABELS = {
   runner_en_route: 'Runner En Route',
   delivered: 'Delivered',
 };
-
-function clampInt(value, min, max, fallback) {
-  if (value === null || value === undefined || value === '') return fallback;
-  const n = Number(value);
-  if (!Number.isInteger(n) || n < min || n > max) return fallback;
-  return n;
-}
-
-/**
- * Resolve per-room Wave 3 floor alert switches and minute thresholds from
- * settings, desk_customization, or tc_config. Defaults stay safe when unset.
- */
-export function floorAlertThresholds(source) {
-  const src = source && typeof source === 'object'
-    ? (source.desk_customization?.tc_config && typeof source.desk_customization.tc_config === 'object'
-      ? { ...source.desk_customization.tc_config, ...source }
-      : (source.tc_config && typeof source.tc_config === 'object'
-        ? { ...source.tc_config, ...source }
-        : source))
-    : {};
-  return {
-    floor_alert_overdue_holds_enabled: src.floor_alert_overdue_holds_enabled !== false,
-    seat_hold_alert_minutes: clampInt(src.seat_hold_alert_minutes, 5, 120, DEFAULT_SEAT_HOLD_ALERT_MINUTES),
-    meal_break_alert_minutes: clampInt(src.meal_break_alert_minutes, 10, 180, DEFAULT_MEAL_BREAK_ALERT_MINUTES),
-    floor_alert_runner_sla_enabled: src.floor_alert_runner_sla_enabled !== false,
-    runner_sla_alert_minutes: clampInt(src.runner_sla_alert_minutes, 1, 30, DEFAULT_RUNNER_SLA_ALERT_MINUTES),
-  };
-}
-
-export function extractTabletOps(source) {
-  if (!source || typeof source !== 'object') return {};
-  const raw = source.tablet_ops ?? source.desk_customization?.tablet_ops;
-  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-}
-
-export function resolveUnverifiedAlertMinutes(source) {
-  if (!source || typeof source !== 'object') return DEFAULT_UNVERIFIED_TOURNAMENT_MINUTES;
-  const raw = source.tablet_ops?.unverified_alert_minutes
-    ?? source.desk_customization?.tablet_ops?.unverified_alert_minutes
-    ?? source.unverified_alert_minutes;
-  return clampInt(raw, 3, 60, DEFAULT_UNVERIFIED_TOURNAMENT_MINUTES);
-}
-
-// Per-room switches (Settings, Waitlist & Floor). A switch that was never
-// saved is ON. Floor Calls, Dealer Coverage and Must-Move are always on.
-export const FLOOR_ALERT_SWITCHES = [
-  { key: 'floor_alert_push_due', label: 'Push Due', description: 'Show Dealers Past The Push Point In Needs Attention And Shift Handoff' },
-  { key: 'floor_alert_tablets', label: 'Table Tablets', description: 'Show Paired Tablets On Open Tables That Stopped Checking In' },
-  { key: 'floor_alert_clocks', label: 'Clocks Running', description: 'Show Timed Seats Running Past The Longest Sitting Counted' },
-];
-
-export function floorAlertSwitches(settings) {
-  const out = {};
-  for (const item of FLOOR_ALERT_SWITCHES) out[item.key] = settings?.[item.key] !== false;
-  return out;
-}
 
 export const floorFeeds = [
   { key: 'calls', label: 'Floor Calls', route: '/commander/floor-calls', endpoint: 'floor-calls', field: null },

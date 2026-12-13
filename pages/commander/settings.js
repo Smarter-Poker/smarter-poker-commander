@@ -48,7 +48,7 @@ const SettingsTabletOpsPanel = dynamic(
 );
 import { apiData, apiFailed, apiError, asArray, isPlainObject, readJson } from '../../src/lib/commander/apiShape';
 import s from '../../src/components/commander/settings/SettingsPage.module.css';
-import { FLOOR_ALERT_SWITCHES, floorAlertSwitches, extractTabletOps } from '../../src/lib/commander/floorAttention';
+import { FLOOR_ALERT_SWITCHES, floorAlertSwitches, extractTabletOps } from '../../src/lib/commander/floorAttentionConfig';
 import {
   FLOOR_PERMISSION_KEYS,
   FLOOR_PERMISSION_LABELS,
