@@ -123,13 +123,32 @@ const EXTENDED_CONFIG_KEYS = [
   'floor_alert_push_due',
   'floor_alert_tablets',
   'floor_alert_clocks',
+  // Overdue seat-hold / meal-break & chip runner SLA alert switches + thresholds.
+  'floor_alert_overdue_holds_enabled',
+  'seat_hold_alert_minutes',
+  'meal_break_alert_minutes',
+  'floor_alert_runner_sla_enabled',
+  'runner_sla_alert_minutes',
   // Urgent floor call phone alerts (src/lib/commander/floorCallAlerts.js); ON unless saved off.
   'urgent_call_phone_alerts',
   // Floor role permissions matrix (brush, floor, dualrate, manager)
   'floor_role_permissions',
 ];
 
-const FLOOR_ALERT_KEYS = new Set(['floor_alert_push_due', 'floor_alert_tablets', 'floor_alert_clocks', 'urgent_call_phone_alerts']);
+const FLOOR_ALERT_KEYS = new Set([
+  'floor_alert_push_due',
+  'floor_alert_tablets',
+  'floor_alert_clocks',
+  'floor_alert_overdue_holds_enabled',
+  'floor_alert_runner_sla_enabled',
+  'urgent_call_phone_alerts',
+]);
+
+const FLOOR_ALERT_MINUTE_BOUNDS = {
+  seat_hold_alert_minutes: { min: 5, max: 120, fallback: 15, label: 'Seat Hold Alert Minutes' },
+  meal_break_alert_minutes: { min: 10, max: 180, fallback: 45, label: 'Meal Break Alert Minutes' },
+  runner_sla_alert_minutes: { min: 1, max: 30, fallback: 5, label: 'Runner SLA Alert Minutes' },
+};
 
 export const FLOOR_PERMISSION_ROLES = Object.freeze(['brush', 'floor', 'dualrate', 'manager']);
 export const FLOOR_PERMISSION_KEYS = CANONICAL_FLOOR_PERMISSION_KEYS;
@@ -393,6 +412,22 @@ function validateSettingsPayload(updates) {
     return 'Urgent Call Owner Delegation Must Be True Or False';
   }
 
+  if (updates.floor_alert_overdue_holds_enabled !== undefined && typeof updates.floor_alert_overdue_holds_enabled !== 'boolean') {
+    return 'Overdue Seat Hold Alerts Must Be True Or False';
+  }
+
+  if (updates.floor_alert_runner_sla_enabled !== undefined && typeof updates.floor_alert_runner_sla_enabled !== 'boolean') {
+    return 'Runner SLA Alerts Must Be True Or False';
+  }
+
+  for (const [mKey, bounds] of Object.entries(FLOOR_ALERT_MINUTE_BOUNDS)) {
+    if (updates[mKey] === undefined || updates[mKey] === null || updates[mKey] === '') continue;
+    const val = Number(updates[mKey]);
+    if (!Number.isInteger(val) || val < bounds.min || val > bounds.max) {
+      return `${bounds.label} Must Be Between ${bounds.min} And ${bounds.max}`;
+    }
+  }
+
   if (updates.floor_role_permissions !== undefined) {
     const permErr = validateFloorRolePermissions(updates.floor_role_permissions);
     if (permErr) return permErr;
@@ -469,6 +504,20 @@ function hydrateExtendedSettings(row) {
     floor_alert_push_due: ext.floor_alert_push_due !== false,
     floor_alert_tablets: ext.floor_alert_tablets !== false,
     floor_alert_clocks: ext.floor_alert_clocks !== false,
+    floor_alert_overdue_holds_enabled: ext.floor_alert_overdue_holds_enabled !== false,
+    seat_hold_alert_minutes: Number.isInteger(Number(ext.seat_hold_alert_minutes))
+      && Number(ext.seat_hold_alert_minutes) >= 5 && Number(ext.seat_hold_alert_minutes) <= 120
+      ? Number(ext.seat_hold_alert_minutes)
+      : 15,
+    meal_break_alert_minutes: Number.isInteger(Number(ext.meal_break_alert_minutes))
+      && Number(ext.meal_break_alert_minutes) >= 10 && Number(ext.meal_break_alert_minutes) <= 180
+      ? Number(ext.meal_break_alert_minutes)
+      : 45,
+    floor_alert_runner_sla_enabled: ext.floor_alert_runner_sla_enabled !== false,
+    runner_sla_alert_minutes: Number.isInteger(Number(ext.runner_sla_alert_minutes))
+      && Number(ext.runner_sla_alert_minutes) >= 1 && Number(ext.runner_sla_alert_minutes) <= 30
+      ? Number(ext.runner_sla_alert_minutes)
+      : 5,
     urgent_call_phone_alerts: ext.urgent_call_phone_alerts !== false,
     urgent_call_sms_fallback: floorAlerts.sms_fallback_enabled === true,
     urgent_call_owner_delegation: floorAlerts.owner_delegation_enabled !== false,
@@ -816,6 +865,12 @@ export default async function handler(req, res) {
             }
             if (FLOOR_ALERT_KEYS.has(extKey)) {
               nextTcConfig[extKey] = updates[extKey] !== false;
+              continue;
+            }
+            if (FLOOR_ALERT_MINUTE_BOUNDS[extKey]) {
+              nextTcConfig[extKey] = (updates[extKey] === null || updates[extKey] === '')
+                ? null
+                : Math.round(Number(updates[extKey]));
               continue;
             }
             if (extKey === 'owner_email_reports_enabled') {

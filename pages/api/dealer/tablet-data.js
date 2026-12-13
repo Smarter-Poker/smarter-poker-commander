@@ -27,8 +27,14 @@ import { businessDayStartISO } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { comparableHandScore, stripPaidTag } from '../../../src/lib/commander/handScore';
 import { fetchSeatOnlyPlayers } from '../../../src/lib/commander/tableSeatMirror';
-import { resolveFloorCaller, shortDisplayName } from '../../../src/lib/commander/deviceCredential';
+import {
+    DEVICE_CREDENTIAL_HEADER,
+    parseDeviceCredential,
+    resolveFloorCaller,
+    shortDisplayName,
+} from '../../../src/lib/commander/deviceCredential';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { filterActiveDirectivesForTable } from '../floor/directives';
 
 let _supabase = null;
 function getSupabase() {
@@ -111,6 +117,8 @@ const HEARTBEAT_MODE_SKIP = 'skip';
 const HEARTBEAT_MODE_REGISTER = 'register';
 const HEARTBEAT_MODE_REFRESH = 'refresh';
 const _heartbeatAt = new Map();
+const _lastBatteryByDevice = new Map();
+
 function claimHeartbeat(deviceId) {
     const now = Date.now();
     const last = _heartbeatAt.get(deviceId);
@@ -118,6 +126,122 @@ function claimHeartbeat(deviceId) {
     if (_heartbeatAt.size > 500) _heartbeatAt.clear();
     _heartbeatAt.set(deviceId, now);
     return last ? HEARTBEAT_MODE_REFRESH : HEARTBEAT_MODE_REGISTER;
+}
+
+function parseBoolParam(raw) {
+    if (raw === true || raw === 1) return true;
+    if (raw === false || raw === 0) return false;
+    if (typeof raw !== 'string') return null;
+    const s = raw.trim().toLowerCase();
+    if (s === '1' || s === 'true' || s === 'yes') return true;
+    if (s === '0' || s === 'false' || s === 'no') return false;
+    return null;
+}
+
+/**
+ * Extract optional battery telemetry from query params or request headers.
+ * Clamps valid numeric battery_pct to integer 0..100; ignores missing/non-numeric inputs.
+ */
+export function parseBatteryTelemetry(req) {
+    const q = req?.query || {};
+    const h = req?.headers || {};
+    const rawPct = q.battery_pct !== undefined && q.battery_pct !== ''
+        ? q.battery_pct
+        : h['x-tablet-battery-pct'];
+    const rawCharging = q.is_charging !== undefined && q.is_charging !== ''
+        ? q.is_charging
+        : h['x-tablet-charging'];
+
+    let battery_pct = null;
+    if (rawPct !== undefined && rawPct !== null && String(rawPct).trim() !== '') {
+        const parsed = Number(rawPct);
+        if (Number.isFinite(parsed)) {
+            battery_pct = Math.max(0, Math.min(100, Math.round(parsed)));
+        }
+    }
+    const is_charging = parseBoolParam(rawCharging);
+    return {
+        hasBattery: battery_pct !== null || is_charging !== null,
+        battery_pct,
+        is_charging,
+    };
+}
+
+function didBatteryChangeSignificantly(deviceId, battery) {
+    if (!deviceId || !battery?.hasBattery) return false;
+    const prev = _lastBatteryByDevice.get(deviceId);
+    if (!prev) return true;
+    if (battery.is_charging !== null && battery.is_charging !== prev.is_charging) return true;
+    if (battery.battery_pct !== null) {
+        if (prev.battery_pct === null) return true;
+        if ((prev.battery_pct < 15) !== (battery.battery_pct < 15)) return true;
+        if (Math.abs(battery.battery_pct - prev.battery_pct) >= 2) return true;
+    }
+    return false;
+}
+
+function recordBatterySnapshot(deviceId, battery) {
+    if (!deviceId || !battery?.hasBattery) return;
+    if (_lastBatteryByDevice.size > 500) _lastBatteryByDevice.clear();
+    _lastBatteryByDevice.set(deviceId, {
+        battery_pct: battery.battery_pct,
+        is_charging: battery.is_charging,
+    });
+}
+
+/**
+ * Resolve the latest table ping timestamp recorded by `PATCH /api/dealer/device-token`.
+ * Matches `desk_customization.tc_config.tablet_pings[String(tableNum)]` (with fallback
+ * to `desk_customization.tablet_pings[String(tableNum)]`).
+ */
+export function resolveTablePing(deskCustomization, tableNum, pairingId = null) {
+    if (!deskCustomization || typeof deskCustomization !== 'object') return null;
+    const tcPings = deskCustomization.tc_config && typeof deskCustomization.tc_config === 'object'
+        ? deskCustomization.tc_config.tablet_pings
+        : null;
+    const rawMap = (tcPings && typeof tcPings === 'object' && !Array.isArray(tcPings))
+        ? tcPings
+        : (deskCustomization.tablet_pings && typeof deskCustomization.tablet_pings === 'object' && !Array.isArray(deskCustomization.tablet_pings)
+            ? deskCustomization.tablet_pings
+            : null);
+    if (!rawMap) return null;
+    const entry = rawMap[String(tableNum)];
+    if (!entry || typeof entry !== 'object') return null;
+    if (pairingId && entry.device_id && String(entry.device_id) !== String(pairingId)) {
+        return null;
+    }
+    const ts = typeof entry.ping_requested_at === 'string' ? entry.ping_requested_at.trim() : '';
+    return ts || null;
+}
+
+async function lookupReassignedTableBestEffort(supabase, rawToken) {
+    if (!rawToken || typeof rawToken !== 'string') return null;
+    const parsed = parseDeviceCredential(rawToken);
+    if (!parsed?.credential) return null;
+    const { venue_id: credVenueId, pairing_id: pairingId, table_number: credTable } = parsed.credential;
+    try {
+        const { data, error } = await supabase
+            .from('commander_audit_logs')
+            .select('metadata, created_at')
+            .eq('venue_id', credVenueId)
+            .eq('action', 'reassign_table_tablet')
+            .eq('target_type', 'commander_device')
+            .order('created_at', { ascending: false })
+            .limit(5);
+        if (error || !Array.isArray(data)) return null;
+        const match = data.find((row) => {
+            const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : null;
+            if (!meta) return false;
+            if (pairingId && meta.revoked_device_id && String(meta.revoked_device_id) === String(pairingId)) {
+                return true;
+            }
+            return credTable !== null && Number(meta.from_table) === Number(credTable);
+        });
+        const dest = Number(match?.metadata?.to_table);
+        return Number.isInteger(dest) && dest > 0 ? dest : null;
+    } catch {
+        return null;
+    }
 }
 
 export default async function handler(req, res) {
@@ -145,6 +269,22 @@ export default async function handler(req, res) {
       // paired again); it is never quietly served as a stranger.
       const caller = await resolveFloorCaller(req, getSupabase());
       if (caller.kind === 'error') {
+          const isRevoked = caller.error?.code === 'DEVICE_CREDENTIAL_REVOKED';
+          if (isRevoked) {
+              const rawHeader = req.headers?.[DEVICE_CREDENTIAL_HEADER];
+              const rawToken = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+              const reassignedToTable = await lookupReassignedTableBestEffort(getSupabase(), rawToken);
+              return res.status(caller.error.status).json({
+                  success: false,
+                  code: 'device_revoked',
+                  revoked: true,
+                  reassigned_to_table: reassignedToTable,
+                  error: {
+                      ...caller.error,
+                      ...(reassignedToTable !== null ? { reassigned_to_table: reassignedToTable } : {}),
+                  },
+              });
+          }
           return res.status(caller.error.status).json({ success: false, error: caller.error });
       }
       const view = caller.kind === 'staff' ? VIEW_STAFF : caller.kind === 'device' ? VIEW_DEVICE : VIEW_PUBLIC;
@@ -200,17 +340,81 @@ export default async function handler(req, res) {
           const noRows = { data: null, error: null };
 
           const isTournamentTable = tableData?.mode === 'tournament' && !!tableData?.tournament_id;
-          // Only a tablet presenting its own credential is a paired device.
+          const isPreviewRequest = String(req.query?.preview || '') === '1';
+          // Only a tablet presenting its own credential (non-preview) is a paired device.
           // Each issuance has a separate display row, including two tablets at one table.
-          const pairedDevice = caller.kind === 'device' && caller.device.kind === 'tablet' && tableData;
+          const pairedDevice = caller.kind === 'device' && caller.device.kind === 'tablet' && tableData && !isPreviewRequest;
           const heartbeatDeviceId = pairedDevice
               ? `paired-${resolvedVenueId}-table-${tableNum}-v${caller.device.version}-${caller.device.pairing_id}-${caller.device.issued_at}`
               : null;
-          const heartbeatMode = heartbeatDeviceId
+          const battery = pairedDevice ? parseBatteryTelemetry(req) : { hasBattery: false, battery_pct: null, is_charging: null };
+          const batteryChanged = heartbeatDeviceId ? didBatteryChangeSignificantly(heartbeatDeviceId, battery) : false;
+          let heartbeatMode = heartbeatDeviceId
               ? claimHeartbeat(heartbeatDeviceId)
               : HEARTBEAT_MODE_SKIP;
+          if (heartbeatDeviceId && batteryChanged && heartbeatMode === HEARTBEAT_MODE_SKIP) {
+              heartbeatMode = HEARTBEAT_MODE_REFRESH;
+          }
           const heartbeatNow = new Date().toISOString();
           const heartbeatStaleBefore = new Date(Date.now() - HEARTBEAT_MIN_INTERVAL_MS).toISOString();
+
+          const runHeartbeatWrite = async () => {
+              if (!heartbeatDeviceId || heartbeatMode === HEARTBEAT_MODE_SKIP) return noRows;
+              let mergedConfig = null;
+              if (battery.hasBattery) {
+                  const { data: existingDisplay, error: cfgReadErr } = await getSupabase()
+                      .from('commander_table_displays')
+                      .select('config')
+                      .eq('device_id', heartbeatDeviceId)
+                      .eq('venue_id', resolvedVenueId)
+                      .maybeSingle();
+                  if (cfgReadErr) {
+                      // Never overwrite existing config with {} when a transient read fails.
+                      console.warn('[tablet-data] Existing display config read warning (skipping config write):', cfgReadErr.message || cfgReadErr);
+                  } else {
+                      const baseConfig = existingDisplay?.config && typeof existingDisplay.config === 'object' && !Array.isArray(existingDisplay.config)
+                          ? existingDisplay.config
+                          : {};
+                      mergedConfig = {
+                          ...baseConfig,
+                          ...(battery.battery_pct !== null ? { battery_pct: battery.battery_pct, battery_level: battery.battery_pct } : {}),
+                          ...(battery.is_charging !== null ? { is_charging: battery.is_charging, battery_charging: battery.is_charging } : {}),
+                          battery_reported_at: heartbeatNow,
+                      };
+                  }
+              }
+
+              if (heartbeatMode === HEARTBEAT_MODE_REGISTER) {
+                  return getSupabase()
+                      .from('commander_table_displays')
+                      .upsert({
+                          device_id: heartbeatDeviceId,
+                          venue_id: resolvedVenueId,
+                          device_name: `Table ${tableNum} Tablet`,
+                          device_type: 'tablet',
+                          is_online: true,
+                          last_heartbeat: heartbeatNow,
+                          ...(mergedConfig ? { config: mergedConfig } : {}),
+                      }, {
+                          onConflict: 'device_id',
+                          ignoreDuplicates: false,
+                      });
+              }
+
+              let updateQuery = getSupabase()
+                  .from('commander_table_displays')
+                  .update({
+                      is_online: true,
+                      last_heartbeat: heartbeatNow,
+                      ...(mergedConfig ? { config: mergedConfig } : {}),
+                  })
+                  .eq('device_id', heartbeatDeviceId)
+                  .eq('venue_id', resolvedVenueId);
+              if (!batteryChanged) {
+                  updateQuery = updateQuery.lt('last_heartbeat', heartbeatStaleBefore);
+              }
+              return updateQuery;
+          };
 
           // No room resolved means no room's rows: an unscoped read here would
           // answer with every room's players at this table number.
@@ -237,7 +441,7 @@ export default async function handler(req, res) {
               resolvedVenueId
                   ? getSupabase()
                       .from('commander_venue_settings')
-                      .select('venue_type, time_billing_rate, auto_comp_rate')
+                      .select('venue_type, time_billing_rate, auto_comp_rate, desk_customization')
                       .eq('venue_id', resolvedVenueId)
                       .maybeSingle()
                   : Promise.resolve(noRows),
@@ -326,30 +530,7 @@ export default async function handler(req, res) {
                       .eq('details->>table_number', String(tableNum))
                       .order('created_at', { ascending: false }).limit(3)
                   : Promise.resolve(noRows),
-              heartbeatMode === HEARTBEAT_MODE_REGISTER
-                  ? getSupabase()
-                      .from('commander_table_displays')
-                      .upsert({
-                          device_id: heartbeatDeviceId,
-                          venue_id: resolvedVenueId,
-                          device_name: `Table ${tableNum} Tablet`,
-                          device_type: 'tablet',
-                          is_online: true,
-                          last_heartbeat: heartbeatNow,
-                      }, {
-                          onConflict: 'device_id',
-                          ignoreDuplicates: false,
-                      })
-                  : heartbeatMode === HEARTBEAT_MODE_REFRESH
-                      ? getSupabase()
-                          .from('commander_table_displays')
-                          .update({
-                              is_online: true,
-                              last_heartbeat: heartbeatNow,
-                          })
-                          .eq('device_id', heartbeatDeviceId)
-                          .lt('last_heartbeat', heartbeatStaleBefore)
-                      : Promise.resolve(noRows)
+              runHeartbeatWrite()
           ].map(p => Promise.resolve(p).catch(e => {
               // One failing side query must never take the whole tablet down.
               console.warn('[tablet-data] Sub-query failed:', e?.message || e);
@@ -359,6 +540,8 @@ export default async function handler(req, res) {
           if (heartbeatRes?.error) {
               _heartbeatAt.delete(heartbeatDeviceId);
               console.warn('[tablet-data] Heartbeat write failed:', heartbeatRes.error.message || heartbeatRes.error);
+          } else if (heartbeatDeviceId && battery.hasBattery) {
+              recordBatterySnapshot(heartbeatDeviceId, battery);
           }
 
           // 1b. Venue settings for mode detection
@@ -551,6 +734,29 @@ export default async function handler(req, res) {
               ? tournamentPlayers
               : [...playersWithTime, ...seatOnlyPlayers].sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0));
 
+          // 8. Ping request & active floor-to-table directives (staff or table-bound tablet only; never lobby kiosks)
+          const isTableScopedCaller = caller.kind === 'staff' || (caller.kind === 'device' && caller.device.kind === 'tablet');
+          const deskCustomization = venueSettings?.desk_customization || null;
+          const pingRequestedAt = isTableScopedCaller
+              ? resolveTablePing(
+                  deskCustomization,
+                  tableNum,
+                  caller.kind === 'device' ? caller.device.pairing_id : null
+              )
+              : null;
+          const activeDirectives = isTableScopedCaller
+              ? filterActiveDirectivesForTable(deskCustomization?.floor_directives, tableNum, { nowMs }).map((d) => ({
+                  id: d.id,
+                  target_tables: d.target_tables,
+                  message: d.message,
+                  priority: d.priority || 'normal',
+                  preset_key: d.preset_key || null,
+                  created_at: d.created_at,
+                  expires_at: d.expires_at,
+                  sent_by_name: d.sent_by_name || 'Floor Staff',
+              }))
+              : [];
+
           return res.status(200).json({
 
               success: true,
@@ -573,6 +779,8 @@ export default async function handler(req, res) {
                   announcements,
                   high_hand: highHand,
                   waitlist_count: waitlistCount,
+                  ping_requested_at: pingRequestedAt,
+                  active_directives: activeDirectives,
               }
 
           });

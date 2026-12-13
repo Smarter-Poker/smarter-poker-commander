@@ -2,23 +2,25 @@
  * Swap Two Active Dealers API
  * POST /api/commander/dealers/swap
  *
- * Atomically (with explicit rollback on partial write failure) swaps the two
- * currently assigned dealers between Table A and Table B in the caller's venue.
+ * Atomically swaps the two currently assigned dealers between Table A and
+ * Table B in the caller's venue via `commander_floor_swap_dealers`.
  *
  * Security & Invariants:
  *  - Authenticated staff (`guardStaff`) with supervisor role (`SUPERVISOR_ROLES`:
- *    owner / manager / admin / dualrate / floor) and fail-closed venue scope.
+ *    owner / manager / admin / dualrate / floor), venue scope (`denyCrossVenue`),
+ *    and granular floor permission (`enforceVenueFloorPermission(..., 'swap_dealers')`).
  *  - Write rate-limited (`LIMITS.write`), `Cache-Control: private, no-store`.
  *  - Validates distinct UUIDs for `table_a` and `table_b`.
- *  - Optional `operation_key` (or `request_id`) idempotency via
- *    `commander_floor_operation_receipts` (`claimFloorReceipt` / `settleFloorReceipt`).
- *  - Verifies both active rotations exist for caller's venue (409 on missing/changed).
+ *  - Optional `operation_key` (or `request_id`) idempotency passed as `p_key`
+ *    into `commander_floor_swap_dealers` (stored atomically in
+ *    `commander_floor_operation_receipts`).
  *  - Checks dealer game certifications for the destination table; returns 409
  *    `CERTIFICATION_REQUIRED` unless `override_certification: true`.
- *  - Closes both active rotation rows BEFORE inserting the two swapped active rows
- *    (preserving one-open-row-per-table/dealer), rolling back cleanly if insert fails.
+ *  - Executes the close + insert + dealer status sync inside a single atomic
+ *    PostgreSQL transaction (`commander_floor_swap_dealers`).
  *  - Writes `action: 'dealer_swap'` to `commander_audit_logs`.
  */
+import { randomUUID } from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
@@ -27,12 +29,8 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { businessDateKey } from '../../../src/lib/commander/businessDate';
-import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import {
-  claimFloorReceipt,
-  settleFloorReceipt,
-  receiptConflict,
+  floorRejection,
   isFloorRequestId,
   invalidRequestId,
 } from '../../../src/lib/commander/floorOperationServer';
@@ -81,28 +79,84 @@ function matchActiveRotationForTable(rotations, table) {
   )) || null;
 }
 
-function computeElapsedMinutes(startedAt, endMs) {
-  if (!startedAt) return 0;
-  const startMs = Date.parse(startedAt);
-  if (!Number.isFinite(startMs)) return 0;
-  return Math.max(0, Math.round((endMs - startMs) / 60000));
-}
+function buildSwapAnswer(rpcData, { tblA, tblB, dealerA, dealerB, overrideCertification, certWarnings } = {}) {
+  const swappedAt = rpcData?.swapped_at || new Date().toISOString();
+  const rpcTableA = rpcData?.table_a && typeof rpcData.table_a === 'object' ? rpcData.table_a : {};
+  const rpcTableB = rpcData?.table_b && typeof rpcData.table_b === 'object' ? rpcData.table_b : {};
 
-async function failClaimIfHeld(supabase, receipt) {
-  if (!receipt) return;
-  try {
-    const settled = await settleFloorReceipt(supabase, receipt.venueId, receipt.key, { status: 'failed' });
-    if (settled?.error) {
-      console.warn('[dealers/swap] Failed to mark receipt failed:', settled.error.message || settled.error);
-    }
-  } catch (err) {
-    console.warn('[dealers/swap] Receipt failure cleanup exception:', err?.message || err);
-  }
+  const tableAId = rpcTableA.id || tblA?.id || null;
+  const tableANumber = rpcTableA.table_number ?? tblA?.table_number ?? null;
+  const prevDealerAId = rpcTableA.previous_dealer_id ?? dealerA?.id ?? null;
+  const prevDealerAName = rpcTableA.previous_dealer_name ?? dealerA?.name ?? 'Dealer';
+  const newDealerAId = rpcTableA.new_dealer_id ?? dealerB?.id ?? null;
+  const newDealerAName = rpcTableA.new_dealer_name ?? dealerB?.name ?? 'Dealer';
+  const newRotAId = rpcTableA.new_rotation_id || null;
+
+  const tableBId = rpcTableB.id || tblB?.id || null;
+  const tableBNumber = rpcTableB.table_number ?? tblB?.table_number ?? null;
+  const prevDealerBId = rpcTableB.previous_dealer_id ?? dealerB?.id ?? null;
+  const prevDealerBName = rpcTableB.previous_dealer_name ?? dealerB?.name ?? 'Dealer';
+  const newDealerBId = rpcTableB.new_dealer_id ?? dealerA?.id ?? null;
+  const newDealerBName = rpcTableB.new_dealer_name ?? dealerA?.name ?? 'Dealer';
+  const newRotBId = rpcTableB.new_rotation_id || null;
+
+  const rotations = [
+    {
+      id: newRotBId,
+      dealer_id: newDealerBId,
+      dealer_name: newDealerBName,
+      table_id: tableBId,
+      table_number: tableBNumber,
+      started_at: swappedAt,
+      ended_at: null,
+    },
+    {
+      id: newRotAId,
+      dealer_id: newDealerAId,
+      dealer_name: newDealerAName,
+      table_id: tableAId,
+      table_number: tableANumber,
+      started_at: swappedAt,
+      ended_at: null,
+    },
+  ].filter((r) => r.table_id && r.dealer_id);
+
+  return {
+    swapped_at: swappedAt,
+    table_a: {
+      id: tableAId,
+      table_id: tableAId,
+      table_number: tableANumber,
+      previous_dealer_id: prevDealerAId,
+      previous_dealer_name: prevDealerAName,
+      new_dealer_id: newDealerAId,
+      new_dealer_name: newDealerAName,
+      dealer_id: newDealerAId,
+      dealer_name: newDealerAName,
+      new_rotation_id: newRotAId,
+    },
+    table_b: {
+      id: tableBId,
+      table_id: tableBId,
+      table_number: tableBNumber,
+      previous_dealer_id: prevDealerBId,
+      previous_dealer_name: prevDealerBName,
+      new_dealer_id: newDealerBId,
+      new_dealer_name: newDealerBName,
+      dealer_id: newDealerBId,
+      dealer_name: newDealerBName,
+      new_rotation_id: newRotBId,
+    },
+    rotations,
+    override_certification: Boolean(overrideCertification),
+    certification_warnings: Array.isArray(certWarnings) ? certWarnings : [],
+    message: rpcData?.message
+      || `Swapped ${prevDealerAName} To Table ${tableBNumber} And ${prevDealerBName} To Table ${tableANumber}`,
+  };
 }
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
-  let receipt = null;
 
   try {
     if (req.method !== 'POST') {
@@ -131,7 +185,9 @@ export default async function handler(req, res) {
     }
 
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
-    if (!(await enforceVenueFloorPermission(getSupabase(), res, staff, 'swap_dealers', 'Swapping Dealers'))) return;
+
+    const supabase = getSupabase();
+    if (!(await enforceVenueFloorPermission(supabase, res, staff, 'swap_dealers', 'Swapping Dealers'))) return;
 
     const tableAId = typeof body.table_a === 'string'
       ? body.table_a.trim()
@@ -162,11 +218,13 @@ export default async function handler(req, res) {
       return invalidRequestId(res);
     }
 
-    const expectedRotA = typeof body.expected_rotation_a === 'string' && body.expected_rotation_a.trim()
-      ? body.expected_rotation_a.trim()
+    const rawExpectedRotA = body.expected_rotation_a ?? body.expected_rotation_a_id ?? null;
+    const rawExpectedRotB = body.expected_rotation_b ?? body.expected_rotation_b_id ?? null;
+    const expectedRotA = typeof rawExpectedRotA === 'string' && rawExpectedRotA.trim()
+      ? rawExpectedRotA.trim()
       : null;
-    const expectedRotB = typeof body.expected_rotation_b === 'string' && body.expected_rotation_b.trim()
-      ? body.expected_rotation_b.trim()
+    const expectedRotB = typeof rawExpectedRotB === 'string' && rawExpectedRotB.trim()
+      ? rawExpectedRotB.trim()
       : null;
     if ((expectedRotA && !UUID_RE.test(expectedRotA)) || (expectedRotB && !UUID_RE.test(expectedRotB))) {
       return res.status(400).json({
@@ -176,26 +234,55 @@ export default async function handler(req, res) {
     }
 
     const overrideCertification = body.override_certification === true;
-    const supabase = getSupabase();
+    const actorId = staff.id && UUID_RE.test(String(staff.id)) ? String(staff.id) : null;
 
+    // If caller supplied an operation key that already settled in floor receipts,
+    // route straight to the atomic RPC so PostgreSQL validates intent and replays
+    // without tripping stale pre-flight rotation checks or writing duplicate audits.
     if (opKey) {
-      const intent = {
-        table_a: tableAId.toLowerCase(),
-        table_b: tableBId.toLowerCase(),
-        override_certification: overrideCertification,
-      };
-      const claim = await claimFloorReceipt(supabase, venueId, opKey, 'dealer_swap', intent);
-      if (claim.state === 'replay') {
+      const { data: priorReceipt, error: receiptReadErr } = await supabase
+        .from('commander_floor_operation_receipts')
+        .select('operation, intent, result')
+        .eq('venue_id', venueId)
+        .eq('request_id', opKey)
+        .maybeSingle();
+
+      if (receiptReadErr) {
+        console.warn('[dealers/swap] Receipt pre-read warning:', receiptReadErr.message || receiptReadErr);
+      } else if (priorReceipt?.result && priorReceipt.result.status !== 'failed') {
+        const replayChange = {
+          table_a_id: tableAId,
+          table_b_id: tableBId,
+          ...(expectedRotA ? { expected_rotation_a_id: expectedRotA } : {}),
+          ...(expectedRotB ? { expected_rotation_b_id: expectedRotB } : {}),
+          ...(actorId ? { actor: actorId } : {}),
+        };
+        const { data: replayData, error: replayErr } = await supabase.rpc('commander_floor_swap_dealers', {
+          p_venue: venueId,
+          p_key: opKey,
+          p_change: replayChange,
+        });
+        if (replayErr) {
+          const rejected = floorRejection(replayErr, 'DEALER_SWAP_CONFLICT');
+          if (rejected) {
+            return res.status(rejected.status).json({ success: false, error: rejected.error });
+          }
+          console.error('[dealers/swap] Replay RPC failed:', replayErr.message || replayErr);
+          return res.status(500).json({
+            success: false,
+            error: { code: 'DATABASE_ERROR', message: 'Failed To Replay Dealer Swap' },
+          });
+        }
+        const replaySource = replayData && typeof replayData === 'object' ? replayData : priorReceipt.result;
         res.setHeader('X-Idempotent-Replay', 'true');
-        return res.status(200).json({ success: true, data: claim.result });
+        return res.status(200).json({
+          success: true,
+          data: buildSwapAnswer(replaySource, { overrideCertification, certWarnings: [] }),
+        });
       }
-      if (claim.state !== 'claimed') {
-        return receiptConflict(res, claim);
-      }
-      receipt = { venueId, key: opKey };
     }
 
-    // 1. Load both tables, active games on them, and active rotations for this venue
+    // 1. Load both tables, active games on them, and active rotations for pre-flight certification check
     const [tablesRes, gamesRes, rotationsRes] = await Promise.all([
       supabase
         .from('commander_tables')
@@ -226,8 +313,6 @@ export default async function handler(req, res) {
         gamesRes.error?.message,
         rotationsRes.error?.message
       );
-      await failClaimIfHeld(supabase, receipt);
-      receipt = null;
       return res.status(500).json({
         success: false,
         error: { code: 'DATABASE_ERROR', message: 'Failed To Load Active Table Assignments' },
@@ -239,8 +324,6 @@ export default async function handler(req, res) {
     const tblB = tables.find((t) => String(t.id).toLowerCase() === tableBId.toLowerCase()) || null;
 
     if (!tblA || !tblB) {
-      await failClaimIfHeld(supabase, receipt);
-      receipt = null;
       return res.status(404).json({
         success: false,
         error: { code: 'TABLE_NOT_FOUND', message: 'One Or Both Tables Were Not Found In This Venue' },
@@ -255,8 +338,6 @@ export default async function handler(req, res) {
       const missing = [];
       if (!rotA) missing.push(`Table ${tblA.table_number}`);
       if (!rotB) missing.push(`Table ${tblB.table_number}`);
-      await failClaimIfHeld(supabase, receipt);
-      receipt = null;
       return res.status(409).json({
         success: false,
         error: {
@@ -270,8 +351,6 @@ export default async function handler(req, res) {
       (expectedRotA && String(rotA.id).toLowerCase() !== expectedRotA.toLowerCase())
       || (expectedRotB && String(rotB.id).toLowerCase() !== expectedRotB.toLowerCase())
     ) {
-      await failClaimIfHeld(supabase, receipt);
-      receipt = null;
       return res.status(409).json({
         success: false,
         error: {
@@ -282,8 +361,6 @@ export default async function handler(req, res) {
     }
 
     if (String(rotA.dealer_id) === String(rotB.dealer_id)) {
-      await failClaimIfHeld(supabase, receipt);
-      receipt = null;
       return res.status(409).json({
         success: false,
         error: {
@@ -303,8 +380,6 @@ export default async function handler(req, res) {
 
     if (dealersErr) {
       console.error('[dealers/swap] Dealer lookup failed:', dealersErr.message || dealersErr);
-      await failClaimIfHeld(supabase, receipt);
-      receipt = null;
       return res.status(500).json({
         success: false,
         error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Dealer Records' },
@@ -316,8 +391,6 @@ export default async function handler(req, res) {
     const dealerB = dealersList.find((d) => String(d.id) === String(rotB.dealer_id)) || null;
 
     if (!dealerA || !dealerB || dealerA.is_active === false || dealerB.is_active === false) {
-      await failClaimIfHeld(supabase, receipt);
-      receipt = null;
       return res.status(409).json({
         success: false,
         error: {
@@ -357,8 +430,6 @@ export default async function handler(req, res) {
     }
 
     if (certWarnings.length > 0 && !overrideCertification) {
-      await failClaimIfHeld(supabase, receipt);
-      receipt = null;
       return res.status(409).json({
         success: false,
         error: {
@@ -372,158 +443,46 @@ export default async function handler(req, res) {
       });
     }
 
-    // 4. Close both current active rotation rows first (optimistic CAS on ended_at IS NULL)
-    const now = new Date();
-    const nowMs = now.getTime();
-    const nowIso = now.toISOString();
-    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId)
-      .catch(() => ({ timeZone: 'America/Chicago', rolloverHour: 0 }));
-    const todayKey = businessDateKey(now, timeZone, rolloverHour);
+    // 4. Execute atomic PostgreSQL swap transaction (close both active rows, insert swapped rows, sync status)
+    const requestKey = opKey || randomUUID();
+    const pinnedRotA = expectedRotA || (!opKey && UUID_RE.test(String(rotA.id || '')) ? rotA.id : null);
+    const pinnedRotB = expectedRotB || (!opKey && UUID_RE.test(String(rotB.id || '')) ? rotB.id : null);
+    const pChange = {
+      table_a_id: tblA.id,
+      table_b_id: tblB.id,
+      ...(pinnedRotA ? { expected_rotation_a_id: pinnedRotA } : {}),
+      ...(pinnedRotB ? { expected_rotation_b_id: pinnedRotB } : {}),
+      ...(actorId ? { actor: actorId } : {}),
+    };
 
-    const durA = computeElapsedMinutes(rotA.started_at, nowMs);
-    const durB = computeElapsedMinutes(rotB.started_at, nowMs);
+    const { data: rpcData, error: rpcErr } = await supabase.rpc('commander_floor_swap_dealers', {
+      p_venue: venueId,
+      p_key: requestKey,
+      p_change: pChange,
+    });
 
-    const [closeARes, closeBRes] = await Promise.all([
-      supabase
-        .from('commander_dealer_rotations')
-        .update({ ended_at: nowIso, duration_minutes: durA })
-        .eq('id', rotA.id)
-        .eq('venue_id', venueId)
-        .is('ended_at', null)
-        .select('id')
-        .maybeSingle(),
-      supabase
-        .from('commander_dealer_rotations')
-        .update({ ended_at: nowIso, duration_minutes: durB })
-        .eq('id', rotB.id)
-        .eq('venue_id', venueId)
-        .is('ended_at', null)
-        .select('id')
-        .maybeSingle(),
-    ]);
-
-    const closedA = !closeARes.error && Boolean(closeARes.data?.id);
-    const closedB = !closeBRes.error && Boolean(closeBRes.data?.id);
-
-    if (!closedA || !closedB) {
-      const rollbackIds = [];
-      if (closedA) rollbackIds.push(rotA.id);
-      if (closedB) rollbackIds.push(rotB.id);
-      let rollbackFailed = false;
-      if (rollbackIds.length > 0) {
-        const { error: rbErr } = await supabase
-          .from('commander_dealer_rotations')
-          .update({ ended_at: null, duration_minutes: null })
-          .eq('venue_id', venueId)
-          .in('id', rollbackIds);
-        if (rbErr) {
-          rollbackFailed = true;
-          console.error('[dealers/swap] Rollback reopen after close conflict failed:', rbErr.message || rbErr);
-        }
+    if (rpcErr) {
+      const rejected = floorRejection(rpcErr, 'DEALER_SWAP_CONFLICT');
+      if (rejected) {
+        return res.status(rejected.status).json({ success: false, error: rejected.error });
       }
-      await failClaimIfHeld(supabase, receipt);
-      receipt = null;
-
-      if (closeARes.error || closeBRes.error || rollbackFailed) {
-        return res.status(500).json({
-          success: false,
-          error: {
-            code: rollbackFailed ? 'SWAP_PARTIAL_FAILURE' : 'DATABASE_ERROR',
-            message: rollbackFailed
-              ? 'Swap Interrupted With Partial Failure. Refresh Dealer Rotation Immediately.'
-              : 'Failed To Close Current Dealer Assignments',
-          },
-          data: { partial_failure: rollbackFailed },
-        });
-      }
-
-      return res.status(409).json({
-        success: false,
-        error: {
-          code: 'ROTATION_CHANGED',
-          message: 'One Or Both Dealer Assignments Changed Mid-Swap. Refresh And Try Again.',
-        },
-      });
-    }
-
-    // 5. Insert the two swapped active rotation rows
-    const swappedPayload = [
-      {
-        venue_id: venueId,
-        dealer_id: dealerA.id,
-        dealer_name: dealerA.name || rotA.dealer_name || 'Dealer',
-        table_id: tblB.id,
-        table_number: tblB.table_number,
-        started_at: nowIso,
-        rotation_date: todayKey,
-      },
-      {
-        venue_id: venueId,
-        dealer_id: dealerB.id,
-        dealer_name: dealerB.name || rotB.dealer_name || 'Dealer',
-        table_id: tblA.id,
-        table_number: tblA.table_number,
-        started_at: nowIso,
-        rotation_date: todayKey,
-      },
-    ];
-
-    const { data: insertedRows, error: insertErr } = await supabase
-      .from('commander_dealer_rotations')
-      .insert(swappedPayload)
-      .select('id, venue_id, dealer_id, dealer_name, table_id, table_number, started_at, ended_at, rotation_date');
-
-    if (insertErr || !Array.isArray(insertedRows) || insertedRows.length !== 2) {
-      console.error('[dealers/swap] Swapped rotation insert failed:', insertErr?.message || 'Incomplete insert');
-      let rollbackFailed = false;
-      const insertedIds = Array.isArray(insertedRows) ? insertedRows.map((r) => r.id).filter(Boolean) : [];
-      if (insertedIds.length > 0) {
-        const { error: delErr } = await supabase
-          .from('commander_dealer_rotations')
-          .delete()
-          .eq('venue_id', venueId)
-          .in('id', insertedIds);
-        if (delErr) {
-          rollbackFailed = true;
-          console.error('[dealers/swap] Rollback delete of partial swapped rows failed:', delErr.message || delErr);
-        }
-      }
-      const { error: reopenErr } = await supabase
-        .from('commander_dealer_rotations')
-        .update({ ended_at: null, duration_minutes: null })
-        .eq('venue_id', venueId)
-        .in('id', [rotA.id, rotB.id]);
-      if (reopenErr) {
-        rollbackFailed = true;
-        console.error('[dealers/swap] Rollback reopen of original rows failed:', reopenErr.message || reopenErr);
-      }
-
-      await failClaimIfHeld(supabase, receipt);
-      receipt = null;
-
+      console.error('[dealers/swap] Atomic swap RPC failed:', rpcErr.message || rpcErr);
       return res.status(500).json({
         success: false,
-        error: {
-          code: rollbackFailed ? 'SWAP_PARTIAL_FAILURE' : 'SWAP_INSERT_FAILED',
-          message: rollbackFailed
-            ? 'Swap Failed And Automatic Rollback Was Incomplete. Refresh Dealer Rotation Immediately.'
-            : 'Swap Could Not Be Saved And Original Assignments Were Restored',
-        },
-        data: { partial_failure: rollbackFailed },
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Swap Dealers' },
       });
     }
 
-    // 6. Keep both dealers marked as dealing (non-fatal if status already dealing, error still logged)
-    const { error: dealerStatusErr } = await supabase
-      .from('commander_dealers')
-      .update({ current_status: 'dealing', break_started_at: null })
-      .eq('venue_id', venueId)
-      .in('id', [dealerA.id, dealerB.id]);
-    if (dealerStatusErr) {
-      console.warn('[dealers/swap] Dealer status sync warning:', dealerStatusErr.message || dealerStatusErr);
-    }
+    const answer = buildSwapAnswer(rpcData, {
+      tblA,
+      tblB,
+      dealerA,
+      dealerB,
+      overrideCertification,
+      certWarnings,
+    });
 
-    // 7. Record immutable audit entry
+    // 5. Record immutable audit entry
     const { error: auditErr } = await supabase.from('commander_audit_logs').insert({
       venue_id: venueId,
       staff_id: staff.id || null,
@@ -547,46 +506,14 @@ export default async function handler(req, res) {
         dealer_b_id: dealerB.id,
         dealer_b_name: dealerB.name,
         closed_rotation_ids: [rotA.id, rotB.id],
-        new_rotation_ids: insertedRows.map((r) => r.id),
+        new_rotation_ids: [answer.table_a.new_rotation_id, answer.table_b.new_rotation_id].filter(Boolean),
         override_certification: overrideCertification,
         certification_warnings: certWarnings,
-        operation_key: opKey || null,
+        operation_key: requestKey,
       },
     });
     if (auditErr) {
       console.warn('[dealers/swap] Audit insert warning:', auditErr.message || auditErr);
-    }
-
-    const answer = {
-      swapped_at: nowIso,
-      table_a: {
-        table_id: tblA.id,
-        table_number: tblA.table_number,
-        previous_dealer_id: dealerA.id,
-        previous_dealer_name: dealerA.name,
-        dealer_id: dealerB.id,
-        dealer_name: dealerB.name,
-      },
-      table_b: {
-        table_id: tblB.id,
-        table_number: tblB.table_number,
-        previous_dealer_id: dealerB.id,
-        previous_dealer_name: dealerB.name,
-        dealer_id: dealerA.id,
-        dealer_name: dealerA.name,
-      },
-      rotations: insertedRows,
-      override_certification: overrideCertification,
-      certification_warnings: certWarnings,
-      message: `Swapped ${dealerA.name} To Table ${tblB.table_number} And ${dealerB.name} To Table ${tblA.table_number}`,
-    };
-
-    if (receipt) {
-      const settled = await settleFloorReceipt(supabase, receipt.venueId, receipt.key, answer);
-      if (settled?.error) {
-        console.warn('[dealers/swap] Receipt settle warning:', settled.error.message || settled.error);
-      }
-      receipt = null;
     }
 
     return res.status(200).json({
@@ -594,9 +521,6 @@ export default async function handler(req, res) {
       data: answer,
     });
   } catch (err) {
-    if (receipt) {
-      await failClaimIfHeld(getSupabase(), receipt);
-    }
     try {
       reportApiError(err, req);
     } catch (_loggingErr) {

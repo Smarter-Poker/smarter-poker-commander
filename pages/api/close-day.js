@@ -25,6 +25,13 @@ import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { computeDayMoneySummary } from '../../src/lib/commander/dayMoneySummary';
 import { resolveApprovingStaff } from '../../src/lib/commander/dualCustody';
 import { sendDailyReportsAfterClose } from '../../src/lib/commander/scheduledReports';
+import {
+  seatRateComps,
+  awardSessionRateComp,
+  chooseSeatAward,
+  computeSessionBillableDuration,
+  hasLegacySessionAutoComp,
+} from '../../src/lib/commander/compRateEarning';
 import { readRoomBlockers, describeRoomBlockers, ROOM_NOT_CLEAR, ROOM_STATE_UNAVAILABLE } from '../../src/lib/commander/roomClear';
 import {
   DEFAULT_VARIANCE_THRESHOLD_USD,
@@ -314,6 +321,41 @@ async function forceCloseRoom(req, res, staff) {
       console.warn('[close-day] Room snapshot skipped:', snapshotErr?.message || snapshotErr);
     }
 
+    // Snapshot ALL venue table & open game metadata BEFORE Step 2 clears commander_tables
+    // so force-closed cash sessions match Comp Rates and tournament tables (regardless of
+    // status='available'|'in_use'|'reserved' or tournament_id link) fail closed cleanly.
+    const tableMetaByNumber = new Map();
+    const gameMetaById = new Map();
+    const [{ data: preCloseTables, error: preTablesErr }, { data: preCloseGames, error: preGamesErr }] = await Promise.all([
+      supabase
+        .from('commander_tables')
+        .select('table_number, mode, table_purpose, tournament_id, game_type, stakes, current_game_id')
+        .eq('venue_id', venueId)
+        .limit(500),
+      supabase
+        .from('commander_games')
+        .select('id, game_type, stakes')
+        .eq('venue_id', venueId)
+        .in('status', OPEN_GAME_STATUSES),
+    ]);
+    if (preTablesErr) console.warn('[close-day/force_close] table metadata snapshot warning:', preTablesErr.message || preTablesErr);
+    if (preGamesErr) console.warn('[close-day/force_close] game metadata snapshot warning:', preGamesErr.message || preGamesErr);
+    for (const g of preCloseGames || []) {
+      if (g?.id) gameMetaById.set(String(g.id), g);
+    }
+    for (const t of preCloseTables || []) {
+      if (t?.table_number !== null && t?.table_number !== undefined) {
+        const linkedGame = t.current_game_id ? gameMetaById.get(String(t.current_game_id)) : null;
+        tableMetaByNumber.set(String(t.table_number), {
+          mode: t.mode || null,
+          table_purpose: t.table_purpose || null,
+          tournament_id: t.tournament_id || null,
+          game_type: t.game_type || linkedGame?.game_type || null,
+          stakes: t.stakes || linkedGame?.stakes || null,
+        });
+      }
+    }
+
     // 1. Close every open game for this venue: 'running', 'breaking' and
     // 'waiting' (open with a list but not yet dealing). Leaving 'waiting'
     // out reported "0 Games Closed" while a game was still open (QA 2026-12-07).
@@ -354,7 +396,7 @@ async function forceCloseRoom(req, res, staff) {
 
     const { data: venueSettings, error: venueSettingsErr } = await supabase
       .from('commander_venue_settings')
-      .select('time_billing_rate')
+      .select('time_billing_rate, auto_comp_rate')
       .eq('venue_id', venueId)
       .maybeSingle();
     if (venueSettingsErr) {
@@ -363,25 +405,81 @@ async function forceCloseRoom(req, res, staff) {
     const defaultHourlyRate = Number.isFinite(Number(venueSettings?.time_billing_rate))
       ? Number(venueSettings.time_billing_rate)
       : 0;
+    const defaultAutoCompRate = Number.isFinite(Number(venueSettings?.auto_comp_rate))
+      ? Number(venueSettings.auto_comp_rate)
+      : 0;
+
+    const awardForceClosedSessionComps = async (session, billableMinutes) => {
+      if (!session?.member_id || !(billableMinutes > 0)) return;
+      // Fail closed if table snapshot failed or session table metadata is missing
+      // so tournament seats can never accidentally receive cash hourly comps.
+      if (preTablesErr) return;
+      const hasTableNumber = session.table_number !== null && session.table_number !== undefined;
+      const tableMeta = hasTableNumber
+        ? (tableMetaByNumber.get(String(session.table_number)) || null)
+        : null;
+      if (hasTableNumber && !tableMeta) return;
+      const isTournamentTable =
+        tableMeta?.mode === 'tournament'
+        || tableMeta?.table_purpose === 'tournament'
+        || Boolean(tableMeta?.tournament_id);
+      if (isTournamentTable) return;
+
+      try {
+        const endedSessionForComps = { ...session, ended_at: nowIso };
+        const rateComps = await seatRateComps(supabase, endedSessionForComps, billableMinutes, { tableMeta });
+        if (rateComps.error) {
+          console.error('[close-day/force_close] comp rates lookup failed:', rateComps.error.message || rateComps.error);
+        }
+        const seatAward = chooseSeatAward(rateComps, defaultAutoCompRate, billableMinutes);
+        const hourlyRate = seatAward.hourlyRate;
+        if (seatAward.amount > 0) {
+          const alreadyAwardedLegacy = await hasLegacySessionAutoComp(supabase, session);
+          if (!alreadyAwardedLegacy) {
+            const { error: compRpcErr } = await supabase.rpc('commander_txn_award_comp', {
+              p_member_id: session.member_id,
+              p_venue_id: session.venue_id,
+              p_log_amount: seatAward.amount,
+              p_comp_delta: seatAward.amount,
+              p_time_delta: 0,
+              p_earned_delta: seatAward.amount,
+              p_redeemed_delta: 0,
+              p_type: 'auto_hourly',
+              p_reason: hourlyRate
+                ? hourlyRate.reason
+                : `Seat-Time Auto-Comp (${billableMinutes} Min @ $${defaultAutoCompRate}/Hr)`,
+              p_authorized_by: 'Auto-Comp',
+              p_authorized_pin: false,
+              p_processed_by: staffId,
+              p_comp_category: 'auto_hourly',
+              p_notes: hourlyRate ? `rate:${hourlyRate.rate.id}` : null,
+              p_idempotency_key: `auto-comp:${session.id}`,
+            });
+            if (compRpcErr) {
+              console.warn('[close-day/force_close] auto-comp award warning:', compRpcErr.message || compRpcErr);
+            }
+          }
+        }
+        if (!rateComps.error && rateComps.session) {
+          await awardSessionRateComp(supabase, endedSessionForComps, rateComps.session, {
+            processedBy: staffId,
+          });
+        }
+      } catch (compErr) {
+        console.warn('[close-day/force_close] session comp accrual warning:', compErr?.message || compErr);
+      }
+    };
 
     const sessionEndResults = await runWithConcurrency(openSessions || [], 8, async (session) => {
       const totalAllocatedMinutes = (Number(session.time_allocated_minutes) || 0) + (Number(session.time_added_minutes) || 0);
       const isPrepaid = totalAllocatedMinutes > 0 && ['active', 'paused', 'meal_break'].includes(session.status);
 
-      const priorPaused = Number(session.total_paused_minutes) || 0;
-      const pausedMs = session.paused_at ? new Date(session.paused_at).getTime() : NaN;
-      const openPaused = Number.isFinite(pausedMs)
-        ? Math.max(0, Math.round((now.getTime() - pausedMs) / 60000))
-        : 0;
-      const finalPaused = priorPaused + openPaused;
+      const duration = computeSessionBillableDuration(session, now);
+      const finalPaused = duration.totalPausedMinutes;
 
       if (isPrepaid) {
         // Prepaid session (active, paused, or meal_break): refund unused minutes and NEVER bill as post-paid
-        const startedMs = session.started_at ? new Date(session.started_at).getTime() : now.getTime();
-        const rawElapsedSeconds = Number.isFinite(startedMs)
-          ? Math.max(0, Math.floor((now.getTime() - startedMs) / 1000))
-          : 0;
-        const effectiveElapsedSeconds = Math.max(0, rawElapsedSeconds - finalPaused * 60);
+        const effectiveElapsedSeconds = duration.billableSeconds;
         const unusedMinutes = Math.floor(Math.max(0, totalAllocatedMinutes * 60 - effectiveElapsedSeconds) / 60);
 
         let endedPrepaid = false;
@@ -400,7 +498,7 @@ async function forceCloseRoom(req, res, staff) {
               paused_at: null,
               total_paused_minutes: finalPaused,
               total_charge: 0,
-              duration_minutes: Math.round(effectiveElapsedSeconds / 60),
+              duration_minutes: duration.billableMinutes,
               ended_by: staffId,
             })
             .eq('id', session.id)
@@ -425,6 +523,7 @@ async function forceCloseRoom(req, res, staff) {
               console.warn('[close-day/force_close] refund warning:', refundErr.message || refundErr);
             }
           }
+          await awardForceClosedSessionComps(session, duration.billableMinutes);
           return 1;
         }
         return 0;
@@ -434,11 +533,10 @@ async function forceCloseRoom(req, res, staff) {
       const rawRate = session.rate_per_hour;
       const parsedRate = (rawRate !== null && rawRate !== undefined && rawRate !== '') ? Number(rawRate) : NaN;
       const ratePerHour = (Number.isFinite(parsedRate) && parsedRate > 0) ? parsedRate : defaultHourlyRate;
-      const startedMs = session.started_at ? new Date(session.started_at).getTime() : now.getTime();
-      const billableMs = Math.max(0, Math.max(0, now.getTime() - startedMs) - finalPaused * 60000);
+      const billableMs = duration.billableMs;
       const halfHours = billableMs > 0 ? Math.ceil((billableMs / 3600000) * 2) : 0;
       const totalCharge = roundMoney((halfHours / 2) * ratePerHour);
-      const durationMinutes = Math.round(billableMs / 60000);
+      const durationMinutes = duration.billableMinutes;
 
       const { data: updatedSess, error: postPaidErr } = await supabase
         .from('commander_table_sessions')
@@ -459,7 +557,11 @@ async function forceCloseRoom(req, res, staff) {
         .maybeSingle();
       if (postPaidErr) throw postPaidErr;
 
-      return updatedSess?.id ? 1 : 0;
+      if (updatedSess?.id) {
+        await awardForceClosedSessionComps(session, durationMinutes);
+        return 1;
+      }
+      return 0;
     });
     counts.sessions_ended = sessionEndResults.reduce((sum, n) => sum + (n || 0), 0);
 

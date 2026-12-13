@@ -572,7 +572,7 @@ export default function TournamentLeaderboards() {
                                 </div>
                                 <div className="grid grid-cols-2 gap-2">
                                     {form.structure.map((slot, i) => (
-                                        <div key={slot.position || i} className="flex items-center gap-2 bg-[#132A42] rounded-xl px-3 h-12">
+                                        <div key={slot.position || i} data-search-shell="" className="flex items-center gap-2 bg-[#071420] border border-[#445E77] rounded-xl px-3 h-12">
                                             <span className="text-xs text-[#BDD0E2] w-10 flex-shrink-0">
                                                 #{slot.position || i + 1}
                                             </span>
