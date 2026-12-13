@@ -869,40 +869,71 @@ function MemberProfileView({ id, staffSession }) {
       tone: 'danger',
     });
     if (!confirmed) return;
-    setPrintingCard(true);
-    try {
-      const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(member.id)}/rotate-qr`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: 'Lost Card Replaced From Member Profile' }),
-      });
-      const json = await readJson(res);
-      if (!res.ok || !json?.success) {
-        setToast({ type: 'error', text: apiError(res, json, 'Could Not Replace Lost Card') });
-        return;
+    openPinPrompt(
+      'Verify Staff PIN',
+      `Revoke ${member.qr_code || 'Current Card'} And Print A New Replacement Card For ${memberName}?`,
+      async (verifiedStaff) => {
+        setPrintingCard(true);
+        try {
+          const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(member.id)}/rotate-qr`, {
+            method: 'POST',
+            headers: buildPinOverrideHeaders(verifiedStaff),
+            body: JSON.stringify({
+              reason: 'Lost Card Replaced From Member Profile',
+              override_staff_session: verifiedStaff?.sig ? verifiedStaff : undefined,
+            }),
+          });
+          const json = await readJson(res);
+          if (!res.ok || !json?.success) {
+            throw new Error(apiError(res, json, 'Could Not Replace Lost Card'));
+          }
+          const rotated = apiData(json);
+          const updatedMember = {
+            ...member,
+            ...(rotated.member || { qr_code: rotated.new_qr }),
+            effective_photo_url: rotated.member?.effective_photo_url || member.effective_photo_url || member.photo_url || null,
+          };
+          setMember(updatedMember);
+          setNotesEdit(null);
+          broadcastChange('members');
+          const { autoPrintMemberCard, getMemberCardPrintPrefs } = await import('../../../src/lib/commander/memberCardPrint');
+          const prefs = getMemberCardPrintPrefs();
+          const printableMember = linkedProfile
+            ? { ...updatedMember, linked_profile: linkedProfile }
+            : updatedMember;
+          const printRes = await autoPrintMemberCard(printableMember, {
+            venueName: venueName || 'Club Commander',
+            format: prefs.format,
+            mode: prefs.mode,
+            theme: prefs.theme,
+            includePhoto: includeCr80Photo,
+            queueFn: venueId ? async (receipt) => {
+              const qRes = await commanderFetch('/api/commander/print-jobs', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  venue_id: venueId,
+                  job_type: 'custom',
+                  title: `Replacement Card - ${receipt.member_name}`,
+                  source: 'member_profile',
+                  receipts: [receipt],
+                }),
+              });
+              const qJson = await readJson(qRes);
+              return Boolean(qRes.ok && qJson?.success);
+            } : undefined,
+          });
+          setToast({
+            type: 'success',
+            text: printRes?.printed
+              ? `Old Card Revoked & New Card (${rotated.new_qr}) Sent To Printer`
+              : `Old Card Revoked & New Card Issued (${rotated.new_qr})`,
+          });
+        } finally {
+          setPrintingCard(false);
+        }
       }
-      const rotated = apiData(json);
-      const updatedMember = rotated.member || { ...member, qr_code: rotated.new_qr };
-      setMember(updatedMember);
-      broadcastChange('members');
-      const { autoPrintMemberCard, getMemberCardPrintPrefs } = await import('../../../src/lib/commander/memberCardPrint');
-      const prefs = getMemberCardPrintPrefs();
-      const printRes = await autoPrintMemberCard(updatedMember, {
-        venueName: venueName || 'Club Commander',
-        format: prefs.format,
-        mode: prefs.mode,
-      });
-      setToast({
-        type: 'success',
-        text: printRes?.printed
-          ? `Old Card Revoked & New Card (${rotated.new_qr}) Sent To Printer`
-          : `Old Card Revoked & New Card Issued (${rotated.new_qr})`,
-      });
-    } catch {
-      setToast({ type: 'error', text: 'Network Error Replacing Lost Card' });
-    } finally {
-      setPrintingCard(false);
-    }
+    );
   };
 
   // Zero-popup, "Set Once" auto-print card handler (direct Star TSP100III -> Print Station -> hidden iframe)

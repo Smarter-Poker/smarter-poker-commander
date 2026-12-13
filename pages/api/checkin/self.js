@@ -27,12 +27,14 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { signWaitlistSelfToken, getUser } from '../../../src/lib/commander/auth';
-import { mintMobilePassToken } from '../../../src/lib/commander/mobilePassToken';
+import { mintMobilePassToken, isMobilePassTokenFormat, parseMobilePassTokenUnverified, verifyMobilePassToken } from '../../../src/lib/commander/mobilePassToken';
 import { resolveFloorCaller } from '../../../src/lib/commander/deviceCredential';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import {
   parseScanPayload,
   escapeIlikeExact,
+  lookupVenueMemberByScan,
+  checkMemberScanEligibility,
 } from '../../../src/lib/commander/memberQrLookup';
 
 let _supabase = null;
@@ -138,42 +140,89 @@ export default async function handler(req, res) {
     // Parameterized sequential equality lookups (ZERO .or() template interpolation)
     let member = null;
     const cardMatch = CARD_QR.exec(lookupCode);
+    const isMobilePass = isMobilePassTokenFormat(lookupCode);
 
     if (isFloorCaller) {
-      // A kiosk or staff terminal in the room: card QR, member number or
-      // phone, and only ever a member of that room (exact hit first, then
-      // case-insensitive fallback; always 404 when absent — zero cross-room oracle).
-      const exactPattern = escapeIlikeExact(lookupCode);
-      const lookups = [
-        ['qr_code', lookupCode, 'eq'],
-        ['qr_code', exactPattern, 'ilike'],
-        ['member_number', lookupCode, 'eq'],
-        ['member_number', exactPattern, 'ilike'],
-      ];
-      const digits = lookupCode.replace(/\D/g, '');
-      if (digits.length >= 10 && digits.length <= 15) lookups.push(['phone', digits, 'eq']);
-      for (const [column, value, op] of lookups) {
-        let q = getSupabase()
-          .from('commander_members')
-          .select('*')
-          .eq('venue_id', floorVenueId);
-        q = op === 'ilike' ? q.ilike(column, value) : q.eq(column, value);
-        const { data: rows, error: lookupErr } = await q.limit(1);
-        if (lookupErr) throw lookupErr;
-        member = rows?.[0] || null;
-        if (member) break;
+      // A kiosk or staff terminal in the room: rotating mobile pass, card QR, member number
+      // or phone, and only ever a member of that room (exact hit first, then case-insensitive
+      // fallback; always 404 when absent — zero cross-room oracle).
+      if (isMobilePass) {
+        const mobileLookup = await lookupVenueMemberByScan(getSupabase(), {
+          venueId: floorVenueId,
+          rawInput: lookupCode,
+          allowPhone: false,
+          detectOtherClubQr: false,
+        });
+        if (!mobileLookup.ok) {
+          if (mobileLookup.status === 403 && mobileLookup.code === 'CARD_REVOKED') {
+            return res.status(403).json({ success: false, code: 'CARD_REVOKED', error: mobileLookup.error });
+          }
+          if (mobileLookup.status === 403 && mobileLookup.code === 'MOBILE_PASS_EXPIRED') {
+            return res.status(403).json({ success: false, code: 'MOBILE_PASS_EXPIRED', error: mobileLookup.error });
+          }
+          if (mobileLookup.status === 503) {
+            return res.status(503).json({ success: false, code: mobileLookup.code, error: mobileLookup.error });
+          }
+          return res.status(404).json(NOT_FOUND);
+        }
+        member = mobileLookup.member;
+      } else {
+        const exactPattern = escapeIlikeExact(lookupCode);
+        const lookups = [
+          ['qr_code', lookupCode, 'eq'],
+          ['qr_code', exactPattern, 'ilike'],
+          ['member_number', lookupCode, 'eq'],
+          ['member_number', exactPattern, 'ilike'],
+        ];
+        const digits = lookupCode.replace(/\D/g, '');
+        if (digits.length >= 10 && digits.length <= 15) lookups.push(['phone', digits, 'eq']);
+        for (const [column, value, op] of lookups) {
+          let q = getSupabase()
+            .from('commander_members')
+            .select('*')
+            .eq('venue_id', floorVenueId);
+          q = op === 'ilike' ? q.ilike(column, value) : q.eq(column, value);
+          const { data: rows, error: lookupErr } = await q.limit(1);
+          if (lookupErr) throw lookupErr;
+          member = rows?.[0] || null;
+          if (member) break;
+        }
+        if (!member && !lookupCode.includes('*') && lookupCode.length >= 6) {
+          const { data: revRows, error: revErr } = await getSupabase()
+            .from('commander_members')
+            .select('id, first_name, last_name')
+            .eq('venue_id', floorVenueId)
+            .ilike('notes', `%[REVOKED_QR:${exactPattern}]%`)
+            .limit(1);
+          if (revErr) console.warn('[api/checkin/self] revoked-card check warning:', revErr.message || revErr);
+          if (revRows?.length > 0) {
+            return res.status(403).json({
+              success: false,
+              code: 'CARD_REVOKED',
+              error: 'This Card Was Replaced. Please Use Your Replacement Card Or See The Front Desk.',
+            });
+          }
+        }
+        if (!member) return res.status(404).json(NOT_FOUND);
       }
-      if (!member) return res.status(404).json(NOT_FOUND);
     } else {
-      // No floor credential: only the card secret is a credential. A member
-      // number or a phone number is not looked up at all.
-      if (!cardMatch) {
+      // No floor credential: only the card secret (or valid rotating CMDV2 mobile pass) is
+      // a credential. A member number or a phone number is not looked up at all.
+      if (!cardMatch && !isMobilePass) {
         return res.status(401).json({
           success: false,
           error: { code: 'CREDENTIAL_REQUIRED', message: 'Scan The QR Code On Your Member Card, Or Check In At The Kiosk' },
         });
       }
-      const cardVenueId = cardMatch[1];
+      const parsedMobile = isMobilePass ? parseMobilePassTokenUnverified(lookupCode) : null;
+      if (isMobilePass && !parsedMobile.ok) {
+        return res.status(parsedMobile.status).json({
+          success: false,
+          code: parsedMobile.code,
+          error: parsedMobile.error,
+        });
+      }
+      const cardVenueId = isMobilePass ? parsedMobile.venueId : cardMatch[1];
       const locked = await cardLockoutSeconds(cardVenueId);
       if (locked === null) {
         // Could not tell whether this room is being guessed at: refuse.
@@ -186,27 +235,64 @@ export default async function handler(req, res) {
         res.setHeader('Retry-After', String(Math.ceil(locked)));
         return res.status(429).json({ success: false, error: 'Too Many Requests' });
       }
-      const { data: byQr, error: qrErr } = await getSupabase()
-        .from('commander_members')
-        .select('*')
-        .eq('qr_code', lookupCode)
-        .eq('venue_id', cardVenueId)
-        .limit(1);
-      if (qrErr) throw qrErr;
-      member = byQr?.[0] || null;
-      if (!member) {
-        const { data: byQrCi, error: qrCiErr } = await getSupabase()
+      if (isMobilePass) {
+        const mobileLookup = await lookupVenueMemberByScan(getSupabase(), {
+          venueId: cardVenueId,
+          rawInput: lookupCode,
+          allowPhone: false,
+          detectOtherClubQr: false,
+        });
+        if (!mobileLookup.ok) {
+          if (mobileLookup.code !== 'CARD_REVOKED') {
+            await recordCardMiss(cardVenueId);
+          }
+          if (mobileLookup.status === 403 || mobileLookup.status === 503) {
+            return res.status(mobileLookup.status).json({
+              success: false,
+              code: mobileLookup.code,
+              error: mobileLookup.error,
+            });
+          }
+          return res.status(404).json(NOT_FOUND);
+        }
+        member = mobileLookup.member;
+      } else {
+        const { data: byQr, error: qrErr } = await getSupabase()
           .from('commander_members')
           .select('*')
-          .ilike('qr_code', escapeIlikeExact(lookupCode))
+          .eq('qr_code', lookupCode)
           .eq('venue_id', cardVenueId)
           .limit(1);
-        if (qrCiErr) throw qrCiErr;
-        member = byQrCi?.[0] || null;
-      }
-      if (!member) {
-        await recordCardMiss(cardVenueId);
-        return res.status(404).json(NOT_FOUND);
+        if (qrErr) throw qrErr;
+        member = byQr?.[0] || null;
+        if (!member) {
+          const { data: byQrCi, error: qrCiErr } = await getSupabase()
+            .from('commander_members')
+            .select('*')
+            .ilike('qr_code', escapeIlikeExact(lookupCode))
+            .eq('venue_id', cardVenueId)
+            .limit(1);
+          if (qrCiErr) throw qrCiErr;
+          member = byQrCi?.[0] || null;
+        }
+        if (!member) {
+          const { data: revRows, error: revErr } = await getSupabase()
+            .from('commander_members')
+            .select('id')
+            .eq('venue_id', cardVenueId)
+            .ilike('notes', `%[REVOKED_QR:${escapeIlikeExact(lookupCode)}]%`)
+            .limit(1);
+          if (revErr) console.warn('[api/checkin/self] revoked-card check warning:', revErr.message || revErr);
+          if (revRows?.length > 0) {
+            return res.status(403).json({
+              success: false,
+              code: 'CARD_REVOKED',
+              error: 'This Card Was Replaced. Please Use Your Replacement Card Or See The Front Desk.',
+            });
+          }
+          await recordCardMiss(cardVenueId);
+          return res.status(404).json(NOT_FOUND);
+        }
       }
     }
 
@@ -221,10 +307,26 @@ export default async function handler(req, res) {
     }
     const fullAccess = isFloorCaller || isOwnAccount;
 
-    // Membership status (same rules as dealer/scan.js)
+    // Fail-closed compliance gate: banned, suspended, pending kiosk payment, note-tag & DB self-exclusion
+    const elig = await checkMemberScanEligibility(getSupabase(), {
+      member,
+      venueId: member.venue_id,
+    });
+    if (!elig.ok && elig.status === 503) {
+      return res.status(503).json({
+        success: false,
+        code: elig.code || 'EXCLUSION_CHECK_UNAVAILABLE',
+        error: elig.error,
+      });
+    }
+    const isComplianceBlocked = !elig.ok && elig.status === 403;
+
+    // Membership status (same rules as dealer/scan.js + fail-closed self-exclusion / pending payment)
     const membershipActive =
+      !isComplianceBlocked &&
       member.membership_status !== 'suspended' &&
       member.membership_status !== 'banned' &&
+      member.membership_status !== 'self_excluded' &&
       member.membership_status !== 'expired' &&
       member.membership_status !== 'inactive';
     const isExpiredByDate = member.membership_expires &&
@@ -232,13 +334,13 @@ export default async function handler(req, res) {
 
     // Record the check-in (mirrors the staff flow in members/checkin.js),
     // deduped so the page's 30s polling doesn't inflate visit counts.
-    // 2026-07-28 audit fix: last_checkin/visit_count are NOT columns of
-    // commander_members (the real ones are last_visit/total_visits). Including
-    // them made PostgREST reject the whole UPDATE, so self check-ins recorded
-    // nothing at all. The error was also discarded - now surfaced.
     const now = new Date().toISOString();
     const lastVisitMs = member.last_visit ? new Date(member.last_visit).getTime() : 0;
-    const isRestricted = member.membership_status === 'banned' || member.membership_status === 'suspended';
+    const isRestricted =
+      isComplianceBlocked ||
+      member.membership_status === 'banned' ||
+      member.membership_status === 'suspended' ||
+      member.membership_status === 'self_excluded';
     if (!isRestricted && (!lastVisitMs || (Date.now() - lastVisitMs) > CHECKIN_DEDUP_MS)) {
       const recorded = await recordMemberVisit(getSupabase(), member, now, { selfCheckin: true });
       if (recorded) {
@@ -372,8 +474,12 @@ export default async function handler(req, res) {
       data.time_balance_minutes = member.time_balance_minutes || 0;
       data.comp_balance = Number(member.comp_balance || 0);
       try {
-        if (member?.id && member?.venue_id) {
-          data.mobile_pass_qr = mintMobilePassToken({ venueId: member.venue_id, memberId: member.id });
+        if (!isRestricted && membershipActive && !isExpiredByDate && member?.id && member?.venue_id) {
+          data.mobile_pass_qr = mintMobilePassToken({
+            venueId: member.venue_id,
+            memberId: member.id,
+            cardQrCode: member.qr_code || '',
+          });
         }
       } catch { /* non-fatal if signing secret unavailable in isolated test */ }
       try {

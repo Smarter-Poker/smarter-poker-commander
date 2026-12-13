@@ -300,7 +300,18 @@ export default function TDRegisterPlayer() {
         setTimeout(() => { searchInputRef.current?.focus(); }, 0);
     }, []);
 
+    const qrCameraSessionRef = useRef(0);
+    const regMountedRef = useRef(true);
+    useEffect(() => {
+        regMountedRef.current = true;
+        return () => {
+            regMountedRef.current = false;
+            qrCameraSessionRef.current += 1;
+        };
+    }, []);
+
     const stopCameraQrScan = useCallback(() => {
+        qrCameraSessionRef.current += 1;
         if (qrScanTimerRef.current) {
             clearTimeout(qrScanTimerRef.current);
             qrScanTimerRef.current = null;
@@ -308,6 +319,9 @@ export default function TDRegisterPlayer() {
         if (qrStreamRef.current) {
             qrStreamRef.current.getTracks().forEach((t) => t.stop());
             qrStreamRef.current = null;
+        }
+        if (qrVideoRef.current) {
+            qrVideoRef.current.srcObject = null;
         }
         setCameraScanOpen(false);
     }, []);
@@ -358,6 +372,7 @@ export default function TDRegisterPlayer() {
             setMessage({ type: 'error', text: 'Camera Access Unavailable On This Device.' });
             return;
         }
+        const sessionId = ++qrCameraSessionRef.current;
         setCameraScanOpen(true);
         try {
             let stream;
@@ -370,18 +385,26 @@ export default function TDRegisterPlayer() {
                     video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
                 });
             }
-            qrStreamRef.current = stream;
-            if (qrVideoRef.current) {
-                qrVideoRef.current.srcObject = stream;
-                await qrVideoRef.current.play().catch(() => {});
+            if (!regMountedRef.current || qrCameraSessionRef.current !== sessionId) {
+                stream.getTracks().forEach((t) => t.stop());
+                return;
             }
             const [{ ensureQrFallbackInstalled }, { decodeQrFromSource }] = await Promise.all([
                 import('../../../../src/lib/commander/registerQrFallback'),
                 import('../../../../src/lib/commander/qrDecode'),
             ]);
+            if (!regMountedRef.current || qrCameraSessionRef.current !== sessionId) {
+                stream.getTracks().forEach((t) => t.stop());
+                return;
+            }
+            qrStreamRef.current = stream;
+            if (qrVideoRef.current) {
+                qrVideoRef.current.srcObject = stream;
+                await qrVideoRef.current.play().catch(() => {});
+            }
             ensureQrFallbackInstalled();
             const tick = async () => {
-                if (!qrStreamRef.current) return;
+                if (!qrStreamRef.current || !regMountedRef.current || qrCameraSessionRef.current !== sessionId) return;
                 if (qrVideoRef.current && qrVideoRef.current.srcObject !== qrStreamRef.current) {
                     qrVideoRef.current.srcObject = qrStreamRef.current;
                     qrVideoRef.current.play().catch(() => {});
@@ -389,6 +412,7 @@ export default function TDRegisterPlayer() {
                 if (qrVideoRef.current && qrVideoRef.current.readyState >= 2) {
                     try {
                         const decoded = await decodeQrFromSource(qrVideoRef.current);
+                        if (!qrStreamRef.current || !regMountedRef.current || qrCameraSessionRef.current !== sessionId) return;
                         if (decoded?.ok && decoded.value) {
                             stopCameraQrScan();
                             const outcome = await scanMemberByQr(decoded.value);
@@ -399,12 +423,16 @@ export default function TDRegisterPlayer() {
                         }
                     } catch { /* keep scanning */ }
                 }
-                if (qrStreamRef.current) qrScanTimerRef.current = setTimeout(tick, 180);
+                if (qrStreamRef.current && regMountedRef.current && qrCameraSessionRef.current === sessionId) {
+                    qrScanTimerRef.current = setTimeout(tick, 180);
+                }
             };
             qrScanTimerRef.current = setTimeout(tick, 180);
         } catch {
-            stopCameraQrScan();
-            setMessage({ type: 'error', text: 'Camera Access Denied. Use USB Scanner Or Search Below.' });
+            if (qrCameraSessionRef.current === sessionId) {
+                stopCameraQrScan();
+                setMessage({ type: 'error', text: 'Camera Access Denied. Use USB Scanner Or Search Below.' });
+            }
         }
     };
 
@@ -452,10 +480,11 @@ export default function TDRegisterPlayer() {
         const vid = venueId || tournament?.venue_id;
         if (!vid) return undefined;
         const onHardwareScan = (event) => {
+            if (event?.defaultPrevented) return;
             const parsed = event?.detail;
             if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id')) return;
             const code = parsed.code || parsed.raw;
-            if (!code) return;
+            if (!code || /^STAFF-/i.test(code)) return;
             event.preventDefault();
             scanMemberByQr(code).then((outcome) => {
                 if (!outcome.matched && !outcome.terminal) {
@@ -909,8 +938,10 @@ export default function TDRegisterPlayer() {
     }, [message]);
 
     // Rapid keyboard registration: when a player is selected, Enter submits and Escape clears
+    const registerPlayerRef = useRef(null);
+    registerPlayerRef.current = registerPlayer;
     useEffect(() => {
-        if (!selectedPlayer) return;
+        if (!selectedPlayer) return undefined;
         const onKeyDown = (e) => {
             if (registering || converting) return;
             const tag = (e.target?.tagName || '').toLowerCase();
@@ -920,12 +951,12 @@ export default function TDRegisterPlayer() {
                 clearSelectedPlayer();
             } else if (e.key === 'Enter' && !['completed', 'cancelled'].includes(tournament?.status)) {
                 e.preventDefault();
-                registerPlayer();
+                registerPlayerRef.current?.();
             }
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    });
+    }, [selectedPlayer, registering, converting, clearSelectedPlayer, tournament?.status]);
 
     if (loading) {
         return (
