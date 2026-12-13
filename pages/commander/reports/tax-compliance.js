@@ -95,6 +95,9 @@ export default function TaxCompliance() {
   const printPanelRef = useRef(null);
   const tinInput = useRef(null);
   const birthInput = useRef(null);
+  const winnerAddressInput = useRef(null);
+  const firstIdentificationInput = useRef(null);
+  const secondIdentificationInput = useRef(null);
   const generatingRef = useRef(false);
   const patchingRef = useRef(false);
   const creatingEventRef = useRef(false);
@@ -291,7 +294,9 @@ export default function TaxCompliance() {
       return;
     }
     const enteredDob = birthInput.current?.value;
-    const worksheetFields = new FormData(event.currentTarget);
+    const winnerAddress = winnerAddressInput.current?.value;
+    const firstIdentification = firstIdentificationInput.current?.value;
+    const secondIdentification = secondIdentificationInput.current?.value;
     setPrintingRestricted(true);
     try {
       win.opener = null;
@@ -310,9 +315,9 @@ export default function TaxCompliance() {
       const html = buildRestrictedW2gWorksheet(apiData(json).w2g, {
         tin: enteredTin,
         dateOfBirth: enteredDob,
-        winnerAddress: worksheetFields.get('winner_address'),
-        firstIdentification: worksheetFields.get('first_identification'),
-        secondIdentification: worksheetFields.get('second_identification'),
+        winnerAddress,
+        firstIdentification,
+        secondIdentification,
         origin: window.location.origin,
         reprint: restrictedPrint.reprint,
       });
@@ -973,15 +978,15 @@ export default function TaxCompliance() {
                   autoComplete="off" className="p-2 rounded border border-[#445E77] bg-[#040D18]" />
               </label>
               <label className="grid gap-1 text-sm">Winner Mailing Address
-                <input name="winner_address" maxLength={250} spellCheck={false}
+                <input ref={winnerAddressInput} maxLength={250} spellCheck={false}
                   className="p-2 rounded border border-[#445E77] bg-[#040D18]" />
               </label>
               <label className="grid gap-1 text-sm">First Identification Type And Number
-                <input name="first_identification" maxLength={100} spellCheck={false}
+                <input ref={firstIdentificationInput} type="password" maxLength={100} spellCheck={false}
                   className="p-2 rounded border border-[#445E77] bg-[#040D18]" />
               </label>
               <label className="grid gap-1 text-sm">Second Identification Type And Number
-                <input name="second_identification" maxLength={100} spellCheck={false}
+                <input ref={secondIdentificationInput} type="password" maxLength={100} spellCheck={false}
                   className="p-2 rounded border border-[#445E77] bg-[#040D18]" />
               </label>
             </div>
