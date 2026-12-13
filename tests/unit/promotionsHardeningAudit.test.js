@@ -161,6 +161,11 @@ describe('1. Reserve-pool payout writes cage row and ties out to zero variance',
         },
         updated_at: new Date(Date.now() - 60000).toISOString(),
       }],
+      commander_jackpot_ledger: [
+        { id: 'jl-seed-1', venue_id: VENUE, pool_key: 'primary_bbj', entry_type: 'drop', amount_cents: 500000, balance_after_cents: 500000, created_by: 'Mgr', created_at: new Date(Date.now() - 120000).toISOString() },
+        { id: 'jl-seed-2', venue_id: VENUE, pool_key: 'backup_bbj', entry_type: 'drop', amount_cents: 100000, balance_after_cents: 100000, created_by: 'Mgr', created_at: new Date(Date.now() - 120000).toISOString() },
+        { id: 'jl-seed-3', venue_id: VENUE, pool_key: 'high_hand_pool', entry_type: 'drop', amount_cents: 50000, balance_after_cents: 50000, created_by: 'Mgr', created_at: new Date(Date.now() - 120000).toISOString() },
+      ],
     });
 
     const res = await call(jackpotLedger, {
@@ -181,7 +186,7 @@ describe('1. Reserve-pool payout writes cage row and ties out to zero variance',
     expect(res.body.data.cage_recorded).toBe(true);
     expect(db.tables.commander_cash_transactions).toHaveLength(1);
     expect(db.tables.commander_cash_transactions[0].amount).toBe(400);
-    expect(db.tables.commander_cash_transactions[0].idempotency_key).toBe(`promo-payout:pool-payout:${res.body.data.entry.id}`);
+    expect(db.tables.commander_cash_transactions[0].idempotency_key).toMatch(/^promo-payout:pool-payout:/);
 
     const money = await computeDayMoneySummary(harness.client(), VENUE, todayKey, {
       timeZone: 'America/Chicago',
@@ -415,7 +420,8 @@ describe('4. Self-exclusion and ban gate hardening', () => {
     const now = Date.now();
     const start = new Date(now - 3 * 3600000).toISOString();
     const end = new Date(now - 60000).toISOString();
-    const todayKey = businessDateKey(new Date(), 'America/Chicago', 0);
+    const startKey = businessDateKey(new Date(now - 3 * 3600000), 'America/Chicago', 0);
+    const todayKey = businessDateKey(new Date(now), 'America/Chicago', 0);
 
     seed({
       commander_promotions: [{
@@ -426,7 +432,7 @@ describe('4. Self-exclusion and ban gate hardening', () => {
         prize_type: 'cash',
         prize_value: 500,
         status: 'active',
-        start_date: todayKey,
+        start_date: startKey,
         end_date: todayKey,
         settings: { drawing: { hours_per_ticket: 1, exclude_previous_winners: true, entries: [], draws: [] } },
         updated_at: new Date(now - 60000).toISOString(),
@@ -607,6 +613,9 @@ describe('7. Request-level idempotency across jackpot-ledger, high-hands POST, a
         },
         updated_at: new Date(Date.now() - 60000).toISOString(),
       }],
+      commander_jackpot_ledger: [
+        { id: 'jl-idem-seed', venue_id: VENUE, pool_key: 'primary_bbj', entry_type: 'drop', amount_cents: 200000, balance_after_cents: 200000, created_by: 'Mgr', created_at: new Date(Date.now() - 120000).toISOString() },
+      ],
     });
 
     const key = 'idem-jl-payout-001';

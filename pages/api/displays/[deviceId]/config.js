@@ -24,6 +24,12 @@ import { TV_ORIENTATIONS, sanitizeTvChimeProfiles } from '../../../../src/lib/co
 import { TV_ROTATIONS, normalizeOverscanPct } from '../../../../src/lib/commander/tvViewportFit';
 import { sanitizeDisplaySlides } from '../../../../src/lib/commander/tvSlides';
 import { sanitizeWallZoneName, normalizeStaggerIndex } from '../../../../src/lib/commander/tvWallZones';
+import {
+  readExpectedUpdatedAt,
+  timestampsMatch,
+  nextUpdatedAt,
+  sendConcurrentModification,
+} from '../../../../src/lib/commander/optimisticConcurrency';
 
 let _supabase = null;
 function getSupabase() {
@@ -171,7 +177,7 @@ async function handlePatch(req, res, deviceId, staff) {
     // venue - a valid session at any venue could previously edit any display.
     const { data: existing, error: loadError } = await getSupabase()
       .from('commander_table_displays')
-      .select('id, venue_id, device_id, device_type, config, display_mode, rotation_screens, rotation_interval, clock_tournament_id')
+      .select('id, venue_id, device_id, device_type, config, display_mode, rotation_screens, rotation_interval, clock_tournament_id, updated_at')
       .eq('device_id', deviceId)
       .maybeSingle();
 
@@ -190,6 +196,11 @@ async function handlePatch(req, res, deviceId, staff) {
       });
     }
     if (denyCrossVenue(res, staff, existing, 'Display')) return;
+
+    const expectedUpdatedAt = readExpectedUpdatedAt(body, req.headers);
+    if (expectedUpdatedAt && !timestampsMatch(existing.updated_at, expectedUpdatedAt)) {
+      return sendConcurrentModification(res, existing.updated_at || null);
+    }
 
     // Validate table_id belongs to this venue when non-null
     if (table_id !== undefined && table_id !== null && table_id !== '') {
@@ -215,8 +226,7 @@ async function handlePatch(req, res, deviceId, staff) {
       if (denyCrossVenue(res, staff, tableRow, 'Table')) return;
     }
 
-    // 2026-07-25 audit fix: dropped updated_at - commander_table_displays has
-    // no such column and the write errored against production.
+    // updated_at is explicitly advanced below via nextUpdatedAt() for optimistic CAS.
     const updates = {};
 
     if (table_id !== undefined) updates.table_id = table_id || null;
@@ -472,11 +482,17 @@ async function handlePatch(req, res, deviceId, staff) {
       });
     }
 
-    const { data: display, error } = await getSupabase()
+    updates.updated_at = nextUpdatedAt(existing.updated_at);
+
+    let updateQuery = getSupabase()
       .from('commander_table_displays')
       .update(updates)
       .eq('device_id', deviceId)
-      .eq('venue_id', existing.venue_id)
+      .eq('venue_id', existing.venue_id);
+    if (expectedUpdatedAt) {
+      updateQuery = updateQuery.eq('updated_at', existing.updated_at);
+    }
+    const { data: display, error } = await updateQuery
       .select()
       .maybeSingle();
 
@@ -489,6 +505,7 @@ async function handlePatch(req, res, deviceId, staff) {
     }
 
     if (!display) {
+      if (expectedUpdatedAt) return sendConcurrentModification(res, null);
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Display Not Found' }

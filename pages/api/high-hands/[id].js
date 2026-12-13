@@ -13,7 +13,6 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizeHandRank, stripPaidTag, extractProofPhotoTag, attachProofPhotoTag } from '../../../src/lib/commander/handScore';
 import { publishVenueSocialEvent } from '../../../src/lib/commander/socialAutoPost';
-import { recordPromoPayout } from '../../../src/lib/commander/cageTags';
 import { resolveHighHandIntervalStart, isPaidHighHand } from '../../../src/lib/commander/highHandInterval';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { recomputePromotionTotals } from '../../../src/lib/commander/promotionTotals';
@@ -26,7 +25,9 @@ import {
   enforcePromoDualCustody,
   validateFeltPhotoProof,
   draftPromoW2gTaxEvent,
-  enqueuePromoPayoutSlip,
+  buildPromoPayoutSlipPayload,
+  resolveMemberUserId,
+  resolvePromoTaxContext,
   sendWinnerDigitalReceipt,
   sendOptedInBigWinRoomAlerts,
 } from '../../../src/lib/commander/promotionCompliance';
@@ -346,42 +347,11 @@ async function updateHighHand(req, res, id, staff) {
       }
 
       const resolvedProofUrl = photoCheck.url || extractProofPhotoTag(existingNotes);
-      const baseUpdates = {
-        verified_by: existing.verified_by || staff.id || null,
-        verified_at: existing.verified_at || nowIso,
-        verified: true,
-        status: 'paid',
-        prize_amount: finalPrize,
-      };
-
       const paidTag = finalPrize > 0 ? `[PAID $${finalPrize}]` : '[PAID]';
       const notesWithProof = photoCheck.url
         ? attachProofPhotoTag(existingNotes, photoCheck.url)
         : existingNotes;
       const taggedNotes = notesWithProof ? `${notesWithProof} ${paidTag}` : paidTag;
-
-      // Atomic optimistic transition (avoids HTTP 414 on large data-URI notes)
-      let paidQuery = getSupabase()
-        .from('commander_high_hands')
-        .update({ ...baseUpdates, notes: taggedNotes, updated_at: nowIso })
-        .eq('id', id)
-        .eq('venue_id', existing.venue_id)
-        .neq('status', 'paid');
-      if (existing.notes === null || existing.notes === undefined) {
-        paidQuery = paidQuery.is('notes', null);
-      } else if (String(existing.notes).length <= 1024) {
-        paidQuery = paidQuery.eq('notes', existing.notes);
-      } else if (existing.updated_at) {
-        paidQuery = paidQuery.eq('updated_at', existing.updated_at);
-      }
-      const { data: finalRow, error: paidErr } = await paidQuery
-        .select('*')
-        .maybeSingle();
-      if (paidErr) throw paidErr;
-      if (!finalRow) {
-        await idem.fail();
-        return res.status(409).json({ success: false, error: 'High Hand Already Marked Paid' });
-      }
 
       const awardMetadata = {
         high_hand_id: existing.id,
@@ -389,6 +359,78 @@ async function updateHighHand(req, res, id, staff) {
         ...(resolvedProofUrl ? { proof_photo_url: resolvedProofUrl } : {}),
         ...(dualCustody.approver ? { dual_custody: dualCustody.approver } : {}),
       };
+
+      const resolvedPlayerId = eligibility.verdict?.resolved_user_id
+        || await resolveMemberUserId(getSupabase(), existing.venue_id, member_id || null, existing.player_id || null);
+      const taxCtx = await resolvePromoTaxContext(getSupabase(), {
+        venueId: existing.venue_id,
+        amount: finalPrize,
+        paidAt: nowIso,
+      });
+      const printPayload = buildPromoPayoutSlipPayload({
+        kind: 'high_hand',
+        winnerName: existing.player_name || 'Winner',
+        amount: finalPrize,
+        promotionName: 'High Hand Promotion',
+        tableNumber: existing.table_number || null,
+        handDescription: stripPaidTag(existingNotes) || '',
+        paidAt: nowIso,
+        paidBy: staff.display_name || staff.name || 'Manager',
+        dualCustodyApprover: dualCustody.approver,
+        w2gRequired: Boolean(taxCtx.reportable),
+        referenceId: `HH-${String(existing.id).slice(0, 8)}`,
+      });
+
+      // Single atomic DB transaction: status update + cage cash_out + W-2G draft + thermal print job.
+      const { data: rpcData, error: paidErr } = await getSupabase().rpc('fn_commander_promo_payout_atomic', {
+        p_venue_id: Number(existing.venue_id),
+        p_source_kind: 'high_hand',
+        p_record_id: existing.id,
+        p_action: 'pay',
+        p_prize_amount: finalPrize,
+        p_player_name: existing.player_name || 'Winner',
+        p_player_id: resolvedPlayerId || null,
+        p_table_number: existing.table_number || null,
+        p_promotion_id: targetPromoId || null,
+        p_staff_id: staff.id || null,
+        p_staff_name: staff.display_name || staff.name || null,
+        p_notes: taggedNotes,
+        p_metadata: awardMetadata,
+        p_cage_idempotency_key: `promo-payout:high-hand:${existing.id}`,
+        p_tax_event_type: 'high_hand',
+        p_tax_event_date: taxCtx.eventDate,
+        p_tax_threshold: taxCtx.threshold,
+        p_print_payload: printPayload,
+        p_now: nowIso,
+      });
+
+      if (paidErr) {
+        await idem.fail();
+        const errCode = String(paidErr.code || '');
+        if (errCode === 'P0002') {
+          return res.status(404).json({ success: false, error: 'High Hand Not Found' });
+        }
+        if (errCode === '23505') {
+          return res.status(409).json({
+            success: false,
+            code: 'IDEMPOTENCY_KEY_CONFLICT',
+            error: 'Idempotency Key Conflict',
+          });
+        }
+        if (errCode === 'P0001') {
+          return res.status(409).json({ success: false, error: 'High Hand Already Marked Paid' });
+        }
+        if (errCode === '22023') {
+          return res.status(400).json({ success: false, error: paidErr.message || 'Invalid High Hand Payout' });
+        }
+        throw paidErr;
+      }
+
+      const finalRow = rpcData?.record || null;
+      if (!finalRow) {
+        await idem.fail();
+        return res.status(409).json({ success: false, error: 'High Hand Already Marked Paid' });
+      }
 
       // Log linked payout in commander_promotion_awards if a promotion_id is known (deduped by High Hand ID)
       if (targetPromoId) {
@@ -434,50 +476,48 @@ async function updateHighHand(req, res, id, staff) {
         await recomputePromotionTotals(getSupabase(), targetPromoId, 'high-hands/[id]', existing.venue_id);
       }
 
-      // The prize leaves the cage: record it so the drawer reconciles
-      // (QA 2026-12-07: high hand payouts left no cage row).
-      const cagePayout = await recordPromoPayout(getSupabase(), {
-        venueId: existing.venue_id,
-        amount: finalPrize,
-        playerName: existing.player_name,
-        label: `High Hand${existing.table_number ? ` Table ${existing.table_number}` : ''}`,
-        sourceKey: `high-hand:${existing.id}`,
-        staffId: staff.id || null,
-        tableNumber: existing.table_number,
-      });
-
       const enriched = enrichHighHandRow({ ...finalRow, paid_at: finalRow?.paid_at || nowIso });
+      const cageRecorded = Boolean(rpcData?.cage_tx_id);
+      const printJobId = rpcData?.print_job_id || null;
 
-      // Auto-draft W-2G when payout meets/exceeds annual minimum reporting amount
-      const w2gDraft = await draftPromoW2gTaxEvent(getSupabase(), {
-        venueId: existing.venue_id,
-        eventType: 'high_hand',
-        amount: finalPrize,
-        playerId: existing.player_id || null,
-        memberId: member_id || null,
-        playerName: enriched.player_name || existing.player_name || 'Winner',
-        sourceKey: `high-hand:${existing.id}`,
-        description: enriched.hand_description || 'High Hand Winner',
-        paidAt: nowIso,
-      });
-
-      // Queue thermal payout slip, digital winner receipt, and opted-in big-win alerts (non-blocking)
-      const [printJob, winnerReceipt, roomAlert] = await Promise.all([
-        enqueuePromoPayoutSlip(getSupabase(), {
+      // Linked-player W-2G is drafted atomically inside fn_commander_promo_payout_atomic;
+      // walk-in winners (no linked player_id) still receive an idempotent W-2G draft.
+      let w2gEvent = null;
+      if (rpcData?.tax_event_id) {
+        const { data: taxRow, error: taxRowErr } = await getSupabase()
+          .from('commander_tax_events')
+          .select('*')
+          .eq('id', rpcData.tax_event_id)
+          .maybeSingle();
+        if (taxRowErr) {
+          console.warn('[high-hands/id] tax_event readback warning:', taxRowErr.message || taxRowErr);
+        }
+        w2gEvent = taxRow || {
+          id: rpcData.tax_event_id,
+          venue_id: Number(existing.venue_id),
+          player_id: resolvedPlayerId,
+          event_type: 'high_hand',
+          event_date: taxCtx.eventDate,
+          gross_amount: finalPrize,
+          w2g_generated: false,
+        };
+      } else if (!resolvedPlayerId && taxCtx.reportable) {
+        const walkInDraft = await draftPromoW2gTaxEvent(getSupabase(), {
           venueId: existing.venue_id,
-          kind: 'high_hand',
-          winnerName: enriched.player_name || existing.player_name || 'Winner',
+          eventType: 'high_hand',
           amount: finalPrize,
-          promotionName: 'High Hand Promotion',
-          tableNumber: enriched.table_number || existing.table_number || null,
-          handDescription: enriched.hand_description || '',
+          playerId: null,
+          memberId: member_id || null,
+          playerName: enriched.player_name || existing.player_name || 'Winner',
+          sourceKey: `high-hand:${existing.id}`,
+          description: enriched.hand_description || 'High Hand Winner',
           paidAt: nowIso,
-          paidBy: staff.display_name || staff.name || 'Manager',
-          paidById: staff.id || null,
-          dualCustodyApprover: dualCustody.approver,
-          w2gRequired: Boolean(w2gDraft.reportable),
-          referenceId: `HH-${String(existing.id).slice(0, 8)}`,
-        }),
+        });
+        w2gEvent = walkInDraft.event;
+      }
+
+      // Digital winner receipt and opted-in big-win alerts (non-blocking)
+      const [winnerReceipt, roomAlert] = await Promise.all([
         sendWinnerDigitalReceipt(getSupabase(), {
           venueId: existing.venue_id,
           playerId: existing.player_id || null,
@@ -491,7 +531,7 @@ async function updateHighHand(req, res, id, staff) {
         }),
         sendOptedInBigWinRoomAlerts(getSupabase(), {
           venueId: existing.venue_id,
-          winnerUserId: eligibility.verdict?.resolved_user_id || existing.player_id || null,
+          winnerUserId: resolvedPlayerId || existing.player_id || null,
           winnerName: enriched.player_name || existing.player_name || '',
           kind: 'high_hand',
           amount: finalPrize,
@@ -537,22 +577,24 @@ async function updateHighHand(req, res, id, staff) {
         tv_takeover: tvTakeover,
         award: createdAward,
         social_post: socialPost,
-        cage_recorded: cagePayout.recorded || cagePayout.duplicate,
+        cage_recorded: cageRecorded,
+        cage_tx_id: rpcData?.cage_tx_id || null,
         dual_custody: dualCustody.approver,
-        w2g_event: w2gDraft.event,
-        w2g_reportable: Boolean(w2gDraft.reportable),
-        print_job_id: printJob?.id || null,
+        w2g_event: w2gEvent,
+        w2g_reportable: Boolean(taxCtx.reportable),
+        print_job_id: printJobId,
         winner_receipt: winnerReceipt,
         room_alert: roomAlert,
         data: {
           high_hand: enriched,
           award: createdAward,
           social_post: socialPost,
-          cage_recorded: cagePayout.recorded || cagePayout.duplicate,
+          cage_recorded: cageRecorded,
+          cage_tx_id: rpcData?.cage_tx_id || null,
           dual_custody: dualCustody.approver,
-          w2g_event: w2gDraft.event,
-          w2g_reportable: Boolean(w2gDraft.reportable),
-          print_job_id: printJob?.id || null,
+          w2g_event: w2gEvent,
+          w2g_reportable: Boolean(taxCtx.reportable),
+          print_job_id: printJobId,
           winner_receipt: winnerReceipt,
           room_alert: roomAlert,
         },
@@ -670,6 +712,10 @@ async function voidHighHand(res, existing, staff, nowIso, idem = { commit: async
     return res.status(400).json({ success: false, error: 'Only A Verified High Hand Is Voided. Delete An Unverified One.' });
   }
 
+  // Single-statement atomic CAS transition: unpaid verified hands have no cage
+  // or W-2G rows, and requiring status != 'paid' plus the read status/notes in
+  // one UPDATE guarantees a concurrent payout can never be overwritten to
+  // 'rejected' (zero TOCTOU window).
   let write = getSupabase()
     .from('commander_high_hands')
     .update({
@@ -680,7 +726,8 @@ async function voidHighHand(res, existing, staff, nowIso, idem = { commit: async
       updated_at: nowIso,
     })
     .eq('id', existing.id)
-    .eq('venue_id', existing.venue_id);
+    .eq('venue_id', existing.venue_id)
+    .neq('status', 'paid');
   if (existing.notes === null || existing.notes === undefined) {
     write = write.is('notes', null);
   } else if (String(existing.notes).length <= 1024) {
@@ -688,7 +735,9 @@ async function voidHighHand(res, existing, staff, nowIso, idem = { commit: async
   } else if (existing.updated_at) {
     write = write.eq('updated_at', existing.updated_at);
   }
-  write = existing.status === null || existing.status === undefined ? write.is('status', null) : write.eq('status', existing.status);
+  write = existing.status === null || existing.status === undefined
+    ? write.is('status', null)
+    : write.eq('status', existing.status);
   const { data: rows, error } = await write.select('*');
   if (error) throw error;
   const row = Array.isArray(rows) ? rows[0] : rows;
@@ -700,7 +749,9 @@ async function voidHighHand(res, existing, staff, nowIso, idem = { commit: async
   const voidPayload = {
     success: true,
     high_hand: enriched,
-    data: { high_hand: enriched },
+    data: {
+      high_hand: enriched,
+    },
     message: 'High Hand Voided',
   };
   await idem.commit(200, voidPayload);
