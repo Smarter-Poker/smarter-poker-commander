@@ -44,4 +44,3 @@ export function buildFillReceiptConfig(ticket, venueName, typeLabel, statusLabel
     ],
   };
 }
-
