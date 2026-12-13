@@ -8,7 +8,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { isPendingKioskMembership } from '../../../src/lib/commander/kioskMembership';
-import { parseScanPayload, lookupVenueMemberByScan } from '../../../src/lib/commander/memberQrLookup';
+import { parseScanPayload, lookupVenueMemberByScan, checkMemberScanEligibility } from '../../../src/lib/commander/memberQrLookup';
 import { emitBlockedScanSecurityAlert } from '../../../src/lib/commander/blockedScanAlert';
 
 const MEMBER_FIELDS = 'id,venue_id,first_name,last_name,phone,email,address,member_number,membership_status,membership_active,membership_expires,total_visits,total_hours_played,last_visit,time_balance_minutes,comp_balance,created_at';
@@ -71,7 +71,7 @@ export default async function handler(req, res) {
       detectOtherClubQr: false,
     });
     if (!lookup.ok) {
-      if (lookup.code === 'CARD_REVOKED') {
+      if (lookup.code === 'CARD_REVOKED' || lookup.code === 'CARD_REPLACED') {
         await emitBlockedScanSecurityAlert(sb, {
           venueId,
           code: lookup.code,
@@ -81,6 +81,7 @@ export default async function handler(req, res) {
       }
       if (
         (lookup.status === 403 && lookup.code !== 'CARD_OTHER_VENUE') ||
+        (lookup.status === 409 && lookup.code === 'CARD_REPLACED') ||
         lookup.status === 503 ||
         lookup.status === 400
       ) {
@@ -93,17 +94,31 @@ export default async function handler(req, res) {
       return res.status(404).json({ success: false, error: 'QR Card Not Recognized At This Venue. Please Scan Your Card Or See The Desk.' });
     }
     const member = lookup.member;
-    const memberStatus = String(member?.membership_status || '').toLowerCase();
-    if (memberStatus === 'banned' || memberStatus === 'self_excluded') {
-      const displayName = [member.first_name, member.last_name].filter(Boolean).join(' ').trim();
-      await emitBlockedScanSecurityAlert(sb, {
-        venueId,
-        code: memberStatus === 'banned' ? 'MEMBER_BANNED' : 'SELF_EXCLUDED',
-        memberName: displayName,
-        memberId: member.id,
-        tableNumber: 0,
-        doorLabel: 'Player Kiosk',
-      });
+    const elig = await checkMemberScanEligibility(sb, { member, venueId });
+    if (!elig.ok) {
+      if (elig.status === 503) {
+        return res.status(503).json({
+          success: false,
+          code: elig.code || 'EXCLUSION_CHECK_UNAVAILABLE',
+          error: elig.error,
+        });
+      }
+      if (elig.code === 'MEMBER_BANNED' || elig.code === 'SELF_EXCLUDED') {
+        const displayName = [member.first_name, member.last_name].filter(Boolean).join(' ').trim();
+        await emitBlockedScanSecurityAlert(sb, {
+          venueId,
+          code: elig.code,
+          memberName: displayName,
+          memberId: member.id,
+          tableNumber: 0,
+          doorLabel: 'Player Kiosk',
+        });
+        return res.status(403).json({
+          success: false,
+          code: elig.code,
+          error: elig.error,
+        });
+      }
     }
     if (req.body?.action === 'update') {
       const clean = cleanKioskProfile(req.body?.profile);

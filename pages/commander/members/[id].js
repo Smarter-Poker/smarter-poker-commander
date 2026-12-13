@@ -927,24 +927,8 @@ function MemberProfileView({ id, staffSession }) {
         commanderFetch('/api/commander/settings')
           .then((r) => (r.ok ? r.json().catch(() => null) : null))
           .then((json) => {
-            const d = json?.data;
-            if (active && d) {
-              const patch = {};
-              if (d.member_card_theme === 'dark' || d.member_card_theme === 'light' || d.member_card_theme === 'by_tier') {
-                patch.theme = d.member_card_theme;
-              }
-              if (d.member_card_density === 'normal' || d.member_card_density === 'crisp' || d.member_card_density === 'bold') {
-                patch.density = d.member_card_density;
-              }
-              if (Number(d.member_card_default_copies) === 1 || Number(d.member_card_default_copies) === 2) {
-                patch.copies = Number(d.member_card_default_copies);
-              }
-              if (typeof d.member_card_auto_print_on_enroll === 'boolean') {
-                patch.autoPrintOnEnroll = d.member_card_auto_print_on_enroll;
-              }
-              if (Object.keys(patch).length > 0) {
-                setCardPrintPrefs(mod.setMemberCardPrintPrefs(patch));
-              }
+            if (active && json?.data) {
+              setCardPrintPrefs(mod.hydrateMemberCardPrefsFromSettings(json.data));
             }
           })
           .catch(() => {});
@@ -975,11 +959,19 @@ function MemberProfileView({ id, staffSession }) {
       const mod = await import('../../../src/lib/commander/memberCardPrint');
       const next = mod.setMemberCardPrintPrefs(patch);
       setCardPrintPrefs(next);
+      const isManager = hasRole(staffSession, MANAGER_ROLES);
+      const venuePatch = {};
       if (patch && (patch.theme === 'dark' || patch.theme === 'light' || patch.theme === 'by_tier')) {
+        venuePatch.member_card_theme = patch.theme;
+      }
+      if (patch && (patch.copies === 1 || patch.copies === 2)) {
+        venuePatch.member_card_default_copies = patch.copies;
+      }
+      if (isManager && Object.keys(venuePatch).length > 0) {
         commanderFetch('/api/commander/settings', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ member_card_theme: patch.theme }),
+          body: JSON.stringify(venuePatch),
         }).catch(() => {});
       }
       setToast({ type: 'success', text: 'Card Printer Preference Saved' });
@@ -1034,6 +1026,24 @@ function MemberProfileView({ id, staffSession }) {
       if (!res?.printed) {
         setToast({ type: 'error', text: res?.error || 'Could Not Print Temp QR Pass' });
       } else {
+        if (member?.id) {
+          commanderFetch(`/api/commander/members/${encodeURIComponent(member.id)}/card-actions`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'record_print',
+              copies: 1,
+              theme: res.theme || cardPrintPrefs.theme || 'light',
+              format: '80mm',
+              method: res.method || 'temp_thermal',
+            }),
+          })
+            .then((r) => (r.ok ? r.json().catch(() => null) : null))
+            .then((rec) => {
+              if (rec?.data?.member) setMember((prev) => (prev ? { ...prev, ...rec.data.member } : prev));
+            })
+            .catch(() => {});
+        }
         setToast({ type: 'success', text: 'Temp 80mm QR Pass Sent To Thermal Printer' });
       }
     } catch {
@@ -1067,42 +1077,7 @@ function MemberProfileView({ id, staffSession }) {
     }
   };
 
-  const handleRotateLostCard = async () => {
-    if (!member?.id || rotatingCard) return;
-    const confirmed = await requestConfirm({
-      title: 'Replace Lost Card (Rotate QR)?',
-      message: 'This immediately deactivates the player’s old physical card & digital pass (scanning the old card will show CARD_REPLACED) and prints a brand new card sticker.',
-      confirmLabel: 'Rotate QR & Print New Card',
-      tone: 'danger',
-    });
-    if (!confirmed) return;
-    setRotatingCard(true);
-    try {
-      const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(member.id)}/card-actions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'rotate_qr', reason: 'Lost card replaced at desk' }),
-      });
-      const json = await readJson(res);
-      if (!res.ok || !json?.success) {
-        setToast({ type: 'error', text: json?.error || 'Could Not Rotate Member Card QR' });
-        return;
-      }
-      const updatedMember = json?.data?.member || {
-        ...member,
-        qr_code: json?.data?.new_qr_code || member.qr_code,
-        card_version: json?.data?.card_version || ((Number(member.card_version) || 1) + 1),
-      };
-      setMember(updatedMember);
-      broadcastChange('members');
-      setToast({ type: 'success', text: `Old Card Invalidated - Issued Card V${updatedMember.card_version}. Printing New Sticker...` });
-      await handlePrintCard(updatedMember);
-    } catch {
-      setToast({ type: 'error', text: 'Could Not Rotate Member Card QR' });
-    } finally {
-      setRotatingCard(false);
-    }
-  };
+  const handleRotateLostCard = () => handleReplaceLostCard();
 
   const buildPrintStationQueueFn = () => (
     canQueuePrintStation && venueId
@@ -1175,6 +1150,26 @@ function MemberProfileView({ id, staffSession }) {
             includePhoto: includeCr80Photo,
             queueFn: buildPrintStationQueueFn(),
           });
+          if (printRes?.printed) {
+            setVerifyScanOpen(true);
+            setVerifyScanStatus(null);
+            commanderFetch(`/api/commander/members/${encodeURIComponent(updatedMember.id)}/card-actions`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'record_print',
+                copies: prefs.copies || 1,
+                theme: printRes.theme || prefs.theme,
+                format: prefs.format,
+                method: printRes.method || 'replace_lost_card',
+              }),
+            })
+              .then((r) => (r.ok ? r.json().catch(() => null) : null))
+              .then((rec) => {
+                if (rec?.data?.member) setMember((prev) => (prev ? { ...prev, ...rec.data.member } : prev));
+              })
+              .catch(() => {});
+          }
           setToast({
             type: 'success',
             text: printRes?.printed
@@ -1249,10 +1244,11 @@ function MemberProfileView({ id, staffSession }) {
           })
           .catch(() => {});
 
+        const printedCopies = prefs.copies || 1;
         if (res.method === 'direct' || res.method === 'brother-ql-raster') {
           setPrinterConnected(true);
           if (res.printer?.name) setPrinterName(res.printer.name);
-          setToast({ type: 'success', text: `Member Card Auto-Printed (${prefs.copies || 1} Copy)` });
+          setToast({ type: 'success', text: `Member Card Auto-Printed (${printedCopies} ${printedCopies === 1 ? 'Copy' : 'Copies'})` });
         } else if (res.method === 'print_station') {
           setToast({ type: 'success', text: 'Member Card Sent To Print Station' });
         } else {
@@ -2277,7 +2273,7 @@ function MemberProfileView({ id, staffSession }) {
                   member={{
                     ...m,
                     ...(linkedProfile ? { linked_profile: linkedProfile } : {}),
-                    membership_tier: m.membership_tier || formatTier(m.membership_tier),
+                    membership_tier: m.membership_tier || 'member',
                   }}
                   venueName={venueName}
                   onPrint={() => handlePrintCard()}

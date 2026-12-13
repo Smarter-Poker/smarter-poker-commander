@@ -9,10 +9,12 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { getMemberCardQrPayload } from '../../../src/lib/commander/memberCardQr';
+import { UUID_RE, checkMemberScanEligibility } from '../../../src/lib/commander/memberQrLookup';
 import { createMemberPassToken, buildMemberPassUrl } from '../../../src/lib/commander/memberPassToken';
 import { resolveEffectiveCardTheme } from '@smarter-poker/commander-shared/components/commander/members/MemberCard';
 
@@ -32,6 +34,7 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Digital Member Pass')) return;
 
     res.setHeader('Cache-Control', 'private, no-store');
 
@@ -46,32 +49,51 @@ export default async function handler(req, res) {
       ''
     ).trim();
 
-    if (!memberId) {
-      return res.status(400).json({ success: false, error: 'Member ID Is Required' });
+    if (!memberId || !UUID_RE.test(memberId)) {
+      return res.status(400).json({ success: false, error: 'Valid Member ID Is Required' });
     }
 
     const sb = getSupabase();
     let { data: member, error } = await sb
       .from('commander_members')
-      .select('id, venue_id, first_name, last_name, member_number, membership_tier, membership_status, qr_code, card_version, venue:poker_venues(id, name)')
+      .select('id, venue_id, user_id, first_name, last_name, member_number, membership_tier, membership_status, membership_active, qr_code, card_version, notes, venue:poker_venues(id, name)')
       .eq('id', memberId)
       .maybeSingle();
 
     if (error && String(error.code || '') === '42703') {
       const retry = await sb
         .from('commander_members')
-        .select('id, venue_id, first_name, last_name, member_number, membership_tier, membership_status, qr_code, venue:poker_venues(id, name)')
+        .select('id, venue_id, user_id, first_name, last_name, member_number, membership_tier, membership_status, membership_active, qr_code, notes, venue:poker_venues(id, name)')
         .eq('id', memberId)
         .maybeSingle();
       member = retry.data;
       error = retry.error;
     }
 
-    if (error || !member) {
+    if (error) {
+      return res.status(500).json({ success: false, error: 'Failed To Load Member Record' });
+    }
+    if (!member) {
       return res.status(404).json({ success: false, error: 'Member Not Found' });
     }
 
     if (denyCrossVenue(res, staff, member, 'Member')) return;
+
+    if (
+      String(member.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:') ||
+      (String(member.first_name || '') === 'REDACTED' && String(member.last_name || '') === 'ERASURE')
+    ) {
+      return res.status(409).json({ success: false, code: 'ALREADY_ERASED', error: 'Cannot Issue Digital Pass For An Erased Member Record' });
+    }
+
+    const elig = await checkMemberScanEligibility(sb, { member, venueId: member.venue_id });
+    if (!elig.ok) {
+      return res.status(elig.status).json({
+        success: false,
+        code: elig.code,
+        error: elig.status === 503 ? elig.error : `Cannot Issue Digital Pass: ${elig.error}`,
+      });
+    }
 
     const qrPayload = getMemberCardQrPayload(member);
     if (!qrPayload) {
@@ -88,7 +110,7 @@ export default async function handler(req, res) {
     }
 
     const tc = settingsRow?.desk_customization?.tc_config || {};
-    const themePref = tc.member_card_theme || 'light';
+    const themePref = tc.member_card_theme || settingsRow?.desk_customization?.member_card_theme || 'light';
     const effectiveTheme = resolveEffectiveCardTheme(member, themePref);
     const cardVersion = Math.max(1, Number(member.card_version) || 1);
 
@@ -101,7 +123,11 @@ export default async function handler(req, res) {
       return res.status(503).json({ success: false, error: 'Digital Pass Signing Is Unavailable' });
     }
 
-    const origin = process.env.NEXT_PUBLIC_COMMANDER_URL || 'https://commander.smarter.poker';
+    const origin =
+      process.env.COMMANDER_PUBLIC_ORIGIN ||
+      process.env.NEXT_PUBLIC_COMMANDER_ORIGIN ||
+      process.env.NEXT_PUBLIC_COMMANDER_URL ||
+      'https://commander.smarter.poker';
     const passPath = buildMemberPassUrl(token);
     const passUrl = buildMemberPassUrl(token, origin);
     const venueName = member.venue?.name || 'Club Commander';

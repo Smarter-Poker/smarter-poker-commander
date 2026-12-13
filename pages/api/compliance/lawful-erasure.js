@@ -254,35 +254,53 @@ export default async function handler(req, res) {
       }
     }
 
-    const { data: updatedMember, error: redactErr } = await supabase
+    const baseRedactionPayload = {
+      first_name: 'REDACTED',
+      last_name: 'ERASURE',
+      email: null,
+      phone: null,
+      address: null,
+      date_of_birth: null,
+      id_type: null,
+      id_number: null,
+      id_state: null,
+      id_expiry: null,
+      id_front_storage_path: null,
+      id_back_storage_path: null,
+      id_images_captured_at: null,
+      photo_url: null,
+      qr_code: null,
+      notes: `[LAWFUL-ERASURE-TOMBSTONE: basis=${normalizedBasis}; sha256=${tombstoneSha256.slice(0, 16)}; at=${nowIso}]`,
+      membership_active: false,
+      membership_status: 'suspended',
+      updated_at: nowIso,
+      last_edited_at: nowIso,
+      last_edited_by_staff_id: authorizingStaffId,
+    };
+
+    let { data: updatedMember, error: redactErr } = await supabase
       .from('commander_members')
       .update({
-        first_name: 'REDACTED',
-        last_name: 'ERASURE',
-        email: null,
-        phone: null,
-        address: null,
-        date_of_birth: null,
-        id_type: null,
-        id_number: null,
-        id_state: null,
-        id_expiry: null,
-        id_front_storage_path: null,
-        id_back_storage_path: null,
-        id_images_captured_at: null,
-        photo_url: null,
-        qr_code: null,
-        notes: `[LAWFUL-ERASURE-TOMBSTONE: basis=${normalizedBasis}; sha256=${tombstoneSha256.slice(0, 16)}; at=${nowIso}]`,
-        membership_active: false,
-        membership_status: 'suspended',
-        updated_at: nowIso,
-        last_edited_at: nowIso,
-        last_edited_by_staff_id: authorizingStaffId,
+        ...baseRedactionPayload,
+        previous_qr_codes: [],
+        card_version: Math.max(1, Number(member.card_version) || 1) + 1,
       })
       .eq('id', member.id)
       .eq('venue_id', venueId)
       .select('id, venue_id, member_number, membership_status, membership_active, updated_at')
       .maybeSingle();
+
+    if (redactErr && String(redactErr.code || '') === '42703') {
+      const retry = await supabase
+        .from('commander_members')
+        .update(baseRedactionPayload)
+        .eq('id', member.id)
+        .eq('venue_id', venueId)
+        .select('id, venue_id, member_number, membership_status, membership_active, updated_at')
+        .maybeSingle();
+      updatedMember = retry.data;
+      redactErr = retry.error;
+    }
 
     if (redactErr) throw redactErr;
     if (!updatedMember) {

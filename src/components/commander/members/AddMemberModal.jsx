@@ -68,7 +68,8 @@ import {
   autoPrintEnrollmentDocs,
   autoPrintMemberCard,
   getMemberCardPrintPrefs,
-  setMemberCardPrintPrefs,
+  hydrateMemberCardPrefsFromSettings,
+  normalizeCardThemePref,
 } from '../../../lib/commander/memberCardPrint';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
@@ -472,10 +473,9 @@ export default function AddMemberModal({
     commanderFetch('/api/commander/settings')
       .then((r) => (r.ok ? r.json().catch(() => null) : null))
       .then((json) => {
-        const theme = json?.data?.member_card_theme;
-        if (active && (theme === 'dark' || theme === 'light')) {
-          setVenueCardTheme(theme);
-          setMemberCardPrintPrefs({ theme });
+        if (active && json?.data) {
+          const synced = hydrateMemberCardPrefsFromSettings(json.data);
+          setVenueCardTheme(synced.theme);
         }
       })
       .catch(() => {});
@@ -1306,12 +1306,12 @@ export default function AddMemberModal({
       const receiptHtml = buildThermalReceiptHtml(receiptTx, { venueName: resolvedVenue });
       const receiptThermal = buildCashierThermalPayload(receiptTx, { venueName: resolvedVenue });
       const eligibleQueueFn = canQueuePrintStation() ? queueToPrintStation : undefined;
-      const resolvedCardTheme = (payload.member_card_theme === 'dark' || payload.member_card_theme === 'light')
-        ? payload.member_card_theme
-        : (venueCardTheme || getMemberCardPrintPrefs().theme || 'light');
-      if (payload.member_card_theme === 'dark' || payload.member_card_theme === 'light') {
-        setVenueCardTheme(payload.member_card_theme);
-        setMemberCardPrintPrefs({ theme: payload.member_card_theme });
+      const syncedFromEnroll = hydrateMemberCardPrefsFromSettings(payload);
+      const resolvedCardTheme = payload.member_card_theme
+        ? normalizeCardThemePref(payload.member_card_theme)
+        : (venueCardTheme || syncedFromEnroll.theme || 'light');
+      if (payload.member_card_theme) {
+        setVenueCardTheme(resolvedCardTheme);
       }
 
       let printOutcome = { receiptPrinted: false, qrStickerPrinted: false, method: 'none' };
@@ -1330,7 +1330,8 @@ export default function AddMemberModal({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               action: 'record_print',
-              copies: 1,
+              copies: printOutcome.copies || syncedFromEnroll.copies || 1,
+              theme: resolvedCardTheme,
               format: printOutcome.format || '80mm',
               method: printOutcome.method || 'enroll',
             }),
@@ -1441,12 +1442,28 @@ export default function AddMemberModal({
     setReprinting('qr');
     setPrintError('');
     try {
+      const prefs = getMemberCardPrintPrefs();
       const res = await autoPrintMemberCard(enrollmentComplete.member, {
         venueName: enrollmentComplete.venueName,
-        theme: enrollmentComplete.cardTheme || venueCardTheme || getMemberCardPrintPrefs().theme || 'light',
+        theme: enrollmentComplete.cardTheme || venueCardTheme || prefs.theme || 'light',
+        density: prefs.density,
+        copies: prefs.copies,
         queueFn: canQueuePrintStation() ? queueToPrintStation : undefined,
       });
       if (res?.printed) {
+        if (enrollmentComplete.member?.id) {
+          commanderFetch(`/api/commander/members/${encodeURIComponent(enrollmentComplete.member.id)}/card-actions`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'record_print',
+              copies: res.copies || prefs.copies || 1,
+              theme: res.theme || enrollmentComplete.cardTheme || prefs.theme || 'light',
+              format: res.format || prefs.format || '80mm',
+              method: res.method || 'enroll_reprint',
+            }),
+          }).catch(() => {});
+        }
         setEnrollmentComplete((prev) => (prev ? {
           ...prev,
           printOutcome: { ...(prev.printOutcome || {}), qrStickerPrinted: true },
@@ -2765,7 +2782,9 @@ export default function AddMemberModal({
                         className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm tracking-widest font-mono focus:border-[#1054AE] focus:outline-none"
                       />
                       <p className="text-[11px] text-[#9FB3C8] mt-1">
-                        Confirming Your PIN Posts Payment, Prints The Receipt, Creates The Account, And Auto-Prints The Member QR Code Sticker.
+                        {getMemberCardPrintPrefs().autoPrintOnEnroll !== false
+                          ? 'Confirming Your PIN Posts Payment, Prints The Receipt, Creates The Account, And Auto-Prints The Member QR Code Sticker.'
+                          : 'Confirming Your PIN Posts Payment, Prints The Receipt, And Creates The Member Account.'}
                       </p>
                     </div>
                   </SatinPanel>

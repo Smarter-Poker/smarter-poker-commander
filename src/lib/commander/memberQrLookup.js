@@ -149,6 +149,15 @@ export async function lookupVenueMemberByScan(
         token,
       };
     }
+    if (!UUID_RE.test(String(parsed.memberId || ''))) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_MOBILE_PASS',
+        error: 'Invalid Mobile Pass Format',
+        token,
+      };
+    }
     const { data: mobileMember, error: mobileErr } = await supabase
       .from('commander_members')
       .select('*')
@@ -186,11 +195,17 @@ export async function lookupVenueMemberByScan(
         };
       }
       // Check whether the pass was minted against a recently revoked/rotated card QR
-      const revokedMatches = [...String(mobileMember.notes || '').matchAll(/\[REVOKED_QR:([^\]]+)\]/gi)];
-      const matchedRevoked = revokedMatches.some((m) =>
+      // Inspect BOTH legacy `[REVOKED_QR:...]` note tags AND `previous_qr_codes[]`
+      // so rotating via either /rotate-qr or /card-actions revokes all prior CMDV2 passes.
+      const revokedFromNotes = [...String(mobileMember.notes || '').matchAll(/\[REVOKED_QR:([^\]]+)\]/gi)].map((m) => m[1]);
+      const revokedFromArray = Array.isArray(mobileMember.previous_qr_codes)
+        ? mobileMember.previous_qr_codes.map((c) => String(c || '').trim()).filter(Boolean)
+        : [];
+      const revokedCodes = [...new Set([...revokedFromNotes, ...revokedFromArray])];
+      const matchedRevoked = revokedCodes.some((oldCode) =>
         verifyMobilePassToken(token, {
           expectedVenueId: venueId,
-          cardQrCode: m[1],
+          cardQrCode: oldCode,
         }).ok
       );
       if (matchedRevoked) {
@@ -207,7 +222,7 @@ export async function lookupVenueMemberByScan(
       }
       // Backwards compatibility only when member has never rotated their card and a
       // pass was minted before cardQrCode binding rolled out
-      if (revokedMatches.length === 0 && mobileMember.qr_code) {
+      if (revokedCodes.length === 0 && Number(mobileMember.card_version || 1) <= 1 && mobileMember.qr_code) {
         const legacyVerify = verifyMobilePassToken(token, { expectedVenueId: venueId, cardQrCode: '' });
         if (legacyVerify.ok) {
           return { ok: true, member: mobileMember, token, auth_kind: 'mobile_pass_v2' };
@@ -333,7 +348,16 @@ export async function lookupVenueMemberByScan(
   // 4b. Retired / rotated lost-card detection within THIS club (zero cross-venue leak)
   if (!member && !token.includes('*') && token.length >= 4) {
     try {
-      const variants = [...new Set([token, token.toUpperCase(), token.toLowerCase()])];
+      const variantSet = new Set([token, token.toUpperCase(), token.toLowerCase()]);
+      // Include canonical mixed-case variant (`CMD-<venue>-<lower>` / `STAFF-<lower>`)
+      // so Postgres case-sensitive `overlaps()` matches legacy mixed-case entries even
+      // when scanned with Caps Lock / uppercase keyboard wedges.
+      const cmdPrefixMatch = /^(CMD-\d+-|STAFF-)([A-Za-z0-9-]+)$/i.exec(token);
+      if (cmdPrefixMatch) {
+        variantSet.add(`${cmdPrefixMatch[1].toUpperCase()}${cmdPrefixMatch[2].toLowerCase()}`);
+        variantSet.add(`${cmdPrefixMatch[1].toUpperCase()}${cmdPrefixMatch[2].toUpperCase()}`);
+      }
+      const variants = [...variantSet];
       const q = supabase
         .from('commander_members')
         .select('id, venue_id, card_version, previous_qr_codes')

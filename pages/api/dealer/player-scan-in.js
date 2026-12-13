@@ -1010,7 +1010,7 @@ export default async function handler(req, res) {
         detectOtherClubQr: true,
       });
       if (!lookup.ok) {
-        if (lookup.code === 'CARD_REVOKED') {
+        if (lookup.code === 'CARD_REVOKED' || lookup.code === 'CARD_REPLACED') {
           await emitBlockedScanSecurityAlert(supabase, {
             venueId: resolvedVenueId,
             code: lookup.code,

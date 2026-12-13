@@ -22,6 +22,48 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { logAudit } from '../../../../src/lib/commander/audit';
+import { normalizeAuditCategory } from '../../../../src/lib/commander/auditCategory';
+import { UUID_RE, checkMemberScanEligibility } from '../../../../src/lib/commander/memberQrLookup';
+
+const MAX_REVOKED_TAGS = 12;
+
+function appendRevokedQrTag(existingNotes, oldQr) {
+  const base = String(existingNotes || '').trim();
+  const cleanOld = String(oldQr || '').replace(/[\[\]\s\x00-\x1F]+/g, '').trim();
+  if (!cleanOld) return base || null;
+  const tag = `[REVOKED_QR:${cleanOld}]`;
+  if (base.toLowerCase().includes(tag.toLowerCase())) {
+    return base;
+  }
+  const existingRevoked = base.match(/\[REVOKED_QR:[^\]]+\]/gi) || [];
+  let trimmedBase = base;
+  if (existingRevoked.length >= MAX_REVOKED_TAGS) {
+    const oldest = existingRevoked[0];
+    trimmedBase = trimmedBase.replace(oldest, '').replace(/\s{2,}/g, ' ').trim();
+  }
+  return trimmedBase ? `${trimmedBase} ${tag}` : tag;
+}
+
+function appendPreviousQrCode(existingPrev, oldQr) {
+  const list = Array.isArray(existingPrev)
+    ? existingPrev.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)
+    : [];
+  const norm = String(oldQr || '').trim().toUpperCase();
+  if (norm && !list.includes(norm)) {
+    list.push(norm);
+  }
+  return list.slice(-25);
+}
+
+function safeAuditStaffId(staff) {
+  const raw = String(staff?.id || '').trim();
+  return UUID_RE.test(raw) ? raw : null;
+}
+
+function safeAuditUserId(staff) {
+  const raw = String(staff?.user_id || '').trim();
+  return UUID_RE.test(raw) ? raw : null;
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -52,9 +94,10 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const memberId = Array.isArray(req.query.id) ? req.query.id[0] : req.query.id;
-    if (!memberId) {
-      return res.status(400).json({ success: false, error: 'Member ID Is Required' });
+    const rawId = Array.isArray(req.query.id) ? req.query.id[0] : req.query.id;
+    const memberId = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!memberId || !UUID_RE.test(memberId)) {
+      return res.status(400).json({ success: false, error: 'Valid Member ID Is Required' });
     }
 
     const { action, copies = 1, reason = '', theme = '', format = '80mm', method = '' } = req.body || {};
@@ -69,7 +112,10 @@ export default async function handler(req, res) {
       .eq('id', memberId)
       .maybeSingle();
 
-    if (fetchErr || !member) {
+    if (fetchErr) {
+      return res.status(500).json({ success: false, error: 'Failed To Load Member Record' });
+    }
+    if (!member) {
       return res.status(404).json({ success: false, error: 'Member Not Found' });
     }
 
@@ -97,15 +143,18 @@ export default async function handler(req, res) {
         // Zero-downtime pre-migration fallback if columns install after nightly freeze
         if (String(updErr.code || '') === '42703') {
           await logAudit({
-            venue_id: member.venue_id,
-            staff_id: staff.id || null,
-            actor_name: staff.display_name || staff.name || staff.role || 'Staff',
+            venueId: member.venue_id,
+            staffId: safeAuditStaffId(staff),
+            userId: safeAuditUserId(staff),
+            actorType: 'staff',
             action: 'member_card_printed',
-            action_category: 'member',
-            target_type: 'member',
-            target_id: member.id,
-            target_name: `${member.first_name || ''} ${member.last_name || ''}`.trim() || member.member_number || 'Member',
+            actionCategory: normalizeAuditCategory('member'),
+            targetType: 'member',
+            targetId: member.id,
+            targetName: `${member.first_name || ''} ${member.last_name || ''}`.trim() || member.member_number || 'Member',
             changes: { copies: safeCopies, theme: String(theme || '').slice(0, 20), format: String(format || '').slice(0, 20), method: String(method || '').slice(0, 32) },
+            metadata: { category_detail: 'member', actor_name: staff.display_name || staff.name || staff.role || 'Staff' },
+            req,
           }).catch(() => {});
           return res.status(200).json({
             success: true,
@@ -123,14 +172,15 @@ export default async function handler(req, res) {
       noteWrite({ data: updated, error: null }, 'members/card-actions:record_print');
 
       await logAudit({
-        venue_id: member.venue_id,
-        staff_id: staff.id || null,
-        actor_name: staff.display_name || staff.name || staff.role || 'Staff',
+        venueId: member.venue_id,
+        staffId: safeAuditStaffId(staff),
+        userId: safeAuditUserId(staff),
+        actorType: 'staff',
         action: 'member_card_printed',
-        action_category: 'member',
-        target_type: 'member',
-        target_id: member.id,
-        target_name: `${member.first_name || ''} ${member.last_name || ''}`.trim() || member.member_number || 'Member',
+        actionCategory: normalizeAuditCategory('member'),
+        targetType: 'member',
+        targetId: member.id,
+        targetName: `${member.first_name || ''} ${member.last_name || ''}`.trim() || member.member_number || 'Member',
         changes: {
           copies: safeCopies,
           card_print_count: nextCount,
@@ -139,6 +189,8 @@ export default async function handler(req, res) {
           format: String(format || '').slice(0, 20),
           method: String(method || '').slice(0, 32),
         },
+        metadata: { category_detail: 'member', actor_name: staff.display_name || staff.name || staff.role || 'Staff' },
+        req,
       }).catch(() => {});
 
       return res.status(200).json({
@@ -161,41 +213,78 @@ export default async function handler(req, res) {
       });
     }
 
-    const oldQr = String(member.qr_code || '').trim();
-    const existingPrev = Array.isArray(member.previous_qr_codes) ? member.previous_qr_codes : [];
-    const nextPrev = oldQr && !existingPrev.includes(oldQr)
-      ? [...existingPrev, oldQr].slice(-25)
-      : existingPrev;
+    if (
+      String(member.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:') ||
+      (String(member.first_name || '') === 'REDACTED' && String(member.last_name || '') === 'ERASURE')
+    ) {
+      return res.status(409).json({
+        success: false,
+        code: 'ALREADY_ERASED',
+        error: 'Cannot Rotate Card For An Erased Member Record',
+      });
+    }
 
-    let newQr = generateVenueScopedQrCode(member.venue_id);
-    if (newQr === oldQr || nextPrev.includes(newQr)) {
-      newQr = generateVenueScopedQrCode(member.venue_id);
+    const elig = await checkMemberScanEligibility(sb, { member, venueId: member.venue_id });
+    if (!elig.ok && (elig.status === 503 || elig.code === 'MEMBER_BANNED' || elig.code === 'SELF_EXCLUDED')) {
+      return res.status(elig.status).json({
+        success: false,
+        code: elig.code,
+        error: elig.status === 503 ? elig.error : `Cannot Issue Replacement Card: ${elig.error}`,
+      });
+    }
+
+    const oldQr = String(member.qr_code || '').trim();
+    const nextPrev = appendPreviousQrCode(member.previous_qr_codes, oldQr);
+    const updatedNotes = appendRevokedQrTag(member.notes, oldQr);
+
+    let newQr = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const candidate = generateVenueScopedQrCode(member.venue_id);
+      if (candidate.toUpperCase() === oldQr.toUpperCase() || nextPrev.includes(candidate.toUpperCase())) continue;
+      const { data: dupe, error: dupeErr } = await sb
+        .from('commander_members')
+        .select('id')
+        .eq('venue_id', member.venue_id)
+        .ilike('qr_code', candidate)
+        .maybeSingle();
+      if (dupeErr) {
+        return res.status(500).json({ success: false, error: 'Failed To Verify Unique QR Code' });
+      }
+      if (!dupe) {
+        newQr = candidate;
+        break;
+      }
+    }
+    if (!newQr) {
+      return res.status(500).json({ success: false, error: 'Could Not Allocate Unique Replacement QR Code' });
     }
 
     const nextVersion = Math.max(1, Number(member.card_version) || 1) + 1;
     const cleanReason = String(reason || 'Lost or damaged physical card').trim().slice(0, 200);
 
-    let { data: rotated, error: rotErr } = await sb
-      .from('commander_members')
-      .update({
-        qr_code: newQr,
-        previous_qr_codes: nextPrev,
-        card_version: nextVersion,
-        updated_at: nowIso,
-      })
-      .eq('id', member.id)
-      .eq('venue_id', member.venue_id)
-      .select('*')
-      .maybeSingle();
+    const buildRotationQuery = (payload) => {
+      let q = sb
+        .from('commander_members')
+        .update(payload)
+        .eq('id', member.id)
+        .eq('venue_id', member.venue_id);
+      return oldQr ? q.eq('qr_code', oldQr) : q.is('qr_code', null);
+    };
+
+    let { data: rotated, error: rotErr } = await buildRotationQuery({
+      qr_code: newQr,
+      previous_qr_codes: nextPrev,
+      card_version: nextVersion,
+      notes: updatedNotes,
+      updated_at: nowIso,
+    }).select('*').maybeSingle();
 
     if (rotErr && String(rotErr.code || '') === '42703') {
-      const retry = await sb
-        .from('commander_members')
-        .update({ qr_code: newQr, updated_at: nowIso })
-        .eq('id', member.id)
-        .eq('venue_id', member.venue_id)
-        .select('*')
-        .maybeSingle();
+      const retry = await buildRotationQuery({
+        qr_code: newQr,
+        notes: updatedNotes,
+        updated_at: nowIso,
+      }).select('*').maybeSingle();
       rotated = retry.data;
       rotErr = retry.error;
     }
@@ -204,23 +293,33 @@ export default async function handler(req, res) {
       noteWrite({ error: rotErr }, 'members/card-actions:rotate_qr');
       return res.status(500).json({ success: false, error: 'Failed To Rotate Member QR Code' });
     }
+    if (!rotated) {
+      return res.status(409).json({
+        success: false,
+        code: 'CONCURRENT_ROTATION',
+        error: 'Card Was Already Rotated By Another Terminal. Please Reload And Verify.',
+      });
+    }
     noteWrite({ data: rotated, error: null }, 'members/card-actions:rotate_qr');
 
     await logAudit({
-      venue_id: member.venue_id,
-      staff_id: staff.id || null,
-      actor_name: staff.display_name || staff.name || staff.role || 'Manager',
+      venueId: member.venue_id,
+      staffId: safeAuditStaffId(staff),
+      userId: safeAuditUserId(staff),
+      actorType: 'staff',
       action: 'member_card_rotated',
-      action_category: 'member',
-      target_type: 'member',
-      target_id: member.id,
-      target_name: `${member.first_name || ''} ${member.last_name || ''}`.trim() || member.member_number || 'Member',
+      actionCategory: normalizeAuditCategory('member'),
+      targetType: 'member',
+      targetId: member.id,
+      targetName: `${member.first_name || ''} ${member.last_name || ''}`.trim() || member.member_number || 'Member',
       changes: {
         previous_qr_code: oldQr || null,
         new_qr_code: newQr,
         card_version: nextVersion,
         reason: cleanReason,
       },
+      metadata: { category_detail: 'member', actor_name: staff.display_name || staff.name || staff.role || 'Manager' },
+      req,
     }).catch(() => {});
 
     return res.status(200).json({
@@ -228,7 +327,9 @@ export default async function handler(req, res) {
       data: {
         member: memberRowFor(staff, rotated),
         rotated_from: oldQr || null,
+        revoked_qr: oldQr || null,
         new_qr_code: newQr,
+        new_qr: newQr,
         card_version: nextVersion,
       },
     });

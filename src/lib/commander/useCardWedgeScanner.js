@@ -47,6 +47,11 @@ export function parseCardWedgeInput(rawInput) {
     }
   }
 
+  // 2b. Signed rotating mobile pass token (`CMDV2.<venue>.<member>.<window>.<sig>`)
+  if (/^CMDV2\.[A-Za-z0-9._-]{8,122}$/i.test(raw)) {
+    return { valid: true, kind: 'member_code', value: raw, raw };
+  }
+
   // 3. Explicit member/staff prefix: preserve original case for case-sensitive QR tokens (CMD-, STAFF-, MBR-, SP-)
   if (/^(CMD|STAFF|MBR|SP)[-_][A-Za-z0-9-]+$/i.test(raw)) {
     return { valid: true, kind: 'member_code', value: raw, raw };

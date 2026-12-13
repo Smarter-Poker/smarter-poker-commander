@@ -118,17 +118,62 @@ export default async function handler(req, res) {
           success: true,
           data: [],
           ...(mobileLookup.code === 'CARD_OTHER_VENUE' ? { card_other_venue: true } : {}),
-          ...(mobileLookup.code === 'CARD_REVOKED' ? { card_revoked: true } : {}),
+          ...((mobileLookup.code === 'CARD_REVOKED' || mobileLookup.code === 'CARD_REPLACED') ? { card_revoked: true } : {}),
           error_notice: mobileLookup.error,
         });
       }
       const m = mobileLookup.member;
+      let dbExcluded = false;
+      try {
+        const ids = [...new Set([m.user_id, m.id].filter(Boolean).map(String))];
+        const exQueries = [];
+        if (m.id) {
+          exQueries.push(
+            getSupabase()
+              .from('commander_self_exclusions')
+              .select('member_id, player_id, venue_id, exclusion_type, exclusion_status, scope, expires_at, lifted_at')
+              .eq('member_id', String(m.id))
+              .is('lifted_at', null)
+              .limit(20)
+          );
+        }
+        if (ids.length > 0) {
+          exQueries.push(
+            getSupabase()
+              .from('commander_self_exclusions')
+              .select('member_id, player_id, venue_id, exclusion_type, exclusion_status, scope, expires_at, lifted_at')
+              .in('player_id', ids)
+              .is('lifted_at', null)
+              .limit(20)
+          );
+        }
+        const exResults = await Promise.all(exQueries);
+        const nowMs = Date.now();
+        for (const r of exResults) {
+          if (r?.error) {
+            console.warn('[members/search] mobile pass exclusion check warning:', r.error.message || r.error);
+            dbExcluded = true;
+            break;
+          }
+          for (const row of (r?.data || [])) {
+            const scope = String(row?.scope || '').trim().toLowerCase();
+            const applies = scope === 'global' || scope === 'all' || exclusionAppliesToVenue(row, venueFilter);
+            if (applies && evaluateMemberExclusionRecord({ exclusionRow: row, nowMs }).excluded) {
+              dbExcluded = true;
+              break;
+            }
+          }
+        }
+      } catch (exErr) {
+        console.warn('[members/search] mobile pass exclusion check warning:', exErr?.message || exErr);
+        dbExcluded = true;
+      }
       const safeRow = memberSearchRowFor(staff, {
         ...m,
         phone: formatPhone(m.phone),
         is_banned: (m.membership_status || '').toLowerCase() === 'banned',
         is_suspended: (m.membership_status || '').toLowerCase() === 'suspended',
-        is_excluded: Boolean(evaluateMemberExclusionRecord({ member: m }).excluded),
+        is_excluded: Boolean(evaluateMemberExclusionRecord({ member: m }).excluded || dbExcluded),
       });
       return res.status(200).json({ success: true, data: [safeRow] });
     }
@@ -323,8 +368,35 @@ export default async function handler(req, res) {
     }
 
     // 3b. Detect lost / revoked card QR searches so staff see a clear warning instead of empty results
-    if (results.length === 0 && /^(?:CMD|MBR|SP)-[A-Za-z0-9-]{3,}$/i.test(searchQuery)) {
+    if (results.length === 0 && /^(?:CMD|STAFF|MBR|SP)-[A-Za-z0-9-]{3,}$/i.test(searchQuery)) {
       try {
+        const variantSet = new Set([searchQuery, searchQuery.toUpperCase(), searchQuery.toLowerCase()]);
+        const cmdMatch = /^(CMD-\d+-|STAFF-)([A-Za-z0-9-]+)$/i.exec(searchQuery);
+        if (cmdMatch) {
+          variantSet.add(`${cmdMatch[1].toUpperCase()}${cmdMatch[2].toLowerCase()}`);
+          variantSet.add(`${cmdMatch[1].toUpperCase()}${cmdMatch[2].toUpperCase()}`);
+        }
+        const prevQ = getSupabase()
+          .from('commander_members')
+          .select('id, first_name, last_name, card_version')
+          .eq('venue_id', venueFilter);
+        if (typeof prevQ?.overlaps === 'function') {
+          const { data: prevRows, error: prevErr } = await prevQ.overlaps('previous_qr_codes', [...variantSet]).limit(1);
+          if (prevErr && String(prevErr.code || '') !== '42703') {
+            console.warn('[members/search] previous_qr_codes check warning:', prevErr.message || prevErr);
+          }
+          if (prevRows?.length > 0) {
+            const revName = `${prevRows[0].first_name || ''} ${prevRows[0].last_name || ''}`.trim();
+            return res.status(200).json({
+              success: true,
+              data: [],
+              card_revoked: true,
+              error_notice: revName
+                ? `Revoked / Lost Card For ${revName}. Ask Member For Their Replacement Card.`
+                : 'This Card Was Replaced Or Revoked. Ask Member For Their Current Card.',
+            });
+          }
+        }
         const { data: revRows, error: revErr } = await getSupabase()
           .from('commander_members')
           .select('id, first_name, last_name')

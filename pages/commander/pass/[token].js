@@ -8,7 +8,7 @@
  * displays live active/replaced/inactive status, and hides the QR immediately
  * if a lost card was rotated or the account is banned/suspended.
  */
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import Head from 'next/head';
 import { useRouter } from 'next/router';
 import { ShieldCheck, AlertTriangle, RefreshCw, Smartphone } from 'lucide-react';
@@ -31,6 +31,11 @@ export default function DigitalMemberPassPage() {
   const [loading, setLoading] = useState(true);
   const [passData, setPassData] = useState(null);
   const [error, setError] = useState('');
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  const handleRetry = useCallback(() => {
+    setReloadNonce((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     if (!router.isReady) return;
@@ -40,27 +45,43 @@ export default function DigitalMemberPassPage() {
       return;
     }
     let active = true;
-    setLoading(true);
-    setError('');
-    fetch(`/api/public/member-pass?t=${encodeURIComponent(token)}`, { cache: 'no-store' })
-      .then((res) => res.json().catch(() => null).then((json) => ({ ok: res.ok, json })))
-      .then(({ ok, json }) => {
-        if (!active) return;
-        if (!ok || !json?.success || !json?.data) {
-          setError(json?.error || 'This Digital Member Pass Could Not Be Verified.');
-          setPassData(null);
-          return;
-        }
-        setPassData(json.data);
-      })
-      .catch(() => {
-        if (active) setError('Could Not Reach Club Verification Server. Please Retry.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => { active = false; };
-  }, [router.isReady, token]);
+    let refreshTimer = null;
+    const fetchPass = (silent = false) => {
+      if (!silent) {
+        setLoading(true);
+        setError('');
+      }
+      fetch(`/api/commander/public/member-pass?t=${encodeURIComponent(token)}`, { cache: 'no-store' })
+        .then((res) => res.json().catch(() => null).then((json) => ({ ok: res.ok, json })))
+        .then(({ ok, json }) => {
+          if (!active) return;
+          if (!ok || !json?.success || !json?.data) {
+            setError(json?.error || 'This Digital Member Pass Could Not Be Verified.');
+            setPassData(null);
+            return;
+          }
+          setError('');
+          setPassData(json.data);
+          const refreshSec = Number(json.data.refresh_after_seconds);
+          if (json.data.valid && json.data.rotating && Number.isFinite(refreshSec) && refreshSec >= 15) {
+            refreshTimer = setTimeout(() => {
+              if (active) fetchPass(true);
+            }, refreshSec * 1000);
+          }
+        })
+        .catch(() => {
+          if (active && !silent) setError('Could Not Reach Club Verification Server. Please Retry.');
+        })
+        .finally(() => {
+          if (active && !silent) setLoading(false);
+        });
+    };
+    fetchPass(false);
+    return () => {
+      active = false;
+      if (refreshTimer) clearTimeout(refreshTimer);
+    };
+  }, [router.isReady, token, reloadNonce]);
 
   const qrDataUrl = useMemo(() => {
     if (!passData?.valid || !passData?.qr_code) return '';
@@ -79,7 +100,7 @@ export default function DigitalMemberPassPage() {
     <>
       <Head>
         <title>{passData?.venue_name ? `${passData.venue_name} - Digital Member Pass` : 'Digital Member Pass | Club Commander'}</title>
-        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="robots" content="noindex,nofollow" />
       </Head>
 
@@ -104,10 +125,18 @@ export default function DigitalMemberPassPage() {
               <p className="text-sm text-[#BDD0E2]">Verifying Live Club Pass...</p>
             </div>
           ) : error ? (
-            <div className="bg-[#0A1829] border border-[#EF4444]/60 rounded-2xl p-6 text-center space-y-2">
+            <div className="bg-[#0A1829] border border-[#EF4444]/60 rounded-2xl p-6 text-center space-y-3">
               <AlertTriangle className="w-8 h-8 text-[#EF4444] mx-auto" aria-hidden="true" />
               <h1 className="text-base font-bold text-[#F2F7FF]">Pass Unavailable</h1>
               <p className="text-sm text-[#BDD0E2]">{error}</p>
+              <button
+                type="button"
+                onClick={handleRetry}
+                className="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] rounded-lg bg-[#1054AE] text-[#F2F7FF] text-sm font-semibold hover:bg-[#1054AE]/90"
+              >
+                <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                Retry Verification
+              </button>
             </div>
           ) : passData && !passData.valid ? (
             <div className="bg-[#0A1829] border border-[#EF4444]/70 rounded-2xl p-6 text-center space-y-2">
@@ -139,16 +168,16 @@ export default function DigitalMemberPassPage() {
               </div>
 
               <div className="flex-1 min-h-0 w-full grid grid-cols-[1fr_auto_1fr] items-center justify-items-center gap-2 py-2">
-                <div className="w-full flex flex-col items-center justify-center text-center">
+                <div className="w-full min-w-0 overflow-hidden flex flex-col items-center justify-center text-center">
                   {clubLines.map((word, idx) => (
-                    <div key={`${word}-${idx}`} className="text-[17px] font-black uppercase leading-tight tracking-tight">
+                    <div key={`${word}-${idx}`} className="max-w-full truncate text-[16px] font-black uppercase leading-tight tracking-tight">
                       {word}
                     </div>
                   ))}
                 </div>
 
                 <div
-                  className="w-[144px] h-[144px] bg-white flex items-center justify-center shrink-0"
+                  className="w-[clamp(108px,36vw,144px)] aspect-square bg-white flex items-center justify-center shrink-0"
                   style={isDark ? { padding: '5px', borderRadius: '8px' } : undefined}
                 >
                   {qrDataUrl && (
@@ -161,7 +190,7 @@ export default function DigitalMemberPassPage() {
                   )}
                 </div>
 
-                <div className="w-full flex items-center justify-center">
+                <div className="w-full min-w-0 overflow-hidden flex items-center justify-center">
                   <div
                     className="w-full text-[12px] font-black uppercase tracking-wide py-1.5 px-1 rounded text-center truncate"
                     style={{ border: `2px solid ${isDark ? '#FFFFFF' : '#000000'}` }}
@@ -180,9 +209,11 @@ export default function DigitalMemberPassPage() {
             </div>
           ) : null}
 
-          <p className="text-center text-xs text-[#9FB3C8] px-2">
-            Increase Screen Brightness And Present This QR Code At The Front Desk, Cashier Cage, Cash Table, Or Tournament Registration. Valid At {passData?.venue_name || 'Issuing Club'} Only.
-          </p>
+          {passData?.valid && qrDataUrl && (
+            <p className="text-center text-xs text-[#9FB3C8] px-2">
+              Increase Screen Brightness And Present This QR Code At The Front Desk, Cashier Cage, Cash Table, Or Tournament Registration. Valid At {passData.venue_name || 'Issuing Club'} Only.
+            </p>
+          )}
         </div>
       </main>
     </>

@@ -670,8 +670,11 @@ export default async function handler(req, res) {
       linkedProfile = null;
     }
 
-    // Best-effort read venue's saved member_card_theme for instant enrollment printing
+    // Best-effort read venue's saved member card sticker settings for instant enrollment printing
     let memberCardTheme = 'light';
+    let memberCardDensity = 'crisp';
+    let memberCardDefaultCopies = 1;
+    let memberCardAutoPrintOnEnroll = true;
     try {
       const { data: venueSettingsRow, error: venueSettingsErr } = await sb
         .from('commander_venue_settings')
@@ -681,10 +684,20 @@ export default async function handler(req, res) {
       if (venueSettingsErr) {
         console.warn('[members/enroll] venue card theme lookup warning:', venueSettingsErr.message || 'unknown');
       } else {
-        const rawCardTheme = venueSettingsRow?.desk_customization?.tc_config?.member_card_theme
-          ?? venueSettingsRow?.desk_customization?.member_card_theme;
-        if (String(rawCardTheme || '').trim().toLowerCase() === 'dark') {
-          memberCardTheme = 'dark';
+        const tc = venueSettingsRow?.desk_customization?.tc_config || {};
+        const rawCardTheme = String(tc.member_card_theme ?? venueSettingsRow?.desk_customization?.member_card_theme ?? '').trim().toLowerCase();
+        if (rawCardTheme === 'dark' || rawCardTheme === 'by_tier') {
+          memberCardTheme = rawCardTheme;
+        }
+        const rawDensity = String(tc.member_card_density ?? '').trim().toLowerCase();
+        if (rawDensity === 'normal' || rawDensity === 'bold') {
+          memberCardDensity = rawDensity;
+        }
+        if (Number(tc.member_card_default_copies) === 2) {
+          memberCardDefaultCopies = 2;
+        }
+        if (tc.member_card_auto_print_on_enroll === false) {
+          memberCardAutoPrintOnEnroll = false;
         }
       }
     } catch (_themeErr) {
@@ -978,6 +991,9 @@ export default async function handler(req, res) {
         cashier_name: cashierName,
         venue_name: venueName,
         member_card_theme: memberCardTheme,
+        member_card_density: memberCardDensity,
+        member_card_default_copies: memberCardDefaultCopies,
+        member_card_auto_print_on_enroll: memberCardAutoPrintOnEnroll,
         account_link: accountLink,
       },
     });

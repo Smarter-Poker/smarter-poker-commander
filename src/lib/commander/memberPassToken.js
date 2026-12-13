@@ -2,7 +2,10 @@
  * Tamper-Evident Signed Digital Member Pass Tokens (Server-Only)
  *
  * Mints and verifies compact HMAC-SHA256 Digital Member Pass tokens:
- *   v1.<payload_b64url>.<sig_b64url>
+ *   mp1.<payload_b64url>.<sig_b64url>
+ * (Also verifies legacy `v1.<payload_b64url>.<sig_b64url>` tokens so previously
+ * shared phone pass links stay valid until the member's card is rotated, while
+ * new tokens never collide with `SIGNED_RECEIPT_TOKEN_RE` `^v1\.`.)
  *
  * Payload schema:
  *   { m: member_id, v: venue_id, cv: card_version }
@@ -13,7 +16,8 @@
 import crypto from 'node:crypto';
 import { deriveSessionSubkey } from './auth';
 
-export const MEMBER_PASS_VERSION = 'v1';
+export const MEMBER_PASS_VERSION = 'mp1';
+export const ACCEPTED_MEMBER_PASS_VERSIONS = Object.freeze(['mp1', 'v1']);
 export const MEMBER_PASS_SUBKEY_LABEL = 'member-digital-pass-v1';
 export const MEMBER_PASS_ROUTE = '/commander/pass';
 
@@ -21,7 +25,11 @@ const MAX_TOKEN_LENGTH = 512;
 const B64URL_RE = /^[A-Za-z0-9_-]+$/;
 
 function signingKey() {
-  return deriveSessionSubkey(MEMBER_PASS_SUBKEY_LABEL);
+  try {
+    return deriveSessionSubkey(MEMBER_PASS_SUBKEY_LABEL) || null;
+  } catch {
+    return null;
+  }
 }
 
 function normalizeVenueId(venueId) {
@@ -61,7 +69,8 @@ export function verifyMemberPassToken(rawToken) {
     return { valid: false, error: 'Invalid Pass Token' };
   }
   const parts = trimmed.split('.');
-  if (parts.length !== 3 || parts[0] !== MEMBER_PASS_VERSION) {
+  const tokenVersion = parts[0];
+  if (parts.length !== 3 || !ACCEPTED_MEMBER_PASS_VERSIONS.includes(tokenVersion)) {
     return { valid: false, error: 'Invalid Pass Token Format' };
   }
   const [, payloadB64, sigB64] = parts;
@@ -71,12 +80,12 @@ export function verifyMemberPassToken(rawToken) {
 
   const key = signingKey();
   if (!key) {
-    return { valid: false, error: 'Pass Verification Unavailable' };
+    return { valid: false, unavailable: true, error: 'Pass Verification Unavailable' };
   }
 
   const expectedSig = crypto
     .createHmac('sha256', key)
-    .update(`${MEMBER_PASS_VERSION}.${payloadB64}`)
+    .update(`${tokenVersion}.${payloadB64}`)
     .digest();
   let suppliedSig;
   try {

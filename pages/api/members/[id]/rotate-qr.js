@@ -23,6 +23,8 @@ import {
   resolveEffectiveMemberPhoto,
 } from '../../../../src/lib/commander/clubAccountLink';
 import { UUID_RE, checkMemberScanEligibility } from '../../../../src/lib/commander/memberQrLookup';
+import { logAudit } from '../../../../src/lib/commander/audit';
+import { normalizeAuditCategory } from '../../../../src/lib/commander/auditCategory';
 
 async function resolveVerifiedActor(req, terminalStaff) {
   const rawOverride = req.headers?.['x-staff-override'] || req.body?.override_staff_session;
@@ -75,6 +77,17 @@ function appendRevokedQrTag(existingNotes, oldQr) {
     trimmedBase = trimmedBase.replace(oldest, '').replace(/\s{2,}/g, ' ').trim();
   }
   return trimmedBase ? `${trimmedBase} ${tag}` : tag;
+}
+
+function appendPreviousQrCode(existingPrev, oldQr) {
+  const list = Array.isArray(existingPrev)
+    ? existingPrev.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)
+    : [];
+  const norm = String(oldQr || '').trim().toUpperCase();
+  if (norm && !list.includes(norm)) {
+    list.push(norm);
+  }
+  return list.slice(-25);
 }
 
 export default async function handler(req, res) {
@@ -170,23 +183,43 @@ export default async function handler(req, res) {
 
     const nowIso = new Date().toISOString();
     const updatedNotes = appendRevokedQrTag(existing.notes, oldQr);
+    const nextPrev = appendPreviousQrCode(existing.previous_qr_codes, oldQr);
+    const nextVersion = Math.max(1, Number(existing.card_version) || 1) + 1;
 
-    let updateQuery = supabase
-      .from('commander_members')
-      .update({
+    const runRotateUpdate = (payload) => {
+      let updateQuery = supabase
+        .from('commander_members')
+        .update(payload)
+        .eq('id', existing.id)
+        .eq('venue_id', existing.venue_id);
+      // Optimistic lock on qr_code prevents concurrent card rotations from dropping a revoked QR tag
+      updateQuery = oldQr ? updateQuery.eq('qr_code', oldQr) : updateQuery.is('qr_code', null);
+      return updateQuery.select('*').maybeSingle();
+    };
+
+    let { data: updated, error: updateErr } = await runRotateUpdate({
+      qr_code: newQr,
+      notes: updatedNotes,
+      previous_qr_codes: nextPrev,
+      card_version: nextVersion,
+      updated_at: nowIso,
+      last_edited_at: nowIso,
+      last_edited_by: staff.display_name || staff.email || 'Staff',
+      last_edited_by_staff_id: staff.id || null,
+    });
+
+    if (updateErr && String(updateErr.code || '') === '42703') {
+      const retry = await runRotateUpdate({
         qr_code: newQr,
         notes: updatedNotes,
         updated_at: nowIso,
         last_edited_at: nowIso,
         last_edited_by: staff.display_name || staff.email || 'Staff',
         last_edited_by_staff_id: staff.id || null,
-      })
-      .eq('id', existing.id)
-      .eq('venue_id', existing.venue_id);
-    // Optimistic lock on qr_code prevents concurrent card rotations from dropping a revoked QR tag
-    updateQuery = oldQr ? updateQuery.eq('qr_code', oldQr) : updateQuery.is('qr_code', null);
-
-    const { data: updated, error: updateErr } = await updateQuery.select('*').maybeSingle();
+      });
+      updated = retry.data;
+      updateErr = retry.error;
+    }
 
     if (updateErr) throw updateErr;
     if (!updated) {
@@ -243,12 +276,39 @@ export default async function handler(req, res) {
       effective_photo_url: effectivePhotoUrl,
     };
 
+    try {
+      const validStaffUuid = UUID_RE.test(String(staff?.id || '').trim()) ? String(staff.id).trim() : null;
+      const validUserUuid = UUID_RE.test(String(staff?.user_id || '').trim()) ? String(staff.user_id).trim() : null;
+      await logAudit({
+        venueId: existing.venue_id,
+        staffId: validStaffUuid,
+        userId: validUserUuid,
+        actorType: 'staff',
+        action: 'member_card_rotated',
+        actionCategory: normalizeAuditCategory('member'),
+        targetType: 'member',
+        targetId: updated.id,
+        targetName: fullName,
+        changes: {
+          previous_qr_code: oldQr,
+          new_qr_code: newQr,
+          card_version: nextVersion,
+          reason,
+        },
+        metadata: { category_detail: 'member', actor_name: staff.display_name || staff.email || 'Staff' },
+        req,
+      });
+    } catch (auditErr) {
+      console.warn('[members/rotate-qr] audit log warning:', auditErr?.message || auditErr);
+    }
+
     return res.status(200).json({
       success: true,
       data: {
         member: safeUpdated,
         revoked_qr: oldQr,
         new_qr: newQr,
+        card_version: nextVersion,
       },
     });
   } catch (err) {

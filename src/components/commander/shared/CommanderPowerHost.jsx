@@ -816,11 +816,11 @@ export default function CommanderPowerHost() {
           (json?.error && typeof json.error.message === 'string' && json.error.message.trim()) ||
           (typeof json?.message === 'string' && json.message.trim()) ||
           '';
-        if (res.status === 403) {
+        if (res.status === 403 || (res.status === 409 && String(json?.code || '').toUpperCase() === 'CARD_REPLACED')) {
           invalidateMemberScanCache(venueId, { rawCode: code, memberId: scannedMember?.id });
           playScanTone('error');
           const errCode = String(json?.code || '').toUpperCase();
-          const isRevoked = errCode === 'CARD_REVOKED';
+          const isRevoked = errCode === 'CARD_REVOKED' || errCode === 'CARD_REPLACED';
           const isExpiredMobile = errCode === 'MOBILE_PASS_EXPIRED';
           const isInvalidMobile = errCode === 'INVALID_MOBILE_PASS';
           const isOtherVenue = errCode === 'CARD_OTHER_VENUE';

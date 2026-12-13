@@ -2363,7 +2363,7 @@ export async function autoPrintReceipt({
   const effectiveOpenDrawer = openDrawer === true || (
     openDrawer !== false &&
     !isReprint &&
-    !isReprint && posSettings.cashDrawerKickCashier === true &&
+    posSettings.cashDrawerKickCashier === true &&
     (role === 'cage' || receiptKind === 'cashier')
   );
 
@@ -2380,10 +2380,10 @@ export async function autoPrintReceipt({
 
   // For 62x48mm stickers with an installed Brother QL / label printer via Club Commander Desktop,
   // route directly to the label printer BEFORE Star TSP100III thermal receipt fallback.
-  if (preferLabelPrinter && !forceDirect && effectiveHtml && typeof window !== 'undefined') {
+  if (preferLabelPrinter && effectiveHtml && typeof window !== 'undefined') {
     try {
       const mod = await loadEscpos();
-      if (mod.isSilentAutoPrintEnabled()) {
+      if (forceDirect || mod.isSilentAutoPrintEnabled()) {
         if (!mod.isDesktopSilentPrintAvailable()) {
           await safeOptionalCall(mod, 'probeLocalPrintBridge');
         }
@@ -2418,8 +2418,8 @@ export async function autoPrintReceipt({
   }
 
   // Never let a Star TSP100III / ESC-POS receipt printer hijack a Brother QL /
-  // label-sticker print job (`preferLabelPrinter === true`).
-  if (!preferLabelPrinter && thermalList.length > 0 && typeof navigator !== 'undefined') {
+  // label-sticker print job unless `forceDirect` (unattended kiosk fallback when no label printer exists).
+  if ((!preferLabelPrinter || forceDirect) && thermalList.length > 0 && typeof navigator !== 'undefined') {
     try {
       const mod = await loadEscpos();
       if (forceDirect || mod.isSilentAutoPrintEnabled()) {

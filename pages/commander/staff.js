@@ -6,7 +6,6 @@
  * XSS-safe Reprint QR Badge, and PIN-terminal claim codes.
  * NO EMOJIS - Lucide icons only.
  */
-import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -260,6 +259,16 @@ export default function CommanderStaffPage() {
     if (!venueId) return undefined;
     const ctrl = new AbortController();
     fetchStaff(ctrl.signal);
+    commanderFetch('/api/commander/settings')
+      .then((r) => (r.ok ? r.json().catch(() => null) : null))
+      .then((json) => {
+        if (json?.data) {
+          import('../../src/lib/commander/memberCardPrint')
+            .then((mod) => mod.hydrateMemberCardPrefsFromSettings(json.data))
+            .catch(() => {});
+        }
+      })
+      .catch(() => {});
     return () => ctrl.abort();
   }, [venueId, fetchStaff]);
 
@@ -272,7 +281,7 @@ export default function CommanderStaffPage() {
       return;
     }
     const rawName = staff.profiles?.display_name || staff.display_name || 'Staff';
-    const rawRole = ROLES.find((r) => r.value === staff.role)?.label || staff.role || 'Employee';
+    const rawRoleLabel = ROLES.find((r) => r.value === staff.role)?.label || staff.role || 'Employee';
     const rawVenue = venue?.name || 'Club Commander';
 
     try {
@@ -280,11 +289,12 @@ export default function CommanderStaffPage() {
       const res = await autoPrintStaffBadge(
         {
           display_name: rawName,
-          role: rawRole,
+          role: staff.role || 'staff',
           qr_code: qrCode,
         },
         {
           venueName: rawVenue,
+          badgeLabel: rawRoleLabel,
         }
       );
       if (!res?.printed) {

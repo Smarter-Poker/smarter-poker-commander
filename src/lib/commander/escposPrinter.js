@@ -231,7 +231,7 @@ function createLocalHttpPrintBridge(baseUrl = LOCAL_PRINT_BRIDGE_URL) {
         bytesBase64: bytesToBase64(bytes),
         ...(opts?.openDrawer ? { openDrawer: true } : {}),
       },
-      12000
+      30000
     ),
     listSystemPrinters: () => requestJson('/system-printers', 'GET', undefined, 5000),
     printSilent: (html, deviceName, options) => {
@@ -243,9 +243,10 @@ function createLocalHttpPrintBridge(baseUrl = LOCAL_PRINT_BRIDGE_URL) {
         ...(opts.deviceName ? { deviceName: opts.deviceName } : {}),
         ...(opts.pageSizeMicrons ? { pageSizeMicrons: opts.pageSizeMicrons } : {}),
         ...(opts.copies ? { copies: opts.copies } : {}),
-      }, 16000);
+        ...(typeof opts.landscape === 'boolean' ? { landscape: opts.landscape } : {}),
+      }, 45000);
     },
-    printBrotherQl: (payload) => requestJson('/print-brother-ql', 'POST', payload && typeof payload === 'object' ? payload : {}, 16000),
+    printBrotherQl: (payload) => requestJson('/print-brother-ql', 'POST', payload && typeof payload === 'object' ? payload : {}, 45000),
     getBrotherRollStatus: (host) => {
       const cleanHost = typeof host === 'string' ? host.trim() : String(host?.host || '').trim();
       const qs = cleanHost ? `?host=${encodeURIComponent(cleanHost)}` : '';
@@ -295,6 +296,7 @@ function getDesktopLanBridge() {
 export async function probeLocalPrintBridge(options = {}) {
   const force = Boolean(options?.force);
   if (getElectronPreloadLanBridge()) {
+    const pre = getElectronPreloadLanBridge();
     const version = getElectronAppVersion();
     _localBridgeMeta = {
       available: true,
@@ -303,9 +305,14 @@ export async function probeLocalPrintBridge(options = {}) {
       capabilities: {
         lanDiscovery: true,
         rawTcp9100: true,
-        silentOsPrint: typeof getElectronPreloadLanBridge()?.printSilent === 'function',
-        starStatus: typeof getElectronPreloadLanBridge()?.status === 'function',
-        cashDrawerKick: typeof getElectronPreloadLanBridge()?.kickDrawer === 'function',
+        silentOsPrint: typeof pre?.printSilent === 'function',
+        silentPrintPageSize: typeof pre?.printSilent === 'function',
+        brotherQlRaster: typeof pre?.printBrotherQl === 'function',
+        brotherRollStatus: typeof pre?.getBrotherRollStatus === 'function',
+        starStatus: typeof pre?.status === 'function',
+        cashDrawerKick: typeof pre?.kickDrawer === 'function',
+        fifoQueue: true,
+        trayPersistence: true,
       },
     };
     return { ..._localBridgeMeta };
@@ -380,6 +387,7 @@ export async function probeLocalPrintBridge(options = {}) {
  */
 export function getLocalPrintBridgeInfo() {
   if (getElectronPreloadLanBridge() && !_localBridgeMeta.available) {
+    const pre = getElectronPreloadLanBridge();
     const version = getElectronAppVersion();
     return {
       available: true,
@@ -388,9 +396,14 @@ export function getLocalPrintBridgeInfo() {
       capabilities: {
         lanDiscovery: true,
         rawTcp9100: true,
-        silentOsPrint: typeof getElectronPreloadLanBridge()?.printSilent === 'function',
-        starStatus: typeof getElectronPreloadLanBridge()?.status === 'function',
-        cashDrawerKick: typeof getElectronPreloadLanBridge()?.kickDrawer === 'function',
+        silentOsPrint: typeof pre?.printSilent === 'function',
+        silentPrintPageSize: typeof pre?.printSilent === 'function',
+        brotherQlRaster: typeof pre?.printBrotherQl === 'function',
+        brotherRollStatus: typeof pre?.getBrotherRollStatus === 'function',
+        starStatus: typeof pre?.status === 'function',
+        cashDrawerKick: typeof pre?.kickDrawer === 'function',
+        fifoQueue: true,
+        trayPersistence: true,
       },
     };
   }
@@ -465,7 +478,9 @@ function bindCrossTabSyncListeners() {
         ev.key === PRINT_HISTORY_STORAGE_KEY ||
         ev.key === FAILED_PRINT_QUEUE_KEY ||
         ev.key === SILENT_AUTOPRINT_KEY ||
-        ev.key === SYSTEM_PRINTER_STORAGE_KEY
+        ev.key === SYSTEM_PRINTER_STORAGE_KEY ||
+        ev.key === LABEL_PRINTER_STORAGE_KEY ||
+        ev.key === BROTHER_QL_LAN_STORAGE_KEY
       ) {
         syncFromStorage();
       }
@@ -910,6 +925,8 @@ export function setSavedLabelPrinter(deviceName) {
       else window.localStorage.removeItem(LABEL_PRINTER_STORAGE_KEY);
     } catch { /* ignore storage errors */ }
   }
+  broadcastPrinterSync('printer');
+  notifySettingsListeners();
   return next;
 }
 
@@ -934,6 +951,8 @@ export function setSavedBrotherQlHost(host) {
       else window.localStorage.removeItem(BROTHER_QL_LAN_STORAGE_KEY);
     } catch { /* ignore storage errors */ }
   }
+  broadcastPrinterSync('printer');
+  notifySettingsListeners();
   return next;
 }
 
@@ -943,6 +962,9 @@ export function setSavedBrotherQlHost(host) {
  * warned immediately if a non-62mm tape roll is installed.
  */
 export async function checkBrotherQlRollStatus(options = {}) {
+  if (!getDesktopLanBridge()) {
+    await probeLocalPrintBridge();
+  }
   const bridge = getDesktopLanBridge();
   if (!bridge || typeof bridge.getBrotherRollStatus !== 'function') {
     return { ok: false, supported: false, mediaWidthMm: null, is62mm: null, warning: '' };
@@ -984,6 +1006,9 @@ export async function checkBrotherQlRollStatus(options = {}) {
  * TCP 9100 via Club Commander Desktop (`/print-brother-ql`).
  */
 export async function printBrotherQlViaDesktop(payload = {}) {
+  if (!getDesktopLanBridge()) {
+    await probeLocalPrintBridge();
+  }
   const bridge = getDesktopLanBridge();
   if (!bridge || typeof bridge.printBrotherQl !== 'function') {
     return { printed: false, fallback: true };
@@ -1009,6 +1034,9 @@ export async function printBrotherQlViaDesktop(payload = {}) {
  * List OS/CUPS/Windows system printers inside Club Commander Desktop (v1.1.4+).
  */
 export async function listDesktopSystemPrinters() {
+  if (!getDesktopLanBridge()) {
+    await probeLocalPrintBridge();
+  }
   const bridge = getDesktopLanBridge();
   if (!bridge || typeof bridge.listSystemPrinters !== 'function') {
     return { ok: false, printers: [] };
