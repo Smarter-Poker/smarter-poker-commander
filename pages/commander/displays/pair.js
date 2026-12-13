@@ -19,7 +19,6 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { Tv, Wifi, CheckCircle2, RefreshCw, AlertTriangle, Maximize2, ArrowRight } from 'lucide-react';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { supabase } from '../../../src/lib/supabase';
 import { qrSymbol } from '../../../src/lib/commander/qrSymbol';
 import { apiData } from '../../../src/lib/commander/apiShape';
 import {
@@ -32,12 +31,19 @@ import {
   tvPairChannelName,
   detectTvBrandFromUA,
 } from '../../../src/lib/commander/tvPairing';
-import { buildScreenUrl } from '../../../src/hooks/useDisplayHeartbeat';
 import useWakeLock from '../../../src/hooks/useWakeLock';
 import { busEmit } from '../../../src/engine/EventBus';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 const POLL_INTERVAL_MS = 3000;
+
+function buildWaitlistScreenUrl(deviceId, venueId) {
+  const params = new URLSearchParams();
+  if (deviceId) params.set('device_id', String(deviceId));
+  if (venueId) params.set('venue_id', String(venueId));
+  const qs = params.toString();
+  return qs ? `/commander/displays/waitlist?${qs}` : '/commander/displays/waitlist';
+}
 
 function readScreenMetrics() {
   if (typeof window === 'undefined') {
@@ -129,7 +135,7 @@ export default function TvPairReceiverPage() {
       device_name: data.device_name || '',
       expires_at: data.expires_at || null,
     });
-    const targetUrl = data.redirect_url || buildScreenUrl('waitlist', data.device_id, data.venue_id);
+    const targetUrl = data.redirect_url || buildWaitlistScreenUrl(data.device_id, data.venue_id);
     setPairedInfo({
       device_name: data.device_name || data.device_id,
       venue_name: data.venue_name || '',
@@ -293,29 +299,40 @@ export default function TvPairReceiverPage() {
     }
   }, [completePairingAndLaunch, router.query.venue, router.query.venue_id, startWaitingSession]);
 
-  // Poll every 3 seconds + subscribe to Supabase Realtime for <1s instant handoff.
+  // Poll every 3 seconds + lazy-load Supabase Realtime for <1s instant handoff
+  // (keeps ~58 kB Supabase SDK off Fire TV First-Load JS).
   useEffect(() => {
     if (phase !== 'waiting' || !session?.code) return undefined;
 
     const timer = setInterval(pollOnce, POLL_INTERVAL_MS);
+    let disposed = false;
+    let sbClient = null;
     let channel = null;
-    if (supabase && typeof supabase.channel === 'function') {
-      try {
-        const chName = tvPairChannelName(session.code);
-        channel = supabase.channel(chName, { config: { broadcast: { self: false } } });
-        channel.on('broadcast', { event: 'claimed' }, () => {
-          pollOnce();
-        });
-        channel.subscribe();
-      } catch {
-        channel = null;
-      }
-    }
+
+    import('../../../src/lib/supabase')
+      .then((mod) => {
+        if (disposed) return;
+        const sb = mod?.supabase || mod?.default || null;
+        if (!sb || typeof sb.channel !== 'function') return;
+        sbClient = sb;
+        try {
+          const chName = tvPairChannelName(session.code);
+          channel = sb.channel(chName, { config: { broadcast: { self: false } } });
+          channel.on('broadcast', { event: 'claimed' }, () => {
+            if (!disposed) pollOnce();
+          });
+          channel.subscribe();
+        } catch {
+          channel = null;
+        }
+      })
+      .catch(() => { /* 3s poll fallback remains active */ });
 
     return () => {
+      disposed = true;
       clearInterval(timer);
-      if (channel && supabase && typeof supabase.removeChannel === 'function') {
-        try { supabase.removeChannel(channel); } catch { /* ignore */ }
+      if (channel && sbClient && typeof sbClient.removeChannel === 'function') {
+        try { sbClient.removeChannel(channel); } catch { /* ignore */ }
       }
     };
   }, [phase, session?.code, pollOnce]);
@@ -506,7 +523,7 @@ export default function TvPairReceiverPage() {
               variant="secondary"
               type="button"
               onClick={() => {
-                const resumeUrl = buildScreenUrl('waitlist', existingCred.device_id, existingCred.venue_id);
+                const resumeUrl = buildWaitlistScreenUrl(existingCred.device_id, existingCred.venue_id);
                 if (resumeUrl) router.replace(resumeUrl);
               }}
               className="px-3 py-1.5 rounded-lg text-[#F2F7FF] font-semibold inline-flex items-center gap-1.5"

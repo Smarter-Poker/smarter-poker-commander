@@ -6,7 +6,7 @@
  * 1-tap Register, Re-Entry, Rebuy, Add-On, Eliminate, or Thermal Seat Card Print.
  */
 import useClubBranding from '../../../lib/commander/useClubBranding';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import {
   CheckCircle2, ExternalLink, Loader2, PlusCircle, Printer, QrCode, RefreshCw,
@@ -38,6 +38,18 @@ export default function TdQrActionBar({
   const [errorMsg, setErrorMsg] = useState('');
   const [rapidReg, setRapidReg] = useState(false);
   const [rapidRegCount, setRapidRegCount] = useState(0);
+  const mountedRef = useRef(true);
+  const inFlightRef = useRef(false);
+  const scanCtrlRef = useRef(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      try { scanCtrlRef.current?.abort(); } catch { /* ignore */ }
+      scanCtrlRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!tournamentId) return undefined;
@@ -49,6 +61,10 @@ export default function TdQrActionBar({
       const resolvedVenueId = venueId || getVenueId();
       if (!code || !resolvedVenueId) return;
       event.preventDefault();
+      try { scanCtrlRef.current?.abort(); } catch { /* ignore */ }
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      scanCtrlRef.current = ctrl;
+      const signal = ctrl?.signal;
       setBusy(true);
       setErrorMsg('');
       setStatusMsg('');
@@ -58,10 +74,15 @@ export default function TdQrActionBar({
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ qr_code: code, venue_id: resolvedVenueId, record_visit: false }),
+            ...(signal ? { signal } : {}),
           }),
-          commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournamentId)}/floor-view`),
+          commanderFetch(
+            `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/floor-view`,
+            signal ? { signal } : {}
+          ),
         ]);
         const [scanJson, floorJson] = await Promise.all([readJson(scanRes), readJson(floorRes)]);
+        if (signal?.aborted || !mountedRef.current) return;
         const member = apiData(scanJson).member;
         if (!scanRes.ok || !scanJson?.success || !member?.id) {
           playScanTone('error');
@@ -92,15 +113,25 @@ export default function TdQrActionBar({
           memberId: member.id,
           metadata: { tournament_id: tournamentId, avg_interkey_ms: parsed.stats?.avgInterKeyMs ?? null },
         });
-      } catch {
+      } catch (err) {
+        if (err?.name === 'AbortError' || signal?.aborted || !mountedRef.current) return;
         playScanTone('error');
         setErrorMsg('Could Not Load Player Tournament Status');
       } finally {
-        setBusy(false);
+        if (scanCtrlRef.current === ctrl) {
+          scanCtrlRef.current = null;
+        }
+        if (!signal?.aborted && mountedRef.current) {
+          setBusy(false);
+        }
       }
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => {
+      window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+      try { scanCtrlRef.current?.abort(); } catch { /* ignore */ }
+      scanCtrlRef.current = null;
+    };
   }, [tournamentId, venueId]);
 
   if (!scannedMember && !errorMsg && !busy && !rapidReg) return null;
@@ -114,7 +145,8 @@ export default function TdQrActionBar({
   const isActive = Boolean(entry && !isEliminated && entryStatus !== 'cancelled' && entryStatus !== 'voided');
 
   const runAction = async (kind) => {
-    if (!scannedMember || busy) return;
+    if (!scannedMember || busy || inFlightRef.current) return;
+    inFlightRef.current = true;
     setBusy(true);
     setErrorMsg('');
     setStatusMsg('');
@@ -155,6 +187,7 @@ export default function TdQrActionBar({
         body: JSON.stringify(body),
       });
       const json = await readJson(res);
+      if (!mountedRef.current) return;
       if (!res.ok || !json?.success) {
         playScanTone('error');
         setErrorMsg((typeof json?.error === 'string' && json.error) || json?.error?.message || 'Tournament Action Failed');
@@ -181,10 +214,12 @@ export default function TdQrActionBar({
       }
       onRefresh?.();
     } catch {
+      if (!mountedRef.current) return;
       playScanTone('error');
       setErrorMsg('Network Error Running Tournament Action');
     } finally {
-      setBusy(false);
+      inFlightRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 

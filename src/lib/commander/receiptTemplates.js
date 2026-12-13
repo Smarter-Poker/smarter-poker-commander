@@ -25,6 +25,7 @@ import { PREPARED_PRINT_COPY } from './printDeliveryReview';
 import { resolveConfiguredReceiptCopies } from './receiptCopyPolicy';
 import { SEAT_SLIP_HASH_KEY, SEAT_SLIP_REFERENCE_PATTERN } from './seatSlipLink';
 import { qrSymbol } from './qrSymbol';
+import { buildCode128Svg } from './code128Svg';
 import QRCode from 'qrcode';
 
 /* ── Escaping ─────────────────────────────────────────────────── */
@@ -308,6 +309,7 @@ export const TOURNAMENT_RECEIPT_TEMPLATES = Object.freeze([
 
 const VALID_TEMPLATE_IDS = new Set(['classic-casino', 'championship-mspt', 'modern-high-contrast']);
 export const STANDARD_TOURNAMENT_RECEIPT = 'classic-casino';
+const RECEIPT_TEMPLATE_STORAGE_KEY = 'commander_tournament_receipt_template';
 const POS_SETTINGS_KEY = 'commander_pos_print_settings';
 
 function getSafeLocalStorage() {
@@ -326,6 +328,11 @@ function readStoredPosSettings() {
     dualCopyTournament: false,
     dualCopyCashier: false,
     cashDrawerKickCashier: false,
+    cutMode: 'partial',
+    marginTrim: 'standard',
+    show1dBarcode: false,
+    customDisclaimer: '',
+    customMediaRelease: '',
   };
   const storage = getSafeLocalStorage();
   if (!storage) return defaults;
@@ -340,6 +347,11 @@ function readStoredPosSettings() {
       dualCopyTournament: Boolean(p?.dualCopyTournament),
       dualCopyCashier: Boolean(p?.dualCopyCashier),
       cashDrawerKickCashier: Boolean(p?.cashDrawerKickCashier),
+      cutMode: p?.cutMode === 'full' ? 'full' : 'partial',
+      marginTrim: p?.marginTrim === 'compact' ? 'compact' : 'standard',
+      show1dBarcode: Boolean(p?.show1dBarcode),
+      customDisclaimer: typeof p?.customDisclaimer === 'string' ? p.customDisclaimer.trim().slice(0, 280) : '',
+      customMediaRelease: typeof p?.customMediaRelease === 'string' ? p.customMediaRelease.trim().slice(0, 280) : '',
     };
   } catch {
     return defaults;
@@ -348,6 +360,13 @@ function readStoredPosSettings() {
 
 function resolveTemplateId(explicitId) {
   if (explicitId && VALID_TEMPLATE_IDS.has(explicitId)) return explicitId;
+  const storage = getSafeLocalStorage();
+  if (storage) {
+    try {
+      const saved = String(storage.getItem(RECEIPT_TEMPLATE_STORAGE_KEY) || '').trim();
+      if (VALID_TEMPLATE_IDS.has(saved)) return saved;
+    } catch { /* ignore */ }
+  }
   return STANDARD_TOURNAMENT_RECEIPT;
 }
 
@@ -577,14 +596,29 @@ function normalizeBuyinFields(receipt, copyLabel, options = {}) {
   const buyinMethod = String(r.buyinMethod ?? r.buyin_method ?? r.paymentMethod ?? r.payment_method ?? '').trim().toUpperCase();
   const displayCopy = resolveCopyLabel(copyLabel ?? r.copyLabel ?? r.copy_label, labels);
   const isReprint = Boolean(options.isReprint ?? r.isReprint ?? r.is_reprint);
-  const mediaRelease = String(r.mediaRelease ?? r.media_release ?? labels.mediaReleaseFor(venueName)).trim();
-  const disclaimer = String(r.disclaimer ?? labels.disclaimer).trim();
+  const reprintNumber = Number.isInteger(Number(options.reprintNumber ?? r.reprintNumber ?? r.reprint_number))
+    && Number(options.reprintNumber ?? r.reprintNumber ?? r.reprint_number) > 0
+    ? Number(options.reprintNumber ?? r.reprintNumber ?? r.reprint_number)
+    : 0;
+  const reprintBanner = reprintNumber > 0
+    ? (labels.lang === 'es' ? `*** REIMPRESIÓN #${reprintNumber} ***` : `*** REPRINT #${reprintNumber} ***`)
+    : labels.reprintBanner;
+  const show1dBarcode = Boolean(options.show1dBarcode ?? r.show1dBarcode ?? pos.show1dBarcode);
+  const barcodeCode = show1dBarcode
+    ? String(r.barcode1d ?? r.barcode_1d ?? entryNumber ?? receiptNum ?? playerId ?? '').replace(/[^\x20-\x7e]/g, '').trim().slice(0, 28)
+    : '';
+  const customMedia = String(options.customMediaRelease ?? pos.customMediaRelease ?? '').trim();
+  const customDisc = String(options.customDisclaimer ?? pos.customDisclaimer ?? '').trim();
+  const mediaRelease = String(r.mediaRelease ?? r.media_release ?? (customMedia || labels.mediaReleaseFor(venueName))).trim();
+  const disclaimer = String(r.disclaimer ?? (customDisc || labels.disclaimer)).trim();
 
   return {
     r,
     templateId,
     paperWidth,
     density,
+    cutMode: options.cutMode || r.cutMode || pos.cutMode || 'partial',
+    marginTrim: options.marginTrim || r.marginTrim || pos.marginTrim || 'standard',
     labels,
     buyinAmount,
     buyinFee,
@@ -613,16 +647,31 @@ function normalizeBuyinFields(receipt, copyLabel, options = {}) {
     buyinMethod,
     displayCopy,
     isReprint,
+    reprintNumber,
+    reprintBanner,
+    barcodeCode,
     mediaRelease,
     disclaimer,
   };
+}
+
+function buildOptional1dBarcodeHtml(code) {
+  const clean = String(code || '').replace(/[^\x20-\x7e]/g, '').trim();
+  if (!clean) return '';
+  try {
+    const svg = buildCode128Svg(clean, { barHeight: 44, moduleWidth: 1.5, quietModules: 8 });
+    return `<div class="barcode1d-wrap" data-barcode-1d="${escapeHtml(clean)}" style="text-align:center;margin:2mm 0;"><div style="display:inline-block;max-width:100%;overflow:hidden;">${svg}</div><div style="font-size:10px;font-family:monospace;letter-spacing:1px;">${escapeHtml(clean)}</div></div>`;
+  } catch {
+    return '';
+  }
 }
 
 function buyinReceiptFragment(receipt, copyLabel, options = {}) {
   const f = normalizeBuyinFields(receipt, copyLabel, options);
   const L = f.labels;
   const verifyHtml = receiptVerificationHtmlBlock(f.r);
-  const reprintHtml = f.isReprint ? `<div class="reprint-banner">${escapeHtml(L.reprintBanner)}</div>` : '';
+  const barcode1dHtml = buildOptional1dBarcodeHtml(f.barcodeCode);
+  const reprintHtml = f.isReprint ? `<div class="reprint-banner">${escapeHtml(f.reprintBanner)}</div>` : '';
   const logoHtml = receiptLogoHtml(f.venueLogoUrl);
 
   if (f.templateId === 'championship-mspt') {
@@ -671,6 +720,7 @@ ${seatOrAltHtml}
 <div class="media-release">${escapeHtml(f.mediaRelease)}</div>
 <div class="legal">${escapeHtml(f.disclaimer)}</div>
 ${verifyHtml}
+${barcode1dHtml}
 <div class="initials-wrap">
   <div class="initials-line"></div>
   <div class="initials-caption">${escapeHtml(L.initialsLine)}</div>
@@ -722,6 +772,7 @@ ${f.total > 0 ? `<div class="pro-total-bar"><span>${escapeHtml(L.totalBuyInAmoun
 <div class="received"><span class="received-label">${escapeHtml(L.receivedBy)}:</span>  ${escapeHtml(f.staffName || '--')}</div>
 <div class="received">${escapeHtml(f.receivedDate)}   ${escapeHtml(f.receivedTime)}</div>
 ${verifyHtml}
+${barcode1dHtml}
 <div class="divider"></div>
 <div class="legal">${escapeHtml(f.disclaimer)}</div>
 <div class="center copy-label">${escapeHtml(f.displayCopy)}</div>
@@ -775,6 +826,7 @@ ${seatOrAltHtml}
 <div class="divider"></div>
 ${(f.receiptNum || f.entryNumber) ? `<div class="center receipt-num">${escapeHtml(f.receiptNum || f.entryNumber)}</div>` : ''}
 ${verifyHtml}
+${barcode1dHtml}
 <div class="legal">${escapeHtml(f.disclaimer)}</div>
 
 <div class="center copy-label">${escapeHtml(f.displayCopy)}</div>
@@ -869,46 +921,312 @@ export function buildSampleTournamentReceipt({
 const ACTION_CSS = `
 @page { margin: 0; size: 80mm auto; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
-body { font-family: 'Courier New', monospace; margin: 0; color: #000; -webkit-print-color-adjust: exact; }
+body { font-family: 'Times New Roman', Georgia, serif; margin: 0; color: #000; background: #fff; -webkit-print-color-adjust: exact; }
 .r { width: 72mm; padding: 4mm; margin: 0 auto; page-break-after: always; border-bottom: 1px dashed #000; }
 .r:last-child { page-break-after: avoid; border-bottom: none; }
 .c { text-align: center; }
 .b { font-weight: bold; }
-.lg { font-size: 20px; }
-.md { font-size: 14px; }
+.lg { font-size: 19px; }
+.md { font-size: 13px; }
 .sm { font-size: 11px; }
-.d { border-top: 1px dashed #000; margin: 3mm 0; }
-.rw { display: flex; justify-content: space-between; }
+.badge { border-top: 2px solid #000; border-bottom: 2px solid #000; background: #F3F4F6; text-align: center; font-size: 13px; font-weight: bold; letter-spacing: 1px; padding: 1.5mm 1mm; margin: 2mm 0; text-transform: uppercase; }
+.d { border-top: 1px dashed #000; margin: 2.5mm 0; }
+.solid { border-top: 1.5px solid #000; margin: 2.5mm 0; }
+.rw { display: flex; justify-content: space-between; font-size: 13px; margin: 1mm 0; }
+.total-rw { display: flex; justify-content: space-between; font-size: 15px; font-weight: bold; border-top: 1.5px solid #000; border-bottom: 1.5px solid #000; padding: 1.5mm 0; margin: 2mm 0; }
+.sig-wrap { margin-top: 5mm; }
+.sig-line { border-bottom: 1.5px solid #000; height: 7mm; }
+.sig-cap { text-align: center; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; margin-top: 1mm; }
 `.trim();
+
+function resolveCasinoActionMeta(receipt) {
+  const r = receipt || {};
+  const raw = String(r.actionType ?? r.action_type ?? 'Receipt').trim();
+  const key = raw.toLowerCase().replace(/[\s_-]+/g, '');
+  const entryNum = Number(r.reentry_number ?? r.reentryNumber ?? r.entry_number ?? 0);
+  if (key === 'reentry' || key === 'rebuy') {
+    const label = entryNum > 1 ? `RE-ENTRY #${entryNum} RECEIPT` : `${raw.toUpperCase()} RECEIPT`;
+    return { badge: label, needsDualSig: true, sigLabels: ['Player Signature', 'Floor / Cage Signature'], amountLabel: 'Re-Entry Amount' };
+  }
+  if (key === 'addon') {
+    return { badge: 'TOURNAMENT ADD-ON RECEIPT', needsDualSig: false, sigLabels: ['Player Initials'], amountLabel: 'Add-On Amount' };
+  }
+  if (key === 'bounty' || key === 'bountyclaim') {
+    return { badge: 'BOUNTY CLAIM RECEIPT', needsDualSig: true, sigLabels: ['Player Signature', 'Floor Signature'], amountLabel: 'Bounty Payout' };
+  }
+  if (key === 'chop' || key === 'deal' || key === 'chopdeal' || key === 'choppayout' || key === 'dealpayout' || key === 'icmchop' || key === 'icmdeal') {
+    return { badge: 'CHOP / DEAL PAYOUT AGREEMENT', needsDualSig: true, sigLabels: ['Player Signature', 'Tournament Director Signature'], amountLabel: 'Agreed Payout' };
+  }
+  if (key === 'payout') {
+    return { badge: 'TOURNAMENT PAYOUT RECEIPT', needsDualSig: true, sigLabels: ['Player Signature', 'Cage / Floor Signature'], amountLabel: 'Payout Amount' };
+  }
+  return { badge: `${raw.replace(/[_-]+/g, ' ').toUpperCase()} RECEIPT`, needsDualSig: false, sigLabels: [], amountLabel: 'Cost' };
+}
 
 function actionReceiptFragment(receipt) {
   const r = receipt || {};
+  const meta = resolveCasinoActionMeta(r);
   const tournamentName = r.tournamentName ?? r.tournament_name ?? 'Tournament';
-  const actionType = String(r.actionType ?? r.action_type ?? 'Receipt');
   const playerName = r.playerName ?? r.player_name ?? 'Player';
+  const memberNum = String(r.memberNumber ?? r.member_number ?? '').trim();
+  const tableNum = r.tableNumber ?? r.table_number ?? '';
+  const seatNum = r.seatNumber ?? r.seat_number ?? '';
+  const staffName = String(r.staffName ?? r.staff_name ?? '').trim();
   const cost = r.cost ?? r.amount ?? null;
+  const fee = r.fee ?? r.buyin_fee ?? null;
   const chips = r.chips ?? r.chips_added ?? null;
   const stampSource = r.timestamp ? new Date(r.timestamp) : new Date();
   const stamp = Number.isNaN(stampSource.getTime()) ? new Date() : stampSource;
   const costNum = Number(cost);
+  const feeNum = Number(fee);
   const chipsNum = Number(chips);
   const extraLines = Array.isArray(r.lines) ? r.lines : [];
   const verificationHtml = receiptVerificationHtmlBlock(r);
 
-  return `<div class="r">
+  return `<div class="r" data-action-receipt="${escapeHtml(String(r.actionType ?? r.action_type ?? 'receipt').toLowerCase())}">
   ${receiptLogoHtml(r.venueLogoUrl || r.venue_logo_url)}
   <div class="c b lg">${escapeHtml(r.venueName || r.venue_name || 'Club Commander')}</div>
+  <div class="badge">${escapeHtml(meta.badge)}</div>
   <div class="c b md">${escapeHtml(tournamentName)}</div>
-  <div class="c sm">${escapeHtml(actionType.toUpperCase())} RECEIPT</div><div class="d"></div>
-  <div class="c b lg" style="margin:2mm 0">${escapeHtml(playerName)}</div><div class="d"></div>
-  ${Number.isFinite(costNum) && costNum > 0 ? `<div class="rw md"><span>Cost:</span><span class="b">$${escapeHtml(costNum.toLocaleString())}</span></div>` : ''}
-  ${Number.isFinite(chipsNum) && chipsNum > 0 ? `<div class="rw md"><span>Chips Added:</span><span class="b">${escapeHtml(chipsNum.toLocaleString())}</span></div>` : ''}
-  ${extraLines.map(line => `<div class="rw md"><span>${escapeHtml(line?.label ?? '')}</span><span class="b">${escapeHtml(line?.value ?? line ?? '')}</span></div>`).join('')}
-  ${verificationHtml}
+  <div class="solid"></div>
+  <div class="c b lg" style="margin:1.5mm 0">${escapeHtml(String(playerName).toUpperCase())}</div>
+  ${memberNum ? `<div class="c sm">Member #: ${escapeHtml(memberNum)}</div>` : ''}
+  ${(tableNum || seatNum) ? `<div class="rw md"><span>Table / Seat:</span><span class="b">Table ${escapeHtml(tableNum || '--')} Seat ${escapeHtml(seatNum || '--')}</span></div>` : ''}
   <div class="d"></div>
-  <div class="c sm" style="margin-top:2mm;opacity:.6">${escapeHtml(stamp.toLocaleTimeString())}</div>
-  <div class="c sm" style="opacity:.4;margin-top:1mm">Smarter.Poker</div>
+  ${Number.isFinite(chipsNum) && chipsNum > 0 ? `<div class="rw md"><span>Chips Added:</span><span class="b">+${escapeHtml(chipsNum.toLocaleString())}</span></div>` : ''}
+  ${Number.isFinite(feeNum) && feeNum > 0 ? `<div class="rw md"><span>House / Entry Fee:</span><span class="b">${escapeHtml(fmtMoney(feeNum))}</span></div>` : ''}
+  ${extraLines.map(line => `<div class="rw md"><span>${escapeHtml(line?.label ?? '')}</span><span class="b">${escapeHtml(line?.value ?? line ?? '')}</span></div>`).join('')}
+  ${Number.isFinite(costNum) && costNum > 0 ? `<div class="total-rw"><span>${escapeHtml(meta.amountLabel)}:</span><span>${escapeHtml(fmtMoney(costNum))}</span></div>` : ''}
+  ${staffName ? `<div class="rw sm"><span>Processed By:</span><span class="b">${escapeHtml(staffName)}</span></div>` : ''}
+  ${verificationHtml}
+  ${meta.sigLabels.map((cap) => `<div class="sig-wrap"><div class="sig-line"></div><div class="sig-cap">${escapeHtml(cap)}</div></div>`).join('')}
+  <div class="d"></div>
+  <div class="c sm" style="margin-top:2mm">${escapeHtml(fmtDate(stamp))}  ${escapeHtml(fmtTime(stamp))}</div>
+  <div class="c sm" style="margin-top:1mm">Smarter.Poker</div>
 </div>`;
+}
+
+/**
+ * Build paired *** VOIDED *** receipt HTML (cashier or tournament refund/void)
+ * referencing the original Receipt # with dual Cashier + Supervisor signature lines.
+ */
+export function buildVoidReceiptHtml(receipt = {}, options = {}) {
+  const r = receipt || {};
+  const labels = getReceiptLabels(options.lang || r.lang);
+  const isEs = labels.lang === 'es';
+  const venueName = String(r.venueName ?? r.venue_name ?? 'Club Commander').trim();
+  const origReceipt = String(r.originalReceiptNumber ?? r.original_receipt_number ?? r.receiptNumber ?? r.receipt_number ?? r.txId ?? '--').trim();
+  const amountNum = Math.abs(Number(r.amount ?? r.voidAmount ?? 0) || 0);
+  const playerName = String(r.playerName ?? r.player_name ?? 'Player').trim();
+  const txType = String(r.transactionType ?? r.transaction_type ?? r.type ?? 'Transaction').trim();
+  const reason = String(r.reason ?? r.voidReason ?? 'Supervisor Approved Void').trim();
+  const staffName = String(r.staffName ?? r.staff_name ?? 'Cashier').trim();
+  const supervisorName = String(r.supervisorName ?? r.supervisor_name ?? '').trim();
+  const stamp = r.timestamp ? new Date(r.timestamp) : new Date();
+  const titleText = isEs ? '*** RECIBO ANULADO ***' : '*** VOIDED RECEIPT ***';
+
+  const body = `<div class="r" data-void-receipt="true">
+  ${receiptLogoHtml(r.venueLogoUrl || r.venue_logo_url)}
+  <div class="c b lg">${escapeHtml(venueName.toUpperCase())}</div>
+  <div class="badge">${escapeHtml(titleText)}</div>
+  <div class="rw md"><span>${isEs ? 'Recibo Original:' : 'Original Receipt #:'}</span><span class="b">${escapeHtml(origReceipt)}</span></div>
+  <div class="rw md"><span>${isEs ? 'Tipo:' : 'Type:'}</span><span class="b">${escapeHtml(txType.toUpperCase())}</span></div>
+  <div class="rw md"><span>${isEs ? 'Jugador:' : 'Player:'}</span><span class="b">${escapeHtml(playerName.toUpperCase())}</span></div>
+  <div class="rw md"><span>${isEs ? 'Motivo:' : 'Reason:'}</span><span class="b">${escapeHtml(reason)}</span></div>
+  <div class="total-rw"><span>${isEs ? 'MONTO ANULADO:' : 'VOIDED AMOUNT:'}</span><span>-${escapeHtml(fmtMoney(amountNum))}</span></div>
+  <div class="rw sm"><span>${isEs ? 'Cajero:' : 'Cashier:'}</span><span class="b">${escapeHtml(staffName)}</span></div>
+  ${supervisorName ? `<div class="rw sm"><span>${isEs ? 'Supervisor:' : 'Supervisor:'}</span><span class="b">${escapeHtml(supervisorName)}</span></div>` : ''}
+  <div class="rw sm"><span>${isEs ? 'Fecha / Hora:' : 'Date / Time:'}</span><span>${escapeHtml(fmtDate(stamp))} ${escapeHtml(fmtTime(stamp))}</span></div>
+  <div class="sig-wrap"><div class="sig-line"></div><div class="sig-cap">${isEs ? 'FIRMA DEL CAJERO' : 'CASHIER SIGNATURE'}</div></div>
+  <div class="sig-wrap"><div class="sig-line"></div><div class="sig-cap">${isEs ? 'FIRMA DEL SUPERVISOR' : 'SUPERVISOR SIGNATURE'}</div></div>
+  <div class="d"></div>
+  <div class="c sm">${isEs ? 'CONSERVAR EN CAJA PARA AUDITORÍA' : 'RETAIN IN CAGE FOR AUDIT'}</div>
+</div>`;
+
+  return htmlDoc(options.title || 'Voided Receipt', ACTION_CSS, body);
+}
+
+export function buildVoidThermalPayload(receipt = {}, options = {}) {
+  const r = receipt || {};
+  const labels = getReceiptLabels(options.lang || r.lang);
+  const isEs = labels.lang === 'es';
+  const origReceipt = String(r.originalReceiptNumber ?? r.original_receipt_number ?? r.receiptNumber ?? r.receipt_number ?? r.txId ?? '--').trim();
+  const amountNum = Math.abs(Number(r.amount ?? r.voidAmount ?? 0) || 0);
+  const stamp = r.timestamp ? new Date(r.timestamp) : new Date();
+  return {
+    venueName: String(r.venueName ?? r.venue_name ?? 'Club Commander').trim(),
+    venueLogoUrl: r.venueLogoUrl || r.venue_logo_url || '',
+    title: isEs ? '*** RECIBO ANULADO ***' : '*** VOIDED RECEIPT ***',
+    templateId: 'modern-high-contrast',
+    lines: [
+      { label: isEs ? 'Recibo Original' : 'Original Receipt #', value: origReceipt, bold: true },
+      { label: isEs ? 'Tipo' : 'Type', value: String(r.transactionType ?? r.transaction_type ?? r.type ?? 'Transaction').toUpperCase() },
+      { label: isEs ? 'Jugador' : 'Player', value: String(r.playerName ?? r.player_name ?? 'Player').toUpperCase(), bold: true },
+      { label: isEs ? 'Motivo' : 'Reason', value: String(r.reason ?? r.voidReason ?? 'Supervisor Approved Void') },
+      { label: isEs ? 'Cajero' : 'Cashier', value: String(r.staffName ?? r.staff_name ?? 'Cashier') },
+      ...(r.supervisorName || r.supervisor_name ? [{ label: 'Supervisor', value: String(r.supervisorName || r.supervisor_name) }] : []),
+      { label: isEs ? 'Fecha' : 'Date / Time', value: `${fmtDate(stamp)} ${fmtTime(stamp)}`.trim() },
+    ],
+    totalLabel: isEs ? 'MONTO ANULADO' : 'VOIDED AMOUNT',
+    total: `-${fmtMoney(amountNum)}`,
+    dualSignatures: isEs
+      ? ['FIRMA DEL CAJERO', 'FIRMA DEL SUPERVISOR']
+      : ['CASHIER SIGNATURE', 'SUPERVISOR SIGNATURE'],
+    copyLabel: isEs ? 'COPIA DE ANULACIÓN' : 'VOID AUDIT COPY',
+    footer: ['Smarter.Poker Club Commander'],
+  };
+}
+
+/**
+ * Build 80mm thermal Shift Close / Cage Z-Report Drop Tape HTML & thermal payload
+ * designed to wrap directly around the physical cash drop bundle.
+ */
+export function buildCageZReportHtml(summary = {}, options = {}) {
+  const s = summary || {};
+  const venueName = String(s.venueName ?? s.venue_name ?? 'Club Commander').trim();
+  const shiftLabel = String(s.shiftLabel ?? s.shift_label ?? s.date ?? fmtDate(new Date())).trim();
+  const staffName = String(s.staffName ?? s.staff_name ?? s.closedBy ?? 'Cage Staff').trim();
+  const stamp = s.timestamp ? new Date(s.timestamp) : new Date();
+  const rows = [
+    ['Chip Buy-Ins', s.chipBuyIns ?? s.cash_buyins ?? s.total_buyins ?? 0],
+    ['Chip Cash-Outs', s.chipCashOuts ?? s.cash_outs ?? s.total_cashouts ?? 0],
+    ['Tournament Buy-Ins', s.tournamentBuyIns ?? s.tournament_buyins ?? 0],
+    ['Tournament Fees', s.tournamentFees ?? s.tournament_fees ?? 0],
+    ['Dealer Add-Ons', s.dealerAddOns ?? s.dealer_addons ?? 0],
+    ['Time Billing Sales', s.timeSales ?? s.time_revenue ?? 0],
+    ['Memberships', s.membershipSales ?? s.membership_revenue ?? 0],
+    ['Voids / Refunds', s.voidsTotal ?? s.voids_total ?? 0],
+  ];
+  const expectedDrawer = Number(s.expectedDrawer ?? s.expected_cash ?? s.expected_drawer ?? 0) || 0;
+  const actualDrawer = Number(s.actualDrawer ?? s.actual_cash ?? s.actual_drawer ?? expectedDrawer) || 0;
+  const variance = Number(s.variance ?? (actualDrawer - expectedDrawer)) || 0;
+  const varianceStr = `${variance >= 0 ? '+' : '-'}${fmtMoney(Math.abs(variance))}`;
+
+  const body = `<div class="r" data-cage-ztape="true">
+  ${receiptLogoHtml(s.venueLogoUrl || s.venue_logo_url)}
+  <div class="c b lg">${escapeHtml(venueName.toUpperCase())}</div>
+  <div class="badge">CAGE Z-REPORT DROP TAPE</div>
+  <div class="rw sm"><span>Date / Shift:</span><span class="b">${escapeHtml(shiftLabel)}</span></div>
+  <div class="rw sm"><span>Printed By:</span><span class="b">${escapeHtml(staffName)}</span></div>
+  <div class="rw sm"><span>Timestamp:</span><span>${escapeHtml(fmtDate(stamp))} ${escapeHtml(fmtTime(stamp))}</span></div>
+  <div class="solid"></div>
+  ${rows.map(([label, val]) => `<div class="rw md"><span>${escapeHtml(label)}:</span><span class="b">${escapeHtml(fmtMoney(Number(val) || 0))}</span></div>`).join('')}
+  <div class="solid"></div>
+  <div class="rw md"><span>Expected Drawer:</span><span class="b">${escapeHtml(fmtMoney(expectedDrawer))}</span></div>
+  <div class="rw md"><span>Actual Counted:</span><span class="b">${escapeHtml(fmtMoney(actualDrawer))}</span></div>
+  <div class="total-rw"><span>OVER / SHORT:</span><span>${escapeHtml(varianceStr)}</span></div>
+  ${s.notes ? `<div class="sm" style="margin-top:2mm">Notes: ${escapeHtml(String(s.notes).slice(0, 160))}</div>` : ''}
+  <div class="sig-wrap"><div class="sig-line"></div><div class="sig-cap">CASHIER SIGNATURE</div></div>
+  <div class="sig-wrap"><div class="sig-line"></div><div class="sig-cap">MANAGER SIGNATURE</div></div>
+  <div class="d"></div>
+  <div class="c sm">WRAP AROUND CASH DROP BUNDLE</div>
+</div>`;
+
+  return htmlDoc(options.title || 'Cage Z-Report Drop Tape', ACTION_CSS, body);
+}
+
+export function buildCageZReportThermalPayload(summary = {}) {
+  const s = summary || {};
+  const venueName = String(s.venueName ?? s.venue_name ?? 'Club Commander').trim();
+  const shiftLabel = String(s.shiftLabel ?? s.shift_label ?? s.date ?? fmtDate(new Date())).trim();
+  const staffName = String(s.staffName ?? s.staff_name ?? s.closedBy ?? 'Cage Staff').trim();
+  const stamp = s.timestamp ? new Date(s.timestamp) : new Date();
+  const expectedDrawer = Number(s.expectedDrawer ?? s.expected_cash ?? s.expected_drawer ?? 0) || 0;
+  const actualDrawer = Number(s.actualDrawer ?? s.actual_cash ?? s.actual_drawer ?? expectedDrawer) || 0;
+  const variance = Number(s.variance ?? (actualDrawer - expectedDrawer)) || 0;
+  const varianceStr = `${variance >= 0 ? '+' : '-'}${fmtMoney(Math.abs(variance))}`;
+
+  return {
+    venueName,
+    venueLogoUrl: s.venueLogoUrl || s.venue_logo_url || '',
+    title: 'CAGE Z-REPORT DROP TAPE',
+    templateId: 'modern-high-contrast',
+    lines: [
+      { label: 'Date / Shift', value: shiftLabel, bold: true },
+      { label: 'Printed By', value: staffName },
+      { label: 'Timestamp', value: `${fmtDate(stamp)} ${fmtTime(stamp)}`.trim() },
+      '--------------------------------',
+      { label: 'Chip Buy-Ins', value: fmtMoney(Number(s.chipBuyIns ?? s.cash_buyins ?? s.total_buyins ?? 0) || 0) },
+      { label: 'Chip Cash-Outs', value: fmtMoney(Number(s.chipCashOuts ?? s.cash_outs ?? s.total_cashouts ?? 0) || 0) },
+      { label: 'Tourn Buy-Ins', value: fmtMoney(Number(s.tournamentBuyIns ?? s.tournament_buyins ?? 0) || 0) },
+      { label: 'Tourn Fees', value: fmtMoney(Number(s.tournamentFees ?? s.tournament_fees ?? 0) || 0) },
+      { label: 'Dealer Add-Ons', value: fmtMoney(Number(s.dealerAddOns ?? s.dealer_addons ?? 0) || 0) },
+      { label: 'Time Sales', value: fmtMoney(Number(s.timeSales ?? s.time_revenue ?? 0) || 0) },
+      { label: 'Memberships', value: fmtMoney(Number(s.membershipSales ?? s.membership_revenue ?? 0) || 0) },
+      { label: 'Voids / Refunds', value: fmtMoney(Number(s.voidsTotal ?? s.voids_total ?? 0) || 0) },
+      '--------------------------------',
+      { label: 'Expected Drawer', value: fmtMoney(expectedDrawer), bold: true },
+      { label: 'Actual Counted', value: fmtMoney(actualDrawer), bold: true },
+    ],
+    totalLabel: 'OVER / SHORT',
+    total: varianceStr,
+    dualSignatures: ['CASHIER SIGNATURE', 'MANAGER SIGNATURE'],
+    copyLabel: 'CAGE DROP COPY',
+    footer: ['Wrap Around Cash Drop Bundle', 'Smarter.Poker'],
+  };
+}
+
+/**
+ * All-In-One 80mm POS Calibration & Scanner Test Card:
+ * Normal / Dark / Extra-Dark thermal swatches, alignment ruler ticks,
+ * scannable QR + Code 128B test targets, IP/MAC/Desktop metadata, and cutter mark.
+ */
+export function buildCalibrationThermalPayload(info = {}) {
+  const pos = readStoredPosSettings();
+  const stamp = info.timestamp ? new Date(info.timestamp) : new Date();
+  const testCode = 'CMD-CAL-2026';
+  return {
+    venueName: info.venueName || 'SMARTER.POKER CARD ROOM',
+    venueLogoUrl: info.venueLogoUrl || info.venue_logo_url || '',
+    subtitle: 'POS CALIBRATION & SCANNER TEST CARD',
+    title: 'STAR TSP100III CALIBRATION',
+    templateId: 'modern-high-contrast',
+    lines: [
+      { label: 'Station', value: info.stationName || 'Primary Print Station' },
+      { label: 'Printer IP', value: info.printerHost || 'Local / USB' },
+      ...(info.printerMac ? [{ label: 'MAC Address', value: info.printerMac }] : []),
+      ...(info.desktopVersion ? [{ label: 'Desktop App', value: `v${info.desktopVersion}` }] : []),
+      { label: 'Paper / Cut', value: `${pos.paperWidth.toUpperCase()} / ${pos.cutMode.toUpperCase()}` },
+      { label: 'Darkness', value: `${pos.density.toUpperCase()} (${pos.marginTrim.toUpperCase()})` },
+      { label: 'Timestamp', value: `${fmtDate(stamp)} ${fmtTime(stamp)}`.trim() },
+    ],
+    qrCode: `https://commander.smarter.poker/commander/print-station?cal=${testCode}`,
+    qrCaption: 'SCAN 2D QR TO TEST CAMERA / SCANNER',
+    barcode1d: testCode,
+    barcodeCaption: 'SCAN 1D CODE 128 TARGET',
+    calibrationSwatches: true,
+    copyLabel: 'CALIBRATION OK',
+    footer: ['Club Commander POS v2.0', 'Smarter.Poker'],
+  };
+}
+
+export function buildCalibrationCardHtml(info = {}) {
+  const pos = readStoredPosSettings();
+  const stamp = info.timestamp ? new Date(info.timestamp) : new Date();
+  const testCode = 'CMD-CAL-2026';
+  const barcodeHtml = buildOptional1dBarcodeHtml(testCode);
+  const body = `<div class="r" data-calibration-card="true">
+  ${receiptLogoHtml(info.venueLogoUrl || info.venue_logo_url)}
+  <div class="c b lg">${escapeHtml((info.venueName || 'SMARTER.POKER CARD ROOM').toUpperCase())}</div>
+  <div class="badge">POS CALIBRATION &amp; SCANNER TEST CARD</div>
+  <div class="rw sm"><span>Station:</span><span class="b">${escapeHtml(info.stationName || 'Primary Print Station')}</span></div>
+  <div class="rw sm"><span>Printer IP:</span><span class="b">${escapeHtml(info.printerHost || 'Local / USB')}</span></div>
+  ${info.printerMac ? `<div class="rw sm"><span>MAC:</span><span class="b">${escapeHtml(info.printerMac)}</span></div>` : ''}
+  ${info.desktopVersion ? `<div class="rw sm"><span>Desktop:</span><span class="b">v${escapeHtml(info.desktopVersion)}</span></div>` : ''}
+  <div class="rw sm"><span>Paper / Cut:</span><span class="b">${escapeHtml(`${pos.paperWidth} / ${pos.cutMode}`)}</span></div>
+  <div class="rw sm"><span>Darkness:</span><span class="b">${escapeHtml(pos.density)}</span></div>
+  <div class="solid"></div>
+  <div style="display:flex;justify-content:space-between;gap:2mm;margin:2mm 0;text-align:center;font-size:10px;font-weight:bold;">
+    <div style="flex:1;border:1.5px solid #000;padding:3mm 1mm;background:#F3F4F6;">NORMAL</div>
+    <div style="flex:1;border:1.5px solid #000;padding:3mm 1mm;background:#E5E7EB;">DARK</div>
+    <div style="flex:1;border:2px solid #000;padding:3mm 1mm;background:#D1D5DB;">X-DARK</div>
+  </div>
+  ${barcodeHtml}
+  <div class="d"></div>
+  <div class="c sm">--- CUTTER ALIGNMENT MARK ---</div>
+  <div class="c sm" style="margin-top:1.5mm">${escapeHtml(fmtDate(stamp))}  ${escapeHtml(fmtTime(stamp))}</div>
+</div>`;
+  return htmlDoc('POS Calibration & Scanner Test Card', ACTION_CSS, body);
 }
 
 /**
@@ -1617,7 +1935,11 @@ export function buildBuyinThermalPayload(receipt, copyLabel, options = {}) {
     disclaimer: f.disclaimer,
     copyLabel: f.displayCopy,
     isReprint: f.isReprint,
-    reprintBanner: L.reprintBanner,
+    reprintNumber: f.reprintNumber,
+    reprintBanner: f.reprintBanner,
+    cutMode: f.cutMode,
+    marginTrim: f.marginTrim,
+    ...(f.barcodeCode ? { barcode1d: f.barcodeCode, barcodeCaption: f.barcodeCode } : {}),
     ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: L.verifyCaption, verification_url: verifyUrl } : {}),
     footer: [],
   };
@@ -1655,15 +1977,25 @@ function buildSeatChangeThermalPayload(r, copyLabel) {
 
 function buildActionThermalPayload(r, defaultAction = 'Receipt') {
   const receipt = r || {};
-  const actionType = String(receipt.actionType ?? receipt.action_type ?? defaultAction);
+  const meta = resolveCasinoActionMeta({ actionType: defaultAction, ...receipt });
   const costNum = Number(receipt.cost ?? receipt.amount);
+  const feeNum = Number(receipt.fee ?? receipt.buyin_fee);
   const chipsNum = Number(receipt.chips ?? receipt.chips_added);
+  const memberNum = String(receipt.memberNumber ?? receipt.member_number ?? '').trim();
+  const tableNum = receipt.tableNumber ?? receipt.table_number ?? '';
+  const seatNum = receipt.seatNumber ?? receipt.seat_number ?? '';
+  const staffName = String(receipt.staffName ?? receipt.staff_name ?? '').trim();
   const lines = [
     { label: 'Event', value: receipt.tournamentName ?? receipt.tournament_name ?? 'Tournament' },
-    { label: 'Player', value: receipt.playerName ?? receipt.player_name ?? 'Player' },
+    { label: 'Player', value: String(receipt.playerName ?? receipt.player_name ?? 'Player').toUpperCase(), bold: true },
   ];
+  if (memberNum) lines.push({ label: 'Member #', value: memberNum });
+  if (tableNum || seatNum) lines.push({ label: 'Table / Seat', value: `T${tableNum || '--'} S${seatNum || '--'}` });
   if (Number.isFinite(chipsNum) && chipsNum > 0) {
-    lines.push({ label: 'Chips Added', value: chipsNum.toLocaleString() });
+    lines.push({ label: 'Chips Added', value: `+${chipsNum.toLocaleString()}` });
+  }
+  if (Number.isFinite(feeNum) && feeNum > 0) {
+    lines.push({ label: 'House Fee', value: fmtMoney(feeNum) });
   }
   const extraLines = Array.isArray(receipt.lines) ? receipt.lines : [];
   for (const line of extraLines) {
@@ -1673,15 +2005,19 @@ function buildActionThermalPayload(r, defaultAction = 'Receipt') {
       lines.push(String(line));
     }
   }
+  if (staffName) lines.push({ label: 'Processed By', value: staffName });
   lines.push({ label: 'Time', value: `${fmtDate(receipt.timestamp)} ${fmtTime(receipt.timestamp)}`.trim() });
   const verifyUrl = resolveReceiptVerificationUrl(receipt);
 
   return {
     venueName: receipt.venueName ?? receipt.venue_name ?? 'Club Commander',
     venueLogoUrl: receipt.venueLogoUrl || receipt.venue_logo_url,
-    title: `${actionType.toUpperCase()} RECEIPT`,
+    title: meta.badge,
+    templateId: 'modern-high-contrast',
     lines,
-    total: Number.isFinite(costNum) && costNum > 0 ? `$${costNum.toLocaleString()}` : '',
+    totalLabel: meta.amountLabel.toUpperCase(),
+    total: Number.isFinite(costNum) && costNum > 0 ? fmtMoney(costNum) : '',
+    ...(meta.sigLabels.length >= 2 ? { dualSignatures: meta.sigLabels } : meta.sigLabels.length === 1 ? { signatureLine: true, signatureCaption: meta.sigLabels[0] } : {}),
     ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: 'Scan To Verify Receipt', verification_url: verifyUrl } : {}),
     footer: ['Smarter.Poker Club Commander'],
   };
@@ -1813,19 +2149,15 @@ export function buildThermalReceiptsForJob(job, options = {}) {
 
   if (firstKind === 'test_slip') {
     const d = receipts[0] || {};
-    return [{
+    return [buildCalibrationThermalPayload({
       venueName: d.venueName || fallbackVenue,
       venueLogoUrl: d.venueLogoUrl || d.venue_logo_url,
-      title: '80MM THERMAL TEST SLIP',
-      lines: [
-        { label: 'Station', value: d.stationName || 'Primary Print Station' },
-        { label: 'Tables', value: d.tablesLabel || 'All Tables' },
-        { label: 'Date', value: fmtDate(d.timestamp) },
-        { label: 'Time', value: fmtTime(d.timestamp) },
-        'ALIGNMENT & DIRECT PRINT OK',
-      ],
-      footer: ['Club Commander Print Station', 'Smarter.Poker'],
-    }];
+      stationName: d.stationName || 'Primary Print Station',
+      printerHost: d.printerHost || '',
+      printerMac: d.printerMac || '',
+      desktopVersion: d.desktopVersion || '',
+      timestamp: d.timestamp,
+    })];
   }
 
   if (receipts.some(isCompVoucherReceipt)) {
@@ -2304,11 +2636,17 @@ export async function autoPrintReceipt({
   receiptKind = '',
   dedupeKey = '',
   isReprint = false,
+  reprintNumber: explicitReprintNumber = 0,
   openDrawer = null,
   disableDualCopy = false,
   deferCopyReview = false,
   playerName = '',
   amount = '',
+  buzzer = false,
+  isRemoteQueue = false,
+  auditServer = true,
+  auditActionType = '',
+  memberId = '',
 } = {}) {
   const rawList = Array.isArray(thermalReceipts)
     ? thermalReceipts.filter(Boolean)
@@ -2463,15 +2801,35 @@ export async function autoPrintReceipt({
     try {
       const mod = await loadEscpos();
       if (forceDirect || mod.isSilentAutoPrintEnabled()) {
-        const direct = await mod.printReceiptsDirect(thermalList, {
+        // Assign monotonic reprint sequence (#1, #2, ...) for fraud-resistant duplicate tracking
+        let reprintNumber = Number(explicitReprintNumber) || 0;
+        if (isReprint && !reprintNumber) {
+          const rKey = dedupeKey || `${receiptKind || role || 'receipt'}:${playerName || title}`;
+          const nextNum = safeOptionalCall(mod, 'incrementLocalReprintCounter', rKey);
+          if (Number.isInteger(nextNum) && nextNum > 0) reprintNumber = nextNum;
+        }
+        const effectiveList = reprintNumber > 0
+          ? thermalList.map((item) => {
+              const lang = resolveReceiptLang(item?.lang);
+              const banner = lang === 'es' ? `*** REIMPRESIÓN #${reprintNumber} ***` : `*** REPRINT #${reprintNumber} ***`;
+              return { ...item, isReprint: true, reprintNumber, reprintBanner: banner };
+            })
+          : thermalList;
+
+        const direct = await mod.printReceiptsDirect(effectiveList, {
           role,
+          title,
           isReprint,
+          buzzer: Boolean(buzzer),
+          isRemoteQueue: Boolean(isRemoteQueue),
           openDrawer: effectiveOpenDrawer,
         });
         if (!direct?.printed && (direct?.deliveryUnknown || direct?.count > 0)) {
           const sent = direct.count || 0;
-          const error = 'Check The Printer Before Retrying Any Missing Copy.';
-          if (!deferCopyReview) thermalList.slice(sent).forEach((item, index) => {
+          const error = direct?.spooled
+            ? 'Printer Offline. Receipt Saved To Desktop Print Spool For One-Click Retry.'
+            : 'Check The Printer Before Retrying Any Missing Copy.';
+          if (!deferCopyReview) effectiveList.slice(sent).forEach((item, index) => {
             const deliveryUnknown = Boolean(direct.deliveryUnknown && index === 0);
             safeOptionalCall(mod, 'enqueueFailedPrint', {
               id: dedupeKey ? `review:${dedupeKey}:${sent + index}` : undefined,
@@ -2483,18 +2841,43 @@ export async function autoPrintReceipt({
               error: deliveryUnknown ? 'Delivery Unknown. Check For This Copy Before Reprinting.' : 'This Copy Was Not Sent.',
             });
           });
-          return { printed: false, method: 'review', sent, error, uncertain: Boolean(direct.deliveryUnknown), copies: thermalList };
+          return {
+            printed: false,
+            method: 'review',
+            sent,
+            error,
+            uncertain: Boolean(direct.deliveryUnknown),
+            copies: effectiveList,
+            spooled: Boolean(direct?.spooled),
+            spoolId: direct?.spoolId || '',
+          };
         }
         if (direct?.printed) {
-          thermalList.forEach((item) => safeOptionalCall(mod, 'recordPrintAudit', {
+          effectiveList.forEach((item) => safeOptionalCall(mod, 'recordPrintAudit', {
             ...auditMeta,
             title: item.copyLabel ? `${title} (${item.copyLabel})` : title,
             receiptPayload: item,
             printerName: direct.printer?.name || 'Star TSP100III',
             host: direct.printer?.host || '',
             transport: direct.transport || 'lan',
+            failoverUsed: Boolean(direct.failoverUsed),
+            reprintNumber,
             ok: true,
           }));
+          // Non-blocking server-side audit trail + offline-first continuity queue
+          if (auditServer !== false) {
+            Promise.resolve(safeOptionalCall(mod, 'recordServerPrintAudit', {
+              actionType: auditActionType || (isReprint ? 'reprint' : 'print'),
+              receiptKey: dedupeKey || `${receiptKind || role || 'receipt'}:${playerName || title}`,
+              title,
+              playerName: auditMeta.playerName,
+              memberId: memberId || '',
+              amount: auditMeta.amount,
+              printerName: direct.printer?.name || 'Star TSP100III',
+              transport: direct.transport || 'lan',
+              failoverUsed: Boolean(direct.failoverUsed),
+            })).catch(() => {});
+          }
           return {
             printed: true,
             method: 'direct',
@@ -2502,7 +2885,11 @@ export async function autoPrintReceipt({
             protocol: direct.protocol,
             transport: direct.transport,
             bytesWritten: direct.bytesWritten,
+            batch: Boolean(direct.batch),
             dhcpAutoHealed: Boolean(direct.dhcpAutoHealed),
+            failoverUsed: Boolean(direct.failoverUsed),
+            failoverHost: direct.failoverHost || '',
+            reprintNumber,
           };
         }
       }
