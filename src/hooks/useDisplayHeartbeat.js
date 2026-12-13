@@ -198,7 +198,8 @@ export function shouldNavigateToTargetScreen({
       return false;
     }
     if (cleanMode === 'clock') {
-      return (cur.params.get('layout') || '') !== (tgt.params.get('layout') || '');
+      return (cur.params.get('layout') || '') !== (tgt.params.get('layout') || '')
+        || (cur.params.get('auto_follow') || '') !== (tgt.params.get('auto_follow') || '');
     }
     if (cleanMode === 'high_hand') {
       return (cur.params.get('screen') || '') !== (tgt.params.get('screen') || '');

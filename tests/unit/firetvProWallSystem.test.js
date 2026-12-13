@@ -83,6 +83,9 @@ it('launches a newly paired standalone clock in the premium auto-follow route wi
   expect(shouldNavigateToTargetScreen({ mode:'clock', currentScreen:'clock',
     currentUrl:'/commander/tournaments/event-1/clock-display?auto_follow=1&venue_id=42',
     targetUrl:buildScreenUrl('clock','tv-new-room',42,'event-2') })).toBe(true);
+  expect(shouldNavigateToTargetScreen({ mode:'clock', currentScreen:'clock',
+    currentUrl:'/commander/tournaments/event-1/clock-display?auto_follow=1&venue_id=42',
+    targetUrl:buildScreenUrl('clock','tv-new-room',42,'event-1') })).toBe(true);
 });
 
 describe('Fire TV Pro Engine — Rotation, Overscan, Burn-In, Audio, Overnight Refresh & Remote', () => {
