@@ -20,6 +20,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { cashTimeMinutes } from '../../../src/lib/commander/compRules';
 import { checkCompRedemptionEligibility } from '../../../src/lib/commander/compRedemptionGuard';
 import { enqueuePrintJob } from '../../../src/lib/commander/printQueue';
+import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
 
 const MAX_KIOSK_REDEEM_AMOUNT = 10000;
 
@@ -309,6 +310,26 @@ export default async function handler(req, res) {
       : (Number(member.time_balance_minutes) || 0) + (isReplayed ? 0 : timeDeltaMinutes);
     const createdAt = (isReplayed && replayedTx?.created_at) ? replayedTx.created_at : new Date().toISOString();
 
+    let compLogId = compResult?.transaction?.id || replayedTx?.id || compResult?.log_id || null;
+    if (!compLogId && idemKey) {
+      try {
+        const { data: logRow } = await supabase
+          .from('commander_member_comp_log')
+          .select('id')
+          .eq('idempotency_key', idemKey)
+          .maybeSingle();
+        if (logRow?.id) compLogId = logRow.id;
+      } catch { /* best-effort lookup */ }
+    }
+    const verification = compLogId
+      ? createSignedReceiptVerification({
+        k: 'comp',
+        id: compLogId,
+        v: member.venue_id,
+        amount: parsedAmount,
+      })
+      : null;
+
     // Queue 80mm thermal voucher at the print station (only once, never on replay
     // or when the kiosk is handling direct local silent auto-print).
     // job_type 'custom' matches commander_print_jobs_job_type_check; receiptTemplates
@@ -331,6 +352,11 @@ export default async function handler(req, res) {
             time_minutes_added: timeDeltaMinutes,
             new_balance: newBalance,
             created_at: createdAt,
+            ...(verification ? {
+              verification_token: verification.token,
+              verification_url: verification.url,
+              verification_qr_data_url: verification.verification_qr_data_url,
+            } : {}),
           },
         ],
         title: `Comp Voucher: ${memberName} ($${parsedAmount.toFixed(2)})`,
@@ -340,6 +366,7 @@ export default async function handler(req, res) {
           voucher_type: 'comp_voucher',
           voucher_code: responseVoucherCode,
           member_id: member.id,
+          ...(compLogId ? { comp_log_id: compLogId } : {}),
         },
       });
       printJobId = printJob?.id || null;
@@ -348,6 +375,7 @@ export default async function handler(req, res) {
     return res.status(200).json({
       success: true,
       data: {
+        comp_log_id: compLogId,
         voucher_code: responseVoucherCode,
         print_job_id: printJobId,
         member_id: member.id,
@@ -361,6 +389,9 @@ export default async function handler(req, res) {
         new_time_balance: newTimeBalance,
         replayed: isReplayed,
         created_at: createdAt,
+        verification_token: verification?.token || null,
+        verification_url: verification?.url || null,
+        verification_qr_data_url: verification?.verification_qr_data_url || null,
       },
       message: `$${parsedAmount.toFixed(2)} Comp Voucher Issued`,
     });

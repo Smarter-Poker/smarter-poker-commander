@@ -827,6 +827,8 @@ export default function MembershipKiosk() {
         receiptTitle: 'Member Check-In Receipt',
         playerName: titleCase(member.first_name || fullName || 'Player'),
         gamesLabel: checkedGames.join(', '),
+        milestonesAwarded: asArray(checkinResult.data?.milestones_awarded),
+        winbackRedeemed: checkinResult.data?.winback_redeemed || null,
       });
       setSuccessMsg(
         checkedGames.length > 0
@@ -890,6 +892,7 @@ export default function MembershipKiosk() {
       );
 
       let memberCheckedIn = false;
+      let checkinPayload = null;
       if (matchedMember) {
         const ciRes = await recordMemberCheckIn(matchedMember.id);
         if (!ciRes.ok) {
@@ -897,6 +900,7 @@ export default function MembershipKiosk() {
           return;
         }
         memberCheckedIn = true;
+        checkinPayload = ciRes.data || null;
       }
 
       let wlCheckedGames = [];
@@ -921,6 +925,8 @@ export default function MembershipKiosk() {
           receiptTitle: 'Member Check-In Receipt',
           playerName: titleCase(displayName),
           gamesLabel: wlCheckedGames.join(', '),
+          milestonesAwarded: asArray(checkinPayload?.milestones_awarded),
+          winbackRedeemed: checkinPayload?.winback_redeemed || null,
         });
         setSuccessMsg(
           wlCheckedGames.length > 0
@@ -988,6 +994,7 @@ export default function MembershipKiosk() {
       });
 
       let memberCheckedIn = false;
+      let phoneCheckinPayload = null;
       if (matchedMember) {
         const ciRes = await recordMemberCheckIn(matchedMember.id);
         if (!ciRes.ok) {
@@ -995,6 +1002,7 @@ export default function MembershipKiosk() {
           return;
         }
         memberCheckedIn = true;
+        phoneCheckinPayload = ciRes.data || null;
       }
 
       let wlCheckedGames = [];
@@ -1019,6 +1027,8 @@ export default function MembershipKiosk() {
           receiptTitle: 'Member Check-In Receipt',
           playerName: titleCase(displayName),
           gamesLabel: wlCheckedGames.join(', '),
+          milestonesAwarded: asArray(phoneCheckinPayload?.milestones_awarded),
+          winbackRedeemed: phoneCheckinPayload?.winback_redeemed || null,
         });
         setSuccessMsg(
           wlCheckedGames.length > 0
@@ -1414,6 +1424,25 @@ export default function MembershipKiosk() {
               </details>
                 {checkInComplete && <div className="kiosk-checkin-result kiosk-readout">
                   <h2 className="kiosk-result-name">{successMsg}</h2>
+                  {(successMeta?.winbackRedeemed?.banner || asArray(successMeta?.milestonesAwarded).length > 0) && (
+                    <div
+                      role="status"
+                      data-testid="kiosk-checkin-reward-banner"
+                      className="my-3 p-3 rounded-xl bg-[#0D192E] border border-[#1054AE] text-left space-y-1.5"
+                    >
+                      {successMeta?.winbackRedeemed?.banner && (
+                        <p className="text-sm font-bold text-[#F2F7FF]">
+                          {successMeta.winbackRedeemed.banner}
+                          {successMeta.winbackRedeemed.offer_title ? ` - ${successMeta.winbackRedeemed.offer_title}` : ''}
+                        </p>
+                      )}
+                      {asArray(successMeta?.milestonesAwarded).map((m, idx) => (
+                        <p key={m.idempotency_key || idx} className="text-xs font-semibold text-[#BDD0E2]">
+                          {`${m.reason || 'Milestone Bonus'}: +$${Number(m.amount || 0).toFixed(2)} Comps`}
+                        </p>
+                      ))}
+                    </div>
+                  )}
                   <p role="status">{printingReceipt ? 'Sending Your Receipt To The Printer...' : printStatus}</p>
                   <SatinButton variant="secondary" onClick={reset}>Done</SatinButton>
                 </div>}

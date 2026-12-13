@@ -417,59 +417,65 @@ describe('4. Self-exclusion and ban gate hardening', () => {
   });
 
   it('filters banned and self-excluded members out of drawing add_qualifying so total_tickets is not inflated', async () => {
-    const now = Date.now();
-    const start = new Date(now - 3 * 3600000).toISOString();
-    const end = new Date(now - 60000).toISOString();
-    const todayKey = businessDateKey(new Date(), 'America/Chicago', 0);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-13T18:00:00.000Z'));
+    try {
+      const now = Date.now();
+      const start = new Date(now - 3 * 3600000).toISOString();
+      const end = new Date(now - 60000).toISOString();
+      const todayKey = businessDateKey(new Date(), 'America/Chicago', 0);
 
-    seed({
-      commander_promotions: [{
-        id: 'draw-1',
-        venue_id: VENUE,
-        name: 'Friday Drawing',
-        promotion_type: 'drawing',
-        prize_type: 'cash',
-        prize_value: 500,
-        status: 'active',
-        start_date: todayKey,
-        end_date: todayKey,
-        settings: { drawing: { hours_per_ticket: 1, exclude_previous_winners: true, entries: [], draws: [] } },
-        updated_at: new Date(now - 60000).toISOString(),
-      }],
-      commander_members: [
-        { id: 'mem-ok', venue_id: VENUE, first_name: 'Good', last_name: 'Player', membership_status: 'active' },
-        { id: 'mem-ban', venue_id: VENUE, first_name: 'Banned', last_name: 'Player', membership_status: 'banned' },
-        { id: 'mem-ex', venue_id: VENUE, first_name: 'Excluded', last_name: 'Player', membership_status: 'active' },
-      ],
-      commander_self_exclusions: [
-        {
-          id: 'ex-draw-1',
+      seed({
+        commander_promotions: [{
+          id: 'draw-1',
           venue_id: VENUE,
-          member_id: 'mem-ex',
-          exclusion_type: 'permanent',
-          exclusion_status: 'active',
-          scope: 'venue',
-          lifted_at: null,
-        },
-      ],
-      commander_table_sessions: [
-        { id: 's1', venue_id: VENUE, member_id: 'mem-ok', player_name: 'Good Player', started_at: start, ended_at: end, total_paused_minutes: 0 },
-        { id: 's2', venue_id: VENUE, member_id: 'mem-ban', player_name: 'Banned Player', started_at: start, ended_at: end, total_paused_minutes: 0 },
-        { id: 's3', venue_id: VENUE, member_id: 'mem-ex', player_name: 'Excluded Player', started_at: start, ended_at: end, total_paused_minutes: 0 },
-      ],
-    });
+          name: 'Friday Drawing',
+          promotion_type: 'drawing',
+          prize_type: 'cash',
+          prize_value: 500,
+          status: 'active',
+          start_date: todayKey,
+          end_date: todayKey,
+          settings: { drawing: { hours_per_ticket: 1, exclude_previous_winners: true, entries: [], draws: [] } },
+          updated_at: new Date(now - 60000).toISOString(),
+        }],
+        commander_members: [
+          { id: 'mem-ok', venue_id: VENUE, first_name: 'Good', last_name: 'Player', membership_status: 'active' },
+          { id: 'mem-ban', venue_id: VENUE, first_name: 'Banned', last_name: 'Player', membership_status: 'banned' },
+          { id: 'mem-ex', venue_id: VENUE, first_name: 'Excluded', last_name: 'Player', membership_status: 'active' },
+        ],
+        commander_self_exclusions: [
+          {
+            id: 'ex-draw-1',
+            venue_id: VENUE,
+            member_id: 'mem-ex',
+            exclusion_type: 'permanent',
+            exclusion_status: 'active',
+            scope: 'venue',
+            lifted_at: null,
+          },
+        ],
+        commander_table_sessions: [
+          { id: 's1', venue_id: VENUE, member_id: 'mem-ok', player_name: 'Good Player', started_at: start, ended_at: end, total_paused_minutes: 0 },
+          { id: 's2', venue_id: VENUE, member_id: 'mem-ban', player_name: 'Banned Player', started_at: start, ended_at: end, total_paused_minutes: 0 },
+          { id: 's3', venue_id: VENUE, member_id: 'mem-ex', player_name: 'Excluded Player', started_at: start, ended_at: end, total_paused_minutes: 0 },
+        ],
+      });
 
-    const res = await call(promoDrawing, {
-      method: 'POST',
-      query: { id: 'draw-1' },
-      headers: await staffHeader(MANAGER_1),
-      body: { action: 'add_qualifying' },
-    });
+      const res = await call(promoDrawing, {
+        method: 'POST',
+        query: { id: 'draw-1' },
+        headers: await staffHeader(MANAGER_1),
+        body: { action: 'add_qualifying' },
+      });
 
-    expect(res.statusCode).toBe(200);
-    expect(res.body.data.entries).toHaveLength(1);
-    expect(res.body.data.entries[0].member_id).toBe('mem-ok');
-    expect(res.body.data.total_tickets).toBe(2);
+      expect(res.statusCode).toBe(200);
+      expect(res.body.data.entries).toHaveLength(1);
+      expect(res.body.data.entries[0].member_id).toBe('mem-ok');
+      expect(res.body.data.total_tickets).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

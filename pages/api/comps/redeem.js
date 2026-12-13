@@ -10,6 +10,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { cashTimeMinutes } from '../../../src/lib/commander/compRules';
 import { checkCompRedemptionEligibility } from '../../../src/lib/commander/compRedemptionGuard';
+import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
 
 let _supabase = null;
 function getSupabase() {
@@ -274,9 +275,30 @@ async function redeemComps(req, res) {
       const newTimeBalance = compResult?.member?.time_balance_minutes
         ?? ((member.time_balance_minutes || 0) + (isReplayed ? 0 : timeDeltaMinutes));
 
+      let compLogId = compResult?.transaction?.id || replayedTx?.id || compResult?.log_id || null;
+      if (!compLogId && idemKey) {
+        try {
+          const { data: logRow } = await getSupabase()
+            .from('commander_member_comp_log')
+            .select('id')
+            .eq('idempotency_key', idemKey)
+            .maybeSingle();
+          if (logRow?.id) compLogId = logRow.id;
+        } catch { /* best-effort lookup */ }
+      }
+      const verification = compLogId
+        ? createSignedReceiptVerification({
+          k: 'comp',
+          id: compLogId,
+          v: member.venue_id,
+          amount: parsedAmount,
+        })
+        : null;
+
       return res.status(200).json({
         success: true,
         data: {
+          comp_log_id: compLogId,
           voucher_code: responseVoucherCode,
           member_id: member.id,
           member_name: `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member',
@@ -291,6 +313,9 @@ async function redeemComps(req, res) {
           authorized_by: authorizerName,
           replayed: isReplayed,
           created_at: responseCreatedAt,
+          verification_token: verification?.token || null,
+          verification_url: verification?.url || null,
+          verification_qr_data_url: verification?.verification_qr_data_url || null,
         },
         message: `$${parsedAmount.toFixed(2)} Comps Redeemed Successfully`,
       });

@@ -213,6 +213,7 @@ export default function MembersPage() {
   const [exporting, setExporting] = useState(false);
   const [wedgeScanning, setWedgeScanning] = useState(false);
   const [toast, setToast] = useState(null);
+  const [checkinRewardBanner, setCheckinRewardBanner] = useState(null);
   const [serialSupported, setSerialSupported] = useState(false);
   const [serialState, setSerialState] = useState({
     status: 'disconnected',
@@ -661,15 +662,34 @@ export default function MembersPage() {
         setToast({ type: 'error', text: extractErrText(json, 'Scan Failed') });
         return;
       }
-      const scanned = apiData(json).member;
+      const payload = apiData(json);
+      const scanned = payload.member;
+      const milestonesAwarded = asArray(payload.milestones_awarded);
+      const winbackRedeemed = payload.winback_redeemed || null;
       if (scanned) {
+        const scannedName = `${scanned.first_name || ''} ${scanned.last_name || ''}`.trim() || 'Member';
         setShowScanModal(false);
         setSearchInput('');
         setSearch('');
-        setToast({ type: 'success', text: `Opening ${scanned.first_name || ''} ${scanned.last_name || ''}`.trim() });
         fetchMembers();
         broadcastChange('members');
-        router.push(`/commander/members/${encodeURIComponent(scanned.id)}`);
+        if (milestonesAwarded.length > 0 || winbackRedeemed?.banner) {
+          setCheckinRewardBanner({
+            memberId: scanned.id,
+            memberName: scannedName,
+            milestonesAwarded,
+            winbackRedeemed,
+          });
+          setToast({
+            type: 'success',
+            text: winbackRedeemed?.banner
+              ? `${scannedName}: ${winbackRedeemed.banner}`
+              : `${scannedName}: ${milestonesAwarded[0]?.reason || 'Milestone Bonus Awarded'}`,
+          });
+        } else {
+          setToast({ type: 'success', text: `Opening ${scannedName}` });
+          router.push(`/commander/members/${encodeURIComponent(scanned.id)}`);
+        }
       }
     } catch {
       setToast({ type: 'error', text: 'Scan Failed. Please Try Again.' });
@@ -783,8 +803,26 @@ export default function MembersPage() {
         setToast({ type: 'error', text: extractErrText(json, 'Check-In Failed') });
         return;
       }
+      const payload = apiData(json);
+      const milestonesAwarded = asArray(payload.milestones_awarded);
+      const winbackRedeemed = payload.winback_redeemed || null;
       const name = `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Member';
-      setToast({ type: 'success', text: `Checked In ${name}` });
+      if (milestonesAwarded.length > 0 || winbackRedeemed?.banner) {
+        setCheckinRewardBanner({
+          memberId: m.id,
+          memberName: name,
+          milestonesAwarded,
+          winbackRedeemed,
+        });
+        setToast({
+          type: 'success',
+          text: winbackRedeemed?.banner
+            ? `Checked In ${name}: ${winbackRedeemed.banner}`
+            : `Checked In ${name}: ${milestonesAwarded[0]?.reason || 'Milestone Bonus Awarded'}`,
+        });
+      } else {
+        setToast({ type: 'success', text: `Checked In ${name}` });
+      }
       setShowScanModal(false);
       fetchMembers();
       broadcastChange('members');
@@ -1058,6 +1096,59 @@ export default function MembersPage() {
 
             {/* Search & Quick Filter Chips */}
             <div className="max-w-6xl mx-auto px-4 py-4 space-y-3">
+              {checkinRewardBanner && (
+                <div
+                  role="status"
+                  data-testid="checkin-reward-banner"
+                  className="p-4 rounded-xl bg-[#0D192E] border border-[#1054AE] flex flex-wrap items-start justify-between gap-3"
+                >
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <p className="text-sm font-bold text-[#FFFFFF]">
+                      {checkinRewardBanner.winbackRedeemed?.banner
+                        ? `${checkinRewardBanner.memberName}: ${checkinRewardBanner.winbackRedeemed.banner}`
+                        : `Milestone Reward Awarded To ${checkinRewardBanner.memberName}`}
+                    </p>
+                    {checkinRewardBanner.winbackRedeemed?.offer_title && (
+                      <p className="text-xs text-[#BDD0E2]">
+                        {`${checkinRewardBanner.winbackRedeemed.offer_title} (${checkinRewardBanner.winbackRedeemed.offer_code || 'WINBACK'})`}
+                        {Number(checkinRewardBanner.winbackRedeemed.comp_amount || 0) > 0
+                          ? ` - $${Number(checkinRewardBanner.winbackRedeemed.comp_amount).toFixed(2)} Comps`
+                          : ''}
+                      </p>
+                    )}
+                    {checkinRewardBanner.milestonesAwarded.map((aw, idx) => (
+                      <p key={aw.idempotency_key || idx} className="text-xs font-semibold text-[#F2F7FF]">
+                        {`${aw.reason || 'Milestone Bonus'}: +$${Number(aw.amount || 0).toFixed(2)} Comps`}
+                      </p>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {checkinRewardBanner.memberId && (
+                      <SatinButton
+                        variant="primary"
+                        size="sm"
+                        onClick={() => {
+                          const targetId = checkinRewardBanner.memberId;
+                          setCheckinRewardBanner(null);
+                          router.push(`/commander/members/${encodeURIComponent(targetId)}`);
+                        }}
+                        className="min-h-[44px] px-3 text-xs font-semibold"
+                      >
+                        Open Profile
+                      </SatinButton>
+                    )}
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setCheckinRewardBanner(null)}
+                      aria-label="Dismiss Reward Banner"
+                      className="min-h-[44px] px-3 text-xs font-semibold"
+                    >
+                      Dismiss
+                    </SatinButton>
+                  </div>
+                </div>
+              )}
               <div className="flex items-center gap-3">
                 <div className="flex-1 relative">
                   {wedgeScanning

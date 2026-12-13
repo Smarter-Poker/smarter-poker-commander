@@ -46,11 +46,24 @@ function safeImageUrl(url) {
 }
 
 const RECEIPT_VERIFY_TOKEN_RE = /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const DEFAULT_RECEIPT_PUBLIC_ORIGIN = 'https://commander.smarter.poker';
+
+function resolveClientReceiptOrigin() {
+  if (typeof window !== 'undefined' && window.location && /^https?:\/\//i.test(String(window.location.origin || ''))) {
+    return String(window.location.origin).replace(/\/+$/, '');
+  }
+  const envOrigin = String(
+    (typeof process !== 'undefined' && process.env && (process.env.COMMANDER_PUBLIC_ORIGIN || process.env.NEXT_PUBLIC_COMMANDER_ORIGIN)) || ''
+  ).trim().replace(/\/+$/, '');
+  if (/^https?:\/\/[^/\s]+$/i.test(envOrigin)) return envOrigin;
+  return DEFAULT_RECEIPT_PUBLIC_ORIGIN;
+}
 
 /**
  * Pure client-safe verification URL resolver for printed receipts and thermal
  * QR payloads. Accepts a pre-built safe verification URL or a signed `v1.*.*`
- * token and returns `/commander/verify-receipt?t=...` (or '' when absent/invalid).
+ * token and always returns an absolute `https://` URL (or '' when absent/invalid)
+ * so phone cameras can open scanned thermal/HTML QR codes directly.
  */
 export function resolveReceiptVerificationUrl(receipt) {
   if (!receipt || typeof receipt !== 'object') return '';
@@ -58,29 +71,49 @@ export function resolveReceiptVerificationUrl(receipt) {
     receipt.verification_url ?? receipt.verificationUrl ?? receipt.qr_verify_url ?? ''
   ).trim();
   if (directUrl) {
-    if (/^\/commander\/verify-receipt\?t=[A-Za-z0-9_.%-]+$/i.test(directUrl)) {
-      return directUrl;
-    }
     if (/^https?:\/\/[^/\s]+\/commander\/verify-receipt\?t=[A-Za-z0-9_.%-]+$/i.test(directUrl)) {
       return directUrl;
+    }
+    if (/^\/commander\/verify-receipt\?t=[A-Za-z0-9_.%-]+$/i.test(directUrl)) {
+      return `${resolveClientReceiptOrigin()}${directUrl}`;
     }
   }
   const token = String(receipt.verification_token ?? receipt.verificationToken ?? '').trim();
   if (token && RECEIPT_VERIFY_TOKEN_RE.test(token)) {
-    return `/commander/verify-receipt?t=${encodeURIComponent(token)}`;
+    return `${resolveClientReceiptOrigin()}/commander/verify-receipt?t=${encodeURIComponent(token)}`;
   }
   return '';
 }
 
-function receiptVerificationHtmlBlock(receipt) {
+function renderQrSvgFromModules(modules) {
+  const size = modules.size;
+  const quiet = 2;
+  const dim = size + quiet * 2;
+  const parts = [];
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      if (modules.get(x, y)) parts.push(`M${x + quiet},${y + quiet}h1v1h-1z`);
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${dim} ${dim}" shape-rendering="crispEdges" role="img" aria-label="Verification QR" style="width:28mm;height:28mm;display:inline-block;"><rect width="100%" height="100%" fill="#ffffff"/><path d="${parts.join('')}" fill="#000000"/></svg>`;
+}
+
+export function buildReceiptVerificationHtmlBlock(receipt) {
   const verifyUrl = resolveReceiptVerificationUrl(receipt);
   if (!verifyUrl) return '';
   const qrImg = safeImageUrl(receipt?.verification_qr_data_url ?? receipt?.verificationQrDataUrl ?? '');
+  const qrBlock = qrImg
+    ? `<div style="margin:2mm 0;"><img src="${qrImg}" alt="Verification QR" style="width:28mm;height:28mm;object-fit:contain;" /></div>`
+    : `<div data-receipt-qr-slot="${escapeHtml(verifyUrl)}" style="margin:2mm 0;"></div>`;
   return `<div class="verify-block" data-receipt-verification-url="${escapeHtml(verifyUrl)}" style="margin-top:3mm;padding-top:2mm;border-top:1px dashed #000;text-align:center;">
   <div style="font-size:10px;font-weight:bold;letter-spacing:0.5px;">TAMPER-EVIDENT VERIFICATION</div>
-  ${qrImg ? `<div style="margin:2mm 0;"><img src="${qrImg}" alt="Verification QR" style="width:28mm;height:28mm;object-fit:contain;" /></div>` : ''}
+  ${qrBlock}
   <div style="font-size:9px;word-break:break-all;margin-top:1mm;">${escapeHtml(verifyUrl)}</div>
 </div>`;
+}
+
+function receiptVerificationHtmlBlock(receipt) {
+  return buildReceiptVerificationHtmlBlock(receipt);
 }
 
 /* ── Formatting ───────────────────────────────────────────────── */
@@ -1512,6 +1545,41 @@ export function printHtml(html, opts = {}) {
  * @param {boolean} [params.forceDirect]     attempt direct print even if silent toggle was turned off
  * @returns {Promise<{ printed: boolean, method: 'direct'|'browser'|'none', printer?: object, protocol?: string, transport?: string, bytesWritten?: number }>}
  */
+/**
+ * Hydrate any un-rendered `data-receipt-qr-slot="..."` blocks in HTML receipt
+ * markup with crisp inline SVG QR matrices using a dynamic import of `qrcode`
+ * so First Load JS budgets on staff screens remain unaffected.
+ */
+export async function hydrateHtmlReceiptQrSlots(html) {
+  if (!html || typeof html !== 'string' || !html.includes('data-receipt-qr-slot="')) {
+    return html;
+  }
+  try {
+    const mod = await import('qrcode');
+    const QRCode = mod?.default || mod;
+    if (!QRCode || typeof QRCode.create !== 'function') return html;
+    return html.replace(
+      /<div data-receipt-qr-slot="([^"]+)"[^>]*><\/div>/g,
+      (match, encodedUrl) => {
+        try {
+          const decodedUrl = String(encodedUrl)
+            .replace(/&amp;/g, '&')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'")
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>');
+          const { modules } = QRCode.create(decodedUrl, { errorCorrectionLevel: 'M' });
+          return `<div style="margin:2mm 0;">${renderQrSvgFromModules(modules)}</div>`;
+        } catch {
+          return match;
+        }
+      }
+    );
+  } catch {
+    return html;
+  }
+}
+
 export async function autoPrintReceipt({
   html = '',
   thermalReceipts = null,
@@ -1544,7 +1612,9 @@ export async function autoPrintReceipt({
     }
   }
 
-  if (html && typeof window !== 'undefined') {
+  const hydratedHtml = html ? await hydrateHtmlReceiptQrSlots(html) : '';
+
+  if (hydratedHtml && typeof window !== 'undefined') {
     try {
       const {
         isSilentAutoPrintEnabled,
@@ -1552,7 +1622,7 @@ export async function autoPrintReceipt({
         printHtmlSilentlyViaDesktop,
       } = await import('./escposPrinter');
       if ((forceDirect || isSilentAutoPrintEnabled()) && isDesktopSilentPrintAvailable()) {
-        const desktopRes = await printHtmlSilentlyViaDesktop(html);
+        const desktopRes = await printHtmlSilentlyViaDesktop(hydratedHtml);
         if (desktopRes?.printed) {
           return {
             printed: true,
@@ -1566,8 +1636,8 @@ export async function autoPrintReceipt({
     }
   }
 
-  if (html) {
-    const ok = printHtml(html, { title, delayMs });
+  if (hydratedHtml) {
+    const ok = printHtml(hydratedHtml, { title, delayMs });
     return { printed: ok, method: ok ? 'browser' : 'none' };
   }
 

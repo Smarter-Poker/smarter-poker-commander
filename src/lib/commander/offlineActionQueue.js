@@ -1,10 +1,16 @@
 /**
- * Explicit Weak-Wi-Fi Pending Action Queue (Phase 4 Item #15)
+ * Explicit Weak-Wi-Fi Pending Action Queue (Phase 4 Item #15 / Phase 5 Hardened)
  *
  * Pure localStorage-backed write queue keyed per venue. Stores failed-due-to-
  * network staff write requests alongside their exact original Idempotency-Key
  * so an explicit user-tapped Retry Now replays safely with server-side
  * deduplication (zero double-charges).
+ *
+ * SECURITY: Strips all auth/override headers (authorization, x-staff-session,
+ * x-staff-override, cookie, x-csrf-token) and recursively strips sensitive PIN
+ * and override body keys (override_staff_session, approver_pin, owner_pin,
+ * pin_code) before persisting, flagging `requiresPinReauth: true` when any
+ * credential material was stripped.
  *
  * POLICY: ZERO automatic background polling, timers, or silent retry loops.
  * Queued writes ONLY execute when staff explicitly tap Retry Now, or are
@@ -17,6 +23,31 @@ export const PENDING_ACTIONS_PREFIX = 'commander_pending_actions_v1:';
 export const PENDING_ACTIONS_EVENT = 'commander-pending-actions-change';
 export const MAX_PENDING_ACTIONS = 50;
 export const PENDING_ACTION_TTL_MS = 24 * 60 * 60 * 1000;
+
+export const SENSITIVE_HEADER_KEYS = Object.freeze([
+  'authorization',
+  'x-staff-session',
+  'x-staff-override',
+  'cookie',
+  'x-csrf-token',
+]);
+
+export const SENSITIVE_BODY_KEYS = Object.freeze([
+  'override_staff_session',
+  'approver_pin',
+  'owner_pin',
+  'pin_code',
+]);
+
+const SENSITIVE_HEADER_SET = new Set(SENSITIVE_HEADER_KEYS);
+const SENSITIVE_BODY_SET = new Set(SENSITIVE_BODY_KEYS);
+
+const ALREADY_APPLIED_409_CODES = new Set([
+  'ALREADY_PROCESSED',
+  'ALREADY_SENT_TODAY',
+  'DUPLICATE_IDEMPOTENCY_KEY',
+  'IDEMPOTENCY_REPLAY',
+]);
 
 const memoryStore = new Map();
 
@@ -33,6 +64,86 @@ function hasLocalStorage() {
   } catch {
     return false;
   }
+}
+
+function sanitizeHeaders(headers) {
+  const safeHeaders = {};
+  let stripped = false;
+  if (headers && typeof headers === 'object') {
+    for (const [k, v] of Object.entries(headers)) {
+      if (SENSITIVE_HEADER_SET.has(String(k).toLowerCase())) {
+        if (v !== undefined && v !== null && v !== '') stripped = true;
+        continue;
+      }
+      if (typeof v === 'string') {
+        safeHeaders[k] = v;
+      }
+    }
+  }
+  return { safeHeaders, stripped };
+}
+
+function sanitizeBodyDeep(value) {
+  if (value === null || value === undefined) {
+    return { safeBody: null, stripped: false };
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      try {
+        const parsed = JSON.parse(value);
+        const nested = sanitizeBodyDeep(parsed);
+        return {
+          safeBody: nested.stripped ? JSON.stringify(nested.safeBody) : value,
+          stripped: nested.stripped,
+        };
+      } catch {
+        return { safeBody: value, stripped: false };
+      }
+    }
+    return { safeBody: value, stripped: false };
+  }
+  if (Array.isArray(value)) {
+    let stripped = false;
+    const out = value.map((entry) => {
+      const res = sanitizeBodyDeep(entry);
+      if (res.stripped) stripped = true;
+      return res.safeBody;
+    });
+    return { safeBody: out, stripped };
+  }
+  if (typeof value === 'object') {
+    let stripped = false;
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (SENSITIVE_BODY_SET.has(String(k).toLowerCase())) {
+        if (v !== undefined && v !== null && v !== '') stripped = true;
+        continue;
+      }
+      const nested = sanitizeBodyDeep(v);
+      if (nested.stripped) stripped = true;
+      out[k] = nested.safeBody;
+    }
+    return { safeBody: out, stripped };
+  }
+  return { safeBody: value, stripped: false };
+}
+
+function scrubPersistedRecord(item) {
+  const h = sanitizeHeaders(item.headers);
+  const b = sanitizeBodyDeep(item.body);
+  const mutated = h.stripped || b.stripped;
+  return {
+    mutated,
+    record: mutated
+      ? {
+        ...item,
+        headers: h.safeHeaders,
+        body: b.safeBody,
+        requiresPinReauth: Boolean(item.requiresPinReauth || h.stripped || b.stripped),
+      }
+      : item,
+  };
 }
 
 function readRaw(venueId) {
@@ -112,6 +223,11 @@ function extractMessage(json, fallback) {
   return fallback;
 }
 
+function extractCode(json) {
+  if (!json || typeof json !== 'object') return '';
+  return String(json.code || json.error?.code || '').trim().toUpperCase();
+}
+
 /**
  * Returns true when a caught error represents a network / offline failure
  * (rather than an AbortError or application logic bug).
@@ -134,12 +250,18 @@ export function isNetworkWriteError(err) {
 
 /**
  * Lists all non-expired pending actions for `venueId` in chronological order.
+ * Also scrubs any legacy credential fields on read so tokens never linger.
  */
 export function listPendingActions(venueId, nowMs = Date.now()) {
   if (venueId === null || venueId === undefined || String(venueId).trim() === '') return [];
   const raw = readRaw(venueId);
-  const valid = pruneValid(raw, nowMs).slice(-MAX_PENDING_ACTIONS);
-  if (valid.length !== raw.length) {
+  let mutated = false;
+  const valid = pruneValid(raw, nowMs).slice(-MAX_PENDING_ACTIONS).map((item) => {
+    const scrubbed = scrubPersistedRecord(item);
+    if (scrubbed.mutated) mutated = true;
+    return scrubbed.record;
+  });
+  if (valid.length !== raw.length || mutated) {
     writeRaw(venueId, valid);
   }
   return valid;
@@ -147,7 +269,8 @@ export function listPendingActions(venueId, nowMs = Date.now()) {
 
 /**
  * Stores a network-failed write action under `venueId` with its original
- * Idempotency-Key so manual retry cannot double-apply.
+ * Idempotency-Key so manual retry cannot double-apply. Strips all auth/override
+ * headers and PIN/override body keys prior to persistence.
  */
 export function enqueuePendingAction(venueId, {
   url,
@@ -156,6 +279,7 @@ export function enqueuePendingAction(venueId, {
   headers = {},
   idempotencyKey = '',
   label = 'Pending Action',
+  requiresPinReauth = false,
 } = {}) {
   if (venueId === null || venueId === undefined || String(venueId).trim() === '') return null;
   if (typeof url !== 'string' || !url.trim()) return null;
@@ -170,24 +294,19 @@ export function enqueuePendingAction(venueId, {
     return duplicate;
   }
 
-  const safeHeaders = {};
-  if (headers && typeof headers === 'object') {
-    for (const [k, v] of Object.entries(headers)) {
-      if (typeof v === 'string' && k.toLowerCase() !== 'authorization') {
-        safeHeaders[k] = v;
-      }
-    }
-  }
+  const headerSanitized = sanitizeHeaders(headers);
+  const bodySanitized = sanitizeBodyDeep(body === undefined ? null : body);
 
   const record = {
     id: generateId(),
     venueId: String(venueId).trim(),
     url: url.trim(),
     method: String(method || 'POST').toUpperCase(),
-    body: body === undefined ? null : body,
-    headers: safeHeaders,
+    body: bodySanitized.safeBody,
+    headers: headerSanitized.safeHeaders,
     idempotencyKey: trimmedKey,
     label: typeof label === 'string' && label.trim() ? label.trim().slice(0, 140) : 'Pending Action',
+    requiresPinReauth: Boolean(requiresPinReauth || headerSanitized.stripped || bodySanitized.stripped),
     createdAt: Date.now(),
     lastError: null,
   };
@@ -220,34 +339,76 @@ export function clearPendingActions(venueId) {
   emitChange(venueId, 0);
 }
 
+function updateItemLastError(venueId, itemId, errMsg) {
+  const updated = listPendingActions(venueId).map((entry) => (
+    entry.id === itemId ? { ...entry, lastError: errMsg } : entry
+  ));
+  writeRaw(venueId, updated);
+  emitChange(venueId, updated.length);
+}
+
 /**
  * Explicitly retries ONE queued action after a user tap.
  * Re-sends the EXACT original `Idempotency-Key` header (and preserves any
  * `idempotency_key` inside the JSON body) so the server deduplicates safely.
+ *
+ * Accepts either:
+ *   retryPendingAction(venueId, id, fetchImpl, options)
+ *   retryPendingAction(venueId, id, options)
+ * where `options` may pass ephemeral `extraHeaders` and `extraBody` (e.g. fresh
+ * Manager PIN re-authorization) that are NEVER written back to localStorage.
  */
-export async function retryPendingAction(venueId, id, fetchImpl = commanderFetch) {
+export async function retryPendingAction(venueId, id, fetchImplOrOptions = commanderFetch, maybeOptions = null) {
   const items = listPendingActions(venueId);
   const item = items.find((entry) => entry.id === id);
   if (!item) {
     return { ok: false, status: 404, error: 'Pending Action Not Found', item: null };
   }
 
+  let fetcher = commanderFetch;
+  let options = {};
+  if (typeof fetchImplOrOptions === 'function') {
+    fetcher = fetchImplOrOptions;
+    options = maybeOptions && typeof maybeOptions === 'object' ? maybeOptions : {};
+  } else if (fetchImplOrOptions && typeof fetchImplOrOptions === 'object') {
+    options = fetchImplOrOptions;
+    if (typeof options.fetchImpl === 'function') fetcher = options.fetchImpl;
+  }
+
+  const extraHeaders = options.extraHeaders && typeof options.extraHeaders === 'object' ? options.extraHeaders : {};
+  const extraBody = options.extraBody && typeof options.extraBody === 'object' ? options.extraBody : null;
+
   const headers = {
     'Content-Type': 'application/json',
     ...(item.headers && typeof item.headers === 'object' ? item.headers : {}),
+    ...extraHeaders,
     'Idempotency-Key': item.idempotencyKey,
   };
 
   let bodyPayload;
   if (item.body !== null && item.body !== undefined) {
     if (typeof item.body === 'string') {
-      bodyPayload = item.body;
+      if (extraBody) {
+        try {
+          const parsed = JSON.parse(item.body);
+          bodyPayload = JSON.stringify(parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+            ? { ...parsed, ...extraBody }
+            : parsed);
+        } catch {
+          bodyPayload = item.body;
+        }
+      } else {
+        bodyPayload = item.body;
+      }
+    } else if (typeof item.body === 'object' && !Array.isArray(item.body)) {
+      bodyPayload = JSON.stringify(extraBody ? { ...item.body, ...extraBody } : item.body);
     } else {
       bodyPayload = JSON.stringify(item.body);
     }
+  } else if (extraBody) {
+    bodyPayload = JSON.stringify(extraBody);
   }
 
-  const fetcher = typeof fetchImpl === 'function' ? fetchImpl : commanderFetch;
   try {
     const res = await fetcher(item.url, {
       method: item.method || 'POST',
@@ -259,22 +420,41 @@ export async function retryPendingAction(venueId, id, fetchImpl = commanderFetch
       removePendingAction(venueId, item.id);
       return { ok: true, status: res.status, json, item };
     }
+
+    const code = extractCode(json);
+    if (res.status === 409) {
+      const isAlreadyApplied = json?.replayed === true
+        || json?.data?.replayed === true
+        || ALREADY_APPLIED_409_CODES.has(code);
+      if (isAlreadyApplied) {
+        removePendingAction(venueId, item.id);
+        return { ok: true, resolvedReplay: true, status: 409, code, json, item };
+      }
+      const conflictMsg = extractMessage(json, 'Conflict While Syncing Action. Review Current State Before Retrying.');
+      updateItemLastError(venueId, item.id, conflictMsg);
+      return { ok: false, status: 409, conflict: true, code, error: conflictMsg, json, item };
+    }
+
+    if (res.status === 401) {
+      const authMsg = extractMessage(json, 'Staff Session Expired. Sign In Again Before Retrying.');
+      updateItemLastError(venueId, item.id, authMsg);
+      return { ok: false, status: 401, authExpired: true, code, error: authMsg, json, item };
+    }
+
+    if (res.status === 403) {
+      const forbidMsg = extractMessage(json, 'Insufficient Permissions To Retry. Re-Authorize With Manager PIN.');
+      updateItemLastError(venueId, item.id, forbidMsg);
+      return { ok: false, status: 403, forbidden: true, code, error: forbidMsg, json, item };
+    }
+
     const errMsg = extractMessage(json, `Retry Failed (${res.status})`);
-    const updated = listPendingActions(venueId).map((entry) => (
-      entry.id === item.id ? { ...entry, lastError: errMsg } : entry
-    ));
-    writeRaw(venueId, updated);
-    emitChange(venueId, updated.length);
-    return { ok: false, status: res.status, error: errMsg, json, item };
+    updateItemLastError(venueId, item.id, errMsg);
+    return { ok: false, status: res.status, code, error: errMsg, json, item };
   } catch (err) {
     const errMsg = isNetworkWriteError(err)
       ? 'Still Offline. Check Wi-Fi And Tap Retry Now.'
       : (err?.message || 'Retry Failed');
-    const updated = listPendingActions(venueId).map((entry) => (
-      entry.id === item.id ? { ...entry, lastError: errMsg } : entry
-    ));
-    writeRaw(venueId, updated);
-    emitChange(venueId, updated.length);
+    updateItemLastError(venueId, item.id, errMsg);
     return { ok: false, status: 0, error: errMsg, item };
   }
 }
@@ -284,6 +464,8 @@ export default {
   PENDING_ACTIONS_EVENT,
   MAX_PENDING_ACTIONS,
   PENDING_ACTION_TTL_MS,
+  SENSITIVE_HEADER_KEYS,
+  SENSITIVE_BODY_KEYS,
   isNetworkWriteError,
   listPendingActions,
   enqueuePendingAction,

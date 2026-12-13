@@ -27,7 +27,11 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, asNumber } from '../../../lib/commander/apiShape';
 import { cashTimeMinutes } from '../../../lib/commander/compRules';
 import { parseCardPayload } from '../../../lib/commander/nfcReader';
-import { autoPrintReceipt } from '../../../lib/commander/receiptTemplates';
+import {
+  autoPrintReceipt,
+  buildReceiptVerificationHtmlBlock,
+  resolveReceiptVerificationUrl,
+} from '../../../lib/commander/receiptTemplates';
 import { isSilentAutoPrintEnabled } from '../../../lib/commander/escposPrinter';
 import { KioskIcon } from './KioskChrome';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
@@ -234,6 +238,8 @@ export default function KioskCompRedemptionPanel({
     const safeName = escapeHtml(r.member_name || 'Member');
     const safeLabel = escapeHtml(r.redemption_label || 'Comp Voucher');
     const safeDate = escapeHtml(r.created_at ? new Date(r.created_at).toLocaleString() : new Date().toLocaleString());
+    const verifyUrl = resolveReceiptVerificationUrl(r);
+    const verifyHtml = buildReceiptVerificationHtmlBlock(r);
     const html = `<!DOCTYPE html>
 <html>
 <head>
@@ -263,6 +269,7 @@ export default function KioskCompRedemptionPanel({
   <div class="amt">$${Number(r.amount || 0).toFixed(2)}</div>
   <div class="divider"></div>
   <div class="row"><span>Remaining Comps:</span><strong>$${Number(r.new_balance || 0).toFixed(2)}</strong></div>
+  ${verifyHtml}
   <p class="center" style="font-size:10px;margin-top:12px;">Present This Voucher At Point Of Service.</p>
 </body>
 </html>`;
@@ -278,6 +285,7 @@ export default function KioskCompRedemptionPanel({
         { label: 'Remaining', value: `$${Number(r.new_balance || 0).toFixed(2)}` },
       ],
       total: `$${Number(r.amount || 0).toFixed(2)}`,
+      ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: 'Scan To Verify Voucher', verification_url: verifyUrl } : {}),
       footer: ['Present This Voucher At Point Of Service.', 'Smarter.Poker Club Commander'],
     }];
     await autoPrintReceipt({ html, thermalReceipts, title: 'Comp Redemption Voucher' });
