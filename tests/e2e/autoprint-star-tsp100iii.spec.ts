@@ -728,3 +728,60 @@ test('Print Station lets staff pick among 3 casino tournament receipt templates,
   await page.goto('/commander/downloads');
   await expect(page.getByTestId('downloads-print-bridge-badge')).toContainText('Print Bridge Connected (v1.1.6)');
 });
+
+test('Phase 6 Hardening: rejects invalid Desk Routing IP, reprints Audit Log on browser-only stations with *** REPRINT ***, and detects Desktop appVersion on Downloads', async ({ page, context, baseURL }) => {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
+  await installStaffSession(context, { withMockStarPrinter: false, withMockLanStarPrinter: false });
+
+  await context.addInitScript(() => {
+    (window as unknown as Record<string, unknown>).clubCommanderDesktop = { appVersion: '1.1.7' };
+  });
+
+  await context.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (url.origin === 'http://127.0.0.1:18100') return route.abort('connectionrefused');
+    if (url.pathname.startsWith('/api/')) {
+      const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+      if (path === '/print-jobs') return route.fulfill({ headers, json: { success: true, data: { jobs: [] } } });
+      if (path === '/desktop-release') {
+        return route.fulfill({
+          headers,
+          json: {
+            available: true,
+            release: { version: '1.1.7', publishedAt: '2026-12-13T00:00:00Z', platforms: { mac: [], windows: [], linux: [] } },
+          },
+        });
+      }
+      return route.fulfill({ headers, json: { success: true, data: {} } });
+    }
+    if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
+    if (url.origin !== origin) return route.abort('blockedbyclient');
+    return route.continue();
+  });
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/commander/print-station');
+
+  // 1. Invalid Desk Routing IP shows clear validation toast instead of silently wiping input
+  await page.locator('#desk-ip-cage').fill('192.168.999.999');
+  await page.getByTestId('save-desk-routing-btn').click();
+  await expect(page.getByText(/Enter A Valid Local Network IPv4 Address/i)).toBeVisible();
+  await expect(page.locator('#desk-ip-cage')).toHaveValue('192.168.999.999');
+
+  // 2. Browser-only sample print -> Audit Log entry -> 1-click Reprint works via fallback HTML with *** REPRINT ***
+  await page.getByTestId('print-sample-template-classic-casino').click();
+  await expect.poll(async () => page.evaluate(() => ((window as unknown as Record<string, unknown>).__commanderPrintFrames as string[]).length)).toBe(1);
+  await expect(page.getByTestId('print-audit-row').first()).toBeVisible();
+
+  await page.getByTestId('reprint-audit-btn').first().click();
+  await expect.poll(async () => page.evaluate(() => ((window as unknown as Record<string, unknown>).__commanderPrintFrames as string[]).length)).toBe(2);
+  const reprintHtml = await page.evaluate(() => ((window as unknown as Record<string, unknown>).__commanderPrintFrames as string[])[1] || '');
+  expect(reprintHtml).toContain('data-fallback-receipt="1"');
+  expect(reprintHtml).toContain('*** REPRINT ***');
+
+  // 3. Downloads page reads window.clubCommanderDesktop.appVersion -> displays Up To Date (1.1.7)
+  await page.goto('/commander/downloads');
+  await expect(page.locator('[data-desktop-runtime]')).toContainText('Up To Date (1.1.7)');
+});

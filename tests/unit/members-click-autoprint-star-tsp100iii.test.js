@@ -28,6 +28,8 @@ import {
   setSilentAutoPrintEnabled,
   isDesktopLanPrintingAvailable,
   isDesktopSilentPrintAvailable,
+  isValidPrivateLanIpv4,
+  clearPrintDedupeKey,
   discoverLanPrinters,
   connectLanPrinter,
   getSavedLanPrinter,
@@ -60,12 +62,18 @@ import {
   TOURNAMENT_RECEIPT_TEMPLATES,
   getReceiptLabels,
   buildBuyinReceiptHtml,
+  buildBuyinReceiptsHtml,
   buildBuyinThermalPayload,
   buildSampleTournamentReceipt,
+  buildThermalPayloadFallbackHtml,
   buildThermalReceiptsForJob,
   printHtml,
   autoPrintReceipt,
 } from '../../src/lib/commander/receiptTemplates.js';
+import {
+  buildThermalReceiptHtml,
+  autoPrintThermalReceipt,
+} from '../../src/components/commander/cashier/cashierUtils.js';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -678,7 +686,7 @@ describe('Source contracts: Members framed-box click & Universal Auto-Print Stan
   it('pages/commander/members.js opens /commander/members/[id] when clicking anywhere in desktop row or mobile card', () => {
     const src = read('pages/commander/members.js');
     expect(src).toContain('const openMemberProfile = useCallback');
-    expect(src).toContain('router.push(`/commander/members/${m.id}`)');
+    expect(src).toContain('router.push(`/commander/members/${encodeURIComponent(m.id)}`)');
     expect(src).toContain('data-member-row={m.id}');
     expect(src).toContain('data-member-card={m.id}');
     expect(src).toContain('onClick={() => openMemberProfile(m)}');
@@ -695,7 +703,7 @@ describe('Source contracts: Members framed-box click & Universal Auto-Print Stan
     expect(src).toContain("savedAuto !== 'off'");
     expect(src).toContain('tryReconnectThermalPrinter');
     expect(src).toContain('buildThermalReceiptsForJob');
-    expect(src).toContain('printReceiptsDirect');
+    expect(src).toContain('autoPrintReceipt');
     expect(src).toContain('discoverLanPrinters');
     expect(src).toContain('connectLanPrinter');
     expect(src).toContain('scan-lan-printers-btn');
@@ -710,6 +718,8 @@ describe('Source contracts: Members framed-box click & Universal Auto-Print Stan
     expect(read('pages/commander/td/[tournamentId]/results.js')).toContain('autoPrintReceipt');
     expect(read('pages/commander/td/[tournamentId]/reports.js')).toContain('autoPrintReceipt');
     expect(read('pages/commander/td/[tournamentId]/color-up.js')).toContain('autoPrintReceipt');
+    expect(read('pages/commander/td/[tournamentId]/chips.js')).toContain('autoPrintReceipt');
+    expect(read('pages/commander/td/[tournamentId]/chips.js')).not.toContain('printHtml(');
     expect(read('src/components/commander/tournaments/PayoutPaySheet.jsx')).toContain('autoPrintReceipt');
     expect(read('src/components/commander/tournaments/CagePayoutsCard.jsx')).toContain('autoPrintReceipt');
     expect(read('pages/commander/cashier.js')).toContain('autoPrintThermalReceipt');
@@ -988,5 +998,375 @@ describe('Phase 5: 3 Standard Casino Tournament Templates & Full Casino POS Prin
     } finally {
       delete window.clubCommanderLanPrinter;
     }
+  });
+});
+
+describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => {
+  let prevWindow;
+  let prevNavigator;
+  let prevFetch;
+
+  beforeEach(async () => {
+    prevWindow = globalThis.window;
+    prevNavigator = globalThis.navigator;
+    prevFetch = globalThis.fetch;
+    globalThis.window = { localStorage: createStorageMock() };
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      writable: true,
+      value: { userAgent: 'Mozilla/5.0' },
+    });
+    resetLocalPrintBridgeState();
+    resetPrintDedupeCache();
+    await disconnectThermalPrinter({ forgetLan: true });
+  });
+
+  afterEach(async () => {
+    await disconnectThermalPrinter({ forgetLan: true });
+    resetLocalPrintBridgeState();
+    resetPrintDedupeCache();
+    globalThis.window = prevWindow;
+    globalThis.fetch = prevFetch;
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      writable: true,
+      value: prevNavigator,
+    });
+  });
+
+  it('never throws SecurityError when window.localStorage getter throws on opaque/sandboxed origins', () => {
+    const throwingWindow = {};
+    Object.defineProperty(throwingWindow, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('Failed to read localStorage from opaque origin', 'SecurityError');
+      },
+    });
+    globalThis.window = throwingWindow;
+
+    expect(getTournamentReceiptTemplate()).toBe('classic-casino');
+    expect(getPosPrintSettings().paperWidth).toBe('80mm');
+    expect(getSavedLanPrinter()).toBeNull();
+    expect(isSilentAutoPrintEnabled()).toBe(true);
+
+    const sample = buildSampleTournamentReceipt({ templateId: 'championship-mspt' });
+    const { template_id: _omitted, ...sampleWithoutTemplate } = sample;
+    const payloadDefault = buildBuyinThermalPayload(sampleWithoutTemplate, 'CUSTOMER COPY');
+    expect(payloadDefault.templateId).toBe('classic-casino');
+    const payload = buildBuyinThermalPayload(sample, 'CUSTOMER COPY');
+    expect(payload.templateId).toBe('championship-mspt');
+    expect(() => buildBuyinReceiptHtml(sample, 'CUSTOMER COPY')).not.toThrow();
+    expect(() => buildStarGraphicReceipt(payload)).not.toThrow();
+    expect(() => buildThermalReceiptHtml({ id: 'tx-1', amount: 100, player_name: 'Alice' })).not.toThrow();
+  });
+
+  it('formats money with thousands commas, avoids duplicate copy labels, and localizes Spanish reprint/signature/QR captions', () => {
+    const sample = buildSampleTournamentReceipt({
+      venueName: 'FIREKEEPERS CASINO HOTEL',
+      templateId: 'championship-mspt',
+    });
+    const payloadEn = buildBuyinThermalPayload(
+      { ...sample, verification_url: '/commander/verify-receipt?t=v1.abc.def' },
+      'CUSTOMER COPY',
+      { templateId: 'championship-mspt', lang: 'en', isReprint: true }
+    );
+    expect(payloadEn.total).toBe('$ 1,110.00');
+    expect(payloadEn.copyLabel).toBe('CUSTOMER COPY');
+    expect(payloadEn.footer).toEqual([]);
+    expect(payloadEn.reprintBanner).toBe('*** REPRINT ***');
+    expect(payloadEn.signatureCaption).toBe('Floor / Player Initials');
+    expect(payloadEn.qrCaption).toBe('Scan To Verify Receipt');
+
+    const payloadEs = buildBuyinThermalPayload(
+      { ...sample, verification_url: '/commander/verify-receipt?t=v1.abc.def' },
+      'CUSTOMER COPY',
+      { templateId: 'championship-mspt', lang: 'es', isReprint: true }
+    );
+    expect(payloadEs.copyLabel).toBe('COPIA DEL CLIENTE');
+    expect(payloadEs.footer).toEqual([]);
+    expect(payloadEs.reprintBanner).toBe('*** REIMPRESIÓN ***');
+    expect(payloadEs.signatureCaption).toBe('Iniciales / Firma De Piso');
+    expect(payloadEs.qrCaption).toBe('Escanear Para Verificar Recibo');
+  });
+
+  it('renders Phase 5 casino fields and honors 58mm (32 cols) vs 80mm (42 cols) in buildEscPosReceipt', () => {
+    const sample = buildSampleTournamentReceipt({
+      venueName: 'FIREKEEPERS CASINO HOTEL',
+      templateId: 'championship-mspt',
+    });
+    const payload = buildBuyinThermalPayload(
+      { ...sample, is_alternate: true, alternate_number: '162', table_number: '', seat_number: '' },
+      'CUSTOMER COPY',
+      { templateId: 'championship-mspt', paperWidth: '58mm', lang: 'es', isReprint: true }
+    );
+    const bytes58 = buildEscPosReceipt(payload);
+    const text58 = new TextDecoder('latin1').decode(bytes58);
+    expect(text58).toContain('MSPT Main Event Championship');
+    expect(text58).toContain('Day 1A Flight');
+    expect(text58).toContain('162');
+    expect(text58).toContain('$ 1,110.00');
+    expect(text58).toContain('COPIA DEL CLIENTE');
+    expect(text58).toContain('--------------------------------');
+    expect(text58).not.toContain('------------------------------------------');
+
+    const payload80 = buildBuyinThermalPayload(sample, 'CUSTOMER COPY', { templateId: 'classic-casino', paperWidth: '80mm' });
+    const text80 = new TextDecoder('latin1').decode(buildEscPosReceipt(payload80));
+    expect(text80).toContain('------------------------------------------');
+  });
+
+  it('enforces strict RFC1918 private LAN IPv4 validation (rejects >255, leading zeros, .0/.255, non-RFC1918)', () => {
+    expect(isValidPrivateLanIpv4('192.168.0.80')).toBe(true);
+    expect(isValidPrivateLanIpv4('10.1.10.25')).toBe(true);
+    expect(isValidPrivateLanIpv4('172.16.0.1')).toBe(true);
+    expect(isValidPrivateLanIpv4('172.31.255.254')).toBe(true);
+
+    expect(isValidPrivateLanIpv4('192.168.999.999')).toBe(false);
+    expect(isValidPrivateLanIpv4('192.168.0.0')).toBe(false);
+    expect(isValidPrivateLanIpv4('192.168.0.255')).toBe(false);
+    expect(isValidPrivateLanIpv4('192.168.01.80')).toBe(false);
+    expect(isValidPrivateLanIpv4('172.15.0.1')).toBe(false);
+    expect(isValidPrivateLanIpv4('172.32.0.1')).toBe(false);
+    expect(isValidPrivateLanIpv4('127.0.0.1')).toBe(false);
+    expect(isValidPrivateLanIpv4('169.254.1.1')).toBe(false);
+    expect(isValidPrivateLanIpv4('8.8.8.8')).toBe(false);
+    expect(isValidPrivateLanIpv4('printer.local')).toBe(false);
+  });
+
+  it('clears dedupe key when a print attempt fails so immediate retry is never locked out for 5 seconds', async () => {
+    let shouldFail = true;
+    const rawCalls = [];
+    window.clubCommanderLanPrinter = {
+      discover: vi.fn(async () => ({ ok: true, printers: [] })),
+      probe: vi.fn(async (host, port = 9100) => ({
+        ok: true,
+        reachable: true,
+        printer: { host, port, name: 'Star TSP100III', protocol: 'star-graphic', isStarTsp100: true },
+      })),
+      printRaw: vi.fn(async (host, port, bytes) => {
+        rawCalls.push({ host, port, len: bytes.length, failed: shouldFail });
+        if (shouldFail) return { ok: false, printed: false, error: 'COVER_OPEN' };
+        return { ok: true, printed: true, bytesWritten: bytes.length, host, port };
+      }),
+    };
+
+    try {
+      await connectLanPrinter({ host: '192.168.0.80', port: 9100 });
+      const attempt1 = await autoPrintReceipt({
+        thermalReceipts: [{ venueName: 'Club', title: 'BUY-IN', lines: ['Player: Alice'] }],
+        title: 'Buy-In',
+        dedupeKey: 'retry-after-fail-1',
+      });
+      expect(attempt1.printed).toBe(false);
+
+      // Printer cover is closed -> immediate retry with the SAME dedupeKey MUST NOT be suppressed!
+      shouldFail = false;
+      const attempt2 = await autoPrintReceipt({
+        thermalReceipts: [{ venueName: 'Club', title: 'BUY-IN', lines: ['Player: Alice'] }],
+        title: 'Buy-In',
+        dedupeKey: 'retry-after-fail-1',
+      });
+      expect(attempt2.printed).toBe(true);
+      expect(attempt2.deduplicated).toBeFalsy();
+      expect(rawCalls.length).toBeGreaterThanOrEqual(2);
+
+      // Explicit clearPrintDedupeKey also clears an already-succeeded key cleanly
+      clearPrintDedupeKey('retry-after-fail-1');
+    } finally {
+      delete window.clubCommanderLanPrinter;
+    }
+  });
+
+  it('wires autoPrintThermalReceipt to Cage routing, Dual-Copy, Cash Drawer Kick (original only), 58mm HTML, and Reprint stamp', async () => {
+    setPosPrintSettings({
+      paperWidth: '58mm',
+      dualCopyCashier: true,
+      cashDrawerKickCashier: true,
+      rolePrinters: { cage: '192.168.0.81', tournament: '', floor: '' },
+    });
+    const rawCalls = [];
+    window.clubCommanderLanPrinter = {
+      discover: vi.fn(async () => ({ ok: true, printers: [] })),
+      probe: vi.fn(async (host, port = 9100) => ({
+        ok: true,
+        reachable: true,
+        printer: { host, port, name: 'Star TSP100III', protocol: 'star-graphic', isStarTsp100: true },
+      })),
+      printRaw: vi.fn(async (host, port, bytes, opts) => {
+        rawCalls.push({ host, port, len: bytes.length, openDrawer: Boolean(opts?.openDrawer) });
+        return { ok: true, printed: true, bytesWritten: bytes.length, host, port };
+      }),
+    };
+
+    try {
+      const tx = { id: 'tx-cage-99', type: 'buy_in', player_name: 'Bob Cage', amount: 500, payment_method: 'cash' };
+      const html58 = buildThermalReceiptHtml(tx, { venueName: 'Club', isReprint: true, copies: ['CUSTOMER COPY', 'HOUSE COPY'] });
+      expect(html58).toContain('size: 58mm auto');
+      expect(html58).toContain('*** REPRINT ***');
+      expect(html58).toContain('CUSTOMER COPY');
+      expect(html58).toContain('HOUSE COPY');
+
+      // Original print -> Cage desk IP, 2 copies, drawer kick ONLY on 2nd copy
+      const okOriginal = await autoPrintThermalReceipt(tx, { venueName: 'Club' });
+      expect(okOriginal).toBe(true);
+      expect(rawCalls).toHaveLength(2);
+      expect(rawCalls[0]).toMatchObject({ host: '192.168.0.81', openDrawer: false });
+      expect(rawCalls[1]).toMatchObject({ host: '192.168.0.81', openDrawer: true });
+
+      // Reprint from modal -> bypasses dedupe, prints 1 copy, NEVER kicks cash drawer!
+      const okReprint = await autoPrintThermalReceipt(tx, { venueName: 'Club', isReprint: true });
+      expect(okReprint).toBe(true);
+      expect(rawCalls).toHaveLength(3);
+      expect(rawCalls[2]).toMatchObject({ host: '192.168.0.81', openDrawer: false });
+    } finally {
+      delete window.clubCommanderLanPrinter;
+    }
+  });
+
+  it('expands dualCopyTournament for normal buy-ins (thermal + HTML) while disableDualCopy keeps sample prints single-copy', async () => {
+    setPosPrintSettings({ dualCopyTournament: true });
+    const sample = buildSampleTournamentReceipt({ templateId: 'classic-casino' });
+
+    const dualHtml = buildBuyinReceiptsHtml([sample]);
+    expect((dualHtml.match(/class="receipt\b/g) || []).length).toBe(2);
+    expect(dualHtml).toContain('CUSTOMER COPY');
+    expect(dualHtml).toContain('HOUSE COPY');
+
+    const rawCalls = [];
+    window.clubCommanderLanPrinter = {
+      discover: vi.fn(async () => ({ ok: true, printers: [] })),
+      probe: vi.fn(async (host, port = 9100) => ({
+        ok: true,
+        reachable: true,
+        printer: { host, port, name: 'Star TSP100III', protocol: 'star-graphic', isStarTsp100: true },
+      })),
+      printRaw: vi.fn(async (host, port, bytes) => {
+        rawCalls.push({ host, port, len: bytes.length });
+        return { ok: true, printed: true, bytesWritten: bytes.length, host, port };
+      }),
+    };
+
+    try {
+      await connectLanPrinter({ host: '192.168.0.80', port: 9100 });
+
+      // Normal tournament buy-in -> 2 copies!
+      await autoPrintReceipt({
+        html: buildBuyinReceiptHtml(sample, 'CUSTOMER COPY'),
+        thermalReceipts: [buildBuyinThermalPayload(sample, 'CUSTOMER COPY')],
+        title: 'Buy-In',
+        role: 'tournament',
+        receiptKind: 'buyin',
+      });
+      expect(rawCalls).toHaveLength(2);
+
+      // Sample print with disableDualCopy: true -> 1 copy only!
+      await autoPrintReceipt({
+        html: buildBuyinReceiptHtml(sample, 'CUSTOMER COPY'),
+        thermalReceipts: [buildBuyinThermalPayload(sample, 'CUSTOMER COPY')],
+        title: 'Sample',
+        role: 'tournament',
+        receiptKind: 'buyin',
+        disableDualCopy: true,
+      });
+      expect(rawCalls).toHaveLength(3);
+    } finally {
+      delete window.clubCommanderLanPrinter;
+    }
+  });
+
+  it('probes localhost companion bridge on fresh browser tabs for role-routed LAN prints AND HTML-only Desktop Silent prints (with pageSizeMicrons)', async () => {
+    setPosPrintSettings({ rolePrinters: { cage: '192.168.0.88', tournament: '', floor: '' } });
+    const bridgeRequests = [];
+    globalThis.fetch = vi.fn(async (url, init) => {
+      const u = String(url);
+      const body = init?.body ? JSON.parse(init.body) : null;
+      bridgeRequests.push({ url: u, body });
+      if (u.endsWith('/health')) {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            service: 'club-commander-print-bridge',
+            version: '1.1.7',
+            capabilities: { lanDiscovery: true, rawTcp9100: true, silentOsPrint: true, silentPrintPageSize: true },
+          }),
+        };
+      }
+      if (u.endsWith('/print-raw')) {
+        return { ok: true, json: async () => ({ ok: true, printed: true, bytesWritten: 512, host: body.host, port: body.port }) };
+      }
+      if (u.endsWith('/system-printers')) {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            printers: [{ name: 'Star_TSP100IIIW', isDefault: true, isStarTsp100: true, isThermalReceiptPrinter: true }],
+          }),
+        };
+      }
+      if (u.endsWith('/print-silent')) {
+        return { ok: true, json: async () => ({ ok: true, printed: true, deviceName: 'Star_TSP100IIIW' }) };
+      }
+      return { ok: false, status: 404, json: async () => ({ ok: false }) };
+    });
+
+    // 1. Role-routed LAN print on a brand-new tab (before probeLocalPrintBridge was ever called)
+    const lanRes = await printReceiptsDirect(
+      [{ venueName: 'Club', title: 'CAGE', lines: ['Test'] }],
+      { role: 'cage' }
+    );
+    expect(lanRes.printed).toBe(true);
+    expect(bridgeRequests.some((r) => r.url.endsWith('/health'))).toBe(true);
+    expect(bridgeRequests.some((r) => r.url.endsWith('/print-raw') && r.body?.host === '192.168.0.88')).toBe(true);
+
+    // 2. HTML-only print on a brand-new tab probes bridge and forwards pageSizeMicrons
+    resetLocalPrintBridgeState();
+    const silentRes = await autoPrintReceipt({
+      html: '<html><body><div class="card">CR80</div></body></html>',
+      thermalReceipts: null,
+      title: 'Member Card',
+    });
+    expect(silentRes.printed).toBe(true);
+    expect(silentRes.method).toBe('desktop-silent');
+
+    const directSilent = await printHtmlSilentlyViaDesktop('<html><body>CR80</body></html>', {
+      pageSizeMicrons: { width: 85600, height: 53980 },
+      copies: 2,
+    });
+    expect(directSilent.printed).toBe(true);
+    const silentCall = bridgeRequests.findLast((r) => r.url.endsWith('/print-silent'));
+    expect(silentCall.body.pageSizeMicrons).toEqual({ width: 85600, height: 53980 });
+    expect(silentCall.body.copies).toBe(2);
+  });
+
+  it('buildThermalPayloadFallbackHtml generates plain black-on-white reprint HTML for Audit Log & Failed Queue', () => {
+    const sample = buildSampleTournamentReceipt({ templateId: 'championship-mspt' });
+    const payload = buildBuyinThermalPayload(
+      { ...sample, is_alternate: true, alternate_number: '162', table_number: '', seat_number: '' },
+      'CUSTOMER COPY',
+      { templateId: 'championship-mspt', lang: 'es', isReprint: true }
+    );
+    const html = buildThermalPayloadFallbackHtml(payload, { isReprint: true });
+    expect(html).toContain('data-fallback-receipt="1"');
+    expect(html).toContain('*** REIMPRESIÓN ***');
+    expect(html).toContain('162');
+    expect(html).toContain('$ 1,110.00');
+    expect(html).toContain('COPIA DEL CLIENTE');
+    // Plain print law: no dark backgrounds or gradients
+    expect(html).not.toMatch(/background\s*:\s*(#0|#1|#2|black|navy|linear-gradient)/i);
+  });
+
+  it('hardens screen wiring across downloads, print-station, POS controls, modals, TD screens, comps, and time-billing', () => {
+    expect(read('pages/commander/downloads.js')).toContain('window.clubCommanderDesktop?.appVersion');
+    expect(read('src/components/commander/print/PrintStationPosControls.jsx')).toContain('buildThermalPayloadFallbackHtml');
+    expect(read('src/components/commander/print/PrintStationPosControls.jsx')).toContain('isValidPrivateLanIpv4');
+    expect(read('src/components/commander/print/PrintStationPosControls.jsx')).toContain('disableDualCopy: true');
+    expect(read('src/components/commander/cashier/ThermalReceiptModal.jsx')).toContain('isReprint: true');
+    expect(read('src/components/commander/members/AddMemberModal.jsx')).toContain('isReprint: true');
+    expect(read('src/components/commander/td/TdQrActionBar.jsx')).toContain("buildBuyinReceiptHtml(receiptData, 'PLAYER COPY', { isReprint: true })");
+    expect(read('pages/commander/td/[tournamentId]/tables.js')).toContain("role: 'floor'");
+    expect(read('pages/commander/td/[tournamentId]/register.js')).toContain("receiptKind: 'seat_ticket'");
+    expect(read('pages/commander/time-billing.js')).toContain("role: 'cage'");
+    expect(read('src/components/commander/comps/tabs/compsPrint.js')).toContain('openDrawer: false');
+    expect(read('src/lib/commander/memberCardPrint.js')).toContain("role: 'cage'");
   });
 });

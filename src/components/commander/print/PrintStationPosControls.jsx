@@ -24,6 +24,7 @@ import {
   buildBuyinReceiptHtml,
   buildBuyinThermalPayload,
   buildSampleTournamentReceipt,
+  buildThermalPayloadFallbackHtml,
   autoPrintReceipt,
 } from '../../../lib/commander/receiptTemplates';
 import {
@@ -31,6 +32,7 @@ import {
   setTournamentReceiptTemplate,
   getPosPrintSettings,
   setPosPrintSettings,
+  isValidPrivateLanIpv4,
   getPrintHistory,
   clearPrintHistory,
   getFailedPrintQueue,
@@ -214,6 +216,13 @@ export default function PrintStationPosControls({
       if (!snapshot) return;
       setSelectedTemplate(snapshot.templateId);
       setPosSettingsState(snapshot.settings);
+      if (snapshot.settings?.rolePrinters) {
+        setRoleDraft({
+          cage: snapshot.settings.rolePrinters.cage || '',
+          tournament: snapshot.settings.rolePrinters.tournament || '',
+          floor: snapshot.settings.rolePrinters.floor || '',
+        });
+      }
       setPrintHistory(snapshot.history || []);
       setFailedQueue(snapshot.failedQueue || []);
       setBridgeMeta(getLocalPrintBridgeInfo());
@@ -267,8 +276,9 @@ export default function PrintStationPosControls({
         role: 'tournament',
         receiptKind: 'buyin',
         playerName: sample.player_name,
-        amount: '$265.00',
+        amount: templateId === 'championship-mspt' ? '$ 1,110.00' : '$ 265.00',
         forceDirect: true,
+        disableDualCopy: true,
       });
       setPrintHistory(getPrintHistory());
       setFailedQueue(getFailedPrintQueue());
@@ -301,7 +311,9 @@ export default function PrintStationPosControls({
           role: 'tournament',
           receiptKind: 'buyin',
           playerName: sample.player_name,
+          amount: tpl.id === 'championship-mspt' ? '$ 1,110.00' : '$ 265.00',
           forceDirect: true,
+          disableDualCopy: true,
         });
         if (res?.printed) printedCount += 1;
       }
@@ -354,7 +366,27 @@ export default function PrintStationPosControls({
   };
 
   const handleSaveDeskRouting = () => {
-    const next = setPosPrintSettings({ rolePrinters: roleDraft });
+    const entries = [
+      { key: 'cage', label: 'Cage Desk IP', value: String(roleDraft.cage || '').trim() },
+      { key: 'tournament', label: 'Tournament Desk IP', value: String(roleDraft.tournament || '').trim() },
+      { key: 'floor', label: 'Floor Desk IP', value: String(roleDraft.floor || '').trim() },
+    ];
+    for (const item of entries) {
+      if (item.value && !isValidPrivateLanIpv4(item.value)) {
+        onToast?.({
+          type: 'error',
+          text: `${item.label}: Enter A Valid Local Network IPv4 Address (e.g. 192.168.0.80) Or Leave Blank.`,
+        });
+        return;
+      }
+    }
+    const next = setPosPrintSettings({
+      rolePrinters: {
+        cage: entries[0].value,
+        tournament: entries[1].value,
+        floor: entries[2].value,
+      },
+    });
     setPosSettingsState(next);
     setRoleDraft({ ...next.rolePrinters });
     onToast?.({ type: 'success', text: 'Desk Printer Routing Saved.' });
@@ -381,9 +413,19 @@ export default function PrintStationPosControls({
       onToast?.({ type: 'error', text: 'Reprint Payload Unavailable For This Entry.' });
       return;
     }
+    const reprintPayload = { ...row.receiptPayload, isReprint: true };
+    const reprintTitle = `Reprint - ${row.title}`;
+    const fallbackHtml = buildThermalPayloadFallbackHtml(reprintPayload, {
+      title: reprintTitle,
+      isReprint: true,
+    });
+    const derivedRole = row.kind === 'cashier' ? 'cage' : (row.kind === 'buyin' ? 'tournament' : '');
     const res = await autoPrintReceipt({
-      thermalReceipts: [{ ...row.receiptPayload, isReprint: true }],
-      title: `Reprint - ${row.title}`,
+      html: fallbackHtml,
+      thermalReceipts: [reprintPayload],
+      title: reprintTitle,
+      role: derivedRole,
+      receiptKind: row.kind || '',
       playerName: row.playerName || '',
       amount: row.amount || '',
       isReprint: true,
@@ -397,8 +439,14 @@ export default function PrintStationPosControls({
   };
 
   const handleRetryFailedRow = async (item) => {
+    const fallbackHtml = item.html || (item.receiptPayload
+      ? buildThermalPayloadFallbackHtml(item.receiptPayload, {
+          title: item.title || 'Retry Receipt',
+          isReprint: true,
+        })
+      : '');
     const res = await autoPrintReceipt({
-      html: item.html || '',
+      html: fallbackHtml,
       thermalReceipts: item.receiptPayload ? [item.receiptPayload] : null,
       title: item.title || 'Retry Receipt',
       role: item.role || '',

@@ -67,7 +67,7 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
   const receiptRef = merged.id ? String(merged.id).slice(0, 8).toUpperCase() : null;
 
   const handlePrint = async () => {
-    const ok = await autoPrintThermalReceipt(merged, { venueName });
+    const ok = await autoPrintThermalReceipt(merged, { venueName, isReprint: true });
     if (!ok && onPrintBlocked) {
       onPrintBlocked();
     }

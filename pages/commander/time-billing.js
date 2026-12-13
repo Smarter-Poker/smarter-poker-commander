@@ -736,7 +736,16 @@ export default function TimeBilling() {
       footer: [isPayment ? 'AMOUNT PAID' : 'AMOUNT DUE', 'Club Commander'],
     }];
 
-    const res = await autoPrintReceipt({ html, thermalReceipts, title: 'Time Billing Receipt' });
+    const res = await autoPrintReceipt({
+      html,
+      thermalReceipts,
+      title: 'Time Billing Receipt',
+      role: 'cage',
+      receiptKind: 'cashier',
+      openDrawer: isPayment ? undefined : false,
+      playerName: receipt.player_name || '',
+      amount: `$${amountVal.toFixed(2)}`,
+    });
     if (!res.printed) {
       setToast({ type: 'error', text: 'Could Not Auto-Print Receipt. Check Printer Settings.' });
     }

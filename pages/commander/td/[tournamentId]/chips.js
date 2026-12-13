@@ -273,7 +273,7 @@ export default function TDChipCounts() {
     const targets = Array.isArray(playerList) ? playerList : [playerList].filter(Boolean);
     if (targets.length === 0) return;
     try {
-      const { buildBagTagsHtml, printHtml } = await import('../../../../src/lib/commander/receiptTemplates');
+      const { buildBagTagsHtml, buildThermalReceiptsForJob, autoPrintReceipt } = await import('../../../../src/lib/commander/receiptTemplates');
       const nowIso = new Date().toISOString();
       const receipts = targets.map((p) => {
         const parsed = parsedValue(p);
@@ -296,9 +296,25 @@ export default function TDChipCounts() {
           timestamp: nowIso,
         };
       });
-      const html = buildBagTagsHtml(receipts, { title: `Chip Bag Tags - ${floor?.tournament?.name || 'Tournament'}` });
-      printHtml(html, { title: 'Chip Bag Tags' });
-      playScanTone('success');
+      const title = `Chip Bag Tags - ${floor?.tournament?.name || 'Tournament'}`;
+      const html = buildBagTagsHtml(receipts, { title });
+      const thermalReceipts = buildThermalReceiptsForJob(
+        { job_type: 'custom', payload: { receipts } },
+        { venueName: floor?.tournament?.venue_name || 'Club Commander' }
+      );
+      const res = await autoPrintReceipt({
+        html,
+        thermalReceipts,
+        title: 'Chip Bag Tags',
+        role: 'tournament',
+        receiptKind: 'bag_tag',
+        playerName: targets.length === 1 ? (targets[0]?.player_name || '') : `${targets.length} Players`,
+      });
+      if (res?.printed) {
+        playScanTone('success');
+      } else {
+        setScanNotice('Could Not Print Bag Tag Labels');
+      }
     } catch {
       setScanNotice('Could Not Print Bag Tag Labels');
     }
