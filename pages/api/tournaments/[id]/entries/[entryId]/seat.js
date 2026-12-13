@@ -12,7 +12,7 @@ import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 import { seatConflictResponse } from '../../../../../../src/lib/commander/dbErrors';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
-import { LIVE_SEAT_STATUSES } from '../../../../../../src/lib/commander/tournamentSeating';
+import { LIVE_SEAT_STATUSES, rejectChangedDestination } from '../../../../../../src/lib/commander/tournamentSeating';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 
 import { seatHasChanged, matchEntrySnapshot, rejectChangedEntry } from '../../../../../../src/lib/commander/tournamentTicket';
@@ -52,7 +52,7 @@ export default async function handler(req, res) {
 
       const { data: tournament, error: tournamentErr } = await getSupabase()
         .from('commander_tournaments')
-        .select('id, venue_id, starting_chips')
+        .select('id, venue_id, starting_chips, status')
         .eq('id', tournamentId)
         .maybeSingle();
       if (tournamentErr) {
@@ -93,6 +93,7 @@ export default async function handler(req, res) {
       if (expectedMoveId !== undefined && (expectedMoveId !== entry.metadata?.last_move_id ||
           req.body?.expected_status !== entry.status)) return rejectChangedEntry(res);
       if (seatHasChanged(entry, req.body?.expected_seat)) return rejectChangedEntry(res, entry);
+      if (await rejectChangedDestination(getSupabase(), res, tournament, req.body?.expected_table_id, tableNum, seatNum)) return;
 
       // Only live entries hold seats. Without this an eliminated or cancelled
       // player could be given a live seat that the floor then could not fill.

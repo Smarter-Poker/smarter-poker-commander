@@ -341,6 +341,13 @@ test('Dealer Rotation stays in a locked bottom frame and Waiting List joins sit 
       );
       if (name === 'clock-display') {
         await expect(page.locator('[data-clock-qr-panel] svg')).toHaveAttribute('data-qr-grid-ready', 'true');
+        // QR rasterization and the footer's ResizeObserver finish on different
+        // frames. Measure only after the fitted panel width reaches the footer.
+        // Keep the independent sub-2px centering check below at both resolutions.
+        await expect.poll(() => page.locator('[data-clock-qr-panel]').evaluate(panel => {
+          const style = getComputedStyle(panel);
+          return style.getPropertyValue('--clock-qr-width').trim() === style.width;
+        }), { message: 'Footer column tracks the fitted Live Updates panel' }).toBe(true);
       }
 
       const geom = await page.evaluate(() => {

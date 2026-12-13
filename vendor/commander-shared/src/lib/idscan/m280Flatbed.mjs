@@ -21,6 +21,9 @@
  * Pure ESM and zero external dependencies.
  */
 
+import { parseMrz } from './mrz.mjs';
+import { assessPortraitImageQuality } from './ephemeralIdImage.mjs';
+
 export const M280_USB_VENDOR_ID = 0x28A6;
 export const M280_USB_PRODUCT_IDS = Object.freeze([0x0282, 0x0280]);
 export const M280_USB_FILTERS = Object.freeze([
@@ -405,11 +408,38 @@ export function buildEnhancedFlatbedCanvas(
  * Never overwrites a populated field from the primary pass, and recomputes `ok`
  * using the exact AAMVA face-identity threshold (DOB + last name or ID number).
  */
+const FLATBED_PORTRAIT_REGION = Object.freeze({
+    xRatio: 0.03,
+    yRatio: 0.16,
+    wRatio: 0.30,
+    hRatio: 0.66,
+});
+
 export function mergeFlatbedFaceResults(...results) {
     const valid = results.filter((r) => r && typeof r === 'object' && r.fields && typeof r.fields === 'object');
     if (!valid.length) {
         return { ok: false, fields: {}, meta: { source: 'face' }, confidence: 0 };
     }
+
+    // Check-digit-validated MRZ (passport / TD1 travel ID) is authoritative over
+    // heuristic VIZ passes that only see part of the card face.
+    const mrzHit = valid.find((r) => r.ok && r.meta && r.meta.source === 'mrz');
+    if (mrzHit) {
+        const meta = { ...mrzHit.meta };
+        for (const r of valid) {
+            if (r === mrzHit || !r.meta || typeof r.meta !== 'object') continue;
+            if ((meta.engineConfidence === null || meta.engineConfidence === undefined) && Number.isFinite(r.meta.engineConfidence)) {
+                meta.engineConfidence = r.meta.engineConfidence;
+            }
+        }
+        return {
+            ok: true,
+            fields: { ...mrzHit.fields },
+            meta,
+            confidence: Number.isFinite(mrzHit.confidence) ? mrzHit.confidence : 100,
+        };
+    }
+
     const mergedFields = {};
     const bestMeta = { source: 'face' };
     let maxConfidence = 0;
@@ -471,7 +501,7 @@ export async function decodeM280FlatbedFrame(
         rawFrame.info || DEFAULT_M280_IMAGE_INFO,
     );
     if (!rendered) {
-        return { ok: false, reason: 'no-canvas' };
+        return { ok: false, detectedSide: 'unknown', reason: 'no-canvas' };
     }
 
     const tempCanvases = [];
@@ -499,14 +529,37 @@ export async function decodeM280FlatbedFrame(
                     return {
                         ok: true,
                         mode: 'barcode',
+                        detectedSide: 'back',
                         fields: parsed.fields,
                         meta: parsed.meta || {},
+                    };
+                }
+                const mrzFromCode = parseMrz(pdfResult.value);
+                if (mrzFromCode && mrzFromCode.ok && Object.keys(mrzFromCode.fields).length) {
+                    const portraitQuality = assessPortraitImageQuality(rendered.croppedCanvas, FLATBED_PORTRAIT_REGION);
+                    return {
+                        ok: true,
+                        mode: 'face',
+                        detectedSide: 'passport',
+                        orientation: 'upright',
+                        fields: mrzFromCode.fields,
+                        meta: mrzFromCode.meta || {},
+                        confidence: mrzFromCode.confidence,
+                        portraitQuality,
                     };
                 }
             }
         }
 
         if (typeof readLicenceFace === 'function' && (!hasFaceReader || hasFaceReader())) {
+            const extractMrzFallback = (res) => {
+                if (!res || typeof res !== 'object') return null;
+                const raw = typeof res.rawText === 'string' ? res.rawText : (typeof res.text === 'string' ? res.text : '');
+                if (!raw) return null;
+                const mrz = parseMrz(raw);
+                return mrz.ok ? mrz : null;
+            };
+
             const readOrientation = async (baseCanvas, enhancedFullCanvas) => {
                 const rightZone2x = track(
                     buildEnhancedFlatbedCanvas(baseCanvas, {
@@ -524,7 +577,12 @@ export async function decodeM280FlatbedFrame(
                     ? await readLicenceFace(rightZone2x, { psm: '6' })
                     : null;
                 const passFull = await readLicenceFace(fullEnhanced || baseCanvas, { psm: '3' });
-                let merged = mergeFlatbedFaceResults(passRight, passFull);
+                let merged = mergeFlatbedFaceResults(
+                    passRight,
+                    passFull,
+                    extractMrzFallback(passFull),
+                    extractMrzFallback(passRight),
+                );
 
                 const hasParsedFaceFields = (res) => Boolean(
                     res
@@ -553,7 +611,7 @@ export async function decodeM280FlatbedFrame(
                     );
                     if (redInkZone2x) {
                         const passRedInk = await readLicenceFace(redInkZone2x, { psm: '6' });
-                        merged = mergeFlatbedFaceResults(merged, passRedInk);
+                        merged = mergeFlatbedFaceResults(merged, passRedInk, extractMrzFallback(passRedInk));
                     }
                 }
 
@@ -562,30 +620,44 @@ export async function decodeM280FlatbedFrame(
 
             const upright = await readOrientation(rendered.croppedCanvas, full2x);
             if (upright.ok && Object.keys(upright.fields).length) {
+                const isPassport = Boolean(
+                    (upright.meta && upright.meta.source === 'mrz')
+                    || upright.fields.id_type === 'passport',
+                );
+                const portraitQuality = assessPortraitImageQuality(rendered.croppedCanvas, FLATBED_PORTRAIT_REGION);
                 return {
                     ok: true,
                     mode: 'face',
+                    detectedSide: isPassport ? 'passport' : 'front',
                     orientation: 'upright',
                     fields: upright.fields,
                     meta: upright.meta || {},
                     confidence: upright.confidence,
+                    portraitQuality,
                 };
             }
 
             const flipped = await readOrientation(rendered.rotated180Canvas, null);
             if (flipped.ok && Object.keys(flipped.fields).length) {
+                const isPassport = Boolean(
+                    (flipped.meta && flipped.meta.source === 'mrz')
+                    || flipped.fields.id_type === 'passport',
+                );
+                const portraitQuality = assessPortraitImageQuality(rendered.rotated180Canvas, FLATBED_PORTRAIT_REGION);
                 return {
                     ok: true,
                     mode: 'face',
+                    detectedSide: isPassport ? 'passport' : 'front',
                     orientation: 'rotated180',
                     fields: flipped.fields,
                     meta: flipped.meta || {},
                     confidence: flipped.confidence,
+                    portraitQuality,
                 };
             }
         }
 
-        return { ok: false, reason: 'no-id-detected' };
+        return { ok: false, detectedSide: 'unknown', reason: 'no-id-detected' };
     } finally {
         for (const c of tempCanvases) {
             try { c.width = 0; c.height = 0; } catch (_err) { /* ignore */ }

@@ -51,6 +51,12 @@ export const REDACTED_MEMBER_FIELDS = Object.freeze([
   'id_front_storage_path',
   'id_back_storage_path',
   'id_images_captured_at',
+  'waiver_signed_at',
+  'waiver_version',
+  'waiver_signer_name',
+  'waiver_signature_storage_path',
+  'id_exception_reason',
+  'id_exception_approved_by',
   'photo_url',
   'qr_code',
   'previous_qr_codes',
@@ -181,7 +187,7 @@ export default async function handler(req, res) {
 
     let { data: member, error: memberErr } = await supabase
       .from('commander_members')
-      .select('id, venue_id, member_number, first_name, last_name, email, phone, address, date_of_birth, id_type, id_number, id_state, id_expiry, id_front_storage_path, id_back_storage_path, id_images_captured_at, photo_url, qr_code, previous_qr_codes, notes, membership_status, membership_active')
+      .select('id, venue_id, member_number, first_name, last_name, email, phone, address, date_of_birth, id_type, id_number, id_state, id_expiry, id_front_storage_path, id_back_storage_path, id_images_captured_at, waiver_signed_at, waiver_version, waiver_signer_name, waiver_signature_storage_path, id_exception_reason, id_exception_approved_by, photo_url, qr_code, previous_qr_codes, notes, membership_status, membership_active')
       .eq('id', memberId)
       .maybeSingle();
 
@@ -241,13 +247,15 @@ export default async function handler(req, res) {
     };
     const { tombstoneSha256, tombstoneSignature } = signTombstonePayload(tombstoneCore, signingSecret);
 
-    // Delete private ID images from Storage BEFORE redacting the DB row and
-    // signing the tombstone. Storage deletion is idempotent on retry; failing
-    // closed here guarantees we never attest erasure while raw ID images remain
-    // orphaned behind a 409 ALREADY_ERASED tombstone.
-    const idImagePaths = [member.id_front_storage_path, member.id_back_storage_path].filter(
-      (p) => isMemberIdObjectPathForVenue(p, venueId, member.id)
-    );
+    // Delete private ID images & waiver signature from Storage BEFORE redacting
+    // the DB row and signing the tombstone. Storage deletion is idempotent on
+    // retry; failing closed here guarantees we never attest erasure while raw
+    // ID images or signatures remain orphaned behind a 409 ALREADY_ERASED tombstone.
+    const idImagePaths = [
+      member.id_front_storage_path,
+      member.id_back_storage_path,
+      member.waiver_signature_storage_path,
+    ].filter((p) => isMemberIdObjectPathForVenue(p, venueId, member.id));
     if (idImagePaths.length > 0 && supabase?.storage && typeof supabase.storage.from === 'function') {
       const rmRes = await removeMemberIdImages(supabase, idImagePaths);
       if (rmRes.error) {
@@ -261,6 +269,46 @@ export default async function handler(req, res) {
           error: {
             code: 'STORAGE_ERASURE_FAILED',
             message: 'Could Not Erase Stored Member ID Images; No Tombstone Was Written',
+          },
+        });
+      }
+    }
+
+    // Delete any lobby self-pre-fill records for this member's email/phone
+    // BEFORE redacting the DB row and writing the tombstone (fail closed so
+    // transient pre-fill PII never survives lawful erasure).
+    const prefillEmail = typeof member.email === 'string' ? member.email.trim().toLowerCase() : '';
+    const prefillPhone = typeof member.phone === 'string' ? member.phone.trim() : '';
+    if (prefillEmail) {
+      const { error: prefillEmailErr } = await supabase
+        .from('commander_member_prefills')
+        .delete()
+        .eq('venue_id', venueId)
+        .ilike('email', prefillEmail.replace(/[\\%_]/g, '\\$&'));
+      if (prefillEmailErr) {
+        console.error('[compliance/lawful-erasure] prefill email purge failed:', prefillEmailErr.message || prefillEmailErr);
+        return res.status(500).json({
+          success: false,
+          error: {
+            code: 'PREFILL_ERASURE_FAILED',
+            message: 'Could Not Erase Member Pre-Fill Records; No Tombstone Was Written',
+          },
+        });
+      }
+    }
+    if (prefillPhone) {
+      const { error: prefillPhoneErr } = await supabase
+        .from('commander_member_prefills')
+        .delete()
+        .eq('venue_id', venueId)
+        .eq('phone', prefillPhone);
+      if (prefillPhoneErr) {
+        console.error('[compliance/lawful-erasure] prefill phone purge failed:', prefillPhoneErr.message || prefillPhoneErr);
+        return res.status(500).json({
+          success: false,
+          error: {
+            code: 'PREFILL_ERASURE_FAILED',
+            message: 'Could Not Erase Member Pre-Fill Records; No Tombstone Was Written',
           },
         });
       }
@@ -373,6 +421,12 @@ export default async function handler(req, res) {
       id_front_storage_path: null,
       id_back_storage_path: null,
       id_images_captured_at: null,
+      waiver_signed_at: null,
+      waiver_version: null,
+      waiver_signer_name: null,
+      waiver_signature_storage_path: null,
+      id_exception_reason: null,
+      id_exception_approved_by: null,
       photo_url: null,
       qr_code: null,
       previous_qr_codes: [],
