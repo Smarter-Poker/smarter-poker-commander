@@ -189,20 +189,26 @@ export function storeCommanderSession({ subscription, staff_session, user, remem
   if (subscription.venue_id !== undefined && subscription.venue_id !== null) {
     lsSet('commander_active_venue_id', String(subscription.venue_id));
   }
-  if (typeof security_gate_enabled === 'boolean') {
-    lsSet('commander_security_gate', security_gate_enabled === false ? 'off' : 'on');
-  } else if (
+  const venueChanged =
     previous.venue_id !== undefined &&
     previous.venue_id !== null &&
     staffSession.venue_id !== undefined &&
     staffSession.venue_id !== null &&
-    String(previous.venue_id) !== String(staffSession.venue_id)
-  ) {
+    String(previous.venue_id) !== String(staffSession.venue_id);
+
+  if (typeof security_gate_enabled === 'boolean') {
+    lsSet('commander_security_gate', security_gate_enabled === false ? 'off' : 'on');
+  } else if (venueChanged) {
     lsRemove('commander_security_gate');
   }
   try {
     sessionStorage.removeItem('commander_accounts_cache');
     sessionStorage.removeItem('commander_accounts_v2_cache');
+    if (venueChanged) {
+      for (const k of Object.keys(sessionStorage || {})) {
+        if (k.startsWith('pin_unlock_')) sessionStorage.removeItem(k);
+      }
+    }
   } catch { /* ignore */ }
 
   return staffSession;

@@ -48,6 +48,8 @@ describe('CommanderLayout never flashes the PIN gate on SSR or navigation', () =
     expect(layoutSrc).toMatch(/gateStatus === ['"]blocked['"] && \(/);
     expect(layoutSrc).toMatch(/gateStatus !== ['"]allowed['"] \? null : \(/);
     expect(layoutSrc).toMatch(/useIsomorphicLayoutEffect/);
+    expect(layoutSrc).toMatch(/if \(verdict\.status === 'checking'\) blockRoute\(\);/);
+    expect(layoutSrc).toMatch(/!cancelled && verdict\.status === 'checking'/);
   });
 
   it('allows all routes immediately when Security Gate is off for authorized roles', () => {

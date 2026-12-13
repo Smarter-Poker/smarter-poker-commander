@@ -380,10 +380,12 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
           if (enabled === true) {
             try { localStorage.setItem(SECURITY_GATE_STORAGE_KEY, 'on'); } catch (_) {}
           }
-          blockRoute();
+          // Only transition to blocked if still holding in 'checking'; never wipe
+          // pinInput mid-typing or re-block an unlock when already blocked.
+          if (verdict.status === 'checking') blockRoute();
         }
       })
-      .catch(() => { if (!cancelled) blockRoute(); })
+      .catch(() => { if (!cancelled && verdict.status === 'checking') blockRoute(); })
       .finally(() => clearTimeout(timer));
 
     return () => {
