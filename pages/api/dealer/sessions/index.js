@@ -148,6 +148,7 @@ export default async function handler(req, res) {
       const responsePlayers = caller.access === 'device'
         ? allPlayers.map((p) => {
             const {
+              unseat_occupancy: _occupancy,
               member_id: _mid,
               member_number: _mnum,
               time_balance_minutes: _tbal,

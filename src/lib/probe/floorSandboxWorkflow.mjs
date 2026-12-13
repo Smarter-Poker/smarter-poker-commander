@@ -1,3 +1,4 @@
+import { playerUnseatIdentity } from '../commander/playerUnseatIdentity.js';
 /**
  * FLOOR SANDBOX WORKFLOW (2026-12-11) - the real floor workflow, run against
  * production inside the sandbox venue only.
@@ -145,9 +146,13 @@ async function returnDealers(api, venueId) {
 }
 
 async function unseat(api, venueId, tableNumber, seatNumber) {
-  const res = await api('POST', '/api/commander/dealer/player-unseat', { venue_id: venueId, table_number: tableNumber, seat_number: seatNumber });
-  // 404: nothing left in the seat (already clear).
-  if (res?.status !== 404) expectOk(res, `Unseat table ${tableNumber} seat ${seatNumber}`);
+  const snapshot = expectOk(await api('GET', `/api/commander/dealer/tablet-data?table=${tableNumber}&venue_id=${venueId}`), 'Read the selected sandbox occupant');
+  const selected = (snapshot.players || []).find(p => Number(p.seat_number) === Number(seatNumber));
+  if (!selected) return; // Idempotent restoration: the authoritative read is empty.
+  const res = await api('POST', '/api/commander/dealer/player-unseat', {
+    ...playerUnseatIdentity(selected),venue_id:venueId,table_number:tableNumber,seat_number:seatNumber,
+  });
+  expectOk(res, `Unseat table ${tableNumber} seat ${seatNumber}`);
 }
 
 /**

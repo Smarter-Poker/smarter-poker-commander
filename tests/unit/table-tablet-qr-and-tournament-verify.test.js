@@ -1479,6 +1479,7 @@ describe('7. Adversarial Security Hardening Regressions (Findings 1-8, 9.2, 9.3)
     expect(devSessions.statusCode).toBe(200);
     expect(devSessions.body.data.length).toBeGreaterThan(0);
     for (const p of devSessions.body.data) {
+      expect(p).not.toHaveProperty('unseat_occupancy');
       expect(p).not.toHaveProperty('member_id');
       expect(p).not.toHaveProperty('member_number');
       expect(p).not.toHaveProperty('time_balance_minutes');
@@ -1505,6 +1506,12 @@ describe('7. Adversarial Security Hardening Regressions (Findings 1-8, 9.2, 9.3)
       expect(s).not.toHaveProperty('member_number');
       expect(s).not.toHaveProperty('time_balance_minutes');
       expect(s).not.toHaveProperty('verified_by');
+    }
+
+    for (const headers of [{}, {'x-device-credential':tokT1}]) {
+      const shaped=await call(tabletData,{method:'GET',query:{table:'1',venue_id:String(VENUE_A)},headers});
+      expect(shaped.statusCode).toBe(200);
+      for(const player of shaped.body.data.players) expect(player).not.toHaveProperty('unseat_occupancy');
     }
 
     // tablet-data VIEW_PUBLIC (anonymous) strips entry_id AND verified_by on tournament table

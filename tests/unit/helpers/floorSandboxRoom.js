@@ -70,7 +70,7 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
     seat.status = 'occupied'; seat.player_name = name; seat.seated_at = new Date().toISOString();
     const num = table(g.table_id).table_number;
     s.tableSeats = s.tableSeats.filter((x) => !(x.table_number === num && x.seat_number === seatNumber));
-    s.tableSeats.push({ table_number: num, seat_number: seatNumber, status: 'occupied', player_name: name });
+    s.tableSeats.push({ table_number: num, seat_number: seatNumber, status: 'occupied', player_name: name, seated_at:seat.seated_at });
     recount(g);
   }
 
@@ -431,11 +431,16 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
           table_number: t.table_number,
           seat_number: seat.seat_number,
           status: 'active',
+          started_at: seat.seated_at,
+          is_untimed_seat: true,
           time_remaining: 0,
           is_tournament_player: false,
           membership_tier: tabletAccess === 'public' ? null : 'standard',
         };
-        if (tabletAccess === 'staff' && seat.member_id) base.member_id = seat.member_id;
+        if (tabletAccess === 'staff') {
+          base.member_id = seat.member_id ?? null;
+          base.unseat_occupancy = {member_id:seat.member_id ?? null,player_name:seat.player_name ?? null,seated_at:seat.seated_at};
+        }
         if (leakTabletPii) {
           if (tabletAccess === 'public') base.member_id = 'leaked-public-member-id';
           else base.member_number = 'SBX-LEAKED-999';
@@ -521,8 +526,12 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
         venue_type: venueType,
       });
     }],
-    ['POST', /^\/api\/commander\/dealer\/player-unseat$/, (b) => (release(Number(b.table_number), Number(b.seat_number))
-      ? ok(200, { unused_minutes_returned: 0 }) : fail(404, 'No Active Session Found'))],
+    ['POST', /^\/api\/commander\/dealer\/player-unseat$/, (b) => {
+      const seat=s.tableSeats.find(x=>x.table_number===Number(b.table_number)&&x.seat_number===Number(b.seat_number)&&occupied(x));
+      const expected=b.expected_occupancy;
+      if(!seat || !expected || seat.seated_at!==expected.seated_at || (seat.member_id??null)!==expected.member_id || seat.player_name!==expected.player_name) return fail(409,'Seat Changed');
+      return release(Number(b.table_number),Number(b.seat_number)) ? ok(200,{unused_minutes_returned:0}) : fail(409,'Seat Changed');
+    }],
   ];
 
   async function api(method, path, body = {}) {

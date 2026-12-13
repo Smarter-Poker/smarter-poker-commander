@@ -11,7 +11,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
-import { readSeatOccupancy, releaseSeatAndNotify, seatVacancyKey, endSessionWithSeat, finishReleasedSeat, recoverSeatOpenCall } from '../../../src/lib/commander/seatOpenCall';
+import { readSeatOccupancy, releaseSeatAndNotify, seatRemovalKey, endSessionWithSeat, finishReleasedSeat, recoverSeatOpenCall } from '../../../src/lib/commander/seatOpenCall';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import {
   seatRateComps,
@@ -144,7 +144,7 @@ export default async function handler(req, res) {
                               return res.status(409).json({success:false,error:'Seat Changed. Refresh The Table.'});
                           }
 
-                          const release = await releaseSeatAndNotify(getSupabase(), { expected:seatRow, venueId:resolvedVenueId, tableNumber:seatRow.table_number, seatNumber:seatRow.seat_number, vacancyKey:seatVacancyKey(seatRow), staff:caller.staff || caller, req });
+                          const release = await releaseSeatAndNotify(getSupabase(), { expected:seatRow, venueId:resolvedVenueId, tableNumber:seatRow.table_number, seatNumber:seatRow.seat_number, vacancyKey:seatRemovalKey(resolvedVenueId,tNum,sNum,expected), staff:caller.staff || caller, req });
                           if (!release.released) return res.status(409).json({ success:false,error:'Seat Changed. Refresh The Table.' });
 
                           broadcastTableSync({
@@ -166,6 +166,12 @@ export default async function handler(req, res) {
                           });
                       }
                   }
+              }
+              if (coordinateOnly && table_number && seat_number) {
+                  const tNum=Number(table_number), sNum=Number(seat_number);
+                  const originalKey=seatRemovalKey(resolvedVenueId,tNum,sNum,expected);
+                  const empty=await readSeatOccupancy(getSupabase(),resolvedVenueId,tNum,sNum);
+                  if(empty?.status==='empty' && empty.vacancy_key===originalKey) return res.status(200).json({success:true,data:{already_ended:true,unused_minutes_returned:0,comp_earned:0,seat_call:await recoverSeatOpenCall(getSupabase(),resolvedVenueId,originalKey,caller.staff || caller,req,{tableNumber:tNum,seatNumber:sNum})}});
               }
               if (coordinateOnly) return res.status(409).json({success:false,error:'Seat Changed. Refresh The Table.'});
               return res.status(404).json({ success: false, error: 'No Active Session Found' });

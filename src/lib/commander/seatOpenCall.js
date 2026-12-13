@@ -1,4 +1,4 @@
-import { randomUUID } from 'crypto';
+import { randomUUID, createHash } from 'crypto';
 import { deliverClaimedSeatCall } from '../../../pages/api/waitlist/[id]/call';
 import { sendVenuePush } from './venuePush';
 import { isSmsConfigured } from './sms';
@@ -7,6 +7,15 @@ import { isSmsConfigured } from './sms';
 // null timestamps get a fresh generation when the same player returns.
 export function seatVacancyKey() {
   return randomUUID();
+}
+
+// A retry of one timestamped occupant keeps its original vacancy authority.
+// This server-only hash exposes no name or member identifier in the key.
+export function seatRemovalKey(venueId, tableNumber, seatNumber, expected) {
+  return 'unseat:' + createHash('sha256').update(JSON.stringify([
+    String(venueId),Number(tableNumber),Number(seatNumber),expected.member_id ?? null,
+    expected.player_name ?? null,expected.seated_at,
+  ])).digest('hex');
 }
 
 /** Called in the request that actually released the seat, before its response.
@@ -112,10 +121,11 @@ export async function finishReleasedSeat(db, release, context) {
 
 /** Explicit retry of the original operation reads its committed call receipt;
  * it cannot advance the queue or claim a different/reused chair. */
-export async function recoverSeatOpenCall(db, venueId, vacancyKey, staff, req) {
+export async function recoverSeatOpenCall(db, venueId, vacancyKey, staff, req, coordinates = null) {
   const {data:receipt,error}=await db.from('commander_seat_open_calls').select('waitlist_id,called_at,previous_called_at,reason,table_number,seat_number')
     .eq('venue_id',venueId).eq('vacancy_key',vacancyKey).maybeSingle();
   if(error) throw error;
+  if(receipt && coordinates && (Number(receipt.table_number)!==Number(coordinates.tableNumber) || Number(receipt.seat_number)!==Number(coordinates.seatNumber))) return {reason:'vacancy_changed',sms_status:'not_called'};
   if(!receipt?.waitlist_id) return {reason:receipt?.reason || 'no_recorded_call',sms_status:'not_called'};
   const {data:row,error:rowError}=await db.from('commander_waitlist').select('*').eq('venue_id',venueId).eq('id',receipt.waitlist_id)
     .eq('status','called').eq('last_called_at',receipt.called_at).maybeSingle();

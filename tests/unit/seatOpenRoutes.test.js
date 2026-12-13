@@ -92,6 +92,17 @@ describe('real dealer APIs keep the pre-billing occupancy identity',()=>{
   if(timedReplacement)expect(db.tables.commander_table_sessions[0].status).toBe('active');
   expect(release).toHaveBeenCalledTimes(1);expect(claim).toHaveBeenCalledTimes(1);
  });
+ it('same original untimed retry resumes only its own committed vacancy notification',async()=>{
+  const {db,release}=seed({timed:false});
+  const request={method:'POST',body:{venue_id:7,table_number:1,seat_number:2,expected_occupancy:old}};
+  const first=await call(unseat,request);expect(first.statusCode).toBe(200);
+  const key=db.tables.commander_table_seats[0].vacancy_key;
+  expect(key).toMatch(/^unseat:[0-9a-f]{64}$/);
+  db.tables.commander_seat_open_calls=[{venue_id:7,vacancy_key:key,table_number:1,seat_number:2,reason:'no_waiting_player'}];
+  const retry=await call(unseat,request);expect(retry.statusCode).toBe(200);expect(retry.body.data.already_ended).toBe(true);expect(release).toHaveBeenCalledTimes(1);
+  db.tables.commander_table_seats[0].vacancy_key='other-vacancy';
+  expect((await call(unseat,request)).statusCode).toBe(409);
+ });
  it('a missing real session cannot fall back to the newly occupied coordinate',async()=>{
   const {release}=seed({timed:false});
   const res=await call(unseat,{method:'POST',body:{session_id:'missing-session',venue_id:7,table_number:1,seat_number:2}});

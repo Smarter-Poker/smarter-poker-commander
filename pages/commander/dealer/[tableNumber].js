@@ -1496,14 +1496,15 @@ export default function DealerTablet() {
     finally { setScanLoading(false); }
   };
 
-  const removePlayer = async (sessionId) => {
+  const removePlayer = async (selectedPlayer) => {
+    const sessionId = selectedPlayer?.session_id;
     if (isPreview) return;
     setRemovingPlayer(true);
     try {
       const dFetch = createDealerFetch();
       // A player seated from the waitlist holds a seat with no time-billing
       // session; that seat is released by table and seat number.
-      const untimed = seatedPlayers.find(p => p.session_id === sessionId && p.is_untimed_seat);
+      const untimed = selectedPlayer?.is_untimed_seat ? selectedPlayer : null;
       const res = untimed
         ? await dFetch('/api/commander/dealer/player-unseat', {
           method: 'POST',
@@ -3275,7 +3276,7 @@ export default function DealerTablet() {
                           className="w-11 h-11 rounded-full flex items-center justify-center active:bg-[#1054AE]/30">
                           <Plus className="w-4 h-4 text-[#F2F7FF]" />
                         </SatinButton>
-                        <SatinButton variant="danger" onClick={(e) => { e.stopPropagation(); removePlayer(player.session_id); }}
+                        <SatinButton variant="danger" onClick={(e) => { e.stopPropagation(); removePlayer(player); }}
                           disabled={removingPlayer}
                           aria-label={`Remove ${player.player_name}`}
                           className="w-11 h-11 rounded-full flex items-center justify-center active:bg-[#EF4444]/30 disabled:opacity-50">
@@ -3764,7 +3765,7 @@ export default function DealerTablet() {
                 </div>
                 )}
 
-                <button onClick={() => removePlayer(addTimePlayer.session_id)} disabled={busy}
+                <button onClick={() => removePlayer(addTimePlayer)} disabled={busy}
                   data-tone="danger" className="cmd-device-key w-full py-3 rounded-xl text-sm font-semibold disabled:opacity-50 flex items-center justify-center gap-2">
                   {removingPlayer ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserX className="w-4 h-4" />} Remove Player
                 </button>

@@ -1,3 +1,4 @@
+import { playerUnseatIdentity } from '../../../lib/commander/playerUnseatIdentity';
 /**
  * SeatActionDrawer - Shared Table Captain Seat Management Drawer
  * Lazy-loaded via next/dynamic on /commander/tables and /commander/table/[id]
@@ -110,10 +111,10 @@ export default function SeatActionDrawer({
   const tableStakes = game?.stakes || table?.stakes || '';
   const isTournament = (table?.mode || table?.table_purpose) === 'tournament' || Boolean(session?.is_tournament);
   const isOccupied = Boolean(session);
-  const sessionId = session?.session_id || session?.id || null;
   // A seat row from the tables API (desk-seated player, no time-billing
   // session) reads status 'occupied'; its away state is away_status.
   const isUntimedSeat = Boolean(session?.is_untimed_seat || (session && !session.session_id && session.status === 'occupied'));
+  const sessionId = isUntimedSeat ? null : session?.session_id || session?.id || null;
   const sessionStatus = isUntimedSeat
     ? (session?.away_status || (session?.session_status && session.session_status !== 'occupied' ? session.session_status : 'active'))
     : (session?.session_status || session?.status || 'active');
@@ -672,7 +673,7 @@ export default function SeatActionDrawer({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            session_id: sessionId || undefined,
+            ...playerUnseatIdentity({...session,session_id:sessionId,is_untimed_seat:isUntimedSeat}),
             table_number: tableNum,
             seat_number: seatNumber,
             venue_id: venueId,

@@ -181,10 +181,11 @@ describe('floor sandbox workflow (in-memory room)', () => {
   });
 
   it('unseats Seat 1 in finally even when tablet_qr_and_verify fails mid-step after scan-in', async () => {
-    // Call #1 to tablet-data is Step A (initial check); call #2 is right after player-scan-in seats Seat 1.
+    // Call #1 captures the moved occupant for safe removal; #2 is Step A,
+    // and #3 is right after player-scan-in seats Seat 1.
     const room = createSandboxRoom({
       venueId: VENUE,
-      failOn: { method: 'GET', path: /\/dealer\/tablet-data$/, onCall: 2 },
+      failOn: { method: 'GET', path: /\/dealer\/tablet-data$/, onCall: 3 },
     });
     await assertSandbox(room.api, guardInput(room));
     await expect(runFloorSandbox({ api: room.api, venueId: VENUE, runTag: 'unit-midfail' }))
