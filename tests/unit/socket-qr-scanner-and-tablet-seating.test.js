@@ -153,6 +153,36 @@ describe('2. Front Desk Snap-Open, Cashier Tournament Flow, and Table Tablet Cam
     expect(apiSrc).toContain('guardStaff');
     expect(apiSrc).toContain('checkMemberScanEligibility');
   });
+
+  it('audit regressions stay permanently closed (silent serial/flatbed reconnect, SatinButton variant, SatinChip selected, tournament register payload, live currentTarget.value)', () => {
+    // 1. Silent auto-reconnect prevents "Scanner Port Is Busy Or Disconnected" toast spam on /commander/members
+    expect(read('vendor/commander-shared/src/lib/idscan/serialScanner.mjs')).toContain('openPort(chosen, baudRate, { silent: true })');
+    expect(read('vendor/commander-shared/src/lib/idscan/m280Flatbed.mjs')).toContain('openDevice(chosen, { silent: true })');
+
+    // 2. SatinButton uses variant= (never tone=), SatinChip uses selected= (never active=)
+    const tabletModal = read('src/components/commander/tablets/TabletSeatScanModal.jsx');
+    const cashierModal = read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx');
+    expect(tabletModal).not.toMatch(/<SatinButton[^>]*\btone=/);
+    expect(cashierModal).not.toMatch(/<SatinButton[^>]*\btone=/);
+    expect(cashierModal).not.toMatch(/<SatinChip[^>]*\bactive=/);
+
+    // 3. Cashier tournament register sends player_id + player_name (what /api/tournaments/[id]/register reads)
+    expect(cashierModal).toContain('player_id:');
+    expect(cashierModal).toContain('player_name: playerDisplayName');
+    expect(read('pages/commander/cashier.js')).toContain('handleScanResultRef.current?.(val)');
+
+    // 4. All QR inputs read live e.currentTarget.value on Enter and respect defaultPrevented
+    expect(read('pages/commander/members.js')).toContain('e.currentTarget?.value');
+    expect(read('pages/commander/members.js')).toContain('event?.defaultPrevented');
+    expect(read('src/components/commander/cashier/CashierSecondaryModals.jsx')).toContain('e.currentTarget?.value');
+    expect(read('pages/commander/dealer/[tableNumber].js')).toContain('e.currentTarget?.value');
+    expect(read('pages/commander/td/[tournamentId]/register.js')).toContain('e.currentTarget?.value');
+    expect(read('pages/commander/kiosk.js')).toContain('handleScanCheckIn(e.currentTarget.value)');
+    expect(read('vendor/commander-shared/src/components/commander/members/ScanMemberModal.jsx')).toContain('e.currentTarget?.value');
+
+    // 5. Consecutive QR scans on /commander/members/[id] clear prior member state cleanly
+    expect(read('pages/commander/members/[id].js')).toContain('setMember(null);');
+  });
 });
 
 describe('3. Paired Table Tablet Auth Enforcement on POST /api/commander/dealer/player-scan-in', () => {

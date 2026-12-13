@@ -22,7 +22,7 @@ import { getStaffSession } from '../../../lib/commander/clientAuth';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { playSuccess } from '../../../lib/commander/soundEngine';
-import { attachWindowHardwareWedge, isMemberCardScan } from '../../../lib/commander/hardwareWedge';
+import { attachWindowHardwareWedge, classifyHardwareScan, isMemberCardScan } from '../../../lib/commander/hardwareWedge';
 import { parseCardPayload } from '../../../lib/commander/nfcReader';
 
 function extractErr(json, fallback) {
@@ -59,6 +59,8 @@ export default function TabletSeatScanModal({
   const scanTimerRef = useRef(null);
   const decoderRef = useRef(null);
   const busyRef = useRef(false);
+  const seatByCodeRef = useRef(null);
+  const lastAutoSeatRef = useRef('');
 
   const stopCamera = useCallback(() => {
     if (scanTimerRef.current) {
@@ -129,9 +131,14 @@ export default function TabletSeatScanModal({
       busyRef.current = false;
     }
   }, [venueId, tableNumber, selectedSeat, stopCamera, onSeated]);
+  seatByCodeRef.current = seatByCode;
 
   const scheduleDetect = useCallback(() => {
     if (!streamRef.current) return;
+    if (scanTimerRef.current) {
+      clearTimeout(scanTimerRef.current);
+      scanTimerRef.current = null;
+    }
     scanTimerRef.current = setTimeout(async () => {
       if (!streamRef.current) return;
       const videoEl = videoRef.current;
@@ -144,7 +151,7 @@ export default function TabletSeatScanModal({
         if (decoded?.ok && decoded.value) {
           const normalized = parseCardPayload(decoded.value) || String(decoded.value).trim();
           if (normalized) {
-            await seatByCode(normalized);
+            await seatByCodeRef.current?.(normalized);
             return;
           }
         }
@@ -153,7 +160,7 @@ export default function TabletSeatScanModal({
       }
       if (streamRef.current) scheduleDetect();
     }, 150);
-  }, [seatByCode]);
+  }, []);
 
   const startCamera = useCallback(async (preferredFacing) => {
     const targetFacing = preferredFacing || facingMode;
@@ -217,6 +224,32 @@ export default function TabletSeatScanModal({
     return () => stopCamera();
   }, [open, initialSeat]);
 
+  // Keep selectedSeat valid if openSeats refreshes while the modal is open
+  useEffect(() => {
+    if (!open || openSeats.length === 0) return;
+    if (!selectedSeat || !openSeats.some((s) => Number(s) === Number(selectedSeat))) {
+      setSelectedSeat(openSeats[0]);
+    }
+  }, [open, openSeats, selectedSeat]);
+
+  // Auto-seat when a Bluetooth/USB scanner without Enter suffix types a structured QR code
+  useEffect(() => {
+    if (!open || submitting || seatedBanner) return undefined;
+    const trimmed = manualCode.trim();
+    if (!trimmed) {
+      lastAutoSeatRef.current = '';
+      return undefined;
+    }
+    if (trimmed === lastAutoSeatRef.current) return undefined;
+    const parsed = classifyHardwareScan(trimmed);
+    if (parsed.kind !== 'member_card' || !parsed.code) return undefined;
+    const t = setTimeout(() => {
+      lastAutoSeatRef.current = trimmed;
+      seatByCodeRef.current?.(parsed.code);
+    }, 260);
+    return () => clearTimeout(t);
+  }, [open, submitting, seatedBanner, manualCode]);
+
   // Capture Bluetooth / USB hardware-wedge scans directly on the table tablet
   useEffect(() => {
     if (!open) return undefined;
@@ -224,11 +257,11 @@ export default function TabletSeatScanModal({
       onScan: (parsed) => {
         if (!isMemberCardScan(parsed)) return;
         const code = parsed.code || parsed.raw;
-        if (code) seatByCode(code);
+        if (code) seatByCodeRef.current?.(code);
       },
     });
     return () => detach();
-  }, [open, seatByCode]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -251,7 +284,7 @@ export default function TabletSeatScanModal({
           </h3>
         </div>
         <SatinButton
-          tone="secondary"
+          variant="secondary"
           size="sm"
           onClick={() => {
             stopCamera();
@@ -272,7 +305,7 @@ export default function TabletSeatScanModal({
             {openSeats.map((seatNum) => (
               <SatinButton
                 key={seatNum}
-                tone={Number(selectedSeat) === Number(seatNum) ? 'primary' : 'secondary'}
+                variant={Number(selectedSeat) === Number(seatNum) ? 'primary' : 'secondary'}
                 size="sm"
                 onClick={() => setSelectedSeat(seatNum)}
                 className="px-3 py-1 text-xs font-bold"
@@ -292,7 +325,7 @@ export default function TabletSeatScanModal({
           </div>
           {needsPair && typeof onRequestPair === 'function' && (
             <SatinButton
-              tone="primary"
+              variant="primary"
               size="sm"
               onClick={() => {
                 stopCamera();
@@ -326,7 +359,7 @@ export default function TabletSeatScanModal({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <SatinButton
-              tone="primary"
+              variant="primary"
               size="sm"
               onClick={() => {
                 const remaining = openSeats.filter((s) => Number(s) !== Number(seatedBanner.seatNumber));
@@ -338,7 +371,7 @@ export default function TabletSeatScanModal({
               Sit Another Player
             </SatinButton>
             <SatinButton
-              tone="secondary"
+              variant="secondary"
               size="sm"
               onClick={() => {
                 stopCamera();
@@ -367,7 +400,7 @@ export default function TabletSeatScanModal({
               </p>
               <div className="grid grid-cols-2 gap-2">
                 <SatinButton
-                  tone="secondary"
+                  variant="secondary"
                   size="sm"
                   onClick={() => {
                     const next = facingMode === 'user' ? 'environment' : 'user';
@@ -379,7 +412,7 @@ export default function TabletSeatScanModal({
                   <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" /> Flip Camera
                 </SatinButton>
                 <SatinButton
-                  tone="secondary"
+                  variant="secondary"
                   size="sm"
                   onClick={stopCamera}
                   className="text-xs"
@@ -390,7 +423,7 @@ export default function TabletSeatScanModal({
             </div>
           ) : (
             <SatinButton
-              tone="primary"
+              variant="primary"
               onClick={() => startCamera()}
               className="w-full py-6 flex flex-col items-center justify-center gap-2"
             >
@@ -409,14 +442,14 @@ export default function TabletSeatScanModal({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
-                    seatByCode(manualCode);
+                    seatByCode((e.currentTarget?.value ?? manualCode).trim());
                   }
                 }}
                 placeholder="CMD-1996-ABC12345 Or Member #"
                 className="flex-1 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
               />
               <SatinButton
-                tone="primary"
+                variant="primary"
                 size="sm"
                 onClick={() => seatByCode(manualCode)}
                 disabled={!manualCode.trim()}
