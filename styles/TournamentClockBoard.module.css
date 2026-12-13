@@ -59,9 +59,10 @@
 .payouts { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .payouts h2, .leaders h2 { background: linear-gradient(180deg, #ffffff35 0%, #ffffff05 38%, #000a 100%), var(--clock-accent); box-shadow: inset 0 1px 1px #ffffffa0, 0 2px 4px #000a; margin: 0; padding: .2em .5em; font-size: 1.8cqw; line-height: 1.12; font-weight: 800; text-align: center; }
 .payouts h2 { text-transform: uppercase; }
-.payoutViewport { flex: 1; min-height: 0; overflow: auto; scrollbar-width: none; padding: 0 7%; }
+.payoutViewport { flex: 1; min-height: 0; container-type: size; font-size: 1cqw; overflow: auto; scrollbar-width: none; padding: 0 7%; }
 .payoutList { display: flex; flex-direction: column; }
-.payoutRow { display: flex; align-items: center; justify-content: space-between; padding: .07em .25em; border-bottom: 1px solid #9cacbf9c; font-size: 1.79cqw; line-height: 1.12; font-variant-numeric: tabular-nums; }
+/* Keep ten complete rows even when staff actions take extra header height. */
+.payoutRow { display: flex; align-items: center; justify-content: space-between; padding: .07em .25em; border-bottom: 1px solid #9cacbf9c; font-size: min(1.79em, calc((10cqh - 1.2px) / 1.26)); line-height: 1.12; font-variant-numeric: tabular-nums; }
 .payoutRow > span { color: var(--clock-text); font-weight: 750; }
 .payoutScroll { transform: translate3d(0,0,0); will-change: transform; backface-visibility: hidden; }
 .bottom { display: flex; gap: .6%; height: auto; min-height: 5.15cqw; flex: none; padding: 0 .95%; }
