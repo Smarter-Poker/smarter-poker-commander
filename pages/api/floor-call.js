@@ -13,6 +13,7 @@
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { DEVICE_CREDENTIAL_HEADER, checkDeviceCredential } from '../../src/lib/commander/deviceCredential';
+import { DEALER_REQUESTS, OPEN_REQUESTS } from '../../src/lib/commander/dealerRequests';
 import { tabletRequestId } from '../../src/lib/commander/tabletRequestId';
 import { guardWriteStaff } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
@@ -107,20 +108,31 @@ export default async function handler(req, res) {
         return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
       }
       const effectiveVenueId = scopedVenueId !== null ? scopedVenueId : venue_id;
-      const parsedTable = parseInt(table_number, 10);
+      const parsedTable = /^\d+$/.test(String(table_number)) && !Array.isArray(table_number) ? Number(table_number) : NaN;
 
-      if (!effectiveVenueId || !Number.isFinite(parsedTable) || parsedTable <= 0) {
+      if (!effectiveVenueId || !Number.isSafeInteger(parsedTable) || parsedTable <= 0) {
         return res.status(400).json({ success: false, error: 'Venue ID And Table Number Are Required' });
       }
 
+      const typed = Object.hasOwn(body, 'dealer_request');
+      const reason = typed ? body.dealer_request : 'floor_request';
+      if (typed && (typeof reason !== 'string' || !Object.hasOwn(DEALER_REQUESTS, reason))) {
+        return res.status(400).json({ success: false, error: 'Invalid Dealer Request' });
+      }
+      const returnReceipt = (receipt) => {
+        if (receipt.reason !== reason) {
+          return res.status(409).json({ success: false, error: 'Request Key Already Used' });
+        }
+        return res.status(200).json({ success: true, data: receipt });
+      };
       const key = req.headers?.['x-idempotency-key'];
       const rowId = tabletRequestId(key, effectiveVenueId, parsedTable, 'tablet-floor-call');
       if (key && !rowId) return res.status(400).json({ success: false, error: 'Invalid Request Key' });
       if (rowId) {
         const { data: receipt, error } = await getSupabase().from('commander_floor_calls')
-          .select('id, status').eq('id', rowId).eq('venue_id', effectiveVenueId).eq('table_number', parsedTable).maybeSingle();
+          .select('id, status, reason').eq('id', rowId).eq('venue_id', effectiveVenueId).eq('table_number', parsedTable).maybeSingle();
         if (error) throw error;
-        if (receipt) return res.status(200).json({ success: true, data: receipt });
+        if (receipt) return returnReceipt(receipt);
       }
       // Check for existing open call from same table (prevent spam).
       const { data: existing, error: existingErr } = await getSupabase()
@@ -128,8 +140,8 @@ export default async function handler(req, res) {
         .select('id, created_at, status')
         .eq('venue_id', effectiveVenueId)
         .eq('table_number', parsedTable)
-        .eq('reason', 'floor_request')
-        .in('status', ['pending', 'acknowledged', 'en_route'])
+        .eq('reason', reason)
+        .in('status', Object.keys(OPEN_REQUESTS))
         .limit(1);
 
       if (existingErr) {
@@ -140,7 +152,7 @@ export default async function handler(req, res) {
       if (existing && existing.length > 0) {
         return res.status(200).json({
           success: true,
-          data: { id: existing[0].id, status: existing[0].status, already_active: true, message: 'Floor Call Already Active' },
+          data: { id: existing[0].id, reason, status: existing[0].status, already_active: true, message: 'Floor Call Already Active' },
         });
       }
 
@@ -153,30 +165,47 @@ export default async function handler(req, res) {
           ...(rowId ? { id: rowId } : {}),
           venue_id: effectiveVenueId,
           table_number: parsedTable,
-          reason: 'floor_request',
-          description: `Table ${parsedTable}${table_name ? ` (${String(table_name).slice(0, 60)})` : ''} Needs Floor Assistance${seatLabel}${notes ? ` · ${notes}` : ''}`,
-          priority: 'normal',
+          reason,
+          description: typed ? `${DEALER_REQUESTS[reason]} Requested At Table ${parsedTable}` : `Table ${parsedTable}${table_name ? ` (${String(table_name).slice(0, 60)})` : ''} Needs Floor Assistance${seatLabel}${notes ? ` · ${notes}` : ''}`,
+          priority: reason === 'chip_fill' ? 'high' : 'normal',
           status: 'pending',
           // 2026-12-10 (CMD-J): label and table name bounded.
-          called_by: (called_by ? String(called_by).slice(0, 80) : '') || 'Tablet',
+          called_by: typed ? 'Dealer Tablet' : (called_by ? String(called_by).slice(0, 80) : '') || 'Tablet',
         })
         .select()
         .maybeSingle();
 
       if (rowId && error?.code === '23505') {
         const { data: saved, error: readError } = await getSupabase().from('commander_floor_calls')
-          .select('id, status').eq('id', rowId).eq('venue_id', effectiveVenueId).eq('table_number', parsedTable).maybeSingle();
+          .select('id, status, reason').eq('id', rowId).eq('venue_id', effectiveVenueId).eq('table_number', parsedTable).maybeSingle();
         if (readError || !saved) throw readError || new Error('Missing Floor Call Receipt');
-        return res.status(200).json({ success: true, data: saved });
+        return returnReceipt(saved);
       }
       if (error || !call) {
         console.warn('Floor call create error:', error);
         return res.status(500).json({ success: false, error: 'Failed To Create Floor Call' });
       }
 
+      // Keep the dealer activity feed on first creation only. A logging outage
+      // must not turn a committed floor request into a failed dispatch.
+      if (typed) {
+        try {
+          const { error: logError } = await getSupabase().from('commander_activity_log').insert({
+            venue_id: effectiveVenueId,
+            table_number: parsedTable,
+            event_type: 'floor_call',
+            message: `Floor Call At Table ${parsedTable}: ${DEALER_REQUESTS[reason]}`,
+            detail: call.description,
+          });
+          if (logError) throw logError;
+        } catch (logError) {
+          console.warn('[floor-call] Dealer activity log failed:', logError?.message);
+        }
+      }
+
       return res.status(200).json({
         success: true,
-        data: { id: call.id, table_number: parsedTable, description: call.description },
+        data: { id: call.id, status: call.status, reason, table_number: parsedTable, description: call.description },
       });
     } catch (error) {
       console.warn('Floor call error:', error);

@@ -4,8 +4,19 @@
  * Outgoing floor passes live room context, cage counts, active promos, and open issues to incoming shift
  * with verified 4-digit PIN counter-signature on Acknowledge.
  */
-import { useState, useEffect, useLayoutEffect, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
+
+function outstandingItems(incidents, calls) {
+  return [
+    ...asArray(incidents).map(inc => `[${String(inc.severity || 'medium').toUpperCase()} Incident] ${inc.description || inc.incident_type || 'Incident'}`),
+    ...asArray(calls).map(fc => `[Floor Call T${fc.table_number || '?'}] ${fc.reason || 'Assistance'} (${fc.status || 'pending'})`),
+  ];
+}
+
+function savedItems(handoff) {
+  return outstandingItems(handoff.open_incidents_snapshot, handoff.pending_floor_calls_snapshot);
+}
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 const ShiftHardwareScanSummaryCard = dynamic(
   () => import('../../src/components/commander/shared/ShiftHardwareScanSummaryCard'),
@@ -163,8 +174,10 @@ export default function ShiftHandoff() {
   }, [staff?.venue_id, syncTier]);
 
   // SH-P0-2: Memoized fetchHandoffs guarded by staff?.venue_id, ignoring AbortError BEFORE setLoadError
+  const latestRead = useRef(0);
   const fetchHandoffs = useCallback(async (signal) => {
     if (!staff?.venue_id) return;
+    const request = ++latestRead.current;
     setLoading(true);
     try {
       const opts = signal instanceof AbortSignal ? { signal } : {};
@@ -173,6 +186,7 @@ export default function ShiftHandoff() {
         opts
       );
       const json = await readJson(res);
+      if (request !== latestRead.current || signal?.aborted) return;
       if (apiFailed(res, json)) {
         setLoadError(apiError(res, json, 'Shift Handoffs'));
         return;
@@ -187,11 +201,11 @@ export default function ShiftHandoff() {
         setStaffRoster(d.staff_roster);
       }
     } catch (err) {
-      if (err?.name === 'AbortError') return;
+      if (request !== latestRead.current || err?.name === 'AbortError') return;
       console.warn('[ShiftHandoff] Fetch error:', err);
       setLoadError('Could Not Load Shift Handoffs');
     } finally {
-      setLoading(false);
+      if (request === latestRead.current) setLoading(false);
     }
   }, [staff]);
 
@@ -214,18 +228,17 @@ export default function ShiftHandoff() {
 
   // SH-P1-3: 1-click Copy Open Incidents & Pending Floor Calls into Issues field
   const handleCopyLiveIssues = () => {
-    const lines = [];
-    for (const inc of asArray(livePreview?.open_incidents)) {
-      lines.push(`[${String(inc.severity || 'medium').toUpperCase()} Incident] ${inc.description || inc.incident_type}`);
-    }
-    for (const fc of asArray(livePreview?.pending_floor_calls)) {
-      lines.push(`[Floor Call T${fc.table_number || '?'}] ${fc.reason || 'Assistance'} (${fc.status || 'pending'})`);
-    }
+    const lines = outstandingItems(livePreview?.open_incidents, livePreview?.pending_floor_calls);
     if (lines.length === 0) {
       setToast({ type: 'error', msg: 'No Open Incidents Or Floor Calls To Copy' });
       return;
     }
-    setIssues((prev) => (prev.trim() ? `${prev.trim()}\n${lines.join('\n')}` : lines.join('\n')));
+    const combined = [issues.trim(), ...lines].filter(Boolean).join('\n');
+    if (combined.length > 4000) {
+      setToast({ type: 'error', msg: 'Too Many Items To Copy. The Full List Is Saved With The Handoff.' });
+      return;
+    }
+    setIssues(combined);
     setToast({ type: 'success', msg: `Copied ${lines.length} Open Item(s) Into Active Issues` });
   };
 
@@ -357,6 +370,7 @@ export default function ShiftHandoff() {
     const cage = asObject(h.cage_snapshot);
     const tables = asArray(h.table_snapshot);
     const promos = asArray(h.active_promotions);
+    const outstanding = savedItems(h);
     const html = `<!DOCTYPE html>
 <html>
 <head>
@@ -394,6 +408,7 @@ export default function ShiftHandoff() {
   </table>
   ${tables.length > 0 ? `<h2>Tables (${tables.length})</h2><table>${tables.map((t) => `<tr><td>T${escapeHtml(t.table_number)} - ${escapeHtml(t.game)}</td><td class="val">${escapeHtml(t.players)}/${escapeHtml(t.max_seats)}</td></tr>`).join('')}</table>` : ''}
   ${promos.length > 0 ? `<h2>Active Promotions</h2><div class="box">${escapeHtml(promos.map((p) => p.name).join(', '))}</div>` : ''}
+  ${outstanding.length ? `<h2>Open Items At Handoff</h2><ul>${outstanding.map(line => `<li>${escapeHtml(line)}</li>`).join('')}</ul>` : ''}
   ${h.notes ? `<h2>Floor Notes</h2><div class="box">${escapeHtml(h.notes)}</div>` : ''}
   ${h.issues ? `<h2>Active Issues</h2><div class="box">${escapeHtml(h.issues)}</div>` : ''}
   ${h.vip_alerts ? `<h2>VIP / Player Alerts</h2><div class="box">${escapeHtml(h.vip_alerts)}</div>` : ''}
@@ -424,7 +439,9 @@ export default function ShiftHandoff() {
         String(h.incoming_staff_name || '').toLowerCase().includes(q) ||
         String(h.notes || '').toLowerCase().includes(q) ||
         String(h.issues || '').toLowerCase().includes(q) ||
-        String(h.vip_alerts || '').toLowerCase().includes(q)
+        String(h.vip_alerts || '').toLowerCase().includes(q) ||
+        String(h.pending_actions || '').toLowerCase().includes(q) ||
+        savedItems(h).some(line => line.toLowerCase().includes(q))
       );
     });
 
@@ -861,6 +878,7 @@ export default function ShiftHandoff() {
                 </div>
               ) : filteredHandoffs.map((h) => {
                 const isExpanded = expandedId === h.id;
+                const outstanding = isExpanded ? savedItems(h) : [];
                 const tables = asArray(h.table_snapshot);
                 const cage = h.cage_snapshot ? asObject(h.cage_snapshot) : null;
                 const promos = asArray(h.active_promotions);
@@ -983,6 +1001,14 @@ export default function ShiftHandoff() {
                           </div>
                         )}
 
+                        {outstanding.length > 0 && (
+                          <section>
+                            <h3 className="text-sm font-bold text-white">Open Items At Handoff</h3>
+                            <ul className="text-sm text-[#BDD0E2] list-disc pl-5 break-words">
+                              {outstanding.map((line, index) => <li key={index}>{line}</li>)}
+                            </ul>
+                          </section>
+                        )}
                         {/* Notes sections */}
                         {h.notes && (
                           <div>

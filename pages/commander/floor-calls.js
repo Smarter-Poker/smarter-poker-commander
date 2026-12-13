@@ -11,6 +11,7 @@
  * - New Call modal with live tappable active table grid + manual fallback
  * - History with response time metrics & CSV export
  */
+import { DEALER_REQUESTS } from '../../src/lib/commander/dealerRequests';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
@@ -103,6 +104,9 @@ const STATUS_CONFIG = {
 };
 
 const REASON_CONFIG = {
+  ...Object.fromEntries(Object.entries(DEALER_REQUESTS).map(([code, label]) =>
+    [code, { icon: Bell, label, color: 'var(--sd-text, #F2F7FF)' }])),
+
   dispute: { icon: Gavel, label: 'Dispute', color: 'var(--sd-danger-ink, #EF4444)' },
   chip_fill: { icon: DollarSign, label: 'Chip Fill', color: 'var(--sd-text, #F2F7FF)' },
   buyin: { icon: DollarSign, label: 'Buy-In / Cash', color: 'var(--sd-text, #F2F7FF)' },

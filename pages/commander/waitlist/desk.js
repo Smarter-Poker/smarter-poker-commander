@@ -44,6 +44,7 @@ const AddPlayerModal = dynamic(() => import('../../../src/components/commander/w
 const TableChangeDrawer = dynamic(() => import('../../../src/components/commander/waitlist/TableChangeDrawer'), { ssr: false });
 const TableChangeBoardPanel = dynamic(() => import('../../../src/components/commander/waitlist/TableChangeBoardPanel'), { ssr: false });
 const DeskPowerPanel = dynamic(() => import('../../../src/components/commander/waitlist/DeskPowerPanel'), { ssr: false });
+const WaitlistPriorityDialog = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistPriorityDialog'), { ssr: false });
 const CloseGameDialog = dynamic(() => import('../../../src/components/commander/waitlist/CloseGameDialog'), { ssr: false });
 const WaitlistSecondaryModals = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistSecondaryModals'), { ssr: false });
 const TableDemandAdvisorPanel = dynamic(() => import('../../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
@@ -218,6 +219,7 @@ export default function WaitlistDesk() {
   const requestNumber = useRef(0);
   const [nowMs, setNowMs] = useState(0);
   const [addGameType, setAddGameType] = useState('');
+  const [priorityMove, setPriorityMove] = useState(null);
   const [closeGame, setCloseGame] = useState(null);
   const gameTypesLoaded = useRef(false);
   const [editGame, setEditGame] = useState(null);
@@ -246,7 +248,7 @@ export default function WaitlistDesk() {
   const searchInputRef = useRef(null);
   const initialCustomRef = useRef(null);
   const waitlistsRef = useRef({ desktop: [], mobile: [] });
-  const modalOpen = Boolean(seatModal || showAddWalkIn || showAddGame || closeGame || editGame || showTableChanges || showSettings || showHistory || showFairnessAudit || showRuleTagsDrawer);
+  const modalOpen = Boolean(priorityMove || seatModal || showAddWalkIn || showAddGame || closeGame || editGame || showTableChanges || showSettings || showHistory || showFairnessAudit || showRuleTagsDrawer);
   const handleCallRef = useRef(null);
 
   useEffect(() => {
@@ -544,6 +546,7 @@ export default function WaitlistDesk() {
     };
     const onKeyDown = (e) => {
       const tag = (e.target?.tagName || '').toLowerCase();
+      if (priorityMove) return;
       if (e.key === 'Escape') {
         cancelPendingShortcut();
         if (addPlayerBusyRef.current || addGameRef.current) return;
@@ -604,7 +607,7 @@ export default function WaitlistDesk() {
       cancelPendingShortcut();
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [modalOpen, accessDenied]);
+  }, [modalOpen, accessDenied, priorityMove]);
 
   // ── ACTION HANDLERS (All parse JSON BEFORE checking !res.ok) ─────
   const handleCall = async (entry) => {
@@ -967,39 +970,15 @@ export default function WaitlistDesk() {
     (a.status === 'called') === (b.status === 'called') &&
     (resolveEntrySource(a) === 'table_change') === (resolveEntrySource(b) === 'table_change');
 
-  const handleReorder = async (entry, direction, listInColumn) => {
+  const handleReorder = (entry, direction, entries) => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
-    if (actionLock || actionLockRef.current || !entry?.id) return;
-    if (Array.isArray(listInColumn) && direction !== 'top') {
-      const idx = listInColumn.findIndex(e => e.id === entry.id);
-      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
-      if (idx < 0 || swapIdx < 0 || swapIdx >= listInColumn.length) return;
-      const neighbor = listInColumn[swapIdx];
-      if (!sameSortTier(entry, neighbor)) return;
-    }
-
-    setDeskActionLock(entry.id);
-    try {
-      const res = await commanderFetch('/api/commander/waitlist/reorder', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entry_id: entry.id, direction })
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
-        showBanner('none', extractApiError(json, 'Failed To Reorder Player'));
-        return;
-      }
-      const dirLabel = direction === 'top' ? 'To Top' : direction === 'up' ? 'Up' : 'Down';
-      showBanner('sent', `${titleCase(entry.player_name)} Moved ${dirLabel}`);
-      await fetchData();
-      broadcastChange('waitlist');
-    } catch (err) {
-      console.warn('Reorder error:', err);
-      showBanner('none', 'Network Error Reordering Waitlist');
-    } finally {
-      setDeskActionLock(null);
-    }
+    if (actionLockRef.current || !entry?.id || entry.status !== 'waiting') return;
+    const key = waitlistGameKey(entry.game_type, entry.stakes);
+    const expected = entries.filter(row => sameSortTier(entry, row) &&
+      waitlistGameKey(row.game_type, row.stakes) === key).map(row => row.id);
+    const index = expected.indexOf(entry.id);
+    if (index < 0 || !expected[index + (direction === 'up' ? -1 : 1)]) return;
+    setPriorityMove({ entry, direction, expected });
   };
 
   const handleAddWalkIn = async (playerData, attempts) => {
@@ -1257,7 +1236,7 @@ export default function WaitlistDesk() {
       const posA = a.position ?? 9999;
       const posB = b.position ?? 9999;
       if (posA !== posB) return posA - posB;
-      return new Date(a.created_at) - new Date(b.created_at);
+      return new Date(a.created_at) - new Date(b.created_at) || String(a.id).localeCompare(String(b.id));
     });
 
   const searchLower = searchQuery.trim().toLowerCase();
@@ -1322,7 +1301,7 @@ export default function WaitlistDesk() {
         const posA = a.position ?? 9999;
         const posB = b.position ?? 9999;
         if (posA !== posB) return posA - posB;
-        return new Date(a.created_at) - new Date(b.created_at);
+        return new Date(a.created_at) - new Date(b.created_at) || String(a.id).localeCompare(String(b.id));
       });
     });
     return { canonicalLabelByNormKey, waitlistByGame };
@@ -1974,6 +1953,14 @@ export default function WaitlistDesk() {
         </div>
 
         {/* ═══ LAZY-LOADED SECONDARY MODALS (Edit Game, Add Game, Desk Customization) ═══ */}
+        {priorityMove && <WaitlistPriorityDialog move={priorityMove} venueId={venueId} club={club}
+          onDismiss={() => setPriorityMove(null)}
+          onChanged={moved => {
+            setPriorityMove(null);
+            fetchData();
+            if (moved) broadcastChange('waitlist');
+            else showBanner('none', 'The Queue Changed. Review The List And Try Again');
+          }} />}
         {closeGame && <CloseGameDialog game={closeGame} onSubmit={submitCloseGame}
           onDismiss={() => { if (!removeGameRef.current) setCloseGame(null); }} />}
         {(editGame || showAddGame || showSettings) && (

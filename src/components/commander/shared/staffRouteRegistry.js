@@ -101,6 +101,7 @@ export const SATIN_DIALOG_IDS = {
   'dealer-tablet-revoked': 'pages/commander/dealer/[tableNumber].js',
   'floor-audit-panel': 'src/components/commander/floor/FloorAuditPanel.jsx',
   'floor-quick-jump': 'src/components/commander/floor/FloorQuickJumpBar.jsx',
+  'waitlist-priority': 'src/components/commander/waitlist/WaitlistPriorityDialog.jsx',
   'waitlist-close-game': 'src/components/commander/waitlist/CloseGameDialog.jsx',
   'seat-waitlist-bridge': 'src/components/commander/tables/SeatWaitlistBridgeModal.jsx',
   'table-directive-modal': 'src/components/commander/tablets/TableDirectiveModal.jsx',

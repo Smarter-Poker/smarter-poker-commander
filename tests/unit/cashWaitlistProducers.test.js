@@ -1,3 +1,4 @@
+import { resetCmdj } from './helpers/cmdjHarness';
 import {describe,it,expect,vi,beforeEach} from 'vitest';
 import {harness,call,staffHeader,staffRow} from './helpers/w2cHarness';
 import {resetCmdi} from './helpers/cmdiHarness';
@@ -64,4 +65,20 @@ describe('cash waiting-list producer provenance',()=>{
   const context=await readCashWaitlistContext(harness.client(),7);
   expect(cashGameAdmission(context,'nlh','1/2').allowed).toBe(false);
  });
+});
+
+it('returns every closed game key only to the requesting venue when opted in',async()=>{
+ const keys = Array.from({length:201},(_,index)=>['NLH',String(index)]);
+ resetCmdj({...harness.db.tables,commander_waitlist_closed_games:[
+  ...keys.map(game_key=>({venue_id:7,game_key})),
+  {venue_id:8,game_key:['PLO','5/10']},
+ ]});
+ const get=async(query)=>call(handler,{method:'GET',headers:await staffHeader(manager),query:{venue_id:7,include_all_active:'1',...query}});
+ const ordinary=await get({});
+ expect(ordinary.statusCode).toBe(200);
+ expect(ordinary.body.closed_game_keys).toBeUndefined();
+ const result=await get({include_closed_games:'1'});
+ expect(result.statusCode).toBe(200);
+ expect(result.body.closed_game_keys).toHaveLength(keys.length);
+ expect(result.body.closed_game_keys).toEqual(expect.arrayContaining(keys));
 });
