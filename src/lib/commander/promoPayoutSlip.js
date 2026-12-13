@@ -1,3 +1,4 @@
+import { readActiveReceiptVenueBrand } from './receiptVenueBrand';
 /**
  * Client-side helpers for promotion payout idempotency keys, dual-custody 409
  * detection, and local 80mm thermal payout voucher printing with signed QR
@@ -35,23 +36,31 @@ export function extractDualCustodyThreshold(json) {
   return Number.isFinite(num) && num > 0 ? num : 600;
 }
 
-export function printPromoPayoutSlip({
+export async function printPromoPayoutSlip({
   title = 'Promotion Payout Slip',
   playerName = 'Player',
   amount = 0,
   tableNumber = null,
   prizeDescription = '',
+  promotionName = '',
+  description = '',
+  referenceId = '',
+  paidAt,
   approverName = '',
   venueName = 'Poker Room',
+  venueId,
   verificationToken = '',
   verificationUrl = '',
   verificationQrDataUrl = '',
 } = {}) {
+  const brand = await readActiveReceiptVenueBrand(venueId);
+  const clubName = brand.venueName || venueName;
   const numAmount = Number(amount) || 0;
   const lines = [];
-  if (prizeDescription) {
-    lines.push({ label: 'Promotion:', value: String(prizeDescription) });
-  }
+  const promotion = prizeDescription || promotionName;
+  if (promotion) lines.push({ label: 'Promotion:', value: String(promotion) });
+  if (description) lines.push({ label: 'Details:', value: String(description) });
+  if (referenceId) lines.push({ label: 'Reference:', value: String(referenceId) });
   if (tableNumber !== null && tableNumber !== undefined && tableNumber !== '') {
     lines.push({ label: 'Table:', value: `Table ${tableNumber}` });
   }
@@ -65,12 +74,14 @@ export function printPromoPayoutSlip({
     verification_url: verificationUrl,
   });
 
-  const timestamp = new Date().toISOString();
+  const timestamp = paidAt || new Date().toISOString();
   const html = buildActionReceiptsHtml(
     [
       {
         actionType: 'payout',
-        tournamentName: venueName || 'Poker Room',
+        venueName: clubName,
+        venueLogoUrl: brand.venueLogoUrl,
+        receipt_label: title,
         playerName: playerName || 'Player',
         amount: numAmount,
         lines,
@@ -93,9 +104,12 @@ export function printPromoPayoutSlip({
   return autoPrintReceipt({
     html,
     title,
+    role: 'cage',
+    openDrawer: false,
     thermalReceipts: [
       {
-        venueName: venueName || 'Poker Room',
+        venueName: clubName,
+        venueLogoUrl: brand.venueLogoUrl,
         title: String(title || 'PROMOTION PAYOUT SLIP').toUpperCase(),
         lines: thermalLines,
         ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: 'Scan To Verify Receipt', verification_url: verifyUrl } : {}),

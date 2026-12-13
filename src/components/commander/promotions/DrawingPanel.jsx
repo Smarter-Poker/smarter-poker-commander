@@ -437,6 +437,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
                             variant="secondary"
                             size="sm"
                             onClick={() => printPromoPayoutSlip({
+                              venueId: venueId,
                               title: 'Drawing Payout Slip',
                               playerName: d.winner?.player_name || 'Winner',
                               amount: d.prize_value,

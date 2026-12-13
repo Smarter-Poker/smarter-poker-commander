@@ -1,3 +1,4 @@
+import { readActiveReceiptVenueBrand } from '../../../../src/lib/commander/receiptVenueBrand';
 /**
  * Tournament Director - Color-Up & Chip Race
  * /commander/td/[tournamentId]/color-up
@@ -494,13 +495,16 @@ export default function TDColorUp() {
     let venue = {};
     try { venue = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; }
     catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-    const venueName = staff.venue_name || venue.name || '';
+    const brand = await readActiveReceiptVenueBrand(floor?.tournament?.venue_id ?? staff.venue_id);
+    const venueName = brand.venueName || staff.venue_name || venue.name || '';
     const tournamentName = floor?.tournament?.name || 'Tournament';
     const timestamp = new Date().toISOString();
 
     const receipts = [{
       action_type: 'Chip Race',
       tournament_name: tournamentName,
+      venue_name: venueName,
+      venue_logo_url: brand.venueLogoUrl,
       player_name: 'Floor Summary',
       timestamp,
       lines: [
@@ -519,6 +523,8 @@ export default function TDColorUp() {
       receipts.push({
         action_type: 'Chip Race',
         tournament_name: tournamentName,
+        venue_name: venueName,
+        venue_logo_url: brand.venueLogoUrl,
         player_name: r.player_name || 'Player',
         chips: (r.received * nextDenom) + (r.wonRaceChip ? nextDenom : 0),
         timestamp,
