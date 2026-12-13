@@ -9,6 +9,7 @@ import { playerUnseatIdentity } from '../../src/lib/commander/playerUnseatIdenti
  * - Fullscreen popup when a table is clicked
  * Tapping a table opens a fullscreen overlay with real-time seat data.
  */
+import useClubBranding from '../../src/lib/commander/useClubBranding';
 import tableHeading from '../../src/components/commander/tables/TableSessionHeading.module.css';
 import FloorTableNumber from '../../src/components/commander/tables/FloorTableNumber';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -376,6 +377,7 @@ function computeSeatPositions(maxSeats) {
 }
 
 export default function TableTabletsPage() {
+  const { clubName: receiptClubName, logoUrl: receiptClubLogo } = useClubBranding();
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
   useEffect(() => { busEmit.sessionStart('commander-table-tablets'); }, []);
@@ -1018,7 +1020,7 @@ export default function TableTabletsPage() {
     const handlePrintMoveSlip = useCallback(async (slipPayload) => {
         if (!slipPayload) return;
         try {
-            const slip = formatTableMoveSlip(slipPayload);
+            const slip = formatTableMoveSlip({ ...slipPayload, venueName: receiptClubName, venueLogoUrl: receiptClubLogo });
             const res = await autoPrintReceipt(slip);
             if (res?.printed) {
                 setToast({ type: 'success', text: `Move Slip Printed For ${slipPayload.playerName}` });
@@ -1028,7 +1030,7 @@ export default function TableTabletsPage() {
         } catch {
             setToast({ type: 'error', text: 'Could Not Print Move Slip - Check Printer Connection' });
         }
-    }, []);
+    }, [receiptClubName, receiptClubLogo]);
 
     const fetchDirectives = useCallback(async (signal) => {
         if (!venueId) return null;
