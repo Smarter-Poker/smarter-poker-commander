@@ -48,6 +48,9 @@ function HighHandCard({ highHand, onVerify, onPay, onPreviewPhoto, busy = false,
                   amount: highHand.prize_amount,
                   tableNumber: highHand.table_number,
                   prizeDescription: description,
+                  verificationToken: highHand.verification_token || highHand.metadata?.verification_token || '',
+                  verificationUrl: highHand.verification_url || highHand.metadata?.verification_url || '',
+                  verificationQrDataUrl: highHand.verification_qr_data_url || '',
                 })}
                 className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1"
               >

@@ -11,7 +11,8 @@
  */
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardManager } from '../../../src/lib/commander/auth';
+import { guardManager, guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { guardStaffOrTvRead } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -212,7 +213,7 @@ function sanitizeAmount(raw) {
   return String(raw).trim().slice(0, 40);
 }
 
-// Auth: GET -> guardStaff, POST/DELETE -> guardManager
+// Auth: GET -> guardStaffOrTvRead, POST reset_all_tvs -> guardManager, other POST/DELETE -> guardStaff + SUPERVISOR_ROLES
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -226,11 +227,18 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
+    const isResetAllTvs = req.method === 'POST' && req.body?.action === 'reset_all_tvs';
     const staff =
       req.method === 'GET'
         ? await guardStaffOrTvRead(req, res, getSupabase, { allowKinds: ['tv', 'kiosk', 'tablet'] })
-        : await guardManager(req, res);
+        : isResetAllTvs
+          ? await guardManager(req, res)
+          : await guardStaff(req, res);
     if (!staff) return;
+
+    if (req.method !== 'GET' && !isResetAllTvs) {
+      if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'TV Takeover And Emergency Control')) return;
+    }
 
     const venue_id =
       (req.method === 'GET'

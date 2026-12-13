@@ -136,9 +136,19 @@ export default function CloseDayStep2ZReport({ ctx }) {
                 <span className="text-[#F2F7FF]">{formatMoney(-(cageStats.cash_out_cash || 0))}</span>
               </div>
               <div className="flex items-center justify-between">
-                <span>{`Promotion Payouts (${cageStats.promo_payout_count || 0})`}</span>
-                <span className="text-[#F2F7FF]">{formatMoney(-(cageStats.total_promo_payouts || 0))}</span>
+                <span>{`Cash Promotion Payouts (${cageStats.promo_payout_count || 0})`}</span>
+                <span className="text-[#F2F7FF]">{formatMoney(-(cageStats.promo_payout_cash ?? cageStats.total_promo_payouts ?? 0))}</span>
               </div>
+              {((Number(cageStats.total_promo_payouts) || 0) - (Number(cageStats.promo_payout_cash ?? cageStats.total_promo_payouts) || 0)) > 0.005 && (
+                <div className="flex items-center justify-between text-[#9FB3C8]">
+                  <span>Non-Cash Promotion Payouts (Excluded From Drawer)</span>
+                  <span>
+                    {formatMoney(
+                      (Number(cageStats.total_promo_payouts) || 0) - (Number(cageStats.promo_payout_cash ?? cageStats.total_promo_payouts) || 0)
+                    )}
+                  </span>
+                </div>
+              )}
             </div>
             <div className="flex items-center justify-between text-sm">
               <span className="text-[#BDD0E2] font-medium">Expected Cash Drawer (Bank + Cash In - Cash Out - Payouts)</span>

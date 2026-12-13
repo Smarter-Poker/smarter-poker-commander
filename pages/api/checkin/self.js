@@ -26,6 +26,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { signWaitlistSelfToken, getUser } from '../../../src/lib/commander/auth';
+import { mintMobilePassToken } from '../../../src/lib/commander/mobilePassToken';
 import { resolveFloorCaller } from '../../../src/lib/commander/deviceCredential';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import {
@@ -382,6 +383,11 @@ export default async function handler(req, res) {
     if (fullAccess) {
       data.time_balance_minutes = member.time_balance_minutes || 0;
       data.comp_balance = Number(member.comp_balance || 0);
+      try {
+        if (member?.id && member?.venue_id) {
+          data.mobile_pass_qr = mintMobilePassToken({ venueId: member.venue_id, memberId: member.id });
+        }
+      } catch { /* non-fatal if signing secret unavailable in isolated test */ }
       try {
         const { data: rewardRow, error: rewardErr } = await getSupabase().rpc('commander_member_play_rewards', {
           p_venue: member.venue_id,

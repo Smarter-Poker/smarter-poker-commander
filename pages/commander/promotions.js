@@ -11,7 +11,7 @@ import { supabase } from '../../src/lib/supabase';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Gift, Plus, DollarSign, Trophy, Zap, Target, Loader2, X, BarChart3,
-  Tv, Download, ShieldCheck, Shuffle, Calendar
+  Tv, Download, ShieldCheck, Shuffle, Calendar, Award
 } from 'lucide-react';
 import { readDisplayHighHand } from '../../src/lib/commander/displayHighHand';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -33,6 +33,10 @@ import {
   isDualCustodyRequired,
   makeIdempotencyKey,
 } from '../../src/lib/commander/promoPayoutSlip';
+import {
+  isConcurrentModificationResponse,
+  concurrentModificationMessage,
+} from '../../src/lib/commander/optimisticConcurrencyClient';
 
 const PromotionEditorModal = dynamic(
   () => import('../../src/components/commander/promotions/PromotionEditorModal'),
@@ -99,6 +103,10 @@ const PromoWeeklyCalendarPanel = dynamic(
 );
 const PromoPhase4FinancePanel = dynamic(
   () => import('../../src/components/commander/promotions/PromoPhase4FinancePanel'),
+  { ssr: false }
+);
+const MilestoneRewardsPanel = dynamic(
+  () => import('../../src/components/commander/promotions/MilestoneRewardsPanel'),
   { ssr: false }
 );
 
@@ -622,15 +630,31 @@ export default function PromotionsPage() {
     if (ids.length === 0 || bulkBusy) return;
     setBulkBusy(true);
     try {
-      const results = await Promise.allSettled(ids.map(id =>
-        commanderFetch(`/api/commander/promotions/${id}`, {
+      const promoById = new Map(promotions.map((p) => [p.id, p]));
+      let conflictCount = 0;
+      const results = await Promise.allSettled(ids.map(async (id) => {
+        const promo = promoById.get(id);
+        const r = await commanderFetch(`/api/commander/promotions/${id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: activate ? 'active' : 'paused', is_active: activate }),
-        }).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r; })
-      ));
+          body: JSON.stringify({
+            status: activate ? 'active' : 'paused',
+            is_active: activate,
+            ...(promo?.updated_at ? { expected_updated_at: promo.updated_at } : {}),
+          }),
+        });
+        const json = await readJson(r);
+        if (isConcurrentModificationResponse(r, json)) {
+          conflictCount += 1;
+          throw new Error(concurrentModificationMessage('Promotion'));
+        }
+        if (!r.ok) throw new Error(extractError(json, `HTTP ${r.status}`));
+        return r;
+      }));
       const failed = results.filter(r => r.status === 'rejected').length;
-      if (failed > 0) {
+      if (conflictCount > 0) {
+        setToast({ type: 'error', text: concurrentModificationMessage('Promotion') });
+      } else if (failed > 0) {
         setToast({ type: 'error', text: `${failed} Of ${ids.length} Operations Failed` });
       } else {
         setToast({ type: 'success', text: `${ids.length} Promotions Updated` });
@@ -1241,9 +1265,18 @@ export default function PromotionsPage() {
       const res = await commanderFetch(`/api/commander/promotions/${promo.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: nextActive ? 'active' : 'paused', is_active: nextActive }),
+        body: JSON.stringify({
+          status: nextActive ? 'active' : 'paused',
+          is_active: nextActive,
+          ...(promo.updated_at ? { expected_updated_at: promo.updated_at } : {}),
+        }),
       });
       const json = await readJson(res);
+      if (isConcurrentModificationResponse(res, json)) {
+        setToast({ type: 'error', text: concurrentModificationMessage('Promotion') });
+        fetchPromotions();
+        return;
+      }
       if (!res.ok) {
         setToast({ type: 'error', text: extractError(json, `Failed To Toggle Promotion (${res.status})`) });
         return;
@@ -1338,19 +1371,34 @@ export default function PromotionsPage() {
     });
     setPromotions(reorderedPromos);
     // PR-P0-8: Inspect settled results instead of relying on catch (Promise.allSettled never rejects!)
-    const results = await Promise.allSettled(items.map((p, idx) =>
-      commanderFetch(`/api/commander/promotions/${p.id}`, {
+    let hadConflict = false;
+    const results = await Promise.allSettled(items.map(async (p, idx) => {
+      const r = await commanderFetch(`/api/commander/promotions/${p.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ settings: { ...(p.settings || {}), display_order: idx } }),
-      }).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r; })
-    ));
+        body: JSON.stringify({
+          settings: { ...(p.settings || {}), display_order: idx },
+          ...(p.updated_at ? { expected_updated_at: p.updated_at } : {}),
+        }),
+      });
+      const json = await readJson(r);
+      if (isConcurrentModificationResponse(r, json)) {
+        hadConflict = true;
+        throw new Error(concurrentModificationMessage('Promotion Order'));
+      }
+      if (!r.ok) throw new Error(extractError(json, `HTTP ${r.status}`));
+      return r;
+    }));
     if (results.some(r => r.status === 'rejected')) {
-      setToast({ type: 'error', text: 'Failed To Save Reorder. Reverting...' });
+      setToast({
+        type: 'error',
+        text: hadConflict ? concurrentModificationMessage('Promotion Order') : 'Failed To Save Reorder. Reverting...',
+      });
       fetchPromotions();
       return;
     }
     broadcastChange('settings');
+    fetchPromotions();
   }
 
   async function handleDragEnd() {
@@ -1446,6 +1494,8 @@ export default function PromotionsPage() {
           ? 'Weekly Schedule'
         : activeTab === 'ledger'
           ? 'Promotions Ledger'
+        : activeTab === 'milestones'
+          ? 'Milestone Rewards'
         : `${analytics?.total || 0} Promotion${(analytics?.total || 0) !== 1 ? 's' : ''} Tracked`;
 
   return (
@@ -1569,7 +1619,7 @@ export default function PromotionsPage() {
                   <Plus size={15} />
                   New Drawing
                 </SatinButton>
-              ) : activeTab === 'ledger' || activeTab === 'calendar' ? null : (
+              ) : activeTab === 'ledger' || activeTab === 'calendar' || activeTab === 'milestones' ? null : (
                 <SatinButton
                   variant="primary"
                   size="sm"
@@ -1599,6 +1649,7 @@ export default function PromotionsPage() {
               { key: 'promo-codes', label: 'Promo Codes', icon: Target, color: '#F2F7FF' },
               { key: 'drawings', label: 'Drawings', icon: Shuffle, color: '#F2F7FF' },
               { key: 'calendar', label: 'Calendar', icon: Calendar, color: '#F2F7FF' },
+              { key: 'milestones', label: 'Milestones', icon: Award, color: '#F2F7FF' },
               { key: 'ledger', label: 'Ledger', icon: DollarSign, color: '#F2F7FF' },
               { key: 'analytics', label: 'Analytics', icon: BarChart3, color: '#F2F7FF' },
             ].map(tab => {
@@ -1674,6 +1725,12 @@ export default function PromotionsPage() {
               promotions={promotions}
               staff={staff}
               onPromotionsChanged={() => fetchPromotions()}
+              onNotify={setToast}
+            />
+          ) : activeTab === 'milestones' ? (
+            <MilestoneRewardsPanel
+              venueId={venueId}
+              staff={staff}
               onNotify={setToast}
             />
           ) : activeTab === 'ledger' ? (

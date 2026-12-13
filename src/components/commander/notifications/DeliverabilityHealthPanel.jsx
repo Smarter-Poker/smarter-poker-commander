@@ -33,7 +33,10 @@ export default function DeliverabilityHealthPanel({ venueId }) {
   const [health, setHealth] = useState(null);
 
   const loadHealth = useCallback(async (signal = null, isRefresh = false) => {
-    if (!venueId) return;
+    if (!venueId) {
+      setLoading(false);
+      return;
+    }
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     setError('');
@@ -63,7 +66,10 @@ export default function DeliverabilityHealthPanel({ venueId }) {
   }, [venueId]);
 
   useEffect(() => {
-    if (!venueId) return undefined;
+    if (!venueId) {
+      setLoading(false);
+      return undefined;
+    }
     const ctrl = new AbortController();
     loadHealth(ctrl.signal, false);
     return () => ctrl.abort();
@@ -116,15 +122,21 @@ export default function DeliverabilityHealthPanel({ venueId }) {
         </SatinButton>
       </div>
 
+      {error && (
+        <div
+          role="alert"
+          data-testid="deliverability-error-banner"
+          className="rounded-lg px-3 py-2 bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#FCA5A5] flex items-center gap-2"
+        >
+          <AlertTriangle className="w-4 h-4 text-[#EF4444] flex-shrink-0" aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      )}
+
       {loading && !health ? (
         <div className="py-4 flex items-center justify-center gap-2 text-xs text-[#9FB3C8]">
           <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" aria-hidden="true" />
           <span>Loading Deliverability Health...</span>
-        </div>
-      ) : error && !health ? (
-        <div role="alert" className="rounded-lg px-3 py-2 bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#FCA5A5] flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 text-[#EF4444] flex-shrink-0" aria-hidden="true" />
-          <span>{error}</span>
         </div>
       ) : health ? (
         <>

@@ -237,15 +237,60 @@ export function buildWeeklyPromoCalendar({
   };
 }
 
+export function normalizePromoCloneName(name) {
+  return String(name || 'Promotion').replace(/(?:\s*\(Next Week\))+$/i, '').trim() || 'Promotion';
+}
+
 /**
- * Builds a +7 day scheduled clone payload for a recurring or dated promotion.
+ * Selects dated active/scheduled promotions eligible to be cloned +7 days,
+ * skipping undated promotions (which already recur continuously) and any
+ * promotion whose (normalizedName, start_date + 7d) clone already exists.
+ */
+export function selectCloneableNextWeekPromos(promotions = []) {
+  const list = Array.isArray(promotions) ? promotions : [];
+  const existingKeys = new Set();
+  for (const p of list) {
+    if (!p || typeof p !== 'object') continue;
+    const status = String(p.status || '').toLowerCase();
+    if (status === 'cancelled' || status === 'expired') continue;
+    const startKey = p.start_date ? String(p.start_date).slice(0, 10) : '';
+    if (!startKey) continue;
+    existingKeys.add(`${normalizePromoCloneName(p.name).toLowerCase()}::${startKey}`);
+  }
+
+  const out = [];
+  const plannedKeys = new Set();
+  for (const p of list) {
+    if (!p || typeof p !== 'object') continue;
+    const status = String(p.status || '').toLowerCase();
+    const eligible = status === 'active' || status === 'scheduled' || p.is_active === true;
+    if (!eligible || !p.start_date) continue;
+    if (/\(Next Week\)\s*$/i.test(String(p.name || '')) && status !== 'active' && p.is_active !== true) {
+      continue;
+    }
+    const nextStart = addDaysToKey(String(p.start_date).slice(0, 10), 7);
+    if (!nextStart) continue;
+    const targetKey = `${normalizePromoCloneName(p.name).toLowerCase()}::${nextStart}`;
+    if (existingKeys.has(targetKey) || plannedKeys.has(targetKey)) continue;
+    plannedKeys.add(targetKey);
+    out.push(p);
+  }
+  return out;
+}
+
+/**
+ * Builds a +7 day scheduled clone payload for a dated promotion.
  */
 export function buildNextWeekClonePayload(promo, venueId) {
+  const baseName = normalizePromoCloneName(promo.name);
   const nextStart = promo.start_date ? addDaysToKey(String(promo.start_date).slice(0, 10), 7) : null;
   const nextEnd = promo.end_date ? addDaysToKey(String(promo.end_date).slice(0, 10), 7) : null;
+  const resolvedDays = Array.isArray(promo.days_of_week) && promo.days_of_week.length > 0
+    ? promo.days_of_week
+    : parsePromoDays(promo);
   return {
     venue_id: venueId,
-    name: `${promo.name || 'Promotion'} (Next Week)`,
+    name: `${baseName} (Next Week)`,
     description: promo.description || null,
     promotion_type: promo.promotion_type || 'other',
     prize_type: promo.prize_type || 'cash',
@@ -253,7 +298,7 @@ export function buildNextWeekClonePayload(promo, venueId) {
     prize_description: promo.prize_description || null,
     start_date: nextStart,
     end_date: nextEnd,
-    days_of_week: promo.days_of_week || null,
+    days_of_week: resolvedDays,
     start_time: promo.start_time || null,
     end_time: promo.end_time || null,
     is_recurring: true,
@@ -308,10 +353,7 @@ export default function PromoWeeklyCalendarPanel({
   );
 
   const cloneablePromos = useMemo(
-    () => (Array.isArray(promotions) ? promotions : []).filter((p) => {
-      const status = String(p?.status || '').toLowerCase();
-      return (status === 'active' || status === 'scheduled' || p?.is_active) && (p?.is_recurring || p?.start_date);
-    }),
+    () => selectCloneableNextWeekPromos(promotions),
     [promotions]
   );
 
@@ -320,17 +362,24 @@ export default function PromoWeeklyCalendarPanel({
     setCloning(true);
     try {
       const results = await Promise.allSettled(
-        cloneablePromos.map((promo) => commanderFetch('/api/commander/promotions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(buildNextWeekClonePayload(promo, venueId)),
-        }).then(async (res) => {
-          const json = await readJson(res);
-          if (!res.ok || json?.success === false) {
-            throw new Error(extractError(json, `Clone Failed (${res.status})`));
-          }
-          return json;
-        }))
+        cloneablePromos.map((promo) => {
+          const payload = buildNextWeekClonePayload(promo, venueId);
+          const idempotencyKey = `clone-next-week:${venueId}:${promo.id || normalizePromoCloneName(promo.name)}:${payload.start_date || 'dated'}`;
+          return commanderFetch('/api/commander/promotions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Idempotency-Key': idempotencyKey,
+            },
+            body: JSON.stringify(payload),
+          }).then(async (res) => {
+            const json = await readJson(res);
+            if (!res.ok || json?.success === false) {
+              throw new Error(extractError(json, `Clone Failed (${res.status})`));
+            }
+            return json;
+          });
+        })
       );
       const succeeded = results.filter((r) => r.status === 'fulfilled').length;
       const failed = results.length - succeeded;
