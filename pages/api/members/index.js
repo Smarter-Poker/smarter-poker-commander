@@ -13,9 +13,13 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isDateKey } from '../../../src/lib/commander/businessDate';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
-import { startingMembershipTier } from '../../../src/lib/commander/memberDefaults';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { memberRowFor } from '../../../src/lib/commander/memberPrivacy';
+import {
+  normalizeHubAvatarUrl,
+  resolveEffectiveMemberPhoto,
+  validateMemberPhotoUrl,
+} from '../../../src/lib/commander/clubAccountLink';
 
 function escapeIlike(val) {
   return String(val || '').replace(/[\\%_]/g, '\\$&');
@@ -40,23 +44,33 @@ const VALID_STATUSES = ['active', 'suspended', 'expired', 'banned'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LINKED_PROFILE_SELECT = 'id, username, display_name, full_name, avatar_url';
 
+const STRICT_ISO_TIMESTAMP_RE = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
+
 /**
- * Coerce empty/whitespace strings to null for Postgres DATE / TIMESTAMP columns.
+ * Coerce empty/whitespace strings to null and strictly parse & normalize dates
+ * to `YYYY-MM-DD` for Postgres DATE columns (rejecting bare years like "1983",
+ * partial dates like "Feb 1983", and impossible calendar dates like "2026-02-30").
  * Returns { ok: true, value } or { ok: false }.
  */
 export function coerceDateField(raw) {
   if (raw === undefined) return { ok: true, value: undefined };
   if (raw === null) return { ok: true, value: null };
-  const s = String(raw).trim();
+  if (typeof raw !== 'string') return { ok: false };
+  const s = raw.trim();
   if (!s) return { ok: true, value: null };
-  // Accept YYYY-MM-DD or valid ISO string
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
     if (!isDateKey(s)) return { ok: false };
     return { ok: true, value: s };
   }
-  const parsed = new Date(s);
-  if (Number.isNaN(parsed.getTime())) return { ok: false };
-  return { ok: true, value: s };
+  const isoMatch = STRICT_ISO_TIMESTAMP_RE.exec(s);
+  if (isoMatch) {
+    const datePart = isoMatch[1];
+    if (!isDateKey(datePart)) return { ok: false };
+    const parsed = new Date(s);
+    if (Number.isNaN(parsed.getTime())) return { ok: false };
+    return { ok: true, value: datePart };
+  }
+  return { ok: false };
 }
 
 export default async function handler(req, res) {
@@ -228,7 +242,7 @@ async function handleList(req, res, staff) {
         const liveAvatar = m.user_id ? avatarByUserId.get(String(m.user_id)) || null : null;
         return {
           ...clean,
-          effective_photo_url: liveAvatar || clean.photo_url || null,
+          effective_photo_url: resolveEffectiveMemberPhoto(liveAvatar, clean.photo_url),
         };
       }),
       total: count || 0,
@@ -294,13 +308,22 @@ async function handleCreate(req, res, staff) {
     return res.status(400).json({ success: false, error: 'Invalid Date Format' });
   }
 
+  const photoCheck = validateMemberPhotoUrl(photo_url);
+  if (!photoCheck.ok) {
+    return res.status(400).json({
+      success: false,
+      code: 'INVALID_PHOTO_URL',
+      error: 'Profile Photo Must Be A Valid HTTPS URL Or JPEG/PNG/WebP Image',
+    });
+  }
+
   const normalizedStatus = VALID_STATUSES.includes(String(rawStatus || 'active').toLowerCase())
     ? String(rawStatus || 'active').toLowerCase()
     : 'active';
 
   const trimmedFirst = String(first_name).trim();
   const trimmedLast = String(last_name).trim();
-  const trimmedEmail = email ? String(email).trim() : null;
+  const trimmedEmail = email ? String(email).trim().toLowerCase() : null;
   if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
     return res.status(400).json({ success: false, error: 'Invalid Email Address' });
   }
@@ -321,6 +344,9 @@ async function handleCreate(req, res, staff) {
     return res.status(400).json({ success: false, error: error.message });
   }
   try {
+    // Legacy POST /api/members never grants an unpaid paid membership tier or expiry:
+    // paid memberships must be sold through POST /api/members/enroll or the cashier route.
+    void membership_tier;
     const expected = {
       first_name: trimmedFirst,
       last_name: trimmedLast,
@@ -331,18 +357,15 @@ async function handleCreate(req, res, staff) {
       id_number: id_number ? String(id_number).trim() || null : null,
       id_state: id_state ? String(id_state).trim() || null : null,
       id_expiry: idExpiryResult.value ?? null,
-      photo_url: photo_url || null,
+      photo_url: photoCheck.value,
       address: address || {},
-      // A new member has no paid plan until one is sold (O-8).
-      membership_tier: startingMembershipTier(membership_tier, memExpiryResult.value),
+      membership_tier: 'standard',
+      membership_active: false,
+      membership_expires: null,
       membership_status: normalizedStatus,
       notes: notes ? String(notes).trim() || null : null,
       created_by: staff?.id || null,
     };
-
-    if (memExpiryResult.value !== undefined) {
-      expected.membership_expires = memExpiryResult.value;
-    }
 
     if (targetUserId) {
       expected.user_id = targetUserId;
@@ -387,7 +410,10 @@ async function handleCreate(req, res, staff) {
           error: 'That Player Account Is Already Linked To Another Member In This Room',
         });
       }
-      linkedProfile = profData;
+      linkedProfile = {
+        ...profData,
+        avatar_url: normalizeHubAvatarUrl(profData.avatar_url),
+      };
     }
     // Duplicate detection with escaped LIKE wildcards: member_number (if supplied), name, or email in same venue
     if (trimmedMemberNum) {
@@ -526,7 +552,10 @@ async function handleCreate(req, res, staff) {
     return res.status(201).json({
       success: true,
       data: {
-        member,
+        member: {
+          ...member,
+          effective_photo_url: resolveEffectiveMemberPhoto(linkedProfile?.avatar_url, member.photo_url),
+        },
         ...(linkedProfile ? { linked_profile: linkedProfile } : {}),
       },
     });
