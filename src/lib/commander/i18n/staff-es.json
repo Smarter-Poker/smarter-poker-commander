@@ -15343,5 +15343,6 @@
   "Test On Canary First Or Run A Staggered Rolling Reload So All Room Screens Stay In Sync": "Prueba Primero En El Canario O Ejecuta Una Recarga Escalonada Para Mantener Sincronizadas Todas Las Pantallas",
   "Canary Reload": "Recarga De Canario",
   "Staggered Reload (3s": "Recarga Escalonada (3s",
-  "Update {{1}} Outdated": "Actualizar {{1}} Desactualizados"
+  "Update {{1}} Outdated": "Actualizar {{1}} Desactualizados",
+  "Low-Bandwidth Mode": "Modo De Bajo Ancho De Banda"
 }
