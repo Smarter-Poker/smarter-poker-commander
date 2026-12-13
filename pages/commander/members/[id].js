@@ -953,7 +953,53 @@ export default function MemberProfile() {
     }
   };
 
-  const handleReplaceLostCard = handleRotateLostCard;
+  const handleReplaceLostCard = async () => {
+    if (!member || printingCard) return;
+    const confirmed = await requestConfirm({
+      title: 'Replace Lost Member Card?',
+      message: `Revoke ${member.qr_code || 'Current Card'} Immediately And Issue A Brand-New QR Card For ${memberName}? Any Future Scan Of The Old Card Will Flash A Revoked Alert.`,
+      confirmLabel: 'Revoke & Issue New Card',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    setPrintingCard(true);
+    try {
+      const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(member.id)}/rotate-qr`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'Lost Card Replaced From Member Profile' }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: apiError(res, json, 'Could Not Replace Lost Card') });
+        return;
+      }
+      const rotated = apiData(json);
+      const updatedMember = rotated.member || { ...member, qr_code: rotated.new_qr };
+      setMember(updatedMember);
+      broadcastChange('members');
+      const { autoPrintMemberCard, getMemberCardPrintPrefs } = await import('../../../src/lib/commander/memberCardPrint');
+      const prefs = getMemberCardPrintPrefs();
+      const printRes = await autoPrintMemberCard(updatedMember, {
+        venueName: venueName || 'Club Commander',
+        format: prefs.format,
+        mode: prefs.mode,
+        theme: prefs.theme,
+        density: prefs.density,
+        copies: prefs.copies,
+      });
+      setToast({
+        type: 'success',
+        text: printRes?.printed
+          ? `Old Card Revoked & New Card (${rotated.new_qr}) Sent To Printer`
+          : `Old Card Revoked & New Card Issued (${rotated.new_qr})`,
+      });
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Replacing Lost Card' });
+    } finally {
+      setPrintingCard(false);
+    }
+  };
 
   const handleVerifyStickerScan = (e) => {
     e.preventDefault();
