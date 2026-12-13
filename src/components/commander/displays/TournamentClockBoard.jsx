@@ -6,9 +6,19 @@ import { DEFAULT_CLOCK_THEME } from '../../../lib/commander/clockDisplayDefaults
 export { DEFAULT_CLOCK_THEME };
 
 export function clockThemeStyle(theme = {}) {
+  const accent = theme.accent || DEFAULT_CLOCK_THEME.accent;
+  const standardCobalt = String(accent).toUpperCase() === DEFAULT_CLOCK_THEME.accent;
   return { '--clock-bg': theme.background || DEFAULT_CLOCK_THEME.background,
     '--clock-text': theme.text || DEFAULT_CLOCK_THEME.text,
-    '--clock-accent': theme.accent || DEFAULT_CLOCK_THEME.accent,
+    '--clock-accent': accent,
+    // The standard swatch is also stored in existing presets. Shade it with
+    // the display material so saved clocks and their previews receive it together.
+    ...(standardCobalt ? {
+      '--clock-band-face': 'linear-gradient(180deg, #0143b9, #013595 38%, #002469 94%)',
+      '--clock-level-face': 'linear-gradient(180deg, #0043b8, #001c5a 23%, #001339 83%, #03285d)',
+      '--clock-registration-face': 'linear-gradient(180deg, #0351f0, #003ad5 43%, #0126a8 90%)',
+      '--clock-progress-face': 'linear-gradient(180deg, #085efb, #0057fd 42%, #0043f9 82%, #002471)',
+    } : {}),
     '--clock-blinds': theme.blinds || DEFAULT_CLOCK_THEME.blinds,
     '--clock-header': theme.headerBg || DEFAULT_CLOCK_THEME.headerBg };
 }
@@ -36,7 +46,7 @@ function ordinal(value) {
 
 // Presentation only: the owning clock supplies its confirmed time and amounts.
 // Identical markup is used by the real TV and the saved-theme preview.
-export default function TournamentClockBoard({ countdown, level, status, totalEntries, playersRemaining,
+export default function TournamentClockBoard({ countdown, level, status, statusDetail, totalEntries, playersRemaining,
   averageStack, totalChips, blinds, ante, nextRound, nextRoundTitle, registration, progress = 0,
   prizePool, payouts = [], nextBreak, colorUp, leaders = [], qr, onTimerClick,
   showPrizePool = true, showPayouts = true, denominations, payoutPage = 0, tr = (s) => s }) {
@@ -57,6 +67,7 @@ export default function TournamentClockBoard({ countdown, level, status, totalEn
         <div className={styles.timeFrame} data-clock-section="timer">
           <div className={styles.level}>{tr(`Level ${level}`)}</div>
           {status && <div className={styles.status}>{status}</div>}
+          {statusDetail && <div data-clock-pause-reason="1" style={{ fontSize: '1.35cqw', fontWeight: 700, color: '#F2F7FF', letterSpacing: '0.04em', opacity: 0.92, marginTop: '0.15em', textAlign: 'center' }}>{statusDetail}</div>}
           <div className={styles.timerWindow} style={longTimer ? { fontSize: `${87.5 / timerText.length}cqw` } : undefined}>
             <div role="timer" aria-label="Tournament Countdown" className={styles.timer} style={longTimer ? { '--countdown-fit': `${100 / timerWidth}cqw` } : undefined} onClick={onTimerClick}>{countdown}</div>
           </div>

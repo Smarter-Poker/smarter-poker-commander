@@ -208,7 +208,7 @@ export function playTvChime(eventType = 'announcement', { enabled = false, volum
  * Speak a short room callout via window.speechSynthesis when enabled.
  * Never throws when speechSynthesis is unavailable or blocked.
  */
-export function speakTvCallout(text, { enabled = false, rate = 0.98, pitch = 1.0, volume = 1, clipKey, voiceId } = {}) {
+export function speakTvCallout(text, { enabled = false, rate = 0.98, pitch = 1.0, volume = 1, clipKey, voiceId, delayMs = 0 } = {}) {
   if (!enabled) return false;
   const clean = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim().slice(0, 220) : '';
   const matchedClip = clipKey ? matchAnnouncementClip(clipKey) : matchAnnouncementClip(clean);
@@ -240,12 +240,36 @@ export function speakTvCallout(text, { enabled = false, rate = 0.98, pitch = 1.0
     const played = playAnnouncementClip(matchedClip, {
       voiceId: voiceId || getSelectedAnnouncerVoice(),
       volume: safeVolume,
+      delayMs,
       onError: clean ? speakSynth : undefined,
     });
     if (played) return true;
   }
 
   return speakSynth();
+}
+
+/**
+ * Resolve effective TV voice PA policy honoring Primary Audio Leader Election
+ * (`primary_audio_only`), independent `audio_profile.voice_volume`, and
+ * quiet-hours `mute_voice` override.
+ */
+export function resolveTvVoicePolicy(deviceConfig, { now = new Date(), timeZone = null } = {}) {
+  const cfg = extractConfigObject(deviceConfig);
+  const secondaryMuted = isTvSecondaryAudioMuted(deviceConfig);
+  const profile = sanitizeTvChimeProfiles(cfg.audio_profile);
+  const effectiveTimeZone = timeZone || deviceConfig?.time_zone || cfg.time_zone || null;
+  const inQuiet = isWithinTvQuietHours(profile.quiet_hours, now, effectiveTimeZone);
+  const quietMuted = inQuiet && profile.quiet_hours.mute_voice !== false;
+  const volume = Number.isFinite(Number(profile.voice_volume))
+    ? Math.max(0, Math.min(1, Number(profile.voice_volume)))
+    : 1.0;
+  return {
+    allowed: !secondaryMuted && !quietMuted && volume > 0,
+    volume,
+    quietMuted,
+    secondaryMuted,
+  };
 }
 
 /** Pure formatter for room TV voice callouts. */
@@ -330,12 +354,17 @@ export function triggerTvAudioAlert(eventType, details, deviceConfig, { now = ne
   const { voiceCallouts } = getTvAudioPrefs(deviceConfig);
   const effectiveTimeZone = timeZone || deviceConfig?.time_zone || deviceConfig?.config?.time_zone || null;
   const chimeProfile = resolveTvChimeProfile(deviceConfig, eventType, { now, timeZone: effectiveTimeZone });
+  const voicePolicy = resolveTvVoicePolicy(deviceConfig, { now, timeZone: effectiveTimeZone });
   const chimed = chimeProfile.enabled
     ? playTvChime(eventType, { enabled: true, volume: chimeProfile.volume })
     : false;
-  const voiceAllowed = voiceCallouts && !chimeProfile.quietMuted;
+  const voiceAllowed = voiceCallouts && voicePolicy.allowed;
   const spoken = voiceAllowed
-    ? speakTvCallout(buildTvCalloutText(eventType, details), { enabled: true, volume: chimeProfile.volume })
+    ? speakTvCallout(buildTvCalloutText(eventType, details), {
+        enabled: true,
+        volume: voicePolicy.volume,
+        delayMs: chimed ? 350 : 0,
+      })
     : false;
   return { chimed, spoken };
 }
@@ -346,6 +375,7 @@ export default {
   getTvAudioPrefs,
   isTvSecondaryAudioMuted,
   resolveTvChimeProfile,
+  resolveTvVoicePolicy,
   playTvChime,
   speakTvCallout,
   buildTvCalloutText,

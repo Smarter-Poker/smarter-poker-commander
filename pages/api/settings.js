@@ -151,6 +151,9 @@ const EXTENDED_CONFIG_KEYS = [
   'paid_memberships_enabled',
   // Opt-in public Poker Near Me / Club Page listing for membership plans
   'publish_membership_plans',
+  // Venue-wide pre-recorded announcer voice & tournament auto-pause guardrails
+  'default_announcer_voice',
+  'auto_pause_rules',
 ];
 
 const FLOOR_ALERT_KEYS = new Set([
@@ -696,6 +699,14 @@ function hydrateExtendedSettings(row) {
     member_card_auto_print_on_enroll: ext.member_card_auto_print_on_enroll !== false,
     paid_memberships_enabled: ext.paid_memberships_enabled !== false,
     publish_membership_plans: ext.publish_membership_plans === true,
+    default_announcer_voice: ['gideon', 'helena', 'fraser'].includes(String(ext.default_announcer_voice || '').trim().toLowerCase())
+      ? String(ext.default_announcer_voice).trim().toLowerCase()
+      : 'gideon',
+    auto_pause_rules: {
+      on_final_table: ext.auto_pause_rules?.on_final_table === true,
+      on_final_level_end: ext.auto_pause_rules?.on_final_level_end === true,
+      on_emergency: ext.auto_pause_rules?.on_emergency === true,
+    },
     staff_theme_prefs: (custom.staff_theme_prefs && typeof custom.staff_theme_prefs === 'object' && !Array.isArray(custom.staff_theme_prefs))
       ? custom.staff_theme_prefs
       : {},
@@ -1194,6 +1205,22 @@ export default async function handler(req, res) {
             }
             if (extKey === 'publish_membership_plans') {
               nextTcConfig[extKey] = updates[extKey] === true;
+              continue;
+            }
+            if (extKey === 'default_announcer_voice') {
+              const v = String(updates[extKey] || '').trim().toLowerCase();
+              nextTcConfig[extKey] = ['gideon', 'helena', 'fraser'].includes(v) ? v : 'gideon';
+              continue;
+            }
+            if (extKey === 'auto_pause_rules') {
+              const r = updates[extKey] && typeof updates[extKey] === 'object' && !Array.isArray(updates[extKey])
+                ? updates[extKey]
+                : {};
+              nextTcConfig[extKey] = {
+                on_final_table: r.on_final_table === true,
+                on_final_level_end: r.on_final_level_end === true,
+                on_emergency: r.on_emergency === true,
+              };
               continue;
             }
             if (FLOOR_ALERT_KEYS.has(extKey)) {

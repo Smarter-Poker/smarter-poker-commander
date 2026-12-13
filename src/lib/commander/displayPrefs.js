@@ -35,11 +35,13 @@ export const DEFAULT_CHIME_PROFILES = Object.freeze({
     table_break: Object.freeze({ enabled: true, volume: 0.7 }),
     emergency: Object.freeze({ enabled: true, volume: 1.0 }),
   }),
+  voice_volume: 1.0,
   quiet_hours: Object.freeze({
     enabled: false,
     start: '02:00',
     end: '08:00',
     mute_emergency: false,
+    mute_voice: true,
   }),
 });
 
@@ -72,13 +74,19 @@ export function sanitizeTvChimeProfiles(raw) {
     : {};
   const startRaw = typeof srcQuiet.start === 'string' ? srcQuiet.start.trim() : '';
   const endRaw = typeof srcQuiet.end === 'string' ? srcQuiet.end.trim() : '';
+  const rawVoiceVol = src.voice_volume !== undefined ? Number(src.voice_volume) : DEFAULT_CHIME_PROFILES.voice_volume;
+  const voiceVolume = Number.isFinite(rawVoiceVol)
+    ? Math.round(Math.max(0, Math.min(1, rawVoiceVol)) * 100) / 100
+    : DEFAULT_CHIME_PROFILES.voice_volume;
   return {
     chimes,
+    voice_volume: voiceVolume,
     quiet_hours: {
       enabled: srcQuiet.enabled === true,
       start: HH_MM_RE.test(startRaw) ? startRaw : DEFAULT_CHIME_PROFILES.quiet_hours.start,
       end: HH_MM_RE.test(endRaw) ? endRaw : DEFAULT_CHIME_PROFILES.quiet_hours.end,
       mute_emergency: srcQuiet.mute_emergency === true,
+      mute_voice: srcQuiet.mute_voice !== undefined ? Boolean(srcQuiet.mute_voice) : true,
     },
   };
 }
@@ -200,6 +208,12 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
     : null;
   const hasFireTv = typeof raw.is_fire_tv === 'boolean';
   const hasAudioUnlocked = typeof raw.audio_unlocked === 'boolean';
+  const hasVoicePaEnabled = typeof raw.voice_pa_enabled === 'boolean';
+  const rawAnnouncerVoice = typeof raw.announcer_voice === 'string' ? raw.announcer_voice.trim().toLowerCase() : '';
+  const announcerVoice = ['gideon', 'helena', 'fraser'].includes(rawAnnouncerVoice) ? rawAnnouncerVoice : '';
+  const rawLastAnnAt = typeof raw.last_announcement_at === 'string' ? raw.last_announcement_at.trim() : '';
+  const parsedLastAnnAt = rawLastAnnAt ? Date.parse(rawLastAnnAt) : NaN;
+  const lastAnnouncementAt = Number.isFinite(parsedLastAnnAt) ? new Date(parsedLastAnnAt).toISOString() : '';
   const hasFsRecovery = typeof raw.fullscreen_recovery_required === 'boolean';
   const scalePctNum = Number(raw.text_scale);
   const textScale = VALID_TEXT_SCALES.has(scalePctNum) ? scalePctNum : null;
@@ -262,6 +276,9 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
     overscanPct === null &&
     !hasFireTv &&
     !hasAudioUnlocked &&
+    !hasVoicePaEnabled &&
+    !announcerVoice &&
+    !lastAnnouncementAt &&
     fps === null &&
     heapMb === null &&
     wsReconnects === null &&
@@ -297,6 +314,9 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
     ...(overscanPct !== null ? { overscan_pct: overscanPct } : {}),
     ...(hasFireTv ? { is_fire_tv: raw.is_fire_tv } : {}),
     ...(hasAudioUnlocked ? { audio_unlocked: raw.audio_unlocked } : {}),
+    ...(hasVoicePaEnabled ? { voice_pa_enabled: raw.voice_pa_enabled } : {}),
+    ...(announcerVoice ? { announcer_voice: announcerVoice } : {}),
+    ...(lastAnnouncementAt ? { last_announcement_at: lastAnnouncementAt } : {}),
     ...(fps !== null ? { fps } : {}),
     ...(heapMb !== null ? { heap_mb: heapMb } : {}),
     ...(wsReconnects !== null ? { ws_reconnects: wsReconnects } : {}),

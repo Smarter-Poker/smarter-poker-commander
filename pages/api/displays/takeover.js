@@ -626,6 +626,64 @@ export default async function handler(req, res) {
         console.warn('TV emergency activity log warning:', logErr?.message || logErr);
       }
 
+      // Auto-pause active running venue tournaments when venue auto_pause_rules.on_emergency is enabled
+      const autoPausedTournaments = [];
+      if (currentTcConfig?.auto_pause_rules?.on_emergency === true) {
+        try {
+          const { data: runningEvents, error: runningEventsErr } = await supabase
+            .from('commander_tournaments')
+            .select('id, status, current_level, settings')
+            .eq('venue_id', venue_id)
+            .in('status', ['running', 'final_table']);
+          if (runningEventsErr) {
+            console.warn('Emergency tournament lookup warning:', runningEventsErr?.message || runningEventsErr);
+          }
+          for (const ev of Array.isArray(runningEvents) ? runningEvents : []) {
+            const evSettings = ev?.settings && typeof ev.settings === 'object' ? ev.settings : {};
+            const prevClock = evSettings.clock_state && typeof evSettings.clock_state === 'object' ? evSettings.clock_state : {};
+            if (prevClock.isRunning === false && prevClock.pausedAt) continue;
+            const prevHistory = Array.isArray(prevClock.pause_history) ? prevClock.pause_history : [];
+            const nextClock = {
+              ...prevClock,
+              isRunning: false,
+              levelStartedAt: prevClock.levelStartedAt || nowIso,
+              pausedAt: nowIso,
+              pausedDuration: Number(prevClock.pausedDuration) || 0,
+              pause_reason: 'Emergency Alert',
+              pre_break_status: ev.status,
+              pause_history: [
+                ...prevHistory.slice(-24),
+                {
+                  pausedAt: nowIso,
+                  resumedAt: null,
+                  reason: 'Emergency Alert',
+                  durationSeconds: null,
+                  actor: actor || 'Emergency Auto-Pause',
+                },
+              ],
+            };
+            const { error: pauseErr } = await supabase.rpc('commander_record_clock_correction', {
+              p_tournament_id: ev.id,
+              p_clock_state: nextClock,
+              p_updates: { status: 'paused' },
+              p_expected: {
+                clock_state: evSettings.clock_state ?? null,
+                status: ev.status,
+                current_level: ev.current_level ?? null,
+              },
+              p_actor_id: staff.id ?? null,
+              p_actor_name: actor || 'Emergency Auto-Pause',
+              p_action: 'pause',
+            });
+            if (!pauseErr) {
+              autoPausedTournaments.push(ev.id);
+            }
+          }
+        } catch (autoPauseErr) {
+          console.warn('Emergency tournament auto-pause warning:', autoPauseErr?.message || autoPauseErr);
+        }
+      }
+
       return res.status(200).json({
         success: true,
         data: {
@@ -633,6 +691,7 @@ export default async function handler(req, res) {
           emergency_notice: emergencyNotice,
           active_takeover: getUnexpiredTakeover(rawTakeover),
           reload_nonce: prevReloadNonce,
+          auto_paused_tournaments: autoPausedTournaments,
         },
       });
     }
