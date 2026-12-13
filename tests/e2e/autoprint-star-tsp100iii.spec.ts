@@ -983,7 +983,7 @@ test('Phase 7 POS v2.0: selectable 3 templates + venue cloud save, paper-roll ga
       return route.fulfill({ headers, json: { success: true, data: {} } });
     }
     if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
-    if (url.origin !== origin) return route.abort('blockedbyclient');
+    if (url.origin !== origin) return route.fulfill({ status: 204, body: '' });
     return route.continue();
   });
 
