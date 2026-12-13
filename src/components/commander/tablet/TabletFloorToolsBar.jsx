@@ -21,6 +21,7 @@ export default function TabletFloorToolsBar({
   tableNumber,
   maxSeats = 9,
   sessions = [],
+  scannerEnabled = true,
   onCardScanned,
   onSessionUpdated,
 }) {
@@ -66,7 +67,7 @@ export default function TabletFloorToolsBar({
   }, []);
 
   const { lastScan } = useCardWedgeScanner({
-    enabled: true,
+    enabled: Boolean(scannerEnabled) && !changeModalOpen,
     onScan: (scan) => {
       setFeedback(`Card Scanned (${scan.kind.toUpperCase()}): ${scan.value}`);
       if (typeof onCardScanned === 'function') {
@@ -177,7 +178,8 @@ export default function TabletFloorToolsBar({
                     type="button"
                     disabled={busyKey === `${alert.session_id}:60`}
                     onClick={() => handleQuickTopUp(alert.session_id, 60)}
-                    className="ml-1 px-1.5 py-0.5 rounded bg-[#0C55C0] hover:bg-[#285681] text-[10px] font-bold text-white inline-flex items-center gap-0.5"
+                    style={{ minHeight: 44, minWidth: 44 }}
+                    className="ml-1 px-2.5 py-1 rounded bg-[#0C55C0] hover:bg-[#285681] text-xs font-bold text-white inline-flex items-center justify-center gap-0.5"
                   >
                     <PlusCircle className="w-3 h-3" />
                     +1h
@@ -209,7 +211,8 @@ export default function TabletFloorToolsBar({
             if (firstId) setSelectedSessionId(firstId);
             setChangeModalOpen(true);
           }}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#166FE5] text-xs font-bold text-white disabled:opacity-40"
+          style={{ minHeight: 44 }}
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#166FE5] text-xs font-bold text-white disabled:opacity-40"
         >
           <ArrowLeftRight className="w-3.5 h-3.5" />
           Seat / Table Change
@@ -249,6 +252,7 @@ export default function TabletFloorToolsBar({
               <button
                 type="button"
                 onClick={() => setRequestKind('seat_change')}
+                style={{ minHeight: 44 }}
                 className={`py-2 rounded-lg text-xs font-bold border ${
                   requestKind === 'seat_change'
                     ? 'bg-[#0C55C0] text-white border-[#1054AE]'
@@ -260,6 +264,7 @@ export default function TabletFloorToolsBar({
               <button
                 type="button"
                 onClick={() => setRequestKind('table_change')}
+                style={{ minHeight: 44 }}
                 className={`py-2 rounded-lg text-xs font-bold border ${
                   requestKind === 'table_change'
                     ? 'bg-[#0C55C0] text-white border-[#1054AE]'
@@ -290,6 +295,7 @@ export default function TabletFloorToolsBar({
               <button
                 type="button"
                 onClick={() => setChangeModalOpen(false)}
+                style={{ minHeight: 44, minWidth: 44 }}
                 className="px-3 py-2 rounded-lg bg-[#132A42] text-xs font-semibold text-[#F2F7FF]"
               >
                 Cancel
@@ -298,6 +304,7 @@ export default function TabletFloorToolsBar({
                 type="button"
                 disabled={busyKey === 'seat-change'}
                 onClick={handleSubmitSeatChange}
+                style={{ minHeight: 44 }}
                 className="px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#285681] text-xs font-bold text-white disabled:opacity-50"
               >
                 Send To Podium

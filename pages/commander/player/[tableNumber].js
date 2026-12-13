@@ -27,8 +27,13 @@ import {
   estimateConciergeEtaMinutes,
 } from '../../../src/lib/commander/tableConcierge';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
-import { clearDeviceCredential, deviceCredentialFetch, getDeviceCredential, pairDevice } from '../../../src/lib/commander/deviceCredentialClient';
-import { createGuardedTabletFetch, useTabletOnlineStatus } from '../../../src/lib/commander/tabletDeviceHooks';
+import { clearDeviceCredential, getDeviceCredential, pairDevice, storeDeviceCredential } from '../../../src/lib/commander/deviceCredentialClient';
+import { createGuardedTabletFetch, parseRevocationResponse, useTabletOnlineStatus } from '../../../src/lib/commander/tabletDeviceHooks';
+import {
+  appendTelemetryQueryParams,
+  buildTelemetryHeaders,
+  collectTabletTelemetry,
+} from '../../../src/lib/commander/tabletTelemetry';
 import {
   extractLocalDeviceId,
   matchesDeviceRevokePayload,
@@ -139,11 +144,16 @@ export default function PlayerTableDisplay() {
   const [nowMs, setNowMs] = useState(0);
   const lastFetchAtRef = useRef(0);
   const wakeLockRef = useRef(null);
+  const wakeLockReqIdRef = useRef(0);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
 
   // Wave 4: EN/ES language toggle, connection status, high-hand ticker, remote revoke wipe & kiosk guard
   const [tabletLang, setTabletLang] = useState('en');
   const langInitRef = useRef(false);
   const [syncStatus, setSyncStatus] = useState('polling');
+  const syncStatusRef = useRef('polling');
+  syncStatusRef.current = syncStatus;
+  const telemetryRef = useRef(null);
   const [lastSyncedAtMs, setLastSyncedAtMs] = useState(0);
   const [highHandTicker, setHighHandTicker] = useState(null);
   const [tabletOps, setTabletOps] = useState(null);
@@ -172,8 +182,9 @@ export default function PlayerTableDisplay() {
   const [conciergeRequests, setConciergeRequests] = useState([]);
   const [conciergePendingCount, setConciergePendingCount] = useState(0);
 
-  // PIN-Gated Switch To Dealer Mode
+  // PIN-Gated Switch To Dealer Mode Or In-Place Tablet Pairing
   const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [pinPurpose, setPinPurpose] = useState('dealer'); // 'dealer' | 'pair'
   // Escape closes the topmost dialog (QA wave 2 A18).
   useEscapeToClose([
     [pinModalOpen, () => setPinModalOpen(false)],
@@ -186,13 +197,68 @@ export default function PlayerTableDisplay() {
 
   const isTexas = venueType === 'texas';
 
-  // Resolve venue_id from ?venue= query param or staff storage without triggering duplicate fetch loops
+  // Resolve venue_id from ?venue= query param or staff storage without triggering duplicate fetch loops.
+  // Preserve ONLY non-PII venue_id across revocation wipes so on-device PIN recovery works without ?venue=.
   const [staffVenueId] = useState(() => {
     try { return getStaffData()?.venue_id || null; } catch { return null; }
   });
-  const effectiveVenueId = queryVenue || table?.venue_id || staffVenueId || null;
+  const lastKnownVenueIdRef = useRef(null);
+  const rawVenueId = queryVenue || table?.venue_id || staffVenueId || null;
+  if (rawVenueId) lastKnownVenueIdRef.current = rawVenueId;
+  const effectiveVenueId = rawVenueId || lastKnownVenueIdRef.current || null;
   const venueIdRef = useRef(effectiveVenueId);
   useEffect(() => { venueIdRef.current = effectiveVenueId; }, [effectiveVenueId]);
+
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  // Shared Zero-PII wipe invoked by BOTH Realtime device_revoked AND HTTP 401/403 revocation responses.
+  const wipeLocalPlayerState = useCallback(({ reason = '' } = {}) => {
+    const activeVid = venueIdRef.current || lastKnownVenueIdRef.current || queryVenue || '';
+    if (activeVid) lastKnownVenueIdRef.current = activeVid;
+    clearDeviceCredential(activeVid, tableNumber);
+    if (activeVid && tableNumber) clearTabletOfflineQueue(activeVid, tableNumber);
+    clearTabletOfflineQueue();
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem('commander_staff');
+        window.localStorage.removeItem('commander_staff_override');
+        window.localStorage.removeItem('commander_device_token');
+        window.sessionStorage.removeItem('commander_kiosk_pin_handoff');
+        window.sessionStorage.removeItem('commander_staff_override');
+        const keysToRemove = [];
+        for (let i = 0; i < window.localStorage.length; i += 1) {
+          const k = window.localStorage.key(i);
+          if (k && (k.startsWith('commander_device_credential') || k.startsWith('commander_seat_timers_'))) {
+            keysToRemove.push(k);
+          }
+        }
+        for (const k of keysToRemove) {
+          window.localStorage.removeItem(k);
+        }
+      } catch { /* ignore */ }
+    }
+    setPlayers([]);
+    setTable(null);
+    setDealer(null);
+    setHighHand(null);
+    setHighHandTicker(null);
+    setWaitlistCount(0);
+    setConciergeRequests([]);
+    setConciergePendingCount(0);
+    setSelectedPlayer(null);
+    setServiceModalOpen(false);
+    setPinModalOpen(false);
+    setPinValue('');
+    setRemoteRevoked({
+      reason: reason || 'Tablet Unpaired - Scan Or Enter Manager PIN',
+    });
+  }, [queryVenue, tableNumber]);
+  const wipeLocalPlayerStateRef = useRef(wipeLocalPlayerState);
+  wipeLocalPlayerStateRef.current = wipeLocalPlayerState;
 
   useEffect(() => {
     if (!statusToast) return;
@@ -201,23 +267,49 @@ export default function PlayerTableDisplay() {
   }, [statusToast]);
 
   // Fetch all tablet data via plain public fetch (NEVER commanderFetch on unauthenticated player tablets)
+  const fetchDataRef = useRef(null);
   const fetchData = useCallback(async (signal) => {
     if (!router.isReady || !tableNumber) return;
     try {
-      const vid = queryVenue || venueIdRef.current || '';
+      const vid = queryVenue || venueIdRef.current || lastKnownVenueIdRef.current || '';
       const venueParam = vid ? `&venue_id=${encodeURIComponent(vid)}` : '';
       const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
+      const baseUrl = `/api/commander/dealer/tablet-data?table=${tableNumber}${venueParam}`;
+      const liveTelemetry = telemetryRef.current;
+      const url = liveTelemetry ? appendTelemetryQueryParams(baseUrl, liveTelemetry) : baseUrl;
+      const telemetryHeaders = liveTelemetry ? buildTelemetryHeaders(liveTelemetry) : {};
       // A paired tablet proves its room and table with its device credential;
       // an unpaired one gets the minimized view.
-      const guardedFetch = createGuardedTabletFetch({ venueId: vid, tableNumber });
-      const res = await guardedFetch(`/api/commander/dealer/tablet-data?table=${tableNumber}${venueParam}`, fetchOpts);
+      let revocationTriggered = false;
+      const guardedFetch = createGuardedTabletFetch({
+        venueId: vid,
+        tableNumber,
+        onRevoked: (_status, revJson) => {
+          revocationTriggered = true;
+          wipeLocalPlayerStateRef.current?.({
+            reason: extractErr(revJson, 'Tablet Unpaired - Scan Or Enter Manager PIN'),
+          });
+        },
+      });
+      const res = await guardedFetch(url, { ...fetchOpts, headers: telemetryHeaders });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
+        if (revocationTriggered) {
+          setLoading(false);
+          return;
+        }
+        const parsedRev = parseRevocationResponse(res.status, json);
+        if (parsedRev.isRevoked) {
+          wipeLocalPlayerStateRef.current?.({ reason: parsedRev.reason });
+          setLoading(false);
+          return;
+        }
         setFetchError(extractErr(json, 'Connection Issue - Retrying...'));
         setLoading(false);
         return;
       }
       const d = apiData(json);
+      if (d.table?.venue_id) lastKnownVenueIdRef.current = d.table.venue_id;
       setRemoteRevoked(null);
       setPlayers(asArray(d.players));
       setTable(d.table || null);
@@ -226,7 +318,7 @@ export default function PlayerTableDisplay() {
       if (d.venue_type) setVenueType(d.venue_type);
       setHighHand(d.high_hand || null);
       setHighHandTicker(d.high_hand_ticker || d.high_hand || null);
-      if (d.tablet_ops && typeof d.tablet_ops === 'object') setTabletOps(d.tablet_ops);
+      setTabletOps(d.tablet_ops && typeof d.tablet_ops === 'object' ? d.tablet_ops : {});
       setNextTournament(d.next_tournament || null);
       setWaitlistCount(Number(d.waitlist_count) || 0);
       const syncedNow = Date.now();
@@ -243,6 +335,79 @@ export default function PlayerTableDisplay() {
       setLoading(false);
     }
   }, [router.isReady, tableNumber, queryVenue]);
+  fetchDataRef.current = fetchData;
+
+  // Redeem short-lived ?pair= code on mount and strip immediately from browser URL bar
+  const pairAttemptedRef = useRef('');
+  const rawPairCode = typeof router.query.pair === 'string' ? router.query.pair.trim() : '';
+  useEffect(() => {
+    if (!router.isReady || !tableNumber || !rawPairCode) return;
+    const attemptKey = `${tableNumber}:${rawPairCode}`;
+    if (pairAttemptedRef.current === attemptKey) return;
+    pairAttemptedRef.current = attemptKey;
+
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      try {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('pair');
+        window.history.replaceState(window.history.state, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+      } catch { /* ignore */ }
+    }
+
+    let resolvedVenueForUrl = queryVenue || '';
+    (async () => {
+      try {
+        const res = await fetch('/api/commander/dealer/device-token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'redeem_pairing_code',
+            pairing_code: rawPairCode,
+            table_number: Number(tableNumber),
+            ...(queryVenue ? { venue_id: queryVenue } : {}),
+          }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!mountedRef.current) return;
+        const payload = apiData(json);
+        const mintedToken = String(payload?.device_token || payload?.token || payload?.credential || '').trim();
+        const targetVenue = payload?.venue_id || queryVenue || venueIdRef.current || lastKnownVenueIdRef.current || '';
+        const targetTable = payload?.table_number ?? Number(tableNumber);
+        if (targetVenue && !resolvedVenueForUrl) resolvedVenueForUrl = String(targetVenue);
+        if (res.ok && json?.success && mintedToken && targetVenue) {
+          const stored = storeDeviceCredential(targetVenue, mintedToken, payload?.expires_at || null, targetTable);
+          if (stored) {
+            lastKnownVenueIdRef.current = targetVenue;
+            venueIdRef.current = targetVenue;
+            setRemoteRevoked(null);
+            setStatusToast({ type: 'success', text: 'Tablet Paired With This Table' });
+            fetchDataRef.current?.();
+          } else {
+            setStatusToast({ type: 'error', text: 'Pairing Code Expired Or Invalid - Regenerate Sheet' });
+          }
+        } else {
+          setStatusToast({
+            type: 'error',
+            text: extractErr(json, 'Pairing Code Expired Or Invalid - Regenerate Sheet'),
+          });
+        }
+      } catch {
+        if (mountedRef.current) {
+          setStatusToast({ type: 'error', text: 'Pairing Code Expired Or Invalid - Regenerate Sheet' });
+        }
+      } finally {
+        if (mountedRef.current) {
+          const nextQuery = { tableNumber: String(tableNumber) };
+          if (resolvedVenueForUrl) nextQuery.venue = String(resolvedVenueForUrl);
+          router.replace(
+            { pathname: '/commander/player/[tableNumber]', query: nextQuery },
+            undefined,
+            { shallow: true }
+          ).catch(() => {});
+        }
+      }
+    })();
+  }, [router, router.isReady, tableNumber, rawPairCode, queryVenue]);
 
   // Pair this tablet silently when the browser already holds a staff session for this room.
   useEffect(() => {
@@ -287,16 +452,25 @@ export default function PlayerTableDisplay() {
   });
 
   useEffect(() => {
-    if (!langInitRef.current) {
-      langInitRef.current = true;
-      setTabletLang(readStoredTabletLang(tabletOps?.default_tablet_language || 'en'));
-    }
-  }, [tabletOps?.default_tablet_language]);
+    if (langInitRef.current || typeof window === 'undefined') return;
+    try {
+      const stored = window.localStorage.getItem('commander_tablet_lang');
+      if (stored) {
+        langInitRef.current = true;
+        setTabletLang(readStoredTabletLang(stored));
+        return;
+      }
+    } catch { /* ignore */ }
+    if (tabletOps === null) return;
+    langInitRef.current = true;
+    setTabletLang(readStoredTabletLang(tabletOps?.default_tablet_language || 'en'));
+  }, [tabletOps]);
 
   const {
     dimmed: kioskDimmed,
     wake: wakeKioskDim,
     driftOffset: dimDriftOffset,
+    bootVersion,
     kioskRootStyle,
   } = useTabletKioskGuard({
     tableStatus: table?.status || '',
@@ -305,6 +479,26 @@ export default function PlayerTableDisplay() {
     idleDimMinutes: Number(tabletOps?.idle_tablet_dim_minutes) || 15,
     powerModeCommand,
   });
+
+  // Collect live device telemetry safely for periodic heartbeats
+  useEffect(() => {
+    let cancelled = false;
+    const refreshTelemetry = () => {
+      collectTabletTelemetry({
+        wakeLockActive,
+        syncMode: isOnline ? syncStatusRef.current : 'offline',
+        appVersion: bootVersion,
+      }).then((snap) => {
+        if (!cancelled && snap) telemetryRef.current = snap;
+      }).catch(() => {});
+    };
+    refreshTelemetry();
+    const id = setInterval(refreshTelemetry, 30000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [wakeLockActive, isOnline, syncStatus, bootVersion]);
 
   useCommanderSync(effectiveVenueId || '', () => fetchData(), { entities: ['tables', 'dealers', 'high_hands', 'tournaments'] });
 
@@ -337,12 +531,22 @@ export default function PlayerTableDisplay() {
           event: '*', schema: 'public',
           table: 'commander_dealer_rotations',
           filter: `table_number=eq.${tableNumber}`
+        }, () => scheduleRefetch())
+        .on('postgres_changes', {
+          event: '*', schema: 'public',
+          table: 'commander_tournament_entries',
+          filter: `table_number=eq.${tableNumber}`
         }, () => scheduleRefetch());
       if (effectiveVenueId) {
         channel = channel
           .on('postgres_changes', {
             event: '*', schema: 'public',
             table: 'commander_games',
+            filter: `venue_id=eq.${effectiveVenueId}`
+          }, () => scheduleRefetch())
+          .on('postgres_changes', {
+            event: '*', schema: 'public',
+            table: 'commander_tournaments',
             filter: `venue_id=eq.${effectiveVenueId}`
           }, () => scheduleRefetch())
           .on('postgres_changes', {
@@ -371,40 +575,7 @@ export default function PlayerTableDisplay() {
             if (evt === 'device_revoked') {
               const localDeviceId = extractLocalDeviceId(getDeviceCredential(effectiveVenueId, tableNumber));
               if (!matchesDeviceRevokePayload(payload, { tableNumber, localDeviceId })) return;
-              clearDeviceCredential(effectiveVenueId, tableNumber);
-              clearTabletOfflineQueue(effectiveVenueId, tableNumber);
-              clearTabletOfflineQueue();
-              if (typeof window !== 'undefined') {
-                try {
-                  window.localStorage.removeItem('commander_staff');
-                  window.localStorage.removeItem('commander_staff_override');
-                  window.localStorage.removeItem('commander_device_token');
-                  window.sessionStorage.removeItem('commander_kiosk_pin_handoff');
-                  window.sessionStorage.removeItem('commander_staff_override');
-                  const keysToRemove = [];
-                  for (let i = 0; i < window.localStorage.length; i += 1) {
-                    const k = window.localStorage.key(i);
-                    if (k && (k.startsWith('commander_device_credential') || k.startsWith('commander_seat_timers_'))) {
-                      keysToRemove.push(k);
-                    }
-                  }
-                  for (const k of keysToRemove) {
-                    window.localStorage.removeItem(k);
-                  }
-                } catch { /* ignore */ }
-              }
-              setPlayers([]);
-              setTable(null);
-              setDealer(null);
-              setHighHand(null);
-              setHighHandTicker(null);
-              setConciergeRequests([]);
-              setConciergePendingCount(0);
-              setSelectedPlayer(null);
-              setServiceModalOpen(false);
-              setPinModalOpen(false);
-              setPinValue('');
-              setRemoteRevoked({
+              wipeLocalPlayerStateRef.current?.({
                 reason: payload?.reason || 'Tablet Unpaired - Scan Or Enter Manager PIN',
               });
               return;
@@ -436,12 +607,38 @@ export default function PlayerTableDisplay() {
     };
   }, [router.isReady, tableNumber, effectiveVenueId, scheduleRefetch]);
 
-  // Wake lock with proper visibilitychange cleanup (zero listener leak!)
+  // Wake lock with monotonic request token + visibilitychange cleanup (zero sentinel leak!)
   useEffect(() => {
+    let active = true;
+    const releaseWakeLock = () => {
+      const existing = wakeLockRef.current;
+      wakeLockRef.current = null;
+      if (existing) {
+        try { existing.release?.().catch?.(() => {}); } catch { /* ignore */ }
+      }
+      if (active) setWakeLockActive(false);
+    };
     const requestWakeLock = async () => {
+      if (!active || typeof navigator === 'undefined' || !navigator?.wakeLock?.request) return;
+      const reqToken = ++wakeLockReqIdRef.current;
       try {
-        if ('wakeLock' in navigator) wakeLockRef.current = await navigator.wakeLock.request('screen');
-      } catch { /* unsupported */ }
+        const sentinel = await navigator.wakeLock.request('screen');
+        if (!active || wakeLockReqIdRef.current !== reqToken) {
+          try { sentinel?.release?.().catch?.(() => {}); } catch { /* ignore */ }
+          return;
+        }
+        releaseWakeLock();
+        wakeLockRef.current = sentinel;
+        setWakeLockActive(true);
+        if (typeof sentinel.addEventListener === 'function') {
+          sentinel.addEventListener('release', () => {
+            if (wakeLockRef.current === sentinel) wakeLockRef.current = null;
+            if (active) setWakeLockActive(false);
+          });
+        }
+      } catch {
+        if (active) setWakeLockActive(false);
+      }
     };
     requestWakeLock();
     const handleVisibility = () => {
@@ -449,8 +646,10 @@ export default function PlayerTableDisplay() {
     };
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
+      active = false;
+      wakeLockReqIdRef.current += 1;
       document.removeEventListener('visibilitychange', handleVisibility);
-      try { wakeLockRef.current?.release(); } catch { /* ignore */ }
+      releaseWakeLock();
     };
   }, []);
 
@@ -570,7 +769,16 @@ export default function PlayerTableDisplay() {
         pay_with_comps: payWithComps,
         payment_preference: payWithComps ? 'comps' : 'cash',
       };
-      const res = await deviceCredentialFetch(effectiveVenueId, tableNumber)('/api/commander/services/request', {
+      const guardedFetch = createGuardedTabletFetch({
+        venueId: effectiveVenueId,
+        tableNumber,
+        onRevoked: (_status, revJson) => {
+          wipeLocalPlayerStateRef.current?.({
+            reason: extractErr(revJson, 'Tablet Unpaired - Scan Or Enter Manager PIN'),
+          });
+        },
+      });
+      const res = await guardedFetch('/api/commander/services/request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -602,12 +810,13 @@ export default function PlayerTableDisplay() {
     }
   };
 
-  // PIN-Gated Switch To Dealer Mode
+  // PIN-Gated Switch To Dealer Mode Or In-Place Tablet Pairing Recovery
   const handleVerifyDealerPin = async () => {
     if (!pinValue || pinValue.length !== 4) {
       setPinError('Enter 4-Digit Staff PIN');
       return;
     }
+    const targetVenueId = effectiveVenueId || lastKnownVenueIdRef.current || undefined;
     setPinBusy(true);
     setPinError('');
     try {
@@ -616,7 +825,7 @@ export default function PlayerTableDisplay() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           pin_code: pinValue,
-          venue_id: effectiveVenueId,
+          venue_id: targetVenueId,
           purpose: 'override',
         })
       });
@@ -624,8 +833,22 @@ export default function PlayerTableDisplay() {
       const payload = apiData(json);
       const staffObj = payload.staff || payload.session || null;
       if (res.ok && json.success && staffObj) {
+        const pairVenueId = targetVenueId || staffObj.venue_id || undefined;
+        if (pairVenueId) lastKnownVenueIdRef.current = pairVenueId;
         // Any staff PIN entered on this tablet pairs it with its table.
-        await pairDevice({ venueId: effectiveVenueId, tableNumber: Number(tableNumber), staffSession: staffObj });
+        const paired = await pairDevice({ venueId: pairVenueId, tableNumber: Number(tableNumber), staffSession: staffObj });
+        if (pinPurpose === 'pair') {
+          setPinModalOpen(false);
+          setPinValue('');
+          if (paired) {
+            setRemoteRevoked(null);
+            setStatusToast({ type: 'success', text: 'Tablet Paired With This Table' });
+            fetchData();
+          } else {
+            setStatusToast({ type: 'error', text: 'Could Not Pair This Tablet - Try Again' });
+          }
+          return;
+        }
         if (typeof window !== 'undefined') {
           try {
             const persistedStaff = {
@@ -728,7 +951,7 @@ export default function PlayerTableDisplay() {
             highHandTicker={highHandTicker}
             isTournamentTable={isTournamentTable}
             lang={tabletLang}
-            onChangeLang={(nextLang) => setTabletLang(writeStoredTabletLang(nextLang))}
+            onChangeLang={(nextLang) => { langInitRef.current = true; setTabletLang(writeStoredTabletLang(nextLang)); }}
             compact
           />
         </div>
@@ -757,7 +980,7 @@ export default function PlayerTableDisplay() {
             </p>
             <SatinButton variant="secondary"
               type="button"
-              onClick={(e) => { e.stopPropagation(); setPinValue(''); setPinError(''); setPinModalOpen(true); }}
+              onClick={(e) => { e.stopPropagation(); setPinValue(''); setPinError(''); setPinPurpose('dealer'); setPinModalOpen(true); }}
               aria-label="Dealer Mode"
               title="Switch To Dealer Mode (PIN Required)"
               className="px-3 py-1.5 rounded-lg border border-white/25 text-xs font-semibold text-white flex items-center gap-1.5 hover:bg-[#040D18]/60"
@@ -1149,9 +1372,10 @@ export default function PlayerTableDisplay() {
             aria-modal="true"
             aria-label="Tablet Unpaired - Scan Or Enter Manager PIN"
             data-testid="player-remote-revoked-screen"
+            data-dark-surface="true"
             onClick={(e) => e.stopPropagation()}
             style={{
-              position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 55,
+              position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 55,
               background: '#040D18',
               display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24,
             }}
@@ -1168,8 +1392,10 @@ export default function PlayerTableDisplay() {
                 onClick={() => {
                   setPinValue('');
                   setPinError('');
+                  setPinPurpose('pair');
                   setPinModalOpen(true);
                 }}
+                style={{ minHeight: 48 }}
                 className="w-full py-3 rounded-xl font-bold"
               >
                 Enter Manager PIN
@@ -1185,10 +1411,11 @@ export default function PlayerTableDisplay() {
             tabIndex={0}
             aria-label="Wake Dimmed Player Display"
             data-testid="player-kiosk-dim-overlay"
+            data-dark-surface="true"
             onClick={(e) => { e.stopPropagation(); wakeKioskDim(); }}
             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); wakeKioskDim(); } }}
             style={{
-              position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 52,
+              position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 52,
               background: 'rgba(4,13,24,0.96)',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               cursor: 'pointer',
@@ -1403,15 +1630,17 @@ export default function PlayerTableDisplay() {
         </div>
       )}
 
-      {/* PIN-Gated Dealer Mode Switch Modal */}
+      {/* PIN-Gated Dealer Mode Switch / In-Place Pair Modal (zIndex 70: above revoked overlay zIndex 55) */}
       {pinModalOpen && (
-        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-5"
+        <div role="dialog" aria-modal="true" data-testid="player-pin-modal" style={{ zIndex: 70 }} className="fixed inset-0 z-[70] bg-black/85 flex items-center justify-center p-5"
           onClick={() => setPinModalOpen(false)}>
           <div className="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-xs w-full space-y-4"
             onClick={e => e.stopPropagation()}>
             <div className="text-center">
               <Lock className="w-8 h-8 text-[#F2F7FF] mx-auto mb-2" />
-              <h3 className="text-lg font-bold text-white">Switch To Dealer Mode</h3>
+              <h3 className="text-lg font-bold text-white">
+                {pinPurpose === 'pair' ? 'Pair This Tablet' : 'Switch To Dealer Mode'}
+              </h3>
               <p className="text-xs text-[#BDD0E2] mt-1">Enter Staff 4-Digit PIN</p>
             </div>
 

@@ -26,7 +26,7 @@ import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatS
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
 import useAppHeaderOffset from '../../../src/hooks/useAppHeaderOffset';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
-import { clearDeviceCredential, deviceCredentialFetch, getDeviceCredential, pairDevice, storeDeviceCredential } from '../../../src/lib/commander/deviceCredentialClient';
+import { clearDeviceCredential, getDeviceCredential, pairDevice, storeDeviceCredential } from '../../../src/lib/commander/deviceCredentialClient';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import {
     useTabletBatteryTelemetry,
@@ -399,7 +399,10 @@ export default function TabletDisplay() {
     const verifyingEntriesRef = useRef(new Set());
 
     const [fallbackVenueId] = useState(() => getVenueId());
-    const venueId = venue || data?.table?.venue_id || fallbackVenueId || '';
+    const lastKnownVenueIdRef = useRef('');
+    const rawVenueId = venue || data?.table?.venue_id || fallbackVenueId || '';
+    if (rawVenueId) lastKnownVenueIdRef.current = String(rawVenueId);
+    const venueId = rawVenueId || lastKnownVenueIdRef.current || '';
     const venueIdRef = useRef(venueId);
     useEffect(() => { venueIdRef.current = venueId; }, [venueId]);
 
@@ -592,6 +595,7 @@ export default function TabletDisplay() {
                 if (res.ok && json?.success && mintedToken && targetVenue) {
                     const stored = storeDeviceCredential(targetVenue, mintedToken, payload?.expires_at || null, targetTable);
                     if (stored) {
+                        lastKnownVenueIdRef.current = String(targetVenue);
                         venueIdRef.current = targetVenue;
                         clearRevokedState();
                         setRemoteRevoked(null);
@@ -636,26 +640,34 @@ export default function TabletDisplay() {
         },
     });
 
-    // Hydrate stored tablet language and react to offline queue updates
+    // Hydrate stored tablet language (or wait for first tablet-data payload for venue default)
     useEffect(() => {
-        if (!langInitRef.current && typeof window !== 'undefined') {
+        if (langInitRef.current || typeof window === 'undefined') return;
+        try {
+            const stored = window.localStorage.getItem('commander_tablet_lang');
+            if (stored) {
+                langInitRef.current = true;
+                setTabletLang(String(stored).toLowerCase().startsWith('es') ? 'es' : 'en');
+                return;
+            }
+            if (!data) return;
             langInitRef.current = true;
-            try {
-                const stored = window.localStorage.getItem('commander_tablet_lang');
-                const def = data?.tablet_ops?.default_tablet_language || 'en';
-                setTabletLang(String(stored || def).toLowerCase().startsWith('es') ? 'es' : 'en');
-            } catch { /* ignore */ }
-        }
-    }, [data?.tablet_ops?.default_tablet_language]);
+            const def = data?.tablet_ops?.default_tablet_language || 'en';
+            setTabletLang(String(def).toLowerCase().startsWith('es') ? 'es' : 'en');
+        } catch { /* ignore */ }
+    }, [data]);
 
     useEffect(() => {
         if (!tableNumber) return undefined;
         refreshOfflineQueueState();
+        if (venueId && !preview && typeof navigator !== 'undefined' && navigator.onLine) {
+            flushScopedOfflineQueue().catch(() => {});
+        }
         if (typeof window === 'undefined') return undefined;
         const onQueueChange = () => refreshOfflineQueueState();
         window.addEventListener('commander-tablet-offline-queue-change', onQueueChange);
         return () => window.removeEventListener('commander-tablet-offline-queue-change', onQueueChange);
-    }, [tableNumber, venueId, refreshOfflineQueueState]);
+    }, [tableNumber, venueId, preview, refreshOfflineQueueState, flushScopedOfflineQueue]);
 
     // Collect live device telemetry safely for periodic heartbeats (lazy-loaded post-mount)
     useEffect(() => {
@@ -807,12 +819,15 @@ export default function TabletDisplay() {
                 res = await fetch(baseUrl, { ...fetchOpts, headers: buildTabletAuthHeaders() });
             } else {
                 sentStoredCredential = Boolean(getDeviceCredential(credentialVenue, tableNumber));
-                const urlWithBattery = appendBatteryQueryParams(baseUrl, batteryRef.current);
                 const tMod = telemetryModRef.current;
                 const liveTelemetry = telemetryRef.current;
                 const url = (tMod && liveTelemetry)
-                    ? tMod.appendTelemetryQueryParams(urlWithBattery, { ...liveTelemetry, battery_pct: null, battery_charging: null })
-                    : urlWithBattery;
+                    ? tMod.appendTelemetryQueryParams(baseUrl, {
+                        ...liveTelemetry,
+                        battery_pct: batteryRef.current.batteryPct ?? liveTelemetry.battery_pct,
+                        battery_charging: batteryRef.current.isCharging ?? liveTelemetry.battery_charging,
+                    })
+                    : appendBatteryQueryParams(baseUrl, batteryRef.current);
                 const telemetryHeaders = {
                     ...buildBatteryHeaders(batteryRef.current),
                     ...(tMod && liveTelemetry ? tMod.buildTelemetryHeaders(liveTelemetry) : {}),
@@ -937,11 +952,7 @@ export default function TabletDisplay() {
         try {
             const hasCred = Boolean(getDeviceCredential(venueId, tableNumber));
             const fetcher = hasCred
-                ? createGuardedTabletFetch({
-                    venueId,
-                    tableNumber,
-                    onRevoked: (status, json, sentToken) => inspectRevocationRef.current(status, json, sentToken),
-                })
+                ? buildGuardedFetch()
                 : (u, init) => fetch(u, { ...init, headers: buildTabletAuthHeaders(init?.headers || {}) });
             const res = await fetcher('/api/commander/floor/directives', {
                 method: 'PATCH',
@@ -976,7 +987,7 @@ export default function TabletDisplay() {
         } finally {
             setAckingDirectiveId(null);
         }
-    }, [preview, ackingDirectiveId, tableNumber, venueId]);
+    }, [preview, ackingDirectiveId, tableNumber, venueId, buildGuardedFetch]);
 
     /* ─── Supabase Realtime (includes tournaments, announcements, promotions, high_hands) ─── */
     useEffect(() => {
@@ -1231,7 +1242,7 @@ export default function TabletDisplay() {
                 {
                     actionType: floorCall ? 'floor_call' : 'service_request',
                     label: `${label} - Table ${tableNumber}`,
-                    fetchImpl: deviceCredentialFetch(venueId, tableNumber),
+                    fetchImpl: buildGuardedFetch(),
                 }
             );
             if (!wr.ok) {
@@ -1505,10 +1516,11 @@ export default function TabletDisplay() {
         }
     }, [preview, tableNumber, buildGuardedFetch]);
 
-    const anyModalOpenRef = useRef(false);
-    anyModalOpenRef.current = Boolean(
-        seatScanOpen || serviceOpen || pinOpen || conciergeOpen || batchVerifyOpen || auditDrawerOpen || activeSeatModal
+    const anyModalOpen = Boolean(
+        seatScanOpen || serviceOpen || pinOpen || conciergeOpen || batchVerifyOpen || auditDrawerOpen || activeSeatModal || pingActive
     );
+    const anyModalOpenRef = useRef(false);
+    anyModalOpenRef.current = anyModalOpen;
 
     useEffect(() => {
         if (preview || typeof window === 'undefined' || !router.isReady || !tableNumber) return undefined;
@@ -1897,7 +1909,7 @@ export default function TabletDisplay() {
                         highHandTicker={data?.high_hand_ticker || highHand}
                         isTournamentTable={isTournamentTable}
                         lang={tabletLang}
-                        onChangeLang={setTabletLang}
+                        onChangeLang={(next) => { langInitRef.current = true; setTabletLang(next); }}
                         dealerHandoffBanner={dealerHandoffBanner}
                         onDismissDealerHandoff={() => setDealerHandoffBanner(null)}
                         outgoingMoveOrders={outgoingMoveOrders}
@@ -1942,6 +1954,7 @@ export default function TabletDisplay() {
                         tableNumber={tableNum}
                         maxSeats={maxSeats}
                         sessions={players}
+                        scannerEnabled={!preview && !anyModalOpen}
                         onCardScanned={(scan) => {
                             if (preview || !scan?.value) return;
                             if (isDealerBadgeCode(scan.value)) {
@@ -1986,7 +1999,7 @@ export default function TabletDisplay() {
                         aria-label="Sit Player By QR Camera"
                         style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #1054AE', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
                     >
-                        <QrCode size={14} color="#F2F7FF" /> {copy.sitPlayer}
+                        <QrCode size={14} color="currentColor" /> {copy.sitPlayer}
                     </SatinButton>
                     <SatinButton variant="secondary"
                         type="button"
@@ -2717,7 +2730,9 @@ export default function TabletDisplay() {
                             fetchData();
                             setToastMsg({
                                 type: 'success',
-                                text: `Seated ${d?.player_name || 'Player'}${d?.seat_number ? ` At Seat ${d.seat_number}` : ''}`,
+                                text: (d?.is_dealer || d?.dealer_name)
+                                    ? `Dealer Push-In: ${d.dealer_name || 'Dealer'}`
+                                    : `Seated ${d?.player_name || 'Player'}${d?.seat_number ? ` At Seat ${d.seat_number}` : ''}`,
                             });
                         }}
                         onRequestPair={() => {
