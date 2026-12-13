@@ -8,7 +8,7 @@
  *  - Item #9:  1-Click IRS W-2G pending-TIN & filing batch export queue
  *  - Item #19: Jackpot solvency & reserve risk forecasting
  */
-import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -379,11 +379,11 @@ describe('Item #12 - Staff Anomaly Radar Promo, High-Hand & Jackpot Detectors', 
   });
 
   it('GET /api/reports/anomaly-radar surfaces all 4 new promo/jackpot fraud signals end-to-end', async () => {
-    // The structuring scenario requires both awards on the same venue business day.
-    vi.useFakeTimers({ toFake: ['Date'] });
-    onTestFinished(() => vi.useRealTimers());
-    vi.setSystemTime(nowMs);
-    const recent = ago;
+    // Anchor all fixture timestamps around noon Central time yesterday (18:00 UTC),
+    // strictly inside the 7-day 'week' window so 2-3 hour offsets never straddle midnight.
+    const nowDate = new Date();
+    const anchorMs = Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate() - 1, 18, 0, 0);
+    const recent = (ms) => new Date(anchorMs - ms).toISOString();
     harness.reset({
       commander_staff: [MANAGER],
       commander_venue_settings: [{ venue_id: VENUE, desk_customization: {} }],
