@@ -280,6 +280,25 @@ export default function TvWallGridOverview({
                       Sync +{Number(dev.config?.playlist_offset) || 0}
                     </span>
                   )}
+                  {dev.config?.primary_audio === true && (
+                    <span
+                      data-testid={`tv-primary-pa-${dev.device_id}`}
+                      className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#1054AE]/25 border border-[#1054AE]/60 text-[#F2F7FF]"
+                    >
+                      Primary PA
+                    </span>
+                  )}
+                  {dev.config?.primary_audio_only === true && dev.config?.primary_audio !== true && (
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#132A42] text-[#9FB3C8]">
+                      Secondary Muted
+                    </span>
+                  )}
+                  {dev.config?.telemetry?.voice_pa_enabled === true && (
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#132A42] text-[#F2F7FF]">
+                      {dev.config?.telemetry?.audio_unlocked === false ? 'Audio Locked' : 'PA Armed'}
+                      {dev.config?.telemetry?.announcer_voice ? ` · ${dev.config.telemetry.announcer_voice.charAt(0).toUpperCase()}${dev.config.telemetry.announcer_voice.slice(1)}` : ''}
+                    </span>
+                  )}
                   {sha && (
                     <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
                       ver === 'outdated' ? 'bg-[#EF4444]/15 text-[#EF4444]' : 'bg-[#0A1829] text-[#9FB3C8]'

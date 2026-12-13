@@ -391,10 +391,10 @@ describe('3. Operational Hardening: Status, Printable Guide, Dim Overlay, Settin
     expect(SPANISH_COVERED_FILES).toContain('src/components/commander/displays/FireTvProControls.jsx');
   });
 
-  it('hardens Native Fire TV Kiosk APK v1.2.1 with immersive re-lock, API 22 guard, NetworkCallback, LAN/Wi-Fi telemetry bridge, persistent launch URL, wake-lock release, remote keys & raster PNG assets', () => {
+  it('hardens Native Fire TV Kiosk APK v1.3.0 with immersive re-lock, API 22 guard, NetworkCallback, LAN/Wi-Fi/HDMI telemetry bridge, WebView crash recovery, real frame capture, persistent launch URL, wake-lock release, remote keys & raster PNG assets', () => {
     const manifest = read('apps/firetv-kiosk/AndroidManifest.xml');
-    expect(manifest).toContain('android:versionCode="121"');
-    expect(manifest).toContain('android:versionName="1.2.1"');
+    expect(manifest).toContain('android:versionCode="130"');
+    expect(manifest).toContain('android:versionName="1.3.0"');
     expect(manifest).toContain('ACCESS_WIFI_STATE');
 
     const activity = read('apps/firetv-kiosk/src/poker/smarter/commandertv/KioskActivity.java');
@@ -415,6 +415,11 @@ describe('3. Operational Hardening: Status, Printable Guide, Dim Overlay, Settin
     expect(activity).toContain('setKeepScreenOn');
     expect(activity).toContain('isSiteLocalAddress');
     expect(activity).toContain('isLinkLocalAddress');
+    expect(activity).toContain('onRenderProcessGone');
+    expect(activity).toContain('ACTION_HDMI_AUDIO_PLUG');
+    expect(activity).toContain('hdmi_connected');
+    expect(activity).toContain('captureThumbnailBase64');
+    expect(activity).toContain('render_crashes');
 
     expect(existsSync(join(ROOT, 'apps/firetv-kiosk/res/drawable-xhdpi/ic_launcher.png'))).toBe(true);
     expect(existsSync(join(ROOT, 'apps/firetv-kiosk/res/drawable-xhdpi/tv_banner.png'))).toBe(true);

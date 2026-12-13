@@ -16,7 +16,8 @@ import { subscribeTvTakeoverStore } from '../../../lib/commander/tvTakeoverStore
 import { asArray } from '../../../lib/commander/apiShape';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
-import { DEVICE_CREDENTIAL_HEADER, deviceCredentialHeaders } from '../../../lib/commander/deviceCredentialClient';
+import { DEVICE_CREDENTIAL_HEADER, tvCredentialHeaders } from '../../../lib/commander/deviceCredentialClient';
+import { precacheTvMediaAssets } from '../../../lib/commander/tvOfflineCache';
 import WaitlistQr from './WaitlistQr';
 
 const CATEGORY_ICONS = {
@@ -71,10 +72,21 @@ export function useVenueDisplaySlides(venueId, deviceConfig = null, scheduleCont
   const isTournamentBreak = Boolean(scheduleContext?.isTournamentBreak);
   const isIdle = Boolean(scheduleContext?.isIdle);
 
-  return useMemo(() => {
+  const eligibleSlides = useMemo(() => {
     const source = deviceSlides.length > 0 ? deviceSlides : venueSlides;
     return filterEligibleSponsorSlides(source, { isTournamentBreak, isIdle });
   }, [deviceSlides, venueSlides, isTournamentBreak, isIdle]);
+
+  // Pre-cache active remote slide image URLs into bounded CacheStorage for offline Wi-Fi survival.
+  useEffect(() => {
+    if (eligibleSlides.length === 0) return;
+    const urls = eligibleSlides.map((s) => s?.image_url).filter((u) => typeof u === 'string' && /^https:\/\//i.test(u));
+    if (urls.length > 0) {
+      precacheTvMediaAssets(urls).catch(() => {});
+    }
+  }, [eligibleSlides]);
+
+  return eligibleSlides;
 }
 
 /**
@@ -102,7 +114,7 @@ export default function TvSlideRotation({
   // Debounced lightweight impression beacon for authenticated/paired non-preview TVs
   useEffect(() => {
     if (isPreview || !venueId || !slideId || typeof window === 'undefined') return undefined;
-    const credHeaders = deviceCredentialHeaders(venueId, null);
+    const credHeaders = tvCredentialHeaders(null, venueId);
     const hasDeviceCred = Boolean(credHeaders[DEVICE_CREDENTIAL_HEADER]);
     const hasStaff = Boolean(getStaffSession());
     if (!hasDeviceCred && !hasStaff) return undefined;
