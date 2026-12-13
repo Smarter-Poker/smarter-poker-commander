@@ -243,4 +243,136 @@ test.describe('Fire TV Pro Wall System', () => {
 
     await context.close();
   });
+
+  test('fullscreen lock survives release deploys, auto-recovers or prompts on unexpected exit, and never clips sides at 960x484 or 125% remote zoom', async ({ browser, baseURL }) => {
+    const context = await browser.newContext({
+      viewport: { width: 960, height: 540 },
+      userAgent: FIRE_TV_UA,
+      serviceWorkers: 'block',
+    });
+
+    await context.addInitScript(() => {
+      let fsEl: Element | null = null;
+      let blockNextRequest = false;
+      const fsLog: Array<{ gesture: boolean; granted: boolean }> = [];
+      (window as unknown as Record<string, unknown>).__fsLog = fsLog;
+      (window as unknown as Record<string, unknown>).__setBlockNextRequest = (v: boolean) => { blockNextRequest = v; };
+      (window as unknown as Record<string, unknown>).__forceExitFullscreen = () => {
+        fsEl = null;
+        document.dispatchEvent(new Event('fullscreenchange'));
+      };
+      Object.defineProperty(document, 'fullscreenElement', {
+        configurable: true,
+        get: () => fsEl,
+      });
+      Element.prototype.requestFullscreen = function () {
+        const gesture = Boolean((navigator as Navigator & { userActivation?: { isActive?: boolean } }).userActivation?.isActive);
+        if (!blockNextRequest && gesture) {
+          fsEl = this;
+          fsLog.push({ gesture, granted: true });
+          document.dispatchEvent(new Event('fullscreenchange'));
+          return Promise.resolve();
+        }
+        fsLog.push({ gesture: !blockNextRequest && gesture, granted: false });
+        return Promise.reject(new DOMException('User gesture required', 'NotAllowedError'));
+      };
+    });
+
+    const page = await context.newPage();
+    await installWaitlistMocks(page, 12);
+    let serverVersion = 'build-1';
+    let loads = 0;
+    page.on('load', () => { loads += 1; });
+    await page.route('**/api/commander/health**', async (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ service: 'smarter-poker-commander', version: serverVersion }),
+      })
+    );
+
+    await page.goto(`${baseURL}/commander/displays/waitlist?venue_id=${VENUE_ID}`, {
+      waitUntil: 'domcontentloaded',
+      timeout: 60_000,
+    });
+    await expect(page.locator('[data-tv-bottom-bar="1"]')).toBeVisible({ timeout: 20_000 });
+    expect(loads).toBe(1);
+
+    // 1. User presses OK on Fire TV remote -> locks Fullscreen Mode.
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => page.evaluate(() => ({
+      state: document.documentElement.dataset.tvFullscreenState,
+      locked: document.documentElement.dataset.tvFullscreenLocked,
+      session: sessionStorage.getItem('commander_tv_fullscreen_locked'),
+    }))).toEqual({ state: 'fullscreen', locked: '1', session: '1' });
+
+    // 2. A new version deploys while locked in Silk Fullscreen -> MUST NOT reload or drop fullscreen!
+    serverVersion = 'build-2';
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.waitForTimeout(400);
+    expect(loads).toBe(1);
+    expect(await page.evaluate(() => document.documentElement.dataset.tvFullscreenState)).toBe('fullscreen');
+
+    // 3. Remote 125% text boost (2x ArrowUp) scales root typography without clipping left/right sides.
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
+    await page.waitForTimeout(200);
+    const zoomed = await page.evaluate(() => ({
+      remoteScale: document.documentElement.dataset.tvRemoteScale,
+      rootFont: parseFloat(getComputedStyle(document.documentElement).fontSize),
+      scrollW: document.documentElement.scrollWidth,
+      clientW: document.documentElement.clientWidth,
+    }));
+    expect(zoomed.remoteScale).toBe('1.25');
+    expect(zoomed.rootFont).toBe(20);
+    expect(zoomed.scrollW).toBeLessThanOrEqual(zoomed.clientW + 1);
+
+    // 4a. First exit while browser permits silent recovery -> auto-re-locks fullscreen immediately!
+    await page.evaluate(() => (window as unknown as { __forceExitFullscreen: () => void }).__forceExitFullscreen());
+    await expect.poll(async () => page.evaluate(() => document.documentElement.dataset.tvFullscreenState)).toBe('fullscreen');
+
+    // 4b. Simulate Silk dropping fullscreen after idle (gestureless request rejected) + shrinking to 960x484.
+    await page.setViewportSize({ width: 960, height: 484 });
+    await page.evaluate(() => {
+      (window as unknown as { __setBlockNextRequest: (v: boolean) => void }).__setBlockNextRequest(true);
+      (window as unknown as { __forceExitFullscreen: () => void }).__forceExitFullscreen();
+    });
+    await page.waitForTimeout(600);
+
+    // Re-lock prompt re-appears automatically and viewport fits 960x484 with ZERO side cutoff!
+    const relockBtn = page.getByRole('button', { name: /Re-Lock Fullscreen/i });
+    await expect(relockBtn).toBeVisible({ timeout: 5_000 });
+    const afterDrop = await page.evaluate(() => ({
+      scrollW: document.documentElement.scrollWidth,
+      clientW: document.documentElement.clientWidth,
+      scrollH: document.documentElement.scrollHeight,
+      clientH: document.documentElement.clientHeight,
+      canvasW: document.querySelector('[data-tv-stage-canvas]')?.getBoundingClientRect().width || 0,
+      canvasH: document.querySelector('[data-tv-stage-canvas]')?.getBoundingClientRect().height || 0,
+      fsLog: (window as unknown as { __fsLog: Array<{ gesture: boolean; granted: boolean }> }).__fsLog,
+    }));
+    expect(afterDrop.scrollW).toBeLessThanOrEqual(afterDrop.clientW + 1);
+    expect(afterDrop.scrollH).toBeLessThanOrEqual(afterDrop.clientH + 1);
+    expect(afterDrop.canvasW).toBeLessThanOrEqual(962);
+    expect(afterDrop.canvasH).toBeLessThanOrEqual(486);
+    expect(afterDrop.fsLog.some((entry) => entry.granted === false)).toBe(true);
+
+    // 5. Pressing OK immediately snaps right back into Fullscreen Mode!
+    await page.evaluate(() => (window as unknown as { __setBlockNextRequest: (v: boolean) => void }).__setBlockNextRequest(false));
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => page.evaluate(() => document.documentElement.dataset.tvFullscreenState)).toBe('fullscreen');
+    await expect(relockBtn).toBeHidden({ timeout: 5_000 });
+
+    await context.close();
+  });
+
+  test('unpaired /commander/displays/live-clock without venue_id renders clean pairing prompt instead of hanging', async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ viewport: { width: 960, height: 540 }, userAgent: FIRE_TV_UA });
+    const page = await context.newPage();
+    await page.goto(`${baseURL}/commander/displays/live-clock`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await expect(page.getByText('Checking Tournament Schedule...')).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByText('Pair This Wall TV To Begin')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/commander\.smarter\.poker\/tv/i)).toBeVisible({ timeout: 10_000 });
+    await context.close();
+  });
 });
