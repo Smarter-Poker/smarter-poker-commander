@@ -372,14 +372,15 @@ test('Dealer Rotation and attribution share one locked bottom frame, with the Wa
       // Same bottom row, inside the same frame, Powered By all the way to the right
       expect(geom.poweredTop, `${name} @ ${vw}x${vh}: Powered By inside bar top`).toBeGreaterThanOrEqual(geom.barTop - 1);
       expect(geom.poweredBottom, `${name} @ ${vw}x${vh}: Powered By inside bar bottom`).toBeLessThanOrEqual(geom.barBottom + 1);
-      expect(Math.abs(geom.dealerCenterY - geom.poweredCenterY), `${name} @ ${vw}x${vh}: same row as Dealer Rotation`).toBeLessThanOrEqual(8);
       expect(geom.poweredLeft, `${name} @ ${vw}x${vh}: Powered By to the right of Dealer Rotation`).toBeGreaterThanOrEqual(geom.dealerRight - 1);
       if (name === 'waitlist') {
+        expect(Math.abs(geom.poweredCenterY - (geom.qrTop! + geom.qrBottom!) / 2), 'Attribution is centered beside the QR in the single footer band').toBeLessThanOrEqual(4);
         expect(geom.qrLeft, 'QR follows attribution in the same footer').toBeGreaterThanOrEqual(geom.poweredRight - 1);
         expect(geom.barRight - geom.qrRight!, 'QR occupies the lower-right footer cell').toBeLessThanOrEqual(30);
         expect(geom.qrTop).toBeGreaterThanOrEqual(geom.barTop - 1);
         expect(geom.qrBottom).toBeLessThanOrEqual(geom.barBottom + 1);
       } else {
+        expect(Math.abs(geom.dealerCenterY - geom.poweredCenterY), `${name} @ ${vw}x${vh}: same row as Dealer Rotation`).toBeLessThanOrEqual(8);
         expect(geom.barRight - geom.poweredRight, 'Clock attribution stays on the right').toBeLessThanOrEqual(30);
       }
 
