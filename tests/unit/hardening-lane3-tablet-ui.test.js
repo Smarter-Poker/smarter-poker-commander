@@ -671,7 +671,10 @@ describe('9. Cross-page hardening contracts across /tablet, /dealer, and /player
 
     // LOW-4: all 3 pages wipe commander_pending_actions_v1 and legacy offlineQueue on revocation
     for (const src of [tablet, dealer, player]) {
-      expect(src).toContain("k.startsWith('commander_pending_actions_v1')");
+      expect(
+        src.includes("k.startsWith('commander_pending_actions_v1')")
+        || (src.includes("k === 'commander_pending_actions_v1'") && src.includes("k.startsWith('commander_pending_actions_v1:')"))
+      ).toBe(true);
       expect(src).toContain('clearOfflineQueue');
     }
 
