@@ -58,7 +58,7 @@ export default async function handler(req, res) {
     // 2026-12-08 (wave 2): the route was open to anyone who could guess a
     // device id (`tablet-<room>-table-<n>`). It now needs a signed-in staff
     // session or a paired floor device, and the room is the caller's.
-    const caller = await resolveFloorCaller(req, getSupabase());
+    const caller = await resolveFloorCaller(req, getSupabase);
     if (caller.kind === 'error') {
       return res.status(caller.error.status).json({ success: false, error: caller.error });
     }
@@ -78,6 +78,13 @@ export default async function handler(req, res) {
     }
     if (caller.kind === 'device' && caller.device.kind === 'tablet'
         && deviceId !== `tablet-${venueId}-table-${caller.device.table_number}`) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'WRONG_DEVICE', message: 'This Device Can Only Report Itself' }
+      });
+    }
+    if (caller.kind === 'device' && caller.device.kind === 'tv'
+        && deviceId !== caller.device.device_id) {
       return res.status(403).json({
         success: false,
         error: { code: 'WRONG_DEVICE', message: 'This Device Can Only Report Itself' }

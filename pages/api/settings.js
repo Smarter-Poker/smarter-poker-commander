@@ -6,6 +6,7 @@
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../src/lib/commander/auth';
+import { guardStaffOrTvRead } from '../../src/lib/commander/deviceCredential';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColors, normalizeSdDeep, DESK_COLOR_KEYS } from '../../src/lib/commander/sdPalette';
@@ -636,6 +637,17 @@ export function settingsForRole(data, staff) {
     }
     out.desk_customization = desk;
   }
+  if (staff?.isTvDevice) {
+    delete out.kiosk_pin;
+    delete out.admin_pin;
+    delete out.staff_quiet_hours;
+    delete out.my_quiet_hours;
+    delete out.floor_role_permissions;
+    if (out.desk_customization && typeof out.desk_customization === 'object') {
+      const { floor_alerts: _fa, ...tvDesk } = out.desk_customization;
+      out.desk_customization = tvDesk;
+    }
+  }
   return out;
 }
 
@@ -691,7 +703,7 @@ export default async function handler(req, res) {
     let interestListOnly = null;
     let quietHoursOnly = null;
     if (req.method === 'GET') {
-      staff = await guardStaff(req, res);
+      staff = await guardStaffOrTvRead(req, res, getSupabase);
     } else if (req.method === 'PUT') {
       const bodyObj = req.body && typeof req.body === 'object' ? req.body : {};
       interestListOnly = interestListOnlyUpdate(bodyObj);

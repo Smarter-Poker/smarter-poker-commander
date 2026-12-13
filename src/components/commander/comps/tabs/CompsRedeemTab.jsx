@@ -1,12 +1,15 @@
 /**
  * Comp System Redeem Tab (lazy-loaded via next/dynamic from pages/commander/comps.js).
  */
+import dynamic from 'next/dynamic';
 import { Check, Printer, X, Loader2, Receipt } from 'lucide-react';
 import { SatinButton, SatinChip } from '../../shared/Satin';
 import { asNumber } from '../../../../lib/commander/apiShape';
 import { cashTimeMinutes } from '../../../../lib/commander/compRules';
 import { QUICK_AMOUNTS, REDEMPTION_CATEGORIES, formatDurationMinutes } from './compsShared';
 import { MemberSearchPanel, SelectedMemberBanner } from './CompsSharedWidgets';
+
+const CompQuickRedeemBar = dynamic(() => import('../CompQuickRedeemBar'), { ssr: false });
 
 export default function CompsRedeemTab({ ctx }) {
   const {
@@ -40,6 +43,10 @@ export default function CompsRedeemTab({ ctx }) {
     openPinModal,
     redeemDisabled,
     redeeming,
+    syncVenueId,
+    setRedeemedVoucher,
+    fetchData,
+    setToast,
   } = ctx;
 
   return (
@@ -105,6 +112,18 @@ export default function CompsRedeemTab({ ctx }) {
       ) : (
         <>
           <SelectedMemberBanner member={selectedMember} onClear={clearSelectedMember} />
+
+          <CompQuickRedeemBar
+            venueId={syncVenueId}
+            member={selectedMember}
+            onPrintVoucher={(voucher) => printRedemptionVoucher(voucher)}
+            onRedeemed={(voucher) => {
+              setRedeemedVoucher?.(voucher);
+              setSelectedMember((prev) => prev ? { ...prev, comp_balance: voucher.new_balance ?? prev.comp_balance } : prev);
+              fetchData?.();
+            }}
+            onNotify={setToast}
+          />
 
           {memberCompBalance <= 0 && (
             <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-3 text-xs text-[#EF4444] font-medium">
