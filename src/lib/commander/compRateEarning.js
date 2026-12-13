@@ -140,22 +140,25 @@ export async function seatRateComps(client, session, minutes, { tableMeta = null
   let memberTier = session.membership_tier || null;
   let tierCompMultiplier = 1;
   if (session.member_id) {
-    const { data: member, error: memberErr } = await client
+    let memberQuery = client
       .from('commander_members')
-      .select('membership_tier')
-      .eq('id', session.member_id)
-      .maybeSingle();
+      .select('id, venue_id, membership_tier, membership_status, membership_active, membership_expires, notes')
+      .eq('id', session.member_id);
+    if (session.venue_id != null) {
+      memberQuery = memberQuery.eq('venue_id', session.venue_id);
+    }
+    const { data: member, error: memberErr } = await memberQuery.maybeSingle();
     if (memberErr) return { ...empty, error: memberErr };
     if (member?.membership_tier) memberTier = member.membership_tier;
 
     // Resolve structured comp multiplier from active Earned Venue Rewards tier
-    // or active paid membership plan (non-stacking: takes the highest multiplier).
+    // or active, unexpired paid membership plan (non-stacking: takes the highest multiplier).
     // Earned VIP / Tier5 also qualifies for the room's VIP comp rate multiplier.
     try {
       const perks = await resolveEffectiveMemberPerks(client, {
         venueId: session.venue_id,
         memberId: session.member_id,
-        membershipTier: memberTier,
+        member: member || null,
       });
       if (perks.comp_multiplier > 1) {
         tierCompMultiplier = perks.comp_multiplier;

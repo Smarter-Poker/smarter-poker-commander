@@ -5,7 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
-import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { denyCrossVenue, isSameVenue } from '../../../src/lib/commander/venueScope';
 import { hasRole, MANAGER_ROLES, CASHIER_VIEW_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -27,7 +27,7 @@ function getSupabase() {
   return _supabase;
 }
 
-async function resolveManagerStaff(req, terminalStaff) {
+async function resolveManagerStaff(req, terminalStaff, targetVenueIdStr) {
   const rawOverride = req.headers?.['x-staff-override'] || req.body?.override_staff_session;
   if (!rawOverride) {
     return { staff: terminalStaff };
@@ -37,8 +37,7 @@ async function resolveManagerStaff(req, terminalStaff) {
   if (!verified?.staff) {
     return { error: { status: 403, message: 'Invalid Or Expired Manager Override Session' } };
   }
-  if (terminalStaff && terminalStaff.venue_id != null
-      && String(verified.staff.venue_id) !== String(terminalStaff.venue_id)) {
+  if (!isSameVenue(verified.staff, { venue_id: targetVenueIdStr })) {
     return { error: { status: 403, message: 'Override Staff Is Not Authorized For This Venue' } };
   }
   return { staff: verified.staff };
@@ -87,7 +86,7 @@ export default async function handler(req, res) {
     }
 
     // POST - Manager/Owner write (supports PIN override via x-staff-override).
-    const resolved = await resolveManagerStaff(req, staff);
+    const resolved = await resolveManagerStaff(req, staff, venueIdStr);
     if (resolved.error) {
       return res.status(resolved.error.status).json({ success: false, error: resolved.error.message });
     }

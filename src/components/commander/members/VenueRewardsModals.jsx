@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Award, Download, Loader2, Lock, Printer, Sparkles, TrendingUp, X } from 'lucide-react';
 import { SatinButton, SatinDialog } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiData } from '../../../lib/commander/apiShape';
+import { apiData, apiError } from '../../../lib/commander/apiShape';
 import { qrSymbol } from '../../../lib/commander/qrSymbol';
 import {
   ALL_REWARD_TIERS,
@@ -17,7 +17,7 @@ import {
   computeHoursRequired,
   getActiveRewardTierFields,
 } from '../../../lib/commander/venueRewards';
-import { normalizeSdColor } from '../../../lib/commander/sdPalette';
+import { normalizeSdColor } from '../../../lib/commander/sdPaletteRuntime';
 
 const CADENCE_LABELS = {
   lifetime: 'Lifetime Points',
@@ -442,12 +442,12 @@ export function MemberRewardAdjustmentDialog({ open, onClose, venueId, memberId,
         const pinRes = await commanderFetch('/api/commander/staff/verify-pin', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ venue_id: venueId, pin: pin.trim() }),
+          body: JSON.stringify({ venue_id: venueId, pin_code: pin.trim(), purpose: 'override' }),
         });
         const pinJson = await pinRes.json().catch(() => ({}));
         const pinPayload = apiData(pinJson);
-        if (!pinRes.ok || !pinJson.success || !pinPayload.staff) {
-          setError(typeof pinJson.error === 'string' ? pinJson.error : 'Invalid Manager PIN');
+        if (!pinRes.ok || !pinJson.success || !pinPayload.valid || !pinPayload.staff) {
+          setError(apiError(pinJson, 'Invalid Manager PIN'));
           return;
         }
         headers['x-staff-override'] = JSON.stringify(pinPayload.staff);
@@ -468,7 +468,7 @@ export function MemberRewardAdjustmentDialog({ open, onClose, venueId, memberId,
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
-        setError(typeof json.error === 'string' ? json.error : 'Could Not Save Rewards Adjustment');
+        setError(apiError(json, 'Could Not Save Rewards Adjustment'));
         return;
       }
       setPointsDelta('');

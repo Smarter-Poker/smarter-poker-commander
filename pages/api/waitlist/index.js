@@ -358,7 +358,7 @@ export default async function handler(req, res) {
         });
       }
 
-      // Check whether this member qualifies for Priority Waitlist (Earned Rewards tier or active paid plan).
+      // Check whether this member qualifies for Priority Waitlist (Earned Rewards tier or active unexpired paid plan).
       let priorityWaitlist = false;
       let prioritySource = null;
       const memberForPerks = resolvedMember?.member || null;
@@ -367,7 +367,7 @@ export default async function handler(req, res) {
           const perks = await resolveEffectiveMemberPerks(getSupabase(), {
             venueId: venue_id,
             memberId: memberForPerks.id,
-            membershipTier: memberForPerks.membership_tier,
+            member: memberForPerks,
           });
           if (perks.priority_waitlist === true) {
             priorityWaitlist = true;
@@ -417,10 +417,14 @@ export default async function handler(req, res) {
       );
 
       // Reuse the verified cash game, never the first same-stakes tournament.
+      // Strip any caller-supplied [PRIORITY] token so non-priority entries cannot spoof queue priority.
       const activeGame = admission.activeGame;
-      const finalNotes = priorityWaitlist
-        ? (notes ? (String(notes).includes('[PRIORITY]') ? notes : `[PRIORITY] ${notes}`) : '[PRIORITY]')
+      const sanitizedNotes = typeof notes === 'string'
+        ? notes.replace(/\[PRIORITY\]/gi, '').replace(/\s{2,}/g, ' ').trim()
         : notes;
+      const finalNotes = priorityWaitlist
+        ? (sanitizedNotes ? `[PRIORITY] ${sanitizedNotes}` : '[PRIORITY]')
+        : (sanitizedNotes || null);
 
       if (rowsToShiftDown.length > 0) {
         for (const row of rowsToShiftDown) {
@@ -459,8 +463,8 @@ export default async function handler(req, res) {
 
       // Defensive fallback if DB has a CHECK constraint on signup_method (Postgres 23514)
       if (insertError && insertError.code === '23514' && signup_method !== 'staff') {
-        const taggedNote = notes
-          ? `[SOURCE:${signup_method}] ${notes}`
+        const taggedNote = finalNotes
+          ? `[SOURCE:${signup_method}] ${finalNotes}`
           : `[SOURCE:${signup_method}]`;
         const fallbackResult = await getSupabase()
           .from('commander_waitlist')

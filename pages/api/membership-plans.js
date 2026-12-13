@@ -502,7 +502,10 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'Rewards Tiers Are Earned Through Play' });
       }
 
-      // Inspect previous plan row (best-effort) to record immutable price_history on price changes.
+      // Inspect previous plan row to record immutable price_history on price changes.
+      // Fail closed if a price field is being updated and the existing row cannot be read.
+      const touchesPrice = ['price_daily', 'price_weekly', 'price_monthly', 'price_yearly']
+        .some((pf) => updates[pf] !== undefined);
       let previousPlan = null;
       try {
         const { data: prevRow, error: prevErr } = await getSupabase()
@@ -512,11 +515,19 @@ export default async function handler(req, res) {
           .eq('venue_id', venue_id)
           .maybeSingle();
         if (prevErr) {
-          console.warn('[membership-plans] previous plan lookup warning:', prevErr.message || prevErr);
+          console.warn('[membership-plans] previous plan lookup error:', prevErr.message || prevErr);
+          if (touchesPrice) {
+            return res.status(500).json({ success: false, error: 'Failed To Verify Existing Plan Price History' });
+          }
         } else if (prevRow && typeof prevRow === 'object' && !Array.isArray(prevRow)) {
           previousPlan = prevRow;
         }
-      } catch { /* non-fatal */ }
+      } catch (prevCatchErr) {
+        if (touchesPrice) {
+          console.warn('[membership-plans] previous plan lookup exception:', prevCatchErr?.message || prevCatchErr);
+          return res.status(500).json({ success: false, error: 'Failed To Verify Existing Plan Price History' });
+        }
+      }
 
       const priceFieldsChanged = [];
       if (previousPlan) {

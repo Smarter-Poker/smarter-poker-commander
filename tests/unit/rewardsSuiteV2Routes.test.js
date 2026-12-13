@@ -129,7 +129,21 @@ describe('Rewards Suite v2 — Live API Route Handlers', () => {
     );
     expect(deniedRes.statusCode).toBe(403);
 
-    // With verified manager PIN override header, succeeds and writes adjustment + audit log.
+    // Cross-venue manager PIN override must fail closed with 403.
+    state.overrideStaff = { id: '33333333-3333-4333-8333-333333333333', venue_id: 99, role: 'manager', display_name: 'Other Venue Mgr' };
+    const crossVenueRes = makeRes();
+    await adjustmentsHandler(
+      {
+        method: 'POST',
+        headers: { 'x-staff-override': JSON.stringify({ sig: 'verified' }) },
+        query: {},
+        body: { venue_id: 41, member_id: MEMBER_ID, points_delta: 50, reason: 'Cross Venue Attempt' },
+      },
+      crossVenueRes
+    );
+    expect(crossVenueRes.statusCode).toBe(403);
+
+    // With verified same-venue manager PIN override header, succeeds and writes adjustment + audit log.
     state.overrideStaff = { id: '11111111-1111-4111-8111-111111111111', venue_id: 41, role: 'manager', display_name: 'Maya Manager' };
     state.tables.commander_members = { data: { id: MEMBER_ID, venue_id: 41, first_name: 'Alex', last_name: 'Rivera' }, error: null };
     state.tables.commander_reward_point_adjustments = (ctx) => ({ data: { id: 'adj-1', ...ctx.payload }, error: null });
@@ -158,7 +172,18 @@ describe('Rewards Suite v2 — Live API Route Handlers', () => {
     expect(state.auditCalls[0].action).toBe('rewards_status_match');
   });
 
-  it('rewards-analytics: serves live tier summary on GET and validates dry-run preview rules on POST', async () => {
+  it('rewards-analytics: enforces role guard on GET (blocks dealer/security), serves live tier summary, and validates dry-run preview rules on POST', async () => {
+    state.staff = { id: '44444444-4444-4444-8444-444444444444', venue_id: 41, role: 'dealer', display_name: 'Dan Dealer' };
+    const dealerRes = makeRes();
+    await analyticsHandler({ method: 'GET', headers: {}, query: { venue_id: '41' } }, dealerRes);
+    expect(dealerRes.statusCode).toBe(403);
+
+    state.staff = { id: '55555555-5555-4555-8555-555555555555', venue_id: 41, role: 'security', display_name: 'Sam Security' };
+    const securityRes = makeRes();
+    await analyticsHandler({ method: 'GET', headers: {}, query: { venue_id: '41' } }, securityRes);
+    expect(securityRes.statusCode).toBe(403);
+
+    state.staff = { id: '11111111-1111-4111-8111-111111111111', venue_id: 41, role: 'manager', display_name: 'Maya Manager' };
     state.rpcHandler = async (name, params) => {
       expect(name).toBe('commander_venue_rewards_summary');
       return {
@@ -195,8 +220,14 @@ describe('Rewards Suite v2 — Live API Route Handlers', () => {
     expect(okPostRes.body.data.preview.upgrades_count).toBe(4);
   });
 
-  it('public-rewards: hides unconfigured programs, rejects phone/member-number enumeration, and returns card-QR rewards without PII', async () => {
-    state.tables.poker_venues = { data: { id: 41, name: 'River Club', city: 'Austin', state: 'TX' }, error: null };
+  it('public-rewards: hides inactive/unconfigured programs, rejects phone/member-number enumeration, and returns card-QR rewards without PII', async () => {
+    state.tables.poker_venues = { data: { id: 41, name: 'Closed Club', city: 'Austin', state: 'TX', is_active: false }, error: null };
+    state.tables.commander_venue_reward_rules = { data: { venue_id: 41, enabled: true, program_name: 'Hidden' }, error: null };
+    const inactiveRes = makeRes();
+    await publicRewardsHandler({ method: 'GET', headers: {}, query: { venue_id: '41' } }, inactiveRes);
+    expect(inactiveRes.statusCode).toBe(404);
+
+    state.tables.poker_venues = { data: { id: 41, name: 'River Club', city: 'Austin', state: 'TX', is_active: true }, error: null };
     state.tables.commander_venue_reward_rules = { data: null, error: null };
 
     const uncfgRes = makeRes();

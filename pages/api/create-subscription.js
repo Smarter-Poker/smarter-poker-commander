@@ -217,8 +217,14 @@ export default async function handler(req, res) {
     const { paymentMethodId, selectedTier, existingAccount } = body;
     const clubInfo = body.clubInfo && typeof body.clubInfo === 'object' ? body.clubInfo : {};
     const ownerInfo = body.ownerInfo && typeof body.ownerInfo === 'object' ? body.ownerInfo : {};
-    const rewardsSetup = body.rewardsSetup && typeof body.rewardsSetup === 'object' ? body.rewardsSetup : null;
-    const membershipPlansSetup = body.membershipPlansSetup && typeof body.membershipPlansSetup === 'object' ? body.membershipPlansSetup : null;
+    const rawRewardsSetup = body.rewardsSetup;
+    const rawMembershipPlansSetup = body.membershipPlansSetup;
+    const rewardsSetup = rawRewardsSetup && typeof rawRewardsSetup === 'object' && !Array.isArray(rawRewardsSetup)
+      ? rawRewardsSetup
+      : null;
+    const membershipPlansSetup = rawMembershipPlansSetup && typeof rawMembershipPlansSetup === 'object' && !Array.isArray(rawMembershipPlansSetup)
+      ? rawMembershipPlansSetup
+      : null;
     // Defense-in-depth: while COMMANDER_FREE_MODE is on, billing is waived
     // regardless of what the client sent. Never reach Stripe for these users
     // even if a malicious caller sets skipPayment=false in the body.
@@ -234,7 +240,12 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Invalid Subscription Tier' });
     }
 
-    const signupFieldError = registrationFieldError({ clubInfo, ownerInfo, rewardsSetup, membershipPlansSetup });
+    const signupFieldError = registrationFieldError({
+      clubInfo,
+      ownerInfo,
+      rewardsSetup: rawRewardsSetup,
+      membershipPlansSetup: rawMembershipPlansSetup,
+    });
     if (signupFieldError) {
       return res.status(400).json({ error: signupFieldError, code: 'VALIDATION_ERROR' });
     }

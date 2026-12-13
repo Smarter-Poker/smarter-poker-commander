@@ -17,6 +17,7 @@ import { getUser } from '../../../src/lib/commander/auth';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { parseScanPayload, escapeIlikeExact } from '../../../src/lib/commander/memberQrLookup';
 import { DEFAULT_REWARD_RULES, getActiveRewardTierFields } from '../../../src/lib/commander/venueRewards';
+import { normalizeSdColor } from '../../../src/lib/commander/sdPaletteRuntime';
 
 const CARD_QR = /^CMD-(\d{1,10})-([A-Za-z0-9]{6,64})$/i;
 const MISS_ENDPOINT = 'public-rewards:fail';
@@ -51,7 +52,7 @@ function formatPublicLadder(rulesRow) {
       label: merged[f.labelKey] || f.defaultLabel,
       points: f.pointsKey ? Number(merged[f.pointsKey]) : 0,
       perk: merged[f.perkKey] || '',
-      color: merged[f.colorKey] || '#1054AE',
+      color: normalizeSdColor(merged[f.colorKey], '#1054AE'),
       comp_multiplier: f.compMultKey ? Number(merged[f.compMultKey] || 1) : 1,
       seat_fee_discount_pct: f.seatDiscKey ? Number(merged[f.seatDiscKey] || 0) : 0,
       priority_waitlist: f.priorityKey ? Boolean(merged[f.priorityKey]) : false,
@@ -113,12 +114,12 @@ export default async function handler(req, res) {
     const db = getSupabase();
 
     const [{ data: venueRow, error: venueErr }, { data: rulesRow, error: rulesErr }] = await Promise.all([
-      db.from('poker_venues').select('id, name, city, state').eq('id', venueId).maybeSingle(),
+      db.from('poker_venues').select('id, name, city, state, is_active').eq('id', venueId).maybeSingle(),
       db.from('commander_venue_reward_rules').select('*').eq('venue_id', venueId).maybeSingle(),
     ]);
     if (venueErr) throw venueErr;
     if (rulesErr) throw rulesErr;
-    if (!venueRow) {
+    if (!venueRow || venueRow.is_active === false) {
       return res.status(404).json({ success: false, error: 'Venue Not Found' });
     }
 

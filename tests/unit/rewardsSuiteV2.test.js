@@ -13,7 +13,8 @@ import {
   parseRewardRules,
   validateMembershipPlansSetup,
 } from '../../src/lib/commander/venueRewards';
-import { resolveEffectiveMemberPerks } from '../../src/lib/commander/rewardTierEvents';
+import { isActivePaidMembership, resolveEffectiveMemberPerks } from '../../src/lib/commander/rewardTierEvents';
+import { registrationFieldError } from '../../pages/api/create-subscription';
 import { buildDigitalWalletPass } from '../../pages/api/members/loyalty-sync';
 import {
   buildMemberCardPrintHtml,
@@ -100,7 +101,61 @@ describe('Rewards & Membership Plans Enhancement Suite v2 — Domain & Pure Help
     expect(validateMembershipPlansSetup({ paidMembershipsEnabled: true, prices: { monthly: -5 } })).toMatch(/Between 0/i);
   });
 
-  it('resolves non-stacking member perks (highest of earned tier vs paid plan) and ignores disabled rewards', async () => {
+  it('resolves non-stacking member perks (highest of earned tier vs active unexpired paid plan) and denies expired/inactive/pending paid members', async () => {
+    const futureExpiry = new Date(Date.now() + 86400 * 1000 * 15).toISOString();
+    const pastExpiry = new Date(Date.now() - 86400 * 1000 * 2).toISOString();
+
+    expect(isActivePaidMembership({
+      membership_tier: 'monthly',
+      membership_status: 'active',
+      membership_active: true,
+      membership_expires: futureExpiry,
+    })).toBe(true);
+    expect(isActivePaidMembership({
+      membership_tier: 'daily',
+      membership_status: 'active',
+      membership_active: true,
+      membership_expires: pastExpiry,
+    })).toBe(false);
+    expect(isActivePaidMembership({
+      membership_tier: 'monthly',
+      membership_status: 'expired',
+      membership_active: false,
+      membership_expires: futureExpiry,
+    })).toBe(false);
+    expect(isActivePaidMembership({
+      membership_tier: 'monthly',
+      membership_status: 'inactive',
+      membership_expires: futureExpiry,
+    })).toBe(false);
+    expect(isActivePaidMembership({
+      membership_tier: 'monthly',
+      membership_status: 'active',
+      membership_expires: null,
+    })).toBe(false);
+
+    const planQuerySpy = vi.fn(() => ({
+      select: () => ({
+        eq: () => ({
+          eq: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: 'plan-1',
+                  tier: 'monthly',
+                  name: 'Monthly Membership',
+                  comp_multiplier: 2.0,
+                  seat_fee_discount_pct: 10,
+                  priority_waitlist: false,
+                  is_active: true,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        }),
+      }),
+    }));
     const dbEnabled = {
       rpc: vi.fn(async () => ({
         data: {
@@ -114,44 +169,69 @@ describe('Rewards & Membership Plans Enhancement Suite v2 — Domain & Pure Help
         },
         error: null,
       })),
-      from: vi.fn(() => ({
-        select: () => ({
-          eq: () => ({
-            eq: () => ({
-              eq: () => ({
-                maybeSingle: async () => ({
-                  data: {
-                    id: 'plan-1',
-                    tier: 'monthly',
-                    name: 'Monthly Membership',
-                    comp_multiplier: 2.0,
-                    seat_fee_discount_pct: 10,
-                    priority_waitlist: false,
-                    is_active: true,
-                  },
-                  error: null,
-                }),
-              }),
-            }),
-          }),
-        }),
-      })),
+      from: planQuerySpy,
     };
     const perks = await resolveEffectiveMemberPerks(dbEnabled, {
       venueId: 10,
       memberId: '10000000-0000-4000-8000-000000000001',
-      membershipTier: 'monthly',
+      member: {
+        membership_tier: 'monthly',
+        membership_status: 'active',
+        membership_active: true,
+        membership_expires: futureExpiry,
+      },
     });
-    // Comp multiplier from plan (2.0 > 1.5); seat discount & priority waitlist from earned tier (20 > 10, true).
+    // Comp multiplier from active paid plan (2.0 > 1.5); seat discount & priority waitlist from earned tier (20 > 10, true).
     expect(perks.comp_multiplier).toBe(2);
     expect(perks.seat_fee_discount_pct).toBe(20);
     expect(perks.priority_waitlist).toBe(true);
+    expect(planQuerySpy).toHaveBeenCalledWith('commander_membership_plans');
+
+    // Expired daily/monthly pass holder must NOT receive paid plan perks (still receives earned play rewards).
+    planQuerySpy.mockClear();
+    const expiredPerks = await resolveEffectiveMemberPerks(dbEnabled, {
+      venueId: 10,
+      memberId: '10000000-0000-4000-8000-000000000001',
+      member: {
+        membership_tier: 'monthly',
+        membership_status: 'active',
+        membership_active: true,
+        membership_expires: pastExpiry,
+      },
+    });
+    expect(planQuerySpy).not.toHaveBeenCalled();
+    expect(expiredPerks.paid_plan).toBeNull();
+    expect(expiredPerks.comp_multiplier).toBe(1.5);
+    expect(expiredPerks.seat_fee_discount_pct).toBe(20);
+
+    // Pending-kiosk / inactive member with disabled rewards gets neutral defaults (zero paid perks).
+    const dbDisabledWithPlan = {
+      rpc: vi.fn(async () => ({
+        data: { configured: false, enabled: false, comp_multiplier: 3, seat_fee_discount_pct: 50, priority_waitlist: true },
+        error: null,
+      })),
+      from: planQuerySpy,
+    };
+    const pendingNeutral = await resolveEffectiveMemberPerks(dbDisabledWithPlan, {
+      venueId: 10,
+      memberId: '10000000-0000-4000-8000-000000000001',
+      member: {
+        membership_tier: 'monthly',
+        membership_status: 'expired',
+        membership_active: false,
+        membership_expires: futureExpiry,
+      },
+    });
+    expect(planQuerySpy).not.toHaveBeenCalled();
+    expect(pendingNeutral.comp_multiplier).toBe(1);
+    expect(pendingNeutral.seat_fee_discount_pct).toBe(0);
+    expect(pendingNeutral.priority_waitlist).toBe(false);
 
     // Comp award honors tierCompMultiplier on auto rakeback without changing default 1x behavior.
     expect(chooseSeatAward({ error: null, hourly: null, tierCompMultiplier: 1.5 }, 2, 120).amount).toBe(6);
     expect(chooseSeatAward({ error: null, hourly: null }, 2, 120).amount).toBe(4);
 
-    // Disabled rewards contribute zero perks.
+    // Disabled rewards + earned-tier-only member contributes zero perks.
     const dbDisabled = {
       rpc: vi.fn(async () => ({
         data: { configured: false, enabled: false, comp_multiplier: 3, seat_fee_discount_pct: 50, priority_waitlist: true },
@@ -161,7 +241,11 @@ describe('Rewards & Membership Plans Enhancement Suite v2 — Domain & Pure Help
     const neutral = await resolveEffectiveMemberPerks(dbDisabled, {
       venueId: 10,
       memberId: '10000000-0000-4000-8000-000000000001',
-      membershipTier: 'standard',
+      member: {
+        membership_tier: 'standard',
+        membership_status: 'active',
+        membership_expires: futureExpiry,
+      },
     });
     expect(neutral.comp_multiplier).toBe(1);
     expect(neutral.seat_fee_discount_pct).toBe(0);
@@ -237,7 +321,16 @@ describe('Rewards & Membership Plans Enhancement Suite v2 — API Route Security
     expect(modalsSrc).toContain('id="rewards-lobby-poster"');
     expect(modalsSrc).toContain('id="rewards-impact-preview"');
     expect(modalsSrc).toContain('id="member-reward-adjustment"');
+    expect(modalsSrc).toContain("pin_code: pin.trim(), purpose: 'override'");
+    expect(modalsSrc).toContain('!pinPayload.valid');
     expect(modalsSrc).not.toContain('window.open(');
+
+    const waitlistSrc = read('pages/api/waitlist/index.js');
+    expect(waitlistSrc).toContain('notes.replace(/\\[PRIORITY\\]/gi');
+    expect(waitlistSrc).toContain('[SOURCE:${signup_method}] ${finalNotes}');
+
+    expect(registrationFieldError({ rewardsSetup: 'invalid' })).toMatch(/Earned Rewards/i);
+    expect(registrationFieldError({ membershipPlansSetup: 123 })).toMatch(/Membership Plans/i);
 
     const promoTvSrc = read('pages/commander/displays/promotions.js');
     expect(promoTvSrc).toContain('useVenueRewardsLadder');

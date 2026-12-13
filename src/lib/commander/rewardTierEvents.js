@@ -8,6 +8,26 @@
  * highest benefit (never multiplies or stacks discounts past 100%).
  */
 import { isEarnedRewardPlan, tierRank } from './venueRewards';
+import { isPendingKioskMembership } from './kioskMembership';
+
+/**
+ * Authoritative active paid-membership check: a paid plan's perks (seat fee
+ * discount, comp multiplier, priority waitlist) apply ONLY when the member's
+ * paid membership is actively paid and unexpired (never for expired, inactive,
+ * suspended, banned, or pending-kiosk-payment members).
+ */
+export function isActivePaidMembership(member, nowMs = Date.now()) {
+  if (!member || typeof member !== 'object') return false;
+  const tier = String(member.membership_tier || '').trim().toLowerCase();
+  if (!tier || isEarnedRewardPlan({ tier })) return false;
+  const status = String(member.membership_status || '').trim().toLowerCase();
+  if (status !== 'active') return false;
+  if (member.membership_active === false || isPendingKioskMembership(member)) return false;
+  if (!member.membership_expires) return false;
+  const expMs = Date.parse(member.membership_expires);
+  if (!Number.isFinite(expMs) || expMs <= nowMs) return false;
+  return true;
+}
 
 const TIER_BY_RANK = { 1: 'Standard', 2: 'Gold', 3: 'Platinum', 4: 'VIP', 5: 'Tier5' };
 const RECENT_MILESTONE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -74,7 +94,10 @@ export async function syncMemberTierMilestone(db, { venueId, memberId, earned } 
  * tier perks (non-stacking: takes the highest multiplier, highest discount,
  * and boolean OR for priority waitlist).
  */
-export async function resolveEffectiveMemberPerks(db, { venueId, memberId, membershipTier = null } = {}) {
+export async function resolveEffectiveMemberPerks(
+  db,
+  { venueId, memberId, member = null, membershipTier = null, nowMs = Date.now() } = {}
+) {
   const result = {
     comp_multiplier: 1,
     seat_fee_discount_pct: 0,
@@ -88,8 +111,7 @@ export async function resolveEffectiveMemberPerks(db, { venueId, memberId, membe
     },
   };
   if (!db || !venueId || !memberId) return result;
-
-  let paidTier = membershipTier ? String(membershipTier).trim().toLowerCase() : null;
+  void membershipTier;
 
   // 1. Earned venue rewards tier perks (only when configured & enabled).
   if (typeof db.rpc === 'function') {
@@ -123,8 +145,31 @@ export async function resolveEffectiveMemberPerks(db, { venueId, memberId, membe
     } catch { /* non-fatal: fall back to paid plan / defaults */ }
   }
 
-  // 2. Active paid membership plan perks (if member has an active non-earned plan tier).
-  if (paidTier && !isEarnedRewardPlan({ tier: paidTier }) && typeof db.from === 'function') {
+  // 2. Active, unexpired paid membership plan perks (fail closed if status/expiry unavailable).
+  let authoritativeMember = null;
+  if (
+    member && typeof member === 'object'
+    && member.membership_tier !== undefined
+    && member.membership_status !== undefined
+    && member.membership_expires !== undefined
+  ) {
+    authoritativeMember = member;
+  } else if (typeof db.from === 'function') {
+    try {
+      const { data: memberRow, error: memberErr } = await db
+        .from('commander_members')
+        .select('id, venue_id, membership_tier, membership_status, membership_active, membership_expires, notes')
+        .eq('id', memberId)
+        .eq('venue_id', Number(venueId))
+        .maybeSingle();
+      if (!memberErr && memberRow && typeof memberRow === 'object') {
+        authoritativeMember = memberRow;
+      }
+    } catch { /* fail closed: do not grant paid plan perks when member status cannot be verified */ }
+  }
+
+  if (isActivePaidMembership(authoritativeMember, nowMs) && typeof db.from === 'function') {
+    const paidTier = String(authoritativeMember.membership_tier).trim().toLowerCase();
     try {
       const { data: plan, error: planErr } = await db
         .from('commander_membership_plans')

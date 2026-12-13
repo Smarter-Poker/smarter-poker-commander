@@ -157,14 +157,14 @@ export default async function handler(req, res) {
         let resolvedMemberId = null;
         let resolvedPlayerId = null;
         let memberNumber = null;
-        let membershipTier = null;
+        let resolvedMemberRow = null;
         if (member_id) {
           if (String(member_id).startsWith('wl-')) {
             return res.status(400).json({ success: false, error: 'Waitlist Guest Must Be Registered As A Member First' });
           }
           const { data: memberRow, error: memberErr } = await getSupabase()
             .from('commander_members')
-            .select('id, venue_id, user_id, member_number, membership_tier, membership_status, notes, time_balance_minutes')
+            .select('id, venue_id, user_id, member_number, membership_tier, membership_status, membership_active, membership_expires, notes, time_balance_minutes')
             .eq('id', member_id)
             .maybeSingle();
 
@@ -253,7 +253,7 @@ export default async function handler(req, res) {
           resolvedMemberId = memberRow.id;
           resolvedPlayerId = memberRow.user_id || null;
           memberNumber = memberRow.member_number || null;
-          membershipTier = memberRow.membership_tier || null;
+          resolvedMemberRow = memberRow;
         }
 
         // If no valid rate provided, look up venue's saved time_billing_rate
@@ -298,7 +298,7 @@ export default async function handler(req, res) {
         const savedRate = Number.isFinite(tableRate) && tableRate >= 0 ? tableRate : 0;
         const sameMoney = (a, b) => Math.abs(Number(a) - Number(b)) < 0.005;
 
-        // Apply member's highest seat-fee discount (Earned Venue Rewards tier or active paid plan).
+        // Apply member's highest seat-fee discount (Earned Venue Rewards tier or active unexpired paid plan).
         let seatFeeDiscountPct = 0;
         let seatFeeDiscountSource = null;
         if (resolvedMemberId) {
@@ -306,7 +306,7 @@ export default async function handler(req, res) {
             const perks = await resolveEffectiveMemberPerks(getSupabase(), {
               venueId: staff.venue_id,
               memberId: resolvedMemberId,
-              membershipTier,
+              member: resolvedMemberRow,
             });
             if (perks.seat_fee_discount_pct > 0) {
               seatFeeDiscountPct = perks.seat_fee_discount_pct;
@@ -380,7 +380,7 @@ export default async function handler(req, res) {
         if (resolvedMemberId) {
           insertPayload.member_id = resolvedMemberId;
           if (memberNumber) insertPayload.member_number = memberNumber;
-          if (membershipTier) insertPayload.membership_tier = membershipTier;
+          if (resolvedMemberRow?.membership_tier) insertPayload.membership_tier = resolvedMemberRow.membership_tier;
         }
         if (Number.isFinite(parsedAllocated) && parsedAllocated > 0) {
           insertPayload.time_allocated_minutes = parsedAllocated;

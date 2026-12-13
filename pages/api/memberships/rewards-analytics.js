@@ -6,6 +6,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { CASHIER_VIEW_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -39,6 +40,7 @@ export default async function handler(req, res) {
   try {
     const staff = reading ? await guardStaff(req, res) : await guardManager(req, res, venueIdStr);
     if (!staff || denyCrossVenue(res, staff, { venue_id: venueIdStr }, 'Venue')) return;
+    if (reading && denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Rewards Analytics')) return;
 
     let previewPayload = null;
     if (!reading) {
