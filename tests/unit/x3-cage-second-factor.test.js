@@ -27,6 +27,7 @@ const CAGE_ROUTES = [
   'pages/api/cashier/vault-markers.js',
   'pages/api/cashier/player-boxes.js',
   'pages/api/cashier/chip-preorder.js',
+  'pages/api/members/enroll.js',
 ];
 
 describe('every cage money route asks before it writes', () => {

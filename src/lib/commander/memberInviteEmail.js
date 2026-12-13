@@ -97,10 +97,11 @@ export async function sendMemberClubEmail({
   const location = [venueCity, venueState].filter(Boolean).join(', ');
   const safeLocation = escapeHtml(location);
 
+  const cleanVenueSubject = String(venueName || 'Your Club').replace(/[\r\n]+/g, ' ').trim();
   const isInvite = mode === 'invite';
   const subject = isInvite
-    ? `Complete Your Smarter.Poker Account For ${venueName || 'Your Club'}`
-    : `${venueName || 'New Club'} Has Been Added To Your Smarter.Poker Account`;
+    ? `Complete Your Smarter.Poker Account For ${cleanVenueSubject}`
+    : `${cleanVenueSubject} Has Been Added To Your Smarter.Poker Account`;
 
   const ctaUrl = isInvite ? (inviteUrl || `${HUB_BASE_URL}/auth/signup`) : profileEditUrl;
   const ctaLabel = isInvite ? 'Create Smarter.Poker Account' : 'Update Your Profile Picture';

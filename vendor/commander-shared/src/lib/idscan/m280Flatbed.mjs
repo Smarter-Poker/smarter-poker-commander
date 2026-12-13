@@ -743,7 +743,7 @@ export function createM280FlatbedScanner({
             return await openDevice(chosen);
         } catch (err) {
             const classified = classifyFlatbedError(err);
-            if (!silent && !classified.cancelled && typeof onError === 'function') {
+            if (!classified.cancelled && typeof onError === 'function') {
                 onError(classified.message);
             }
             return { ok: false, cancelled: classified.cancelled, error: classified.message };

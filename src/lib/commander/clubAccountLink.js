@@ -98,7 +98,8 @@ export async function connectUserToClub(supabase, { userId, venueId, dateOfBirth
 
   if (!supabase || !userId || !venueId) return result;
   const venueNum = Number(venueId);
-  const venueStr = String(venueId);
+  if (!Number.isInteger(venueNum) || venueNum <= 0) return result;
+  const venueStr = String(venueNum);
 
   const venueFollowRes = await supabase
     .from('commander_venue_followers')
@@ -129,7 +130,7 @@ export async function connectUserToClub(supabase, { userId, venueId, dateOfBirth
   const socialPageRes = await supabase
     .from('social_pages')
     .select('id, slug')
-    .or(`linked_venue_id.eq.${venueStr},and(linked_entity_type.eq.venue,linked_entity_id.eq.${venueStr})`)
+    .or(`linked_venue_id.eq.${venueNum},and(linked_entity_type.eq.venue,linked_entity_id.eq.${venueNum})`)
     .limit(1)
     .maybeSingle();
 

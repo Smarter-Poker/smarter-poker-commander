@@ -148,7 +148,7 @@ export default async function handler(req, res) {
     // Venue ownership: the member must belong to the caller's venue.
     const { data: owner, error: ownerErr } = await getSupabase()
       .from('commander_members')
-      .select('id, venue_id, time_balance_minutes, date_of_birth, id_number, membership_status, membership_tier, notes, first_name, last_name')
+      .select('id, venue_id, user_id, time_balance_minutes, date_of_birth, id_number, membership_status, membership_tier, notes, first_name, last_name')
       .eq('id', id)
       .maybeSingle();
 

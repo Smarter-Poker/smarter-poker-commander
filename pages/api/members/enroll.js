@@ -17,7 +17,7 @@
  */
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff, verifyPin } from '../../../src/lib/commander/auth';
+import { guardStaff, verifyPin, guardCageSecondFactor } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { hasRole, CASHIER_ROLES, CASHIER_VIEW_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -51,6 +51,55 @@ export const config = {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const HUB_BASE_URL = (process.env.NEXT_PUBLIC_HUB_URL || 'https://smarter.poker').replace(/\/+$/, '');
+const ALLOWED_ID_TYPES = new Set(['drivers_license', 'state_id', 'passport', 'military_id', 'other']);
+const RASTER_DATA_URL_RE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const MAX_PHOTO_DATA_URL_LEN = 1_500_000;
+const MAX_HTTPS_URL_LEN = 2048;
+
+function validatePhotoUrl(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return { ok: true, value: null };
+  }
+  if (typeof raw !== 'string') return { ok: false, value: null };
+  const trimmed = raw.trim();
+  if (RASTER_DATA_URL_RE.test(trimmed)) {
+    return trimmed.length <= MAX_PHOTO_DATA_URL_LEN
+      ? { ok: true, value: trimmed }
+      : { ok: false, value: null };
+  }
+  if (trimmed.length <= MAX_HTTPS_URL_LEN) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:') {
+        return { ok: true, value: trimmed };
+      }
+    } catch {
+      return { ok: false, value: null };
+    }
+  }
+  return { ok: false, value: null };
+}
+
+function sanitizeAddress(raw) {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: true, value: {} };
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, value: {} };
+  }
+  const limits = { street: 200, city: 100, state: 32, zip: 20 };
+  const clean = {};
+  for (const [key, maxLen] of Object.entries(limits)) {
+    if (raw[key] === undefined || raw[key] === null) continue;
+    if (typeof raw[key] !== 'string' && typeof raw[key] !== 'number') {
+      return { ok: false, value: {} };
+    }
+    const val = String(raw[key]).trim();
+    if (val.length > maxLen) return { ok: false, value: {} };
+    if (val) clean[key] = val;
+  }
+  return { ok: true, value: clean };
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -107,6 +156,9 @@ export default async function handler(req, res) {
       return;
     }
 
+    // Cage money asks for the second factor when the role's policy row is ON.
+    if (!(await guardCageSecondFactor(req, res, staff))) return;
+
     const body = req.body || {};
     const {
       venue_id: rawVenueId,
@@ -144,16 +196,53 @@ export default async function handler(req, res) {
     if (!trimmedFirst || !trimmedLast) {
       return res.status(400).json({ success: false, error: 'First Name And Last Name Are Required' });
     }
+    if (trimmedFirst.length > 100 || trimmedLast.length > 100) {
+      return res.status(400).json({ success: false, error: 'First Name And Last Name Must Be 100 Characters Or Fewer' });
+    }
 
     const trimmedEmail = String(email || '').trim().toLowerCase();
-    if (!trimmedEmail || !EMAIL_RE.test(trimmedEmail)) {
+    if (!trimmedEmail || trimmedEmail.length > 254 || !EMAIL_RE.test(trimmedEmail)) {
       return res.status(400).json({ success: false, error: 'A Valid Email Address Is Required' });
     }
 
     const trimmedPhone = String(phone || '').trim();
     const digits = phoneDigits(trimmedPhone);
-    if (digits.length < 10 || digits.length > 15) {
+    if (trimmedPhone.length > 32 || digits.length < 10 || digits.length > 15) {
       return res.status(400).json({ success: false, error: 'A Complete Phone Number (At Least 10 Digits) Is Required' });
+    }
+
+    const normalizedIdType = id_type ? String(id_type).trim().toLowerCase() : 'drivers_license';
+    if (!ALLOWED_ID_TYPES.has(normalizedIdType)) {
+      return res.status(400).json({ success: false, error: 'Invalid ID Type' });
+    }
+
+    const trimmedIdNumber = id_number ? String(id_number).trim() : '';
+    if (trimmedIdNumber.length > 64) {
+      return res.status(400).json({ success: false, error: 'ID Number Must Be 64 Characters Or Fewer' });
+    }
+
+    const trimmedIdState = id_state ? String(id_state).trim() : '';
+    if (trimmedIdState.length > 16) {
+      return res.status(400).json({ success: false, error: 'Issuing State Must Be 16 Characters Or Fewer' });
+    }
+
+    const trimmedNotes = notes ? String(notes).trim() : '';
+    if (trimmedNotes.length > 2000) {
+      return res.status(400).json({ success: false, error: 'Notes Must Be 2000 Characters Or Fewer' });
+    }
+
+    const photoCheck = validatePhotoUrl(photo_url);
+    if (!photoCheck.ok) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_PHOTO_URL',
+        error: 'Profile Photo Must Be A Valid HTTPS URL Or JPEG/PNG/WebP Image',
+      });
+    }
+
+    const addressCheck = sanitizeAddress(address);
+    if (!addressCheck.ok) {
+      return res.status(400).json({ success: false, error: 'Invalid Address Format' });
     }
 
     const dobResult = coerceDateField(date_of_birth);
@@ -204,7 +293,7 @@ export default async function handler(req, res) {
     }
 
     const pinStaff = await verifyPin(venueId, cleanPin);
-    if (!pinStaff) {
+    if (!pinStaff || pinStaff.is_active === false || String(pinStaff.venue_id) !== String(venueId)) {
       const down = await pinGate.fail();
       if (down) return sendPinRefusal(res, down);
       return res.status(401).json({
@@ -252,44 +341,64 @@ export default async function handler(req, res) {
     }
     const changeDue = roundMoney(Math.max(0, roundedCollected - planPrice));
 
-    // 3. Check duplicate member (name or email in same venue) before atomic insert.
-    const { data: nameMatches, error: nameErr } = await sb
-      .from('commander_members')
-      .select(DUPLICATE_MEMBER_SELECT)
+    // 3. Check whether this exact operation_id already committed so genuine
+    //    retries after a dropped response reach the authoritative SQL replay
+    //    check instead of failing with DUPLICATE_MEMBER / ALREADY_LINKED.
+    const saleKey = `cashier:${venueId}:enroll_${operation_id.trim()}`;
+    const { data: existingOpTx, error: existingOpErr } = await sb
+      .from('commander_cash_transactions')
+      .select('id')
       .eq('venue_id', venueId)
-      .ilike('first_name', escapeIlike(trimmedFirst))
-      .ilike('last_name', escapeIlike(trimmedLast));
+      .eq('idempotency_key', saleKey)
+      .maybeSingle();
 
-    if (nameErr) {
-      console.warn('[members/enroll] duplicate name check failed:', nameErr.message || nameErr);
-      return res.status(500).json({ success: false, error: 'Could Not Check Existing Members' });
+    if (existingOpErr) {
+      console.warn('[members/enroll] operation replay lookup failed:', existingOpErr.message || existingOpErr);
+      return res.status(500).json({ success: false, error: 'Could Not Verify Enrollment Operation Status' });
     }
-    if (Array.isArray(nameMatches) && nameMatches.length > 0) {
-      return res.status(409).json({
-        success: false,
-        code: 'DUPLICATE_MEMBER',
-        error: `Member "${trimmedFirst} ${trimmedLast}" Already Exists At This Club`,
-        data: { member: nameMatches[0] },
-      });
-    }
+    const isExistingOperationReplay = Boolean(existingOpTx?.id);
 
-    const { data: emailMatches, error: emailErr } = await sb
-      .from('commander_members')
-      .select(DUPLICATE_MEMBER_SELECT)
-      .eq('venue_id', venueId)
-      .ilike('email', escapeIlike(trimmedEmail));
+    // Check duplicate member (name or email in same venue) before atomic insert
+    // for brand-new operations; replays are verified strictly inside the SQL RPC.
+    if (!isExistingOperationReplay) {
+      const { data: nameMatches, error: nameErr } = await sb
+        .from('commander_members')
+        .select(DUPLICATE_MEMBER_SELECT)
+        .eq('venue_id', venueId)
+        .ilike('first_name', escapeIlike(trimmedFirst))
+        .ilike('last_name', escapeIlike(trimmedLast));
 
-    if (emailErr) {
-      console.warn('[members/enroll] duplicate email check failed:', emailErr.message || emailErr);
-      return res.status(500).json({ success: false, error: 'Could Not Check Existing Members' });
-    }
-    if (Array.isArray(emailMatches) && emailMatches.length > 0) {
-      return res.status(409).json({
-        success: false,
-        code: 'DUPLICATE_MEMBER',
-        error: `Member With Email "${trimmedEmail}" Already Exists At This Club`,
-        data: { member: emailMatches[0] },
-      });
+      if (nameErr) {
+        console.warn('[members/enroll] duplicate name check failed:', nameErr.message || nameErr);
+        return res.status(500).json({ success: false, error: 'Could Not Check Existing Members' });
+      }
+      if (Array.isArray(nameMatches) && nameMatches.length > 0) {
+        return res.status(409).json({
+          success: false,
+          code: 'DUPLICATE_MEMBER',
+          error: `Member "${trimmedFirst} ${trimmedLast}" Already Exists At This Club`,
+          data: { member: nameMatches[0] },
+        });
+      }
+
+      const { data: emailMatches, error: emailErr } = await sb
+        .from('commander_members')
+        .select(DUPLICATE_MEMBER_SELECT)
+        .eq('venue_id', venueId)
+        .ilike('email', escapeIlike(trimmedEmail));
+
+      if (emailErr) {
+        console.warn('[members/enroll] duplicate email check failed:', emailErr.message || emailErr);
+        return res.status(500).json({ success: false, error: 'Could Not Check Existing Members' });
+      }
+      if (Array.isArray(emailMatches) && emailMatches.length > 0) {
+        return res.status(409).json({
+          success: false,
+          code: 'DUPLICATE_MEMBER',
+          error: `Member With Email "${trimmedEmail}" Already Exists At This Club`,
+          data: { member: emailMatches[0] },
+        });
+      }
     }
 
     // 4. Resolve Smarter.Poker player account link:
@@ -325,7 +434,7 @@ export default async function handler(req, res) {
       }
     }
 
-    if (targetUserId) {
+    if (targetUserId && !isExistingOperationReplay) {
       const { data: dupLinks, error: dupLinkErr } = await sb
         .from('commander_members')
         .select('id')
@@ -384,13 +493,13 @@ export default async function handler(req, res) {
       email: trimmedEmail,
       phone: trimmedPhone,
       date_of_birth: dobResult.value ?? null,
-      id_type: id_type || 'drivers_license',
-      id_number: id_number ? String(id_number).trim() || null : null,
-      id_state: id_state ? String(id_state).trim() || null : null,
+      id_type: normalizedIdType,
+      id_number: trimmedIdNumber || null,
+      id_state: trimmedIdState || null,
       id_expiry: idExpiryResult.value ?? null,
-      photo_url: photo_url ? String(photo_url).trim() || null : null,
-      address: address && typeof address === 'object' && !Array.isArray(address) ? address : {},
-      notes: notes ? String(notes).trim() || null : null,
+      photo_url: photoCheck.value,
+      address: addressCheck.value,
+      notes: trimmedNotes || null,
       member_type: 'player',
       user_id: targetUserId,
       created_by: pinStaff.id || staff?.id || null,
@@ -435,10 +544,13 @@ export default async function handler(req, res) {
         });
       }
       if (err.code === '23505') {
+        const safeConflictMsg = err.message === 'The Purchase Key Belongs To Another Transaction'
+          ? err.message
+          : 'Duplicate Enrollment Or Receipt Key Conflict';
         return res.status(409).json({
           success: false,
           code: 'DUPLICATE_CONFLICT',
-          error: err.message || 'Duplicate Enrollment Or Receipt Key Conflict',
+          error: safeConflictMsg,
         });
       }
       console.error('[members/enroll] atomic RPC failed:', err.code, err.message);

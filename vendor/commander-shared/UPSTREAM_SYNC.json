@@ -76,7 +76,7 @@
     "lib/idscan/aamva.mjs": "8ebf82914b555343d731660d0116ddd417addfa6",
     "lib/idscan/ephemeralIdImage.mjs": "3afc3f7d5150b3b52d8d482c88fcf205860a28d8",
     "lib/idscan/licenceFace.mjs": "3afc3f7d5150b3b52d8d482c88fcf205860a28d8",
-    "lib/idscan/m280Flatbed.mjs": "3afc3f7d5150b3b52d8d482c88fcf205860a28d8",
+    "lib/idscan/m280Flatbed.mjs": "3dd4ecc3ef4813a077882e36b10f5604f6cbb630",
     "lib/idscan/pdf417.mjs": "8ebf82914b555343d731660d0116ddd417addfa6",
     "lib/idscan/serialScanner.mjs": "4253eba250296fda69e2842b2fa5ac9aa2d48019"
   }

@@ -19,6 +19,7 @@ const { default: enrollHandler } = await import('../../pages/api/members/enroll.
 const { default: profilesSearchHandler } = await import('../../pages/api/members/profiles-search.js');
 const { formatBirthMonthYear } = await import('../../src/lib/commander/clubAccountLink.js');
 const { buildEnrollmentCombinedPrintHtml } = await import('../../src/lib/commander/memberCardPrint.js');
+const { _resetStaffSecondFactorPolicyCacheForTests } = await import('../../src/lib/commander/auth.js');
 
 const VENUE_ID = 1996;
 const CASHIER = staffRow('cashier-1996', VENUE_ID, 'cashier', { pin: '4321', display_name: 'Alice Cashier' });
@@ -64,7 +65,9 @@ function setupEnrollDb(extra = {}) {
       },
     ],
     commander_members: [],
+    commander_cash_transactions: [],
     commander_member_invites: [],
+    staff_second_factor_policy: [],
     commander_venue_followers: [],
     page_followers: [],
     social_pages: [
@@ -160,6 +163,7 @@ function validEnrollBody(overrides = {}) {
 
 describe('Member Paid Enrollment, Birth Month/Year Search & Print', () => {
   beforeEach(() => {
+    _resetStaffSecondFactorPolicyCacheForTests();
     originalFetch = globalThis.fetch;
     resendCalls = [];
     process.env.RESEND_API_KEY = 're_test_key';
@@ -307,6 +311,117 @@ describe('Member Paid Enrollment, Birth Month/Year Search & Print', () => {
     expect(resendCalls).toHaveLength(1);
     expect(resendCalls[0].subject).toMatch(/Added To Your Smarter\.Poker Account/i);
     expect(resendCalls[0].html).toContain('/hub/profile-edit');
+  });
+
+  it('POST /api/members/enroll enforces guardCageSecondFactor (SECOND_FACTOR_REQUIRED) before any DB write', async () => {
+    const { rpcCalls } = setupEnrollDb({
+      staff_second_factor_policy: [
+        { scope: 'commander_cashier', enforce: true },
+      ],
+    });
+    const res = await call(enrollHandler, {
+      method: 'POST',
+      headers: await staffHeader(CASHIER),
+      body: validEnrollBody(),
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.body?.error?.code || res.body?.code).toBe('SECOND_FACTOR_REQUIRED');
+    expect(rpcCalls).toHaveLength(0);
+  });
+
+  it('POST /api/members/enroll rejects unsafe photo_url schemes, invalid id_type, and oversized inputs before touching DB', async () => {
+    const { rpcCalls } = setupEnrollDb();
+    for (const badPhoto of [
+      'javascript:alert(1)',
+      'data:image/svg+xml;base64,PHN2Zz4=',
+      'http://insecure.example.com/pic.jpg',
+      'data:text/html;base64,PGh0bWw+',
+    ]) {
+      const res = await call(enrollHandler, {
+        method: 'POST',
+        headers: await staffHeader(CASHIER),
+        body: validEnrollBody({ photo_url: badPhoto }),
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.body.code).toBe('INVALID_PHOTO_URL');
+    }
+
+    const badIdType = await call(enrollHandler, {
+      method: 'POST',
+      headers: await staffHeader(CASHIER),
+      body: validEnrollBody({ id_type: 'fake_type' }),
+    });
+    expect(badIdType.statusCode).toBe(400);
+
+    const longName = await call(enrollHandler, {
+      method: 'POST',
+      headers: await staffHeader(CASHIER),
+      body: validEnrollBody({ first_name: 'A'.repeat(101) }),
+    });
+    expect(longName.statusCode).toBe(400);
+    expect(rpcCalls).toHaveLength(0);
+  });
+
+  it('POST /api/members/enroll allows legitimate idempotent retry through to SQL RPC replay and sanitizes raw Postgres 23505 errors', async () => {
+    const { db, rpcCalls } = setupEnrollDb({
+      commander_members: [
+        {
+          id: '99999999-9999-4999-8999-999999999999',
+          venue_id: VENUE_ID,
+          first_name: 'Jane',
+          last_name: 'Doe',
+          email: 'jane.new@example.com',
+          phone: '(708) 555-0199',
+        },
+      ],
+      commander_cash_transactions: [
+        {
+          id: '88888888-8888-4888-8888-888888888888',
+          venue_id: VENUE_ID,
+          idempotency_key: `cashier:${VENUE_ID}:enroll_${OP_ID}`,
+        },
+      ],
+    });
+    // Legitimate retry reaches SQL RPC instead of being blocked by pre-RPC DUPLICATE_MEMBER
+    const retryRes = await call(enrollHandler, {
+      method: 'POST',
+      headers: await staffHeader(CASHIER),
+      body: validEnrollBody(),
+    });
+    expect(retryRes.statusCode).toBe(201);
+    expect(rpcCalls).toHaveLength(1);
+
+    // Raw Postgres constraint text on 23505 is NOT leaked to clients
+    db.rpcHandlers.commander_enroll_member_with_payment = () => ({
+      data: null,
+      error: { code: '23505', message: 'duplicate key value violates unique constraint "uq_internal_secret"' },
+    });
+    const rawConflict = await call(enrollHandler, {
+      method: 'POST',
+      headers: await staffHeader(CASHIER),
+      body: validEnrollBody(),
+    });
+    expect(rawConflict.statusCode).toBe(409);
+    expect(rawConflict.body.error).not.toContain('uq_internal_secret');
+  });
+
+  it('POST /api/members/enroll rejects inactive staff PINs', async () => {
+    const inactiveCashier = staffRow('cashier-inactive', VENUE_ID, 'cashier', {
+      pin: '7777',
+      display_name: 'Former Cashier',
+      is_active: false,
+    });
+    const { rpcCalls } = setupEnrollDb({
+      commander_staff: [CASHIER, DEALER, FLOOR, inactiveCashier],
+    });
+    const res = await call(enrollHandler, {
+      method: 'POST',
+      headers: await staffHeader(CASHIER),
+      body: validEnrollBody({ staff_pin: '7777' }),
+    });
+    expect(res.statusCode).toBe(401);
+    expect(res.body.code).toBe('INVALID_PIN');
+    expect(rpcCalls).toHaveLength(0);
   });
 
   it('buildEnrollmentCombinedPrintHtml builds a plain black-on-white 2-page Receipt + QR Sticker document', () => {
