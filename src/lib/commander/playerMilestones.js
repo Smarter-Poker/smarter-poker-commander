@@ -17,6 +17,7 @@ import {
   extractOutreachMemberKeys,
 } from './churnOutreach';
 import { noteWrite } from './writeGuard';
+import { businessDateKey } from './businessDate';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -72,21 +73,21 @@ export function getVenueLocalDateParts(now = new Date(), timeZone = 'America/Chi
   const safeDate = Number.isFinite(d.getTime()) ? d : new Date();
   let formatted = '';
   try {
-    formatted = new Intl.DateTimeFormat('en-CA', {
+    formatted = businessDateKey(safeDate, {
       timeZone: timeZone || 'America/Chicago',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(safeDate);
+      rolloverHour: 0,
+    });
   } catch {
-    formatted = safeDate.toISOString().slice(0, 10);
+    formatted = businessDateKey(safeDate, {
+      timeZone: 'America/Chicago',
+      rolloverHour: 0,
+    });
   }
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(formatted);
   if (!match) {
-    const iso = safeDate.toISOString();
-    const year = Number(iso.slice(0, 4));
-    const month = Number(iso.slice(5, 7));
-    const day = Number(iso.slice(8, 10));
+    const year = safeDate.getUTCFullYear();
+    const month = safeDate.getUTCMonth() + 1;
+    const day = safeDate.getUTCDate();
     return {
       year,
       month,
