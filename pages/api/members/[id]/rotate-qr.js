@@ -10,6 +10,7 @@
  */
 import crypto from 'node:crypto';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
+import * as commanderAuth from '../../../../src/lib/commander/auth';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -17,6 +18,30 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { hasRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { memberRowFor } from '../../../../src/lib/commander/memberPrivacy';
+import { UUID_RE, checkMemberScanEligibility } from '../../../../src/lib/commander/memberQrLookup';
+
+async function resolveVerifiedActor(req, terminalStaff) {
+  const rawOverride = req.headers?.['x-staff-override'] || req.body?.override_staff_session;
+  if (!rawOverride) return { staff: terminalStaff, overrideUsed: false };
+  if (typeof commanderAuth.verifyStaffSession !== 'function') {
+    return { error: { status: 403, message: 'Staff Override Verification Unavailable' } };
+  }
+  const serialized = typeof rawOverride === 'string' ? rawOverride : JSON.stringify(rawOverride);
+  const verified = await commanderAuth.verifyStaffSession({ headers: { 'x-staff-session': serialized } });
+  if (!verified?.staff) {
+    return { error: { status: 403, message: 'Invalid Or Expired Staff Override Session' } };
+  }
+  if (
+    terminalStaff &&
+    terminalStaff !== true &&
+    terminalStaff.venue_id !== undefined &&
+    terminalStaff.venue_id !== null &&
+    String(verified.staff.venue_id) !== String(terminalStaff.venue_id)
+  ) {
+    return { error: { status: 403, message: 'Override Staff Is Not Authorized For This Venue' } };
+  }
+  return { staff: verified.staff, overrideUsed: true };
+}
 
 const MAX_REVOKED_TAGS = 12;
 
@@ -57,8 +82,14 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const staff = await guardStaff(req, res);
-    if (!staff) return;
+    const terminalStaff = await guardStaff(req, res);
+    if (!terminalStaff) return;
+
+    const actor = await resolveVerifiedActor(req, terminalStaff);
+    if (actor.error) {
+      return res.status(actor.error.status).json({ success: false, error: actor.error.message });
+    }
+    const staff = actor.staff;
 
     if (!hasRole(staff, CASHIER_VIEW_ROLES)) {
       return res.status(403).json({
@@ -70,6 +101,9 @@ export default async function handler(req, res) {
     const { id } = req.query;
     if (!id || typeof id !== 'string') {
       return res.status(400).json({ success: false, error: 'Member ID Is Required' });
+    }
+    if (!UUID_RE.test(id)) {
+      return res.status(400).json({ success: false, error: 'Invalid Member ID' });
     }
 
     const supabase = getSupabase();
@@ -93,6 +127,18 @@ export default async function handler(req, res) {
         success: false,
         code: 'ALREADY_ERASED',
         error: 'Cannot Rotate Card For An Erased Member Record',
+      });
+    }
+
+    // Refuse re-issuing a replacement card to banned or self-excluded members
+    const elig = await checkMemberScanEligibility(supabase, { member: existing, venueId: existing.venue_id });
+    if (!elig.ok && (elig.status === 503 || elig.code === 'MEMBER_BANNED' || elig.code === 'SELF_EXCLUDED')) {
+      return res.status(elig.status).json({
+        success: false,
+        code: elig.code,
+        error: elig.status === 503
+          ? elig.error
+          : `Cannot Issue Replacement Card: ${elig.error}`,
       });
     }
 
@@ -123,7 +169,7 @@ export default async function handler(req, res) {
     const nowIso = new Date().toISOString();
     const updatedNotes = appendRevokedQrTag(existing.notes, oldQr);
 
-    const { data: updated, error: updateErr } = await supabase
+    let updateQuery = supabase
       .from('commander_members')
       .update({
         qr_code: newQr,
@@ -134,13 +180,19 @@ export default async function handler(req, res) {
         last_edited_by_staff_id: staff.id || null,
       })
       .eq('id', existing.id)
-      .eq('venue_id', existing.venue_id)
-      .select('*')
-      .maybeSingle();
+      .eq('venue_id', existing.venue_id);
+    // Optimistic lock on qr_code prevents concurrent card rotations from dropping a revoked QR tag
+    updateQuery = oldQr ? updateQuery.eq('qr_code', oldQr) : updateQuery.is('qr_code', null);
+
+    const { data: updated, error: updateErr } = await updateQuery.select('*').maybeSingle();
 
     if (updateErr) throw updateErr;
     if (!updated) {
-      return res.status(409).json({ success: false, error: 'Member Record Could Not Be Updated' });
+      return res.status(409).json({
+        success: false,
+        code: 'CONCURRENT_ROTATION',
+        error: 'Card Was Already Rotated By Another Terminal. Please Reload And Verify.',
+      });
     }
 
     const fullName = `${updated.first_name || ''} ${updated.last_name || ''}`.trim() || 'Member';
@@ -166,10 +218,15 @@ export default async function handler(req, res) {
       console.warn('[members/rotate-qr] activity log insert warning:', logErr?.message || logErr);
     }
 
+    const safeUpdated = memberRowFor(staff, updated);
+    if (safeUpdated && !safeUpdated.effective_photo_url) {
+      safeUpdated.effective_photo_url = updated.photo_url || updated.avatar_url || null;
+    }
+
     return res.status(200).json({
       success: true,
       data: {
-        member: memberRowFor(staff, updated),
+        member: safeUpdated,
         revoked_qr: oldQr,
         new_qr: newQr,
       },

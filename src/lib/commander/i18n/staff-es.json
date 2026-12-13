@@ -14881,5 +14881,18 @@
   "Choose A Room For Marketing SMS Consent": "Elige Una Sala Para El Consentimiento De SMS De Marketing",
   "Distinct Prelude Marketing Template Is Not Configured": "No Se Ha Configurado Una Plantilla De Marketing Independiente De Prelude",
   "Marketing SMS Consent Not Recorded": "No Se Ha Registrado El Consentimiento Para SMS De Marketing",
-  "I Agree To Receive Marketing And Promotional Texts From Smarter Poker For My Selected Room At My Verified Account Number. Consent Is Optional And Is Not A Condition Of Purchase. Message Frequency Varies. Message And Data Rates May Apply. Reply STOP To Unsubscribe Or HELP For Help.": "Acepto Recibir Mensajes De Texto De Marketing Y Promociones De Smarter Poker Para Mi Sala Seleccionada En Mi Número Verificado. El Consentimiento Es Opcional Y No Es Condición De Compra. La Frecuencia Varía. Pueden Aplicarse Tarifas De Mensajes Y Datos. Responde STOP Para Cancelar O HELP Para Obtener Ayuda."
+  "I Agree To Receive Marketing And Promotional Texts From Smarter Poker For My Selected Room At My Verified Account Number. Consent Is Optional And Is Not A Condition Of Purchase. Message Frequency Varies. Message And Data Rates May Apply. Reply STOP To Unsubscribe Or HELP For Help.": "Acepto Recibir Mensajes De Texto De Marketing Y Promociones De Smarter Poker Para Mi Sala Seleccionada En Mi Número Verificado. El Consentimiento Es Opcional Y No Es Condición De Compra. La Frecuencia Varía. Pueden Aplicarse Tarifas De Mensajes Y Datos. Responde STOP Para Cancelar O HELP Para Obtener Ayuda.",
+  "Manual Time Adjustments": "Ajustes Manuales De Tiempo",
+  "Loaded Dealer {{1}} For Table Push": "Repartidor {{1}} Cargado Para Cambio De Mesa",
+  "ALERT: {{1}} Is Restricted / Excluded": "ALERTA: {{1}} Está Restringido / Excluido",
+  "ALERT: {{1}} Is Excluded Or Banned - Do Not Seat": "ALERTA: {{1}} Está Excluido O Vetado - No Sentar",
+  "Clear: {{1}} Passed Responsible Gaming Check": "Aprobado: {{1}} Pasó La Verificación De Juego Responsable",
+  "Second Staff PIN Or Badge QR Rejected": "PIN De Segundo Personal O QR De Insignia Rechazado",
+  "Failed To Update Tournament Clock.": "No Se Pudo Actualizar El Reloj Del Torneo.",
+  "Tournament Clock Paused.": "Reloj Del Torneo En Pausa.",
+  "Tournament Clock Resumed.": "Reloj Del Torneo Reanudado.",
+  "Tournament Clock Started.": "Reloj Del Torneo Iniciado.",
+  "{{1}} Clock {{2}}": "Reloj De {{1}} {{2}}",
+  "{{1}} Clock {{2}}.": "Reloj De {{1}} {{2}}.",
+  "{{1}} For {{2}}": "{{1}} Para {{2}}"
 }

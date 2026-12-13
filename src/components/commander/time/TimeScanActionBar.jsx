@@ -94,7 +94,7 @@ export default function TimeScanActionBar({
               type="button"
               variant="primary"
               size="sm"
-              onClick={() => router.push('/commander/cashier')}
+              onClick={() => router.push(scannedMember?.id ? `/commander/cashier?member_id=${encodeURIComponent(scannedMember.id)}&action=addtime` : '/commander/cashier')}
               className="inline-flex items-center gap-1.5 text-xs"
             >
               <PlusCircle className="w-3.5 h-3.5" /> Buy Time At Cashier

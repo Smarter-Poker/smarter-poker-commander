@@ -24,7 +24,7 @@ import {
   Trophy, ListOrdered, ArrowUpRight, ArrowDownLeft, Layers, History, X,
   ShieldAlert, Coins, Nfc, Vault, Armchair,
 } from 'lucide-react';
-import { HARDWARE_SCAN_EVENT, isHardwareWedgeBurstActive } from '../../src/lib/commander/hardwareWedge';
+import { HARDWARE_SCAN_EVENT, isHardwareWedgeBurstActive } from '../../src/lib/commander/hardwareWedgeState';
 import { busEmit } from '../../src/engine/EventBus';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -287,7 +287,7 @@ export default function Cashier() {
   }, [venueName, venueId]);
 
   useEffect(() => {
-    if (!showBuyIn) return;
+    if (!showBuyIn) return undefined;
     const amt = parseFloat(buyInAmount);
     emitCustomerDisplay({
       title: 'Buy-In Preview',
@@ -298,6 +298,9 @@ export default function Cashier() {
       total: Number.isFinite(amt) && amt > 0 ? amt : '',
       status: 'pending',
     });
+    return () => {
+      emitCustomerDisplay({ clear: true });
+    };
   }, [showBuyIn, buyInAmount, selectedPlayer, emitCustomerDisplay]);
 
   useEffect(() => {
@@ -553,8 +556,9 @@ export default function Cashier() {
             const name = `${m.first_name || ''} ${m.last_name || ''}`.trim() || member;
             setSelectedPlayer({
               id: m.id,
+              member_id: m.id,
               player_name: name,
-              user_id: m.user_id || m.id,
+              user_id: m.user_id || null,
               qr_code: m.qr_code || null,
               membership_tier: m.membership_tier,
               membership_status: m.membership_status,
@@ -645,6 +649,9 @@ export default function Cashier() {
       streamRef.current.getTracks().forEach(t => t.stop());
       streamRef.current = null;
     }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
     setScanning(false);
   };
 
@@ -697,10 +704,11 @@ export default function Cashier() {
   useEffect(() => {
     if (!venueId) return undefined;
     const onHardwareScan = (event) => {
+      if (event?.defaultPrevented) return;
       const parsed = event?.detail;
       if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id')) return;
       const code = parsed.code || parsed.raw;
-      if (!code) return;
+      if (!code || /^STAFF-/i.test(code)) return;
       event.preventDefault();
       handleScanResultRef.current?.(code);
     };
@@ -722,8 +730,9 @@ export default function Cashier() {
     setMessage({ type: 'success', text: `Selected: ${name}` });
     setSelectedPlayer({
       id: member.id,
+      member_id: member.id,
       player_name: name,
-      user_id: member.user_id || member.id,
+      user_id: member.user_id || null,
       qr_code: member.qr_code || null,
       membership_tier: member.membership_tier,
       membership_status: member.membership_status,

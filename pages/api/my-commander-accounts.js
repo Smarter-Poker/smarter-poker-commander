@@ -85,6 +85,43 @@ function dedupeSubsByVenue(subs) {
     return Array.from(byVenue.values());
 }
 
+async function resolveOwnerDisplayName(db, user) {
+    let profile = null;
+    try {
+        const { data, error } = await db
+            .from('profiles')
+            .select('display_name, full_name, first_name, last_name')
+            .eq('id', user.id)
+            .maybeSingle();
+        if (!error && data) {
+            profile = data;
+        } else if (error) {
+            console.warn('[my-commander-accounts] owner profile lookup warning:', error.message || error);
+        }
+    } catch (err) {
+        console.warn('[my-commander-accounts] owner profile lookup exception:', err?.message || err);
+    }
+
+    const combinedName = [profile?.first_name, profile?.last_name]
+        .map((part) => (typeof part === 'string' ? part.trim() : ''))
+        .filter(Boolean)
+        .join(' ');
+    const candidates = [
+        profile?.display_name,
+        profile?.full_name,
+        combinedName,
+        user?.user_metadata?.full_name,
+        user?.user_metadata?.display_name,
+        user?.email,
+    ];
+    for (const candidate of candidates) {
+        if (typeof candidate === 'string' && candidate.trim()) {
+            return candidate.trim();
+        }
+    }
+    return 'Owner';
+}
+
 export default async function handler(req, res) {
     try {
         res.setHeader('Cache-Control', 'private, no-store');
@@ -223,11 +260,13 @@ export default async function handler(req, res) {
 
         if (ownSubs?.length) {
             const subscription = ownSubs[0];
+            const ownerDisplayName = await resolveOwnerDisplayName(db, user);
             const staff_session = signStaffSession({
                 sid: verifiedSessionId(req),
                 user_id: user.id,
                 venue_id: subscription.venue_id,
                 role: 'owner',
+                display_name: ownerDisplayName,
                 venue_name: sessionVenueName(subscription),
             });
             // Audit trail: venue-context switches mint new sessions, so they

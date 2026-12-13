@@ -129,6 +129,7 @@ export default function SeatActionDrawer({
     setSeatingId(null);
     setMatchingTableChanges([]);
     setCompletingTcId(null);
+    setQrTransferPrompt(null);
     if (open) {
       setOpenedAt(Date.now());
     }
@@ -224,7 +225,20 @@ export default function SeatActionDrawer({
     if (onError) onError(msg);
   }, [onError]);
 
+  const qrCameraSessionRef = useRef(0);
+  const drawerMountedRef = useRef(true);
+  const drawerOpenRef = useRef(open);
+  drawerOpenRef.current = open;
+  useEffect(() => {
+    drawerMountedRef.current = true;
+    return () => {
+      drawerMountedRef.current = false;
+      qrCameraSessionRef.current += 1;
+    };
+  }, []);
+
   const stopQrCamera = useCallback(() => {
+    qrCameraSessionRef.current += 1;
     if (qrTimerRef.current) {
       clearTimeout(qrTimerRef.current);
       qrTimerRef.current = null;
@@ -232,6 +246,9 @@ export default function SeatActionDrawer({
     if (qrStreamRef.current) {
       qrStreamRef.current.getTracks().forEach((t) => t.stop());
       qrStreamRef.current = null;
+    }
+    if (qrVideoRef.current) {
+      qrVideoRef.current.srcObject = null;
     }
     setQrScanning(false);
   }, []);
@@ -264,6 +281,17 @@ export default function SeatActionDrawer({
         });
         return;
       }
+      if (res.status === 409 && (json?.code === 'ALREADY_SEATED_OTHER_TABLE' || json?.error?.code === 'ALREADY_SEATED_OTHER_TABLE')) {
+        const pName = json?.member_name || 'Player';
+        const tbl = json?.current_table_number;
+        const st = json?.current_seat_number;
+        emitError(
+          tbl
+            ? `Wrong Tournament Table: ${pName} Is Assigned To Table ${tbl}${st ? `, Seat ${st}` : ''}.`
+            : extractApiError(json, 'Player Is Assigned To Another Tournament Table')
+        );
+        return;
+      }
       if (!res.ok || json.success === false) {
         emitError(extractApiError(json, 'Could Not Seat Player From QR Code'));
         return;
@@ -290,8 +318,9 @@ export default function SeatActionDrawer({
       clearTimeout(qrTimerRef.current);
       qrTimerRef.current = null;
     }
+    const activeSession = qrCameraSessionRef.current;
     qrTimerRef.current = setTimeout(async () => {
-      if (!qrStreamRef.current) return;
+      if (!qrStreamRef.current || !drawerMountedRef.current || !drawerOpenRef.current || qrCameraSessionRef.current !== activeSession) return;
       const el = qrVideoRef.current;
       if (!el || el.readyState < 2 || typeof qrDecoderRef.current !== 'function') {
         scheduleQrDetect();
@@ -299,18 +328,23 @@ export default function SeatActionDrawer({
       }
       try {
         const decoded = await qrDecoderRef.current(el);
+        if (!qrStreamRef.current || !drawerMountedRef.current || !drawerOpenRef.current || qrCameraSessionRef.current !== activeSession) return;
         if (decoded?.ok && decoded.value) {
           await handleSeatByQrRef.current?.(decoded.value);
           return;
         }
       } catch { /* keep scanning */ }
-      if (qrStreamRef.current) scheduleQrDetect();
+      if (qrStreamRef.current && drawerMountedRef.current && drawerOpenRef.current && qrCameraSessionRef.current === activeSession) {
+        scheduleQrDetect();
+      }
     }, 150);
   }, []);
 
   const startQrCamera = useCallback(async (preferredFacing) => {
     const facing = preferredFacing || qrCameraFacing;
+    const sessionId = ++qrCameraSessionRef.current;
     stopQrCamera();
+    qrCameraSessionRef.current = sessionId;
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       emitError('Camera Unavailable On This Device. Scan With Reader Or Enter Card Code.');
       return;
@@ -326,17 +360,27 @@ export default function SeatActionDrawer({
           video: { width: { ideal: 640 }, height: { ideal: 480 } },
         });
       }
+      if (!drawerMountedRef.current || !drawerOpenRef.current || qrCameraSessionRef.current !== sessionId) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       const [{ ensureQrFallbackInstalled }, { decodeQrFromSource }] = await Promise.all([
         import('../../../lib/commander/registerQrFallback'),
         import('../../../lib/commander/qrDecode'),
       ]);
+      if (!drawerMountedRef.current || !drawerOpenRef.current || qrCameraSessionRef.current !== sessionId) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       ensureQrFallbackInstalled();
       qrDecoderRef.current = decodeQrFromSource;
       qrStreamRef.current = stream;
       setQrScanning(true);
     } catch {
-      stopQrCamera();
-      emitError('Camera Access Denied. Scan With Reader Or Enter Card Code.');
+      if (qrCameraSessionRef.current === sessionId) {
+        stopQrCamera();
+        emitError('Camera Access Denied. Scan With Reader Or Enter Card Code.');
+      }
     }
   }, [qrCameraFacing, stopQrCamera, emitError]);
 
@@ -1200,26 +1244,6 @@ export default function SeatActionDrawer({
                 <span style={{ fontSize: 13, fontWeight: 800, color: '#F2F7FF', display: 'flex', alignItems: 'center', gap: 6 }}>
                   <QrCode size={14} color="#F2F7FF" /> Sit Player By Member QR
                 </span>
-                {qrTransferPrompt && (
-                  <div
-                    role="region"
-                    aria-label="Move Already Seated Player"
-                    style={{ background: '#040D18', border: '1px solid #1054AE', borderRadius: 10, padding: 10, marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}
-                  >
-                    <div style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}>
-                      {qrTransferPrompt.playerName} Is At Table {qrTransferPrompt.fromTable} Seat {qrTransferPrompt.fromSeat}
-                    </div>
-                    <SatinButton
-                      type="button"
-                      variant="primary"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => handleSeatByQr(qrTransferPrompt.qrCode, { moveExisting: true })}
-                    >
-                      Move To Table {tableNum} Seat {seatNumber} (Keep Clock)
-                    </SatinButton>
-                  </div>
-                )}
                 {qrScanning ? (
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button
@@ -1252,6 +1276,26 @@ export default function SeatActionDrawer({
                   </button>
                 )}
               </div>
+              {qrTransferPrompt && (
+                <div
+                  role="region"
+                  aria-label="Move Already Seated Player"
+                  style={{ background: '#040D18', border: '1px solid #1054AE', borderRadius: 10, padding: 10, marginBottom: 8, display: 'flex', flexDirection: 'column', gap: 8 }}
+                >
+                  <div style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}>
+                    {qrTransferPrompt.playerName} Is At Table {qrTransferPrompt.fromTable} Seat {qrTransferPrompt.fromSeat}
+                  </div>
+                  <SatinButton
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => handleSeatByQr(qrTransferPrompt.qrCode, { moveExisting: true })}
+                  >
+                    Move To Table {tableNum} Seat {seatNumber} (Keep Clock)
+                  </SatinButton>
+                </div>
+              )}
               {qrScanning && (
                 <div style={{ position: 'relative', borderRadius: 10, overflow: 'hidden', background: '#000', marginBottom: 8, border: '1px solid #445E77' }}>
                   <video ref={qrVideoRef} autoPlay playsInline muted style={{ width: '100%', aspectRatio: '4 / 3', objectFit: 'cover', display: 'block' }} />

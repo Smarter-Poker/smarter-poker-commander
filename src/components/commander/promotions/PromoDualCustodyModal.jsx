@@ -125,6 +125,7 @@ export default function PromoDualCustodyModal({
           <input
             id="promo-dual-custody-pin"
             data-testid="dual-custody-pin-input"
+            data-wedge-allow-badge="true"
             type="password"
             inputMode="numeric"
             autoComplete="off"
