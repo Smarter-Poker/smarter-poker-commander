@@ -10,17 +10,35 @@
 import { useState, useMemo, useEffect } from 'react';
 import { AlertTriangle, ArrowLeftRight, Clock, CreditCard, PlusCircle, CheckCircle2 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { getStaffSession } from '../../../lib/commander/clientAuth';
+import { deviceCredentialFetch, getDeviceCredential } from '../../../lib/commander/deviceCredentialClient';
+import { apiError } from '../../../lib/commander/apiShape';
 import { summarizeTableTimeAlerts } from '../../../lib/commander/timeAlertEngine';
 import { useCardWedgeScanner } from '../../../lib/commander/useCardWedgeScanner';
 
 export default function TabletFloorToolsBar({
   venueId,
   tableNumber,
+  maxSeats = 9,
   sessions = [],
   onCardScanned,
   onSessionUpdated,
 }) {
+  const seatCount = Math.max(2, Math.min(12, Number(maxSeats) || 9));
+  const seatNumbers = useMemo(
+    () => Array.from({ length: seatCount }, (_, i) => i + 1),
+    [seatCount]
+  );
+
+  const resolveFetch = () => {
+    const hasDeviceCred = Boolean(getDeviceCredential(venueId, tableNumber));
+    if (hasDeviceCred) {
+      return deviceCredentialFetch(venueId, tableNumber, getStaffSession() ? commanderFetch : undefined);
+    }
+    return commanderFetch;
+  };
   const [nowMs, setNowMs] = useState(null);
+  const [hasStaffSession, setHasStaffSession] = useState(false);
   const [busyKey, setBusyKey] = useState(null);
   const [feedback, setFeedback] = useState('');
   const [changeModalOpen, setChangeModalOpen] = useState(false);
@@ -29,9 +47,22 @@ export default function TabletFloorToolsBar({
   const [seatPref, setSeatPref] = useState('any');
 
   useEffect(() => {
-    setNowMs(Date.now());
-    const id = setInterval(() => setNowMs(Date.now()), 15000);
-    return () => clearInterval(id);
+    const syncClientState = () => {
+      setNowMs(Date.now());
+      setHasStaffSession(Boolean(getStaffSession()));
+    };
+    syncClientState();
+    const id = setInterval(syncClientState, 15000);
+    const onStorage = (ev) => {
+      if (!ev || !ev.key || ev.key === 'commander_staff') {
+        setHasStaffSession(Boolean(getStaffSession()));
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
 
   const { lastScan } = useCardWedgeScanner({
@@ -50,7 +81,7 @@ export default function TabletFloorToolsBar({
   );
 
   const handleQuickTopUp = async (sessionId, minutes) => {
-    if (!sessionId) return;
+    if (!sessionId || !hasStaffSession || !getStaffSession()) return;
     setBusyKey(`${sessionId}:${minutes}`);
     setFeedback('');
     try {
@@ -64,8 +95,10 @@ export default function TabletFloorToolsBar({
         if (typeof onSessionUpdated === 'function') onSessionUpdated();
       } else {
         const j = await res.json().catch(() => null);
-        setFeedback(j?.error || 'Top-Up Failed');
+        setFeedback(apiError(j, 'Top-Up Failed'));
       }
+    } catch {
+      setFeedback('Connection Error - Top-Up Failed');
     } finally {
       setBusyKey(null);
     }
@@ -77,7 +110,8 @@ export default function TabletFloorToolsBar({
     setBusyKey('seat-change');
     setFeedback('');
     try {
-      const res = await commanderFetch('/api/commander/dealer/seat-change', {
+      const fetcher = resolveFetch();
+      const res = await fetcher('/api/commander/dealer/seat-change', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -99,8 +133,10 @@ export default function TabletFloorToolsBar({
         );
         setChangeModalOpen(false);
       } else {
-        setFeedback(json?.error || 'Request Failed');
+        setFeedback(apiError(json, 'Request Failed'));
       }
+    } catch {
+      setFeedback('Connection Error - Request Failed');
     } finally {
       setBusyKey(null);
     }
@@ -134,7 +170,7 @@ export default function TabletFloorToolsBar({
                 <span>
                   S{alert.seat_number ?? '?'}: {alert.label}
                 </span>
-                {alert.session_id && (alert.tier === 'expired' || alert.tier === 'critical_5m' || alert.tier === 'warn_15m') && (
+                {hasStaffSession && alert.session_id && (alert.tier === 'expired' || alert.tier === 'critical_5m' || alert.tier === 'warn_15m') && (
                   <button
                     type="button"
                     disabled={busyKey === `${alert.session_id}:60`}
@@ -236,9 +272,9 @@ export default function TabletFloorToolsBar({
                 className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#F2F7FF]"
               >
                 <option value="any">Any Open Seat</option>
-                <option value="end_seats">End Seats (1 / 9)</option>
+                <option value="end_seats">End Seats (1 / {seatCount})</option>
                 <option value="middle">Middle Seats</option>
-                {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
+                {seatNumbers.map((n) => (
                   <option key={n} value={String(n)}>Seat {n}</option>
                 ))}
               </select>

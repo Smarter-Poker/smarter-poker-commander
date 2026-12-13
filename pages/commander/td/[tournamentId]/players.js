@@ -11,7 +11,7 @@ import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
-import { Trophy, LayoutGrid, Users, Monitor, Search, X, Loader2, ChevronDown, ArrowRightLeft, UserX, RotateCcw, Star, Coins, DollarSign, FileText, UserPlus, Undo2, Package, Bell, Printer, AlertTriangle, Zap } from 'lucide-react';
+import { Trophy, LayoutGrid, Users, Monitor, Search, X, Loader2, ChevronDown, ArrowRightLeft, UserX, RotateCcw, Star, Coins, DollarSign, FileText, UserPlus, Undo2, Package, Bell, Printer, AlertTriangle, Zap, CheckCircle2 } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import {
@@ -59,6 +59,29 @@ function formatChips(n) {
   if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
   if (n >= 1000) return (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'K';
   return n.toLocaleString();
+}
+
+const isLiveSeatedStatus = (status) => status === 'active' || status === 'seated';
+
+function normalizePlayerEntry(e, fallbackTableNumber = null) {
+  const rawStatus = e?.status || 'active';
+  const tableNumber = e?.table_number ?? fallbackTableNumber;
+  const verifiedAt = e?.verified_at ?? e?.metadata?.verified_at ?? null;
+  const verified = typeof e?.verified === 'boolean'
+    ? e.verified
+    : (rawStatus === 'active' || Boolean(verifiedAt));
+  const pendingVerification = typeof e?.pending_verification === 'boolean'
+    ? e.pending_verification
+    : ((rawStatus === 'seated' || (rawStatus === 'registered' && tableNumber != null)) && !verifiedAt);
+  return {
+    ...e,
+    table_number: tableNumber,
+    status: rawStatus,
+    raw_status: rawStatus,
+    verified,
+    verified_at: verifiedAt,
+    pending_verification: pendingVerification,
+  };
 }
 
 // Only publish the roster after all pages have been verified.
@@ -205,7 +228,7 @@ export default function TDPlayers() {
     // action sheet offers Assign Exact Seat for them instead.
     if (entry && ['active', 'seated'].includes(entry.status)) {
       setMoveMode('move');
-      setMoveModal({ ...entry, status: entry.status === 'seated' ? 'active' : entry.status });
+      setMoveModal(normalizePlayerEntry(entry));
     }
     // Clear the param so closing the modal doesn't reopen it
     router.replace(`/commander/td/${tournamentId}/players`, undefined, { shallow: true });
@@ -224,29 +247,33 @@ export default function TDPlayers() {
     // Use the full entries array from API (includes all statuses)
     if (floor.entries?.length > 0) {
       floor.entries.forEach(e => {
-        allPlayers.push({
-          ...e,
-          status: e.status === 'seated' ? 'active' : e.status });
+        allPlayers.push(normalizePlayerEntry(e));
       });
     } else {
       // Fallback to old table-based approach
       floor.tables?.forEach(t => {
         t.players.forEach(p => {
-          allPlayers.push({ ...p, table_number: t.table_number, status: 'active' });
+          allPlayers.push(normalizePlayerEntry(p, t.table_number));
         });
       });
       floor.eliminated?.forEach(e => {
-        allPlayers.push({ ...e, status: 'eliminated', current_chips: 0 });
+        allPlayers.push(normalizePlayerEntry({ ...e, status: 'eliminated', current_chips: 0 }));
       });
     }
   }
 
+  const liveSeatedCount = allPlayers.filter(p => isLiveSeatedStatus(p.status)).length;
+  const pendingVerifyCount = allPlayers.filter(p => p.pending_verification).length;
   const alternateCount = allPlayers.filter(p => p.status === 'alternate' || p.status === 'waitlist').length;
   const baggedCount = allPlayers.filter(p => p.status === 'bagged').length;
   const nextAlternate = pickNextAlternateToSeat(allPlayers);
 
   const filtered = allPlayers.filter(p => {
-    if (filter !== 'all' && p.status !== filter) return false;
+    if (filter === 'active') {
+      if (!isLiveSeatedStatus(p.status)) return false;
+    } else if (filter !== 'all' && p.status !== filter) {
+      return false;
+    }
     if (search && ![p.player_name, p.entry_id].some(value => value?.toLowerCase().includes(search.trim().toLowerCase()))) return false;
     return true;
   }).sort((a, b) => {
@@ -259,8 +286,10 @@ export default function TDPlayers() {
     if (a.status === 'bagged' && b.status === 'bagged') {
       return (Number(b.current_chips) || 0) - (Number(a.current_chips) || 0);
     }
-    if (a.status === 'active' && b.status !== 'active') return -1;
-    if (a.status !== 'active' && b.status === 'active') return 1;
+    const aLive = isLiveSeatedStatus(a.status);
+    const bLive = isLiveSeatedStatus(b.status);
+    if (aLive && !bLive) return -1;
+    if (!aLive && bLive) return 1;
     return (a.player_name || '').localeCompare(b.player_name || '');
   });
 
@@ -339,6 +368,42 @@ export default function TDPlayers() {
       setToast({ type: 'error', text: 'Seat Change Cards Are Waiting At The Print Station.' });
     }
     return res.printed;
+  };
+
+  // One-tap seat verification for cage-registered / auto-seated entries
+  const performVerifySeat = async (player) => {
+    if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
+    const entryId = player?.entry_id || player?.id;
+    if (!entryId) return;
+    setActionLoading('verify');
+    try {
+      const res = await safety.write(`/api/commander/tournaments/${tournamentId}/entries/${entryId}/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(player.table_number != null ? { table_number: player.table_number } : {}),
+          ...(player.seat_number != null ? { seat_number: player.seat_number } : {}),
+        })
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success) {
+        const seatLabel = player.table_number && player.seat_number
+          ? ` At Table ${player.table_number}, Seat ${player.seat_number}`
+          : '';
+        setToast({ type: 'success', text: `${player.player_name} Verified Active${seatLabel}.` });
+        setSelectedPlayer(null);
+        await fetchFloor();
+        broadcastChange('tournaments');
+        broadcastChange('tables');
+      } else {
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Failed To Verify Seat.') });
+      }
+    } catch (err) {
+      console.warn(err);
+      setToast({ type: 'error', text: 'Failed To Verify Seat. Check Console.' });
+    } finally {
+      setActionLoading(null);
+    }
   };
 
   // Seat a waiting alternate into a random open seat via the promote endpoint
@@ -879,7 +944,7 @@ export default function TDPlayers() {
         <PageBar
           title="Players"
           summary="Everyone Entered In This Tournament With Their Table, Seat, Chips And Status. Search By Name Or Filter By Status, Then Tap A Player To Move Them, Assign A Seat, Update Chips, Rebuy, Add On, Eliminate Or Re-Enter."
-          status={`${allPlayers.filter(p => p.status === 'active').length} Active${baggedCount > 0 ? `, ${baggedCount} Bagged` : ''}, ${allPlayers.length} Total`}
+          status={`${liveSeatedCount} Active${pendingVerifyCount > 0 ? `, ${pendingVerifyCount} Pending Verify` : ''}${baggedCount > 0 ? `, ${baggedCount} Bagged` : ''}, ${allPlayers.length} Total`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         />
 
@@ -1058,10 +1123,11 @@ export default function TDPlayers() {
               {player.avatar_url ? (
                 <img src={player.avatar_url} alt="" width={36} height={36} loading="lazy" decoding="async" className="w-9 h-9 rounded-full object-cover flex-shrink-0 border-2 border-[#445E77]" />
               ) : (
-                <div className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${player.status === 'active' ? 'bg-[#0C55C0]/20 text-[#F2F7FF]' :
-                  player.status === 'eliminated' ? 'bg-[#EF4444]/20 text-[#EF4444]' :
-                    player.status === 'alternate' || player.status === 'bagged' ? 'bg-[#1054AE]/20 text-[#F2F7FF]' :
-                      'bg-[#BDD0E2]/20 text-[#BDD0E2]'
+                <div className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${player.pending_verification ? 'bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#FCA5A5]' :
+                  isLiveSeatedStatus(player.status) ? 'bg-[#1054AE]/20 text-[#F2F7FF]' :
+                    player.status === 'eliminated' ? 'bg-[#EF4444]/20 text-[#EF4444]' :
+                      player.status === 'alternate' || player.status === 'bagged' ? 'bg-[#1054AE]/20 text-[#F2F7FF]' :
+                        'bg-[#BDD0E2]/20 text-[#BDD0E2]'
                   }`}>
                   {player.player_name?.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) || '??'}
                 </div>
@@ -1069,7 +1135,7 @@ export default function TDPlayers() {
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-[#F2F7FF] truncate">{player.player_name}</p>
                 <p className="text-xs text-[#BDD0E2]">
-                  {player.status === 'active'
+                  {isLiveSeatedStatus(player.status)
                     ? `${formatChips(player.current_chips)} Chips${player.rebuy_count > 0 ? ` - ${player.rebuy_count}R` : ''}${player.addon_taken ? ' - A' : ''}`
                     : player.status === 'eliminated'
                       ? `Eliminated${player.finish_position ? ` #${player.finish_position}` : ''}`
@@ -1083,6 +1149,16 @@ export default function TDPlayers() {
                   }
                 </p>
               </div>
+              {player.pending_verification && (
+                <span className="flex-shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#FCA5A5]">
+                  Pending Verify
+                </span>
+              )}
+              {!player.pending_verification && isLiveSeatedStatus(player.status) && player.verified && (
+                <span className="flex-shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap bg-[#1054AE]/25 border border-[#1054AE] text-[#F2F7FF]">
+                  Verified
+                </span>
+              )}
               {player.status === 'alternate' && player.queue_position && (
                 <span className={`flex-shrink-0 px-2 py-1 rounded-full text-[11px] font-bold whitespace-nowrap border ${player.queue_position === 1
                   ? 'bg-[#1054AE]/20 border-[#1054AE]/50 text-[#F2F7FF]'
@@ -1112,8 +1188,18 @@ export default function TDPlayers() {
                     : <Users className={`w-5 h-5 ${selectedPlayer.status === 'alternate' ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`} />}
                 </div>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <h3 className="text-lg font-bold text-white truncate">{selectedPlayer.player_name}</h3>
+                    {selectedPlayer.pending_verification && (
+                      <span className="flex-shrink-0 px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#FCA5A5] text-[11px] font-bold whitespace-nowrap">
+                        Pending Verify
+                      </span>
+                    )}
+                    {!selectedPlayer.pending_verification && isLiveSeatedStatus(selectedPlayer.status) && selectedPlayer.verified && (
+                      <span className="flex-shrink-0 px-2 py-0.5 rounded-full bg-[#1054AE]/25 border border-[#1054AE] text-[#F2F7FF] text-[11px] font-bold whitespace-nowrap">
+                        Verified
+                      </span>
+                    )}
                     {selectedPlayer.status === 'alternate' && selectedPlayer.queue_position && (
                       <span className="flex-shrink-0 px-2 py-0.5 rounded-full bg-[#1054AE]/20 border border-[#1054AE]/50 text-[#F2F7FF] text-[11px] font-bold whitespace-nowrap">
                         {selectedPlayer.queue_position === 1 ? '#1 Next Up' : `#${selectedPlayer.queue_position}`}
@@ -1153,7 +1239,12 @@ export default function TDPlayers() {
                   </div>
               )}
               <div className="space-y-2">
-                {selectedPlayer.status === 'active' && (
+                {selectedPlayer.pending_verification && (
+                  <ActionBtn icon={CheckCircle2} label="Verify Seat" color="#F2F7FF"
+                    loading={actionLoading === 'verify'}
+                    onClick={() => performVerifySeat(selectedPlayer)} />
+                )}
+                {isLiveSeatedStatus(selectedPlayer.status) && (
                   <>
                     <ActionBtn icon={ArrowRightLeft} label="Move Player" color="#F2F7FF"
                       onClick={() => openMovePlayer(selectedPlayer)} />
@@ -1402,7 +1493,7 @@ export default function TDPlayers() {
                     className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-[#1054AE]">
                     <option value="">Unknown, No Bounty Awarded</option>
                     {allPlayers
-                      .filter(p => p.status === 'active' && p.entry_id !== confirmAction.player.entry_id)
+                      .filter(p => isLiveSeatedStatus(p.status) && p.entry_id !== confirmAction.player.entry_id)
                       .sort((a, b) => {
                         const aSame = a.table_number && a.table_number === confirmAction.player?.table_number ? 0 : 1;
                         const bSame = b.table_number && b.table_number === confirmAction.player?.table_number ? 0 : 1;

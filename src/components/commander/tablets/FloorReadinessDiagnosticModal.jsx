@@ -252,6 +252,8 @@ export default function FloorReadinessDiagnosticModal({
   const [tabletsProbe, setTabletsProbe] = useState({ status: 'running', detail: 'Inspecting Paired Table Tablets...', tablets: null });
   const [serverSummary, setServerSummary] = useState(null);
   const abortRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   const runDiagnostics = useCallback(async () => {
     if (abortRef.current) {
@@ -448,14 +450,14 @@ export default function FloorReadinessDiagnosticModal({
     if (!open) return undefined;
     runDiagnostics();
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose?.();
+      if (e.key === 'Escape') onCloseRef.current?.();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       if (abortRef.current) abortRef.current.abort();
     };
-  }, [open, runDiagnostics, onClose]);
+  }, [open, runDiagnostics]);
 
   if (!open) return null;
 

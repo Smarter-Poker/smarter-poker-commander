@@ -469,7 +469,13 @@ export async function checkDeviceCredential(token, supabaseOrGetter, { knownVers
     }
   }
   const verdict = isDeviceCredentialRevoked(credential, state, now);
-  if (verdict.revoked) return { error: DEVICE_ERRORS.revoked };
+  if (verdict.revoked) {
+    return {
+      error: DEVICE_ERRORS.revoked,
+      revoked: true,
+      revokeReason: verdict.reason || 'revoked',
+    };
+  }
   return { device: credential };
 }
 
@@ -477,31 +483,47 @@ export async function checkDeviceCredential(token, supabaseOrGetter, { knownVers
 export const verifyDeviceCredential = checkDeviceCredential;
 
 function headerValue(req, name) {
-  const raw = req?.headers?.[name];
-  if (Array.isArray(raw)) return raw[0] || '';
+  const headers = req?.headers;
+  if (!headers || typeof headers !== 'object') return '';
+  let raw = headers[name];
+  if (raw === undefined) {
+    const lower = name.toLowerCase();
+    for (const [k, v] of Object.entries(headers)) {
+      if (k.toLowerCase() === lower) {
+        raw = v;
+        break;
+      }
+    }
+  }
+  if (Array.isArray(raw)) return typeof raw[0] === 'string' ? raw[0].trim() : '';
   return typeof raw === 'string' ? raw.trim() : '';
 }
 
 /**
  * Who is calling a floor route: a signed-in staff member, a paired device, or
- * nobody. A verified staff session wins; otherwise a presented device
- * credential must be valid.
+ * nobody. A verified staff session wins; if a stale/expired staff session is
+ * paired with a valid device credential, the valid device credential wins
+ * rather than failing 401 on the stale staff header.
  *
  * Returns exactly one of:
  *   { kind: 'staff',  staff,  venue_id }
  *   { kind: 'device', device, venue_id }
  *   { kind: 'none',   staffError? }        nothing usable was presented
- *   { kind: 'error',  error }              a device credential was presented and refused
+ *   { kind: 'error',  error, revoked? }    a device credential was presented and refused
  *
  * A presented-but-refused device credential is an error, not "none": the
  * device must learn it is no longer paired rather than be served as a stranger.
  */
 export async function resolveFloorCaller(req, supabaseOrGetter) {
   let staffError = null;
-  if (headerValue(req, 'x-staff-session')) {
+  const staffHeader = headerValue(req, 'x-staff-session');
+  if (staffHeader) {
     let result;
     try {
-      result = await verifyStaffSession(req);
+      const normalizedReq = req?.headers?.['x-staff-session'] !== undefined
+        ? req
+        : { ...req, headers: { ...(req?.headers || {}), 'x-staff-session': staffHeader } };
+      result = await verifyStaffSession(normalizedReq);
     } catch (e) {
       result = { error: { status: 401, code: 'INVALID_SESSION', message: 'Invalid Session Format' } };
       console.warn('[device-credential] staff session check failed:', e?.message || e);
@@ -515,7 +537,14 @@ export async function resolveFloorCaller(req, supabaseOrGetter) {
   const token = headerValue(req, DEVICE_CREDENTIAL_HEADER);
   if (token) {
     const checked = await checkDeviceCredential(token, supabaseOrGetter);
-    if (checked.error) return { kind: 'error', error: checked.error };
+    if (checked.error) {
+      const isRevoked = Boolean(checked.revoked || checked.error.code === 'DEVICE_CREDENTIAL_REVOKED');
+      return {
+        kind: 'error',
+        error: checked.error,
+        ...(isRevoked ? { revoked: true, revokeReason: checked.revokeReason || 'revoked' } : {}),
+      };
+    }
     return { kind: 'device', device: checked.device, venue_id: checked.device.venue_id };
   }
 

@@ -6,7 +6,6 @@
  * Updates seat status to empty.
  */
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
@@ -19,6 +18,14 @@ import {
   computeSessionBillableDuration,
   hasLegacySessionAutoComp,
 } from '../../../../../src/lib/commander/compRateEarning';
+import {
+  resolveTableTabletCaller,
+  denyWrongDeviceTable,
+  isTournamentTableRow,
+  broadcastTableSync,
+} from '../../../../../src/lib/commander/tableTabletAuth';
+
+const SYNTHETIC_SESSION_ID_RE = /^(?:seat-\d+-\d+|tournament-.+)$/i;
 
 let _supabase = null;
 function getSupabase() {
@@ -38,32 +45,43 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    // Auth guard: require staff auth
-    const _staff = await guardStaff(req, res);
-    if (!_staff) return;
-
     if (req.method !== 'POST') {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
+    const supabase = getSupabase();
+    const caller = await resolveTableTabletCaller(req, res, supabase, { allowDevice: false });
+    if (!caller.ok) return;
+
     const { id } = req.query;
+    if (!id || SYNTHETIC_SESSION_ID_RE.test(String(id))) {
+      return res.status(400).json({ success: false, error: 'Valid Session ID Is Required' });
+    }
 
     try {
       // Get session (include paused and meal_break sessions so dealers can end them cleanly!)
-      const { data: session, error: fetchError } = await getSupabase()
+      const { data: session, error: fetchError } = await supabase
         .from('commander_table_sessions')
         .select('*')
         .eq('id', id)
         .in('status', ['active', 'paused', 'meal_break'])
         .maybeSingle();
 
-      if (fetchError || !session) {
+      if (fetchError) {
+        if (fetchError.code === '22P02') {
+          return res.status(400).json({ success: false, error: 'Valid Session ID Is Required' });
+        }
+        console.error('[dealer/sessions/end] session lookup failed:', fetchError.message || fetchError);
+        return res.status(500).json({ success: false, error: 'Failed To Load Active Session' });
+      }
+      if (!session) {
         return res.status(404).json({ success: false, error: 'Active Session Not Found' });
       }
 
       // 2026-12-08 (F3.10): this compared only when BOTH sides had a venue, so
       // a session row with no venue was open to every room's staff.
-      if (denyCrossVenue(res, _staff, session, 'Table Session')) return;
+      if (denyCrossVenue(res, { venue_id: caller.venueId }, session, 'Table Session')) return;
+      if (denyWrongDeviceTable(res, caller, session.table_number)) return;
 
       const now = new Date();
       const totalAllocatedSeconds = ((session.time_allocated_minutes || 0) + (session.time_added_minutes || 0)) * 60;
@@ -110,38 +128,61 @@ export default async function handler(req, res) {
           console.error('[dealer/sessions/end] table lookup failed (failing closed on cash payouts):', tableErr.message || tableErr);
           tableModeVerified = false;
         } else if (tableRow) {
-          isTournamentSession =
-            tableRow.mode === 'tournament'
-            || tableRow.table_purpose === 'tournament'
-            || Boolean(tableRow.tournament_id);
+          isTournamentSession = isTournamentTableRow(tableRow);
         }
       }
       const cashSessionEligible = !isTournamentSession && tableModeVerified;
 
       // Return unused time to member's balance (cash sessions ONLY - fail closed on tournament/unverified tables).
-      // 2026-07-28 audit fix: was select time_balance_minutes -> add in JS ->
-      // write the sum back, so a concurrent write between the read and the write
-      // was erased. commander_adjust_member_balances applies
-      // time_balance_minutes = time_balance_minutes + delta in one statement.
+      // Cap refundable unused minutes to prepaid minutes so unpaid cash_at_table time is never minted into balance.
       let unusedMinutesReturned = 0;
-      if (cashSessionEligible && session.member_id && unusedMinutes > 0) {
-        const { error: refundError } = await getSupabase()
-          .rpc('commander_adjust_member_balances', {
-            p_member_id: session.member_id,
-            p_comp_delta: 0,
-            p_time_delta: unusedMinutes,
-            p_earned_delta: 0,
-            p_redeemed_delta: 0
-          });
-        if (refundError) {
-          console.error('[dealer/sessions/end] FAILED to refund unused minutes:', {
-            session_id: id,
-            member_id: session.member_id,
-            unused_minutes: unusedMinutes,
-            error: refundError.message || refundError
-          });
-        } else {
-          unusedMinutesReturned = unusedMinutes;
+      const totalFundedMinutes = (session.time_allocated_minutes || 0) + (session.time_added_minutes || 0);
+      if (cashSessionEligible && session.member_id && unusedMinutes > 0 && totalFundedMinutes > 0) {
+        let refundableUnusedMinutes = unusedMinutes;
+        if ((session.time_added_minutes || 0) > 0 && session.started_at) {
+          try {
+            const { data: cashPurchases, error: cashPurchasesErr } = await getSupabase()
+              .from('commander_time_purchases')
+              .select('minutes_purchased')
+              .eq('venue_id', session.venue_id)
+              .eq('member_id', session.member_id)
+              .eq('payment_method', 'cash_at_table')
+              .gte('created_at', session.started_at);
+            if (cashPurchasesErr) {
+              console.error('[dealer/sessions/end] cash_at_table purchase check failed (capping refund to allocated prepaid minutes):', cashPurchasesErr.message || cashPurchasesErr);
+              refundableUnusedMinutes = Math.min(unusedMinutes, Math.max(0, session.time_allocated_minutes || 0));
+            } else if (Array.isArray(cashPurchases) && cashPurchases.length > 0) {
+              const cashAtTableMinutes = cashPurchases.reduce(
+                (sum, r) => sum + Math.max(0, Number(r?.minutes_purchased) || 0),
+                0
+              );
+              const prepaidFundedMinutes = Math.max(0, totalFundedMinutes - cashAtTableMinutes);
+              refundableUnusedMinutes = Math.min(unusedMinutes, prepaidFundedMinutes);
+            }
+          } catch (purchaseCheckErr) {
+            console.error('[dealer/sessions/end] cash_at_table purchase check threw (capping refund to allocated prepaid minutes):', purchaseCheckErr?.message || purchaseCheckErr);
+            refundableUnusedMinutes = Math.min(unusedMinutes, Math.max(0, session.time_allocated_minutes || 0));
+          }
+        }
+        if (refundableUnusedMinutes > 0) {
+          const { error: refundError } = await getSupabase()
+            .rpc('commander_adjust_member_balances', {
+              p_member_id: session.member_id,
+              p_comp_delta: 0,
+              p_time_delta: refundableUnusedMinutes,
+              p_earned_delta: 0,
+              p_redeemed_delta: 0
+            });
+          if (refundError) {
+            console.error('[dealer/sessions/end] FAILED to refund unused minutes:', {
+              session_id: id,
+              member_id: session.member_id,
+              unused_minutes: refundableUnusedMinutes,
+              error: refundError.message || refundError
+            });
+          } else {
+            unusedMinutesReturned = refundableUnusedMinutes;
+          }
         }
       }
 
@@ -230,6 +271,12 @@ export default async function handler(req, res) {
       if (gameSeat.error) {
         console.error('[dealer/sessions/end] game seat clear warning:', gameSeat.error.message || gameSeat.error);
       }
+
+      broadcastTableSync({
+        venueId: session.venue_id,
+        tableNumber: session.table_number,
+        reason: 'session_ended',
+      });
 
       return res.status(200).json({
         success: true,

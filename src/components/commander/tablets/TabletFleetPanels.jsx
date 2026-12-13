@@ -15,7 +15,7 @@
  *   - FullscreenTableChrome: dealer quick-action tray, tournament clock overlay,
  *     call clock overlay, shot clock overlay, and move-mode banner.
  */
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import QRCode from 'qrcode';
 import {
   AlertTriangle,
@@ -50,7 +50,7 @@ import {
 } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiData, asArray } from '../../../lib/commander/apiShape';
+import { apiData, asArray, apiError } from '../../../lib/commander/apiShape';
 import { formatLastSeen } from '../../../lib/commander/floorAttention';
 
 function parseBatteryInfo(device) {
@@ -130,16 +130,22 @@ export function QrPairingWizardModal({
   const [minting, setMinting] = useState(false);
   const [minted, setMinted] = useState(null);
   const [copiedToken, setCopiedToken] = useState(false);
+  const [copiedPairLink, setCopiedPairLink] = useState(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onPairedRef = useRef(onPaired);
+  onPairedRef.current = onPaired;
 
   useEffect(() => {
     if (!open) return undefined;
     if (initialTable) setSelectedTable(initialTable);
     setMinted(null);
     setCopiedToken(false);
-    const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };
+    setCopiedPairLink(false);
+    const onKey = (e) => { if (e.key === 'Escape') onCloseRef.current?.(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, initialTable, onClose]);
+  }, [open, initialTable]);
 
   if (!open) return null;
 
@@ -164,10 +170,9 @@ export function QrPairingWizardModal({
           expires_at: d.expires_at,
         });
         setToast?.({ type: 'success', text: `Fresh Pairing Token Issued For Table ${selectedTable}` });
-        onPaired?.();
+        onPairedRef.current?.();
       } else {
-        const msg = (json?.error && typeof json.error === 'object' ? json.error.message : json?.error) || 'Could Not Issue Pairing Token';
-        setToast?.({ type: 'error', text: msg });
+        setToast?.({ type: 'error', text: apiError(json, 'Could Not Issue Pairing Token') });
       }
     } catch {
       setToast?.({ type: 'error', text: 'Network Error Issuing Pairing Token' });
@@ -183,6 +188,17 @@ export function QrPairingWizardModal({
       setTimeout(() => setCopiedToken(false), 2000);
     } catch {
       setToast?.({ type: 'error', text: 'Could Not Copy Pairing Token' });
+    }
+  };
+
+  const copyPairingLink = async () => {
+    try {
+      await navigator.clipboard.writeText(kioskUrl);
+      setCopiedPairLink(true);
+      setToast?.({ type: 'success', text: `Pairing Link Copied For Table ${selectedTable}` });
+      setTimeout(() => setCopiedPairLink(false), 2000);
+    } catch {
+      setToast?.({ type: 'error', text: 'Could Not Copy Pairing Link' });
     }
   };
 
@@ -285,18 +301,32 @@ export function QrPairingWizardModal({
               <div style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}>
                 Token Ready · Tablet {String(minted.pairing_id || '').slice(-8).toUpperCase()}
               </div>
-              <div style={{ marginTop: 4, fontSize: 11, color: '#BDD0E2', fontFamily: 'monospace', wordBreak: 'break-all' }}>
+              <div style={{ marginTop: 4, fontSize: 11, color: '#BDD0E2', lineHeight: 1.45 }}>
+                Open The Table Link On The Tablet While Signed In, Or Enter Any Staff PIN On The Tablet To Pair Automatically. Copy The Raw Token Below For Managed Provisioning.
+              </div>
+              <div style={{ marginTop: 6, fontSize: 11, color: '#BDD0E2', fontFamily: 'monospace', wordBreak: 'break-all' }}>
                 {minted.token.slice(0, 48)}...
               </div>
-              <SatinButton
-                variant="secondary"
-                size="sm"
-                onClick={copyToken}
-                style={{ marginTop: 8, minHeight: 44, width: '100%' }}
-              >
-                {copiedToken ? <CheckCircle size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-                {copiedToken ? 'Token Copied' : 'Copy Pairing Token'}
-              </SatinButton>
+              <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <SatinButton
+                  variant="primary"
+                  size="sm"
+                  onClick={copyPairingLink}
+                  style={{ flex: 1, minHeight: 44 }}
+                >
+                  {copiedPairLink ? <CheckCircle size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                  {copiedPairLink ? 'Pairing Link Copied' : 'Copy Pairing Link'}
+                </SatinButton>
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={copyToken}
+                  style={{ flex: 1, minHeight: 44 }}
+                >
+                  {copiedToken ? <CheckCircle size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                  {copiedToken ? 'Token Copied' : 'Copy Pairing Token'}
+                </SatinButton>
+              </div>
             </div>
           )}
         </div>
@@ -306,12 +336,17 @@ export function QrPairingWizardModal({
 }
 
 export function RevokeConfirmModal({ target, busy, onConfirm, onClose }) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+
   useEffect(() => {
     if (!target) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape' && !busy) onClose?.(); };
+    const onKey = (e) => { if (e.key === 'Escape' && !busyRef.current) onCloseRef.current?.(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [target, busy, onClose]);
+  }, [target]);
 
   if (!target) return null;
 
@@ -378,15 +413,22 @@ export function ReassignTabletModal({ target, tables, busy, onConfirm, onClose }
   );
   const firstAlternative = tableNumbers.find((n) => n !== Number(target?.from_table)) || tableNumbers[0] || 1;
   const [toTable, setToTable] = useState(firstAlternative);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const tableNumbersRef = useRef(tableNumbers);
+  tableNumbersRef.current = tableNumbers;
 
   useEffect(() => {
     if (!target) return undefined;
-    const alt = tableNumbers.find((n) => n !== Number(target.from_table)) || tableNumbers[0] || 1;
+    const nums = tableNumbersRef.current;
+    const alt = nums.find((n) => n !== Number(target.from_table)) || nums[0] || 1;
     setToTable(alt);
-    const onKey = (e) => { if (e.key === 'Escape' && !busy) onClose?.(); };
+    const onKey = (e) => { if (e.key === 'Escape' && !busyRef.current) onCloseRef.current?.(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [target, tableNumbers, busy, onClose]);
+  }, [target]);
 
   if (!target) return null;
 
@@ -513,6 +555,19 @@ export function FullscreenTableChrome({
   setMovingPlayer,
   renderTableVisual,
 }) {
+  const shotClockResetTimeoutRef = useRef(null);
+  const clearShotClockResetTimeout = useCallback(() => {
+    if (shotClockResetTimeoutRef.current) {
+      clearTimeout(shotClockResetTimeoutRef.current);
+      shotClockResetTimeoutRef.current = null;
+    }
+  }, []);
+
+  const fullscreenTableNum = fullscreenTable ? (fullscreenTable.table_number || fullscreenTable.number) : null;
+  useEffect(() => () => {
+    clearShotClockResetTimeout();
+  }, [fullscreenTableNum, clearShotClockResetTimeout]);
+
   if (!fullscreenTable) return null;
 
   const n = fullscreenTable.table_number || fullscreenTable.number;
@@ -598,7 +653,7 @@ export function FullscreenTableChrome({
                     setToast({ type: 'success', text: `Floor Called - Table ${n}` });
                     broadcastChange('floor_calls');
                   } else {
-                    setToast({ type: 'error', text: j.error || 'Floor Call Failed' });
+                    setToast({ type: 'error', text: apiError(j, 'Floor Call Failed') });
                   }
                 } catch {
                   setToast({ type: 'error', text: 'Network Error' });
@@ -621,7 +676,7 @@ export function FullscreenTableChrome({
                     setCallFloorStatus(null);
                     setCallFloorId(null);
                   } else {
-                    setToast({ type: 'error', text: j.error || 'Cancel Failed' });
+                    setToast({ type: 'error', text: apiError(j, 'Cancel Failed') });
                   }
                 } catch {
                   setToast({ type: 'error', text: 'Network Error' });
@@ -722,13 +777,16 @@ export function FullscreenTableChrome({
                 setShotClockSeconds(scDuration);
                 setShotClockCollapsed(false);
                 shotClockVoiceFired.current = false;
+                clearShotClockResetTimeout();
                 if (shotClockRef.current) clearInterval(shotClockRef.current);
                 shotClockRef.current = setInterval(() => {
                   setShotClockSeconds((p) => {
                     if (p <= 0) return p;
                     if (p <= 1) {
                       const dur = scDuration;
-                      setTimeout(() => {
+                      clearShotClockResetTimeout();
+                      shotClockResetTimeoutRef.current = setTimeout(() => {
+                        shotClockResetTimeoutRef.current = null;
                         shotClockVoiceFired.current = false;
                         setShotClockSeconds(dur);
                       }, 1500);
@@ -908,6 +966,7 @@ export function FullscreenTableChrome({
                 style={{ minHeight: 44 }}
                 onClick={(e) => {
                   e.stopPropagation(); haptic();
+                  clearShotClockResetTimeout();
                   shotClockVoiceFired.current = false;
                   setShotClockSeconds(scDuration);
                 }}
@@ -920,6 +979,7 @@ export function FullscreenTableChrome({
                 style={{ minHeight: 44 }}
                 onClick={(e) => {
                   e.stopPropagation(); haptic('light');
+                  clearShotClockResetTimeout();
                   clearInterval(shotClockRef.current); shotClockRef.current = null;
                   setShotClockSeconds(null); setShotClockCollapsed(false);
                   shotClockVoiceFired.current = false;
@@ -996,6 +1056,9 @@ export default function TabletFleetPanels({
   const [revokeBusy, setRevokeBusy] = useState(false);
   const [reassignTarget, setReassignTarget] = useState(null);
   const [reassignBusy, setReassignBusy] = useState(false);
+  const closeQrWizard = useCallback(() => setQrWizardTable(null), []);
+  const closeRevokeModal = useCallback(() => setRevokeTarget(null), []);
+  const closeReassignModal = useCallback(() => setReassignTarget(null), []);
 
   const fleetCounts = useMemo(() => {
     const allDevices = displayStatus ? Object.values(displayStatus).flat() : [];
@@ -1306,7 +1369,7 @@ export default function TabletFleetPanels({
                   </SatinButton>
                 )}
 
-                {canUnpair && (
+                {canUnpair && devices.length > 0 && (
                   <SatinButton
                     variant="danger"
                     size="sm"
@@ -1332,7 +1395,7 @@ export default function TabletFleetPanels({
         initialTable={qrWizardTable}
         tables={tables}
         venueId={venueId}
-        onClose={() => setQrWizardTable(null)}
+        onClose={closeQrWizard}
         onCopyUrl={onCopyUrl}
         onPaired={onRefreshStatus}
         setToast={setToast}
@@ -1341,14 +1404,14 @@ export default function TabletFleetPanels({
         target={revokeTarget}
         busy={revokeBusy}
         onConfirm={executeRevoke}
-        onClose={() => setRevokeTarget(null)}
+        onClose={closeRevokeModal}
       />
       <ReassignTabletModal
         target={reassignTarget}
         tables={tables}
         busy={reassignBusy}
         onConfirm={executeReassign}
-        onClose={() => setReassignTarget(null)}
+        onClose={closeReassignModal}
       />
     </div>
   );

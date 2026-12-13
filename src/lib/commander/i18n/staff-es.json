@@ -14311,5 +14311,12 @@
   "{{1}}{{2}} Active": "{{1}}{{2}} Activos",
   "{{1}}{{2}} Days In This Period Have Not Been Rolled Up And Are Not In The Figures Below": "{{1}}{{2}} Días En Este Período Aún No Se Han Consolidado Y No Figuran En Las Cifras De Abajo",
   "~{{1}} Min": "~{{1}} Min.",
-  "← Back To Dashboard": "← Volver Al Panel"
+  "← Back To Dashboard": "← Volver Al Panel",
+  "Ping For Table {{1}} Confirmed After Reconnect": "Aviso Para Mesa {{1}} Confirmado Tras Reconectar",
+  "Tablet Reassignment To Table {{1}} Confirmed After Reconnect": "Reasignación De Tableta A Mesa {{1}} Confirmada Tras Reconectar",
+  "Owner, Manager, Or Admin PIN Required": "Se Requiere PIN De Propietario, Gerente O Administrador",
+  "{{1}} Verified Active": "{{1}} Verificado Activo",
+  "{{1}} Seated & Verified At S{{2}}": "{{1}} Sentado Y Verificado En A{{2}}",
+  "Pending Verify": "Verificación Pendiente",
+  "Verify {{1}} Active": "Verificar {{1}} Activo"
 }
