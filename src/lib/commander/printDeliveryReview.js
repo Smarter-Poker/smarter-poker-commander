@@ -1,6 +1,14 @@
 // Review records freeze the actual rendered copy order after an uncertain send.
 export const PREPARED_PRINT_COPY = 'prepared_print_copy';
 
+export function isManualCashSeatJob(job) {
+  if (job?.tournament_id) return false;
+  const receipts = job?.payload?.receipts;
+  if (!Array.isArray(receipts) || receipts.length === 0) return false;
+  return receipts.every((receipt) => ['cash_seat', 'seat_transfer'].includes(receipt?.receipt_kind)) ||
+    (job.job_type === 'seat_change' && receipts.every((receipt) => !receipt?.tournament_name && !receipt?.tournamentName));
+}
+
 export function getPrintJobRole(job) {
   const kind = job?.payload?.receipts?.[0]?.receipt_kind;
   if (job?.payload?.tournament_bust_payout) return 'tournament';
