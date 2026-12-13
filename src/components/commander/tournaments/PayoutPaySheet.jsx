@@ -16,6 +16,7 @@
  *
  * UI: dark theme, Inter, 44px+ targets, mobile first at 375px.
  */
+import useClubBranding from '../../../lib/commander/useClubBranding';
 import { useState, useEffect } from 'react';
 import { Loader2, X, DollarSign, AlertTriangle, Undo2, CheckCircle2 } from 'lucide-react';
 import {
@@ -55,6 +56,7 @@ function formatWhen(ts) {
  * @param {Function} props.setToast   optional, for the parent's toast strip
  */
 export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, setToast }) {
+  const { clubName: receiptClubName, logoUrl: receiptClubLogo } = useClubBranding();
   const owed = payoutMoney(row?.amount);
   const [amount, setAmount] = useState(String(Math.round(owed)));
   const [method, setMethod] = useState(DEFAULT_PAYOUT_PAYMENT_METHOD);
@@ -104,7 +106,8 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
       let staff = {};
       try { staff = getStaffData() || {}; } catch { /* ignore */ }
       const payoutReceipt = {
-        venue_name: staff.venue_name || 'Club Commander',
+        venue_name: receiptClubName,
+        venue_logo_url: receiptClubLogo,
         tournament_name: row.tournament_name || 'Tournament',
         action_type: 'Tournament Payout',
         player_name: row.player_name || 'Player',

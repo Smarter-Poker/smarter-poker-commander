@@ -30,6 +30,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { getVenueId, getStaffData } from '../../src/lib/commander/clientAuth';
 import {
   buildJobHtml,
+  receiptLogoHtml,
   buildCashierReceiptHtml,
   buildThermalReceiptsForJob,
   autoPrintReceipt,
@@ -49,6 +50,11 @@ import {
   getSavedLanPrinter,
   getSavedSystemPrinter,
   setSavedSystemPrinter,
+  getSavedLabelPrinter,
+  setSavedLabelPrinter,
+  getSavedBrotherQlHost,
+  setSavedBrotherQlHost,
+  checkBrotherQlRollStatus,
   listDesktopSystemPrinters,
   probeLocalPrintBridge,
   disconnectThermalPrinter,
@@ -146,6 +152,7 @@ export function buildCashSeatReceiptHtml(data = {}) {
   const copies = Array.isArray(data.copies) && data.copies.length > 0 ? data.copies : ["Dealer's Copy", "Player's Copy"];
 
   const body = copies.map(copyLabel => `<div class="slip">
+    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url)}
     <div class="venue">${escapeHtml(venueName)}</div>
     <div class="title">Cash Game Seat Receipt</div>
     <div class="c b" style="font-size:16px;margin-bottom:2mm;">${escapeHtml(gameLabel)}</div>
@@ -213,6 +220,7 @@ export function buildW2GReceiptHtml(data = {}) {
   const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
 
   const body = `<div class="slip">
+    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url)}
     <div class="venue">${escapeHtml(payerName)}</div>
     <div class="title">IRS Form W-2G Tax Receipt${taxYear ? ` (${escapeHtml(taxYear)})` : ''}</div>
     <div class="row"><span>Winner:</span><span class="b">${escapeHtml(winnerName)}</span></div>
@@ -350,6 +358,7 @@ export default function PrintStation() {
 
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
+  const [receiptBrand, setReceiptBrand] = useState(null);
   const [queued, setQueued] = useState([]);
   const [allQueued, setAllQueued] = useState([]);
   const [recent, setRecent] = useState([]);
@@ -373,6 +382,11 @@ export default function PrintStation() {
   const [desktopSilentSupported, setDesktopSilentSupported] = useState(false);
   const [systemPrinters, setSystemPrinters] = useState([]);
   const [selectedSystemPrinter, setSelectedSystemPrinter] = useState('');
+  const [selectedLabelPrinter, setSelectedLabelPrinter] = useState('');
+  const [brotherQlHost, setBrotherQlHost] = useState('');
+  const [brotherRollStatus, setBrotherRollStatus] = useState(null);
+  const [checkingBrotherRoll, setCheckingBrotherRoll] = useState(false);
+  const [printingTestSticker, setPrintingTestSticker] = useState(false);
   const [thermalConnected, setThermalConnected] = useState(false);
   const [printerInfo, setPrinterInfo] = useState(null);
   const [silentAutoPrint, setSilentAutoPrint] = useState(true);
@@ -423,6 +437,8 @@ export default function PrintStation() {
     const hasSilentDesktop = isDesktopSilentPrintAvailable();
     setDesktopSilentSupported(hasSilentDesktop);
     setSelectedSystemPrinter(getSavedSystemPrinter());
+    setSelectedLabelPrinter(getSavedLabelPrinter());
+    setBrotherQlHost(getSavedBrotherQlHost());
     if (hasSilentDesktop) {
       listDesktopSystemPrinters().then((res) => {
         if (mountedRef.current && Array.isArray(res?.printers)) {
@@ -716,8 +732,38 @@ export default function PrintStation() {
     return job;
   }, []);
 
+  useEffect(() => {
+    if (!venueId) return undefined;
+    let current = true;
+    commanderFetch('/api/commander/settings', {})
+      .then((res) => res.ok ? res.json() : null)
+      .then((json) => {
+        if (current && json?.success) {
+          const settings = apiData(json);
+          setReceiptBrand({ venueId, logoUrl: settings?.club_logo_url || '' });
+          if (settings?.venue_profile?.name) setVenueName(settings.venue_profile.name);
+        }
+      })
+      .catch(() => {});
+    return () => { current = false; };
+  }, [venueId]);
+
   const printJob = useCallback(async (jobArg, { silent = false } = {}) => {
-    const job = await withReceipts(jobArg);
+    const loaded = await withReceipts(jobArg);
+    const receipts = loaded?.payload?.receipts;
+    const stationLogo = receiptBrand?.venueId === venueId &&
+      String(loaded?.venue_id) === String(venueId) ? receiptBrand.logoUrl : '';
+    const job = Array.isArray(receipts) ? {
+      ...loaded,
+      payload: {
+        ...loaded.payload,
+        receipts: receipts.map((receipt) => ({
+          ...receipt,
+          venue_name: receipt.venue_name || receipt.venueName || venueName,
+          venue_logo_url: receipt.venue_logo_url || receipt.venueLogoUrl || stationLogo,
+        })),
+      },
+    } : loaded;
     const html = buildHtmlForAnyJob(job);
     if (!html) {
       if (!silent) setToast({ type: 'error', text: 'This Job Has No Receipts To Print.' });
@@ -775,7 +821,7 @@ export default function PrintStation() {
 
     await fetchJobs();
     return true;
-  }, [act, fetchJobs, withReceipts, venueName]);
+  }, [act, fetchJobs, withReceipts, venueName, receiptBrand, venueId]);
 
   // Auto Print
   useEffect(() => {
@@ -931,8 +977,55 @@ export default function PrintStation() {
     setSelectedSystemPrinter(next);
     setToast({
       type: 'success',
-      text: next ? `Silent Desktop Printer Set To ${next}.` : 'Silent Desktop Printer Set To Auto (Star TSP100III Only).',
+      text: next ? `80mm Receipt Printer Set To ${next}.` : '80mm Receipt Printer Set To Auto (Star TSP100III Only).',
     });
+  };
+
+  const handleSelectLabelPrinter = (value) => {
+    const next = setSavedLabelPrinter(value);
+    setSelectedLabelPrinter(next);
+    setToast({
+      type: 'success',
+      text: next ? `Member Sticker Printer Set To ${next}.` : 'Member Sticker Printer Set To Auto (Brother QL First).',
+    });
+  };
+
+  const handleCheckBrotherRoll = async (overrideHost) => {
+    const targetHost = typeof overrideHost === 'string' ? overrideHost.trim() : brotherQlHost.trim();
+    if (targetHost) setSavedBrotherQlHost(targetHost);
+    setCheckingBrotherRoll(true);
+    try {
+      const status = await checkBrotherQlRollStatus({ host: targetHost });
+      if (!mountedRef.current) return;
+      setBrotherRollStatus(status);
+      if (status?.warning) {
+        setToast({ type: 'error', text: status.warning });
+      } else if (status?.ok && status?.is62mm) {
+        setToast({ type: 'success', text: `Brother QL Verified: ${status.loadedWidthMm || 62}mm Continuous Roll Ready.` });
+      } else if (status?.error) {
+        setToast({ type: 'error', text: status.error });
+      }
+    } finally {
+      if (mountedRef.current) setCheckingBrotherRoll(false);
+    }
+  };
+
+  const handlePrintTestSticker = async () => {
+    if (printingTestSticker) return;
+    setPrintingTestSticker(true);
+    try {
+      const { autoPrintTestSticker } = await import('../../src/lib/commander/memberCardPrint');
+      const res = await autoPrintTestSticker({ venueName: venueName || 'Club Commander' });
+      if (res?.printed) {
+        setToast({ type: 'success', text: 'Test Sticker Sent To Member Sticker Printer.' });
+      } else {
+        setToast({ type: 'error', text: res?.error || 'Could Not Print Test Sticker.' });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Print Test Sticker.' });
+    } finally {
+      if (mountedRef.current) setPrintingTestSticker(false);
+    }
   };
 
   const handleRetryLocalBridge = async () => {
@@ -1085,6 +1178,7 @@ export default function PrintStation() {
     }
     const data = {
       venue_name: venueName || 'Poker Room',
+      venue_logo_url: receiptBrand?.venueId === venueId ? receiptBrand.logoUrl : '',
       ...cashForm,
     };
     const html = buildCashSeatReceiptHtml(data);
@@ -1169,6 +1263,7 @@ export default function PrintStation() {
     const data = {
       ...ev,
       payer_name: venueName || 'Poker Room',
+      venue_logo_url: receiptBrand?.venueId === venueId ? receiptBrand.logoUrl : '',
       winner_name: ev.player_name || 'Player',
     };
     const html = buildW2GReceiptHtml(data);
@@ -1662,24 +1757,94 @@ export default function PrintStation() {
                     )}
 
                     {desktopSilentSupported && systemPrinters.length > 0 && (
-                      <div className="pt-2 border-t border-[#445E77]/60 flex flex-wrap items-center justify-between gap-2">
-                        <label htmlFor="desktop-silent-printer-select" className="text-xs font-bold text-[#BDD0E2]">
-                          Silent Desktop Printer (Zero Dialog)
-                        </label>
-                        <select
-                          id="desktop-silent-printer-select"
-                          data-testid="desktop-silent-printer-select"
-                          value={selectedSystemPrinter}
-                          onChange={(e) => handleSelectSystemPrinter(e.target.value)}
-                          className="min-h-[40px] rounded-xl bg-[#0A1829] border border-[#445E77] px-3 text-xs text-white max-w-full"
-                        >
-                          <option value="">Auto (Star TSP100III Only)</option>
-                          {systemPrinters.map((sp) => (
-                            <option key={sp.name} value={sp.name}>
-                              {sp.displayName || sp.name}{sp.isDefault ? ' (Default)' : ''}
-                            </option>
-                          ))}
-                        </select>
+                      <div className="pt-2 border-t border-[#445E77]/60 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label htmlFor="desktop-silent-printer-select" className="text-xs font-bold text-[#BDD0E2]">
+                            80mm Receipt Printer (Star TSP100III)
+                          </label>
+                          <select
+                            id="desktop-silent-printer-select"
+                            data-testid="desktop-silent-printer-select"
+                            value={selectedSystemPrinter}
+                            onChange={(e) => handleSelectSystemPrinter(e.target.value)}
+                            className="min-h-[40px] rounded-xl bg-[#0A1829] border border-[#445E77] px-3 text-xs text-white max-w-full"
+                          >
+                            <option value="">Auto (Star TSP100III Only)</option>
+                            {systemPrinters.map((sp) => (
+                              <option key={sp.name} value={sp.name}>
+                                {sp.displayName || sp.name}{sp.isDefault ? ' (Default)' : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label htmlFor="desktop-label-printer-select" className="text-xs font-bold text-[#BDD0E2]">
+                            Member Sticker Printer (Brother QL)
+                          </label>
+                          <select
+                            id="desktop-label-printer-select"
+                            data-testid="desktop-label-printer-select"
+                            value={selectedLabelPrinter}
+                            onChange={(e) => handleSelectLabelPrinter(e.target.value)}
+                            className="min-h-[40px] rounded-xl bg-[#0A1829] border border-[#445E77] px-3 text-xs text-white max-w-full"
+                          >
+                            <option value="">Auto (Brother QL First)</option>
+                            {systemPrinters.map((sp) => (
+                              <option key={`lbl-${sp.name}`} value={sp.name}>
+                                {sp.displayName || sp.name}{sp.isDefault ? ' (Default)' : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={brotherQlHost}
+                              onChange={(e) => {
+                                setBrotherQlHost(e.target.value);
+                                setSavedBrotherQlHost(e.target.value);
+                              }}
+                              placeholder="Brother QL LAN IP (Optional)"
+                              aria-label="Brother QL LAN IP Address"
+                              className="min-h-[36px] rounded-xl bg-[#0A1829] border border-[#445E77] px-3 text-xs text-white w-52"
+                            />
+                            <SatinButton
+                              variant="secondary"
+                              size="sm"
+                              type="button"
+                              disabled={checkingBrotherRoll || !brotherQlHost.trim()}
+                              onClick={() => handleCheckBrotherRoll()}
+                            >
+                              {checkingBrotherRoll ? 'Checking Roll...' : 'Check Roll Width'}
+                            </SatinButton>
+                          </div>
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
+                            type="button"
+                            disabled={printingTestSticker}
+                            onClick={handlePrintTestSticker}
+                          >
+                            {printingTestSticker ? 'Printing Test...' : 'Print Test Sticker'}
+                          </SatinButton>
+                        </div>
+
+                        {brotherRollStatus?.warning && (
+                          <div
+                            role="alert"
+                            className="rounded-xl border border-[#EF4444]/60 bg-[#EF4444]/10 px-3 py-2 text-xs font-semibold text-[#FCA5A5]"
+                          >
+                            {brotherRollStatus.warning}
+                          </div>
+                        )}
+                        {brotherRollStatus?.ok && brotherRollStatus?.is62mm && !brotherRollStatus?.warning && (
+                          <div className="rounded-xl border border-[#1054AE]/60 bg-[#0C55C0]/15 px-3 py-2 text-xs font-semibold text-[#F2F7FF]">
+                            Brother QL Ready: {brotherRollStatus.loadedWidthMm || 62}mm Continuous Roll ({brotherRollStatus.printerModel || brotherRollStatus.host})
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

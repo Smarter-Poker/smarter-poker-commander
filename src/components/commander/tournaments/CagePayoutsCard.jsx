@@ -18,6 +18,7 @@
  *
  * UI: dark theme, Inter, 44px+ targets, mobile first at 375px.
  */
+import useClubBranding from '../../../lib/commander/useClubBranding';
 import { useState, useMemo, useEffect } from 'react';
 import { DollarSign, CheckCircle2, Loader2 } from 'lucide-react';
 import PayoutPaySheet from './PayoutPaySheet';
@@ -66,6 +67,7 @@ function formatWhen(ts) {
  * @param {string} [props.title]      defaults to "Cage Payouts"
  */
 export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToast, title = 'Cage Payouts', focusedEntryTrigger = null }) {
+  const { clubName: receiptClubName, logoUrl: receiptClubLogo } = useClubBranding();
   const [paySheetRow, setPaySheetRow] = useState(null);
   const [confirmPayAll, setConfirmPayAll] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -111,6 +113,8 @@ export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToas
 
       if (paid.length > 0) {
         const receipts = paid.map((p) => ({
+          venue_name: receiptClubName,
+          venue_logo_url: receiptClubLogo,
           tournament_name: p.tournament_name || 'Tournament',
           action_type: 'Tournament Payout',
           player_name: p.player_name || 'Player',

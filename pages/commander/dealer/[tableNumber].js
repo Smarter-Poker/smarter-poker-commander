@@ -145,7 +145,7 @@ export default function DealerTablet() {
   const { tableNumber } = router.query;
   const queryVenue = router.query.venue || router.query.venue_id || '';
   const isPreview = router.query.preview === '1';
-  const { clubName } = useClubBranding();
+  const { clubName, logoUrl: venueReceiptLogo } = useClubBranding();
   const [table, setTable] = useState(null);
   const [venueType, setVenueType] = useState('texas');
   const [seatedPlayers, setSeatedPlayers] = useState([]);
@@ -1477,6 +1477,7 @@ export default function DealerTablet() {
     try {
       const receiptConfig = {
         venueName: clubName || 'Club Commander',
+        venueLogoUrl: venueReceiptLogo,
         title: 'TABLE MOVE SLIP',
         highlightBoxes: [
           { label: 'TO TABLE', value: String(order.to_table ?? '--') },
@@ -1506,6 +1507,7 @@ export default function DealerTablet() {
       } else if (typeof templateMod.printSeatChangeCards === 'function') {
         templateMod.printSeatChangeCards([{
           venue_name: clubName || 'Club Commander',
+          venue_logo_url: venueReceiptLogo,
           player_name: order.player_name || 'Player',
           from_table: order.from_table || parseInt(tableNumber, 10),
           from_seat: order.from_seat,

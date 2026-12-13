@@ -44,7 +44,7 @@ import { attachWindowHardwareWedge, isMemberCardScan } from '../../src/lib/comma
 import {
   tryReconnectThermalPrinter,
 } from '../../src/lib/commander/escposPrinter';
-import { autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
+import { autoPrintReceipt, receiptLogoHtml } from '../../src/lib/commander/receiptTemplates';
 import KioskSelfSignup from '../../src/components/commander/kiosk/KioskSelfSignup';
 import RoomAnnouncementBanner from '../../src/components/commander/shared/RoomAnnouncementBanner';
 
@@ -635,6 +635,7 @@ export default function MembershipKiosk() {
   </style>
 </head>
 <body>
+  ${receiptLogoHtml(receiptPayload.venueLogoUrl)}
   <h1>${escapeHtml(receiptPayload.venueName || 'Club Commander Poker Room')}</h1>
   <h2>${escapeHtml(receiptPayload.title || 'Kiosk Receipt')}</h2>
   ${rowsHtml}
@@ -672,6 +673,7 @@ export default function MembershipKiosk() {
       }
       const receiptPayload = {
         venueName: venueTitle,
+        venueLogoUrl: logoUrl,
         title: receiptTitle,
         lines,
         total: successMeta?.amountPaid ? `$${Number(successMeta.amountPaid).toFixed(2)}` : '',
@@ -1364,6 +1366,7 @@ export default function MembershipKiosk() {
               venueId={venueId}
               staffHeader={staffHeader}
               venueName={displayVenueName}
+              venueLogoUrl={logoUrl}
               scannedCode={compScannedCode}
               onBack={reset}
               onStartCamera={startCameraScan}
