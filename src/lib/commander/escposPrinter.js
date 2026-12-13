@@ -19,9 +19,25 @@ export const PRINTER_PROTOCOL_KEY = 'commander_thermal_printer_protocol';
 export const PRINTER_INFO_KEY = 'commander_thermal_printer_info';
 export const LAN_PRINTER_STORAGE_KEY = 'commander_lan_printer_config';
 export const SYSTEM_PRINTER_STORAGE_KEY = 'commander_desktop_system_printer';
+export const LOCAL_PRINT_BRIDGE_URL = 'http://127.0.0.1:18100';
 
 export const STAR_VENDOR_ID = 0x0519;
 export const STAR_TSP100III_PRODUCT_IDS = [0x0003, 0x0001, 0x0002, 0x000b, 0x0017, 0x0023, 0x0033];
+export const EXCLUDED_USB_VENDOR_IDS = Object.freeze([0x28a6]); // E-Seek M280 / M280v2 flatbed ID scanner
+const SUPPORTED_PRINTER_VENDOR_IDS = new Set([
+  STAR_VENDOR_ID,
+  0x04b8, // Epson
+  0x1504, // Bixolon
+  0x1d90, // Citizen
+  0x0dd4, // Custom Engineering
+  0x0fe6, // ICS / Generic POS
+  0x0416, // Winbond / Generic POS
+  0x0483, // STMicro / Generic POS
+  0x1fc9, // NXP / Generic POS
+  0x28e9, // GigaDevice / Generic POS
+  0x6868, // Generic 80mm POS
+]);
+const NON_PRINTER_DEVICE_RE = /\b(m280|m280v2|e-?seek|scanner|imager|barcode|camera|webcam|magtek|honeywell|zebra|socket|niimbot|brother\s*ql|ql-?820|dymo|rollo)\b/i;
 
 export const USB_PRINTER_FILTERS = [
   { vendorId: STAR_VENDOR_ID, productId: 0x0003 }, // Star TSP100III / TSP143IIIU / TSP100
@@ -61,12 +77,82 @@ let _connectedLan = null; // { host, port, info }
 let _connectedInfo = null;
 let _reconnectPromise = null;
 let _lanAutoDiscoveryTried = false;
+let _localHttpBridge = null;
+let _localBridgeProbePromise = null;
+let _localBridgeProbeFailedAt = 0;
 let _writeQueue = Promise.resolve();
 let _usbListenersBound = false;
 const _listeners = new Set();
 const _escposPayloads = new WeakMap();
 
-function getDesktopLanBridge() {
+function bytesToBase64(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+    return Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength).toString('base64');
+  }
+  let binary = '';
+  const chunk = 0x2000;
+  for (let i = 0; i < u8.length; i += chunk) {
+    binary += String.fromCharCode(...u8.subarray(i, Math.min(i + chunk, u8.length)));
+  }
+  return btoa(binary);
+}
+
+function createLocalHttpPrintBridge(baseUrl = LOCAL_PRINT_BRIDGE_URL) {
+  async function requestJson(path, method, payload, timeoutMs = 15000) {
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    try {
+      const init = {
+        method,
+        mode: 'cors',
+        cache: 'no-store',
+        ...(ctrl ? { signal: ctrl.signal } : {}),
+      };
+      if (payload !== undefined) {
+        init.headers = { 'Content-Type': 'application/json' };
+        init.body = JSON.stringify(payload);
+      }
+      const res = await fetch(`${baseUrl}${path}`, init);
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        return {
+          ok: false,
+          printed: false,
+          reachable: false,
+          printers: [],
+          error: json?.error || `Local Print Bridge HTTP ${res.status}`,
+        };
+      }
+      return json || { ok: false };
+    } catch (err) {
+      if (path !== '/health') {
+        _localHttpBridge = null;
+        _localBridgeProbeFailedAt = Date.now();
+      }
+      return {
+        ok: false,
+        printed: false,
+        reachable: false,
+        printers: [],
+        error: err?.message || 'Local Print Bridge Unreachable.',
+      };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  return Object.freeze({
+    transportKind: 'local-http',
+    discover: (options) => requestJson('/discover', 'POST', options && typeof options === 'object' ? options : {}, 15000),
+    probe: (host, port) => requestJson('/probe', 'POST', { host, port }, 6000),
+    printRaw: (host, port, bytes) => requestJson('/print-raw', 'POST', { host, port, bytesBase64: bytesToBase64(bytes) }, 12000),
+    listSystemPrinters: () => requestJson('/system-printers', 'GET', undefined, 5000),
+    printSilent: (html, deviceName) => requestJson('/print-silent', 'POST', { html, ...(deviceName ? { deviceName } : {}) }, 16000),
+  });
+}
+
+function getElectronPreloadLanBridge() {
   if (typeof window === 'undefined') return null;
   const bridge = window.clubCommanderLanPrinter || window.clubCommanderDesktop?.lanPrinter || null;
   if (
@@ -78,6 +164,89 @@ function getDesktopLanBridge() {
     return bridge;
   }
   return null;
+}
+
+function getDesktopLanBridge() {
+  return getElectronPreloadLanBridge() || _localHttpBridge || null;
+}
+
+/**
+ * Probe the origin-locked Club Commander Desktop localhost companion print bridge
+ * (`http://127.0.0.1:18100/health`) so regular web browsers (Chrome / Safari / Edge)
+ * get the same router Star TSP100III discovery, raw TCP 9100 printing, and zero-dialog
+ * silent OS printing whenever Club Commander Desktop v1.1.5+ is running locally.
+ */
+export async function probeLocalPrintBridge(options = {}) {
+  const force = Boolean(options?.force);
+  if (getElectronPreloadLanBridge()) {
+    return { available: true, mode: 'electron' };
+  }
+  if (_localHttpBridge && !force) {
+    return { available: true, mode: 'http' };
+  }
+  if (typeof window === 'undefined' || typeof fetch !== 'function') {
+    return { available: false, mode: 'none' };
+  }
+  if (!force && _localBridgeProbeFailedAt && (Date.now() - _localBridgeProbeFailedAt) < 15000) {
+    return { available: false, mode: 'none' };
+  }
+  if (_localBridgeProbePromise && !force) {
+    return _localBridgeProbePromise;
+  }
+
+  const timeoutMs = Math.max(200, Math.min(4000, Number(options?.timeoutMs) || 800));
+  const run = (async () => {
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    try {
+      const res = await fetch(`${LOCAL_PRINT_BRIDGE_URL}/health`, {
+        method: 'GET',
+        mode: 'cors',
+        cache: 'no-store',
+        ...(ctrl ? { signal: ctrl.signal } : {}),
+      });
+      if (!res.ok) {
+        _localHttpBridge = null;
+        _localBridgeProbeFailedAt = Date.now();
+        return { available: false, mode: 'none' };
+      }
+      const json = await res.json().catch(() => null);
+      if (json?.ok && json?.service === 'club-commander-print-bridge') {
+        _localHttpBridge = createLocalHttpPrintBridge(LOCAL_PRINT_BRIDGE_URL);
+        _localBridgeProbeFailedAt = 0;
+        notifyListeners();
+        return {
+          available: true,
+          mode: 'http',
+          version: typeof json.version === 'string' ? json.version : '',
+        };
+      }
+      _localHttpBridge = null;
+      _localBridgeProbeFailedAt = Date.now();
+      return { available: false, mode: 'none' };
+    } catch {
+      _localHttpBridge = null;
+      _localBridgeProbeFailedAt = Date.now();
+      return { available: false, mode: 'none' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  })();
+
+  _localBridgeProbePromise = run;
+  run.finally(() => {
+    if (_localBridgeProbePromise === run) _localBridgeProbePromise = null;
+  });
+  return run;
+}
+
+/**
+ * Reset cached localhost bridge probe state (primarily for tests / explicit retry).
+ */
+export function resetLocalPrintBridgeState() {
+  _localHttpBridge = null;
+  _localBridgeProbePromise = null;
+  _localBridgeProbeFailedAt = 0;
 }
 
 /**
@@ -161,8 +330,23 @@ export async function printHtmlSilentlyViaDesktop(html, options = {}) {
     }
     if (!deviceName && typeof bridge.listSystemPrinters === 'function') {
       const listed = await listDesktopSystemPrinters();
-      const starOs = listed.printers.find((p) => p?.isStarTsp100);
-      if (starOs?.name) deviceName = starOs.name;
+      if (listed.ok) {
+        const thermalOs =
+          listed.printers.find((p) => p?.isStarTsp100) ||
+          listed.printers.find((p) => p?.isThermalReceiptPrinter === true);
+        if (thermalOs?.name) {
+          deviceName = thermalOs.name;
+        } else {
+          // Never silently dump receipts onto a Brother label printer or office
+          // inkjet just because it happens to be the OS default printer.
+          return {
+            printed: false,
+            fallback: true,
+            skippedNonThermalDefault: true,
+            error: 'No Star TSP100III Or Thermal Receipt Printer Found In OS Printers.',
+          };
+        }
+      }
     }
     const res = await bridge.printSilent(html, deviceName || undefined);
     if (res?.ok && res?.printed) {
@@ -386,10 +570,60 @@ function loadSavedPrinterInfo() {
   if (typeof window === 'undefined' || !window.localStorage) return null;
   try {
     const raw = window.localStorage.getItem(PRINTER_INFO_KEY);
-    return raw ? JSON.parse(raw) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (isExcludedNonPrinterUsbDevice(parsed)) {
+      try { window.localStorage.removeItem(PRINTER_INFO_KEY); } catch { /* ignore */ }
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
+}
+
+/**
+ * Returns true when a USB/Serial descriptor belongs to an ID scanner, barcode
+ * reader, camera, or shipping-label device (such as the E-Seek M280 / M280v2
+ * USB flatbed ID imager, VID 0x28A6) that must NEVER be claimed as a thermal
+ * receipt printer.
+ */
+export function isExcludedNonPrinterUsbDevice(descriptor = {}) {
+  if (!descriptor || typeof descriptor !== 'object') return false;
+  const vendorId = Number(descriptor.vendorId ?? descriptor.usbVendorId);
+  if (Number.isFinite(vendorId) && EXCLUDED_USB_VENDOR_IDS.includes(vendorId)) {
+    return true;
+  }
+  const combined = `${descriptor.manufacturerName || descriptor.manufacturer || ''} ${descriptor.productName || descriptor.name || ''}`.trim();
+  if (combined && NON_PRINTER_DEVICE_RE.test(combined)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Returns true when a paired WebUSB device is an actual thermal receipt printer
+ * (known POS printer vendor ID, USB Printer Class 7 interface, or thermal printer
+ * model name) and NOT an excluded scanner/camera/label device.
+ */
+export function isThermalPrinterUsbDevice(device) {
+  if (!device || typeof device !== 'object') return false;
+  if (isExcludedNonPrinterUsbDevice(device)) return false;
+  const vendorId = Number(device.vendorId ?? device.usbVendorId);
+  if (Number.isFinite(vendorId) && SUPPORTED_PRINTER_VENDOR_IDS.has(vendorId)) {
+    return true;
+  }
+  const configs = Array.isArray(device.configurations) ? device.configurations : [];
+  const activeConfig = device.configuration || configs[0] || null;
+  const interfaces = Array.isArray(activeConfig?.interfaces) ? activeConfig.interfaces : [];
+  for (const iface of interfaces) {
+    const alts = Array.isArray(iface?.alternates) ? iface.alternates : [iface?.alternate].filter(Boolean);
+    if (alts.some((alt) => alt?.interfaceClass === 7)) {
+      return true;
+    }
+  }
+  const combined = `${device.manufacturerName || ''} ${device.productName || ''}`.trim();
+  return /\b(star|tsp\s*100|tsp\s*143|epson|bixolon|citizen|receipt|thermal|pos\s*printer)\b/i.test(combined);
 }
 
 /* ─── Printer Identification (Star TSP100III & POS Registry) ────────────── */
@@ -1197,7 +1431,7 @@ function bindUsbHotplugListeners() {
   });
 
   navigator.usb.addEventListener('connect', (event) => {
-    if (!isThermalPrinterConnected() && event?.device) {
+    if (!isThermalPrinterConnected() && event?.device && isThermalPrinterUsbDevice(event.device)) {
       openUsbDevice(event.device).catch(() => {});
     }
   });
@@ -1249,6 +1483,12 @@ function findUsbPrinterInterface(device) {
 
 async function openUsbDevice(device) {
   if (!device) return { connected: false, error: 'No USB Printer Selected.' };
+  if (isExcludedNonPrinterUsbDevice(device)) {
+    return {
+      connected: false,
+      error: 'Selected USB Device Is An ID Scanner Or Non-Receipt Device, Not A Thermal Receipt Printer.',
+    };
+  }
   bindUsbHotplugListeners();
 
   if (!device.opened) {
@@ -1477,7 +1717,10 @@ export async function tryReconnectThermalPrinter() {
 
   const run = (async () => {
     try {
-      // 0. Check saved or router-discovered LAN Star TSP100III via Club Commander Desktop
+      // 0. Check Electron Desktop preload or Localhost Companion Print Bridge (127.0.0.1:18100)
+      if (!isDesktopLanPrintingAvailable()) {
+        await probeLocalPrintBridge();
+      }
       if (isDesktopLanPrintingAvailable()) {
         const savedLan = getSavedLanPrinter();
         if (savedLan?.host) {
@@ -1501,10 +1744,13 @@ export async function tryReconnectThermalPrinter() {
         }
       }
 
-      // 1. Check previously authorized WebUSB printers (Star TSP100III prioritized)
+      // 1. Check previously authorized WebUSB thermal printers (excluding ID scanners like E-Seek M280v2)
       if (typeof navigator !== 'undefined' && navigator.usb && typeof navigator.usb.getDevices === 'function') {
-        const devices = await navigator.usb.getDevices();
-        if (Array.isArray(devices) && devices.length > 0) {
+        const rawDevices = await navigator.usb.getDevices();
+        const devices = Array.isArray(rawDevices)
+          ? rawDevices.filter((dev) => isThermalPrinterUsbDevice(dev))
+          : [];
+        if (devices.length > 0) {
           const saved = loadSavedPrinterInfo();
           const sorted = [...devices].sort((a, b) => {
             const score = (d) => {
@@ -1524,10 +1770,13 @@ export async function tryReconnectThermalPrinter() {
         }
       }
 
-      // 2. Check previously authorized WebSerial thermal printers
+      // 2. Check previously authorized WebSerial thermal printers (excluding ID scanners)
       if (typeof navigator !== 'undefined' && navigator.serial && typeof navigator.serial.getPorts === 'function') {
-        const ports = await navigator.serial.getPorts();
-        if (Array.isArray(ports) && ports.length > 0) {
+        const rawPorts = await navigator.serial.getPorts();
+        const ports = Array.isArray(rawPorts)
+          ? rawPorts.filter((p) => !isExcludedNonPrinterUsbDevice(typeof p?.getInfo === 'function' ? p.getInfo() : {}))
+          : [];
+        if (ports.length > 0) {
           const saved = loadSavedPrinterInfo();
           const port = ports.find((p) => {
             const info = typeof p.getInfo === 'function' ? p.getInfo() : {};
@@ -1580,6 +1829,9 @@ export async function tryReconnectThermalPrinter() {
  */
 export async function connectThermalPrinter(options = {}) {
   const transport = options.transport || 'auto';
+  if (!isDesktopLanPrintingAvailable() && (transport === 'auto' || transport === 'lan')) {
+    await probeLocalPrintBridge({ force: true });
+  }
   const hasDesktopLan = isDesktopLanPrintingAvailable();
   const hasUsb = typeof navigator !== 'undefined' && Boolean(navigator.usb && typeof navigator.usb.requestDevice === 'function');
   const hasSerial = typeof navigator !== 'undefined' && Boolean(navigator.serial && typeof navigator.serial.requestPort === 'function');
