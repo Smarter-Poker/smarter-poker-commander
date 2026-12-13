@@ -1,6 +1,8 @@
 import { runPreludeInbound, normalizeSmsPhone, guardSnapshot, isActiveSmsEntry } from '../../../../src/lib/commander/preludeInbound';
 import { checkPlayerSelfExclusion } from '../../../../src/lib/commander/selfExclusionGuard';
 import { WAITLIST_FULL_MESSAGE } from '../../../../src/lib/commander/venueSettings';
+import { readCashWaitlistContext } from '../../../../src/lib/commander/cashWaitlistAdmission';
+import { isCashGame } from '../../../../src/lib/commander/cashWaitlist';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 const reply = text => ({ reply: text });
 const changedReply = text => ({ reply: text, changed: true });
@@ -262,23 +264,17 @@ export async function processInbound({ supabase, venueId, fromPhone, bodyText })
         }
       }
 
-      let gamesQuery = supabase
-        .from('commander_games')
-        .select('id, venue_id, game_type, stakes, status')
-        .in('status', ['running', 'waiting'])
-        .limit(50);
-
-      if (resolvedVenueId) {
-        gamesQuery = gamesQuery.eq('venue_id', resolvedVenueId);
-      }
-
-      const { data: activeGames, error: gamesErr } = await gamesQuery;
-      if (gamesErr) {
-        console.warn('[prelude-inbound] Active games lookup error:', gamesErr.message);
+      let context;
+      try { context = await readCashWaitlistContext(supabase,resolvedVenueId); }
+      catch(error) {
+        console.warn('[prelude-inbound] Cash game lookup failed:',error?.code || 'database_error');
         throw new Error('Waitlist Command Failed');
       }
-
-      const games = activeGames || [];
+      const byTable = new Map(context.tables.map(table=>[String(table.id),table]));
+      // Filter before matching, so an earlier same-stakes tournament cannot
+      // mask a valid cash game. The RPC rechecks the linked table atomically.
+      const games = context.games.filter(game=>['running','waiting'].includes(game.status)
+        && isCashGame(game,byTable.get(String(game.table_id))));
       const matchedGame = matchActiveGame(games, cmd.rawGame);
 
       if (!matchedGame) {
@@ -299,7 +295,7 @@ export async function processInbound({ supabase, venueId, fromPhone, bodyText })
 
       const alreadyOnSame = matchedEntries.find(
         (row) =>
-          String(row.venue_id) === String(matchedGame.venue_id) &&
+          String(row.venue_id) === String(resolvedVenueId) &&
           String(row.game_type || '').toLowerCase() === String(matchedGame.game_type || '').toLowerCase() &&
           normalizeStakes(row.stakes) === normalizeStakes(matchedGame.stakes)
       );
@@ -325,7 +321,7 @@ export async function processInbound({ supabase, venueId, fromPhone, bodyText })
           () => supabase
             .from('commander_members')
             .select('id, phone')
-            .eq('venue_id', matchedGame.venue_id),
+            .eq('venue_id', resolvedVenueId),
           { maxRows: 100000 }
         ));
       } catch (roomMembersErr) {
@@ -334,7 +330,7 @@ export async function processInbound({ supabase, venueId, fromPhone, bodyText })
       }
       const roomMember = (roomMembers || []).find((m) => normalizeSmsPhone(m.phone) === fromPhone) || null;
       const excl = await checkPlayerSelfExclusion(supabase, {
-        venueId: matchedGame.venue_id,
+        venueId: resolvedVenueId,
         memberId: roomMember?.id || null,
         playerPhone: fromPhone,
       });
