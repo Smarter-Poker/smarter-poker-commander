@@ -15,6 +15,7 @@ import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { memberRowFor } from '../../../../src/lib/commander/memberPrivacy';
+import { buildMemberDigitalPassUrl } from '../../../../src/lib/commander/memberPassToken';
 import { recordStaffAction } from '../../../../src/lib/commander/staffAudit';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -163,11 +164,21 @@ export default async function handler(req, res) {
     }
 
     const sb = getSupabase();
-    const { data: member, error: memberErr } = await sb
+    let { data: member, error: memberErr } = await sb
       .from('commander_members')
-      .select('id, venue_id, first_name, last_name, email, phone, user_id, photo_url, date_of_birth, membership_status, notes, member_number, membership_tier, membership_expires')
+      .select('id, venue_id, first_name, last_name, email, phone, user_id, photo_url, date_of_birth, membership_status, notes, member_number, membership_tier, membership_expires, card_version')
       .eq('id', id)
       .maybeSingle();
+
+    if (memberErr && String(memberErr.code || '') === '42703') {
+      const retry = await sb
+        .from('commander_members')
+        .select('id, venue_id, first_name, last_name, email, phone, user_id, photo_url, date_of_birth, membership_status, notes, member_number, membership_tier, membership_expires')
+        .eq('id', id)
+        .maybeSingle();
+      member = retry.data;
+      memberErr = retry.error;
+    }
 
     if (memberErr) {
       console.warn('[members/[id]/resend-invite] member lookup error:', memberErr.message || 'unknown');
@@ -275,6 +286,8 @@ export default async function handler(req, res) {
     const venueName = venue?.name || 'Club Commander';
     const firstName = String(member.first_name || '').trim() || 'Player';
 
+    const digitalPassUrl = buildMemberDigitalPassUrl(member) || '';
+
     const dispatchEmail = async (params) => {
       const rl = await checkMemberEmailRateLimit(sb, member.id);
       if (!rl.allowed) {
@@ -283,7 +296,7 @@ export default async function handler(req, res) {
       return sendMemberClubEmail(params);
     };
 
-    const dispatchSms = async ({ userId, mode, clubUrl, inviteUrl }) => {
+    const dispatchSms = async ({ userId, mode, clubUrl, inviteUrl, digitalPassUrl: passUrl = '' }) => {
       if (!sendSms) {
         return { sent: false, reason: 'skipped_by_staff' };
       }
@@ -302,6 +315,7 @@ export default async function handler(req, res) {
         mode,
         clubUrl,
         inviteUrl,
+        digitalPassUrl: passUrl,
       });
     };
 
@@ -436,6 +450,7 @@ export default async function handler(req, res) {
           ? `${HUB_BASE_URL}/hub/social-pages/${encodeURIComponent(clubConn.socialPageSlug)}`
           : `${HUB_BASE_URL}/hub/social-pages?tab=following`;
 
+      const connectedPassUrl = buildMemberDigitalPassUrl(updatedMember) || digitalPassUrl;
       const [emailRes, smsRes] = await Promise.all([
         dispatchEmail({
           email: trimmedEmail,
@@ -445,12 +460,14 @@ export default async function handler(req, res) {
           venueState: venue?.state || '',
           mode: 'connected',
           clubUrl,
+          digitalPassUrl: connectedPassUrl,
           profileEditUrl: `${HUB_BASE_URL}/hub/profile-edit`,
         }),
         dispatchSms({
           userId: existingUser.id,
           mode: 'connected',
           clubUrl,
+          digitalPassUrl: connectedPassUrl,
         }),
       ]);
 
@@ -545,12 +562,14 @@ export default async function handler(req, res) {
         venueState: venue?.state || '',
         mode: 'invite',
         inviteUrl: invite.inviteUrl,
+        digitalPassUrl,
         profileEditUrl: `${HUB_BASE_URL}/hub/profile-edit`,
       }),
       dispatchSms({
         userId: null,
         mode: 'invite',
         inviteUrl: invite.inviteUrl,
+        digitalPassUrl,
       }),
     ]);
 

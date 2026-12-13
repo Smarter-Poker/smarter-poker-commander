@@ -283,7 +283,9 @@ describe('2. /commander/tables Bundle Split & TablesSecondaryDrawers', () => {
     expect(tablesSrc).not.toMatch(/^import .*TestDataFilter/m);
     expect(tablesSrc).not.toMatch(/^import .*TableMaintenanceModal/m);
     expect(tablesSrc).toContain('<TablesSecondaryDrawers');
-    expect(tablesSrc).toContain('Maintenance Log');
+    expect(tablesSrc).toContain('Table Advisor');
+    expect(tablesSrc).toContain('Pit Tools');
+    expect(tablesSrc).not.toContain('Maintenance Log');
 
     const drawersSrc = readSrc('src/components/commander/tables/TablesSecondaryDrawers.jsx');
     expect(drawersSrc).toContain("window.addEventListener('online'");
@@ -452,9 +454,6 @@ describe('4. Floor Map Touch/Undo/Redo/Templates & Pit Boss Wallboard', () => {
     expect(floorSrc).toContain('handleUndo');
     expect(floorSrc).toContain('handleRedo');
     expect(floorSrc).toContain("k === 'z' && !e.shiftKey");
-    expect(floorSrc).toContain('/api/commander/floor/presets?kind=floor_layout');
-    expect(floorSrc).toContain('Save Current Layout As Template');
-    expect(floorSrc).toContain('/commander/displays/floor-wallboard');
     expect(floorSrc).toContain('data-maintenance-badge=""');
     expect(floorSrc).toContain("entities: ['tables', 'games', 'floor_calls', 'dealers', 'waitlist']");
     expect(MAINTENANCE_CATEGORY_OPTIONS).toHaveLength(7);

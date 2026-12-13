@@ -34,7 +34,12 @@ import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { hasRole, CASHIER_VIEW_ROLES, ID_DOCUMENT_VIEW_ROLES, PRINT_QUEUE_ROLES, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
-import { isIsoDateInPast } from '../../../src/lib/commander/idSecurityConfig';
+import {
+  DEFAULT_ID_SECURITY,
+  normalizeIdSecurityConfig,
+  readIdSecurityFromSettings,
+  isIsoDateInPast,
+} from '../../../src/lib/commander/idSecurityConfig';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import { SatinButton, SatinChip, SatinDialog } from '../../../src/components/commander/shared/Satin';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
@@ -383,7 +388,7 @@ function MemberProfileView({ id, staffSession }) {
   const [loadingIdImages, setLoadingIdImages] = useState(false);
   const [uploadingIdImages, setUploadingIdImages] = useState(false);
   const [idImagesError, setIdImagesError] = useState('');
-  const [idImageSides, setIdImageSides] = useState({ front: false, back: false });
+  const [idImageSides, setIdImageSides] = useState({ front: false, back: false, waiver: false });
   const [idImagesReloadKey, setIdImagesReloadKey] = useState(0);
   const [showIdCapture, setShowIdCapture] = useState(false);
   const [showIdViewPin, setShowIdViewPin] = useState(false);
@@ -391,9 +396,10 @@ function MemberProfileView({ id, staffSession }) {
   const [idViewPinError, setIdViewPinError] = useState('');
   const [idViewPinLoading, setIdViewPinLoading] = useState(false);
   const [idViewSecondsLeft, setIdViewSecondsLeft] = useState(0);
-  const [showRescanConfirm, setShowRescanConfirm] = useState(false);
+  const [requireFrontAndBack, setRequireFrontAndBack] = useState(DEFAULT_ID_SECURITY.require_front_and_back !== false);
   const frontIdCanvasRef = useRef(null);
   const backIdCanvasRef = useRef(null);
+  const waiverIdCanvasRef = useRef(null);
   const idViewTokenRef = useRef(null);
   const idViewVerifierRef = useRef('');
   const idViewTtlRef = useRef(ID_VIEW_AUTO_HIDE_SECONDS);
@@ -402,7 +408,8 @@ function MemberProfileView({ id, staffSession }) {
   const collapseIdImageCanvases = useCallback(() => {
     collapseCanvas(frontIdCanvasRef.current);
     collapseCanvas(backIdCanvasRef.current);
-    setIdImageSides({ front: false, back: false });
+    collapseCanvas(waiverIdCanvasRef.current);
+    setIdImageSides({ front: false, back: false, waiver: false });
   }, []);
 
   const clearIdImageViewer = useCallback(() => {
@@ -425,6 +432,7 @@ function MemberProfileView({ id, staffSession }) {
       idViewVerifierRef.current = '';
       collapseCanvas(frontIdCanvasRef.current);
       collapseCanvas(backIdCanvasRef.current);
+      collapseCanvas(waiverIdCanvasRef.current);
     };
   }, []);
 
@@ -432,7 +440,6 @@ function MemberProfileView({ id, staffSession }) {
   useEffect(() => {
     clearIdImageViewer();
     setShowIdCapture(false);
-    setShowRescanConfirm(false);
     setIdImagesError('');
   }, [id, clearIdImageViewer]);
 
@@ -546,6 +553,10 @@ function MemberProfileView({ id, staffSession }) {
       if (Number.isInteger(serverThreshold) && serverThreshold >= 15 && serverThreshold <= 14400) {
         setManagerThresholdMinutes(serverThreshold);
       }
+      if (apiData(profile.json).id_security) {
+        const normalizedPolicy = normalizeIdSecurityConfig(apiData(profile.json).id_security);
+        setRequireFrontAndBack(normalizedPolicy.require_front_and_back !== false);
+      }
 
       const errors = {};
       const rows = (feed, tabId, field, label) => {
@@ -629,8 +640,10 @@ function MemberProfileView({ id, staffSession }) {
   activeMemberIdRef.current = activeMemberId;
   const activeFrontIdPath = member?.id_front_storage_path || null;
   const activeBackIdPath = member?.id_back_storage_path || null;
+  const activeWaiverPath = member?.waiver_signature_storage_path || null;
   const activeHasFrontId = Boolean(activeFrontIdPath || member?.has_id_front);
   const activeHasBackId = Boolean(activeBackIdPath || member?.has_id_back);
+  const activeHasWaiver = Boolean(activeWaiverPath || member?.has_waiver_signature);
   const activeIdCapturedAt = member?.id_images_captured_at || null;
   const viewerDisplayName = staffSession?.display_name || staffSession?.name || 'Authorized Supervisor';
 
@@ -751,11 +764,21 @@ function MemberProfileView({ id, staffSession }) {
     setIdViewPinError('');
     setIdImagesError('');
     if (activeHasFrontId || activeHasBackId || activeIdCapturedAt) {
-      setShowRescanConfirm(true);
+      requestConfirm(
+        'Replace Existing Stored ID Images?',
+        () => {
+          setShowIdCapture(true);
+        },
+        {
+          confirmLabel: 'Confirm Replace',
+          cancelLabel: 'Cancel',
+          variant: 'warning',
+        },
+      );
       return;
     }
     setShowIdCapture(true);
-  }, [canCaptureClubIdImages, activeHasFrontId, activeHasBackId, activeIdCapturedAt]);
+  }, [canCaptureClubIdImages, activeHasFrontId, activeHasBackId, activeIdCapturedAt, requestConfirm]);
 
   // Fetch and render private Club ID Images onto ephemeral watermarked canvases via createImageBitmap
   // (zero object URLs, zero download links) and collapse canvases on hide/unmount/tab change.
@@ -769,6 +792,7 @@ function MemberProfileView({ id, staffSession }) {
 
     const frontCanvas = frontIdCanvasRef.current;
     const backCanvas = backIdCanvasRef.current;
+    const waiverCanvas = waiverIdCanvasRef.current;
     const controller = new AbortController();
     const activeVerifier = idViewVerifierRef.current || viewerDisplayName;
     let active = true;
@@ -776,10 +800,12 @@ function MemberProfileView({ id, staffSession }) {
     setIdImagesError('');
     collapseCanvas(frontCanvas);
     collapseCanvas(backCanvas);
+    collapseCanvas(waiverCanvas);
 
     const sidesToFetch = [];
-    if (activeFrontIdPath || (!activeBackIdPath && activeIdCapturedAt)) sidesToFetch.push('front');
-    if (activeBackIdPath || (!activeFrontIdPath && activeIdCapturedAt)) sidesToFetch.push('back');
+    if (activeHasFrontId || (!activeHasBackId && !activeHasWaiver && activeIdCapturedAt)) sidesToFetch.push('front');
+    if (activeHasBackId || (!activeHasFrontId && !activeHasWaiver && activeIdCapturedAt)) sidesToFetch.push('back');
+    if (activeHasWaiver) sidesToFetch.push('waiver');
     if (sidesToFetch.length === 0) sidesToFetch.push('front', 'back');
 
     const paintSide = async (side) => {
@@ -807,13 +833,32 @@ function MemberProfileView({ id, staffSession }) {
       const bitmap = await createImageBitmap(blob);
       try {
         if (!active) return { ok: false };
-        const canvas = side === 'front' ? frontIdCanvasRef.current : backIdCanvasRef.current;
+        const canvas = side === 'front'
+          ? frontIdCanvasRef.current
+          : side === 'back'
+            ? backIdCanvasRef.current
+            : waiverIdCanvasRef.current;
         if (!canvas) return { ok: false };
-        canvas.width = bitmap.width;
-        canvas.height = bitmap.height;
+        const dpr = typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
+          ? Math.min(2, Math.max(1, window.devicePixelRatio))
+          : 1;
+        const scaleFactor = Math.min(bitmap.width, bitmap.height) < 600 ? dpr : 1;
+        canvas.width = Math.max(1, Math.round(bitmap.width * scaleFactor));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scaleFactor));
         const ctx = canvas.getContext('2d');
         if (!ctx) return { ok: false };
-        ctx.drawImage(bitmap, 0, 0);
+        if (side === 'waiver') {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        if (scaleFactor !== 1) {
+          ctx.save();
+          ctx.scale(scaleFactor, scaleFactor);
+          ctx.drawImage(bitmap, 0, 0);
+          ctx.restore();
+        } else {
+          ctx.drawImage(bitmap, 0, 0);
+        }
         drawIdImageWatermark(ctx, canvas.width, canvas.height, activeVerifier);
         return { ok: true };
       } finally {
@@ -824,7 +869,7 @@ function MemberProfileView({ id, staffSession }) {
     Promise.all(sidesToFetch.map(async (side) => [side, await paintSide(side)]))
       .then((entries) => {
         if (!active) return;
-        const loaded = { front: false, back: false };
+        const loaded = { front: false, back: false, waiver: false };
         let firstError = '';
         let unauthorized = false;
         for (const [side, outcome] of entries) {
@@ -834,7 +879,7 @@ function MemberProfileView({ id, staffSession }) {
             if (outcome.error && !firstError) firstError = outcome.error;
           }
         }
-        if (unauthorized && !loaded.front && !loaded.back) {
+        if (unauthorized && !loaded.front && !loaded.back && !loaded.waiver) {
           clearIdImageViewer();
           setIdImagesError(firstError || 'Owner Or Supervisor PIN Required To View ID Images.');
           return;
@@ -842,7 +887,7 @@ function MemberProfileView({ id, staffSession }) {
         setIdImageSides(loaded);
         if (firstError) {
           setIdImagesError(firstError);
-        } else if (!loaded.front && !loaded.back) {
+        } else if (!loaded.front && !loaded.back && !loaded.waiver) {
           setIdImagesError('No Club ID Images Found On File.');
         }
       })
@@ -859,8 +904,10 @@ function MemberProfileView({ id, staffSession }) {
       controller.abort();
       collapseCanvas(frontCanvas);
       collapseCanvas(backCanvas);
+      collapseCanvas(waiverCanvas);
       collapseCanvas(frontIdCanvasRef.current);
       collapseCanvas(backIdCanvasRef.current);
+      collapseCanvas(waiverIdCanvasRef.current);
     };
   }, [
     showIdImages,
@@ -869,6 +916,10 @@ function MemberProfileView({ id, staffSession }) {
     activeMemberId,
     activeFrontIdPath,
     activeBackIdPath,
+    activeWaiverPath,
+    activeHasFrontId,
+    activeHasBackId,
+    activeHasWaiver,
     activeIdCapturedAt,
     idImagesReloadKey,
     viewerDisplayName,
@@ -876,64 +927,147 @@ function MemberProfileView({ id, staffSession }) {
     clearIdImageViewer,
   ]);
 
-  const handleIdCaptureComplete = useCallback(async ({ idImages }) => {
-    if (!member?.id) return;
+  const handleIdCaptureComplete = useCallback(async ({ fields = null, idImages = null, portraitPhotoUrl = null } = {}) => {
+    const targetMemberId = member?.id;
+    if (!targetMemberId) return;
     if (!idImages || (!idImages.front && !idImages.back)) {
       setIdImagesError('No ID Images Were Captured. Please Try Again.');
       return;
     }
+
+    const cleanText = (val) => (typeof val === 'string' && val.trim() ? val.trim() : '');
+    const cleanDate = (val) => {
+      const s = cleanText(val).slice(0, 10);
+      return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+    };
+
+    const decodedFields = fields && typeof fields === 'object' ? fields : {};
+    const metadataPatch = {};
+
+    const nextExpiry = cleanDate(decodedFields.id_expiry);
+    const currentExpiry = cleanDate(member.id_expiry);
+    if (
+      nextExpiry
+      && !isIsoDateInPast(nextExpiry)
+      && (!currentExpiry || isIsoDateInPast(currentExpiry) || nextExpiry > currentExpiry)
+    ) {
+      metadataPatch.id_expiry = nextExpiry;
+    }
+    if (!cleanText(member.id_state)) {
+      const nextState = cleanText(decodedFields.id_state);
+      if (nextState) metadataPatch.id_state = nextState;
+    }
+    if (!cleanText(member.id_type)) {
+      const nextType = cleanText(decodedFields.id_type);
+      if (nextType) metadataPatch.id_type = nextType;
+    }
+    if (!cleanDate(member.date_of_birth)) {
+      const nextDob = cleanDate(decodedFields.date_of_birth);
+      if (nextDob) metadataPatch.date_of_birth = nextDob;
+    }
+    if (!cleanText(member.photo_url) && typeof portraitPhotoUrl === 'string' && portraitPhotoUrl.trim()) {
+      metadataPatch.photo_url = portraitPhotoUrl.trim();
+    }
+    const hasMaskedField = member.id_number_masked !== undefined;
+    const isIdNumberMissing = hasMaskedField
+      ? (!cleanText(member.id_number) && !cleanText(member.id_number_masked))
+      : (!cleanText(member.id_number) && !member.has_id_on_file);
+    if (isIdNumberMissing) {
+      const nextIdNumber = cleanText(decodedFields.id_number);
+      if (nextIdNumber) metadataPatch.id_number = nextIdNumber;
+    }
+    const hasMetadataPatch = Object.keys(metadataPatch).length > 0;
+
     setUploadingIdImages(true);
     setIdImagesError('');
     try {
       const res = await commanderFetch(
-        `/api/commander/members/${encodeURIComponent(member.id)}/id-images`,
+        `/api/commander/members/${encodeURIComponent(targetMemberId)}/id-images`,
         {
           method: 'POST',
           body: JSON.stringify(idImages),
         },
       );
       const json = await readJson(res);
+      if (!mounted.current || activeMemberIdRef.current !== targetMemberId) return;
       if (!res.ok || !json?.success) {
         setIdImagesError(extractErrText(json, `Failed To Save Club ID Images (${res.status})`));
         return;
       }
       const payload = apiData(json);
       const metaSource = payload.member && typeof payload.member === 'object' ? payload.member : payload;
-      setMember((prev) => {
-        if (!prev) return prev;
-        const next = { ...prev };
-        if (metaSource.id_front_storage_path !== undefined) {
-          next.id_front_storage_path = metaSource.id_front_storage_path;
+      const imageMetaPatch = {};
+      if (metaSource.id_front_storage_path !== undefined) {
+        imageMetaPatch.id_front_storage_path = metaSource.id_front_storage_path;
+      }
+      if (metaSource.id_back_storage_path !== undefined) {
+        imageMetaPatch.id_back_storage_path = metaSource.id_back_storage_path;
+      }
+      if (metaSource.waiver_signature_storage_path !== undefined) {
+        imageMetaPatch.waiver_signature_storage_path = metaSource.waiver_signature_storage_path;
+      }
+      if (metaSource.id_images_captured_at !== undefined) {
+        imageMetaPatch.id_images_captured_at = metaSource.id_images_captured_at;
+      }
+      if (metaSource.has_front !== undefined) {
+        imageMetaPatch.has_id_front = Boolean(metaSource.has_front);
+      }
+      if (metaSource.has_back !== undefined) {
+        imageMetaPatch.has_id_back = Boolean(metaSource.has_back);
+      }
+      if (metaSource.has_waiver !== undefined) {
+        imageMetaPatch.has_waiver_signature = Boolean(metaSource.has_waiver);
+      }
+      if (metaSource.has_front || metaSource.has_back) {
+        imageMetaPatch.has_id_on_file = true;
+      }
+
+      let updatedDetailsPatch = {};
+      let detailsWarning = '';
+      if (hasMetadataPatch) {
+        try {
+          const putRes = await commanderFetch(`/api/commander/members/${encodeURIComponent(targetMemberId)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(metadataPatch),
+          });
+          const putJson = await readJson(putRes);
+          if (!mounted.current || activeMemberIdRef.current !== targetMemberId) return;
+          if (putRes.ok && putJson?.success) {
+            const putMember = apiData(putJson).member;
+            updatedDetailsPatch = putMember && typeof putMember === 'object'
+              ? putMember
+              : metadataPatch;
+          } else {
+            detailsWarning = extractErrText(putJson, `Update Failed (${putRes.status})`);
+          }
+        } catch (putErr) {
+          detailsWarning = putErr?.message || 'Network Error';
         }
-        if (metaSource.id_back_storage_path !== undefined) {
-          next.id_back_storage_path = metaSource.id_back_storage_path;
-        }
-        if (metaSource.id_images_captured_at !== undefined) {
-          next.id_images_captured_at = metaSource.id_images_captured_at;
-        }
-        if (metaSource.has_front !== undefined) {
-          next.has_id_front = Boolean(metaSource.has_front);
-        }
-        if (metaSource.has_back !== undefined) {
-          next.has_id_back = Boolean(metaSource.has_back);
-        }
-        if (metaSource.has_waiver !== undefined) {
-          next.has_waiver_signature = Boolean(metaSource.has_waiver);
-        }
-        if (metaSource.has_front || metaSource.has_back) {
-          next.has_id_on_file = true;
-        }
-        return next;
-      });
-      setToast({ type: 'success', text: 'ID Images Saved To Club Database' });
+      }
+
+      if (!mounted.current || activeMemberIdRef.current !== targetMemberId) return;
+      setMember((prev) => (prev ? { ...prev, ...updatedDetailsPatch, ...imageMetaPatch } : prev));
+      if (detailsWarning) {
+        const warnMsg = `Club ID Images Saved, But Missing Details Could Not Be Updated (${detailsWarning})`;
+        setIdImagesError(warnMsg);
+        setToast({ type: 'error', text: warnMsg });
+      } else {
+        setToast({
+          type: 'success',
+          text: hasMetadataPatch ? 'ID Images & Details Saved To Club Database' : 'ID Images Saved To Club Database',
+        });
+      }
       if (showIdImages) {
         setIdImagesReloadKey((k) => k + 1);
       }
       broadcastChange('members');
     } catch (err) {
-      setIdImagesError(err?.message || 'Failed To Save Club ID Images.');
+      if (mounted.current && activeMemberIdRef.current === targetMemberId) {
+        setIdImagesError(err?.message || 'Failed To Save Club ID Images.');
+      }
     } finally {
-      setUploadingIdImages(false);
+      if (mounted.current) setUploadingIdImages(false);
     }
   }, [member, showIdImages]);
 
@@ -1318,6 +1452,8 @@ function MemberProfileView({ id, staffSession }) {
           .then((json) => {
             if (active && json?.data) {
               setCardPrintPrefs(mod.hydrateMemberCardPrefsFromSettings(json.data));
+              const normalizedIdSec = readIdSecurityFromSettings(json.data);
+              setRequireFrontAndBack(normalizedIdSec.require_front_and_back !== false);
             }
           })
           .catch(() => {});
@@ -1672,17 +1808,20 @@ function MemberProfileView({ id, staffSession }) {
     : 'Permanent';
   const hasFrontIdImage = Boolean(m?.id_front_storage_path || m?.has_id_front);
   const hasBackIdImage = Boolean(m?.id_back_storage_path || m?.has_id_back);
-  const hasAnyIdImages = Boolean(hasFrontIdImage || hasBackIdImage || m?.id_images_captured_at);
+  const hasWaiverImage = Boolean(m?.waiver_signature_storage_path || m?.has_waiver_signature);
+  const hasIdCardImages = Boolean(hasFrontIdImage || hasBackIdImage || m?.id_images_captured_at);
+  const hasAnyIdImages = Boolean(hasIdCardImages || hasWaiverImage);
   const isMemberIdExpired = Boolean(m?.id_expiry && isIsoDateInPast(String(m.id_expiry).slice(0, 10)));
   const isPassportMember = String(m?.id_type || '').toLowerCase() === 'passport';
   const isMissingRequiredIdImages = Boolean(
-    m && canViewClubIdImages && (
-      isPassportMember ? !hasFrontIdImage : (!hasFrontIdImage || !hasBackIdImage)
-    )
+    m
+    && requireFrontAndBack
+    && (canCaptureClubIdImages || canViewClubIdImages)
+    && (isPassportMember ? !hasFrontIdImage : (!hasFrontIdImage || !hasBackIdImage))
   );
   const displayIdNumber = canViewClubIdImages
     ? (m?.id_number || m?.id_number_masked || (m?.has_id_on_file ? 'ID On File' : null))
-    : (m?.id_number_masked || ((m?.has_id_on_file || hasAnyIdImages) ? 'ID On File' : null));
+    : (m?.id_number_masked || ((m?.has_id_on_file || hasIdCardImages) ? 'ID On File' : null));
   const idImagesStatusLabel = hasFrontIdImage && hasBackIdImage
     ? 'Front & Back On File'
     : hasFrontIdImage
@@ -1691,7 +1830,9 @@ function MemberProfileView({ id, staffSession }) {
         ? 'Back On File'
         : m?.id_images_captured_at
           ? 'ID Images On File'
-          : 'No ID Images On File';
+          : hasWaiverImage
+            ? 'Waiver On File'
+            : 'No ID Images On File';
 
   return (
     <CommanderLayout title={memberName || 'Member'} backHref="/commander/members">
@@ -2513,7 +2654,6 @@ function MemberProfileView({ id, staffSession }) {
                               disabled={loadingIdImages || uploadingIdImages}
                               onClick={() => {
                                 setIdImagesError('');
-                                setShowRescanConfirm(false);
                                 if (showIdImages) {
                                   clearIdImageViewer();
                                 } else {
@@ -2546,42 +2686,6 @@ function MemberProfileView({ id, staffSession }) {
                             </SatinButton>
                           )}
                         </div>
-
-                        {showRescanConfirm && (
-                          <div
-                            data-testid="profile-rescan-confirm"
-                            className="p-3 bg-[#040D18] border border-[#445E77] rounded-lg space-y-2.5"
-                          >
-                            <div className="flex items-center gap-2 text-xs font-medium text-[#F2F7FF]">
-                              <AlertTriangle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
-                              <span>Replace Existing Stored ID Images?</span>
-                            </div>
-                            <div className="flex gap-2">
-                              <SatinButton
-                                type="button"
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => setShowRescanConfirm(false)}
-                                className="flex-1 text-xs"
-                              >
-                                Cancel
-                              </SatinButton>
-                              <SatinButton
-                                type="button"
-                                variant="primary"
-                                size="sm"
-                                data-testid="profile-rescan-confirm-button"
-                                onClick={() => {
-                                  setShowRescanConfirm(false);
-                                  setShowIdCapture(true);
-                                }}
-                                className="flex-1 text-xs"
-                              >
-                                Confirm Replace
-                              </SatinButton>
-                            </div>
-                          </div>
-                        )}
 
                         {canViewClubIdImages && showIdViewPin && !showIdImages && (
                           <div
@@ -2675,6 +2779,16 @@ function MemberProfileView({ id, staffSession }) {
                               <p className="text-[11px] font-medium text-[#BDD0E2]">Back Of ID</p>
                               <div className="rounded-lg overflow-hidden bg-black border border-[#445E77] p-1">
                                 <canvas ref={backIdCanvasRef} className="w-full h-auto block rounded" />
+                              </div>
+                            </div>
+                            <div className={idImageSides.waiver ? 'space-y-1' : 'hidden'}>
+                              <p className="text-[11px] font-medium text-[#BDD0E2]">Signed Club Waiver</p>
+                              <div className="rounded-lg overflow-hidden bg-black border border-[#445E77] p-1">
+                                <canvas
+                                  ref={waiverIdCanvasRef}
+                                  data-testid="profile-waiver-canvas"
+                                  className="w-full h-auto block rounded"
+                                />
                               </div>
                             </div>
                           </div>

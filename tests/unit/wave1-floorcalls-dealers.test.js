@@ -565,11 +565,12 @@ describe('Wave 1D UI Page Regression Contracts', () => {
     expect(src).toContain('isDealerCertifiedForGame');
   });
 
-  it('pages/commander/floor-calls.js wraps useCommanderSync safely and renders priority filters & Cancel/Release', () => {
+  it('pages/commander/floor-calls.js wraps useCommanderSync safely and renders Clear Floor Call & Release', () => {
     const src = readFileSync(join(ROOT, 'pages/commander/floor-calls.js'), 'utf8');
     expect(src).toContain('useCommanderSync(venueId, () => fetchCalls()');
     expect(src).toContain('signal instanceof AbortSignal');
-    expect(src).toContain('setPriorityFilter');
+    expect(src).toContain('Clear Floor Call');
+    expect(src).not.toContain('Filter Calls');
     expect(src).toContain('Release');
     expect(src).toContain('Cancel');
   });

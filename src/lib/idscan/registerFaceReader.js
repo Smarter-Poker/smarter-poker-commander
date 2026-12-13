@@ -35,11 +35,12 @@ export const FACE_READER_TIMEOUT_MS = 15000;
 
 /**
  * A licence prints uppercase letters, digits and a small punctuation set.
- * Restricting the alphabet stops the engine offering a lookalike glyph for a
- * digit in a date of birth, which is the field it is least acceptable to be
- * wrong about.
+ * Includes `<` so ICAO TD3/TD1 passport & ID MRZ lines (`P<USA...<<<`) are
+ * never stripped even during general face OCR passes.
  */
-const LICENCE_CHARSET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz:/-.,'# ";
+export const LICENCE_CHARSET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz:/-.,'#< ";
+/** Dedicated ICAO 9303 MRZ whitelist for `options.mrz === true` passes. */
+export const MRZ_CHARSET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ<";
 const ALLOWED_PSM = new Set(['3', '4', '6', '11']);
 
 let registered = false;
@@ -119,6 +120,7 @@ async function createFaceReaderWorker() {
 
     worker = created;
     let activePsm = '3';
+    let activeWhitelist = LICENCE_CHARSET;
 
     return async (source, options = null) => {
         const activeWorker = worker;
@@ -126,14 +128,20 @@ async function createFaceReaderWorker() {
         const requestedPsm = options && typeof options.psm === 'string' && ALLOWED_PSM.has(options.psm)
             ? options.psm
             : '3';
+        const isMrzPass = Boolean(options && options.mrz === true);
+        const requestedWhitelist = isMrzPass ? MRZ_CHARSET : LICENCE_CHARSET;
         try {
-            if (requestedPsm !== activePsm) {
+            if (requestedPsm !== activePsm || requestedWhitelist !== activeWhitelist) {
+                const nextParams = {};
+                if (requestedPsm !== activePsm) nextParams.tessedit_pageseg_mode = requestedPsm;
+                if (requestedWhitelist !== activeWhitelist) nextParams.tessedit_char_whitelist = requestedWhitelist;
                 await withTimeout(
-                    activeWorker.setParameters({ tessedit_pageseg_mode: requestedPsm }),
+                    activeWorker.setParameters(nextParams),
                     FACE_READER_TIMEOUT_MS,
                     'Face Reader Configuration Timed Out',
                 );
                 activePsm = requestedPsm;
+                activeWhitelist = requestedWhitelist;
             }
             const { data } = await withTimeout(
                 activeWorker.recognize(source),
@@ -149,6 +157,21 @@ async function createFaceReaderWorker() {
                 releaseFaceReader().catch(() => {});
             }
             throw err;
+        } finally {
+            if (worker === activeWorker && isMrzPass && activeWhitelist !== LICENCE_CHARSET) {
+                try {
+                    await withTimeout(
+                        activeWorker.setParameters({ tessedit_char_whitelist: LICENCE_CHARSET }),
+                        FACE_READER_TIMEOUT_MS,
+                        'Face Reader Configuration Timed Out',
+                    );
+                    activeWhitelist = LICENCE_CHARSET;
+                } catch (_restoreErr) {
+                    if (worker === activeWorker) {
+                        releaseFaceReader().catch(() => {});
+                    }
+                }
+            }
         }
     };
 }

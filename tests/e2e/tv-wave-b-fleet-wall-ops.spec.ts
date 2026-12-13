@@ -276,8 +276,9 @@ test('Floor Map opens lazy-loaded TV Remote Drawer and sends Next Slide & Identi
   });
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto('/commander/floor', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await page.goto('/commander/tables', { waitUntil: 'domcontentloaded', timeout: 60_000 });
 
+  await page.getByRole('button', { name: /Pit Tools/i }).first().click();
   await expect(page.getByTestId('floor-tv-remote-btn')).toBeVisible({ timeout: 25_000 });
   await page.getByTestId('floor-tv-remote-btn').click();
   await expect(page.getByTestId('floor-remote-tv-tv-floor-1')).toBeVisible({ timeout: 15_000 });

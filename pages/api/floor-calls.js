@@ -8,6 +8,7 @@ import { createClient } from '../../src/lib/supabaseServerClient';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { DEFAULT_UNDO_TTL_MS } from '../../src/lib/commander/undoBus';
 import { deriveSessionSubkey, guardStaff } from '../../src/lib/commander/auth';
+import { guardStaffOrTvRead } from '../../src/lib/commander/deviceCredential';
 import { canRoleAccessRoute } from '../../src/lib/commander/roleAccess';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
@@ -59,7 +60,9 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
-    const staffResult = await guardStaff(req, res);
+    const staffResult = req.method === 'GET'
+      ? await guardStaffOrTvRead(req, res, getSupabase, { allowKinds: ['tv', 'kiosk', 'tablet'] })
+      : await guardStaff(req, res);
     if (!staffResult) return;
 
     res.setHeader('Cache-Control', 'private, no-store');
@@ -96,7 +99,9 @@ export default async function handler(req, res) {
 
         query = query.eq('venue_id', effectiveVenueId);
 
-        if (status) {
+        if (staffResult.isTvDevice) {
+          query = query.in('status', ['pending', 'acknowledged', 'en_route']);
+        } else if (status) {
           const statuses = String(status).split(',').map(s => s.trim()).filter(Boolean);
           if (statuses.length === 1) {
             query = query.eq('status', statuses[0]);
@@ -116,6 +121,19 @@ export default async function handler(req, res) {
         if (error) throw error;
 
         const rows = Array.isArray(data) ? data : [];
+
+        // Paired TVs, kiosks, and table tablets receive strictly redacted active call metadata (zero PII)
+        if (staffResult.isTvDevice) {
+          const redacted = rows.map((row) => ({
+            id: row.id,
+            table_number: row.table_number ?? null,
+            status: row.status || 'pending',
+            priority: row.priority || 'normal',
+            reason: row.reason || 'floor_assistance',
+            created_at: row.created_at || null,
+          }));
+          return res.status(200).json({ success: true, data: redacted });
+        }
 
         // Resolve staff display names for responded_by UUIDs so UI never prints raw UUIDs
         const staffIds = [...new Set(

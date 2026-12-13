@@ -565,17 +565,22 @@ export default function Cashier() {
     { entities: ['members', 'tables', 'games', 'settings'] }
   );
 
-  // URL param handler (?action=addtime|membership|cashout&member=...&member_id=UUID)
+  // URL param handler (?action=addtime|buy_time|membership|cashout|register_tournament&member=...&member_id=UUID)
   useEffect(() => {
     if (!router.isReady || !venueId) return;
-    const { action, member, member_id } = router.query;
-    if (!action || !member_id) return;
+    const { action, member, member_id, memberId } = router.query;
+    const resolvedAction = Array.isArray(action) ? action[0] : action;
+    const resolvedMember = Array.isArray(member) ? member[0] : member;
+    const resolvedMemberId = Array.isArray(member_id)
+      ? member_id[0]
+      : (member_id || (Array.isArray(memberId) ? memberId[0] : memberId));
+    if (!resolvedAction || !resolvedMemberId) return;
 
     let cancelled = false;
     const timer = setTimeout(async () => {
       try {
         const res = await commanderFetch(
-          `/api/commander/members/${encodeURIComponent(member_id)}?venue_id=${venueId}`,
+          `/api/commander/members/${encodeURIComponent(resolvedMemberId)}?venue_id=${venueId}`,
           {}
         );
         const json = await readJson(res);
@@ -583,7 +588,7 @@ export default function Cashier() {
           const payload = apiData(json);
           const m = payload.member || payload;
           if (m?.id) {
-            const name = `${m.first_name || ''} ${m.last_name || ''}`.trim() || member;
+            const name = `${m.first_name || ''} ${m.last_name || ''}`.trim() || resolvedMember;
             setSelectedPlayer({
               id: m.id,
               member_id: m.id,
@@ -599,13 +604,15 @@ export default function Cashier() {
               member_number: m.member_number,
               phone: m.phone,
             });
-            if (action === 'addtime') {
+            if (resolvedAction === 'addtime' || resolvedAction === 'buy_time') {
               setShowAddTime(true);
-            } else if (action === 'membership') {
+            } else if (resolvedAction === 'membership') {
               setSelectedTier(null);
               setShowMembership(true);
-            } else if (action === 'cashout') {
+            } else if (resolvedAction === 'cashout') {
               setCageOpMode('cash_out');
+            } else if (resolvedAction === 'register_tournament') {
+              setSeatOrTournMode('register_tournament');
             }
           }
         }
@@ -621,7 +628,7 @@ export default function Cashier() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [router.isReady, venueId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [router.isReady, venueId, router.query.action, router.query.member_id, router.query.memberId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Build dynamic time options with unique keys — NEVER emit $0 / Free packages when rate is unavailable (C-P0-4)
   const TIME_OPTIONS = (() => {

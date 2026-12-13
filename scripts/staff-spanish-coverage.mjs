@@ -140,6 +140,7 @@ export const SPANISH_COVERED_FILES = [
   'src/components/commander/settings/SettingsBillingPanel.jsx',
   'src/components/commander/settings/SettingsMorePanel.jsx',
   'src/components/commander/displays/FireTvProControls.jsx',
+  'vendor/commander-shared/src/components/commander/members/IdCaptureModal.jsx',
 ];
 
 /**

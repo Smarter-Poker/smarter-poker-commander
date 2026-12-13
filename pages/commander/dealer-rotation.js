@@ -17,21 +17,19 @@ import { useRouter } from 'next/router';
 import Link from 'next/link';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  RefreshCw, Clock, Users, ArrowRightLeft, Coffee,
+  RefreshCw, Users, ArrowRightLeft, Coffee,
   CheckCircle2, AlertTriangle, RotateCcw, ChevronDown, ChevronUp,
-  History, Play, ArrowRight, Power, ShieldAlert, X, Scale,
-  Volume2, VolumeX, Undo2, Trophy
+  History, Power, ShieldAlert, X, Undo2,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 const SkeletonDark = dynamic(() => import('../../src/components/ui/SkeletonDark'), { ssr: false });
 const PushStringPanel = dynamic(() => import('../../src/components/commander/dealers/PushStringPanel'), { ssr: false });
-const DealerFairnessOptimizerPanel = dynamic(() => import('../../src/components/commander/dealers/DealerFairnessOptimizerPanel'), { ssr: false });
 const DealerRotationModals = dynamic(() => import('../../src/components/commander/dealers/DealerRotationModals'), { ssr: false });
 const FloorQuickJumpBar = dynamic(() => import('../../src/components/commander/floor/FloorQuickJumpBar'), { ssr: false });
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinPanel } from '../../src/components/commander/shared/Satin';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { useFocusParam } from '../../src/lib/commander/useFocusParam';
@@ -134,16 +132,12 @@ export default function DealerRotation() {
   // panel's own handler through this ref.
   const pushAdvanceRef = useRef(null);
   const [pushAdvance, setPushAdvance] = useState({ block: null, canAdvance: false, advancing: false });
-  const [showFairnessOptimizer, setShowFairnessOptimizer] = useState(false);
   const [panelRefreshKey, setPanelRefreshKey] = useState(0);
   const [toast, setToast] = useState(null);
   const lastGood = useLastGoodData();
   const { succeed: markLoaded, fail: keepLastGood } = lastGood;
 
-  // Wave 2: Swap Dealers, Undo Last Push, Break Queue, Pool Tabs, Down Chime, Reconcile Banner
-  const [poolFilter, setPoolFilter] = useState('combined'); // 'cash' | 'tournament' | 'combined'
-  const [breakQueueData, setBreakQueueData] = useState([]);
-  const [suggestedRelief, setSuggestedRelief] = useState(null);
+  const poolFilter = 'combined';
   const [undoInfo, setUndoInfo] = useState(null);
   const [showUndoPreview, setShowUndoPreview] = useState(false);
   const [undoLoading, setUndoLoading] = useState(false);
@@ -206,21 +200,19 @@ export default function DealerRotation() {
     if (!venueId) return;
     const sigOpt = signal instanceof AbortSignal ? { signal } : {};
     try {
-      const [dealersResp, tablesResp, rotationsResp, gamesResp, breakResp, undoResp] = await Promise.all([
+      const [dealersResp, tablesResp, rotationsResp, gamesResp, undoResp] = await Promise.all([
         commanderFetch(`/api/commander/dealers?venue_id=${venueId}`, sigOpt),
         commanderFetch(`/api/commander/tables?venue_id=${venueId}`, sigOpt),
         commanderFetch(`/api/commander/dealers/rotations?venue_id=${venueId}&include_ended=1`, sigOpt),
         commanderFetch(`/api/commander/games/venue/${venueId}`, sigOpt),
-        commanderFetch(`/api/commander/dealers/rotation?venue_id=${venueId}&include_tournaments=true`, sigOpt).catch(() => null),
         commanderFetch(`/api/commander/dealers/undo-push?venue_id=${venueId}`, sigOpt).catch(() => null),
       ]);
 
-      const [dealersJson, tablesJson, rotationsJson, gamesJson, breakJson, undoJson] = await Promise.all([
+      const [dealersJson, tablesJson, rotationsJson, gamesJson, undoJson] = await Promise.all([
         readJson(dealersResp),
         readJson(tablesResp),
         readJson(rotationsResp),
         readJson(gamesResp),
-        breakResp ? readJson(breakResp) : Promise.resolve(null),
         undoResp ? readJson(undoResp) : Promise.resolve(null),
       ]);
 
@@ -264,12 +256,6 @@ export default function DealerRotation() {
         : asArray(rotationsJson?.data);
       setRotations(allRotations.filter(r => r && !r.ended_at));
       setHistory(allRotations.filter(r => r && r.ended_at));
-
-      if (breakResp && breakResp.ok && breakJson?.success) {
-        const bPayload = apiData(breakJson);
-        setBreakQueueData(asArray(bPayload.break_queue));
-        setSuggestedRelief(bPayload.suggested_relief_dealer || null);
-      }
 
       if (undoResp && undoResp.ok && undoJson?.success) {
         const uPayload = apiData(undoJson);
@@ -852,7 +838,7 @@ export default function DealerRotation() {
     }
   };
 
-  // One-tap relief swap from Break Queue: push relief dealer onto tired dealer's table, then send tired dealer on break
+  // Relief swap helper (preserved for direct relief actions)
   const executeSwapRelief = async (entry, relief) => {
     if (!entry || !relief || actionLoading) return;
     const tableObj = allPoolTables.find((t) => (
@@ -865,64 +851,13 @@ export default function DealerRotation() {
     }
     const pushed = await callAction('push', relief.dealer_id, tableObj.id);
     if (!pushed) return;
-    // Step 1 ended the relieved dealer's active rotation and transitioned them to 'available'
     await callAction('break', entry.dealer_id, null, {
       expected_rotation: null,
       expected_status: 'available',
     });
   };
 
-  // Fallback break queue computed from loaded rotations if API break_queue hasn't populated yet
-  const displayedBreakQueue = useMemo(() => {
-    if (breakQueueData.length > 0) return breakQueueData;
-    return dealingDealers
-      .map((d) => {
-        const rot = getActiveRotation(d.id);
-        const tInfo = getTableInfo(rot);
-        const downs = shiftStatsByDealer[String(d.id)]?.downs || 1;
-        const minsSinceStart = minutesSince(rot?.started_at, now);
-        return {
-          dealer_id: d.id,
-          dealer_name: d.name || d.display_name || 'Dealer',
-          consecutive_downs: downs,
-          minutes_since_last_break: minsSinceStart,
-          current_table: tInfo.number,
-          current_table_id: tInfo.id,
-          current_game_type: tInfo.gameType,
-          overdue_for_break: downs >= 4 || minsSinceStart >= 120,
-        };
-      })
-      .sort((a, b) => b.minutes_since_last_break - a.minutes_since_last_break || b.consecutive_downs - a.consecutive_downs);
-  }, [breakQueueData, dealingDealers, getActiveRotation, getTableInfo, shiftStatsByDealer, now]);
-
-  const effectiveSuggestedRelief = useMemo(() => {
-    if (suggestedRelief) return suggestedRelief;
-    if (displayedBreakQueue.length === 0 || availableDealers.length === 0) return null;
-    const top = displayedBreakQueue[0];
-    const match = availableDealers.find((d) => isDealerCertifiedForGame(d, top.current_game_type)) || availableDealers[0];
-    if (!match) return null;
-    const lastEnd = shiftStatsByDealer[String(match.id)]?.lastEndedAt || 0;
-    return {
-      dealer_id: match.id,
-      dealer_name: match.name || match.display_name || 'Dealer',
-      current_status: match.current_status || 'available',
-      idle_minutes: lastEnd && now ? Math.max(0, Math.round((now - lastEnd) / 60000)) : null,
-      for_dealer_id: top.dealer_id,
-      for_table_number: top.current_table,
-      for_table_id: top.current_table_id,
-    };
-  }, [suggestedRelief, displayedBreakQueue, availableDealers, shiftStatsByDealer, now]);
-
-  const filteredDealingDealers = useMemo(() => {
-    if (poolFilter === 'combined') return dealingDealers;
-    const allowedIds = new Set(activeTables.map((t) => String(t.id)));
-    const allowedNums = new Set(activeTables.map((t) => String(t.table_number)));
-    return dealingDealers.filter((d) => {
-      const rot = getActiveRotation(d.id);
-      const tInfo = getTableInfo(rot);
-      return (tInfo.id && allowedIds.has(String(tInfo.id))) || allowedNums.has(String(tInfo.number));
-    });
-  }, [poolFilter, dealingDealers, activeTables, getActiveRotation, getTableInfo]);
+  const filteredDealingDealers = dealingDealers;
 
   const executeWithCertCheck = (action, dealer, table) => {
     const gameInfo = getTableGameInfo(table);
@@ -1059,65 +994,36 @@ export default function DealerRotation() {
       <div className="dr-page">
         <PageBar
           title="Dealer Rotation"
-          summary="Manage Live Poker Room Dealer Rotations. Use Push String To Rotate Every Active Dealer Forward One Table, Cycle The Last Dealer To Break, And Bring The Longest-Resting Available Dealer Onto Table 1. Certification Checks Warn Before Assigning An Uncertified Dealer."
+          summary="Push Dealers Forward One Table, Assign Open Tables, Or Send Dealers On Break."
           status={loadError ? 'Rotation Status Unavailable' : `${dealingDealers.length} Dealing · ${breakDealers.length} Break · ${availableDealers.length} Available${unassignedTables.length > 0 ? ` · ${unassignedTables.length} Open Table${unassignedTables.length > 1 ? 's' : ''}` : ''}`}
           className="px-4 py-2 border-b border-[#2A4560]"
         >
           <div className="flex items-center gap-2 ml-auto flex-wrap">
-            <SatinButton
-              variant="secondary"
-              onClick={() => openSwapModal()}
-              disabled={swappableTables.length < 2}
-              className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <ArrowRightLeft className="w-4 h-4" /> Swap Dealers
-            </SatinButton>
-            <SatinButton
-              variant={undoInfo?.eligible ? 'primary' : 'secondary'}
-              onClick={() => setShowUndoPreview((prev) => !prev)}
-              disabled={!undoInfo?.eligible || undoLoading}
-              aria-pressed={showUndoPreview}
-              className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <Undo2 className="w-4 h-4" /> Undo Last Push
-            </SatinButton>
-            <SatinChip
-              selected={chimeEnabled}
-              onClick={handleToggleChime}
-              className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
-              aria-label="Toggle 30-Minute Down Audio Chime"
-            >
-              {chimeEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-              <span>{chimeEnabled ? 'Down Chime On' : 'Down Chime Off'}</span>
-            </SatinChip>
-            <SatinButton
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                playGentleDownChime(true);
-                setToast({ type: 'success', text: 'Played 30-Minute Down Test Chime' });
-              }}
-              className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1"
-            >
-              <Volume2 className="w-3.5 h-3.5" /> Test Chime
-            </SatinButton>
-            <SatinButton variant="primary"
-              type="button"
-              onClick={() => setShowFairnessOptimizer((prev) => !prev)}
-              aria-pressed={showFairnessOptimizer}
-              className={`px-3 py-2 rounded-lg text-xs font-semibold border min-h-[44px] inline-flex items-center gap-1.5 transition-colors ${
-                showFairnessOptimizer
-                  ? 'border-[#1054AE] text-[#F2F7FF]'
-                  : 'border-[#2A4560] text-[#F2F7FF] hover:border-[#1054AE]'
-              }`}
-            >
-              <Scale className="w-4 h-4" /> Fairness Optimizer
-            </SatinButton>
+            {swappableTables.length >= 2 && (
+              <SatinButton
+                variant="secondary"
+                onClick={() => openSwapModal()}
+                className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <ArrowRightLeft className="w-4 h-4" /> Swap Dealers
+              </SatinButton>
+            )}
+            {undoInfo?.eligible && (
+              <SatinButton
+                variant="primary"
+                onClick={() => setShowUndoPreview((prev) => !prev)}
+                disabled={undoLoading}
+                aria-pressed={showUndoPreview}
+                className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Undo2 className="w-4 h-4" /> Undo Last Push
+              </SatinButton>
+            )}
             <Link
               href="/commander/dealers"
               className="px-3 py-2 rounded-lg text-xs font-semibold bg-[#0A1829] border border-[#2A4560] text-[#BDD0E2] hover:text-white hover:border-[#1054AE] min-h-[44px] inline-flex items-center gap-1.5"
             >
-              <Users className="w-4 h-4" /> Dealer Roster
+              <Users className="w-4 h-4" /> Roster
             </Link>
             <SatinButton variant="secondary"
               type="button"
@@ -1209,231 +1115,42 @@ export default function DealerRotation() {
                 onCloseCertPreview={() => setShowCertPreview(false)}
               />
             )}
-            {showFairnessOptimizer && (
-              <div style={{ padding: '16px 16px 0 16px' }}>
-                <DealerFairnessOptimizerPanel
-                  venueId={venueId}
-                  requestConfirm={requestConfirm}
-                  refreshKey={panelRefreshKey}
-                  onClose={() => setShowFairnessOptimizer(false)}
-                  onApplied={(msg) => {
-                    fetchData();
-                    setPanelRefreshKey((k) => k + 1);
-                    setToast({ type: 'success', text: msg || 'Fair Rotation Applied' });
-                  }}
-                />
-              </div>
-            )}
-
-            {/* Cash / Tournament / Combined Pool Filter Tabs */}
-            <div style={{ padding: '14px 16px 0 16px', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }} role="group" aria-label="Dealer Pool Filter">
-              <SatinChip
-                selected={poolFilter === 'cash'}
-                onClick={() => setPoolFilter('cash')}
-                className="min-h-[44px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
-              >
-                <Users className="w-3.5 h-3.5" />
-                <span>Cash Pool ({cashActiveTables.length})</span>
-              </SatinChip>
-              <SatinChip
-                selected={poolFilter === 'tournament'}
-                onClick={() => setPoolFilter('tournament')}
-                className="min-h-[44px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
-              >
-                <Trophy className="w-3.5 h-3.5" />
-                <span>Tournament Pool ({tournamentActiveTables.length})</span>
-              </SatinChip>
-              <SatinChip
-                selected={poolFilter === 'combined'}
-                onClick={() => setPoolFilter('combined')}
-                className="min-h-[44px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
-              >
-                <ArrowRightLeft className="w-3.5 h-3.5" />
-                <span>Combined Pool ({allPoolTables.length})</span>
-              </SatinChip>
-            </div>
             <div className={`dr-grid${activeTables.length || dealingDealers.length ? '' : ' dr-idle'}`}>
 
-            {/* ── LEFT: Push String + Currently Dealing ── */}
+            {/* ── LEFT: Currently Dealing ── */}
             <div className="dr-main">
 
-              {/* One-Tap Push String Bar */}
-              {orderedStringTables.length > 0 && (
-                <div className="dr-string-bar">
-                  <div className="dr-string-top">
-                    <div>
-                      <div className="dr-section-title" style={{ marginBottom: 2 }}>
-                        <ArrowRightLeft style={{ width: 14, height: 14, color: '#F2F7FF' }} /> Rotation String ({orderedStringTables.length} Tables)
-                      </div>
-                      <div style={{ fontSize: 12, color: '#9FB3C8' }}>
-                        {nextIncomingDealer ? `Next In: ${nextIncomingDealer.name}` : 'No Available Dealer Waiting'}
-                        {lastStringDealer ? ` · To Break: ${lastStringDealer.name}` : ''}
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                      <SatinButton variant="primary"
-                        type="button"
-                        onClick={handlePushString}
-                        disabled={!pushAdvance.canAdvance}
-                        style={{ minHeight: 44, padding: '0 16px', borderRadius: 8, fontSize: 13, fontWeight: 700, border: 'none', color: '#fff', cursor: pushAdvance.canAdvance ? 'pointer' : 'not-allowed', display: 'inline-flex', alignItems: 'center', gap: 6, opacity: pushAdvance.canAdvance ? 1 : 0.6 }}
-                      >
-                        <Play style={{ width: 14, height: 14 }} />
-                        {pushAdvance.advancing ? 'Pushing...' : 'Push String'}
-                      </SatinButton>
-                    </div>
+              {/* Certification warning ONLY when an active mismatch exists */}
+              {pushCertEvaluation.hasMismatches && (
+                <SatinPanel
+                  depth="inset"
+                  role="alert"
+                  aria-label="Certification Warning"
+                  style={{
+                    padding: '10px 14px',
+                    marginBottom: 14,
+                    border: '1px solid rgba(239,68,68,0.5)',
+                    background: 'rgba(239,68,68,0.1)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: '#FCA5A5' }}>
+                    <ShieldAlert size={14} />
+                    <span>{pushCertEvaluation.mismatches[0]?.message || `${pushCertEvaluation.mismatchCount} Game Certification Mismatch`}</span>
                   </div>
-
-                  {pushAdvance.block && pushAdvance.block.code !== 'loading' && (
-                    <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-[#BDD0E2]" style={{ marginBottom: 10 }}>
-                      <span>{pushAdvance.block.text}</span>
-                      {pushAdvance.block.actions.map((item) => (item.href ? (
-                        <Link
-                          key={item.label}
-                          href={item.href}
-                          className="inline-flex min-h-[44px] items-center rounded-lg border border-[#1054AE] bg-[#040D18] px-3 text-xs font-bold text-[#F2F7FF] hover:bg-[#132A42]"
-                        >
-                          {item.label}
-                        </Link>
-                      ) : (
-                        <SatinButton variant="primary"
-                          key={item.label}
-                          type="button"
-                          onClick={() => {
-                            fetchData();
-                            setPanelRefreshKey((k) => k + 1);
-                          }}
-                          className="inline-flex min-h-[44px] items-center rounded-lg border border-[#1054AE] px-3 text-xs font-bold text-[#F2F7FF] hover:bg-[#132A42]"
-                        >
-                          {item.label}
-                        </SatinButton>
-                      )))}
-                    </div>
-                  )}
-
-                  {/* Pre-Push Certification Warning Banner */}
-                  {pushCertEvaluation.hasMismatches && (
-                    <SatinPanel
-                      depth="inset"
-                      role="alert"
-                      aria-label="Pre-Push Certification Warning"
-                      style={{
-                        padding: '12px 14px',
-                        marginBottom: 12,
-                        border: '1px solid rgba(239,68,68,0.5)',
-                        background: 'rgba(239,68,68,0.1)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 800, color: '#FCA5A5', textTransform: 'uppercase', letterSpacing: 0.4 }}>
-                            <ShieldAlert size={14} />
-                            <span>Pre-Push Certification Warning ({pushCertEvaluation.mismatchCount})</span>
-                          </div>
-                          <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 3 }}>
-                            {pushCertEvaluation.mismatches.map((m, idx) => (
-                              <div key={`${m.targetTableId || idx}-${m.dealerId || idx}`} style={{ fontSize: 12, fontWeight: 600, color: '#F2F7FF' }}>
-                                {m.message}
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', flexShrink: 0 }}>
-                          {pushCertAdjustments[0] ? (
-                            <SatinButton
-                              variant="primary"
-                              size="sm"
-                              disabled={certActionLoading || swapLoading || Boolean(actionLoading)}
-                              onClick={() => applyCertAdjustment(pushCertAdjustments[0])}
-                              className="min-h-[44px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
-                            >
-                              <ArrowRightLeft size={14} />
-                              <span>{certActionLoading || swapLoading ? 'Swapping...' : pushCertAdjustments[0].buttonLabel}</span>
-                            </SatinButton>
-                          ) : (
-                            <SatinButton
-                              variant="primary"
-                              size="sm"
-                              disabled={swappableTables.length < 2}
-                              onClick={() => openSwapModal()}
-                              className="min-h-[44px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
-                            >
-                              <ArrowRightLeft size={14} />
-                              <span>Swap To Certified Dealer</span>
-                            </SatinButton>
-                          )}
-                          <SatinButton
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => setShowCertPreview(true)}
-                            className="min-h-[44px] px-3 text-xs font-bold"
-                          >
-                            Preview Certs
-                          </SatinButton>
-                        </div>
-                      </div>
-                    </SatinPanel>
-                  )}
-
-                  <div className="dr-string-pills">
-                    <span className="dr-string-pill incoming">
-                      In: {nextIncomingDealer ? nextIncomingDealer.name.split(' ')[0] : 'Open'}
-                    </span>
-                    {orderedStringTables.map((tbl) => {
-                      const d = getDealerOnTable(tbl);
-                      const wl = d ? dealerWorkload[String(d.id)] : null;
-                      return (
-                        <div key={tbl.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                          <ArrowRight style={{ width: 12, height: 12, color: '#9FB3C8' }} />
-                          <span className="dr-string-pill" style={{ flexWrap: 'wrap' }}>
-                            <span>T{tbl.table_number}</span>
-                            {isTournamentTable(tbl) && (
-                              <span style={{ color: '#F2F7FF', fontSize: 10, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 2 }}>
-                                <Trophy style={{ width: 10, height: 10 }} /> Tmt
-                              </span>
-                            )}
-                            <span style={{ color: '#F2F7FF', fontWeight: 500 }}>
-                              {d ? `(${d.name.split(' ')[0]})` : '(Open)'}
-                            </span>
-                            {d && wl && (
-                              <>
-                                <span
-                                  style={{
-                                    padding: '2px 6px',
-                                    borderRadius: 5,
-                                    background: '#132A42',
-                                    border: '1px solid #2A4560',
-                                    color: '#BDD0E2',
-                                    fontSize: 10,
-                                    fontWeight: 700,
-                                  }}
-                                >
-                                  {wl.downsToday} {wl.downsToday === 1 ? 'Down' : 'Downs'} Today
-                                </span>
-                                <span
-                                  style={{
-                                    padding: '2px 6px',
-                                    borderRadius: 5,
-                                    background: wl.overdueForBreak ? 'rgba(239,68,68,0.18)' : 'rgba(16,84,174,0.12)',
-                                    border: `1px solid ${wl.overdueForBreak ? 'rgba(239,68,68,0.45)' : 'rgba(16,84,174,0.35)'}`,
-                                    color: wl.overdueForBreak ? '#FCA5A5' : '#F2F7FF',
-                                    fontSize: 10,
-                                    fontWeight: 700,
-                                  }}
-                                >
-                                  {wl.minutesSinceLastBreak}m Since Break
-                                </span>
-                              </>
-                            )}
-                          </span>
-                        </div>
-                      );
-                    })}
-                    <ArrowRight style={{ width: 12, height: 12, color: '#9FB3C8' }} />
-                    <span className="dr-string-pill outgoing">
-                      Break{lastStringDealer ? `: ${lastStringDealer.name.split(' ')[0]}` : ''}
-                    </span>
-                  </div>
-                </div>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setShowCertPreview(true)}
+                    className="min-h-[44px] px-3 text-xs font-bold"
+                  >
+                    Review
+                  </SatinButton>
+                </SatinPanel>
               )}
 
               {/* Unassigned tables warning */}
@@ -1483,15 +1200,8 @@ export default function DealerRotation() {
                             {tableInfo.gameType && <span>{formatGameLabel(tableInfo.gameType)}</span>}
                             {tableInfo.stakes && <span>{tableInfo.stakes}</span>}
                             <span style={{ color: isOverdue ? '#EF4444' : isWarning ? '#F2F7FF' : '#BDD0E2', fontWeight: 700 }}>
-                              {mins}m Down
+                              · {mins}m
                             </span>
-                            <span>· {downsCount} {downsCount === 1 ? 'Down' : 'Downs'} Today</span>
-                            <span style={{ color: sinceBreakMins >= 120 ? '#FCA5A5' : '#F2F7FF', fontWeight: 600 }}>
-                              · {sinceBreakMins}m Since Break
-                            </span>
-                            {rotation?.started_at && (
-                              <span>· Since {formatClientTime(rotation.started_at, { hour: 'numeric', minute: '2-digit' })}</span>
-                            )}
                           </div>
                           {certMismatch && (
                             <div style={{ fontSize: 12, color: '#F2F7FF', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4, fontWeight: 600 }}>
@@ -1585,86 +1295,6 @@ export default function DealerRotation() {
             {/* ── RIGHT SIDEBAR ── */}
             <div className="dr-sidebar">
 
-              {/* Break Queue & Relief Planner */}
-              <SatinPanel as="section" depth="raised" aria-label="Break Queue And Relief Planner" style={{ padding: 14, marginBottom: 18 }}>
-                <div className="dr-section-title" style={{ marginBottom: 8 }}>
-                  <Clock style={{ width: 14, height: 14, color: '#F2F7FF' }} /> Break Queue &amp; Relief Planner ({displayedBreakQueue.length})
-                </div>
-                {effectiveSuggestedRelief && (
-                  <div style={{
-                    padding: '8px 10px',
-                    borderRadius: 8,
-                    background: 'rgba(16, 84, 174,0.1)',
-                    border: '1px solid rgba(16, 84, 174,0.35)',
-                    marginBottom: 10,
-                    fontSize: 12,
-                    color: '#BDD0E2',
-                  }}>
-                    <div style={{ fontWeight: 700, color: '#F2F7FF' }}>
-                      Suggested Relief: {effectiveSuggestedRelief.dealer_name}
-                    </div>
-                    <div style={{ marginTop: 2 }}>
-                      {effectiveSuggestedRelief.idle_minutes != null
-                        ? `Idle ${effectiveSuggestedRelief.idle_minutes}m · `
-                        : ''}
-                      Ready For Table {effectiveSuggestedRelief.for_table_number ?? '?'}
-                    </div>
-                  </div>
-                )}
-                {displayedBreakQueue.length === 0 ? (
-                  <div className="dr-empty" style={{ fontSize: 12, padding: 10 }}>No Active Dealers In Break Queue</div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {displayedBreakQueue.slice(0, 6).map((bq, idx) => (
-                      <SatinPanel key={bq.dealer_id || idx} depth="row" style={{ padding: 10 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {idx + 1}. {bq.dealer_name} {bq.current_table != null ? `· T${bq.current_table}` : ''}
-                            </div>
-                            <div style={{ fontSize: 11, color: '#9FB3C8', marginTop: 2 }}>
-                              {bq.consecutive_downs} Consecutive {bq.consecutive_downs === 1 ? 'Down' : 'Downs'} · {bq.minutes_since_last_break}m Since Break
-                            </div>
-                          </div>
-                          {bq.overdue_for_break && (
-                            <span style={{
-                              display: 'inline-flex', alignItems: 'center', gap: 4,
-                              padding: '3px 7px', borderRadius: 6, fontSize: 10, fontWeight: 800,
-                              background: 'rgba(239,68,68,0.18)', color: '#FCA5A5',
-                              border: '1px solid rgba(239,68,68,0.45)', flexShrink: 0,
-                            }}>
-                              <AlertTriangle size={11} /> Break Overdue
-                            </span>
-                          )}
-                        </div>
-                        <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-                          <SatinButton
-                            variant="secondary"
-                            size="sm"
-                            disabled={actionLoading === bq.dealer_id}
-                            onClick={() => sendOnBreak(bq.dealer_id)}
-                            className="flex-1 min-h-[44px] px-2.5 text-xs font-bold inline-flex items-center justify-center gap-1"
-                          >
-                            <Coffee size={13} /> Send On Break
-                          </SatinButton>
-                          {effectiveSuggestedRelief && (
-                            <SatinButton
-                              variant="primary"
-                              size="sm"
-                              disabled={Boolean(actionLoading)}
-                              onClick={() => executeSwapRelief(bq, effectiveSuggestedRelief)}
-                              className="flex-1 min-h-[44px] px-2.5 text-xs font-bold inline-flex items-center justify-center gap-1"
-                            >
-                              <ArrowRightLeft size={13} /> Swap Relief
-                            </SatinButton>
-                          )}
-                        </div>
-                      </SatinPanel>
-                    ))}
-                  </div>
-                )}
-              </SatinPanel>
-
               {/* On Break */}
               <div className="dr-section-title">
                 <Coffee style={{ width: 14, height: 14, color: '#F2F7FF' }} /> On Break ({breakDealers.length})
@@ -1673,38 +1303,33 @@ export default function DealerRotation() {
                 <div className="dr-empty" style={{ fontSize: 12, padding: 12 }}>No Dealers On Break</div>
               ) : (
                 breakDealers.map(d => {
-                  const downsCount = shiftStatsByDealer[String(d.id)]?.downs || 0;
                   return (
                     <div key={d.id} className="dr-side-card break-card">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <div style={{ width: 34, height: 34, borderRadius: '50%', background: 'rgba(16, 84, 174,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                          <Coffee style={{ width: 16, height: 16, color: '#F2F7FF' }} />
-                        </div>
-                        <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                        <div style={{ minWidth: 0 }}>
                           <div style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>{d.name || d.display_name}</div>
-                          <div style={{ fontSize: 12, color: '#F2F7FF' }}>
-                            {d.break_started_at ? `${minutesSince(d.break_started_at, now)}m On Break` : 'On Break'}
-                            {` · ${downsCount} ${downsCount === 1 ? 'Down' : 'Downs'}`}
-                          </div>
+                          {d.break_started_at && (
+                            <div style={{ fontSize: 12, color: '#9FB3C8' }}>{minutesSince(d.break_started_at, now)}m</div>
+                          )}
                         </div>
-                      </div>
-                      <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-                        <SatinButton variant="primary"
-                          type="button"
-                          onClick={() => returnFromBreak(d.id)}
-                          disabled={actionLoading === d.id}
-                          style={{ flex: 1, minHeight: 44, borderRadius: 8, fontSize: 12, fontWeight: 700, color: '#F2F7FF', border: '1px solid rgba(16, 84, 174,0.4)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
-                        >
-                          <RotateCcw style={{ width: 13, height: 13 }} /> Return
-                        </SatinButton>
-                        <SatinButton variant="secondary"
-                          type="button"
-                          onClick={() => clockOffDealer(d)}
-                          disabled={actionLoading === d.id}
-                          style={{ minHeight: 44, padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, color: '#9FB3C8', border: '1px solid #2A4560', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
-                        >
-                          <Power style={{ width: 13, height: 13 }} /> Off
-                        </SatinButton>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <SatinButton variant="primary"
+                            type="button"
+                            onClick={() => returnFromBreak(d.id)}
+                            disabled={actionLoading === d.id}
+                            style={{ minHeight: 44, padding: '0 14px', borderRadius: 8, fontSize: 12, fontWeight: 700, color: '#F2F7FF', border: '1px solid rgba(16, 84, 174,0.4)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
+                          >
+                            <RotateCcw style={{ width: 13, height: 13 }} /> Return
+                          </SatinButton>
+                          <SatinButton variant="secondary"
+                            type="button"
+                            onClick={() => clockOffDealer(d)}
+                            disabled={actionLoading === d.id}
+                            style={{ minHeight: 44, padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, color: '#9FB3C8', border: '1px solid #2A4560', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
+                          >
+                            Off
+                          </SatinButton>
+                        </div>
                       </div>
                     </div>
                   );
@@ -1712,34 +1337,24 @@ export default function DealerRotation() {
               )}
 
               {/* Available */}
-              <div className="dr-section-title" style={{ marginTop: 20 }}>
+              <div className="dr-section-title" style={{ marginTop: 18 }}>
                 <CheckCircle2 style={{ width: 14, height: 14, color: '#F2F7FF' }} /> Available ({availableDealers.length})
               </div>
-              <input type="search" aria-label="Find Available Dealers" placeholder="Find Dealer Or Game" value={dealerQuery} onChange={event => setDealerQuery(event.target.value)} className="w-full mb-3 rounded-lg border border-[#445E77] bg-[#091a2a] px-3 py-2 text-white" />
+              <input type="search" aria-label="Find Available Dealers" placeholder="Search Dealer" value={dealerQuery} onChange={event => setDealerQuery(event.target.value)} className="w-full mb-3 rounded-lg border border-[#445E77] bg-[#091a2a] px-3 py-2 text-white" />
               {matchingDealers.length === 0 ? (
                 <div className="dr-empty" style={{ fontSize: 12, padding: 12 }}>{dealerQuery ? 'No Matching Dealers' : 'No Dealers Available'}</div>
               ) : (
                 <div className="dr-roster">{matchingDealers.map(d => {
-                  const downsCount = shiftStatsByDealer[String(d.id)]?.downs || 0;
                   const isPicking = assignTarget === d.id;
                   return (
                     <div key={d.id} className="dr-side-card">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#1054AE', flexShrink: 0 }} />
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>{d.name || d.display_name}</div>
-                          <div style={{ fontSize: 12, color: '#9FB3C8', marginTop: 2 }}>
-                            {downsCount} {downsCount === 1 ? 'Down' : 'Downs'} Today
-                            {Array.isArray(d.certified_games) && d.certified_games.length > 0
-                              ? ` · ${d.certified_games.map(g => String(g).toUpperCase()).join(', ')}`
-                              : ''}
-                          </div>
-                        </div>
+                      <div style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {d.name || d.display_name}
                       </div>
 
                       {isPicking ? (
                         <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid #2A4560' }}>
-                          <div className="dr-push-label">Select Exact Table:</div>
+                          <div className="dr-push-label">Select Table:</div>
                           <div className="dr-push-tables">
                             {activeTables.map(t => {
                               const gInfo = getTableGameInfo(t);
@@ -1754,7 +1369,6 @@ export default function DealerRotation() {
                                   onClick={() => assignDealer(d, t)}
                                 >
                                   <span>T{t.table_number}</span>
-                                  {needsDealer && <span style={{ color: '#F2F7FF', fontSize: 11 }}>Open</span>}
                                   {!certified && <ShieldAlert style={{ width: 12, height: 12, color: '#EF4444' }} />}
                                 </button>
                               );
@@ -1763,7 +1377,7 @@ export default function DealerRotation() {
                           </div>
                         </div>
                       ) : (
-                        <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
+                        <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
                           {activeTables.length > 0 && (
                             <SatinButton variant="primary"
                               type="button"
@@ -1778,9 +1392,9 @@ export default function DealerRotation() {
                               disabled={actionLoading === d.id}
                               style={{ flex: 1, minHeight: 44, borderRadius: 8, fontSize: 12, fontWeight: 700, color: '#F2F7FF', border: '1px solid rgba(16, 84, 174,0.4)', cursor: 'pointer' }}
                             >
-                              {focusedTable ? `Assign To T${focusedTable.table_number}` : unassignedTables.length === 1
-                                ? `Assign To T${unassignedTables[0].table_number}`
-                                : 'Assign Table'}
+                              {focusedTable ? `Assign T${focusedTable.table_number}` : unassignedTables.length === 1
+                                ? `Assign T${unassignedTables[0].table_number}`
+                                : 'Assign'}
                             </SatinButton>
                           )}
                           <SatinButton variant="secondary"
@@ -1790,14 +1404,6 @@ export default function DealerRotation() {
                             style={{ minHeight: 44, padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, color: '#F2F7FF', border: '1px solid #2A4560', cursor: 'pointer' }}
                           >
                             Break
-                          </SatinButton>
-                          <SatinButton variant="secondary"
-                            type="button"
-                            onClick={() => clockOffDealer(d)}
-                            disabled={actionLoading === d.id}
-                            style={{ minHeight: 44, padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, color: '#9FB3C8', border: '1px solid #2A4560', cursor: 'pointer' }}
-                          >
-                            Off
                           </SatinButton>
                         </div>
                       )}
@@ -1836,22 +1442,6 @@ export default function DealerRotation() {
                   )}
                 </div>
               )}
-
-              {/* Shift Summary */}
-              <div style={{ marginTop: 20, padding: 14, background: '#0A1829', border: '1px solid #2A4560', borderRadius: 12 }}>
-                <div className="dr-section-title" style={{ marginBottom: 8 }}>
-                  <Clock style={{ width: 14, height: 14 }} /> Shift Summary
-                </div>
-                <div style={{ fontSize: 13, color: '#9FB3C8', lineHeight: 1.9 }}>
-                  <div>Active Tables: <b style={{ color: '#F2F7FF' }}>{activeTables.length}</b></div>
-                  <div>Total Downs Today: <b style={{ color: '#F2F7FF' }}>{history.length + rotations.length}</b></div>
-                  <div>Avg Time At Table: <b style={{ color: '#F2F7FF' }}>
-                    {dealingDealers.length > 0
-                      ? `${Math.round(dealingDealers.reduce((sum, d) => sum + minutesSince(getActiveRotation(d.id)?.started_at, now), 0) / dealingDealers.length)}m`
-                      : '--'}
-                  </b></div>
-                </div>
-              </div>
             </div>
           </div>
           </>

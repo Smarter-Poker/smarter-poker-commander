@@ -137,6 +137,7 @@ function getSupabase() {
 const DATE_FIELDS = new Set(['date_of_birth', 'id_expiry', 'membership_expires']);
 const NULLABLE_TEXT_FIELDS = new Set(['email', 'phone', 'id_number', 'id_state', 'notes', 'photo_url']);
 const VALID_STATUSES = new Set(['active', 'suspended', 'expired', 'banned']);
+const ALLOWED_ID_TYPES = new Set(['drivers_license', 'state_id', 'passport', 'id_card', 'military_id', 'tribal_id', 'other']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LINKED_PROFILE_SELECT = 'id, username, display_name, full_name, first_name, last_name, avatar_url, birthday, birth_year';
 
@@ -446,6 +447,7 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
   // ID fields (including a missing id_number) during Scan / Update ID, but only
   // Owners & Supervisors may clear or overwrite an already-saved id_number.
   const terminalCanCaptureIdDocs = mayCaptureMemberIdDocuments(terminalStaff);
+  const terminalCanSeeFullIdDocs = maySeeMemberIdDocuments(terminalStaff);
   const actorCanSeeFullIdDocs = maySeeMemberIdDocuments(actorStaff);
   const existingIdNumber = String(existingMember.id_number || '').trim();
   let attemptedBlankExistingIdNumber = false;
@@ -454,25 +456,28 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
     if (body[field] === undefined) continue;
     if (!terminalCanCaptureIdDocs && MEMBER_ID_DOCUMENT_FIELDS.includes(field)) continue;
 
-    if (field === 'id_number' && !actorCanSeeFullIdDocs) {
+    if (field === 'id_number') {
       const incomingIdNum = body[field] === null ? '' : String(body[field]).trim();
-      if (existingIdNumber !== '') {
+      if (!terminalCanSeeFullIdDocs && incomingIdNum === '' && existingIdNumber !== '') {
+        // Cashier/lower terminals never receive raw id_number; preserve existing
+        // id_number even under a manager x-staff-override so saving other fields
+        // from a blank form can never erase it.
+        attemptedBlankExistingIdNumber = true;
+        continue;
+      }
+      if (!actorCanSeeFullIdDocs) {
+        if (existingIdNumber !== '') {
+          // M2: Always refuse any non-empty incoming id_number when one is already
+          // stored (never branch on exact equality, eliminating any guessing oracle).
+          return res.status(403).json({
+            success: false,
+            code: 'FORBIDDEN',
+            error: 'Only Owners And Supervisors May Overwrite Or Clear An Existing ID Number',
+          });
+        }
         if (incomingIdNum === '') {
-          // Cashier forms never receive the raw id_number; silently preserve it
-          // when saving other fields, and refuse if clearing it was the only edit.
-          attemptedBlankExistingIdNumber = true;
           continue;
         }
-        // M2: Always refuse any non-empty incoming id_number when one is already
-        // stored (never branch on exact equality, eliminating any guessing oracle).
-        return res.status(403).json({
-          success: false,
-          code: 'FORBIDDEN',
-          error: 'Only Owners And Supervisors May Overwrite Or Clear An Existing ID Number',
-        });
-      }
-      if (incomingIdNum === '') {
-        continue;
       }
     }
 
@@ -499,6 +504,20 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
         return res.status(400).json({ success: false, error: 'Invalid Date Format' });
       }
       updates[field] = coerced.value;
+    } else if (field === 'id_type') {
+      if (body[field] === null || (typeof body[field] === 'string' && body[field].trim() === '')) {
+        updates[field] = null;
+      } else {
+        const normalizedIdType = typeof body[field] === 'string' ? body[field].trim().toLowerCase() : '';
+        if (!ALLOWED_ID_TYPES.has(normalizedIdType)) {
+          return res.status(400).json({
+            success: false,
+            code: 'INVALID_ID_TYPE',
+            error: 'Invalid ID Type',
+          });
+        }
+        updates[field] = normalizedIdType;
+      }
     } else if (field === 'photo_url') {
       const photoCheck = validateMemberPhotoUrl(body[field]);
       if (!photoCheck.ok) {

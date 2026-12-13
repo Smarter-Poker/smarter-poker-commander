@@ -834,15 +834,13 @@ describe('Wave 3: GET/PATCH /api/floor/table-changes -> commander_floor_table_ch
 // ── 5. Wave 3 UI, Lazy Split, Palette, Em-Dash & Flat-Button Guardrails ─────
 
 describe('Wave 3 Lane 2 UI & Guardrail Contracts', () => {
-  it('dealer-rotation.js lazy-loads DealerRotationModals, wires cert guardrails, workload pills, and write recovery', () => {
+  it('dealer-rotation.js lazy-loads DealerRotationModals, wires cert guardrails, and write recovery cleanly', () => {
     const src = readFileSync(join(ROOT, 'pages/commander/dealer-rotation.js'), 'utf8');
     expect(src).toMatch(/dynamic\(\(\) => import\('\.\.\/\.\.\/src\/components\/commander\/dealers\/DealerRotationModals'\), \{ ssr: false \}\)/);
     expect(src).toContain('computeDealerWorkload');
     expect(src).toContain('evaluatePushStringCertifications');
     expect(src).toContain('buildCertifiedPushAdjustment');
-    expect(src).toContain('Pre-Push Certification Warning');
-    expect(src).toContain('Swap To Certified Dealer');
-    expect(src).toContain('Since Break');
+    expect(src).toContain('Certification Warning');
     expect(src).toContain('useFloorWriteRecovery');
     expect(src).toContain('FloorWriteRecoveryBanner');
   });

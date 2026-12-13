@@ -1,6 +1,6 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
-  X, Plus, Trash2, Check, Sliders, Trophy, Layers, DollarSign, Shield, Calculator,
+  X, Plus, Trash2, Check, Sliders, Trophy, Layers, DollarSign, Shield, Calculator, Sparkles, AlertTriangle,
 } from 'lucide-react';
 import { SatinButton } from './shared/Satin';
 import {
@@ -16,11 +16,14 @@ import {
   PAYOUT_PRESETS,
   CHOP_POLICIES,
   NO_SHOW_POLICIES,
+  DOUBLE_QUALIFIER_POLICIES,
+  MULTI_FLIGHT_MODES,
   calculateTournamentPoints,
   calculateCashHoursPoints,
   computePayoutBreakdown,
   normalizeFreerollSettings,
 } from '../../lib/commander/freerollTemplates';
+import { computeTaxThresholdFlags } from '../../lib/commander/freerollOperations';
 
 const EDITOR_SECTIONS = [
   { id: 'overview', label: 'Overview', icon: Sliders },
@@ -29,6 +32,15 @@ const EDITOR_SECTIONS = [
   { id: 'prizes', label: 'Prizes & Payouts', icon: DollarSign },
   { id: 'structure', label: 'Structure & Blinds', icon: Trophy },
   { id: 'rules', label: 'Check-In & Rules', icon: Shield },
+  { id: 'enterprise', label: 'Enterprise & Promo', icon: Sparkles },
+];
+
+const RECURRING_CADENCES = [
+  { value: 'daily', label: 'Daily' },
+  { value: 'weekly', label: 'Weekly' },
+  { value: 'biweekly', label: 'Bi-Weekly' },
+  { value: 'monthly', label: 'Monthly' },
+  { value: 'quarterly', label: 'Quarterly' },
 ];
 
 export default function FreerollEditorModal({
@@ -42,6 +54,42 @@ export default function FreerollEditorModal({
 }) {
   const [section, setSection] = useState('overview');
   const settings = useMemo(() => normalizeFreerollSettings(form.settings), [form.settings]);
+  const [sisterVenuesInput, setSisterVenuesInput] = useState(() =>
+    Array.isArray(settings.sister_venues?.venue_ids) ? settings.sister_venues.venue_ids.join(', ') : ''
+  );
+  const [excludedTablesInput, setExcludedTablesInput] = useState(() =>
+    Array.isArray(settings.table_eligibility?.excluded_table_numbers)
+      ? settings.table_eligibility.excluded_table_numbers.join(', ')
+      : ''
+  );
+
+  useEffect(() => {
+    const nextSister = Array.isArray(settings.sister_venues?.venue_ids)
+      ? settings.sister_venues.venue_ids.join(', ')
+      : '';
+    setSisterVenuesInput((prev) => {
+      const parsedPrev = prev
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(', ');
+      return parsedPrev === nextSister ? prev : nextSister;
+    });
+  }, [settings.sister_venues?.venue_ids]);
+
+  useEffect(() => {
+    const nextTables = Array.isArray(settings.table_eligibility?.excluded_table_numbers)
+      ? settings.table_eligibility.excluded_table_numbers.join(', ')
+      : '';
+    setExcludedTablesInput((prev) => {
+      const parsedPrev = prev
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(', ');
+      return parsedPrev === nextTables ? prev : nextTables;
+    });
+  }, [settings.table_eligibility?.excluded_table_numbers]);
 
   const updateSettings = (patch) => {
     setForm((prev) => {
@@ -126,6 +174,38 @@ export default function FreerollEditorModal({
     () => computePayoutBreakdown(Number(form.prize_pool) || 0, settings.payout_config),
     [form.prize_pool, settings.payout_config]
   );
+
+  const taxFlags = useMemo(
+    () => computeTaxThresholdFlags(Number(form.prize_pool) || 0, settings.payout_config, settings.tax_reporting),
+    [form.prize_pool, settings.payout_config, settings.tax_reporting]
+  );
+
+  const customSplits = useMemo(() => {
+    const arr = settings.payout_config?.custom_splits;
+    return Array.isArray(arr) && arr.length > 0 ? arr : [35, 25, 15, 10, 8, 7];
+  }, [settings.payout_config?.custom_splits]);
+
+  const customSplitSum = useMemo(
+    () => Math.round(customSplits.reduce((acc, v) => acc + (Number(v) || 0), 0) * 10) / 10,
+    [customSplits]
+  );
+
+  const updateCustomSplit = (idx, rawVal) => {
+    const next = [...customSplits];
+    const parsed = rawVal === '' ? 0 : Math.max(0, Math.min(100, Number(rawVal) || 0));
+    next[idx] = parsed;
+    updateSettings({ payout_config: { custom_splits: next } });
+  };
+
+  const addCustomSplit = () => {
+    const remainder = Math.max(0, Math.round((100 - customSplitSum) * 10) / 10);
+    updateSettings({ payout_config: { custom_splits: [...customSplits, remainder] } });
+  };
+
+  const removeCustomSplit = (idx) => {
+    if (customSplits.length <= 1) return;
+    updateSettings({ payout_config: { custom_splits: customSplits.filter((_, i) => i !== idx) } });
+  };
 
   const selectedQualMeta =
     FREEROLL_QUALIFICATION_TYPES.find((t) => t.value === form.qualification_type) || FREEROLL_QUALIFICATION_TYPES[0];
@@ -917,6 +997,113 @@ export default function FreerollEditorModal({
             </div>
           </div>
 
+          {settings.payout_config.preset === 'custom' && (
+            <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-3" data-testid="custom-payout-editor">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold text-white uppercase tracking-wide">Custom Payout Percentage Table</h3>
+                  <p className="text-[11px] text-[#9FB3C8]">
+                    Edit Exact Percentages Per Finishing Place. Live Dollar Preview Updates Automatically.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${
+                      Math.abs(customSplitSum - 100) > 0.01
+                        ? 'bg-[#EF4444]/10 border-[#EF4444]/40 text-[#EF4444]'
+                        : 'bg-[#1054AE]/20 border-[#1054AE]/40 text-[#F2F7FF]'
+                    }`}
+                  >
+                    Total: {customSplitSum}%
+                  </span>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={addCustomSplit}
+                    className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Place
+                  </SatinButton>
+                </div>
+              </div>
+
+              {Math.abs(customSplitSum - 100) > 0.01 && (
+                <p className="text-xs text-[#EF4444] bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg px-3 py-1.5">
+                  Percentages Currently Total {customSplitSum}% (Target 100%). Dollar Preview Normalizes Until Balanced.
+                </p>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                {customSplits.map((pct, idx) => {
+                  const previewRow = payoutPreview[idx];
+                  return (
+                    <div
+                      key={idx}
+                      className="flex items-center gap-2 p-2 rounded-lg bg-[#132240] border border-[#1E3A5F]"
+                    >
+                      <span className="text-xs font-bold text-[#A9BDD1] w-7">#{idx + 1}</span>
+                      <div className="relative flex-1">
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="0.5"
+                          aria-label={`Place ${idx + 1} Percentage`}
+                          value={pct}
+                          onChange={(e) => updateCustomSplit(idx, e.target.value)}
+                          className="w-full pr-6 pl-2 py-1 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs focus:border-[#2D53D3] focus:outline-none"
+                        />
+                        <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-[#9FB3C8]">%</span>
+                      </div>
+                      {Number(form.prize_pool) > 0 && previewRow && (
+                        <span className="text-xs font-bold text-[#F2F7FF] min-w-[54px] text-right">
+                          ${previewRow.amount.toLocaleString()}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        disabled={customSplits.length <= 1}
+                        onClick={() => removeCustomSplit(idx)}
+                        aria-label={`Remove Place ${idx + 1}`}
+                        className="p-1 text-[#9FB3C8] hover:text-[#EF4444] disabled:opacity-30"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {(taxFlags.has1099 || taxFlags.hasW2g) && Number(form.prize_pool) > 0 && (
+            <div
+              role="note"
+              data-testid="tax-compliance-banner"
+              className={`p-3 rounded-xl border flex items-start gap-2.5 text-xs ${
+                taxFlags.hasW2g
+                  ? 'bg-[#EF4444]/10 border-[#EF4444]/40 text-[#F2F7FF]'
+                  : 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'
+              }`}
+            >
+              <AlertTriangle
+                className={`w-4 h-4 flex-shrink-0 mt-0.5 ${taxFlags.hasW2g ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`}
+              />
+              <div className="space-y-0.5">
+                <p className="font-bold text-white">
+                  {taxFlags.hasW2g
+                    ? 'IRS W-2G & 1099-MISC Compliance Advisory'
+                    : 'IRS 1099-MISC Promotional Reporting Advisory'}
+                </p>
+                <p className="text-[#BDD0E2]">
+                  {taxFlags.hasW2g
+                    ? `${taxFlags.placesW2gCount} Projected Payout(s) Exceed The $5,000 W-2G Threshold And ${taxFlags.places1099Count} Exceed The $600 1099-MISC Threshold (Top Prize: $${taxFlags.maxSinglePayout.toLocaleString()}). Verify Government Photo ID And Collect W-9 / W-2G Forms Before Disbursing.`
+                    : `${taxFlags.places1099Count} Projected Payout(s) Cross The $600 1099-MISC Promotional Threshold (Top Prize: $${taxFlags.maxSinglePayout.toLocaleString()}). Collect W-9 Documentation Before Disbursing Cash Or Vouchers.`}
+                </p>
+              </div>
+            </div>
+          )}
+
           {payoutPreview.length > 0 && Number(form.prize_pool) > 0 && (
             <div className="p-3 rounded-xl bg-[#0D192E] border border-[#1E3A5F]">
               <p className="text-xs font-bold text-[#A9BDD1] uppercase mb-2">
@@ -1163,6 +1350,454 @@ export default function FreerollEditorModal({
               placeholder="Published Rules Displayed To Players And Staff At Check-In..."
               className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE]"
             />
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 7: ENTERPRISE & PROMO */}
+      {section === 'enterprise' && (
+        <div className="space-y-4">
+          {/* Sponsor Branding */}
+          <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-bold text-white uppercase tracking-wide">Sponsor Branding & Contribution</h3>
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#F2F7FF] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.sponsor.enabled)}
+                  onChange={(e) => updateSettings({ sponsor: { enabled: e.target.checked } })}
+                />
+                Enable Sponsor Branding
+              </label>
+            </div>
+            {settings.sponsor.enabled && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#A9BDD1] mb-1">Sponsor Name</label>
+                  <input
+                    value={settings.sponsor.name || ''}
+                    onChange={(e) => updateSettings({ sponsor: { name: e.target.value } })}
+                    placeholder="Sponsor Brand Or Partner Name"
+                    className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#A9BDD1] mb-1">Sponsor Contribution ($)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="50"
+                    value={settings.sponsor.contribution_amount}
+                    onChange={(e) => updateSettings({ sponsor: { contribution_amount: Number(e.target.value) || 0 } })}
+                    className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#A9BDD1] mb-1">Sponsor Logo URL</label>
+                  <input
+                    value={settings.sponsor.logo_url || ''}
+                    onChange={(e) => updateSettings({ sponsor: { logo_url: e.target.value } })}
+                    placeholder="https://example.com/sponsor-logo.png"
+                    className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#A9BDD1] mb-1">Sponsor Tagline</label>
+                  <input
+                    value={settings.sponsor.tagline || ''}
+                    onChange={(e) => updateSettings({ sponsor: { tagline: e.target.value } })}
+                    placeholder="Presented By Partner Name"
+                    className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE]"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Double-Qualifier & Deferral Policy */}
+          <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-3">
+            <h3 className="text-xs font-bold text-white uppercase tracking-wide">Double-Qualifier & Deferral Policy</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-[#A9BDD1] mb-1">Extra Qualification Handling</label>
+                <select
+                  aria-label="Double-Qualifier Policy"
+                  value={settings.double_qualifier_policy}
+                  onChange={(e) => updateSettings({ double_qualifier_policy: e.target.value })}
+                  className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
+                >
+                  {DOUBLE_QUALIFIER_POLICIES.map((pol) => (
+                    <option key={pol.value} value={pol.value}>
+                      {pol.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {settings.double_qualifier_policy === 'club_voucher' ? (
+                <div>
+                  <label className="block text-xs font-semibold text-[#A9BDD1] mb-1">Voucher Value ($)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="10"
+                    value={settings.double_qualifier_voucher_value}
+                    onChange={(e) => updateSettings({ double_qualifier_voucher_value: Number(e.target.value) || 0 })}
+                    className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-semibold text-[#A9BDD1] mb-1">Bonus Chips Per Extra Seat</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="500"
+                    value={settings.double_qualifier_bonus_chips}
+                    onChange={(e) => updateSettings({ double_qualifier_bonus_chips: Number(e.target.value) || 0 })}
+                    className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Consolation Drawing & Excess Hour Rollover */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2.5">
+              <label className="flex items-center gap-2 text-xs font-bold text-white cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.consolation_drawing.enabled)}
+                  onChange={(e) => updateSettings({ consolation_drawing: { enabled: e.target.checked } })}
+                />
+                Consolation Second-Chance Drawing
+              </label>
+              {settings.consolation_drawing.enabled && (
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[11px] text-[#9FB3C8] mb-1">Hrs / Ticket</label>
+                    <input
+                      type="number"
+                      min="0.5"
+                      step="0.5"
+                      value={settings.consolation_drawing.hours_per_ticket}
+                      onChange={(e) =>
+                        updateSettings({ consolation_drawing: { hours_per_ticket: Number(e.target.value) || 2 } })
+                      }
+                      className="w-full px-2 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-[#9FB3C8] mb-1">Max Tickets</label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={settings.consolation_drawing.max_tickets}
+                      onChange={(e) =>
+                        updateSettings({ consolation_drawing: { max_tickets: Number(e.target.value) || 10 } })
+                      }
+                      className="w-full px-2 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-[#9FB3C8] mb-1">Seats Awarded</label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={settings.consolation_drawing.seats_awarded}
+                      onChange={(e) =>
+                        updateSettings({ consolation_drawing: { seats_awarded: Number(e.target.value) || 1 } })
+                      }
+                      className="w-full px-2 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2.5">
+              <label className="flex items-center gap-2 text-xs font-bold text-white cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.hour_rollover.enabled)}
+                  onChange={(e) => updateSettings({ hour_rollover: { enabled: e.target.checked } })}
+                />
+                Excess Hour Rollover To Next Event
+              </label>
+              {settings.hour_rollover.enabled && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] text-[#9FB3C8] mb-1">Rollover Percent (%)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={settings.hour_rollover.percent}
+                      onChange={(e) => updateSettings({ hour_rollover: { percent: Number(e.target.value) || 0 } })}
+                      className="w-full px-2 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-[#9FB3C8] mb-1">Max Hours Cap</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={settings.hour_rollover.max_hours_cap}
+                      onChange={(e) =>
+                        updateSettings({ hour_rollover: { max_hours_cap: Number(e.target.value) || 0 } })
+                      }
+                      className="w-full px-2 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Multi-Flight & Sister-Club Pooling */}
+          <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-3">
+            <h3 className="text-xs font-bold text-white uppercase tracking-wide">Multi-Flight & Sister-Club Pooling</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#A9BDD1] mb-1">Flight Structure</label>
+                <select
+                  aria-label="Multi-Flight Mode"
+                  value={settings.multi_flight.mode}
+                  onChange={(e) => updateSettings({ multi_flight: { mode: e.target.value } })}
+                  className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
+                >
+                  {MULTI_FLIGHT_MODES.map((mf) => (
+                    <option key={mf.value} value={mf.value}>
+                      {mf.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#A9BDD1] mb-1">Flights Count</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="12"
+                  value={settings.multi_flight.flights_count}
+                  onChange={(e) => updateSettings({ multi_flight: { flights_count: Number(e.target.value) || 1 } })}
+                  className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#A9BDD1] mb-1">Multi-Bag Bonus ($)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="50"
+                  value={settings.multi_flight.multi_bag_bonus_amount}
+                  onChange={(e) =>
+                    updateSettings({ multi_flight: { multi_bag_bonus_amount: Number(e.target.value) || 0 } })
+                  }
+                  className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-[#1E3A5F] space-y-2">
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#F2F7FF] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.sister_venues.enabled)}
+                  onChange={(e) => updateSettings({ sister_venues: { enabled: e.target.checked } })}
+                />
+                Pool Qualifying Hours & Points Across Sister Venues
+              </label>
+              {settings.sister_venues.enabled && (
+                <div>
+                  <label className="block text-[11px] text-[#9FB3C8] mb-1">Sister Venue IDs (Comma-Separated)</label>
+                  <input
+                    value={sisterVenuesInput}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setSisterVenuesInput(raw);
+                      const ids = raw
+                        .split(',')
+                        .map((s) => parseInt(s.trim(), 10))
+                        .filter((n) => Number.isFinite(n) && n > 0);
+                      updateSettings({ sister_venues: { venue_ids: ids } });
+                    }}
+                    placeholder="e.g. 101, 102, 108"
+                    className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE]"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Boss / Staff Bounty & Table Eligibility */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2.5">
+              <label className="flex items-center gap-2 text-xs font-bold text-white cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.boss_bounty.enabled)}
+                  onChange={(e) => updateSettings({ boss_bounty: { enabled: e.target.checked } })}
+                />
+                Boss / Staff Bounty & Mystery Envelopes
+              </label>
+              {settings.boss_bounty.enabled && (
+                <div className="space-y-2">
+                  <div>
+                    <label className="block text-[11px] text-[#9FB3C8] mb-1">Bounty Target Names</label>
+                    <input
+                      value={settings.boss_bounty.target_names || ''}
+                      onChange={(e) => updateSettings({ boss_bounty: { target_names: e.target.value } })}
+                      placeholder="Room Owner, Floor Manager, Pro Guest"
+                      className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs placeholder-[#8FA6BE]"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 items-center">
+                    <div>
+                      <label className="block text-[11px] text-[#9FB3C8] mb-1">Bounty Amount ($)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="25"
+                        value={settings.boss_bounty.bounty_amount}
+                        onChange={(e) =>
+                          updateSettings({ boss_bounty: { bounty_amount: Number(e.target.value) || 0 } })
+                        }
+                        className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
+                      />
+                    </div>
+                    <label className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer pt-4">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(settings.boss_bounty.mystery_envelopes)}
+                        onChange={(e) => updateSettings({ boss_bounty: { mystery_envelopes: e.target.checked } })}
+                      />
+                      Mystery Envelopes
+                    </label>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2.5">
+              <h3 className="text-xs font-bold text-white uppercase tracking-wide">Table Eligibility Controls</h3>
+              <label className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.table_eligibility.exclude_private_games)}
+                  onChange={(e) => updateSettings({ table_eligibility: { exclude_private_games: e.target.checked } })}
+                />
+                Exclude Private / Unraked Games
+              </label>
+              <label className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.table_eligibility.require_promo_drop)}
+                  onChange={(e) => updateSettings({ table_eligibility: { require_promo_drop: e.target.checked } })}
+                />
+                Require Active Promo Drop On Table
+              </label>
+              <div>
+                <label className="block text-[11px] text-[#9FB3C8] mb-1">Excluded Table Numbers (Comma-Separated)</label>
+                <input
+                  value={excludedTablesInput}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setExcludedTablesInput(raw);
+                    const nums = raw
+                      .split(',')
+                      .map((s) => parseInt(s.trim(), 10))
+                      .filter((n) => Number.isFinite(n) && n > 0);
+                    updateSettings({ table_eligibility: { excluded_table_numbers: nums } });
+                  }}
+                  placeholder="e.g. 12, 14, 15"
+                  className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs placeholder-[#8FA6BE]"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Distribution, Recurring & RSVP */}
+          <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-3">
+            <h3 className="text-xs font-bold text-white uppercase tracking-wide">Distribution, Recurring & RSVP</h3>
+            <div className="flex flex-wrap gap-4">
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#F2F7FF] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.is_public)}
+                  onChange={(e) => setForm({ ...form, is_public: e.target.checked })}
+                />
+                Auto-Publish To Public Freerolls & TVs
+              </label>
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#F2F7FF] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.recurring.auto_rollover)}
+                  onChange={(e) => updateSettings({ recurring: { auto_rollover: e.target.checked } })}
+                />
+                Recurring Auto-Rollover Series
+              </label>
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#F2F7FF] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.rsvp.enabled)}
+                  onChange={(e) => updateSettings({ rsvp: { enabled: e.target.checked } })}
+                />
+                Enable 24-Hr Player RSVP
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-[11px] text-[#9FB3C8] mb-1">Recurring Cadence</label>
+                <select
+                  aria-label="Recurring Cadence"
+                  value={settings.recurring.cadence || 'weekly'}
+                  onChange={(e) => updateSettings({ recurring: { cadence: e.target.value } })}
+                  className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
+                >
+                  {RECURRING_CADENCES.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] text-[#9FB3C8] mb-1">RSVP Hours Before</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="168"
+                  value={settings.rsvp.send_hours_before}
+                  onChange={(e) => updateSettings({ rsvp: { send_hours_before: Number(e.target.value) || 24 } })}
+                  className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-[#9FB3C8] mb-1">Seats Per Table</label>
+                <input
+                  type="number"
+                  min="6"
+                  max="10"
+                  value={settings.rsvp.seats_per_table}
+                  onChange={(e) => updateSettings({ rsvp: { seats_per_table: Number(e.target.value) || 9 } })}
+                  className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-[#9FB3C8] mb-1">Bubble Nudge Hours</label>
+                <input
+                  type="number"
+                  min="0.5"
+                  step="0.5"
+                  value={settings.rsvp.bubble_nudge_hours}
+                  onChange={(e) => updateSettings({ rsvp: { bubble_nudge_hours: Number(e.target.value) || 3 } })}
+                  className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
+                />
+              </div>
+            </div>
           </div>
         </div>
       )}

@@ -375,11 +375,17 @@ async function handlePost(req, res, sb, staff, member, body) {
   if (uploaded.back) updates.id_back_storage_path = uploaded.back;
   if (uploaded.waiver) updates.waiver_signature_storage_path = uploaded.waiver;
 
-  const { data: updated, error: updateErr } = await sb
+  const canOverwriteWaiver = hasRole(staff, ID_DOCUMENT_VIEW_ROLES);
+  let updateQuery = sb
     .from('commander_members')
     .update(updates)
     .eq('id', member.id)
-    .eq('venue_id', member.venue_id)
+    .eq('venue_id', member.venue_id);
+  if (!canOverwriteWaiver && uploaded.waiver) {
+    updateQuery = updateQuery.is('waiver_signature_storage_path', null);
+  }
+
+  const { data: updated, error: updateErr } = await updateQuery
     .select('id, id_front_storage_path, id_back_storage_path, waiver_signature_storage_path, id_images_captured_at')
     .maybeSingle();
 
@@ -387,6 +393,13 @@ async function handlePost(req, res, sb, staff, member, body) {
     const cleanup = await removeMemberIdImages(sb, uploadedPaths);
     if (cleanup.error) {
       console.warn('[members/[id]/id-images] rollback cleanup warning:', cleanup.error.message || cleanup.error);
+    }
+    if (!updateErr && !updated && !canOverwriteWaiver && uploaded.waiver) {
+      return res.status(403).json({
+        success: false,
+        code: 'FORBIDDEN',
+        error: 'Replacing An Existing Signed Member Waiver Is Not Available For Your Role',
+      });
     }
     console.warn('[members/[id]/id-images] db update error:', updateErr?.message || 'No Row Updated');
     return res.status(500).json({ success: false, error: 'Failed To Save Member ID Image Record' });
@@ -511,17 +524,9 @@ async function handleDelete(req, res, sb, staff, member) {
     pathsToRemove.push(member.waiver_signature_storage_path);
   }
 
-  if (pathsToRemove.length > 0) {
-    const rmRes = await removeMemberIdImages(sb, pathsToRemove);
-    if (rmRes.error) {
-      console.warn('[members/[id]/id-images] storage delete error:', rmRes.error.message || rmRes.error);
-      return res.status(500).json({ success: false, error: 'Failed To Remove Member ID Image' });
-    }
-  }
-
-  // M4: Only clear the exact column(s) being deleted so concurrent uploads of
-  // untouched sibling sides (e.g. uploading back or waiver during DELETE ?side=front)
-  // are never clobbered back to null.
+  // M1 + M4: Clear ONLY the exact column(s) being deleted FIRST with optimistic
+  // path predicates so a concurrent upload on any side is never clobbered or deleted
+  // from Storage, and untouched sibling sides are never overwritten.
   const nowIso = new Date().toISOString();
   const deleteUpdates = { updated_at: nowIso };
   if (removeFront) deleteUpdates.id_front_storage_path = null;
@@ -531,17 +536,55 @@ async function handleDelete(req, res, sb, staff, member) {
     deleteUpdates.id_images_captured_at = null;
   }
 
-  const { data: updated, error: updateErr } = await sb
+  let deleteQuery = sb
     .from('commander_members')
     .update(deleteUpdates)
     .eq('id', member.id)
-    .eq('venue_id', member.venue_id)
+    .eq('venue_id', member.venue_id);
+
+  if (removeFront) {
+    deleteQuery = member.id_front_storage_path
+      ? deleteQuery.eq('id_front_storage_path', member.id_front_storage_path)
+      : deleteQuery.is('id_front_storage_path', null);
+  }
+  if (removeBack) {
+    deleteQuery = member.id_back_storage_path
+      ? deleteQuery.eq('id_back_storage_path', member.id_back_storage_path)
+      : deleteQuery.is('id_back_storage_path', null);
+  }
+  if (removeWaiver) {
+    deleteQuery = member.waiver_signature_storage_path
+      ? deleteQuery.eq('waiver_signature_storage_path', member.waiver_signature_storage_path)
+      : deleteQuery.is('waiver_signature_storage_path', null);
+  }
+
+  const { data: updated, error: updateErr } = await deleteQuery
     .select('id, id_front_storage_path, id_back_storage_path, waiver_signature_storage_path, id_images_captured_at')
     .maybeSingle();
 
-  if (updateErr || !updated) {
-    console.warn('[members/[id]/id-images] delete db update error:', updateErr?.message || 'No Row Updated');
+  if (updateErr) {
+    console.warn('[members/[id]/id-images] delete db update error:', updateErr.message || updateErr);
     return res.status(500).json({ success: false, error: 'Failed To Clear Member ID Image Record' });
+  }
+  if (!updated) {
+    return res.status(409).json({
+      success: false,
+      code: 'CONCURRENT_UPDATE',
+      error: 'Member ID Images Changed Concurrently. Please Reload And Try Again.',
+    });
+  }
+
+  if (pathsToRemove.length > 0) {
+    const rmRes = await removeMemberIdImages(sb, pathsToRemove);
+    if (rmRes.error) {
+      console.error('[members/[id]/id-images] storage delete error after DB clear:', {
+        venue_id: member.venue_id,
+        member_id: member.id,
+        paths: pathsToRemove,
+        error: rmRes.error.message || rmRes.error,
+      });
+      return res.status(500).json({ success: false, error: 'Failed To Remove Member ID Image' });
+    }
   }
 
   let capturedAt = updated.id_images_captured_at || null;

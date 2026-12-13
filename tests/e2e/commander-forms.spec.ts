@@ -79,6 +79,7 @@ test('Add Member protects drafts and sends one request from a short phone viewpo
   await open.click();
   await modal.getByPlaceholder('John', { exact: true }).fill('Sample');
   await modal.getByPlaceholder('Smith', { exact: true }).fill('Person');
+  await modal.getByTestId('member-dob-input').fill('1990-05-15');
   const discard = page.waitForEvent('dialog').then(dialog => dialog.dismiss());
   await modal.getByLabel('Close Add Member').click();
   await discard;

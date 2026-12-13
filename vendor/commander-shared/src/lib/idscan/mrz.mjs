@@ -21,6 +21,26 @@ const NUMERIC_OCR_CONFUSABLES = Object.freeze({
     B: '8',
     Z: '2',
 });
+const ALPHA_OCR_CONFUSABLES = Object.freeze({
+    0: 'O',
+    1: 'I',
+    2: 'Z',
+    5: 'S',
+    8: 'B',
+});
+const BIDIRECTIONAL_DOC_CONFUSABLES = Object.freeze({
+    O: ['0'],
+    I: ['1'],
+    L: ['1'],
+    S: ['5'],
+    B: ['8'],
+    Z: ['2'],
+    0: ['O'],
+    1: ['I', 'L'],
+    2: ['Z'],
+    5: ['S'],
+    8: ['B'],
+});
 
 /** Value of a single ICAO 9303 MRZ character, or -1 if invalid. */
 function mrzCharValue(ch) {
@@ -89,7 +109,9 @@ function isValidCalendarDate(year, month, day) {
 
 /**
  * Resolve a 6-digit MRZ YYMMDD date to ISO YYYY-MM-DD.
- * - For DOB (`kind === 'dob'`): `yy <= currentYY` -> `20YY`, else `19YY`.
+ * - For DOB (`kind === 'dob'`): compares full UTC `(year, mm, dd)` against
+ *   `refDate` so DOB never lands in the future (`261120` on `2026-06-15`
+ *   resolves to `1926-11-20`).
  * - For expiry (`kind === 'expiry'`): maps `yy` into `[currentYear - 40, currentYear + 59]`.
  */
 function resolveMrzDate(yymmdd, kind, now = new Date()) {
@@ -99,13 +121,20 @@ function resolveMrzDate(yymmdd, kind, now = new Date()) {
     const dd = Number(yymmdd.slice(4, 6));
 
     const refDate = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
-    const currentYear = refDate.getFullYear();
+    const currentYear = refDate.getUTCFullYear();
+    const currentMonth = refDate.getUTCMonth() + 1;
+    const currentDay = refDate.getUTCDate();
     const currentCentury = Math.floor(currentYear / 100) * 100;
-    const currentYY = currentYear % 100;
 
     let year;
     if (kind === 'dob') {
-        year = yy <= currentYY ? currentCentury + yy : (currentCentury - 100) + yy;
+        year = currentCentury + yy;
+        if (
+            year > currentYear
+            || (year === currentYear && (mm > currentMonth || (mm === currentMonth && dd > currentDay)))
+        ) {
+            year -= 100;
+        }
     } else {
         year = currentCentury + yy;
         if (year - currentYear > 59) year -= 100;
@@ -119,7 +148,8 @@ function resolveMrzDate(yymmdd, kind, now = new Date()) {
 /** Parse ICAO 9303 name section: `SURNAME<<GIVEN1<GIVEN2<<<...`. */
 function parseMrzNameSection(raw) {
     if (typeof raw !== 'string') return { last_name: '', first_name: '', middle_name: '' };
-    const cleaned = raw.replace(/[^A-Z<]/g, '');
+    const mapped = raw.replace(/[01258]/g, (ch) => ALPHA_OCR_CONFUSABLES[ch] || ch);
+    const cleaned = mapped.replace(/[^A-Z<]/g, '');
     const sepIdx = cleaned.indexOf('<<');
     let surnameRaw = '';
     let givenRaw = '';
@@ -146,9 +176,10 @@ function parseMrzNameSection(raw) {
 
 /**
  * Resolve a document number against its check digit, attempting minimal
- * OCR confusable substitutions (O->0, I/L->1, S->5, B->8, Z->2) ONLY when
- * the raw value fails its check digit and ONLY accepting a unique repair that
- * passes both the field check digit and (when supplied) the composite check.
+ * bidirectional OCR confusable substitutions (0<->O, 1<->I/L, 2<->Z, 5<->S, 8<->B)
+ * ONLY when the raw value fails its check digit and ONLY accepting a unique
+ * repair that passes both the field check digit and (when supplied) the
+ * composite check.
  */
 function resolveDocumentNumber(rawDoc, expectedCheck, verifyComposite = null) {
     if (expectedCheck < 0) return null;
@@ -156,47 +187,61 @@ function resolveDocumentNumber(rawDoc, expectedCheck, verifyComposite = null) {
         if (!verifyComposite || verifyComposite(rawDoc)) return rawDoc;
     }
 
-    // Collect indices in rawDoc that are OCR-confusable letters.
     const confusablePositions = [];
+    const letterConfusablePositions = [];
     for (let i = 0; i < rawDoc.length; i += 1) {
-        if (NUMERIC_OCR_CONFUSABLES[rawDoc[i]]) confusablePositions.push(i);
+        if (BIDIRECTIONAL_DOC_CONFUSABLES[rawDoc[i]]) confusablePositions.push(i);
+        if (NUMERIC_OCR_CONFUSABLES[rawDoc[i]]) letterConfusablePositions.push(i);
     }
     if (confusablePositions.length === 0) return null;
 
-    const tryCombination = (indices) => {
-        const chars = rawDoc.split('');
-        for (const idx of indices) {
-            chars[idx] = NUMERIC_OCR_CONFUSABLES[chars[idx]];
-        }
-        const candidate = chars.join('');
+    const verifyCandidate = (candidate) => {
         if (computeMrzCheckDigit(candidate) !== expectedCheck) return null;
         if (verifyComposite && !verifyComposite(candidate)) return null;
         return candidate;
     };
 
-    // Prefer minimal repairs: 1 substitution, then 2 substitutions, then all-confusables.
-    const oneMatches = [];
+    // Prefer minimal repairs:
+    // 1) Any single bidirectional OCR confusable (letter->digit OR digit->letter),
+    //    strictly requiring a unique candidate passing both check digits.
+    const oneMatches = new Set();
     for (const idx of confusablePositions) {
-        const hit = tryCombination([idx]);
-        if (hit) oneMatches.push(hit);
+        const replacements = BIDIRECTIONAL_DOC_CONFUSABLES[rawDoc[idx]];
+        for (const repl of replacements) {
+            const candidate = rawDoc.slice(0, idx) + repl + rawDoc.slice(idx + 1);
+            const hit = verifyCandidate(candidate);
+            if (hit) oneMatches.add(hit);
+        }
     }
-    if (oneMatches.length === 1) return oneMatches[0];
-    if (oneMatches.length > 1) return null; // Ambiguous
+    if (oneMatches.size === 1) return [...oneMatches][0];
+    if (oneMatches.size > 1) return null; // Ambiguous
 
-    if (confusablePositions.length >= 2) {
-        const twoMatches = [];
-        for (let a = 0; a < confusablePositions.length; a += 1) {
-            for (let b = a + 1; b < confusablePositions.length; b += 1) {
-                const hit = tryCombination([confusablePositions[a], confusablePositions[b]]);
-                if (hit) twoMatches.push(hit);
+    // 2) Two-character or all-character letter->digit OCR repairs ONLY (never
+    //    combinatorial 2-digit->letter flips, whose candidate count exceeds the
+    //    mod-10 check-digit keyspace and could falsely "repair" non-confusable noise).
+    if (letterConfusablePositions.length >= 2) {
+        const twoMatches = new Set();
+        for (let a = 0; a < letterConfusablePositions.length; a += 1) {
+            const idxA = letterConfusablePositions[a];
+            for (let b = a + 1; b < letterConfusablePositions.length; b += 1) {
+                const idxB = letterConfusablePositions[b];
+                const chars = rawDoc.split('');
+                chars[idxA] = NUMERIC_OCR_CONFUSABLES[chars[idxA]];
+                chars[idxB] = NUMERIC_OCR_CONFUSABLES[chars[idxB]];
+                const hit = verifyCandidate(chars.join(''));
+                if (hit) twoMatches.add(hit);
             }
         }
-        if (twoMatches.length === 1) return twoMatches[0];
-        if (twoMatches.length > 1) return null; // Ambiguous
+        if (twoMatches.size === 1) return [...twoMatches][0];
+        if (twoMatches.size > 1) return null; // Ambiguous
     }
 
-    if (confusablePositions.length >= 3) {
-        const allHit = tryCombination(confusablePositions);
+    if (letterConfusablePositions.length >= 3) {
+        const chars = rawDoc.split('');
+        for (const idx of letterConfusablePositions) {
+            chars[idx] = NUMERIC_OCR_CONFUSABLES[chars[idx]];
+        }
+        const allHit = verifyCandidate(chars.join(''));
         if (allHit) return allHit;
     }
 
@@ -215,6 +260,21 @@ function normalizeMrzLine(line) {
 
 function isPureMrzChars(line) {
     return /^[A-Z0-9<]+$/.test(line);
+}
+
+/**
+ * Normalize 1-2 dropped or extra trailing '<' filler characters on a non-check-digit
+ * name line (TD3 Line 1 -> 44, TD1 Line 3 -> 30). Never trims non-'<' characters.
+ */
+function normalizeTrailingMrzFillers(line, targetLen, maxDelta = 2) {
+    if (typeof line !== 'string' || !isPureMrzChars(line)) return null;
+    const diff = targetLen - line.length;
+    if (diff === 0) return line;
+    if (Math.abs(diff) > maxDelta) return null;
+    if (diff > 0) return line + '<'.repeat(diff);
+    const trimCount = -diff;
+    if (!line.endsWith('<'.repeat(trimCount))) return null;
+    return line.slice(0, targetLen);
 }
 
 /** Parse and cryptographically verify a 2 x 44 TD3 Passport MRZ pair. */
@@ -364,19 +424,19 @@ function parseTd1Triple(line1, line2, line3, now) {
     let verifiedIdNumber = '';
     if (line1[14] === '<') {
         const opt1 = line1.slice(15, 30);
-        const extMatch = opt1.match(/^([A-Z0-9]+)([0-9OILSBZ])<*$/);
+        const extMatch = opt1.match(/^([A-Z0-9]+)([0-9OILSBZ])(?:<|$)/);
         if (!extMatch) return null;
         const extendedBody = line1.slice(5, 14) + extMatch[1];
         const extCheck = normalizeCheckDigit(extMatch[2]);
         if (extCheck < 0) return null;
-        const trailingFillers = opt1.slice(extMatch[1].length + 1);
+        const opt1Suffix = opt1.slice(extMatch[1].length + 1);
         const verifyComposite = (candidateBody) => {
             const l1Segment = (
                 candidateBody.slice(0, 9)
                 + '<'
                 + candidateBody.slice(9)
                 + String(extCheck)
-                + trailingFillers
+                + opt1Suffix
             );
             const compositeInput = (
                 l1Segment
@@ -474,7 +534,7 @@ export function parseMrz(text, options = {}) {
 
     const now = options && options.now instanceof Date ? options.now : new Date();
     const rawLines = text
-        .split(/\r?\n/)
+        .split(/\r\n|\r|\n/)
         .map(normalizeMrzLine)
         .filter(Boolean);
 
@@ -492,8 +552,7 @@ export function parseMrz(text, options = {}) {
 
     let sawMrzShape = false;
 
-    // Scan for TD3 (2 x 44) adjacent pairs first (searching from bottom up also
-    // matches real passport layout where MRZ sits at the bottom of the page).
+    // Scan for exact TD3 (2 x 44) adjacent pairs first.
     for (let i = 0; i + 1 < lines.length; i += 1) {
         const l1 = lines[i];
         const l2 = lines[i + 1];
@@ -504,7 +563,29 @@ export function parseMrz(text, options = {}) {
         }
     }
 
-    // Scan for TD1 (3 x 30) adjacent triples.
+    // Tolerate 1-2 char trailing '<' filler drift on TD3 Line 1 (len 42-46)
+    // ONLY when paired with an exact 44-char Line 2 passing all check digits.
+    for (let i = 0; i + 1 < lines.length; i += 1) {
+        const l1 = lines[i];
+        const l2 = lines[i + 1];
+        if (
+            l1.length !== 44
+            && l1.length >= 42
+            && l1.length <= 46
+            && l2.length === 44
+            && l1[0] === 'P'
+            && isPureMrzChars(l2)
+        ) {
+            const normL1 = normalizeTrailingMrzFillers(l1, 44, 2);
+            if (normL1) {
+                sawMrzShape = true;
+                const parsed = parseTd3Pair(normL1, l2, now);
+                if (parsed) return parsed;
+            }
+        }
+    }
+
+    // Scan for exact TD1 (3 x 30) adjacent triples.
     for (let i = 0; i + 2 < lines.length; i += 1) {
         const l1 = lines[i];
         const l2 = lines[i + 1];
@@ -521,6 +602,31 @@ export function parseMrz(text, options = {}) {
             sawMrzShape = true;
             const parsed = parseTd1Triple(l1, l2, l3, now);
             if (parsed) return parsed;
+        }
+    }
+
+    // Tolerate 1-2 char trailing '<' filler drift on TD1 Line 3 (len 28-32)
+    // ONLY when paired with exact 30-char Lines 1 and 2 passing all check digits.
+    for (let i = 0; i + 2 < lines.length; i += 1) {
+        const l1 = lines[i];
+        const l2 = lines[i + 1];
+        const l3 = lines[i + 2];
+        if (
+            l1.length === 30
+            && l2.length === 30
+            && l3.length !== 30
+            && l3.length >= 28
+            && l3.length <= 32
+            && /^[IAC]/.test(l1[0])
+            && isPureMrzChars(l1)
+            && isPureMrzChars(l2)
+        ) {
+            const normL3 = normalizeTrailingMrzFillers(l3, 30, 2);
+            if (normL3) {
+                sawMrzShape = true;
+                const parsed = parseTd1Triple(l1, l2, normL3, now);
+                if (parsed) return parsed;
+            }
         }
     }
 

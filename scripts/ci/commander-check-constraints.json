@@ -664,6 +664,14 @@
         "on_file",
         "refused"
       ]
+    },
+    "commander_freeroll_qualifications": {
+      "rsvp_status": [
+        "pending",
+        "confirmed",
+        "declined",
+        "no_show"
+      ]
     }
   }
 }

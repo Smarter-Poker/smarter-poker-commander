@@ -25,10 +25,32 @@ function sb() {
 }
 
 export const STAFF_ACTION_EVENT = 'staff_action';
+const SAFE_COMPLIANCE_ACTIVITY_META_KEYS = Object.freeze([
+  'target_name',
+  'side',
+  'verifier_id',
+  'verifier_name',
+]);
 
 /** The activity-log row for a staff action (pure, for tests). */
-export function buildStaffActivityRow({ staff, message, detail, tableNumber, category, action, targetType, targetId }) {
+export function buildStaffActivityRow({ staff, message, detail, tableNumber, category, action, targetType, targetId, targetName, metadata }) {
   const n = tableNumber !== undefined && tableNumber !== null && tableNumber !== '' ? parseInt(tableNumber, 10) : null;
+  const srcMeta = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata : {};
+  const activityMeta = {
+    category: category || null,
+    action: action || null,
+    target_type: targetType || null,
+    target_id: targetId != null ? String(targetId) : null,
+  };
+  for (const key of SAFE_COMPLIANCE_ACTIVITY_META_KEYS) {
+    const val = srcMeta[key];
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      activityMeta[key] = typeof val === 'string' ? val.slice(0, 200) : String(val).slice(0, 200);
+    }
+  }
+  if (!activityMeta.target_name && targetName) {
+    activityMeta.target_name = String(targetName).slice(0, 200);
+  }
   return {
     venue_id: Number(staff?.venue_id),
     event_type: STAFF_ACTION_EVENT,
@@ -37,12 +59,7 @@ export function buildStaffActivityRow({ staff, message, detail, tableNumber, cat
     actor_id: staff?.id || null,
     actor_name: staff?.display_name || staff?.name || null,
     table_number: Number.isFinite(n) ? n : null,
-    metadata: {
-      category: category || null,
-      action: action || null,
-      target_type: targetType || null,
-      target_id: targetId != null ? String(targetId) : null,
-    },
+    metadata: activityMeta,
   };
 }
 
@@ -61,13 +78,17 @@ export async function recordStaffAction({
   tableNumber,
 }) {
   if (!staff?.venue_id) return;
+  const actorName = staff?.display_name || staff?.name || null;
+  const userId = staff?.user_id || staff?.linked_user_id || null;
   const mergedMeta = {
     ...(metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata : {}),
     ...(targetName ? { target_name: targetName } : {}),
+    ...(actorName ? { actor_name: actorName } : {}),
   };
   try {
     await logAudit({
       venueId: staff.venue_id,
+      userId,
       staffId: staff.id || null,
       action,
       actionCategory: category,
@@ -82,7 +103,18 @@ export async function recordStaffAction({
     console.warn('[staffAudit] audit log warning:', err?.message || err);
   }
   try {
-    const row = buildStaffActivityRow({ staff, message, detail, tableNumber, category, action, targetType, targetId });
+    const row = buildStaffActivityRow({
+      staff,
+      message,
+      detail,
+      tableNumber,
+      category,
+      action,
+      targetType,
+      targetId,
+      targetName,
+      metadata: mergedMeta,
+    });
     const { error } = await sb().from('commander_activity_log').insert(row);
     if (error) console.warn('[staffAudit] activity log warning:', error.message || error);
   } catch (err) {

@@ -323,9 +323,8 @@ describe('Wave O.2 — Smart Table-Starter Demand Advisor & Dashboard Bundle Die
       soft_200_failure: 0,
     });
 
-    // Lazy next/dynamic({ ssr: false }) wiring of TableDemandAdvisorPanel in floor, tables, waitlist/desk
+    // Lazy next/dynamic({ ssr: false }) wiring of TableDemandAdvisorPanel in tables & waitlist/desk (Floor Map simplified)
     for (const pagePath of [
-      'pages/commander/floor.js',
       'pages/commander/tables.js',
       'pages/commander/waitlist/desk.js',
     ]) {
@@ -532,8 +531,8 @@ describe('Wave O.3 — Dealer Push-Schedule & Down-Time Fairness Optimizer', () 
       soft_200_failure: 0,
     });
 
+    // Lazy next/dynamic({ ssr: false }) wiring of DealerFairnessOptimizerPanel in dealers.js (dealer-rotation simplified)
     for (const pagePath of [
-      'pages/commander/dealer-rotation.js',
       'pages/commander/dealers.js',
     ]) {
       const src = read(pagePath);

@@ -59,6 +59,7 @@ const SCREEN_TO_PATH = {
   tables: '/commander/displays/tables',
   promotions: '/commander/displays/promotions',
   high_hand: '/commander/displays/promotions',
+  freerolls: '/commander/displays/freerolls',
   announcements: '/commander/displays/announcements',
   dealers: '/commander/displays/dealers',
   leaderboard: '/commander/displays/leaderboard',

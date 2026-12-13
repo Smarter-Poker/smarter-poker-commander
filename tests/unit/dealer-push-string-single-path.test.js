@@ -86,11 +86,12 @@ describe('Dealer Rotation page has a single advance path', () => {
     expect(page).not.toContain('cmd_dealer_string_');
   });
 
-  it('routes Push String through the panel handler and shows the panel reason inline', () => {
+  it('routes Push String through the panel handler cleanly without duplicate string panels', () => {
     expect(page).toMatch(/advanceRef=\{pushAdvanceRef\}/);
     expect(page).toMatch(/onAdvanceStateChange=\{handlePushAdvanceState\}/);
     expect(page).toMatch(/const handlePushString = \(\) => \{\s*if \(typeof pushAdvanceRef\.current === 'function'\) pushAdvanceRef\.current\(\);/);
-    expect(page).toMatch(/pushAdvance\.block\.actions\.map/);
+    const panel = read('src/components/commander/dealers/PushStringPanel.jsx');
+    expect(panel).toMatch(/blocked\.actions\.map/);
   });
 
   it('lands the operator on the table from Needs Attention', () => {
@@ -103,7 +104,6 @@ describe('Dealer Rotation page has a single advance path', () => {
 
   it('keeps every push control at least 44px tall', () => {
     const panel = read('src/components/commander/dealers/PushStringPanel.jsx');
-    expect(panel).toMatch(/aria-label="Refresh Push String"\s+className="inline-flex h-11 w-11 /);
     expect(panel).toMatch(/onClick=\{handleAdvanceClick\}\s+disabled=\{!canAdvance\}\s+className="inline-flex min-h-\[44px\]/);
     expect(panel).toMatch(/className="min-h-\[44px\] rounded-lg bg-\[#1054AE\][^"]*"\s*>\s*Advance Now/);
     expect(page).not.toMatch(/height: 40,/);

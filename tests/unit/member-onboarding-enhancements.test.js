@@ -920,6 +920,8 @@ describe('4 & 5. POST /api/members/[id]/resend-invite, POST /api/members/enroll 
       venue_id: VENUE_ID,
       first_name: 'Jane',
       last_name: 'Doe',
+      date_of_birth: '1990-05-14',
+      id_number: 'D123-4567-8901',
       email: 'jane.doe@example.com',
       phone: '(708) 387-0199',
       plan_id: PLAN_MONTHLY_ID,

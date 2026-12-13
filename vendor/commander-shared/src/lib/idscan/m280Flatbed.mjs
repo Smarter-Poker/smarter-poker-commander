@@ -331,75 +331,93 @@ export function buildEnhancedFlatbedCanvas(
     const srcCtx = typeof sourceCanvas.getContext === 'function' ? sourceCanvas.getContext('2d') : null;
     if (!srcCtx || typeof srcCtx.getImageData !== 'function') return null;
 
-    const srcImg = srcCtx.getImageData(sx, sy, cw, ch);
-    const data = srcImg.data;
-    const pixelCount = cw * ch;
-    const lum = new Uint8Array(pixelCount);
-    const hist = new Uint32Array(256);
-    const useGreenChannel = channel === 'green';
+    let data = null;
+    let lum = null;
+    let grayCanvas = null;
+    let grayRgba = null;
+    let outCanvas = null;
+    let returningGray = false;
 
-    for (let i = 0; i < pixelCount; i += 1) {
-        const off = i * 4;
-        const y = useGreenChannel
-            ? data[off + 1]
-            : Math.max(0, Math.min(255, Math.round(0.299 * data[off] + 0.587 * data[off + 1] + 0.114 * data[off + 2])));
-        lum[i] = y;
-        hist[y] += 1;
-    }
+    try {
+        const srcImg = srcCtx.getImageData(sx, sy, cw, ch);
+        data = srcImg.data;
+        const pixelCount = cw * ch;
+        lum = new Uint8Array(pixelCount);
+        const hist = new Uint32Array(256);
+        const useGreenChannel = channel === 'green';
 
-    let pLow = 0;
-    let pHigh = 255;
-    if (pctLow > 0 || pctHigh > 0) {
-        let acc = 0;
-        const lowTarget = pixelCount * pctLow;
-        for (let i = 0; i < 256; i += 1) {
-            acc += hist[i];
-            if (acc >= lowTarget) { pLow = i; break; }
+        for (let i = 0; i < pixelCount; i += 1) {
+            const off = i * 4;
+            const y = useGreenChannel
+                ? data[off + 1]
+                : Math.max(0, Math.min(255, Math.round(0.299 * data[off] + 0.587 * data[off + 1] + 0.114 * data[off + 2])));
+            lum[i] = y;
+            hist[y] += 1;
         }
-        acc = 0;
-        const highTarget = pixelCount * pctHigh;
-        for (let i = 255; i >= 0; i -= 1) {
-            acc += hist[i];
-            if (acc >= highTarget) { pHigh = i; break; }
+
+        let pLow = 0;
+        let pHigh = 255;
+        if (pctLow > 0 || pctHigh > 0) {
+            let acc = 0;
+            const lowTarget = pixelCount * pctLow;
+            for (let i = 0; i < 256; i += 1) {
+                acc += hist[i];
+                if (acc >= lowTarget) { pLow = i; break; }
+            }
+            acc = 0;
+            const highTarget = pixelCount * pctHigh;
+            for (let i = 255; i >= 0; i -= 1) {
+                acc += hist[i];
+                if (acc >= highTarget) { pHigh = i; break; }
+            }
+        } else {
+            while (pLow < 255 && hist[pLow] === 0) pLow += 1;
+            while (pHigh > 0 && hist[pHigh] === 0) pHigh -= 1;
         }
-    } else {
-        while (pLow < 255 && hist[pLow] === 0) pLow += 1;
-        while (pHigh > 0 && hist[pHigh] === 0) pHigh -= 1;
+        const span = Math.max(1, pHigh - pLow);
+
+        grayCanvas = document.createElement('canvas');
+        grayCanvas.width = cw;
+        grayCanvas.height = ch;
+        const grayCtx = grayCanvas.getContext('2d');
+        grayRgba = new Uint8ClampedArray(pixelCount * 4);
+        for (let i = 0; i < pixelCount; i += 1) {
+            const v = Math.max(0, Math.min(255, Math.round(((lum[i] - pLow) * 255) / span)));
+            const off = i * 4;
+            grayRgba[off] = v;
+            grayRgba[off + 1] = v;
+            grayRgba[off + 2] = v;
+            grayRgba[off + 3] = 255;
+        }
+        grayCtx.putImageData(new ImageData(grayRgba, cw, ch), 0, 0);
+
+        if (!scale || scale <= 1) {
+            returningGray = true;
+            return grayCanvas;
+        }
+
+        outCanvas = document.createElement('canvas');
+        outCanvas.width = Math.round(cw * scale);
+        outCanvas.height = Math.round(ch * scale);
+        const outCtx = outCanvas.getContext('2d');
+        outCtx.imageSmoothingEnabled = true;
+        outCtx.imageSmoothingQuality = 'high';
+        outCtx.drawImage(grayCanvas, 0, 0, outCanvas.width, outCanvas.height);
+
+        return outCanvas;
+    } catch (err) {
+        if (outCanvas) {
+            try { outCanvas.width = 0; outCanvas.height = 0; } catch (_e) { /* ignore */ }
+        }
+        throw err;
+    } finally {
+        try { if (data && typeof data.fill === 'function') data.fill(0); } catch (_e) { /* ignore */ }
+        try { if (lum && typeof lum.fill === 'function') lum.fill(0); } catch (_e) { /* ignore */ }
+        try { if (grayRgba && typeof grayRgba.fill === 'function') grayRgba.fill(0); } catch (_e) { /* ignore */ }
+        if (grayCanvas && !returningGray) {
+            try { grayCanvas.width = 0; grayCanvas.height = 0; } catch (_e) { /* ignore */ }
+        }
     }
-    const span = Math.max(1, pHigh - pLow);
-
-    const grayCanvas = document.createElement('canvas');
-    grayCanvas.width = cw;
-    grayCanvas.height = ch;
-    const grayCtx = grayCanvas.getContext('2d');
-    const grayRgba = new Uint8ClampedArray(pixelCount * 4);
-    for (let i = 0; i < pixelCount; i += 1) {
-        const v = Math.max(0, Math.min(255, Math.round(((lum[i] - pLow) * 255) / span)));
-        const off = i * 4;
-        grayRgba[off] = v;
-        grayRgba[off + 1] = v;
-        grayRgba[off + 2] = v;
-        grayRgba[off + 3] = 255;
-    }
-    grayCtx.putImageData(new ImageData(grayRgba, cw, ch), 0, 0);
-
-    if (!scale || scale <= 1) {
-        grayRgba.fill(0);
-        return grayCanvas;
-    }
-
-    const outCanvas = document.createElement('canvas');
-    outCanvas.width = Math.round(cw * scale);
-    outCanvas.height = Math.round(ch * scale);
-    const outCtx = outCanvas.getContext('2d');
-    outCtx.imageSmoothingEnabled = true;
-    outCtx.imageSmoothingQuality = 'high';
-    outCtx.drawImage(grayCanvas, 0, 0, outCanvas.width, outCanvas.height);
-
-    grayRgba.fill(0);
-    grayCanvas.width = 0;
-    grayCanvas.height = 0;
-    return outCanvas;
 }
 
 /**
@@ -495,12 +513,15 @@ export async function decodeM280FlatbedFrame(
     { decodePdf417FromCandidates, parseAamva, readLicenceFace, hasFaceReader } = {},
 ) {
     const rendered = renderM280FrameToCanvases(
-        rawFrame.rgba,
-        rawFrame.width || M280_RAW_WIDTH,
-        rawFrame.height || M280_RAW_HEIGHT,
-        rawFrame.info || DEFAULT_M280_IMAGE_INFO,
+        rawFrame?.rgba,
+        rawFrame?.width || M280_RAW_WIDTH,
+        rawFrame?.height || M280_RAW_HEIGHT,
+        rawFrame?.info || DEFAULT_M280_IMAGE_INFO,
     );
     if (!rendered) {
+        try {
+            if (rawFrame?.rgba && typeof rawFrame.rgba.fill === 'function') rawFrame.rgba.fill(0);
+        } catch (_err) { /* ignore */ }
         return { ok: false, detectedSide: 'unknown', reason: 'no-canvas' };
     }
 
@@ -508,6 +529,42 @@ export async function decodeM280FlatbedFrame(
     const track = (canvas) => {
         if (canvas) tempCanvases.push(canvas);
         return canvas;
+    };
+
+    const buildScanResult = (res, sourceCanvas, orientation) => {
+        const meta = res.meta || {};
+        const fields = res.fields || {};
+        const isTd1Back = Boolean(
+            meta.source === 'mrz'
+            && (meta.format === 'TD1' || fields.id_type === 'id_card'),
+        );
+        if (isTd1Back) {
+            return {
+                ok: true,
+                mode: 'mrz',
+                detectedSide: 'back',
+                orientation,
+                fields,
+                meta,
+                confidence: res.confidence,
+            };
+        }
+        const isPassport = Boolean(
+            meta.format === 'TD3'
+            || fields.id_type === 'passport'
+            || meta.source === 'mrz',
+        );
+        const portraitQuality = assessPortraitImageQuality(sourceCanvas, FLATBED_PORTRAIT_REGION);
+        return {
+            ok: true,
+            mode: 'face',
+            detectedSide: isPassport ? 'passport' : 'front',
+            orientation,
+            fields,
+            meta,
+            confidence: res.confidence,
+            portraitQuality,
+        };
     };
 
     try {
@@ -536,17 +593,10 @@ export async function decodeM280FlatbedFrame(
                 }
                 const mrzFromCode = parseMrz(pdfResult.value);
                 if (mrzFromCode && mrzFromCode.ok && Object.keys(mrzFromCode.fields).length) {
-                    const portraitQuality = assessPortraitImageQuality(rendered.croppedCanvas, FLATBED_PORTRAIT_REGION);
-                    return {
-                        ok: true,
-                        mode: 'face',
-                        detectedSide: 'passport',
-                        orientation: 'upright',
-                        fields: mrzFromCode.fields,
-                        meta: mrzFromCode.meta || {},
-                        confidence: mrzFromCode.confidence,
-                        portraitQuality,
-                    };
+                    const rotated = pdfResult.label === 'flatbed-180';
+                    const orientation = rotated ? 'rotated180' : 'upright';
+                    const sourceCanvas = rotated ? rendered.rotated180Canvas : rendered.croppedCanvas;
+                    return buildScanResult(mrzFromCode, sourceCanvas, orientation);
                 }
             }
         }
@@ -615,45 +665,37 @@ export async function decodeM280FlatbedFrame(
                     }
                 }
 
+                // Dedicated full-width bottom-band 2x grayscale MRZ pass so left-edge
+                // TD1/TD3 MRZ characters are never clipped by passRight (xRatio: 0.28).
+                if (!merged.ok) {
+                    const mrzZone2x = track(
+                        buildEnhancedFlatbedCanvas(baseCanvas, {
+                            xRatio: 0,
+                            yRatio: 0.56,
+                            wRatio: 1,
+                            hRatio: 0.44,
+                            scale: 2,
+                            pctLow: 0.02,
+                            pctHigh: 0.02,
+                        }),
+                    );
+                    if (mrzZone2x) {
+                        const passMrz = await readLicenceFace(mrzZone2x, { psm: '6', mrz: true });
+                        merged = mergeFlatbedFaceResults(merged, passMrz, extractMrzFallback(passMrz));
+                    }
+                }
+
                 return merged;
             };
 
             const upright = await readOrientation(rendered.croppedCanvas, full2x);
             if (upright.ok && Object.keys(upright.fields).length) {
-                const isPassport = Boolean(
-                    (upright.meta && upright.meta.source === 'mrz')
-                    || upright.fields.id_type === 'passport',
-                );
-                const portraitQuality = assessPortraitImageQuality(rendered.croppedCanvas, FLATBED_PORTRAIT_REGION);
-                return {
-                    ok: true,
-                    mode: 'face',
-                    detectedSide: isPassport ? 'passport' : 'front',
-                    orientation: 'upright',
-                    fields: upright.fields,
-                    meta: upright.meta || {},
-                    confidence: upright.confidence,
-                    portraitQuality,
-                };
+                return buildScanResult(upright, rendered.croppedCanvas, 'upright');
             }
 
             const flipped = await readOrientation(rendered.rotated180Canvas, null);
             if (flipped.ok && Object.keys(flipped.fields).length) {
-                const isPassport = Boolean(
-                    (flipped.meta && flipped.meta.source === 'mrz')
-                    || flipped.fields.id_type === 'passport',
-                );
-                const portraitQuality = assessPortraitImageQuality(rendered.rotated180Canvas, FLATBED_PORTRAIT_REGION);
-                return {
-                    ok: true,
-                    mode: 'face',
-                    detectedSide: isPassport ? 'passport' : 'front',
-                    orientation: 'rotated180',
-                    fields: flipped.fields,
-                    meta: flipped.meta || {},
-                    confidence: flipped.confidence,
-                    portraitQuality,
-                };
+                return buildScanResult(flipped, rendered.rotated180Canvas, 'rotated180');
             }
         }
 
@@ -724,8 +766,10 @@ export function createM280FlatbedScanner({
     const startPolling = () => {
         stopPolling();
         if (!pollMs || pollMs <= 0) return;
+        let pollInFlight = false;
         pollTimer = setInterval(async () => {
-            if (!activeDevice || capturing) return;
+            if (!activeDevice || capturing || pollInFlight) return;
+            pollInFlight = true;
             try {
                 const data = await ctrlIn(activeDevice, M280_COMMANDS.GET_STATE, 2);
                 const status = parseM280Status(data);
@@ -741,6 +785,8 @@ export function createM280FlatbedScanner({
                 }
             } catch (_err) {
                 // Transient poll miss or disconnect handled by disconnect listener
+            } finally {
+                pollInFlight = false;
             }
         }, pollMs);
     };

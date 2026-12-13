@@ -18,8 +18,16 @@ const CHECKED_SPEC = Object.freeze([
 const ID_CONFUSABLE_GROUPS = Object.freeze([
     new Set(['0', 'O']),
     new Set(['1', 'I', 'L']),
+    new Set(['2', 'Z']),
     new Set(['5', 'S']),
     new Set(['8', 'B']),
+]);
+
+const GENERATIONAL_SUFFIXES = new Set(['JR', 'SR', 'II', 'III', 'IV', 'V']);
+
+const SURNAME_PARTICLES = new Set([
+    'DE', 'DEL', 'DA', 'DI', 'DU', 'LA', 'LE', 'EL', 'AL',
+    'VAN', 'VON', 'ST', 'SAN', 'SANTA', 'O', 'MC', 'MAC',
 ]);
 
 function trimOrEmpty(value) {
@@ -27,8 +35,12 @@ function trimOrEmpty(value) {
     return String(value).trim();
 }
 
+function foldDiacritics(value) {
+    return trimOrEmpty(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
 function stripNonAlnumUpper(value) {
-    return trimOrEmpty(value).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    return foldDiacritics(value).toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
 function areIdConfusableChars(a, b) {
@@ -43,14 +55,22 @@ function areIdConfusableChars(a, b) {
  * Compare normalized ID numbers.
  * - Strip non-alphanumeric, uppercase.
  * - Exact match always passes.
+ * - Leading-zero tolerance for purely numeric DLNs with >= 6 significant digits.
  * - For lengths >= 6, allow edit distance <= 1 ONLY when the single differing
- *   character pair is a known OCR confusable (0/O, 1/I/L, 5/S, 8/B).
+ *   character pair is a known OCR confusable (0/O, 1/I/L, 2/Z, 5/S, 8/B).
  */
 function idNumbersMatch(frontRaw, backRaw) {
     const a = stripNonAlnumUpper(frontRaw);
     const b = stripNonAlnumUpper(backRaw);
     if (!a || !b) return false;
     if (a === b) return true;
+
+    if (/^\d+$/.test(a) && /^\d+$/.test(b)) {
+        const trimA = a.replace(/^0+/, '');
+        const trimB = b.replace(/^0+/, '');
+        if (trimA.length >= 6 && trimA === trimB) return true;
+    }
+
     if (a.length !== b.length || a.length < 6) return false;
 
     let diffs = 0;
@@ -67,9 +87,13 @@ function idNumbersMatch(frontRaw, backRaw) {
 function normalizeDob(value) {
     const raw = trimOrEmpty(value);
     if (!raw) return '';
-    const iso = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:T.*)?$/);
+    const iso = raw.match(/^(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})(?:T.*)?$/);
     if (iso) {
         return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+    }
+    const compactYmd = raw.match(/^((?:19|20)\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/);
+    if (compactYmd) {
+        return `${compactYmd[1]}-${compactYmd[2]}-${compactYmd[3]}`;
     }
     const us = raw.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})$/);
     if (us) {
@@ -86,33 +110,58 @@ function dobsMatch(frontRaw, backRaw) {
 }
 
 /**
- * Tokenize a name into uppercase alphanumeric words while preserving apostrophe
- * contractions (O'Brien -> OBRIEN) and splitting hyphens/spaces (Mary-Jane -> ['MARY', 'JANE']).
+ * Tokenize a name into uppercase ASCII alphanumeric words after NFD diacritic
+ * folding, preserving apostrophe contractions (O'Brien -> OBRIEN) and splitting
+ * hyphens/spaces (Mary-Jane -> ['MARY', 'JANE']).
  */
 function nameTokens(value) {
-    return trimOrEmpty(value)
+    return foldDiacritics(value)
         .toUpperCase()
         .replace(/['’`]/g, '')
         .split(/[^A-Z0-9]+/)
         .filter(Boolean);
 }
 
+/** Strip trailing generational suffixes (JR, SR, II, III, IV, V) from surname tokens. */
+function stripGenerationalSuffixes(tokens) {
+    const out = tokens.slice();
+    while (out.length > 1 && GENERATIONAL_SUFFIXES.has(out[out.length - 1])) {
+        out.pop();
+    }
+    return out;
+}
+
 /**
  * Compare first_name or last_name values.
- * - Exact compact alphanumeric match (handles "O'Brien" vs "OBRIEN", "De La Cruz" vs "DELACRUZ").
- * - First-token match (handles "Daniel James" vs "Daniel", "Garcia-Lopez" vs "Garcia").
+ * - Exact compact alphanumeric match (after diacritic folding and, for surnames,
+ *   trailing generational suffix stripping).
+ * - Strict token-prefix match ONLY when the entire shorter token list matches
+ *   the prefix of the longer list, rejecting 1-token matches on common surname
+ *   particles or tokens shorter than 3 chars.
  * - Long-name prefix match (min length >= 6) for AAMVA barcode truncation ("CHRISTOPH" vs "CHRISTOPHER").
  */
-function namesMatch(frontRaw, backRaw) {
-    const compactA = stripNonAlnumUpper(frontRaw);
-    const compactB = stripNonAlnumUpper(backRaw);
+function namesMatch(frontRaw, backRaw, { isLastName = false } = {}) {
+    const rawTokensA = nameTokens(frontRaw);
+    const rawTokensB = nameTokens(backRaw);
+    const tokensA = isLastName ? stripGenerationalSuffixes(rawTokensA) : rawTokensA;
+    const tokensB = isLastName ? stripGenerationalSuffixes(rawTokensB) : rawTokensB;
+
+    const compactA = tokensA.join('');
+    const compactB = tokensB.join('');
     if (!compactA || !compactB) return false;
     if (compactA === compactB) return true;
 
-    const tokensA = nameTokens(frontRaw);
-    const tokensB = nameTokens(backRaw);
-    if (tokensA.length > 0 && tokensB.length > 0 && tokensA[0] === tokensB[0]) {
-        return true;
+    if (tokensA.length > 0 && tokensB.length > 0) {
+        const shorterTokens = tokensA.length <= tokensB.length ? tokensA : tokensB;
+        const longerTokens = tokensA.length <= tokensB.length ? tokensB : tokensA;
+        if (shorterTokens.every((t, i) => t === longerTokens[i])) {
+            const blockedSingle = shorterTokens.length === 1 && (
+                shorterTokens[0].length < 3 || SURNAME_PARTICLES.has(shorterTokens[0])
+            );
+            if (!blockedSingle) {
+                return true;
+            }
+        }
     }
 
     const shorter = compactA.length <= compactB.length ? compactA : compactB;
@@ -151,9 +200,27 @@ export function compareFrontAndBackId(frontFields, backFields) {
         checkedFields.push(field);
 
         let ok = false;
-        if (kind === 'name') ok = namesMatch(frontVal, backVal);
-        else if (kind === 'dob') ok = dobsMatch(frontVal, backVal);
-        else if (kind === 'id_number') ok = idNumbersMatch(frontVal, backVal);
+        if (kind === 'name') {
+            const isLastName = field === 'last_name';
+            ok = namesMatch(frontVal, backVal, { isLastName });
+            if (!ok && field === 'first_name') {
+                const frontMiddle = trimOrEmpty(frontFields.middle_name);
+                const backMiddle = trimOrEmpty(backFields.middle_name);
+                const frontCombined = frontMiddle ? `${frontVal} ${frontMiddle}` : frontVal;
+                const backCombined = backMiddle ? `${backVal} ${backMiddle}` : backVal;
+                if (frontMiddle && namesMatch(frontCombined, backVal, { isLastName: false })) {
+                    ok = true;
+                } else if (backMiddle && namesMatch(frontVal, backCombined, { isLastName: false })) {
+                    ok = true;
+                } else if (frontMiddle && backMiddle && namesMatch(frontCombined, backCombined, { isLastName: false })) {
+                    ok = true;
+                }
+            }
+        } else if (kind === 'dob') {
+            ok = dobsMatch(frontVal, backVal);
+        } else if (kind === 'id_number') {
+            ok = idNumbersMatch(frontVal, backVal);
+        }
 
         if (!ok) {
             mismatches.push({

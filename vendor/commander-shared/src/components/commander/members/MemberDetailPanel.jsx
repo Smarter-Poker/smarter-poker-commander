@@ -162,8 +162,20 @@ function sanitizePinDigits(raw) {
     return String(raw ?? '').replace(/\D/g, '').slice(0, PIN_LENGTH);
 }
 
-function isValidFourDigitPin(pin) {
+function isValidStaffPin(pin) {
     return typeof pin === 'string' && PIN_DIGITS_REGEX.test(pin);
+}
+
+function shouldUpdateMemberIdExpiry(currentExpiryRaw, scannedExpiryRaw, now = new Date()) {
+    const scannedExpiry = toDateInputValue(scannedExpiryRaw);
+    if (!scannedExpiry || !/^\d{4}-\d{2}-\d{2}$/.test(scannedExpiry)) return null;
+    const ref = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+    const todayIso = `${ref.getFullYear()}-${String(ref.getMonth() + 1).padStart(2, '0')}-${String(ref.getDate()).padStart(2, '0')}`;
+    if (scannedExpiry < todayIso) return null;
+    const currentExpiry = toDateInputValue(currentExpiryRaw);
+    if (!currentExpiry) return scannedExpiry;
+    if (currentExpiry < todayIso || scannedExpiry > currentExpiry) return scannedExpiry;
+    return null;
 }
 
 const SMS_REASON_LABELS = {
@@ -590,20 +602,36 @@ function drawIdImageWatermark(ctx, width, height, verifierName, now = new Date()
         })
         : '';
     const text = stamp ? `Viewed By ${name} \u2022 ${stamp}` : `Viewed By ${name}`;
-    const fontSize = Math.max(12, Math.min(28, Math.round(Math.min(width, height) * 0.042)));
+    const fontSize = Math.max(16, Math.round(Math.min(width, height) * 0.045));
 
     ctx.save();
     ctx.font = `600 ${fontSize}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    ctx.lineWidth = Math.max(2, Math.round(fontSize * 0.14));
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
     ctx.translate(width / 2, height / 2);
     ctx.rotate(-Math.PI / 6);
+
+    const measuredWidth = typeof ctx.measureText === 'function'
+        ? (ctx.measureText(text)?.width || text.length * fontSize * 0.56)
+        : text.length * fontSize * 0.56;
+    const stepX = Math.max(Math.round(measuredWidth + fontSize * 3), Math.round(width * 0.65));
     const stepY = Math.max(Math.round(fontSize * 3.8), Math.round(height * 0.28));
-    for (let y = -height; y <= height; y += stepY) {
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
-        ctx.fillText(text, 1, y + 1);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
-        ctx.fillText(text, 0, y);
+    const span = Math.ceil(Math.hypot(width, height));
+
+    let rowIdx = 0;
+    for (let y = -span; y <= span; y += stepY) {
+        const xOffset = (rowIdx % 2) * Math.round(stepX / 2);
+        for (let x = -span; x <= span; x += stepX) {
+            if (typeof ctx.strokeText === 'function') {
+                ctx.strokeText(text, x + xOffset, y);
+            }
+            ctx.fillText(text, x + xOffset, y);
+        }
+        rowIdx += 1;
     }
     ctx.restore();
     return text;
@@ -651,6 +679,10 @@ export default function MemberDetailPanel({
     const resendingInviteRef = useRef(false);
     const resendReqIdRef = useRef(0);
     const printCardReqIdRef = useRef(0);
+    const idUploadReqIdRef = useRef(0);
+    const idViewReqIdRef = useRef(0);
+    const pinSaveReqIdRef = useRef(0);
+    const idCapturePrepReqIdRef = useRef(0);
 
     // PIN verification
     const [showPinModal, setShowPinModal] = useState(false);
@@ -660,14 +692,14 @@ export default function MemberDetailPanel({
     const pinInputRef = useRef(null);
     const verifyPinAndSaveRef = useRef(null);
 
-    // Private Club ID Images (canvas-only rendering; zero object URLs, zero downloads;
-    // Owner/Supervisor PIN-gated view token held strictly in volatile memory)
+    // Private Club ID Images & Waiver Signature (canvas-only rendering; zero object URLs,
+    // zero downloads; Owner/Supervisor PIN-gated view token held strictly in volatile memory)
     const [showIdImages, setShowIdImages] = useState(false);
     const [loadingIdImages, setLoadingIdImages] = useState(false);
     const [uploadingIdImages, setUploadingIdImages] = useState(false);
     const [idImagesError, setIdImagesError] = useState('');
     const [idImagesNotice, setIdImagesNotice] = useState('');
-    const [idImageSides, setIdImageSides] = useState({ front: false, back: false });
+    const [idImageSides, setIdImageSides] = useState({ front: false, back: false, waiver: false });
     const [idImagesReloadKey, setIdImagesReloadKey] = useState(0);
     const [showIdCapture, setShowIdCapture] = useState(false);
     const [showIdViewPin, setShowIdViewPin] = useState(false);
@@ -678,6 +710,7 @@ export default function MemberDetailPanel({
     const [showRescanConfirm, setShowRescanConfirm] = useState(false);
     const frontIdCanvasRef = useRef(null);
     const backIdCanvasRef = useRef(null);
+    const waiverIdCanvasRef = useRef(null);
     const idViewTokenRef = useRef(null);
     const idViewVerifierRef = useRef('');
     const idViewTtlRef = useRef(ID_VIEW_AUTO_HIDE_SECONDS);
@@ -693,7 +726,8 @@ export default function MemberDetailPanel({
     const collapseIdImageCanvases = useCallback(() => {
         collapseCanvas(frontIdCanvasRef.current);
         collapseCanvas(backIdCanvasRef.current);
-        setIdImageSides({ front: false, back: false });
+        collapseCanvas(waiverIdCanvasRef.current);
+        setIdImageSides({ front: false, back: false, waiver: false });
     }, []);
 
     const clearIdImageViewer = useCallback(() => {
@@ -722,11 +756,16 @@ export default function MemberDetailPanel({
             mountedRef.current = false;
             resendReqIdRef.current += 1;
             printCardReqIdRef.current += 1;
+            idUploadReqIdRef.current += 1;
+            idViewReqIdRef.current += 1;
+            pinSaveReqIdRef.current += 1;
+            idCapturePrepReqIdRef.current += 1;
             resendingInviteRef.current = false;
             idViewTokenRef.current = null;
             idViewVerifierRef.current = '';
             collapseCanvas(frontIdCanvasRef.current);
             collapseCanvas(backIdCanvasRef.current);
+            collapseCanvas(waiverIdCanvasRef.current);
         };
     }, []);
 
@@ -741,6 +780,10 @@ export default function MemberDetailPanel({
         if (idChanged) {
             resendReqIdRef.current += 1;
             printCardReqIdRef.current += 1;
+            idUploadReqIdRef.current += 1;
+            idViewReqIdRef.current += 1;
+            pinSaveReqIdRef.current += 1;
+            idCapturePrepReqIdRef.current += 1;
             resendingInviteRef.current = false;
             idViewTokenRef.current = null;
             idViewVerifierRef.current = '';
@@ -749,11 +792,14 @@ export default function MemberDetailPanel({
             setEditForm(buildEditForm(currentProp));
             setDetailLoaded(false);
             setEditing(false);
+            setSaving(false);
             setShowPinModal(false);
             setPinValue('');
             setPinError('');
             setPinLoading(false);
             setShowIdImages(false);
+            setLoadingIdImages(false);
+            setUploadingIdImages(false);
             setShowIdViewPin(false);
             setIdViewPin('');
             setIdViewPinError('');
@@ -818,9 +864,23 @@ export default function MemberDetailPanel({
     const activeMemberId = (fullMember || member)?.id || null;
     const activeFrontPath = (fullMember || member)?.id_front_storage_path || null;
     const activeBackPath = (fullMember || member)?.id_back_storage_path || null;
+    const activeWaiverPath = (fullMember || member)?.waiver_signature_storage_path || null;
     const activeHasFront = Boolean(activeFrontPath || (fullMember || member)?.has_id_front);
     const activeHasBack = Boolean(activeBackPath || (fullMember || member)?.has_id_back);
+    const activeHasWaiver = Boolean(activeWaiverPath || (fullMember || member)?.has_waiver_signature);
     const activeCapturedAt = (fullMember || member)?.id_images_captured_at || null;
+    const idImageAvailabilityRef = useRef({
+        hasFront: false,
+        hasBack: false,
+        hasWaiver: false,
+        capturedAt: null,
+    });
+    idImageAvailabilityRef.current = {
+        hasFront: activeHasFront,
+        hasBack: activeHasBack,
+        hasWaiver: activeHasWaiver,
+        capturedAt: activeCapturedAt,
+    };
 
     // Immediately wipe any open ID viewer if permission is revoked.
     useEffect(() => {
@@ -873,9 +933,9 @@ export default function MemberDetailPanel({
         };
     }, [showIdImages, clearIdImageViewer]);
 
-    // Fetch and paint private Club ID Images onto ephemeral watermarked canvases when unlocked;
-    // capture live DOM element references while mounted so cleanup still collapses
-    // their GPU backing stores even after React detaches refs on hide/unmount/edit.
+    // Fetch and paint private Club ID Images & Waiver Signature onto ephemeral watermarked
+    // canvases when unlocked; read availability flags via ref so background hydration does
+    // not re-fetch /id-images or log duplicate id_image_viewed audit events.
     useEffect(() => {
         const viewToken = idViewTokenRef.current;
         if (!canViewIdImages || !showIdImages || editing || !activeMemberId || !viewToken) {
@@ -886,6 +946,7 @@ export default function MemberDetailPanel({
 
         const frontCanvas = frontIdCanvasRef.current;
         const backCanvas = backIdCanvasRef.current;
+        const waiverCanvas = waiverIdCanvasRef.current;
         const controller = new AbortController();
         const activeVerifier = idViewVerifierRef.current || viewerName || 'Authorized Supervisor';
         let active = true;
@@ -893,10 +954,13 @@ export default function MemberDetailPanel({
         setIdImagesError('');
         collapseCanvas(frontCanvas);
         collapseCanvas(backCanvas);
+        collapseCanvas(waiverCanvas);
 
+        const avail = idImageAvailabilityRef.current;
         const sidesToFetch = [];
-        if (activeFrontPath || (!activeBackPath && activeCapturedAt)) sidesToFetch.push('front');
-        if (activeBackPath || (!activeFrontPath && activeCapturedAt)) sidesToFetch.push('back');
+        if (avail.hasFront || (!avail.hasBack && !avail.hasWaiver && avail.capturedAt)) sidesToFetch.push('front');
+        if (avail.hasBack || (!avail.hasFront && !avail.hasWaiver && avail.capturedAt)) sidesToFetch.push('back');
+        if (avail.hasWaiver) sidesToFetch.push('waiver');
         if (sidesToFetch.length === 0) sidesToFetch.push('front', 'back');
 
         const paintSide = async (side) => {
@@ -924,13 +988,32 @@ export default function MemberDetailPanel({
             const bitmap = await createImageBitmap(blob);
             try {
                 if (!active) return { ok: false };
-                const canvas = side === 'front' ? frontIdCanvasRef.current : backIdCanvasRef.current;
+                const canvas = side === 'front'
+                    ? frontIdCanvasRef.current
+                    : side === 'back'
+                        ? backIdCanvasRef.current
+                        : waiverIdCanvasRef.current;
                 if (!canvas) return { ok: false };
-                canvas.width = bitmap.width;
-                canvas.height = bitmap.height;
+                const dpr = typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
+                    ? Math.min(2, Math.max(1, window.devicePixelRatio))
+                    : 1;
+                const scaleFactor = Math.min(bitmap.width, bitmap.height) < 600 ? dpr : 1;
+                canvas.width = Math.max(1, Math.round(bitmap.width * scaleFactor));
+                canvas.height = Math.max(1, Math.round(bitmap.height * scaleFactor));
                 const ctx = canvas.getContext('2d');
                 if (!ctx) return { ok: false };
-                ctx.drawImage(bitmap, 0, 0);
+                if (side === 'waiver') {
+                    ctx.fillStyle = '#FFFFFF';
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                }
+                if (scaleFactor !== 1) {
+                    ctx.save();
+                    ctx.scale(scaleFactor, scaleFactor);
+                    ctx.drawImage(bitmap, 0, 0);
+                    ctx.restore();
+                } else {
+                    ctx.drawImage(bitmap, 0, 0);
+                }
                 drawIdImageWatermark(ctx, canvas.width, canvas.height, activeVerifier);
                 return { ok: true };
             } finally {
@@ -941,7 +1024,7 @@ export default function MemberDetailPanel({
         Promise.all(sidesToFetch.map(async (side) => [side, await paintSide(side)]))
             .then((entries) => {
                 if (!active) return;
-                const loaded = { front: false, back: false };
+                const loaded = { front: false, back: false, waiver: false };
                 let firstError = '';
                 let unauthorized = false;
                 for (const [side, outcome] of entries) {
@@ -951,7 +1034,7 @@ export default function MemberDetailPanel({
                         if (outcome.error && !firstError) firstError = outcome.error;
                     }
                 }
-                if (unauthorized && !loaded.front && !loaded.back) {
+                if (unauthorized && !loaded.front && !loaded.back && !loaded.waiver) {
                     clearIdImageViewer();
                     setIdImagesError(firstError || ID_VIEW_AUTH_ERROR_FALLBACK);
                     return;
@@ -959,7 +1042,7 @@ export default function MemberDetailPanel({
                 setIdImageSides(loaded);
                 if (firstError) {
                     setIdImagesError(firstError);
-                } else if (!loaded.front && !loaded.back) {
+                } else if (!loaded.front && !loaded.back && !loaded.waiver) {
                     setIdImagesError('No Club ID Images Found On File.');
                 }
             })
@@ -976,10 +1059,12 @@ export default function MemberDetailPanel({
             controller.abort();
             collapseCanvas(frontCanvas);
             collapseCanvas(backCanvas);
+            collapseCanvas(waiverCanvas);
             collapseCanvas(frontIdCanvasRef.current);
             collapseCanvas(backIdCanvasRef.current);
+            collapseCanvas(waiverIdCanvasRef.current);
         };
-    }, [canViewIdImages, showIdImages, editing, activeMemberId, activeFrontPath, activeBackPath, activeCapturedAt, idImagesReloadKey, viewerName, collapseIdImageCanvases, clearIdImageViewer]);
+    }, [canViewIdImages, showIdImages, editing, activeMemberId, idImagesReloadKey, viewerName, collapseIdImageCanvases, clearIdImageViewer]);
 
     const handlePanelClose = useCallback(() => {
         clearIdImageViewer();
@@ -989,20 +1074,24 @@ export default function MemberDetailPanel({
     }, [clearIdImageViewer, onClose]);
 
     const handleOpenIdCapture = useCallback(() => {
+        clearIdImageViewer();
         setShowRescanConfirm(false);
         setIdImagesError('');
         setIdImagesNotice('');
+        const targetMemberId = activeMemberId;
+        const reqId = ++idCapturePrepReqIdRef.current;
         if (typeof onPrepareIdCapture === 'function') {
             Promise.resolve()
                 .then(() => onPrepareIdCapture())
                 .catch(() => {})
                 .finally(() => {
-                    if (mountedRef.current) setShowIdCapture(true);
+                    if (!mountedRef.current || prevMemberIdRef.current !== targetMemberId || idCapturePrepReqIdRef.current !== reqId) return;
+                    setShowIdCapture(true);
                 });
             return;
         }
         setShowIdCapture(true);
-    }, [onPrepareIdCapture]);
+    }, [activeMemberId, clearIdImageViewer, onPrepareIdCapture]);
 
     const handleRequestIdCapture = useCallback(() => {
         if (!canCaptureIdImages) return;
@@ -1055,16 +1144,18 @@ export default function MemberDetailPanel({
 
     const handleAuthorizeIdView = useCallback(async () => {
         if (!canViewIdImages || !activeMemberId || idViewPinLoading) return;
-        if (!isValidFourDigitPin(idViewPin) || idViewPin.length !== 4) {
+        if (!isValidStaffPin(idViewPin)) {
             setIdViewPinError(ID_VIEW_PIN_REQUIRED_MESSAGE);
             return;
         }
+        const targetMemberId = activeMemberId;
+        const reqId = ++idViewReqIdRef.current;
         setIdViewPinLoading(true);
         setIdViewPinError('');
         setIdImagesError('');
         try {
             const res = await commanderFetch(
-                `/api/commander/members/${encodeURIComponent(activeMemberId)}/id-images`,
+                `/api/commander/members/${encodeURIComponent(targetMemberId)}/id-images`,
                 {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -1072,7 +1163,7 @@ export default function MemberDetailPanel({
                 },
             );
             const authJson = await res.json().catch(() => null);
-            if (!mountedRef.current || prevMemberIdRef.current !== activeMemberId) return;
+            if (!mountedRef.current || prevMemberIdRef.current !== targetMemberId || idViewReqIdRef.current !== reqId) return;
 
             const outcome = classifyIdViewAuthorizeResponse(res.status, authJson, viewerName);
             if (!outcome.ok) {
@@ -1090,30 +1181,35 @@ export default function MemberDetailPanel({
             setIdViewSecondsLeft(outcome.ttlSeconds);
             setShowIdImages(true);
         } catch (err) {
-            if (!mountedRef.current || prevMemberIdRef.current !== activeMemberId) return;
+            if (!mountedRef.current || prevMemberIdRef.current !== targetMemberId || idViewReqIdRef.current !== reqId) return;
             setIdViewPinError(err?.message || PIN_SERVER_ERROR_MESSAGE);
         } finally {
-            if (mountedRef.current) setIdViewPinLoading(false);
+            if (mountedRef.current && prevMemberIdRef.current === targetMemberId && idViewReqIdRef.current === reqId) {
+                setIdViewPinLoading(false);
+            }
         }
     }, [canViewIdImages, activeMemberId, idViewPinLoading, idViewPin, viewerName]);
 
     const handleIdCaptureComplete = useCallback(async ({ fields = null, idImages = null, portraitPhotoUrl = null } = {}) => {
         const current = fullMember || member;
         if (!current?.id) return;
+        const targetMemberId = current.id;
         const hasImages = Boolean(idImages && (idImages.front || idImages.back));
         const decodedFields = isPlainObject(fields) ? fields : {};
         const validPortrait = typeof portraitPhotoUrl === 'string' && portraitPhotoUrl.trim()
             ? portraitPhotoUrl.trim()
             : '';
 
-        // Populate only missing member identity fields; never overwrite existing non-empty values
-        // (cashiers receive id_number_masked / has_id_on_file instead of raw id_number).
+        // Populate only missing member identity fields (plus renewed expiry when
+        // current expiry is missing or already expired); never overwrite existing
+        // non-empty values. When id_number_masked is present in the hydrated record,
+        // trust it directly (null means no ID number is recorded even if images exist).
         const missingPatch = {};
-        if (
-            !sanitizeOptionalText(current.id_number)
-            && !sanitizeOptionalText(current.id_number_masked)
-            && !current.has_id_on_file
-        ) {
+        const hasMaskedField = current.id_number_masked !== undefined;
+        const isIdNumberMissing = hasMaskedField
+            ? (!sanitizeOptionalText(current.id_number) && !sanitizeOptionalText(current.id_number_masked))
+            : (!sanitizeOptionalText(current.id_number) && !current.has_id_on_file);
+        if (isIdNumberMissing) {
             const nextIdNumber = sanitizeOptionalText(decodedFields.id_number);
             if (nextIdNumber) missingPatch.id_number = nextIdNumber;
         }
@@ -1125,9 +1221,9 @@ export default function MemberDetailPanel({
             const nextIdState = sanitizeOptionalText(decodedFields.id_state);
             if (nextIdState) missingPatch.id_state = nextIdState;
         }
-        if (!sanitizeDateField(current.id_expiry)) {
-            const nextExpiry = sanitizeDateField(decodedFields.id_expiry);
-            if (nextExpiry) missingPatch.id_expiry = nextExpiry;
+        const nextExpiry = shouldUpdateMemberIdExpiry(current.id_expiry, decodedFields.id_expiry);
+        if (nextExpiry) {
+            missingPatch.id_expiry = nextExpiry;
         }
         if (!sanitizeOptionalText(current.photo_url) && validPortrait) {
             missingPatch.photo_url = validPortrait;
@@ -1139,6 +1235,7 @@ export default function MemberDetailPanel({
             return;
         }
 
+        const reqId = ++idUploadReqIdRef.current;
         setUploadingIdImages(true);
         setIdImagesError('');
         setIdImagesNotice('');
@@ -1150,13 +1247,14 @@ export default function MemberDetailPanel({
 
             if (hasImages) {
                 const res = await commanderFetch(
-                    `/api/commander/members/${encodeURIComponent(current.id)}/id-images`,
+                    `/api/commander/members/${encodeURIComponent(targetMemberId)}/id-images`,
                     {
                         method: 'POST',
                         body: JSON.stringify(idImages),
                     },
                 );
                 const json = await res.json().catch(() => null);
+                if (!mountedRef.current || prevMemberIdRef.current !== targetMemberId || idUploadReqIdRef.current !== reqId) return;
                 if (!res.ok || !json?.success) {
                     setIdImagesError(extractError(json, `Failed To Save Club ID Images (${res.status})`));
                     return;
@@ -1168,6 +1266,9 @@ export default function MemberDetailPanel({
                 }
                 if (metaSource.id_back_storage_path !== undefined) {
                     merged.id_back_storage_path = metaSource.id_back_storage_path;
+                }
+                if (metaSource.waiver_signature_storage_path !== undefined) {
+                    merged.waiver_signature_storage_path = metaSource.waiver_signature_storage_path;
                 }
                 if (metaSource.id_images_captured_at !== undefined) {
                     merged.id_images_captured_at = metaSource.id_images_captured_at;
@@ -1189,13 +1290,14 @@ export default function MemberDetailPanel({
 
             if (hasMissingPatch) {
                 const putRes = await commanderFetch(
-                    `/api/commander/members/${encodeURIComponent(current.id)}`,
+                    `/api/commander/members/${encodeURIComponent(targetMemberId)}`,
                     {
                         method: 'PUT',
                         body: JSON.stringify(missingPatch),
                     },
                 );
                 const putJson = await putRes.json().catch(() => null);
+                if (!mountedRef.current || prevMemberIdRef.current !== targetMemberId || idUploadReqIdRef.current !== reqId) return;
                 if (putRes.ok && putJson?.success) {
                     const updatedMember = apiData(putJson).member;
                     if (isPlainObject(updatedMember)) {
@@ -1219,6 +1321,7 @@ export default function MemberDetailPanel({
                 }
             }
 
+            if (!mountedRef.current || prevMemberIdRef.current !== targetMemberId || idUploadReqIdRef.current !== reqId) return;
             setFullMember(merged);
             if (onUpdate) onUpdate(merged);
             if (detailsWarning) {
@@ -1234,9 +1337,12 @@ export default function MemberDetailPanel({
                 setIdImagesReloadKey((k) => k + 1);
             }
         } catch (err) {
+            if (!mountedRef.current || prevMemberIdRef.current !== targetMemberId || idUploadReqIdRef.current !== reqId) return;
             setIdImagesError(err?.message || 'Failed To Save Club ID Images.');
         } finally {
-            setUploadingIdImages(false);
+            if (mountedRef.current && prevMemberIdRef.current === targetMemberId && idUploadReqIdRef.current === reqId) {
+                setUploadingIdImages(false);
+            }
         }
     }, [fullMember, member, onUpdate, showIdImages]);
 
@@ -1246,8 +1352,10 @@ export default function MemberDetailPanel({
     const hasClubIdImages = Boolean(
         activeMember.id_front_storage_path
         || activeMember.id_back_storage_path
+        || activeMember.waiver_signature_storage_path
         || activeMember.has_id_front
         || activeMember.has_id_back
+        || activeHasWaiver
         || activeMember.id_images_captured_at,
     );
     const canManageIdImages = Boolean(
@@ -1360,10 +1468,12 @@ export default function MemberDetailPanel({
     // Verify PIN and save
     const verifyPinAndSave = async () => {
         if (pinLoading) return;
-        if (!isValidFourDigitPin(pinValue) || pinValue.length !== 4) {
-            setPinError('Enter Your 4-Digit Staff PIN');
+        if (!isValidStaffPin(pinValue)) {
+            setPinError(PIN_REQUIRED_MESSAGE);
             return;
         }
+        const targetMemberId = activeMember.id;
+        const reqId = ++pinSaveReqIdRef.current;
         setPinLoading(true);
         setSaving(true);
         setPinError('');
@@ -1376,6 +1486,7 @@ export default function MemberDetailPanel({
                 body: JSON.stringify({ venue_id: venueId, pin_code: pinValue, purpose: 'override' }),
             });
             const pinJson = await pinRes.json().catch(() => null);
+            if (!mountedRef.current || prevMemberIdRef.current !== targetMemberId || pinSaveReqIdRef.current !== reqId) return;
 
             const pinCheck = classifyMemberPinResponse(pinRes.status, pinJson);
             if (!pinCheck.ok) {
@@ -1430,14 +1541,14 @@ export default function MemberDetailPanel({
             };
 
             // Only include DOB / ID fields when loaded or explicitly entered so an
-            // unhydrated list row can never accidentally wipe stored PII.
+            // unhydrated list row or cashier terminal can never accidentally wipe stored PII.
             if (dobValue !== null || detailLoaded || activeMember.date_of_birth !== undefined) {
                 payload.date_of_birth = dobValue;
             }
             if (idExpiryValue !== null || detailLoaded || activeMember.id_expiry !== undefined) {
                 payload.id_expiry = idExpiryValue;
             }
-            if (idNumberValue !== null || detailLoaded || activeMember.id_number !== undefined) {
+            if (idNumberValue !== null || (canViewIdImages && activeMember.id_number !== undefined)) {
                 payload.id_number = idNumberValue;
             }
 
@@ -1446,12 +1557,13 @@ export default function MemberDetailPanel({
                 putHeaders['x-staff-override'] = JSON.stringify(pinData.staff);
             }
 
-            const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(activeMember.id)}`, {
+            const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(targetMemberId)}`, {
                 method: 'PUT',
                 headers: putHeaders,
                 body: JSON.stringify(payload),
             });
             const data = await res.json().catch(() => null);
+            if (!mountedRef.current || prevMemberIdRef.current !== targetMemberId || pinSaveReqIdRef.current !== reqId) return;
 
             if (!res.ok || !data?.success) {
                 setPinError(extractError(data, `Failed To Update Member (${res.status})`));
@@ -1467,11 +1579,14 @@ export default function MemberDetailPanel({
             setEditing(false);
             setShowPinModal(false);
         } catch (err) {
+            if (!mountedRef.current || prevMemberIdRef.current !== targetMemberId || pinSaveReqIdRef.current !== reqId) return;
             console.warn('Update error:', err);
             setPinError(err?.message || 'Unable To Save Changes. Please Try Again.');
         } finally {
-            setPinLoading(false);
-            setSaving(false);
+            if (mountedRef.current && prevMemberIdRef.current === targetMemberId && pinSaveReqIdRef.current === reqId) {
+                setPinLoading(false);
+                setSaving(false);
+            }
         }
     };
     verifyPinAndSaveRef.current = verifyPinAndSave;
@@ -1492,6 +1607,24 @@ export default function MemberDetailPanel({
         if (pinLoading) return;
         setPinValue('');
         setPinError('');
+    };
+
+    const handleIdViewPinDigitPress = (digit) => {
+        if (idViewPinLoading) return;
+        setIdViewPin((prev) => sanitizePinDigits(`${prev}${digit}`));
+        setIdViewPinError('');
+    };
+
+    const handleIdViewPinBackspace = () => {
+        if (idViewPinLoading) return;
+        setIdViewPin((prev) => prev.slice(0, -1));
+        setIdViewPinError('');
+    };
+
+    const handleIdViewPinClear = () => {
+        if (idViewPinLoading) return;
+        setIdViewPin('');
+        setIdViewPinError('');
     };
 
     const formatTime = (minutes) => {
@@ -1637,13 +1770,28 @@ export default function MemberDetailPanel({
                                         </select>
                                     </Field>
                                     <Field label="ID Number">
-                                        <input type="text" value={editForm.id_number} onChange={e => setEditForm(p => ({ ...p, id_number: e.target.value }))} className={inputClass} />
+                                        {!canViewIdImages && (
+                                            Boolean(activeMember.id_number_masked) ||
+                                            (activeMember.id_number_masked === undefined && Boolean(activeMember.has_id_on_file))
+                                        ) ? (
+                                            <div
+                                                data-testid="member-detail-id-number-masked-readonly"
+                                                className="w-full px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#9FB3C8] text-sm select-none"
+                                            >
+                                                {activeMember.id_number_masked || 'On File'} (Supervisor Only)
+                                            </div>
+                                        ) : (
+                                            <input type="text" value={editForm.id_number} onChange={e => setEditForm(p => ({ ...p, id_number: e.target.value }))} className={inputClass} />
+                                        )}
                                     </Field>
                                 </div>
                                 <div className="grid grid-cols-2 gap-3">
                                     <Field label="Issuing State">
                                         <select value={editForm.id_state} onChange={e => setEditForm(p => ({ ...p, id_state: e.target.value }))} className={selectClass}>
                                             <option value="">--</option>
+                                            {editForm.id_state && !US_STATES.includes(editForm.id_state) && (
+                                                <option value={editForm.id_state}>{editForm.id_state}</option>
+                                            )}
                                             {US_STATES.map(s => <option key={s} value={s}>{s}</option>)}
                                         </select>
                                     </Field>
@@ -1889,6 +2037,24 @@ export default function MemberDetailPanel({
                                                 <Lock className="w-3.5 h-3.5 text-[#F2F7FF] flex-shrink-0" />
                                                 <span>Enter Owner / Supervisor PIN To View ID</span>
                                             </div>
+                                            <div
+                                                data-testid="member-detail-id-view-pin-dots"
+                                                className="flex items-center justify-center gap-2.5"
+                                                aria-label={`${idViewPin.length} Of 4 PIN Digits Entered`}
+                                            >
+                                                {[0, 1, 2, 3].map((idx) => (
+                                                    <div
+                                                        key={idx}
+                                                        data-testid={`member-detail-id-view-pin-dot-${idx}`}
+                                                        data-filled={idx < idViewPin.length ? 'true' : 'false'}
+                                                        className={`w-3.5 h-3.5 rounded-full border-2 transition-colors ${
+                                                            idx < idViewPin.length
+                                                                ? 'bg-[#1054AE] border-[#3C82E0]'
+                                                                : 'bg-[#040D18] border-[#5A7590]'
+                                                        }`}
+                                                    />
+                                                ))}
+                                            </div>
                                             <input
                                                 ref={idViewPinInputRef}
                                                 type="password"
@@ -1914,6 +2080,49 @@ export default function MemberDetailPanel({
                                                     <span>{idViewPinError}</span>
                                                 </div>
                                             )}
+                                            {/* Touch-Friendly 0-9 Numeric Keypad */}
+                                            <div data-testid="member-detail-id-view-pin-keypad" className="grid grid-cols-3 gap-1.5">
+                                                {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((digit) => (
+                                                    <button
+                                                        key={digit}
+                                                        type="button"
+                                                        data-testid={`member-detail-id-view-pin-key-${digit}`}
+                                                        disabled={idViewPinLoading}
+                                                        onClick={() => handleIdViewPinDigitPress(String(digit))}
+                                                        className="min-h-[42px] py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] active:bg-[#1054AE] border border-[#445E77] text-[#F2F7FF] text-base font-bold transition-colors select-none disabled:opacity-50"
+                                                    >
+                                                        {digit}
+                                                    </button>
+                                                ))}
+                                                <button
+                                                    type="button"
+                                                    data-testid="member-detail-id-view-pin-clear"
+                                                    disabled={idViewPinLoading || idViewPin.length === 0}
+                                                    onClick={handleIdViewPinClear}
+                                                    className="min-h-[42px] py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] active:bg-[#040D18] border border-[#445E77] text-[#BDD0E2] text-xs font-bold transition-colors select-none disabled:opacity-40"
+                                                >
+                                                    Clear
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    data-testid="member-detail-id-view-pin-key-0"
+                                                    disabled={idViewPinLoading}
+                                                    onClick={() => handleIdViewPinDigitPress('0')}
+                                                    className="min-h-[42px] py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] active:bg-[#1054AE] border border-[#445E77] text-[#F2F7FF] text-base font-bold transition-colors select-none disabled:opacity-50"
+                                                >
+                                                    0
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    data-testid="member-detail-id-view-pin-backspace"
+                                                    aria-label="Delete Digit"
+                                                    disabled={idViewPinLoading || idViewPin.length === 0}
+                                                    onClick={handleIdViewPinBackspace}
+                                                    className="min-h-[42px] py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] active:bg-[#040D18] border border-[#445E77] text-[#BDD0E2] flex items-center justify-center transition-colors select-none disabled:opacity-40"
+                                                >
+                                                    <Delete className="w-4 h-4" />
+                                                </button>
+                                            </div>
                                             <div className="flex gap-2">
                                                 <button
                                                     type="button"
@@ -1929,7 +2138,7 @@ export default function MemberDetailPanel({
                                                 <button
                                                     type="button"
                                                     data-testid="member-detail-id-view-unlock-button"
-                                                    disabled={idViewPinLoading || idViewPin.length !== 4}
+                                                    disabled={idViewPinLoading || !isValidStaffPin(idViewPin)}
                                                     onClick={handleAuthorizeIdView}
                                                     className="flex-1 py-1.5 px-3 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-xs font-medium transition-colors disabled:opacity-60"
                                                 >
@@ -1967,13 +2176,23 @@ export default function MemberDetailPanel({
                                             <div className={idImageSides.front ? 'space-y-1' : 'hidden'}>
                                                 <p className="text-[11px] font-medium text-[#BDD0E2]">Front Of ID</p>
                                                 <div className="rounded-lg overflow-hidden bg-black border border-[#445E77] p-1">
-                                                    <canvas ref={frontIdCanvasRef} className="w-full h-auto block rounded" />
+                                                    <canvas ref={frontIdCanvasRef} className="max-h-[42vh] w-auto max-w-full mx-auto block rounded" />
                                                 </div>
                                             </div>
                                             <div className={idImageSides.back ? 'space-y-1' : 'hidden'}>
                                                 <p className="text-[11px] font-medium text-[#BDD0E2]">Back Of ID</p>
                                                 <div className="rounded-lg overflow-hidden bg-black border border-[#445E77] p-1">
-                                                    <canvas ref={backIdCanvasRef} className="w-full h-auto block rounded" />
+                                                    <canvas ref={backIdCanvasRef} className="max-h-[42vh] w-auto max-w-full mx-auto block rounded" />
+                                                </div>
+                                            </div>
+                                            <div className={idImageSides.waiver ? 'space-y-1' : 'hidden'}>
+                                                <p className="text-[11px] font-medium text-[#BDD0E2]">Signed Club Waiver</p>
+                                                <div className="rounded-lg overflow-hidden bg-black border border-[#445E77] p-1">
+                                                    <canvas
+                                                        ref={waiverIdCanvasRef}
+                                                        data-testid="member-detail-waiver-canvas"
+                                                        className="max-h-[42vh] w-auto max-w-full mx-auto block rounded"
+                                                    />
                                                 </div>
                                             </div>
                                         </div>
@@ -2199,7 +2418,7 @@ export default function MemberDetailPanel({
                                 type="button"
                                 data-testid="member-detail-pin-confirm"
                                 onClick={verifyPinAndSave}
-                                disabled={pinLoading || pinValue.length !== 4}
+                                disabled={pinLoading || !isValidStaffPin(pinValue)}
                                 className="flex-1 py-2.5 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
                             >
                                 {pinLoading ? 'Verifying...' : 'Confirm'}

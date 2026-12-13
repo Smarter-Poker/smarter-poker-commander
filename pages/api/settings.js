@@ -1278,6 +1278,8 @@ export default async function handler(req, res) {
             };
           }
 
+          let hasIdSecurityUpdate = false;
+          let nextIdSecurity = currentDesk.id_security;
           if (incomingIdSecurity !== undefined && incomingIdSecurity && typeof incomingIdSecurity === 'object' && !Array.isArray(incomingIdSecurity)) {
             const existingIdSecurity =
               currentDesk.id_security && typeof currentDesk.id_security === 'object' && !Array.isArray(currentDesk.id_security)
@@ -1308,10 +1310,11 @@ export default async function handler(req, res) {
                 ? null
                 : Math.round(Number(incomingIdSecurity.id_retention_days));
             }
-            incomingDeskColors.id_security = normalizeIdSecurityConfig({
+            nextIdSecurity = normalizeIdSecurityConfig({
               ...existingIdSecurity,
               ...pickedIdSecurity,
             });
+            hasIdSecurityUpdate = true;
           }
 
           const nextTcConfig = {
@@ -1480,8 +1483,17 @@ export default async function handler(req, res) {
             ...incomingDeskColors,
             tc_config: nextTcConfig,
             ...(hasFloorAlertsUpdate ? { floor_alerts: nextFloorAlerts } : {}),
+            ...(hasIdSecurityUpdate ? { id_security: nextIdSecurity } : {}),
           };
-          deskPatches = { currentDesk, incomingDeskColors, nextTcConfig, hasFloorAlertsUpdate, nextFloorAlerts };
+          deskPatches = {
+            currentDesk,
+            incomingDeskColors,
+            nextTcConfig,
+            hasFloorAlertsUpdate,
+            nextFloorAlerts,
+            hasIdSecurityUpdate,
+            nextIdSecurity,
+          };
         }
 
         const venueProfileRequested = Boolean(
@@ -1560,6 +1572,27 @@ export default async function handler(req, res) {
             });
             if (saved.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
             if (saved.error) return res.status(500).json({ success: false, error: 'Failed To Upsert Settings' });
+            if (saved.updated_at) {
+              currentReadRow = currentReadRow
+                ? { ...currentReadRow, updated_at: saved.updated_at }
+                : { updated_at: saved.updated_at };
+            }
+          }
+          if (deskPatches.hasIdSecurityUpdate && stableObj(deskPatches.currentDesk.id_security) !== stableObj(deskPatches.nextIdSecurity)) {
+            const saved = await patchDeskKeyIfUnchanged(supabase, {
+              venueId: staff.venue_id,
+              readRow: currentReadRow,
+              path: ['id_security'],
+              value: deskPatches.nextIdSecurity,
+              updatedBy: staff.id,
+            });
+            if (saved.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
+            if (saved.error) return res.status(500).json({ success: false, error: 'Failed To Upsert Settings' });
+            if (saved.updated_at) {
+              currentReadRow = currentReadRow
+                ? { ...currentReadRow, updated_at: saved.updated_at }
+                : { updated_at: saved.updated_at };
+            }
           }
           for (const [key, value] of Object.entries(deskPatches.incomingDeskColors)) {
             if (expectedGames !== undefined && key === 'gameTypes') continue;
