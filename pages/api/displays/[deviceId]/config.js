@@ -14,7 +14,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { cleanTvSchedule, effectiveDisplay } from '../../../../src/lib/commander/tvSchedule';
-import { TV_ORIENTATIONS } from '../../../../src/lib/commander/displayPrefs';
+import { TV_ORIENTATIONS, sanitizeTvChimeProfiles } from '../../../../src/lib/commander/displayPrefs';
 import { sanitizeDisplaySlides } from '../../../../src/lib/commander/tvSlides';
 
 let _supabase = null;
@@ -255,7 +255,12 @@ async function handlePatch(req, res, deviceId, staff) {
       };
     }
     if (body.force_reload === true || body.action === 'force_reload') {
-      nextConfig = { ...(nextConfig || baseConfig), force_reload_nonce: Date.now() };
+      const nowMs = Date.now();
+      nextConfig = {
+        ...(nextConfig || baseConfig),
+        force_reload_nonce: nowMs,
+        reload_requested_at: new Date(nowMs).toISOString(),
+      };
     }
     if (body.orientation !== undefined) {
       const orient = String(body.orientation || '').trim().toLowerCase();
@@ -267,6 +272,19 @@ async function handlePatch(req, res, deviceId, staff) {
     }
     if (body.voice_callouts !== undefined) {
       nextConfig = { ...(nextConfig || baseConfig), voice_callouts: Boolean(body.voice_callouts) };
+    }
+    if (body.audio_profile !== undefined) {
+      if (body.audio_profile === null) {
+        nextConfig = { ...(nextConfig || baseConfig) };
+        delete nextConfig.audio_profile;
+      } else if (typeof body.audio_profile === 'object' && !Array.isArray(body.audio_profile)) {
+        nextConfig = {
+          ...(nextConfig || baseConfig),
+          audio_profile: sanitizeTvChimeProfiles(body.audio_profile),
+        };
+      } else {
+        return bad('Invalid Audio Profile');
+      }
     }
     if (body.stream_overlay !== undefined) {
       if (body.stream_overlay === null) {

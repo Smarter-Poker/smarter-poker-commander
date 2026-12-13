@@ -20,6 +20,63 @@ import { DESK_COLOR_KEYS, normalizeSdColor } from './sdPalette';
 export const DISPLAY_PREFS_KEY = 'commander_tv_display_prefs_v1';
 export const TV_FORCE_RELOAD_STORAGE_PREFIX = 'commander_tv_force_reload_nonce:';
 export const TV_ORIENTATIONS = Object.freeze(['landscape', 'portrait']);
+export const TV_BILINGUAL_MODES = Object.freeze(['off', 'rotate', 'dual']);
+export const CHIME_PROFILE_EVENTS = Object.freeze(['high_hand', 'bbj', 'table_break', 'emergency']);
+
+export const DEFAULT_CHIME_PROFILES = Object.freeze({
+  chimes: Object.freeze({
+    high_hand: Object.freeze({ enabled: true, volume: 0.8 }),
+    bbj: Object.freeze({ enabled: true, volume: 1.0 }),
+    table_break: Object.freeze({ enabled: true, volume: 0.7 }),
+    emergency: Object.freeze({ enabled: true, volume: 1.0 }),
+  }),
+  quiet_hours: Object.freeze({
+    enabled: false,
+    start: '02:00',
+    end: '08:00',
+    mute_emergency: false,
+  }),
+});
+
+const HH_MM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/**
+ * Sanitize per-TV audio chime profile & quiet-hours configuration stored in
+ * commander_table_displays.config.audio_profile.
+ */
+export function sanitizeTvChimeProfiles(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const srcChimes = src.chimes && typeof src.chimes === 'object' && !Array.isArray(src.chimes)
+    ? src.chimes
+    : src;
+  const chimes = {};
+  for (const evt of CHIME_PROFILE_EVENTS) {
+    const def = DEFAULT_CHIME_PROFILES.chimes[evt];
+    const item = srcChimes[evt] && typeof srcChimes[evt] === 'object' ? srcChimes[evt] : {};
+    const rawVol = item.volume !== undefined ? Number(item.volume) : def.volume;
+    const clampedVol = Number.isFinite(rawVol)
+      ? Math.round(Math.max(0, Math.min(1, rawVol)) * 100) / 100
+      : def.volume;
+    chimes[evt] = {
+      enabled: item.enabled !== undefined ? Boolean(item.enabled) : def.enabled,
+      volume: clampedVol,
+    };
+  }
+  const srcQuiet = src.quiet_hours && typeof src.quiet_hours === 'object' && !Array.isArray(src.quiet_hours)
+    ? src.quiet_hours
+    : {};
+  const startRaw = typeof srcQuiet.start === 'string' ? srcQuiet.start.trim() : '';
+  const endRaw = typeof srcQuiet.end === 'string' ? srcQuiet.end.trim() : '';
+  return {
+    chimes,
+    quiet_hours: {
+      enabled: srcQuiet.enabled === true,
+      start: HH_MM_RE.test(startRaw) ? startRaw : DEFAULT_CHIME_PROFILES.quiet_hours.start,
+      end: HH_MM_RE.test(endRaw) ? endRaw : DEFAULT_CHIME_PROFILES.quiet_hours.end,
+      mute_emergency: srcQuiet.mute_emergency === true,
+    },
+  };
+}
 
 /**
  * #SmarterDesign Standard palette for Waitlist TVs in rooms with no saved
@@ -96,20 +153,29 @@ const UNVERSIONED = new Set(['', 'local', 'dev', 'unknown']);
 /** Sanitize heartbeat telemetry stored in commander_table_displays.config.telemetry. */
 export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
   if (!raw || typeof raw !== 'object') return null;
-  const versionRaw = typeof raw.app_version === 'string' ? raw.app_version.trim().slice(0, 64) : '';
+  const buildShaRaw = typeof raw.build_sha === 'string' ? raw.build_sha.trim().slice(0, 64) : '';
+  const versionRaw = typeof raw.app_version === 'string' && raw.app_version.trim()
+    ? raw.app_version.trim().slice(0, 64)
+    : buildShaRaw;
+  const effectiveSha = buildShaRaw || versionRaw;
   const viewportRaw = typeof raw.viewport === 'string' ? raw.viewport.trim() : '';
   const viewport = VIEWPORT_RE.test(viewportRaw) ? viewportRaw : '';
   const orientRaw = String(raw.orientation || '').trim().toLowerCase();
   const orientation = TV_ORIENTATIONS.includes(orientRaw) ? orientRaw : '';
   const screenRaw = typeof raw.screen === 'string' ? raw.screen.trim().slice(0, 32) : '';
+  const renderedRaw = typeof raw.rendered_screen === 'string'
+    ? raw.rendered_screen.trim().slice(0, 120)
+    : screenRaw;
 
-  if (!versionRaw && !viewport && !orientation) return null;
+  if (!versionRaw && !effectiveSha && !viewport && !orientation && !renderedRaw) return null;
 
   return {
     ...(versionRaw ? { app_version: versionRaw } : {}),
+    ...(effectiveSha ? { build_sha: effectiveSha } : {}),
     ...(viewport ? { viewport } : {}),
     ...(orientation ? { orientation } : {}),
     ...(screenRaw ? { screen: screenRaw } : {}),
+    ...(renderedRaw ? { rendered_screen: renderedRaw } : {}),
     reported_at: nowIso,
   };
 }
@@ -224,21 +290,28 @@ export function loadDisplayPrefs(scope = 'default') {
     const overscanPct = OVERSCAN_OPTIONS.includes(Number(parsed?.overscanPct))
       ? Number(parsed.overscanPct)
       : 0;
-    return {
-      highContrast: Boolean(parsed?.highContrast),
-      overscanPct,
-      burnInShift: Boolean(parsed?.burnInShift),
-    };
+  const rawBilingual = String(parsed?.bilingualTvMode || '').trim().toLowerCase();
+  const bilingualTvMode = TV_BILINGUAL_MODES.includes(rawBilingual) ? rawBilingual : 'off';
+  return {
+    highContrast: Boolean(parsed?.highContrast),
+    overscanPct,
+    burnInShift: Boolean(parsed?.burnInShift),
+    ...(parsed?.bilingualTvMode !== undefined ? { bilingualTvMode } : {}),
+  };
   } catch {
     return { ...DEFAULT_DISPLAY_PREFS };
   }
 }
 
 export function saveDisplayPrefs(prefs, scope = 'default') {
+  const rawBilingual = String(prefs?.bilingualTvMode || '').trim().toLowerCase();
   const sanitized = {
     highContrast: Boolean(prefs?.highContrast),
     overscanPct: OVERSCAN_OPTIONS.includes(Number(prefs?.overscanPct)) ? Number(prefs.overscanPct) : 0,
     burnInShift: Boolean(prefs?.burnInShift),
+    ...(prefs?.bilingualTvMode !== undefined
+      ? { bilingualTvMode: TV_BILINGUAL_MODES.includes(rawBilingual) ? rawBilingual : 'off' }
+      : {}),
   };
   if (typeof window !== 'undefined') {
     try {
@@ -289,6 +362,10 @@ export default {
   DISPLAY_PREFS_KEY,
   TV_FORCE_RELOAD_STORAGE_PREFIX,
   TV_ORIENTATIONS,
+  TV_BILINGUAL_MODES,
+  CHIME_PROFILE_EVENTS,
+  DEFAULT_CHIME_PROFILES,
+  sanitizeTvChimeProfiles,
   SMARTERDESIGN_WAITLIST_PALETTE,
   DEFAULT_DISPLAY_PREFS,
   OVERSCAN_OPTIONS,
