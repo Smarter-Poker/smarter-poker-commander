@@ -334,6 +334,10 @@ export default async function handler(req, res) {
         };
         if (slot.wall_zone) nextCfg.wall_zone = slot.wall_zone;
         else delete nextCfg.wall_zone;
+        if (slot.wall_slice) nextCfg.wall_slice = slot.wall_slice;
+        else delete nextCfg.wall_slice;
+        if (slot.fallback_screen) nextCfg.fallback_screen = slot.fallback_screen;
+        else delete nextCfg.fallback_screen;
         if (slot.tv_schedule) nextCfg.tv_schedule = slot.tv_schedule;
         if (slot.audio_profile) nextCfg.audio_profile = slot.audio_profile;
         if (slot.display_prefs) nextCfg.display_prefs = slot.display_prefs;
