@@ -9,6 +9,11 @@
  */
 import { playToneSequence } from './soundEngine';
 import { CHIME_PROFILE_EVENTS, sanitizeTvChimeProfiles } from './displayPrefs';
+import {
+  getSelectedAnnouncerVoice,
+  matchAnnouncementClip,
+  playAnnouncementClip,
+} from './announcementVoices';
 
 export { CHIME_PROFILE_EVENTS };
 
@@ -203,27 +208,44 @@ export function playTvChime(eventType = 'announcement', { enabled = false, volum
  * Speak a short room callout via window.speechSynthesis when enabled.
  * Never throws when speechSynthesis is unavailable or blocked.
  */
-export function speakTvCallout(text, { enabled = false, rate = 0.98, pitch = 1.0, volume = 1 } = {}) {
+export function speakTvCallout(text, { enabled = false, rate = 0.98, pitch = 1.0, volume = 1, clipKey, voiceId } = {}) {
   if (!enabled) return false;
   const clean = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim().slice(0, 220) : '';
-  if (!clean) return false;
+  const matchedClip = clipKey ? matchAnnouncementClip(clipKey) : matchAnnouncementClip(clean);
+  if (!clean && !matchedClip) return false;
   if (typeof window === 'undefined') return false;
-  const synth = window.speechSynthesis;
-  const UtteranceCtor = window.SpeechSynthesisUtterance;
-  if (!synth || typeof synth.speak !== 'function' || typeof UtteranceCtor !== 'function') {
-    return false;
+  const safeVolume = Number.isFinite(Number(volume)) ? Math.min(1, Math.max(0, Number(volume))) : 1;
+
+  const speakSynth = () => {
+    if (!clean) return false;
+    const synth = window.speechSynthesis;
+    const UtteranceCtor = window.SpeechSynthesisUtterance;
+    if (!synth || typeof synth.speak !== 'function' || typeof UtteranceCtor !== 'function') {
+      return false;
+    }
+    try {
+      if (typeof synth.cancel === 'function') synth.cancel();
+      const utterance = new UtteranceCtor(clean);
+      utterance.rate = Number.isFinite(Number(rate)) ? Math.min(1.4, Math.max(0.7, Number(rate))) : 0.98;
+      utterance.pitch = Number.isFinite(Number(pitch)) ? Math.min(1.4, Math.max(0.7, Number(pitch))) : 1.0;
+      utterance.volume = safeVolume;
+      synth.speak(utterance);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  if (matchedClip) {
+    const played = playAnnouncementClip(matchedClip, {
+      voiceId: voiceId || getSelectedAnnouncerVoice(),
+      volume: safeVolume,
+      onError: clean ? speakSynth : undefined,
+    });
+    if (played) return true;
   }
-  try {
-    if (typeof synth.cancel === 'function') synth.cancel();
-    const utterance = new UtteranceCtor(clean);
-    utterance.rate = Number.isFinite(Number(rate)) ? Math.min(1.4, Math.max(0.7, Number(rate))) : 0.98;
-    utterance.pitch = Number.isFinite(Number(pitch)) ? Math.min(1.4, Math.max(0.7, Number(pitch))) : 1.0;
-    utterance.volume = Number.isFinite(Number(volume)) ? Math.min(1, Math.max(0, Number(volume))) : 1;
-    synth.speak(utterance);
-    return true;
-  } catch {
-    return false;
-  }
+
+  return speakSynth();
 }
 
 /** Pure formatter for room TV voice callouts. */

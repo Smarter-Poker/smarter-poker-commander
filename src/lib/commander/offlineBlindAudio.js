@@ -8,6 +8,11 @@
  * room Wi-Fi drops mid-event.
  */
 
+import {
+  getSelectedAnnouncerVoice,
+  playAnnouncementClip,
+} from './announcementVoices';
+
 export const AUDIO_PACKS = Object.freeze([
   { id: 'classic_bell', label: 'Classic Room Chime', freqs: [880, 1174.66, 1760] },
   { id: 'wsop_brass', label: 'Championship Horn', freqs: [523.25, 659.25, 783.99, 1046.5] },
@@ -82,14 +87,23 @@ export function speakOfflineAnnouncement(text, { rate = 0.96, pitch = 1.0, lang 
   }
 }
 
-export function announceBlindLevelChange(level, { packId = 'classic_bell', voiceEnabled = true, muted = false } = {}) {
+export function announceBlindLevelChange(level, { packId = 'classic_bell', voiceEnabled = true, muted = false, voiceId } = {}) {
   if (muted) return { playedChime: false, spokeText: '' };
   const playedChime = playLocalChimePack(packId);
   const text = formatBlindAnnouncementText(level);
+  const clipKey = level?.is_break ? 'break_started' : 'level_up';
   if (voiceEnabled && text) {
-    setTimeout(() => speakOfflineAnnouncement(text), 450);
+    setTimeout(() => {
+      const played = playAnnouncementClip(clipKey, {
+        voiceId: voiceId || getSelectedAnnouncerVoice(),
+        onError: () => speakOfflineAnnouncement(text),
+      });
+      if (!played) {
+        speakOfflineAnnouncement(text);
+      }
+    }, 450);
   }
-  return { playedChime, spokeText: text };
+  return { playedChime, spokeText: text, clipKey };
 }
 
 export default {

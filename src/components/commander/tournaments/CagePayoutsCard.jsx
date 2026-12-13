@@ -19,7 +19,7 @@
  * UI: dark theme, Inter, 44px+ targets, mobile first at 375px.
  */
 import useClubBranding from '../../../lib/commander/useClubBranding';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { DollarSign, CheckCircle2, Loader2 } from 'lucide-react';
 import PayoutPaySheet from './PayoutPaySheet';
 import {
@@ -66,7 +66,7 @@ function formatWhen(ts) {
  * @param {Function} props.setToast   parent toast strip
  * @param {string} [props.title]      defaults to "Cage Payouts"
  */
-export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToast, title = 'Cage Payouts' }) {
+export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToast, title = 'Cage Payouts', focusedEntryTrigger = null }) {
   const { clubName: receiptClubName, logoUrl: receiptClubLogo } = useClubBranding();
   const [paySheetRow, setPaySheetRow] = useState(null);
   const [confirmPayAll, setConfirmPayAll] = useState(false);
@@ -77,6 +77,13 @@ export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToas
     () => (rows || []).filter(r => payoutMoney(r?.amount) > 0),
     [rows]
   );
+
+  // Auto-open PayoutPaySheet when parent scans a finisher's member card QR
+  useEffect(() => {
+    if (!focusedEntryTrigger?.id) return;
+    const matched = owedRows.find((r) => String(r.entry_id) === String(focusedEntryTrigger.id));
+    if (matched) setPaySheetRow(matched);
+  }, [focusedEntryTrigger, owedRows]);
   const summary = useMemo(() => summarisePayouts(owedRows), [owedRows]);
   const remaining = useMemo(() => owedRows.filter(isPayable), [owedRows]);
   const remainingTotal = useMemo(

@@ -52,7 +52,7 @@ import { identifyScannedMember, ID_LOOKUP_FAILED } from '../../src/lib/commander
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
-import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { apiData, apiError, asArray, readJson } from '../../src/lib/commander/apiShape';
 import { collectMemberExport, readMemberPage } from '../../src/lib/commander/memberDirectory';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -745,10 +745,54 @@ export default function MembersPage() {
     router.replace('/commander/members', undefined, { shallow: true }).catch(() => {});
   }, [router.isReady, router.query?.add_from_id, router, staff, canCreateMember]);
 
-  // Scan-anywhere hardware wedge listener on Members Desk (pulls up account info directly or parses AAMVA ID)
+  const [batchPrintingCards, setBatchPrintingCards] = useState(false);
+  const [pickupVerifyMode, setPickupVerifyMode] = useState(false);
+  const [verifiedPickups, setVerifiedPickups] = useState([]);
+  const pickupVerifyModeRef = useRef(false);
+  pickupVerifyModeRef.current = pickupVerifyMode;
+
+  const handleQueueBatchCardPrintJob = async () => {
+    if (!venueId || batchPrintingCards) return;
+    const targets = (members || []).filter((m) => m?.id).slice(0, 50);
+    if (targets.length === 0) {
+      setToast({ type: 'error', text: 'No Members Visible To Batch Print' });
+      return;
+    }
+    setBatchPrintingCards(true);
+    try {
+      const { buildMemberCardThermalPayload } = await import('../../src/lib/commander/memberCardPrint');
+      const receipts = targets.map((m) =>
+        buildMemberCardThermalPayload(m, { venueName: staff?.venue_name || 'Club Commander' }),
+      );
+      const res = await commanderFetch('/api/commander/print-jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          job_type: 'custom',
+          title: `Batch Member Cards (${receipts.length})`,
+          source: 'members_batch_print',
+          receipts,
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: apiError(json, 'Could Not Queue Batch Card Print Job') });
+        return;
+      }
+      setToast({ type: 'success', text: `Queued ${receipts.length} Member Cards To Print Station - Ready For Pickup Verification` });
+      setPickupVerifyMode(true);
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Queue Batch Card Print Job' });
+    } finally {
+      setBatchPrintingCards(false);
+    }
+  };
+
+  // Scan-anywhere hardware wedge listener on Members Desk (pulls up account info directly, verifies batch pickup, or parses AAMVA ID)
   useEffect(() => {
     if (!venueId) return undefined;
-    const onHardwareScan = (event) => {
+    const onHardwareScan = async (event) => {
       if (event?.defaultPrevented) return;
       const parsed = event?.detail;
       if (!parsed) return;
@@ -762,6 +806,41 @@ export default function MembersPage() {
       const code = parsed.code || parsed.raw;
       if (!code) return;
       event.preventDefault();
+      if (pickupVerifyModeRef.current) {
+        try {
+          const res = await commanderFetch('/api/commander/members/scan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false }),
+          });
+          const json = await readJson(res);
+          const m = apiData(json).member;
+          if (!res.ok || !json?.success || !m?.id) {
+            playScanTone('error');
+            setToast({ type: 'error', text: apiError(json, 'Card Code Not Recognized For Pickup') });
+            return;
+          }
+          const fullName = `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Member';
+          playScanTone('success');
+          setVerifiedPickups((prev) => {
+            if (prev.some((x) => x.id === m.id)) return prev;
+            return [{ id: m.id, name: fullName, member_number: m.member_number || '', at: new Date().toISOString() }, ...prev].slice(0, 50);
+          });
+          setToast({ type: 'success', text: `Verified Physical Card Pickup: ${fullName}` });
+          import('../../src/lib/commander/scanFeedback').then(({ recordScanTelemetry }) => {
+            recordScanTelemetry({
+              venueId,
+              eventType: 'card_pickup_verify',
+              message: `Verified Member Card Pickup: ${fullName}`,
+              memberId: m.id,
+            });
+          }).catch(() => {});
+        } catch {
+          playScanTone('error');
+          setToast({ type: 'error', text: 'Could Not Verify Card Pickup' });
+        }
+        return;
+      }
       scanMemberByCode(code);
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
@@ -1059,6 +1138,23 @@ export default function MembersPage() {
                     className="gap-1.5 px-3 py-2 text-sm font-medium"
                   >
                     {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Export CSV
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    data-testid="members-batch-print-cards-btn"
+                    onClick={handleQueueBatchCardPrintJob}
+                    disabled={batchPrintingCards}
+                    className="gap-1.5 px-3 py-2 text-sm font-medium"
+                  >
+                    {batchPrintingCards ? <Loader2 className="w-4 h-4 animate-spin" /> : <ScanLine className="w-4 h-4" />} Batch Print Cards
+                  </SatinButton>
+                  <SatinButton
+                    variant={pickupVerifyMode ? 'primary' : 'secondary'}
+                    data-testid="members-verify-pickup-toggle"
+                    onClick={() => setPickupVerifyMode((v) => !v)}
+                    className="gap-1.5 px-3 py-2 text-sm font-medium"
+                  >
+                    <ScanLine className="w-4 h-4" /> {pickupVerifyMode ? `Pickup Verify On (${verifiedPickups.length})` : 'Verify Card Pickup'}
                   </SatinButton>
                   {canCreateMember && (flatbedState.status === 'connected' || flatbedState.status === 'scanning') && (
                     <SatinButton

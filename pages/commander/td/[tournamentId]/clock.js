@@ -21,6 +21,15 @@ import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { apiData, asArray, readJson } from '../../../../src/lib/commander/apiShape';
 import { playLevelEnd, playClockWarning, playTone } from '../../../../src/lib/commander/soundEngine';
 import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
+import {
+  ANNOUNCER_VOICES,
+  ANNOUNCER_VOICE_EVENT,
+  DEFAULT_ANNOUNCER_VOICE,
+  getSelectedAnnouncerVoice,
+  setSelectedAnnouncerVoice,
+  normalizeAnnouncerVoice,
+  previewAnnouncerVoice,
+} from '../../../../src/lib/commander/announcementVoices';
 import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
@@ -157,29 +166,31 @@ const FLOOR_ANNOUNCEMENTS = [
   {
     key: 'break', label: 'Break Time', icon: Coffee, color: '#F2F7FF',
     message: 'Break Time', messageType: 'announcement', durationSeconds: 300,
-    notifyType: 'break'
+    notifyType: 'break', clipKey: 'break_started'
   },
   {
     key: 'break_ending', label: 'Break Ending, Two Minutes', icon: Timer, color: '#F2F7FF',
     message: 'Break Ending, Two Minutes', messageType: 'alert', durationSeconds: 120,
-    notifyType: 'break_ending'
+    notifyType: 'break_ending', clipKey: 'break_ending'
   },
   {
     key: 'registration_closing', label: 'Registration Closing', icon: UserPlus, color: '#EF4444',
     message: 'Registration Closing', messageType: 'alert', durationSeconds: 300,
     notifyType: 'custom',
-    notifyMessage: 'Registration Is Closing. This Is The Last Call To Enter Or Re-Enter.'
+    notifyMessage: 'Registration Is Closing. This Is The Last Call To Enter Or Re-Enter.',
+    clipKey: 'registration_closing'
   },
   {
     key: 'final_table', label: 'Final Table', icon: Star, color: '#F2F7FF',
     message: 'Final Table', messageType: 'announcement', durationSeconds: 300,
-    notifyType: 'final_table'
+    notifyType: 'final_table', clipKey: 'final_table'
   },
   {
     key: 'color_up', label: 'Color Up', icon: Coins, color: '#F2F7FF',
     message: 'Color Up', messageType: 'announcement', durationSeconds: 300,
     notifyType: 'custom',
-    notifyMessage: 'Color Up In Progress. Please Stack Your Chips For The Race.'
+    notifyMessage: 'Color Up In Progress. Please Stack Your Chips For The Race.',
+    clipKey: 'color_up'
   }
 ];
 
@@ -274,8 +285,9 @@ export default function TDClock() {
   const [shotClockPreset, setShotClockPreset] = useState(30);
   const [shotClockRemaining, setShotClockRemaining] = useState(30);
   const [shotClockRunning, setShotClockRunning] = useState(false);
-  // Voice PA Announcements toggle (persisted in localStorage)
+  // Voice PA Announcements toggle & selected human announcer voice (persisted in localStorage)
   const [paEnabled, setPaEnabled] = useState(false);
+  const [announcerVoice, setAnnouncerVoice] = useState(DEFAULT_ANNOUNCER_VOICE);
 
   // Synchronized Hand-For-Hand Table Tracker state
   const [h4hState, setH4hState] = useState(null);
@@ -305,6 +317,7 @@ export default function TDClock() {
   const lastAnnouncedLevelRef = useRef(null);
   const lastManualBreakRef = useRef(null);
   const paEnabledRef = useRef(false);
+  const announcerVoiceRef = useRef(DEFAULT_ANNOUNCER_VOICE);
 
   useEffect(() => {
     try {
@@ -313,7 +326,23 @@ export default function TDClock() {
       setPaEnabled(enabled);
       paEnabledRef.current = enabled;
     } catch { /* storage unavailable */ }
+    const voice = getSelectedAnnouncerVoice();
+    setAnnouncerVoice(voice);
+    announcerVoiceRef.current = voice;
+    const onVoiceChange = (ev) => {
+      const next = normalizeAnnouncerVoice(ev?.detail?.voiceId || getSelectedAnnouncerVoice());
+      setAnnouncerVoice(next);
+      announcerVoiceRef.current = next;
+    };
+    window.addEventListener(ANNOUNCER_VOICE_EVENT, onVoiceChange);
+    return () => window.removeEventListener(ANNOUNCER_VOICE_EVENT, onVoiceChange);
   }, []);
+
+  const handleSelectAnnouncerVoice = (nextId) => {
+    const saved = setSelectedAnnouncerVoice(nextId);
+    setAnnouncerVoice(saved);
+    announcerVoiceRef.current = saved;
+  };
 
   const togglePaAnnouncements = () => {
     setPaEnabled(prev => {
@@ -469,7 +498,11 @@ export default function TDClock() {
               isBreakRow
                 ? 'One Minute Remaining In Break. Players Please Take Your Seats.'
                 : 'One Minute Remaining In The Current Level.',
-              { force: true }
+              {
+                force: true,
+                clipKey: isBreakRow ? 'break_one_minute' : 'one_minute_warning',
+                voiceId: announcerVoiceRef.current,
+              }
             );
           }
         }
@@ -511,13 +544,23 @@ export default function TDClock() {
           if (!structure[i]?.is_break) displayNum += 1;
         }
         const msg = buildLevelAnnouncement(row, displayNum || 1);
-        if (msg) announceCustom(msg, { force: true });
+        if (msg) {
+          announceCustom(msg, {
+            force: true,
+            clipKey: row?.is_break ? 'break_started' : 'level_up',
+            voiceId: announcerVoiceRef.current,
+          });
+        }
       }
     }
 
     if (manualBreakNow && !lastManualBreakRef.current) {
       if (paEnabledRef.current) {
-        announceCustom('Attention Players, Tournament Break Has Started.', { force: true });
+        announceCustom('Attention Players, Tournament Break Has Started.', {
+          force: true,
+          clipKey: 'break_started',
+          voiceId: announcerVoiceRef.current,
+        });
       }
     }
     lastManualBreakRef.current = manualBreakNow;
@@ -618,6 +661,21 @@ export default function TDClock() {
             duration_minutes: Number(extra?.duration_minutes || extra?.minutes) || undefined,
           });
         }
+        if (paEnabledRef.current) {
+          const actionClips = {
+            start: { clipKey: 'tournament_starting', text: 'Attention Players, Welcome To The Tournament. Shuffle Up And Deal.' },
+            pause: { clipKey: 'clock_paused', text: 'Attention Players, The Tournament Clock Is Now Paused.' },
+            resume: { clipKey: 'clock_resumed', text: 'Attention Players, The Tournament Clock Has Resumed.' },
+          };
+          const clipSpec = actionClips[action];
+          if (clipSpec) {
+            announceCustom(clipSpec.text, {
+              force: true,
+              clipKey: clipSpec.clipKey,
+              voiceId: announcerVoiceRef.current,
+            });
+          }
+        }
         broadcastChange('tournaments');
         return true;
       }
@@ -707,6 +765,13 @@ export default function TDClock() {
           triggerTvTournamentMoment(floor?.tournament?.venue_id, {
             moment: 'hand_for_hand',
             tournament_name: floor?.tournament?.name || '',
+          });
+        }
+        if (!isActive && paEnabledRef.current) {
+          announceCustom('Attention Players, We Are Now Hand For Hand.', {
+            force: true,
+            clipKey: 'hand_for_hand',
+            voiceId: announcerVoiceRef.current,
           });
         }
         await fetchFloor();
@@ -899,6 +964,13 @@ export default function TDClock() {
           });
         }
       }
+      if ((bannerOk || pushOk) && paEnabledRef.current && item.clipKey) {
+        announceCustom(item.notifyMessage || item.message, {
+          force: true,
+          clipKey: item.clipKey,
+          voiceId: announcerVoiceRef.current,
+        });
+      }
 
       await fetchFloor();
       broadcastChange('tournaments');
@@ -1088,18 +1160,42 @@ export default function TDClock() {
                   </span>
                 )}
               </div>
-              <SatinButton variant={paEnabled ? 'primary' : 'secondary'}
-                type="button"
-                onClick={togglePaAnnouncements}
-                aria-pressed={paEnabled}
-                className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border transition-colors ${paEnabled
-                  ? 'border-[#1054AE]/50 text-[#F2F7FF]'
-                  : 'border-[#445E77] text-[#9FB3C8]'
-                  }`}
-              >
-                {paEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-                {paEnabled ? 'Voice PA On' : 'Voice PA Off'}
-              </SatinButton>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <SatinButton variant={paEnabled ? 'primary' : 'secondary'}
+                  type="button"
+                  onClick={togglePaAnnouncements}
+                  aria-pressed={paEnabled}
+                  className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border transition-colors ${paEnabled
+                    ? 'border-[#1054AE]/50 text-[#F2F7FF]'
+                    : 'border-[#445E77] text-[#9FB3C8]'
+                    }`}
+                >
+                  {paEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+                  {paEnabled ? 'Voice PA On' : 'Voice PA Off'}
+                </SatinButton>
+                <select
+                  aria-label="Announcer Voice"
+                  value={announcerVoice}
+                  onChange={(e) => handleSelectAnnouncerVoice(e.target.value)}
+                  className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-bold text-[#F2F7FF] cursor-pointer"
+                >
+                  {ANNOUNCER_VOICES.map((v) => (
+                    <option key={v.id} value={v.id}>{v.label}</option>
+                  ))}
+                </select>
+                <SatinButton
+                  variant="secondary"
+                  type="button"
+                  onClick={() => {
+                    const ok = previewAnnouncerVoice(announcerVoice);
+                    if (!ok) setToast({ type: 'error', text: 'Audio Playback Unavailable In This Browser.' });
+                  }}
+                  aria-label="Preview Announcer Voice"
+                  className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-bold border border-[#445E77] text-[#F2F7FF]"
+                >
+                  Preview
+                </SatinButton>
+              </div>
               {nextColorUp && (
                 <div className="w-full pt-2 mt-1 border-t border-[#1E3A5F] flex items-center gap-2 text-xs text-[#F2F7FF]">
                   <Layers className="w-3.5 h-3.5 text-[#F2F7FF] flex-shrink-0" />

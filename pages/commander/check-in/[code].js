@@ -496,6 +496,37 @@ export default function PlayerCheckIn() {
                 >
                   <Download className="w-3.5 h-3.5" /> Save Pass Card
                 </SatinButton>
+                <SatinButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  data-testid="mobile-wallet-pass-btn"
+                  onClick={() => {
+                    try {
+                      const walletBundle = {
+                        formatVersion: 1,
+                        walletCompatibility: ['Apple Wallet', 'Google Wallet'],
+                        organizationName: venue?.name || 'Club Commander Poker Room',
+                        memberName: [member?.first_name, member?.last_name].filter(Boolean).join(' ').trim() || 'Member',
+                        memberNumber: member?.member_number || '',
+                        membershipTier: member?.membership_tier || 'Standard',
+                        barcode: { format: 'PKBarcodeFormatQR', message: qrPayload, messageEncoding: 'iso-8859-1' },
+                        passUrl: typeof window !== 'undefined' ? window.location.href : '',
+                        exportedAt: new Date().toISOString(),
+                      };
+                      const blob = new Blob([JSON.stringify(walletBundle, null, 2)], { type: 'application/json' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `club-pass-${String(member?.member_number || 'member').replace(/[^A-Za-z0-9_-]/g, '')}.wallet.json`;
+                      a.click();
+                      setTimeout(() => URL.revokeObjectURL(url), 1500);
+                    } catch { /* ignore */ }
+                  }}
+                  className="text-xs px-3 py-1.5 inline-flex items-center gap-1.5"
+                >
+                  Add To Wallet
+                </SatinButton>
               </div>
             </div>
           );

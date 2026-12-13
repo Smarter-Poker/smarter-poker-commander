@@ -17,6 +17,8 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, apiFailed, readJson } from '../../../lib/commander/apiShape';
 import { downloadCsv, openPrintReport } from '../../../lib/commander/reportExport';
 import { extractErrorMessage, formatCurrency } from './cashierUtils';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan, isStaffBadgeScan } from '../../../lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
 
 export const CHIP_DENOMINATIONS = [
   { key: 'chip_1', value: 1, label: '$1 Chip' },
@@ -424,6 +426,96 @@ export default function CageComplianceDrawer({
     }
   };
 
+  // Tab 3 2-Scan Player Box Custody state (Player Card QR + Cashier Staff Badge QR)
+  const [vaultPlayerScan, setVaultPlayerScan] = useState(null);
+  const [vaultStaffBadge, setVaultStaffBadge] = useState(null);
+
+  useEffect(() => {
+    if (activeTab !== 'vault' || !venueId) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!parsed) return;
+      if (isStaffBadgeScan(parsed)) {
+        const badgeCode = parsed.code || parsed.raw;
+        if (!badgeCode) return;
+        event.preventDefault();
+        try {
+          const res = await commanderFetch('/api/commander/staff/verify-pin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ venue_id: venueId, qr_code: badgeCode, purpose: 'player_box_custody' }),
+          });
+          const json = await readJson(res);
+          const staffObj = apiData(json).staff || json?.staff || null;
+          if (!res.ok || !json?.success || !staffObj) {
+            playScanTone('error');
+            setNotice({ type: 'error', text: extractErrorMessage(json, 'Staff Badge Not Recognized') });
+            return;
+          }
+          playScanTone('staff_override');
+          const staffName = staffObj.display_name || staffObj.name || 'Staff';
+          setVaultStaffBadge({ id: staffObj.id || '', name: staffName, role: staffObj.role || '' });
+          setNotice({ type: 'success', text: `Custody Badge Verified: ${staffName}` });
+          recordScanTelemetry({
+            venueId,
+            eventType: 'player_box_qr_custody',
+            message: `Player Box Staff Custody Verified: ${staffName}`,
+            metadata: { staff_id: staffObj.id || null },
+          });
+        } catch {
+          playScanTone('error');
+          setNotice({ type: 'error', text: 'Could Not Verify Staff Custody Badge' });
+        }
+        return;
+      }
+      if (isMemberCardScan(parsed)) {
+        const cardCode = parsed.code || parsed.raw;
+        if (!cardCode) return;
+        event.preventDefault();
+        try {
+          const res = await commanderFetch('/api/commander/members/scan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ qr_code: cardCode, venue_id: venueId, record_visit: false }),
+          });
+          const json = await readJson(res);
+          const member = apiData(json).member;
+          if (!res.ok || !json?.success || !member?.id) {
+            playScanTone('error');
+            setNotice({ type: 'error', text: extractErrorMessage(json, 'Member Card Not Found') });
+            return;
+          }
+          const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
+          playScanTone('success');
+          setVaultPlayerScan({ id: member.id, name: fullName });
+          setDepositPlayerName(fullName);
+          const matchedBox = boxes.find(
+            (b) => b.status === 'active' && (
+              (b.member_id && String(b.member_id) === String(member.id)) ||
+              String(b.player_name || '').trim().toLowerCase() === fullName.toLowerCase()
+            ),
+          );
+          if (matchedBox) {
+            setDepositBoxNumber(String(matchedBox.box_number || ''));
+            setWithdrawTargetId(matchedBox.id);
+          }
+          setNotice({
+            type: 'success',
+            text: matchedBox
+              ? `Player Verified: ${fullName} (Box #${matchedBox.box_number})`
+              : `Player Verified: ${fullName} - Ready To Open Or Deposit`,
+          });
+        } catch {
+          playScanTone('error');
+          setNotice({ type: 'error', text: 'Could Not Verify Player Card' });
+        }
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [activeTab, venueId, boxes]);
+
   // Tab 3 vault actions
   const handleVaultDeposit = async (e) => {
     e.preventDefault();
@@ -439,17 +531,24 @@ export default function CageComplianceDrawer({
     }
     setVaultBusy(true);
     try {
+      const custodyTag = [
+        vaultPlayerScan ? `Player QR: ${vaultPlayerScan.name}` : '',
+        vaultStaffBadge ? `Staff Badge: ${vaultStaffBadge.name}` : '',
+      ].filter(Boolean).join(' | ');
+      const finalNote = [depositNote.trim(), custodyTag].filter(Boolean).join(' - ').slice(0, 300);
+      const idemKey = `box_dep_${venueId}_${depositBoxNumber.trim()}_${Date.now()}`;
       const res = await commanderFetch('/api/commander/cashier/player-boxes', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': idemKey },
         body: JSON.stringify({
           venue_id: venueId,
           action: 'deposit',
           box_number: depositBoxNumber.trim(),
           player_name: depositPlayerName.trim(),
-          member_id: selectedPlayer?.id && !String(selectedPlayer.id).startsWith('wl-') ? selectedPlayer.id : null,
+          member_id: vaultPlayerScan?.id || (selectedPlayer?.id && !String(selectedPlayer.id).startsWith('wl-') ? selectedPlayer.id : null),
           amount: amt,
-          note: depositNote.trim(),
+          note: finalNote,
+          idempotency_key: idemKey,
         }),
       });
       const json = await readJson(res);
@@ -480,16 +579,23 @@ export default function CageComplianceDrawer({
     }
     setVaultBusy(true);
     try {
+      const custodyTag = [
+        vaultPlayerScan ? `Player QR: ${vaultPlayerScan.name}` : '',
+        vaultStaffBadge ? `Staff Badge: ${vaultStaffBadge.name}` : '',
+      ].filter(Boolean).join(' | ');
+      const finalWithdrawNote = [withdrawNote.trim(), custodyTag].filter(Boolean).join(' - ').slice(0, 300);
+      const idemKey = `box_wdr_${venueId}_${box.box_number}_${Date.now()}`;
       const res = await commanderFetch('/api/commander/cashier/player-boxes', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': idemKey },
         body: JSON.stringify({
           venue_id: venueId,
           action: 'withdraw',
           box_id: box.id,
           box_number: box.box_number,
           amount: amt,
-          note: withdrawNote.trim(),
+          note: finalWithdrawNote,
+          idempotency_key: idemKey,
         }),
       });
       const json = await readJson(res);
@@ -1125,6 +1231,30 @@ export default function CageComplianceDrawer({
                     {showClosedBoxes ? 'Hide Closed' : 'Show Closed'}
                   </button>
                 </div>
+              </div>
+
+              {/* 2-Scan Player Box Dual-Custody Verification Strip */}
+              <div
+                data-testid="player-box-dual-custody-strip"
+                className="p-3 rounded-xl bg-[#0A1829] border border-[#2A4560] flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className={`px-2 py-1 rounded-lg border font-bold ${vaultPlayerScan ? 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF]' : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'}`}>
+                    {vaultPlayerScan ? `1. Player QR: ${vaultPlayerScan.name}` : '1. Scan Player Card QR'}
+                  </span>
+                  <span className={`px-2 py-1 rounded-lg border font-bold ${vaultStaffBadge ? 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF]' : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'}`}>
+                    {vaultStaffBadge ? `2. Staff Badge: ${vaultStaffBadge.name}` : '2. Scan Cashier Badge QR'}
+                  </span>
+                </div>
+                {(vaultPlayerScan || vaultStaffBadge) && (
+                  <button
+                    type="button"
+                    onClick={() => { setVaultPlayerScan(null); setVaultStaffBadge(null); }}
+                    className="px-2 py-1 rounded-lg bg-[#132A42] border border-[#445E77] text-[11px] font-semibold text-[#BDD0E2]"
+                  >
+                    Clear Custody
+                  </button>
+                )}
               </div>
 
               {/* Deposit / Open Box Form */}

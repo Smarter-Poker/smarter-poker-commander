@@ -258,11 +258,32 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
         <div className="px-5 py-4 space-y-4">
           {isPaid ? (
             <>
-              <div className="rounded-xl border border-[#1054AE]/30 bg-[#0C55C0]/10 px-4 py-3">
+              <div className="rounded-xl border border-[#1054AE]/30 bg-[#0C55C0]/10 px-4 py-3 space-y-2">
                 <p className="text-sm font-semibold text-[#F2F7FF]">Already Paid</p>
-                <p className="text-xs text-[#F2F7FF] mt-1">
+                <p className="text-xs text-[#F2F7FF]">
                   {formatMoney(owed)} Handed Over On {formatWhen(row.paid_at)}.
                 </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const payoutReceipt = {
+                      action_type: 'payout',
+                      tournament_name: row.tournament_name || 'Tournament',
+                      player_name: row.player_name || 'Player',
+                      position: row.position || null,
+                      amount: owed,
+                      payment_method: method,
+                      reprint: true,
+                      timestamp: row.paid_at || new Date().toISOString(),
+                    };
+                    const html = buildActionReceiptsHtml([payoutReceipt]);
+                    const thermal = buildThermalReceiptsForJob({ job_type: 'payout', payload: { receipts: [payoutReceipt] } });
+                    autoPrintReceipt({ html, thermalReceipts: thermal, title: `Payout Reprint - ${payoutReceipt.player_name}` }).catch(() => {});
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF]"
+                >
+                  Reprint Payout Receipt
+                </button>
               </div>
 
               <div>

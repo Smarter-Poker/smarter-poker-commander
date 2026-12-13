@@ -5,7 +5,7 @@
  * surfaces W-2G compliance thresholds, and prints signed deal agreements.
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
@@ -36,6 +36,9 @@ import { assessW2G, entryTotalInvested, W2G_NET_THRESHOLD } from '../../../../sr
 import { ordinal } from '../../../../src/lib/commander/ordinal';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../../src/lib/commander/apiShape';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
+import { getVenueId } from '../../../../src/lib/commander/clientAuth';
 
 const NAV_ITEMS = [
     { key: 'control', label: 'Control', path: '' },
@@ -96,6 +99,7 @@ export default function TDPayouts() {
     const [downloadingTaxPacket, setDownloadingTaxPacket] = useState(false);
 
     const [toast, setToast] = useState(null);
+    const [scannedPayoutEntryId, setScannedPayoutEntryId] = useState(null);
     useEffect(() => {
         if (!toast) return;
         // Hold warning toasts (such as denomination-rounded deals) open longer so TDs can announce them.
@@ -316,6 +320,9 @@ export default function TDPayouts() {
         .filter(e => e.status !== 'cancelled' && Number(e.payout_amount) > 0)
         .map(e => ({
             entry_id: e.id,
+            player_id: e.player_id || null,
+            member_id: e.member_id || null,
+            tournament_name: tournamentInfo?.name || 'Tournament',
             player_name: e.profiles?.display_name || e.player_name || 'Player',
             position: Number(e.payout_position) || Number(e.finish_position) || null,
             amount: Number(e.payout_amount) || 0,
@@ -326,6 +333,70 @@ export default function TDPayouts() {
             projected: false
         }))
         .sort((a, b) => (a.position || 9999) - (b.position || 9999)), [entries, tournamentInfo]);
+
+    const cageRowsRef = useRef(cageRows);
+    cageRowsRef.current = cageRows;
+
+    // Scan-to-Payout QR Listener: scanning a finisher's member card opens their payout sheet directly
+    useEffect(() => {
+        const onHardwareScan = async (event) => {
+            if (event?.defaultPrevented) return;
+            const parsed = event?.detail;
+            if (!isMemberCardScan(parsed)) return;
+            const code = parsed.code || parsed.raw;
+            const vid = getVenueId();
+            if (!code || !vid) return;
+            event.preventDefault();
+            try {
+                const res = await commanderFetch('/api/commander/members/scan', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false }),
+                });
+                const json = await readJson(res);
+                const member = apiData(json).member;
+                if (!res.ok || !json?.success || !member?.id) {
+                    playScanTone('error');
+                    setToast({ type: 'error', text: apiError(res, json, 'Member Card Not Found') });
+                    return;
+                }
+                const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
+                const normName = fullName.toLowerCase();
+                const ids = new Set([member.id, member.user_id].filter(Boolean).map(String));
+                const match = (cageRowsRef.current || []).find((r) =>
+                    (r.member_id && ids.has(String(r.member_id))) ||
+                    (r.player_id && ids.has(String(r.player_id))) ||
+                    (normName && String(r.player_name || '').trim().toLowerCase() === normName)
+                );
+                if (!match) {
+                    playScanTone('alert');
+                    setToast({ type: 'warning', text: `${fullName || 'Member'} Has No Recorded Payout Row In This Tournament` });
+                    return;
+                }
+                const w2g = assessW2G({ grossPayout: match.amount, totalInvested: match.invested });
+                playScanTone(w2g.reportable ? 'mtl_warning' : 'success');
+                setScannedPayoutEntryId({ id: String(match.entry_id), nonce: Date.now() });
+                recordScanTelemetry({
+                    venueId: vid,
+                    eventType: 'payout_qr_scan',
+                    message: `TD Payout QR Match: ${match.player_name} ($${Math.round(match.amount).toLocaleString()})`,
+                    memberId: member.id,
+                    metadata: { tournament_id: tournamentId, entry_id: match.entry_id, w2g_reportable: w2g.reportable },
+                });
+                setToast({
+                    type: w2g.reportable ? 'warning' : 'success',
+                    text: w2g.reportable
+                        ? `${match.player_name} ($${Math.round(match.amount).toLocaleString()}) - W-2G Tax Form Required Before Paying`
+                        : `Opened Payout Sheet For ${match.player_name} ($${Math.round(match.amount).toLocaleString()})`,
+                });
+            } catch {
+                playScanTone('error');
+                setToast({ type: 'error', text: 'Could Not Verify Scanned Member Card' });
+            }
+        };
+        window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+        return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    }, [tournamentId]);
 
     // P1-18: Inline W-2G compliance assessment across all payable cage rows
     // and projected/overridden breakdown slots so the cage sees W-2G before paying.
@@ -749,6 +820,7 @@ export default function TDPayouts() {
                     <CagePayoutsCard
                         tournamentId={tournamentId}
                         rows={cageRows}
+                        focusedEntryTrigger={scannedPayoutEntryId}
                         setToast={setToast}
                         onRefresh={async () => { await fetchPayouts(); broadcastChange('tournaments'); }}
                     />

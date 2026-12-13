@@ -1850,6 +1850,52 @@ export default function MustMoveManager() {
                               <ArrowDown size={14} />
                             </SatinButton>
                             <SatinButton
+                              variant="secondary"
+                              size="sm"
+                              disabled={tcActionId === reqItem.id}
+                              onClick={async () => {
+                                try {
+                                  const [{ buildSeatTransferToken }, { buildActionReceiptsHtml, buildThermalReceiptsForJob, autoPrintReceipt }] = await Promise.all([
+                                    import('../../src/lib/commander/hardwareWedge'),
+                                    import('../../src/lib/commander/receiptTemplates'),
+                                  ]);
+                                  const memberKey = reqItem.member_id || reqItem.player_id || reqItem.id || 'Player';
+                                  const qrPayload = buildSeatTransferToken({
+                                    venueId,
+                                    fromTable: reqItem.from_table || 0,
+                                    toTable: reqItem.to_table || 1,
+                                    toSeat: reqItem.to_seat || 0,
+                                    memberId: memberKey,
+                                  });
+                                  const receipt = {
+                                    receipt_kind: 'seat_transfer',
+                                    action_type: 'seat_transfer',
+                                    venue_name: data?.venue_name || 'Club Commander',
+                                    player_name: reqItem.player_name,
+                                    from_table: reqItem.from_table || null,
+                                    to_table: reqItem.to_table || null,
+                                    to_seat: reqItem.to_seat || null,
+                                    game_label: [reqItem.game_type, reqItem.stakes].filter(Boolean).join(' '),
+                                    qr_payload: qrPayload,
+                                    timestamp: new Date().toISOString(),
+                                  };
+                                  const thermal = buildThermalReceiptsForJob({ job_type: 'custom', payload: { receipts: [receipt] } });
+                                  await autoPrintReceipt({
+                                    html: buildActionReceiptsHtml([receipt]),
+                                    thermalReceipts: thermal,
+                                    title: `Seat Transfer - ${reqItem.player_name}`,
+                                  });
+                                  setMessage({ type: 'success', text: `Transfer QR Slip Printed For ${reqItem.player_name}` });
+                                } catch {
+                                  setMessage({ type: 'error', text: 'Could Not Print Transfer QR Slip' });
+                                }
+                              }}
+                              aria-label={`Print Transfer QR For ${reqItem.player_name}`}
+                              className="min-h-[44px] px-3 text-xs font-bold inline-flex items-center gap-1"
+                            >
+                              Transfer QR
+                            </SatinButton>
+                            <SatinButton
                               variant="primary"
                               size="sm"
                               disabled={tcActionId === reqItem.id}

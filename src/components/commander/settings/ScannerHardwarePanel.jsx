@@ -22,12 +22,21 @@ import {
 } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
 import { buildCode128DataUrl, buildCode128Svg } from '../../../lib/commander/code128Svg';
-import { attachWindowHardwareWedge, HARDWARE_SCAN_EVENT } from '../../../lib/commander/hardwareWedge';
 import {
+  attachWindowHardwareWedge,
+  connectDirectSerialScanner,
+  HARDWARE_SCAN_EVENT,
+  isDirectHardwareScannerSupported,
+} from '../../../lib/commander/hardwareWedge';
+import {
+  getLocalScannerTestResult,
+  getScanAudioPrefs,
   isScanSoundEnabled,
   playScanTone,
+  recordLocalScannerTestResult,
   SCAN_SOUND_CHANGE_EVENT,
   SCAN_TELEMETRY_EVENT_TYPES,
+  setScanAudioPrefs,
   setScanSoundEnabled,
 } from '../../../lib/commander/scanFeedback';
 import { printHtml } from '../../../lib/commander/receiptTemplates';
@@ -36,16 +45,7 @@ import { getVenueId } from '../../../lib/commander/clientAuth';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 
 const DIAGNOSTIC_TEST_QR = 'CMD-DIAG-TEST-0001';
-const SCAN_TELEMETRY_EVENT_SET = new Set([
-  ...SCAN_TELEMETRY_EVENT_TYPES,
-  'cashier_qr_reentry',
-  'tablet_qr_transfer',
-  'high_hand_qr_scan',
-  'dealer_qr_action',
-  'incident_qr_scan',
-  'rg_qr_scan',
-  'floor_call_qr_scan',
-]);
+const SCAN_TELEMETRY_EVENT_SET = new Set(SCAN_TELEMETRY_EVENT_TYPES);
 const BENCH_TEST_ITEMS = Object.freeze([
   { id: 's740_test_qr', label: '1. Paired Socket S740 Scans Test QR With < 55ms/Key' },
   { id: 'pdf417_dl', label: '2. Driver License PDF417 Populates Add Member Fields' },
@@ -91,6 +91,8 @@ function formatKindLabel(kind) {
       return 'Signed Receipt / Voucher QR';
     case 'bag_tag':
       return 'Tournament Bag Tag QR';
+    case 'seat_transfer':
+      return 'Must-Move Seat Transfer QR';
     case 'aamva_id':
       return 'Driver License PDF417';
     case 'magstripe':
@@ -115,6 +117,12 @@ function maskDiagnosticPreview(parsed) {
 
 export default function ScannerHardwarePanel() {
   const [soundOn, setSoundOn] = useState(() => isScanSoundEnabled());
+  const [audioPrefs, setAudioPrefs] = useState(() => getScanAudioPrefs());
+  const [lastVerifiedTest, setLastVerifiedTest] = useState(() => getLocalScannerTestResult());
+  const [directSerialSupported, setDirectSerialSupported] = useState(false);
+  const [directSerialStatus, setDirectSerialStatus] = useState('idle');
+  const [directSerialError, setDirectSerialError] = useState('');
+  const directDisconnectRef = useRef(null);
   const [testQrUrl, setTestQrUrl] = useState('');
   const [diagLog, setDiagLog] = useState([]);
   const [liveListening, setLiveListening] = useState(true);
@@ -122,6 +130,14 @@ export default function ScannerHardwarePanel() {
   const [telemetryLoading, setTelemetryLoading] = useState(false);
   const [benchChecks, setBenchChecks] = useState({});
   const lastRecordedScanRef = useRef({ key: '', at: 0 });
+
+  useEffect(() => {
+    setDirectSerialSupported(isDirectHardwareScannerSupported());
+    return () => {
+      try { directDisconnectRef.current?.(); } catch { /* ignore */ }
+      directDisconnectRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     const syncSound = () => setSoundOn(isScanSoundEnabled());
@@ -226,6 +242,13 @@ export default function ScannerHardwarePanel() {
       } else if (entry.kind === 'aamva_id') {
         setBenchChecks((prev) => ({ ...prev, pdf417_dl: true }));
       }
+      const savedTest = recordLocalScannerTestResult({
+        avgInterKeyMs: stats.avgInterKeyMs,
+        charCount: stats.charCount,
+        source: parsed.source || 's740_wedge',
+        ok: true,
+      });
+      if (savedTest) setLastVerifiedTest(savedTest);
     };
 
     // Intercept CommanderPowerHost HARDWARE_SCAN_EVENT so test scans never trigger /api/commander/members/scan
@@ -264,6 +287,34 @@ export default function ScannerHardwarePanel() {
     if (next) playScanTone('success');
   };
 
+  const handleUpdateAudioPrefs = (patch) => {
+    const merged = setScanAudioPrefs(patch);
+    setAudioPrefs(merged);
+  };
+
+  const handleToggleDirectSerial = async () => {
+    setDirectSerialError('');
+    if (directDisconnectRef.current) {
+      await directDisconnectRef.current();
+      directDisconnectRef.current = null;
+      setDirectSerialStatus('idle');
+      return;
+    }
+    try {
+      setDirectSerialStatus('connecting');
+      const disconnect = await connectDirectSerialScanner({
+        onStatus: (st) => setDirectSerialStatus(st),
+        onError: (err) => setDirectSerialError(err?.message || 'Serial Scanner Disconnected'),
+      });
+      directDisconnectRef.current = disconnect;
+    } catch (err) {
+      setDirectSerialStatus('idle');
+      if (err?.name !== 'NotFoundError') {
+        setDirectSerialError(err?.message || 'Could Not Open Direct Serial Scanner Port');
+      }
+    }
+  };
+
   const handlePrintSetupSheet = () => {
     const rowsHtml = SOCKET_S740_COMMAND_BARCODES.map((item) => {
       const svg = buildCode128Svg(item.code, { barHeight: 54, moduleWidth: 2, quietModules: 10 });
@@ -276,36 +327,57 @@ export default function ScannerHardwarePanel() {
         </div>
       `;
     }).join('');
+    const testQrBlock = testQrUrl
+      ? `<div class="qr-box"><img src="${testQrUrl}" alt="Test QR" width="110" height="110" /><div><strong>Live Floor Test QR</strong><div class="code-text">${DIAGNOSTIC_TEST_QR}</div><div class="card-sub">Scan on Settings -> Hardware to verify &lt;55ms/key HID timing.</div></div></div>`
+      : '';
 
     const html = `<!doctype html>
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>Socket Mobile S740 Setup Sheet</title>
+  <title>Club Commander Shift Hardware Setup &amp; Recovery Sheet</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #0A1829; margin: 24px; }
-    h1 { font-size: 20px; margin: 0 0 6px 0; }
-    p.lead { font-size: 13px; color: #334155; margin: 0 0 18px 0; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-    .card { border: 1px solid #CBD5E1; border-radius: 10px; padding: 14px; break-inside: avoid; }
-    .card-title { font-weight: 700; font-size: 14px; margin-bottom: 4px; }
-    .card-sub { font-size: 12px; color: #475569; margin-bottom: 10px; }
-    .barcode-wrap { text-align: center; background: #FFFFFF; padding: 8px 4px; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #0A1829; margin: 20px; }
+    h1 { font-size: 19px; margin: 0 0 4px 0; }
+    p.lead { font-size: 12px; color: #334155; margin: 0 0 14px 0; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .card { border: 1px solid #CBD5E1; border-radius: 10px; padding: 12px; break-inside: avoid; }
+    .card-title { font-weight: 700; font-size: 13px; margin-bottom: 3px; }
+    .card-sub { font-size: 11px; color: #475569; margin-bottom: 8px; }
+    .barcode-wrap { text-align: center; background: #FFFFFF; padding: 6px 4px; }
     .barcode-wrap svg { max-width: 100%; height: auto; }
     .code-text { font-family: monospace; font-size: 11px; text-align: center; color: #475569; margin-top: 4px; }
-    .steps { margin-top: 18px; border-top: 1px solid #CBD5E1; padding-top: 12px; font-size: 12px; line-height: 1.5; }
+    .qr-box { display: flex; align-items: center; gap: 14px; border: 1px solid #CBD5E1; border-radius: 10px; padding: 10px 14px; margin-top: 12px; break-inside: avoid; }
+    .steps { margin-top: 12px; border-top: 1px solid #CBD5E1; padding-top: 10px; font-size: 11.5px; line-height: 1.5; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .steps-col { border: 1px solid #E2E8F0; border-radius: 8px; padding: 10px; }
+    .steps-col h3 { font-size: 12px; margin: 0 0 6px 0; }
+    .steps-col ul { margin: 0; padding-left: 16px; }
   </style>
 </head>
 <body>
-  <h1>Socket Mobile S740 - Club Commander Setup Sheet</h1>
-  <p class="lead">Unpair the S740 in Mac or iPad Bluetooth settings before scanning configuration barcodes. Once configured, re-pair as a Bluetooth keyboard.</p>
+  <h1>Club Commander - Shift Hardware Setup &amp; Recovery Sheet</h1>
+  <p class="lead">Keep laminated at Front Desk &amp; Cage. Unpair the Socket S740 in Bluetooth settings before scanning barcodes, then re-pair as a Bluetooth keyboard.</p>
   <div class="grid">${rowsHtml}</div>
+  ${testQrBlock}
   <div class="steps">
-    <strong>Quick Hardware Reset Without Barcodes:</strong> Power ON &rarr; hold the large Scan button &rarr; tap Power once &rarr; hold Scan for 15 seconds until 1 long beep and 5 confirmation beeps.
+    <div class="steps-col">
+      <h3>Socket S740 Emergency Hardware Reset</h3>
+      <ul>
+        <li>Power ON &rarr; hold Scan button &rarr; tap Power once &rarr; hold Scan 15s until 1 long + 5 confirmation beeps.</li>
+        <li>Re-scan Barcode 2 (Basic HID Mode) then pair in macOS / iPadOS Bluetooth Settings.</li>
+      </ul>
+    </div>
+    <div class="steps-col">
+      <h3>Star TSP100III LAN &amp; Table Tablet Recovery</h3>
+      <ul>
+        <li><strong>Star TSP100III:</strong> Open Print Station &rarr; click <em>Scan Router For Star TSP100III</em> (TCP 9100). Verify Print Bridge is running on <code>127.0.0.1:18100</code>.</li>
+        <li><strong>Table Tablets:</strong> Open <code>/commander/tablet/&lt;Table#&gt;</code> &rarr; tap Pair / Manager PIN &rarr; confirm green <em>Paired</em> strip.</li>
+      </ul>
+    </div>
   </div>
 </body>
 </html>`;
-    printHtml(html, { title: 'Socket Mobile S740 Setup Sheet' });
+    printHtml(html, { title: 'Club Commander Shift Hardware Setup & Recovery Sheet' });
   };
 
   return (
@@ -496,6 +568,12 @@ export default function ScannerHardwarePanel() {
               Manager Session Required To View Club-Wide Scan Telemetry, Or No Scans Logged Yet.
             </p>
           )}
+          {lastVerifiedTest && (
+            <p className="text-[11px] text-[#9FB3C8] mt-2.5">
+              This Station Last Verified: {new Date(lastVerifiedTest.verifiedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              {lastVerifiedTest.avgInterKeyMs != null ? ` (${lastVerifiedTest.avgInterKeyMs}ms/Key)` : ''}
+            </p>
+          )}
         </div>
 
         <div
@@ -524,6 +602,101 @@ export default function ScannerHardwarePanel() {
                 </button>
               );
             })}
+          </div>
+        </div>
+      </div>
+
+      {/* Audio Tone Profiles, Quiet Hours & Optional Direct Serial Companion Mode */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-5">
+        <div
+          data-testid="scanner-audio-profiles"
+          className="rounded-xl border border-[#2A4560] bg-[#040D18] p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-[#F2F7FF]">
+              Scan Chime Profiles &amp; Quiet Hours
+            </h3>
+            <label className="inline-flex items-center gap-1.5 text-xs text-[#BDD0E2] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={audioPrefs.quietEnabled}
+                onChange={(e) => handleUpdateAudioPrefs({ quietEnabled: e.target.checked })}
+                className="accent-[#1054AE]"
+              />
+              Quiet Hours ({audioPrefs.quietStartHour}:00 - {audioPrefs.quietEndHour}:00)
+            </label>
+          </div>
+          <div className="flex items-center gap-3">
+            <label htmlFor="scanner-audio-volume" className="text-xs text-[#9FB3C8] shrink-0">
+              Volume ({Math.round(audioPrefs.volume * 100)}%)
+            </label>
+            <input
+              id="scanner-audio-volume"
+              type="range"
+              min="0.1"
+              max="1"
+              step="0.1"
+              value={audioPrefs.volume}
+              onChange={(e) => handleUpdateAudioPrefs({ volume: Number(e.target.value) })}
+              className="flex-1 accent-[#1054AE]"
+            />
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { kind: 'success', label: 'Verified' },
+              { kind: 'vip', label: 'VIP' },
+              { kind: 'mtl_warning', label: 'MTL Warning' },
+              { kind: 'staff_override', label: 'Staff Badge' },
+              { kind: 'error', label: 'Blocked' },
+            ].map((tone) => (
+              <SatinButton
+                key={tone.kind}
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => playScanTone(tone.kind)}
+                className="text-xs px-2.5 py-1"
+              >
+                {tone.label}
+              </SatinButton>
+            ))}
+          </div>
+        </div>
+
+        <div
+          data-testid="scanner-direct-serial-panel"
+          className="rounded-xl border border-[#2A4560] bg-[#040D18] p-4 flex flex-col justify-between gap-3"
+        >
+          <div>
+            <h3 className="text-sm font-bold text-[#F2F7FF]">
+              Direct Serial Companion Mode (Zero Focus Coupling)
+            </h3>
+            <p className="text-xs text-[#9FB3C8] mt-1">
+              Optional Desktop Chrome/Edge Serial Mode Captures Scans Even While Staff Are Typing Inside Notes Or Dollar Inputs. Bluetooth HID Wedge Stays Active Automatically.
+            </p>
+          </div>
+          {directSerialError && (
+            <p className="text-xs text-[#EF4444]" role="alert">{directSerialError}</p>
+          )}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#BDD0E2]">
+              {directSerialStatus === 'connected'
+                ? 'Direct Serial Connected'
+                : directSerialSupported
+                  ? 'Ready For USB / Serial Scanner'
+                  : 'Bluetooth HID Wedge Active (Web Serial Unsupported Here)'}
+            </span>
+            {directSerialSupported && (
+              <SatinButton
+                type="button"
+                variant={directSerialStatus === 'connected' ? 'secondary' : 'primary'}
+                size="sm"
+                disabled={directSerialStatus === 'connecting'}
+                onClick={handleToggleDirectSerial}
+              >
+                {directSerialStatus === 'connected' ? 'Disconnect Serial' : 'Connect Serial Scanner'}
+              </SatinButton>
+            )}
           </div>
         </div>
       </div>
