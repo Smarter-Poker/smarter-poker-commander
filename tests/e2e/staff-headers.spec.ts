@@ -277,14 +277,15 @@ async function verifyMemberReturn(page: Page, path: string, width: number) {
   // Read only the venue label; keep the signed staff session in the browser.
   const venue = await page.evaluate(() => JSON.parse(localStorage.getItem('commander_staff') || '{}').venue_name);
   expect(venue, 'directory proof must use the populated Club JAQK roster').toMatch(/club jaqk/i);
-  const active = page.getByRole('button', { name: 'Active', exact: true });
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  const active = page.getByLabel('Member View', { exact: true });
   const profiles = page.getByRole('button', { name: /Full Profile/i });
   await expect(profiles.first()).toBeVisible();
   const activeRows = page.waitForResponse(response => {
     const url = new URL(response.url());
     return url.pathname.endsWith('/members') && url.searchParams.get('status') === 'active' && response.ok();
   });
-  await active.click();
+  await active.selectOption('active');
   const body = await (await activeRows).json();
   const member = (body.data?.members || body.members || []).find((row: { first_name?: string }) => row.first_name?.trim());
   expect(member, 'Club JAQK has an active member with a search term').toBeTruthy();
@@ -308,7 +309,7 @@ async function verifyMemberReturn(page: Page, path: string, width: number) {
   const header = page.locator('[data-artwork="approved-global-header"]');
   await header.getByRole('button', { name: 'Go Back', exact: true }).click({ timeout: 10_000 });
   await expect(search).toHaveValue(term);
-  await expect(active).toHaveAttribute('aria-pressed', 'true');
+  await expect(active).toHaveValue('active');
   await expect(profile).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(offset, -1);
   await page.screenshot({ path: shotFile(path + '-profile-return-' + width) });
