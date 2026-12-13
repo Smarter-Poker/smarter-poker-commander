@@ -17,19 +17,43 @@ function material(theme) {
 }
 
 export default function ClockDisplayThemes({
-  starters, presets, saved, selected, canEdit, busy, previewing, children,
+  starters, presets, saved, selected, original, pending, canEdit, busy, previewing, children,
   onGroup, onSelect, onPreview, onCustomize, onNew, onDuplicate, onDefault, onDelete,
 }) {
+  const builtin = saved && selected === original;
+  const cards = saved ? presets : starters;
+  const actions = <>
+    {children}
+    <div className={styles.actions}>
+      <SatinButton pressed={previewing} onClick={onPreview}>
+        <Eye size={21} /> {previewing ? 'Hide Preview' : 'Preview Clock'}
+      </SatinButton>
+      {canEdit && <SatinButton variant="primary" disabled={busy} onClick={onCustomize}>Customize Preset</SatinButton>}
+    </div>
+    {saved && canEdit && (!builtin || !original.is_default) && <div className={styles.manage}>
+      {!builtin && <SatinButton disabled={busy} onClick={onDuplicate}><Copy size={15} /> Duplicate</SatinButton>}
+      <SatinButton disabled={busy || selected.is_default} onClick={onDefault}><Star size={15} /> Set As Default</SatinButton>
+      {!builtin && <SatinButton variant="danger" disabled={busy} onClick={onDelete}><Trash2 size={15} /> Delete Preset</SatinButton>}
+    </div>}
+  </>;
   return <>
     <div className={styles.segment} role="group" aria-label="Clock Templates">
       <SatinButton pressed={!saved} onClick={() => onGroup(false)}>Starter Themes</SatinButton>
       <SatinButton pressed={saved} onClick={() => onGroup(true)}>My Presets</SatinButton>
     </div>
-    {saved && canEdit && <SatinButton className={styles.newPreset} onClick={onNew} disabled={busy} data-tour="cs-new">
-      <Plus size={17} /> New Preset
-    </SatinButton>}
-    <div className={styles.grid} data-tour="cs-list">
-      {(saved ? presets : starters).map(item => {
+    {saved && <div className={styles.original}>
+      <SatinButton pressed={builtin} onClick={() => onSelect(original)}>
+        {builtin && <Check size={17} strokeWidth={3} />}
+        {original.name}
+        {original.is_default && !pending && <span className={styles.badge}><Star size={14} /> Default</span>}
+      </SatinButton>
+      {canEdit && <SatinButton onClick={onNew} disabled={busy} data-tour="cs-new">
+        <Plus size={17} /> New Preset
+      </SatinButton>}
+    </div>}
+    {builtin && actions}
+    {cards.length > 0 && <div className={styles.grid} data-tour="cs-list">
+      {cards.map(item => {
         const active = item === selected;
         const colors = { ...DEFAULT_CLOCK_THEME, ...item.theme };
         return <SatinButton key={item.id || item.name} variant="card" pressed={active}
@@ -48,22 +72,7 @@ export default function ClockDisplayThemes({
           <span className={styles.caption}>{item.name}</span>
         </SatinButton>;
       })}
-    </div>
-    {selected ? <>
-      {children}
-      <div className={styles.actions}>
-        <SatinButton pressed={previewing} onClick={onPreview}>
-          <Eye size={21} /> {previewing ? 'Hide Preview' : 'Preview Clock'}
-        </SatinButton>
-        {canEdit && <SatinButton variant="primary" disabled={busy} onClick={onCustomize}>Customize Preset</SatinButton>}
-      </div>
-      {saved && canEdit && <div className={styles.manage}>
-        <SatinButton disabled={busy} onClick={onDuplicate}><Copy size={15} /> Duplicate</SatinButton>
-        <SatinButton disabled={busy || selected.is_default} onClick={onDefault}><Star size={15} /> Set As Default</SatinButton>
-        <SatinButton variant="danger" disabled={busy} onClick={onDelete}><Trash2 size={15} /> Delete Preset</SatinButton>
-      </div>}
-    </> : <p className="text-center text-sm text-[#BDD0E2]">
-      {busy ? 'Loading Presets...' : 'No Saved Presets Yet. Choose A Starter Theme To Preview It.'}
-    </p>}
+    </div>}
+    {!builtin && actions}
   </>;
 }

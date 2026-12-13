@@ -185,6 +185,9 @@ test('browse 50-template library by format, open simulator and reverse structure
     await page.getByRole('button', { name: 'Set Up Endurance Freezeout' }).click();
     const setup = page.getByRole('dialog', { name: 'Set Up Tournament' });
     await expect(setup.getByLabel('Event Name')).toHaveValue('Endurance Freezeout');
+    const clock = setup.getByRole('combobox', { name: 'Clock Preset' });
+    await expect(clock).toHaveValue('');
+    await expect(clock.locator('option:checked')).toHaveText('Tournament Clock');
     const popup = page.waitForEvent('popup');
     await setup.getByRole('button', { name: 'Print Structure Sheet' }).click();
     const sheet = await popup;

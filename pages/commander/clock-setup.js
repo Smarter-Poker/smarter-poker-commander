@@ -1,5 +1,6 @@
 import VenueBrandMark from '../../src/components/commander/displays/VenueBrandMark';
 import useVenueDisplayBrand from '../../src/hooks/useVenueDisplayBrand';
+import { clockDefaultChange, clockPresetOptions } from '../../src/lib/commander/clockPresetOptions';
 import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../src/lib/commander/clockDisplayDefaults';
 import TournamentClockBoard, { ClockThemePreview, ClockDisplayHeader, clockThemeStyle } from '../../src/components/commander/displays/TournamentClockBoard';
 import ClockDisplayThemes from '../../src/components/commander/displays/ClockDisplayThemes';
@@ -111,7 +112,7 @@ function SampleClock({ scene, theme, displayOptions, venueName, venueLogo, venue
     }
     const image = displayOptions.background_image_url;
     return (
-        <div className={board.preview} aria-label="Clock Theme Preview"
+        <div className={board.preview} role="group" aria-label="Clock Theme Preview"
             style={{ ...clockThemeStyle(theme), ...(image ? { backgroundImage: `url(${image})`, backgroundSize: 'cover' } : {}) }}>
             <ClockDisplayHeader venueName={venueName} title="Tournament Preview" logo={venueLogo} fallbackLogo={venueFallbackLogo} />
             <TournamentClockBoard countdown="7:00" status="BREAK" level={1} totalEntries={128}
@@ -139,11 +140,13 @@ function playTestSound(pack) {
 
 export function ClockPresetStudio({ staff, canEdit }) {
     const { requestConfirm, ConfirmDialog } = useConfirmAction();
-    const [saved, setSaved] = useState(false);
-    const [choice, setChoice] = useState('Royal Blue');
+    const [saved, setSaved] = useState(true);
+    // null follows the room default. An empty ID explicitly selects the original.
+    const [choice, setChoice] = useState(null);
+    const [starter, setStarter] = useState('Royal Blue');
     const [openColor, setOpenColor] = useState(null);
     const sampleRef = useRef(null);
-    const [previewing, setPreviewing] = useState(false);
+    const [previewing, setPreviewing] = useState(true);
     const [sampleScene, setSampleScene] = useState('level');
     const [tab, setTab] = useState('Colors');
     const requestNumber = useRef(0);
@@ -241,9 +244,11 @@ export function ClockPresetStudio({ staff, canEdit }) {
 
     useCommanderSync(staff?.venue_id || '', () => { fetchPresets(); }, { entities: ['tournaments'] });
 
+    const choices = clockPresetOptions(presets);
     const selected = saved
-        ? presets.find(p => p.id === choice) || presets.find(p => p.is_default) || presets[0]
-        : STARTER_THEMES.find(p => p.name === choice) || STARTER_THEMES[2];
+        ? choices.find(p => p.id === choice) || choices.find(p => p.is_default)
+        : STARTER_THEMES.find(p => p.name === starter) || STARTER_THEMES[2];
+    const original = saved && selected === choices[0];
     const busy = saving || Boolean(settingDefaultId) || loading || Boolean(loadError);
 
     const loadDraft = preset => {
@@ -259,7 +264,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                     ? preset.display_options.chip_denominations.map(c => ({ ...c }))
                     : DEFAULT_DISPLAY_OPTIONS.chip_denominations.map(c => ({ ...c })),
             },
-            is_default: preset?.is_default ?? (presets.length === 0),
+            is_default: preset?.is_default ?? false,
         };
         setEditing(draft);
         setFormName(draft.name);
@@ -271,7 +276,6 @@ export function ClockPresetStudio({ staff, canEdit }) {
     const startEditing = preset => {
         setTab('Colors');
         setOpenColor(null);
-        setPreviewing(false);
         setToast(null);
         loadDraft(preset);
         studio.current?.scrollIntoView?.({ block: 'start' });
@@ -321,6 +325,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
             preloadAnnouncerVoice(formDisplay.announcer_voice).catch(() => {});
             setSaved(true);
             setChoice(updated.id);
+            setPreviewing(true);
             loadDraft(updated);
             setToast({ type: 'success', text: isNew ? 'Preset Created.' : 'Preset Saved.' });
             fetchPresets();
@@ -334,13 +339,15 @@ export function ClockPresetStudio({ staff, canEdit }) {
     };
 
     const handleSetDefault = async (preset) => {
-        if (!canEdit || busy || preset.is_default) return;
-        setSettingDefaultId(preset.id);
+        if (!canEdit || busy) return;
+        const change = clockDefaultChange(preset, presets);
+        if (!change) return;
+        setSettingDefaultId(change.id);
         try {
-            const res = await commanderFetch(`/api/commander/clock-presets?id=${encodeURIComponent(preset.id)}`, {
+            const res = await commanderFetch(`/api/commander/clock-presets?id=${encodeURIComponent(change.id)}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ id: preset.id, is_default: true })
+                body: JSON.stringify(change)
             });
             const json = await readJson(res);
             if (apiFailed(res, json)) {
@@ -348,7 +355,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                 return;
             }
             setToast({ type: 'success', text: `"${preset.name}" Set As Default Preset.` });
-            fetchPresets();
+            await fetchPresets();
             broadcastChange('tournaments');
         } catch (err) {
             console.warn(err);
@@ -359,7 +366,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
     };
 
     const handleDelete = (preset) => {
-        if (!canEdit || busy) return;
+        if (!canEdit || busy || !preset?.id) return;
         requestConfirm(
             `Delete Clock Preset "${preset.name || 'This Preset'}"? Tournaments Using It Will Fall Back To The Default Theme.`,
             async () => {
@@ -374,7 +381,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                         return;
                     }
                     setToast({ type: 'success', text: 'Clock Preset Deleted.' });
-                    setChoice('');
+                    setChoice(null);
                     fetchPresets();
                     broadcastChange('tournaments');
                 } catch (err) {
@@ -398,8 +405,8 @@ export function ClockPresetStudio({ staff, canEdit }) {
     };
 
     useEffect(() => {
-        if (previewing) sampleRef.current?.scrollIntoView?.({ block: 'nearest' });
-    }, [previewing]);
+        if (previewing && !saved) sampleRef.current?.scrollIntoView?.({ block: 'nearest' });
+    }, [previewing, saved]);
 
     const sample = (editing || selected) && (
         <div className={ui.preview} data-tour="cs-preview" ref={sampleRef}>
@@ -713,10 +720,16 @@ export function ClockPresetStudio({ staff, canEdit }) {
             ) : (
                 <section aria-label="Preset Gallery" className={ui.frame} data-dark-surface="">
                     <ClockDisplayThemes starters={STARTER_THEMES} presets={presets} saved={saved}
+                        original={choices[0]} pending={loading || Boolean(loadError)}
                         selected={selected} canEdit={canEdit} busy={busy} previewing={previewing}
-                        onGroup={next => { setSaved(next); setPreviewing(false); }}
-                        onSelect={item => setChoice(item.id || item.name)}
-                        onNew={() => startEditing()} onCustomize={() => startEditing(selected)}
+                        onGroup={next => { setSaved(next); setPreviewing(next); }}
+                        onSelect={item => {
+                            if (saved) { setChoice(item.id); setPreviewing(true); }
+                            else setStarter(item.name);
+                        }}
+                        onNew={() => startEditing()} onCustomize={() => startEditing(original
+                            ? { name: `${selected.name} (Copy)`, theme: selected.theme, is_default: false }
+                            : selected)}
                         onDuplicate={() => startEditing({ ...selected, id: undefined, name: `${selected.name.slice(0, 73)} (Copy)`, is_default: false })}
                         onPreview={() => setPreviewing(current => !current)}
                         onDefault={() => handleSetDefault(selected)} onDelete={() => handleDelete(selected)}>
@@ -728,7 +741,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
             <SatinPanel as="section" aria-label="Clock Preview" className="p-4">
                 <h2 className="font-semibold mb-2">Preview Tournament Clock</h2>
                 <p className="text-xs text-[#BDD0E2] mb-3">
-                    {saved && selected ? `Saved Preset · ${selected.name}` : 'Event Preset'} · Muted · Unsaved Changes Excluded
+                    {saved && selected?.id ? `Saved Preset · ${selected.name}` : 'Event Preset'} · Muted · Unsaved Changes Excluded
                 </p>
                 {previewEvents.length ? (
                     <div className="flex flex-wrap items-end gap-3 text-sm">
