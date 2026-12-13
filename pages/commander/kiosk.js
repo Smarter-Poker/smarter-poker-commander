@@ -1201,8 +1201,8 @@ export default function MembershipKiosk() {
   const statusQrImg = useQrImage(statusQrUrl);
 
   if (!sessionChecked) return (
-    <div style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: '#040D18', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <SEOHead title="Player Kiosk | Club Commander" description="Self-Service Player Check-In, Waitlist Registration, And Time Purchase Kiosk." noindex={true} />
+    <div data-player-kiosk="" style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: '#040D18', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <SEOHead title="Player Kiosk | Club Commander" description="Self-Service Player Check-In, Waiting List, Balances And Registration." noindex={true} />
       <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" aria-label="Loading Kiosk" />
     </div>
   );

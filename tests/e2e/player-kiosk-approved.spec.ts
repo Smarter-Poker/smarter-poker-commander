@@ -153,7 +153,7 @@ test('account failure, denied camera and idle privacy recovery', async ({ page, 
   await page.route('**/api/commander/kiosk/account', route => route.fulfill({ status: 503, json: { success: false, error: 'Account Service Is Unavailable' } }));
   await page.getByLabel('Player QR Card Code', { exact: true }).fill(MEMBER.qr_code);
   await page.getByRole('button', { name: 'Open My Account' }).click();
-  await expect(page.getByRole('alert')).toContainText('Account Service Is Unavailable');
+  await expect(page.locator('[data-player-kiosk]').getByRole('alert')).toContainText('Account Service Is Unavailable');
   await verifySurface(page, 'account-unavailable');
   await page.clock.fastForward(61000);
   await expect(page.getByRole('heading', { name: 'Welcome To Club JAQK' })).toBeVisible();

@@ -23,6 +23,10 @@ const profile = { first_name: 'Alex', last_name: 'Morgan', phone: '(312) 555-019
 
 describe('card-scoped kiosk account', () => {
   it('requires a signed staff terminal', async () => { expect((await post({}, {})).statusCode).toBe(401); });
+  it('accepts scanner uppercase without accepting wildcard patterns', async () => {
+    expect((await post({ qr_code: MEMBER.qr_code.toUpperCase() })).statusCode).toBe(200);
+    expect((await post({ qr_code: 'CMD-12-%' })).statusCode).not.toBe(200);
+  });
   it('refuses another venue and another club card', async () => {
     expect((await post({ venue_id: 13 })).statusCode).toBe(403);
     expect((await post({ qr_code: 'CMD-13-other-token' })).statusCode).toBe(404);

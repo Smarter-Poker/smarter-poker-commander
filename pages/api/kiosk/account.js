@@ -7,7 +7,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
-import { parseScanPayload } from '../../../src/lib/commander/memberQrLookup';
+import { parseScanPayload, escapeIlikeExact } from '../../../src/lib/commander/memberQrLookup';
 
 const MEMBER_FIELDS = 'id,venue_id,first_name,last_name,phone,email,address,member_number,membership_status,membership_active,membership_expires,total_visits,total_hours_played,last_visit,time_balance_minutes,comp_balance,created_at';
 const publicMember = row => Object.fromEntries(MEMBER_FIELDS.split(',').filter(key => Object.prototype.hasOwnProperty.call(row, key)).map(key => [key, row[key]]));
@@ -50,14 +50,14 @@ export default async function handler(req, res) {
   if (!['read', 'update'].includes(req.body?.action || 'read')) return res.status(400).json({ success: false, error: 'Unknown Account Action' });
   try {
     const sb = db();
-    const found = await sb.from('commander_members').select(MEMBER_FIELDS).eq('venue_id', venueId).eq('qr_code', token).maybeSingle();
+    const found = await sb.from('commander_members').select(MEMBER_FIELDS).eq('venue_id', venueId).ilike('qr_code', escapeIlikeExact(token)).maybeSingle();
     if (found.error) throw found.error;
     let member = found.data;
     if (!member) return res.status(404).json({ success: false, error: 'QR Card Not Recognized At This Venue. Please Scan Your Card Or See The Desk.' });
     if (req.body?.action === 'update') {
       const clean = cleanKioskProfile(req.body?.profile);
       if (clean.error) return res.status(400).json({ success: false, error: clean.error });
-      const saved = await sb.from('commander_members').update({ ...clean.value, updated_at: new Date().toISOString() }).eq('id', member.id).eq('venue_id', venueId).eq('qr_code', token).select(MEMBER_FIELDS).maybeSingle();
+      const saved = await sb.from('commander_members').update({ ...clean.value, updated_at: new Date().toISOString() }).eq('id', member.id).eq('venue_id', venueId).ilike('qr_code', escapeIlikeExact(token)).select(MEMBER_FIELDS).maybeSingle();
       if (saved.error) throw saved.error;
       if (!saved.data) return res.status(409).json({ success: false, error: 'Card Changed. Please Scan Again.' });
       // Return only the persisted row. History reads cannot turn a committed save into an apparent failed write.
