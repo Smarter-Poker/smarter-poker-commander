@@ -328,3 +328,39 @@
   .row time { font-size: .8125rem; }
   .event > span, .row time small { font-size: .75rem; }
 }
+
+/* Frost surfaces use the light theme's ink. The photo and selected controls
+   retain their dark backdrops and white lettering in both appearances. */
+@media screen {
+  :global(html[data-sd-theme="light"]) .manager {
+    --shadow: none;
+  }
+  :global(html[data-sd-theme="light"]) .manager .metric b,
+  :global(html[data-sd-theme="light"]) .manager .row .event > span,
+  :global(html[data-sd-theme="light"]) .manager .badge[data-live=false] {
+    color: var(--sd-text);
+  }
+  :global(html[data-sd-theme="light"]) .manager .metric[aria-pressed=true] b,
+  :global(html[data-sd-theme="light"]) .manager .metric[aria-pressed=true] :global(.cmd-metric-value),
+  :global(html[data-sd-theme="light"]) .manager .hero,
+  :global(html[data-sd-theme="light"]) .manager .hero h3 {
+    color: #fff;
+  }
+  :global(html[data-sd-theme="light"]) .manager .search,
+  :global(html[data-sd-theme="light"]) .manager .filters select {
+    background: var(--sd-field-bg);
+  }
+  :global(html[data-sd-theme="light"]) .manager .metric > :global(.cmd-metric-value),
+  :global(html[data-sd-theme="light"]) .manager .category:not([aria-pressed=true]),
+  :global(html[data-sd-theme="light"]) .manager .category strong,
+  :global(html[data-sd-theme="light"]) .manager .section h2,
+  :global(html[data-sd-theme="light"]) .manager .empty h2 {
+    text-shadow: none;
+  }
+  :global(html[data-sd-theme="light"]) .manager .badge[data-live=true]::before { background: #fff; }
+}
+@media screen and (min-width: 576px) {
+  :global(html[data-sd-theme="light"]) .category[aria-pressed=false] img {
+    mask-image: linear-gradient(90deg, transparent, #0002 45%, #000 78%);
+  }
+}
