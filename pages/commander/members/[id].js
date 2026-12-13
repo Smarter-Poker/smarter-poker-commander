@@ -34,7 +34,7 @@ import { getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { hasRole, CASHIER_VIEW_ROLES, PRINT_QUEUE_ROLES, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import PageBar from '../../../src/components/commander/shared/PageBar';
-import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../../src/components/commander/shared/Satin';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
@@ -230,23 +230,73 @@ function MemberProfileView({ id, staffSession }) {
   const [loadError, setLoadError] = useState(null);
   const [tab, setTab] = useState('overview');
   const [receipts, setReceipts] = useState([]);
+  const [managerThresholdMinutes, setManagerThresholdMinutes] = useState(240);
+  const [highlightedReceiptId, setHighlightedReceiptId] = useState(null);
+  const [pendingCardOp, setPendingCardOp] = useState(null);
   const [cardReason, setCardReason] = useState('');
   const [reverseReceipt, setReverseReceipt] = useState(null);
   const [timeAdjustMode, setTimeAdjustMode] = useState('add');
   const [showTimeHistory, setShowTimeHistory] = useState(false);
   const [lastReceipt, setLastReceipt] = useState(null);
+  const cardTimeHistoryRef = useRef(null);
+  const deepLinkScrolledRef = useRef('');
   const cardAttempt = useRef(null);
   function cardOperationSlot(action, value, reason) {
     return `commander.card_adj.${JSON.stringify([venueId, id, action, value, reason])}`;
   }
+  const scanPendingCardOperation = useCallback(() => {
+    if (typeof window === 'undefined' || !window.sessionStorage || !id) return null;
+    try {
+      const prefix = 'commander.card_adj.';
+      const dotPrefix = `commander.card_adj.${id}.`;
+      for (let i = 0; i < window.sessionStorage.length; i += 1) {
+        const key = window.sessionStorage.key(i);
+        if (!key || !key.startsWith(prefix)) continue;
+        const storedOpId = window.sessionStorage.getItem(key);
+        if (!storedOpId) continue;
+        if (key.startsWith(dotPrefix)) {
+          const action = key.slice(dotPrefix.length) || 'manual';
+          return { slot: key, operationId: storedOpId, action, value: '', reason: '' };
+        }
+        const suffix = key.slice(prefix.length);
+        if (suffix.startsWith('[')) {
+          try {
+            const parsed = JSON.parse(suffix);
+            if (
+              Array.isArray(parsed)
+              && String(parsed[1]) === String(id)
+              && (!venueId || String(parsed[0]) === String(venueId))
+            ) {
+              return {
+                slot: key,
+                operationId: storedOpId,
+                action: String(parsed[2] || 'manual'),
+                value: parsed[3] ?? '',
+                reason: String(parsed[4] || ''),
+              };
+            }
+          } catch {
+            // Ignore malformed storage entry.
+          }
+        }
+      }
+    } catch {
+      // Ignore restricted sessionStorage errors.
+    }
+    return null;
+  }, [venueId, id]);
   function cardOperation(action, value, reason) {
     const slot = cardOperationSlot(action, value, reason);
     try {
       if (typeof window !== 'undefined' && window.sessionStorage) {
         const stored = window.sessionStorage.getItem(slot);
-        if (stored) return { slot, id: stored };
+        if (stored) {
+          setPendingCardOp({ slot, operationId: stored, action, value, reason });
+          return { slot, id: stored };
+        }
         const fresh = generateOperationUuid();
         window.sessionStorage.setItem(slot, fresh);
+        setPendingCardOp({ slot, operationId: fresh, action, value, reason });
         return { slot, id: fresh };
       }
     } catch {
@@ -264,6 +314,7 @@ function MemberProfileView({ id, staffSession }) {
     } catch {
       // Ignore storage cleanup errors.
     }
+    setPendingCardOp(scanPendingCardOperation());
   }
   const [addTimeAmount, setAddTimeAmount] = useState('');
   const [showAddTime, setShowAddTime] = useState(false);
@@ -321,17 +372,43 @@ function MemberProfileView({ id, staffSession }) {
   // PIN modal state
   const [pinModal, setPinModal] = useState(null); // { title, subtitle, action, requiredRoles, roleErrorMessage }
 
-  // Escape dismisses open Member Card modal (StaffPinModal handles its own Escape via SatinDialog)
+  // Hydrate any unconfirmed pending card-time operation key from sessionStorage
   useEffect(() => {
-    if (!showCardModal || pinModal) return undefined;
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        setShowCardModal(false);
+    setPendingCardOp(scanPendingCardOperation());
+  }, [scanPendingCardOperation]);
+
+  // One-tap deep-link from Reports (?expand=card-time&receipt=<id>)
+  useEffect(() => {
+    if (!router.isReady || loading) return undefined;
+    const expandRaw = Array.isArray(router.query.expand) ? router.query.expand[0] : router.query.expand;
+    const receiptRaw = Array.isArray(router.query.receipt) ? router.query.receipt[0] : router.query.receipt;
+    const expandVal = String(expandRaw || '').trim().toLowerCase();
+    const receiptVal = String(receiptRaw || '').trim();
+    if (expandVal !== 'card-time') return undefined;
+
+    setShowTimeHistory(true);
+    if (receiptVal) {
+      setHighlightedReceiptId(receiptVal);
+    }
+
+    const scrollKey = `${id}:${expandVal}:${receiptVal}:${receipts.length}`;
+    if (deepLinkScrolledRef.current === scrollKey) return undefined;
+    deepLinkScrolledRef.current = scrollKey;
+
+    const timer = setTimeout(() => {
+      if (typeof document === 'undefined') return;
+      let targetEl = null;
+      if (receiptVal) {
+        const escaped = receiptVal.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        targetEl = document.querySelector(`[data-card-time-receipt-id="${escaped}"]`);
       }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showCardModal, pinModal]);
+      if (!targetEl) targetEl = cardTimeHistoryRef.current;
+      if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [router.isReady, router.query.expand, router.query.receipt, loading, id, receipts.length]);
 
   // Toast
   const [toast, setToast] = useState(null);
@@ -395,6 +472,10 @@ function MemberProfileView({ id, staffSession }) {
       setMember(loadedMember);
       setLinkedProfile(apiData(profile.json).linked_profile || null);
       setReceipts(asArray(apiData(profile.json).receipts));
+      const serverThreshold = Number(apiData(profile.json).manager_threshold_minutes);
+      if (Number.isInteger(serverThreshold) && serverThreshold >= 15 && serverThreshold <= 14400) {
+        setManagerThresholdMinutes(serverThreshold);
+      }
 
       const errors = {};
       const rows = (feed, tabId, field, label) => {
@@ -444,6 +525,8 @@ function MemberProfileView({ id, staffSession }) {
     setRgStatus(null);
     setRgError(false);
     setReceipts([]);
+    setHighlightedReceiptId(null);
+    deepLinkScrolledRef.current = '';
     setLastReceipt(null);
     setReverseReceipt(null);
     setShowTimeHistory(false);
@@ -690,10 +773,14 @@ function MemberProfileView({ id, staffSession }) {
       .catch(() => {});
   };
 
-  // PIN-protected Add Time / Manager-Gated Deduct Time (atomic delta; reason is optional)
-  const requestTimeAdjustment = () => {
-    const isDeduct = timeAdjustMode === 'deduct';
-    const minutes = Number(addTimeAmount);
+  // PIN-protected Add Time / High-Value & Deduct Manager-Gated Adjustment (atomic delta; reason is optional)
+  const requestTimeAdjustment = (retryOverride = null) => {
+    const isRetryOverride = Boolean(retryOverride && typeof retryOverride === 'object' && !retryOverride.nativeEvent);
+    const effectiveMode = isRetryOverride && retryOverride.mode ? retryOverride.mode : timeAdjustMode;
+    const isDeduct = effectiveMode === 'deduct';
+    const minutes = isRetryOverride && retryOverride.minutes !== undefined
+      ? Number(retryOverride.minutes)
+      : Number(addTimeAmount);
     if (!Number.isInteger(minutes) || minutes <= 0 || minutes > 100000) {
       setToast({ type: 'error', text: 'Enter A Valid Number Of Minutes' });
       return;
@@ -703,12 +790,17 @@ function MemberProfileView({ id, staffSession }) {
       setToast({ type: 'error', text: 'Deduction Exceeds Current Time Balance' });
       return;
     }
-    const reason = cardReason.trim();
+    const reason = isRetryOverride && typeof retryOverride.reason === 'string'
+      ? retryOverride.reason.trim()
+      : cardReason.trim();
     const cardAction = isDeduct ? 'manual_deduct' : 'manual';
     const delta = isDeduct ? -minutes : minutes;
-    const { slot, id: operation } = cardOperation(cardAction, minutes, reason);
+    const isHighValueAdd = !isDeduct && minutes >= managerThresholdMinutes;
+    const { slot, id: operation } = isRetryOverride && retryOverride.slot && retryOverride.operationId
+      ? { slot: retryOverride.slot, id: retryOverride.operationId }
+      : cardOperation(cardAction, minutes, reason);
     openPinPrompt(
-      isDeduct ? 'Manager PIN Required' : 'Verify Staff PIN',
+      isDeduct ? 'Manager PIN Required' : isHighValueAdd ? 'Verify Manager PIN' : 'Verify Staff PIN',
       isDeduct
         ? `Deduct ${minutes} Minutes From ${member.first_name} ${member.last_name}, Card #${member.member_number || member.id}?`
         : `Add ${minutes} Minutes To ${member.first_name} ${member.last_name}, Card #${member.member_number || member.id}?`,
@@ -726,6 +818,9 @@ function MemberProfileView({ id, staffSession }) {
         });
         const json = await readJson(res);
         if (!res.ok || !json?.success) {
+          if (res.status === 400 || res.status === 403) {
+            clearCardOperation(slot);
+          }
           const err = new Error(extractErrText(json, isDeduct ? 'Failed To Deduct Time' : 'Failed To Add Time'));
           err.status = res.status;
           throw err;
@@ -776,15 +871,21 @@ function MemberProfileView({ id, staffSession }) {
         }
         void fetchMember(undefined, { silent: true });
       },
-      { requiredRoles: isDeduct ? MANAGER_ROLES : CASHIER_VIEW_ROLES },
+      { requiredRoles: (isDeduct || isHighValueAdd) ? MANAGER_ROLES : CASHIER_VIEW_ROLES },
     );
   };
 
-  const requestReversal = () => {
-    if (!reverseReceipt) return;
-    const reason = cardReason.trim();
+  const requestReversal = (retryOverride = null) => {
+    const isRetryOverride = Boolean(retryOverride && typeof retryOverride === 'object' && !retryOverride.nativeEvent);
+    const targetReceiptId = isRetryOverride && retryOverride.receiptId ? retryOverride.receiptId : reverseReceipt;
+    if (!targetReceiptId) return;
+    const reason = isRetryOverride && typeof retryOverride.reason === 'string'
+      ? retryOverride.reason.trim()
+      : cardReason.trim();
     const currentBalance = Number(member?.time_balance_minutes || 0);
-    const { slot, id: operation } = cardOperation('reversal', reverseReceipt, reason);
+    const { slot, id: operation } = isRetryOverride && retryOverride.slot && retryOverride.operationId
+      ? { slot: retryOverride.slot, id: retryOverride.operationId }
+      : cardOperation('reversal', targetReceiptId, reason);
     openPinPrompt(
       'Manager PIN Required',
       `Reverse This Adjustment On Card #${member.member_number || member.id}?`,
@@ -793,7 +894,7 @@ function MemberProfileView({ id, staffSession }) {
           method: 'PUT',
           headers: buildPinOverrideHeaders(verifiedStaff),
           body: JSON.stringify({
-            reverse_receipt_id: reverseReceipt,
+            reverse_receipt_id: targetReceiptId,
             ...(reason ? { card_reason: reason } : {}),
             card_operation_id: operation,
             override_staff_session: verifiedStaff?.sig ? verifiedStaff : undefined,
@@ -801,6 +902,9 @@ function MemberProfileView({ id, staffSession }) {
         });
         const json = await readJson(res);
         if (!res.ok || !json?.success) {
+          if (res.status === 400 || res.status === 403) {
+            clearCardOperation(slot);
+          }
           const err = new Error(extractErrText(json, 'Reversal Failed'));
           err.status = res.status;
           throw err;
@@ -853,6 +957,45 @@ function MemberProfileView({ id, staffSession }) {
       },
       { requiredRoles: MANAGER_ROLES },
     );
+  };
+
+  const handleRetryPendingCardOp = () => {
+    if (!pendingCardOp || submittingAction) return;
+    if (pendingCardOp.action === 'reversal' && pendingCardOp.value) {
+      setShowTimeHistory(true);
+      setReverseReceipt(String(pendingCardOp.value));
+      setCardReason(pendingCardOp.reason || '');
+      requestReversal({
+        receiptId: String(pendingCardOp.value),
+        reason: pendingCardOp.reason || '',
+        slot: pendingCardOp.slot,
+        operationId: pendingCardOp.operationId,
+      });
+      return;
+    }
+    const nextMode = pendingCardOp.action === 'manual_deduct' ? 'deduct' : 'add';
+    const nextMins = Number(pendingCardOp.value);
+    setShowAddTime(true);
+    setTimeAdjustMode(nextMode);
+    if (Number.isInteger(nextMins) && nextMins > 0) {
+      setAddTimeAmount(String(nextMins));
+      setCardReason(pendingCardOp.reason || '');
+      requestTimeAdjustment({
+        mode: nextMode,
+        minutes: nextMins,
+        reason: pendingCardOp.reason || '',
+        slot: pendingCardOp.slot,
+        operationId: pendingCardOp.operationId,
+      });
+    } else {
+      setToast({ type: 'error', text: 'Enter Minutes To Retry Pending Adjustment' });
+    }
+  };
+
+  const handleDiscardPendingCardOp = () => {
+    if (!pendingCardOp) return;
+    clearCardOperation(pendingCardOp.slot);
+    setToast({ type: 'success', text: 'Pending Adjustment Key Discarded' });
   };
 
   // Confirm + PIN-protected status transition (Active / Suspended / Banned)
@@ -1273,6 +1416,10 @@ function MemberProfileView({ id, staffSession }) {
   const statusColor = m ? (STATUS_COLORS[m.membership_status] || '#BDD0E2') : '#BDD0E2';
   const timeHours = m ? Math.floor((m.time_balance_minutes || 0) / 60) : 0;
   const timeMin = m ? (m.time_balance_minutes || 0) % 60 : 0;
+  const parsedAddMinutes = Number(addTimeAmount);
+  const isHighValueAdd = timeAdjustMode === 'add'
+    && Number.isInteger(parsedAddMinutes)
+    && parsedAddMinutes >= managerThresholdMinutes;
   const isBanned = m?.membership_status === 'banned';
   const isSuspended = m?.membership_status === 'suspended';
   const isExcluded = Boolean(rgStatus?.is_excluded);
@@ -1578,7 +1725,54 @@ function MemberProfileView({ id, staffSession }) {
                 )}
               </div>
 
-              {/* Time Adjustment Panel (PIN-protected Add / Manager-Gated Deduct) */}
+              {/* Unconfirmed Card Time Pending Operation Recovery Banner */}
+              {pendingCardOp && !showAddTime && (
+                <div className="px-4 mt-3">
+                  <div
+                    role="alert"
+                    data-testid="card-time-recovery-banner"
+                    className="bg-[#0A1829] border border-[#F59E0B]/60 rounded-xl p-3.5 space-y-2.5"
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <AlertTriangle className="w-4 h-4 text-[#FDE68A] flex-shrink-0 mt-0.5" aria-hidden="true" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#FDE68A]">
+                          Previous Adjustment Unconfirmed - Retry Safely With Same Key Or Discard
+                        </p>
+                        <p className="text-[11px] text-[#BDD0E2] mt-0.5">
+                          {pendingCardOp.action === 'reversal'
+                            ? `Pending Reversal (${String(pendingCardOp.operationId || '').slice(0, 8)})`
+                            : `${pendingCardOp.action === 'manual_deduct' ? 'Deduct' : 'Add'} ${pendingCardOp.value ? `${pendingCardOp.value}m ` : ''}(${String(pendingCardOp.operationId || '').slice(0, 8)})`}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <SatinButton
+                        variant="primary"
+                        size="sm"
+                        type="button"
+                        disabled={submittingAction}
+                        onClick={handleRetryPendingCardOp}
+                        className="inline-flex items-center gap-1.5 text-xs"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" /> Retry Safely
+                      </SatinButton>
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
+                        type="button"
+                        disabled={submittingAction}
+                        onClick={handleDiscardPendingCardOp}
+                        className="text-xs"
+                      >
+                        Discard Pending Key
+                      </SatinButton>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Time Adjustment Panel (PIN-protected Add / High-Value & Deduct Manager-Gated) */}
               {showAddTime && (
                 <div className="px-4 mt-3">
                   <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-3">
@@ -1588,11 +1782,19 @@ function MemberProfileView({ id, staffSession }) {
                       </p>
                       <span
                         className={`inline-flex items-center gap-1 text-[11px] font-semibold ${
-                          timeAdjustMode === 'deduct' ? 'text-[#EF4444]' : 'text-[#F2F7FF]'
+                          timeAdjustMode === 'deduct'
+                            ? 'text-[#EF4444]'
+                            : isHighValueAdd
+                              ? 'px-2 py-0.5 rounded-md bg-[#F59E0B]/15 border border-[#F59E0B]/60 text-[#FDE68A]'
+                              : 'text-[#F2F7FF]'
                         }`}
                       >
                         <Lock className="w-3 h-3" />
-                        {timeAdjustMode === 'deduct' ? 'Manager PIN Required' : 'Staff PIN Required'}
+                        {timeAdjustMode === 'deduct'
+                          ? 'Manager PIN Required'
+                          : isHighValueAdd
+                            ? `Manager PIN Required (${managerThresholdMinutes}m+ Threshold)`
+                            : 'Staff PIN Required'}
                       </span>
                     </div>
 
@@ -1650,11 +1852,15 @@ function MemberProfileView({ id, staffSession }) {
                       <SatinButton
                         variant={timeAdjustMode === 'deduct' ? 'danger' : 'primary'}
                         type="button"
-                        onClick={requestTimeAdjustment}
+                        onClick={() => requestTimeAdjustment()}
                         disabled={submittingAction}
                         className="px-4 py-2 rounded-lg text-white text-sm font-semibold disabled:opacity-50"
                       >
-                        {timeAdjustMode === 'deduct' ? 'Deduct With Manager PIN' : 'Add With PIN'}
+                        {timeAdjustMode === 'deduct'
+                          ? 'Deduct With Manager PIN'
+                          : isHighValueAdd
+                            ? 'Add With Manager PIN'
+                            : 'Add With PIN'}
                       </SatinButton>
                     </div>
 
@@ -1667,6 +1873,43 @@ function MemberProfileView({ id, staffSession }) {
                         onChange={(e) => setCardReason(e.target.value)}
                       />
                     </label>
+
+                    {pendingCardOp && (
+                      <div
+                        role="alert"
+                        data-testid="card-time-recovery-banner"
+                        className="rounded-xl bg-[#040D18] border border-[#F59E0B]/60 p-3 space-y-2"
+                      >
+                        <div className="flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-[#FDE68A] flex-shrink-0 mt-0.5" aria-hidden="true" />
+                          <p className="text-xs font-bold text-[#FDE68A]">
+                            Previous Adjustment Unconfirmed - Retry Safely With Same Key Or Discard
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <SatinButton
+                            variant="primary"
+                            size="sm"
+                            type="button"
+                            disabled={submittingAction}
+                            onClick={handleRetryPendingCardOp}
+                            className="inline-flex items-center gap-1.5 text-xs"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" /> Retry Safely
+                          </SatinButton>
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
+                            type="button"
+                            disabled={submittingAction}
+                            onClick={handleDiscardPendingCardOp}
+                            className="text-xs"
+                          >
+                            Discard Pending Key
+                          </SatinButton>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1706,8 +1949,8 @@ function MemberProfileView({ id, staffSession }) {
               )}
 
               {/* Collapsible Satin Card Time History & Inline Reversal */}
-              {receipts.length > 0 && (
-                <div className="px-4 mt-4">
+              {(receipts.length > 0 || showTimeHistory) && (
+                <div className="px-4 mt-4" ref={cardTimeHistoryRef}>
                   <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4">
                     <button
                       type="button"
@@ -1728,127 +1971,142 @@ function MemberProfileView({ id, staffSession }) {
                     </button>
 
                     {showTimeHistory && (
-                      <ul className="mt-3 space-y-2.5">
-                        {receipts.map((receipt) => {
-                          const deltaMins = (Number(receipt.after_minutes) || 0) - (Number(receipt.before_minutes) || 0);
-                          const isPositive = deltaMins >= 0;
-                          const deltaLabel = deltaMins > 0 ? `+${deltaMins}m` : `${deltaMins}m`;
-                          const isReversed = receipts.some((r) => r.reverses_id === receipt.id);
-                          const canReverse = receipt.kind === 'manual' && !isReversed;
-                          const isSelectedForReversal = reverseReceipt === receipt.id;
-                          return (
-                            <li
-                              key={receipt.id}
-                              className="rounded-xl bg-[#040D18] border border-[#445E77]/80 p-3 space-y-2"
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex flex-wrap items-center gap-2 min-w-0">
-                                  <span
-                                    className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold border ${
-                                      isPositive
-                                        ? 'bg-[#1054AE]/25 border-[#1054AE]/60 text-[#F2F7FF]'
-                                        : 'bg-[#EF4444]/15 border-[#EF4444]/50 text-[#EF4444]'
-                                    }`}
-                                  >
-                                    {deltaLabel}
-                                  </span>
-                                  <span className="text-sm font-semibold text-[#F2F7FF]">
-                                    {formatHoursMinutes(receipt.before_minutes)} -&gt; {formatHoursMinutes(receipt.after_minutes)}
-                                  </span>
-                                  {receipt.kind === 'reversal' && (
-                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-[#BDD0E2]">
-                                      Reversal
-                                    </span>
-                                  )}
-                                  {isReversed && (
-                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-[#9FB3C8]">
-                                      Reversed
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="flex items-center gap-1.5">
-                                  <SatinButton
-                                    variant="secondary"
-                                    size="sm"
-                                    type="button"
-                                    onClick={() => handlePrintTimeSlip(receipt)}
-                                    className="inline-flex items-center gap-1 text-xs"
-                                  >
-                                    <Printer className="w-3.5 h-3.5" /> Print Slip
-                                  </SatinButton>
-                                  {canReverse && (
-                                    <SatinButton
-                                      variant="danger"
-                                      size="sm"
-                                      type="button"
-                                      onClick={() => {
-                                        setReverseReceipt(isSelectedForReversal ? null : receipt.id);
-                                        setCardReason('');
-                                        setShowAddTime(false);
-                                      }}
-                                      className="inline-flex items-center gap-1 text-xs"
+                      receipts.length === 0 ? (
+                        <p className="mt-3 text-xs text-[#BDD0E2]">No Card Time Adjustments Recorded Yet.</p>
+                      ) : (
+                        <ul className="mt-3 space-y-2.5">
+                          {receipts.map((receipt) => {
+                            const deltaMins = (Number(receipt.after_minutes) || 0) - (Number(receipt.before_minutes) || 0);
+                            const isPositive = deltaMins >= 0;
+                            const deltaLabel = deltaMins > 0 ? `+${deltaMins}m` : `${deltaMins}m`;
+                            const isReversed = receipts.some((r) => r.reverses_id === receipt.id);
+                            const canReverse = receipt.kind === 'manual' && !isReversed;
+                            const isSelectedForReversal = reverseReceipt === receipt.id;
+                            const isHighlighted = Boolean(highlightedReceiptId && String(receipt.id) === String(highlightedReceiptId));
+                            return (
+                              <li
+                                key={receipt.id}
+                                data-card-time-receipt-id={receipt.id}
+                                className={`rounded-xl p-3 space-y-2 border ${
+                                  isHighlighted
+                                    ? 'bg-[#0D1E36] border-[#1054AE] ring-2 ring-[#1054AE]/60'
+                                    : 'bg-[#040D18] border-[#445E77]/80'
+                                }`}
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                    <span
+                                      className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold border ${
+                                        isPositive
+                                          ? 'bg-[#1054AE]/25 border-[#1054AE]/60 text-[#F2F7FF]'
+                                          : 'bg-[#EF4444]/15 border-[#EF4444]/50 text-[#EF4444]'
+                                      }`}
                                     >
-                                      <RotateCcw className="w-3.5 h-3.5" /> Reverse
-                                    </SatinButton>
-                                  )}
-                                </div>
-                              </div>
-
-                              <div className="space-y-0.5">
-                                <p className="text-xs text-[#F2F7FF]">
-                                  {receipt.reason || 'Card Time Adjustment'}
-                                </p>
-                                <p className="text-[11px] text-[#9FB3C8]">
-                                  {receipt.created_at ? new Date(receipt.created_at).toLocaleString() : '--'} · {receipt.actor_name || 'System'}
-                                </p>
-                              </div>
-
-                              {isSelectedForReversal && (
-                                <div className="mt-2 pt-2.5 border-t border-[#445E77]/70 space-y-2.5">
-                                  <div className="flex items-center justify-between text-xs">
-                                    <span className="font-semibold text-[#F2F7FF]">Reverse Adjustment</span>
-                                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#EF4444]">
-                                      <Lock className="w-3 h-3" /> Manager PIN Required
+                                      {deltaLabel}
                                     </span>
+                                    <span className="text-sm font-semibold text-[#F2F7FF]">
+                                      {formatHoursMinutes(receipt.before_minutes)} -&gt; {formatHoursMinutes(receipt.after_minutes)}
+                                    </span>
+                                    {isHighlighted && (
+                                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#1054AE]/25 border border-[#1054AE] text-[#F2F7FF]">
+                                        Highlighted
+                                      </span>
+                                    )}
+                                    {receipt.kind === 'reversal' && (
+                                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-[#BDD0E2]">
+                                        Reversal
+                                      </span>
+                                    )}
+                                    {isReversed && (
+                                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-[#9FB3C8]">
+                                        Reversed
+                                      </span>
+                                    )}
                                   </div>
-                                  <label className="block text-xs text-[#BDD0E2]">
-                                    Reason For Reversal (Optional)
-                                    <input
-                                      className="block w-full mt-1 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1054AE]"
-                                      placeholder="Optional Note"
-                                      value={cardReason}
-                                      maxLength={240}
-                                      onChange={(e) => setCardReason(e.target.value)}
-                                    />
-                                  </label>
-                                  <div className="flex items-center justify-end gap-2">
+                                  <div className="flex items-center gap-1.5">
                                     <SatinButton
                                       variant="secondary"
                                       size="sm"
                                       type="button"
-                                      onClick={() => { setReverseReceipt(null); setCardReason(''); }}
-                                      disabled={submittingAction}
-                                      className="text-xs"
+                                      onClick={() => handlePrintTimeSlip(receipt)}
+                                      className="inline-flex items-center gap-1 text-xs"
                                     >
-                                      Cancel
+                                      <Printer className="w-3.5 h-3.5" /> Print Slip
                                     </SatinButton>
-                                    <SatinButton
-                                      variant="danger"
-                                      size="sm"
-                                      type="button"
-                                      disabled={submittingAction}
-                                      onClick={requestReversal}
-                                      className="text-xs"
-                                    >
-                                      Reverse With Manager PIN
-                                    </SatinButton>
+                                    {canReverse && (
+                                      <SatinButton
+                                        variant="danger"
+                                        size="sm"
+                                        type="button"
+                                        onClick={() => {
+                                          setReverseReceipt(isSelectedForReversal ? null : receipt.id);
+                                          setCardReason('');
+                                          setShowAddTime(false);
+                                        }}
+                                        className="inline-flex items-center gap-1 text-xs"
+                                      >
+                                        <RotateCcw className="w-3.5 h-3.5" /> Reverse
+                                      </SatinButton>
+                                    )}
                                   </div>
                                 </div>
-                              )}
-                            </li>
-                          );
-                        })}
-                      </ul>
+
+                                <div className="space-y-0.5">
+                                  <p className="text-xs text-[#F2F7FF]">
+                                    {receipt.reason || 'Card Time Adjustment'}
+                                  </p>
+                                  <p className="text-[11px] text-[#9FB3C8]">
+                                    {receipt.created_at ? new Date(receipt.created_at).toLocaleString() : '--'} · {receipt.actor_name || 'System'}
+                                  </p>
+                                </div>
+
+                                {isSelectedForReversal && (
+                                  <div className="mt-2 pt-2.5 border-t border-[#445E77]/70 space-y-2.5">
+                                    <div className="flex items-center justify-between text-xs">
+                                      <span className="font-semibold text-[#F2F7FF]">Reverse Adjustment</span>
+                                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#EF4444]">
+                                        <Lock className="w-3 h-3" /> Manager PIN Required
+                                      </span>
+                                    </div>
+                                    <label className="block text-xs text-[#BDD0E2]">
+                                      Reason For Reversal (Optional)
+                                      <input
+                                        className="block w-full mt-1 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1054AE]"
+                                        placeholder="Optional Note"
+                                        value={cardReason}
+                                        maxLength={240}
+                                        onChange={(e) => setCardReason(e.target.value)}
+                                      />
+                                    </label>
+                                    <div className="flex items-center justify-end gap-2">
+                                      <SatinButton
+                                        variant="secondary"
+                                        size="sm"
+                                        type="button"
+                                        onClick={() => { setReverseReceipt(null); setCardReason(''); }}
+                                        disabled={submittingAction}
+                                        className="text-xs"
+                                      >
+                                        Cancel
+                                      </SatinButton>
+                                      <SatinButton
+                                        variant="danger"
+                                        size="sm"
+                                        type="button"
+                                        disabled={submittingAction}
+                                        onClick={() => requestReversal()}
+                                        className="text-xs"
+                                      >
+                                        Reverse With Manager PIN
+                                      </SatinButton>
+                                    </div>
+                                  </div>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )
                     )}
                   </div>
                 </div>
@@ -2257,194 +2515,186 @@ function MemberProfileView({ id, staffSession }) {
           </div>
         )}
 
-        {/* Print Member Card Modal */}
-        {showCardModal && m && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <div
-              className="absolute inset-0 bg-black/70"
-              role="button"
-              tabIndex={0}
-              aria-label="Close Member Card Preview"
-              onClick={() => setShowCardModal(false)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') {
-                  e.preventDefault();
-                  setShowCardModal(false);
-                }
-              }}
-            />
-            <div className="relative bg-[#0A1829] border border-[#445E77] rounded-2xl p-6 max-w-sm w-full shadow-2xl">
-              <div className="flex items-center justify-between mb-2">
-                <div>
-                  <h3 className="text-base font-bold text-[#F2F7FF]">Member Card</h3>
-                  <p className="text-[11px] text-[#9FB3C8]">
-                    Card V{Number(m.card_version) || 1} · {m.card_printed_at ? `Printed ${formatSafeDate(m.card_printed_at)} (${Number(m.card_print_count) || 1}x)` : 'Not Printed Yet'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => { setShowCardModal(false); setVerifyScanOpen(false); setVerifyScanStatus(null); }}
-                  className="p-1.5 hover:bg-[#132A42] rounded-lg text-[#BDD0E2]"
-                  aria-label="Close Card Preview"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+        {/* Print Member Card Modal (SatinDialog) */}
+        {m && (
+          <SatinDialog
+            id="member-card-preview"
+            open={Boolean(showCardModal)}
+            onDismiss={() => { setShowCardModal(false); setVerifyScanOpen(false); setVerifyScanStatus(null); }}
+            pauseFocusTrap={Boolean(pinModal)}
+            label="Member Card"
+            sheetClassName="p-6 max-w-sm w-full"
+          >
+            <div className="flex items-center justify-between mb-2">
+              <div>
+                <h3 className="text-base font-bold text-[#F2F7FF]">Member Card</h3>
+                <p className="text-[11px] text-[#9FB3C8]">
+                  Card V{Number(m.card_version) || 1} · {m.card_printed_at ? `Printed ${formatSafeDate(m.card_printed_at)} (${Number(m.card_print_count) || 1}x)` : 'Not Printed Yet'}
+                </p>
               </div>
-              <div className="flex justify-center">
-                <MemberCard
-                  member={{
-                    ...m,
-                    ...(linkedProfile ? { linked_profile: linkedProfile } : {}),
-                    membership_tier: m.membership_tier || formatTier(m.membership_tier),
-                  }}
-                  venueName={venueName}
-                  onPrint={() => handlePrintCard()}
-                  printFormat={cardPrintPrefs.format}
-                  cardTheme={cardPrintPrefs.theme}
-                  includePhoto={includeCr80Photo}
-                  cardDensity={cardPrintPrefs.density}
-                  copies={cardPrintPrefs.copies}
-                />
-              </div>
-              {verifyScanOpen && (
-                <form onSubmit={handleVerifyStickerScan} className="mt-3 bg-[#040D18] border border-[#445E77] rounded-xl p-2.5 space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-[#F2F7FF] flex items-center gap-1">
-                      <ScanLine className="w-3.5 h-3.5 text-[#F2F7FF]" /> Scan Fresh Sticker To Verify
-                    </span>
-                    {verifyScanStatus === 'ok' && <span className="font-bold text-[#F2F7FF]">Verified Crisp</span>}
-                    {verifyScanStatus === 'mismatch' && <span className="font-bold text-[#EF4444]">Mismatch</span>}
-                  </div>
-                  <input
-                    type="text"
-                    value={verifyScanInput}
-                    onChange={(e) => setVerifyScanInput(e.target.value)}
-                    placeholder="Wave Printed Sticker Under Desk Scanner..."
-                    aria-label="Scan Fresh Sticker To Verify"
-                    autoFocus
-                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-[#F2F7FF] outline-none focus:border-[#1054AE]"
-                  />
-                </form>
-              )}
-              <div className="mt-4 pt-4 border-t border-[#445E77]/60 space-y-2.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-[#BDD0E2]">Set Once - Card Print Format</span>
-                  {printerConnected && (
-                    <span className="text-[11px] font-semibold text-[#F2F7FF]">
-                      Paired: {printerName || 'Thermal Printer'}
-                    </span>
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <SatinChip
-                    selected={cardPrintPrefs.theme === 'light'}
-                    onClick={() => updateCardPrintPrefs({ theme: 'light' })}
-                  >
-                    White Sticker
-                  </SatinChip>
-                  <SatinChip
-                    selected={cardPrintPrefs.theme === 'dark'}
-                    onClick={() => updateCardPrintPrefs({ theme: 'dark' })}
-                  >
-                    Black Sticker
-                  </SatinChip>
-                  <SatinChip
-                    selected={cardPrintPrefs.theme === 'by_tier'}
-                    onClick={() => updateCardPrintPrefs({ theme: 'by_tier' })}
-                  >
-                    Auto By Tier
-                  </SatinChip>
-                  <SatinChip
-                    selected={Number(cardPrintPrefs.copies) !== 2}
-                    onClick={() => updateCardPrintPrefs({ copies: 1 })}
-                  >
-                    1 Copy
-                  </SatinChip>
-                  <SatinChip
-                    selected={Number(cardPrintPrefs.copies) === 2}
-                    onClick={() => updateCardPrintPrefs({ copies: 2 })}
-                  >
-                    2 Copies
-                  </SatinChip>
-                  <SatinChip
-                    selected={cardPrintPrefs.format === '80mm'}
-                    onClick={() => updateCardPrintPrefs({ format: '80mm' })}
-                  >
-                    62x48mm Sticker
-                  </SatinChip>
-                  <SatinChip
-                    selected={cardPrintPrefs.format === 'cr80'}
-                    onClick={() => updateCardPrintPrefs({ format: 'cr80' })}
-                  >
-                    CR80 Card
-                  </SatinChip>
-                  <SatinChip
-                    selected={includeCr80Photo}
-                    onClick={toggleCr80Photo}
-                    data-testid="cr80-photo-toggle"
-                    title="Include Member Photo When Printing CR80 Card"
-                    className={cardPrintPrefs.format === '80mm' ? 'opacity-60' : ''}
-                  >
-                    Include Member Photo
-                  </SatinChip>
-                  <SatinChip
-                    selected={cardPrintPrefs.mode === 'auto'}
-                    onClick={() => updateCardPrintPrefs({ mode: 'auto' })}
-                  >
-                    Auto-Print
-                  </SatinChip>
-                  {canQueuePrintStation && (
-                    <SatinChip
-                      selected={cardPrintPrefs.mode === 'print_station'}
-                      onClick={() => updateCardPrintPrefs({ mode: 'print_station' })}
-                    >
-                      Print Station
-                    </SatinChip>
-                  )}
-                </div>
-                {cardPrintPrefs.format === '80mm' && (
-                  <p className="text-[11px] text-[#9FB3C8]">
-                    Member Photo Prints On CR80 Plastic Cards Only.
-                  </p>
-                )}
-                <div className="grid grid-cols-2 gap-2">
-                  <SatinButton
-                    variant="secondary"
-                    size="sm"
-                    onClick={handleCopyMobilePassLink}
-                    className="inline-flex items-center justify-center gap-1.5 text-xs"
-                  >
-                    <Smartphone className="w-3.5 h-3.5" />
-                    Digital Pass
-                  </SatinButton>
-                  <SatinButton
-                    variant="secondary"
-                    size="sm"
-                    onClick={handlePairCardPrinter}
-                    className="inline-flex items-center justify-center gap-1.5 text-xs"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    {printerConnected ? 'Change Printer' : 'Pair Printer'}
-                  </SatinButton>
-                </div>
-                {hasRole(staffSession, CASHIER_VIEW_ROLES) && (
-                  <SatinButton
-                    variant="danger"
-                    size="sm"
-                    disabled={printingCard || submittingAction}
-                    onClick={handleReplaceLostCard}
-                    className="w-full inline-flex items-center justify-center gap-1.5 text-xs"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${printingCard ? 'animate-spin' : ''}`} />
-                    {printingCard ? 'Printing...' : 'Replace Lost Card (Rotate QR)'}
-                  </SatinButton>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => { setShowCardModal(false); setVerifyScanOpen(false); setVerifyScanStatus(null); }}
+                className="p-1.5 hover:bg-[#132A42] rounded-lg text-[#BDD0E2]"
+                aria-label="Close Card Preview"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
-          </div>
+            <div className="flex justify-center">
+              <MemberCard
+                member={{
+                  ...m,
+                  ...(linkedProfile ? { linked_profile: linkedProfile } : {}),
+                  membership_tier: m.membership_tier || formatTier(m.membership_tier),
+                }}
+                venueName={venueName}
+                onPrint={() => handlePrintCard()}
+                printFormat={cardPrintPrefs.format}
+                cardTheme={cardPrintPrefs.theme}
+                includePhoto={includeCr80Photo}
+                cardDensity={cardPrintPrefs.density}
+                copies={cardPrintPrefs.copies}
+              />
+            </div>
+            {verifyScanOpen && (
+              <form onSubmit={handleVerifyStickerScan} className="mt-3 bg-[#040D18] border border-[#445E77] rounded-xl p-2.5 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-[#F2F7FF] flex items-center gap-1">
+                    <ScanLine className="w-3.5 h-3.5 text-[#F2F7FF]" /> Scan Fresh Sticker To Verify
+                  </span>
+                  {verifyScanStatus === 'ok' && <span className="font-bold text-[#F2F7FF]">Verified Crisp</span>}
+                  {verifyScanStatus === 'mismatch' && <span className="font-bold text-[#EF4444]">Mismatch</span>}
+                </div>
+                <input
+                  type="text"
+                  value={verifyScanInput}
+                  onChange={(e) => setVerifyScanInput(e.target.value)}
+                  placeholder="Wave Printed Sticker Under Desk Scanner..."
+                  aria-label="Scan Fresh Sticker To Verify"
+                  autoFocus
+                  className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+                />
+              </form>
+            )}
+            <div className="mt-4 pt-4 border-t border-[#445E77]/60 space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-[#BDD0E2]">Set Once - Card Print Format</span>
+                {printerConnected && (
+                  <span className="text-[11px] font-semibold text-[#F2F7FF]">
+                    Paired: {printerName || 'Thermal Printer'}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <SatinChip
+                  selected={cardPrintPrefs.theme === 'light'}
+                  onClick={() => updateCardPrintPrefs({ theme: 'light' })}
+                >
+                  White Sticker
+                </SatinChip>
+                <SatinChip
+                  selected={cardPrintPrefs.theme === 'dark'}
+                  onClick={() => updateCardPrintPrefs({ theme: 'dark' })}
+                >
+                  Black Sticker
+                </SatinChip>
+                <SatinChip
+                  selected={cardPrintPrefs.theme === 'by_tier'}
+                  onClick={() => updateCardPrintPrefs({ theme: 'by_tier' })}
+                >
+                  Auto By Tier
+                </SatinChip>
+                <SatinChip
+                  selected={Number(cardPrintPrefs.copies) !== 2}
+                  onClick={() => updateCardPrintPrefs({ copies: 1 })}
+                >
+                  1 Copy
+                </SatinChip>
+                <SatinChip
+                  selected={Number(cardPrintPrefs.copies) === 2}
+                  onClick={() => updateCardPrintPrefs({ copies: 2 })}
+                >
+                  2 Copies
+                </SatinChip>
+                <SatinChip
+                  selected={cardPrintPrefs.format === '80mm'}
+                  onClick={() => updateCardPrintPrefs({ format: '80mm' })}
+                >
+                  62x48mm Sticker
+                </SatinChip>
+                <SatinChip
+                  selected={cardPrintPrefs.format === 'cr80'}
+                  onClick={() => updateCardPrintPrefs({ format: 'cr80' })}
+                >
+                  CR80 Card
+                </SatinChip>
+                <SatinChip
+                  selected={includeCr80Photo}
+                  onClick={toggleCr80Photo}
+                  data-testid="cr80-photo-toggle"
+                  title="Include Member Photo When Printing CR80 Card"
+                  className={cardPrintPrefs.format === '80mm' ? 'opacity-60' : ''}
+                >
+                  Include Member Photo
+                </SatinChip>
+                <SatinChip
+                  selected={cardPrintPrefs.mode === 'auto'}
+                  onClick={() => updateCardPrintPrefs({ mode: 'auto' })}
+                >
+                  Auto-Print
+                </SatinChip>
+                {canQueuePrintStation && (
+                  <SatinChip
+                    selected={cardPrintPrefs.mode === 'print_station'}
+                    onClick={() => updateCardPrintPrefs({ mode: 'print_station' })}
+                  >
+                    Print Station
+                  </SatinChip>
+                )}
+              </div>
+              {cardPrintPrefs.format === '80mm' && (
+                <p className="text-[11px] text-[#9FB3C8]">
+                  Member Photo Prints On CR80 Plastic Cards Only.
+                </p>
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleCopyMobilePassLink}
+                  className="inline-flex items-center justify-center gap-1.5 text-xs"
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  Digital Pass
+                </SatinButton>
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={handlePairCardPrinter}
+                  className="inline-flex items-center justify-center gap-1.5 text-xs"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  {printerConnected ? 'Change Printer' : 'Pair Printer'}
+                </SatinButton>
+              </div>
+              {hasRole(staffSession, CASHIER_VIEW_ROLES) && (
+                <SatinButton
+                  variant="danger"
+                  size="sm"
+                  disabled={printingCard || submittingAction}
+                  onClick={handleReplaceLostCard}
+                  className="w-full inline-flex items-center justify-center gap-1.5 text-xs"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${printingCard ? 'animate-spin' : ''}`} />
+                  {printingCard ? 'Printing...' : 'Replace Lost Card (Rotate QR)'}
+                </SatinButton>
+              )}
+            </div>
+          </SatinDialog>
         )}
 
-        {/* Unified Touch & Keyboard Staff PIN Verification Modal */}
+        {/* Unified Touch & Keyboard Staff PIN Verification Modal (Strict 4-Digit PIN) */}
         <StaffPinModal
           open={Boolean(pinModal)}
           onClose={() => setPinModal(null)}
@@ -2452,6 +2702,7 @@ function MemberProfileView({ id, staffSession }) {
           title={pinModal?.title || 'Verify Staff PIN'}
           subtitle={pinModal?.subtitle || ''}
           purpose="override"
+          pinLength={4}
           requiredRoles={pinModal?.requiredRoles || CASHIER_VIEW_ROLES}
           roleErrorMessage={pinModal?.roleErrorMessage || 'Insufficient Role Permissions'}
           cachePin={false}

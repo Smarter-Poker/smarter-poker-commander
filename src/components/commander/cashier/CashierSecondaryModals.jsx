@@ -392,7 +392,7 @@ export function CashierAddTimeModal({
 
 export function CashierPinKeypad({ pinDigits, pinError, pinVerifying, onDigit, onDelete, onSubmit, onClose }) {
   const club = useConfirmationClub();
-  const canSubmit = !pinVerifying && pinDigits.length >= 4 && pinDigits.length <= 6;
+  const canSubmit = !pinVerifying && pinDigits.length === 4;
   return (
     <div className="fixed inset-0 bg-black/70 z-[60] flex items-center justify-center" onClick={onClose}>
       <div className="bg-[#0A1829] border border-[#445E77] w-full max-w-xs rounded-2xl p-5" onClick={(e) => e.stopPropagation()}>
@@ -401,15 +401,13 @@ export function CashierPinKeypad({ pinDigits, pinError, pinVerifying, onDigit, o
           <span className="text-sm font-bold text-[#F2F7FF]">Enter Employee PIN</span><span className="normal-case">{club.name}</span>
         </div>
         <div className="flex justify-center gap-2.5 mb-3">
-          {[0, 1, 2, 3, 4, 5].map((i) => (
+          {[0, 1, 2, 3].map((i) => (
             <div
               key={i}
               className={`w-4 h-4 rounded-full border-2 ${
                 i < pinDigits.length
                   ? 'bg-[#0C55C0] border-[#1054AE]'
-                  : i < 4
-                    ? 'border-[#5A7590]'
-                    : 'border-[#445E77]/60'
+                  : 'border-[#5A7590]'
               }`}
             />
           ))}
@@ -426,8 +424,9 @@ export function CashierPinKeypad({ pinDigits, pinError, pinVerifying, onDigit, o
                 <button
                   key={d}
                   type="button"
+                  disabled={pinVerifying || pinDigits.length >= 4}
                   onClick={() => onDigit(String(d))}
-                  className="py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-lg font-bold active:bg-[#1B3753]"
+                  className="py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-lg font-bold active:bg-[#1B3753] disabled:opacity-50"
                 >
                   {d}
                 </button>
@@ -441,8 +440,9 @@ export function CashierPinKeypad({ pinDigits, pinError, pinVerifying, onDigit, o
               </button>
               <button
                 type="button"
+                disabled={pinVerifying || pinDigits.length >= 4}
                 onClick={() => onDigit('0')}
-                className="py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-lg font-bold active:bg-[#1B3753]"
+                className="py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-lg font-bold active:bg-[#1B3753] disabled:opacity-50"
               >
                 0
               </button>

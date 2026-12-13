@@ -157,6 +157,8 @@ const EXTENDED_CONFIG_KEYS = [
   // Venue-wide pre-recorded announcer voice & tournament auto-pause guardrails
   'default_announcer_voice',
   'auto_pause_rules',
+  // High-value manual card-time addition threshold requiring Manager PIN
+  'manual_time_manager_threshold_minutes',
 ];
 
 const FLOOR_ALERT_KEYS = new Set([
@@ -497,6 +499,23 @@ function validateSettingsPayload(updates) {
     }
   }
 
+  if (
+    updates.manual_time_manager_threshold_minutes !== undefined
+    && updates.manual_time_manager_threshold_minutes !== null
+    && updates.manual_time_manager_threshold_minutes !== ''
+  ) {
+    const rawThreshold = updates.manual_time_manager_threshold_minutes;
+    const thresholdMins = Number(rawThreshold);
+    if (
+      typeof rawThreshold === 'boolean'
+      || !Number.isInteger(thresholdMins)
+      || thresholdMins < 15
+      || thresholdMins > 14400
+    ) {
+      return 'Manager PIN Threshold For Card Time Must Be An Integer Between 15 And 14400 Minutes';
+    }
+  }
+
   if (updates.dual_approval_thresholds !== undefined && updates.dual_approval_thresholds !== null) {
     if (typeof updates.dual_approval_thresholds !== 'object' || Array.isArray(updates.dual_approval_thresholds)) {
       return 'Dual Approval Thresholds Must Be An Object';
@@ -646,8 +665,22 @@ function hydrateExtendedSettings(row) {
     base.desk_customization = { ...cleanCustom, tc_config: ext };
   }
 
+  const rawManualTimeThreshold = base.manual_time_manager_threshold_minutes ?? ext.manual_time_manager_threshold_minutes;
+  const parsedManualTimeThreshold = Number(rawManualTimeThreshold);
+  const manualTimeManagerThresholdMinutes = (
+    rawManualTimeThreshold !== undefined
+    && rawManualTimeThreshold !== null
+    && rawManualTimeThreshold !== ''
+    && Number.isInteger(parsedManualTimeThreshold)
+    && parsedManualTimeThreshold >= 15
+    && parsedManualTimeThreshold <= 14400
+  )
+    ? parsedManualTimeThreshold
+    : 240;
+
   return {
     ...base,
+    manual_time_manager_threshold_minutes: manualTimeManagerThresholdMinutes,
     business_day_rollover_hour: ext.business_day_rollover_hour ?? 4,
     sms_cooldown_minutes: ext.sms_cooldown_minutes ?? 5,
     sms_seat_call_template:
@@ -1208,6 +1241,12 @@ export default async function handler(req, res) {
             if (extKey === 'kiosk_exit_pin' && updates[extKey] === '') continue;
             if (extKey === 'dual_custody_threshold' && updates[extKey] !== null) {
               nextTcConfig[extKey] = Number(updates[extKey]);
+              continue;
+            }
+            if (extKey === 'manual_time_manager_threshold_minutes') {
+              nextTcConfig[extKey] = (updates[extKey] === null || updates[extKey] === '')
+                ? 240
+                : Math.round(Number(updates[extKey]));
               continue;
             }
             if (extKey === 'dual_approval_thresholds' && updates[extKey] !== null) {

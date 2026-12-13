@@ -509,7 +509,7 @@ describe('3. pages/commander/members/[id].js source contracts', () => {
     expect(src).toContain('requiredRoles={pinModal?.requiredRoles || CASHIER_VIEW_ROLES}');
     expect(src).toContain('cachePin={false}');
     expect(src).toContain('Manager PIN Required For This Action');
-    expect(src).toContain('{ requiredRoles: isDeduct ? MANAGER_ROLES : CASHIER_VIEW_ROLES }');
+    expect(src).toContain('{ requiredRoles: (isDeduct || isHighValueAdd) ? MANAGER_ROLES : CASHIER_VIEW_ROLES }');
     expect(src).toContain('{ requiredRoles: MANAGER_ROLES }');
     expect(src).toContain('{ requiredRoles: needsManagerRole ? MANAGER_ROLES : CASHIER_VIEW_ROLES }');
   });
