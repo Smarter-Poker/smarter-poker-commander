@@ -25,6 +25,7 @@ export function PairTvByCodeBar({
   initialCode = '',
   initialDeviceId = '',
   onPaired,
+  onCommission,
   onToast,
   onCopy,
 }) {
@@ -35,6 +36,7 @@ export function PairTvByCodeBar({
   const [rotationDeg, setRotationDeg] = useState(0);
   const [overscanPct, setOverscanPct] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [lastPairedDevice, setLastPairedDevice] = useState(null);
 
   useEffect(() => {
     const clean = String(initialCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
@@ -76,6 +78,13 @@ export function PairTvByCodeBar({
           : (json?.error?.message || 'Failed To Pair Wall TV');
         onToast?.({ type: 'error', text: msg });
       } else {
+        const pairedId = deviceId || `tv-${cleanCode.toLowerCase()}`;
+        const pairedLabel = deviceName.trim() || `Wall TV ${cleanCode.slice(0, 3)}`;
+        setLastPairedDevice({
+          device_id: pairedId,
+          device_name: pairedLabel,
+          config: { overscan_pct: Number(overscanPct) || 0 },
+        });
         onToast?.({ type: 'success', text: `Wall TV Paired (${cleanCode}). Launching Display Automatically.` });
         setCode('');
         setDeviceId('');
@@ -202,6 +211,25 @@ export function PairTvByCodeBar({
           {busy ? 'Pairing...' : 'Pair TV Now'}
         </SatinButton>
       </form>
+
+      {lastPairedDevice && onCommission && (
+        <div
+          data-testid="post-pair-commission-prompt"
+          className="rounded-lg bg-[#040D18] border border-[#1054AE]/70 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+        >
+          <span className="text-xs font-semibold text-[#F2F7FF]">
+            {lastPairedDevice.device_name} Paired! Run The 30-Second Calibration Grid &amp; Audio Check Now.
+          </span>
+          <SatinButton
+            variant="primary"
+            size="sm"
+            onClick={() => onCommission(lastPairedDevice)}
+            className="min-h-[38px] px-3.5 text-xs font-bold"
+          >
+            Commission TV Now
+          </SatinButton>
+        </div>
+      )}
     </div>
   );
 }
@@ -331,6 +359,68 @@ export function FireTvSetupAndQuickStartPanel({ onCopy }) {
               <Printer className="w-3.5 h-3.5" aria-hidden="true" />
               Print Quick-Start Sheet
             </SatinButton>
+          </div>
+        </div>
+
+        {/* Smart TV Native Kiosk Wrappers Beyond Fire TV */}
+        <div
+          data-testid="smart-tv-kiosk-wrappers-section"
+          className="rounded-xl bg-[#040D18] border border-[#445E77] p-3.5 space-y-3"
+        >
+          <div>
+            <h3 className="text-sm font-bold text-[#FFFFFF]">
+              Smart TV Kiosk Wrappers · Fire TV · Android TV · Samsung Tizen · LG webOS · Roku
+            </h3>
+            <p className="text-xs text-[#BDD0E2] mt-0.5">
+              Zero-Dependency Native Kiosk Shells Under <span className="font-mono text-[#F2F7FF]">apps/smart-tv-kiosk/</span> Auto-Launch <span className="font-mono text-[#F2F7FF]">/tv</span> With OS Keep-Awake And Offline Auto-Retry.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            <div className="rounded-lg bg-[#0A1829] border border-[#2A4560] p-3 space-y-1.5">
+              <p className="text-xs font-bold text-[#FFFFFF]">Samsung Tizen WGT</p>
+              <p className="text-[11px] text-[#9FB3C8]">Disables Tizen Screensaver Via WebAPIs And Auto-Launches /tv.</p>
+              <code className="block p-1.5 rounded bg-[#040D18] border border-[#2A4560] text-[10px] font-mono text-[#F2F7FF] break-all">
+                tizen package -t wgt -- apps/smart-tv-kiosk/tizen
+              </code>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={() => copyText('tizen', 'tizen package -t wgt -- apps/smart-tv-kiosk/tizen', 'Samsung Tizen Build Command Copied')}
+                className="min-h-[36px] px-2.5 text-[11px] font-semibold"
+              >
+                {copiedKey === 'tizen' ? 'Copied' : 'Copy Tizen Command'}
+              </SatinButton>
+            </div>
+            <div className="rounded-lg bg-[#0A1829] border border-[#2A4560] p-3 space-y-1.5">
+              <p className="text-xs font-bold text-[#FFFFFF]">LG webOS IPK</p>
+              <p className="text-[11px] text-[#9FB3C8]">Calls webOS Luna TVPower Keep-Awake And Launches /tv Fullscreen.</p>
+              <code className="block p-1.5 rounded bg-[#040D18] border border-[#2A4560] text-[10px] font-mono text-[#F2F7FF] break-all">
+                ares-package apps/smart-tv-kiosk/webos
+              </code>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={() => copyText('webos', 'ares-package apps/smart-tv-kiosk/webos', 'LG webOS Build Command Copied')}
+                className="min-h-[36px] px-2.5 text-[11px] font-semibold"
+              >
+                {copiedKey === 'webos' ? 'Copied' : 'Copy webOS Command'}
+              </SatinButton>
+            </div>
+            <div className="rounded-lg bg-[#0A1829] border border-[#2A4560] p-3 space-y-1.5">
+              <p className="text-xs font-bold text-[#FFFFFF]">Roku &amp; Hisense Roku TV</p>
+              <p className="text-[11px] text-[#9FB3C8]">BrightScript Health Companion Channel Plus Direct Picture Mode Guide.</p>
+              <code className="block p-1.5 rounded bg-[#040D18] border border-[#2A4560] text-[10px] font-mono text-[#F2F7FF] break-all">
+                cd apps/smart-tv-kiosk/roku &amp;&amp; zip -r commander-roku-companion.zip manifest source/Main.brs
+              </code>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={() => copyText('roku', 'cd apps/smart-tv-kiosk/roku && zip -r commander-roku-companion.zip manifest source/Main.brs', 'Roku Companion Package Command Copied')}
+                className="min-h-[36px] px-2.5 text-[11px] font-semibold"
+              >
+                {copiedKey === 'roku' ? 'Copied' : 'Copy Roku Command'}
+              </SatinButton>
+            </div>
           </div>
         </div>
       </details>

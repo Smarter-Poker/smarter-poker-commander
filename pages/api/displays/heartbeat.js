@@ -18,6 +18,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 
 import { DISPLAY_SCREENS } from '../../../src/lib/commander/displayRegistration';
 import { sanitizeTvTelemetry } from '../../../src/lib/commander/displayPrefs';
+import { updateUptimeTelemetry } from '../../../src/lib/commander/tvLiveProof';
 
 let _supabase = null;
 function getSupabase() {
@@ -132,7 +133,7 @@ export default async function handler(req, res) {
 
           const { data: currentRow, error: readErr } = await getSupabase()
               .from('commander_table_displays')
-              .select('id, config')
+              .select('id, config, last_heartbeat')
               .eq('device_id', deviceId)
               .eq('venue_id', venue_id)
               .maybeSingle();
@@ -153,12 +154,30 @@ export default async function handler(req, res) {
                   ? new Date(Number(baseCfg.force_reload_nonce)).toISOString()
                   : null);
 
+          const prevTele = baseCfg.telemetry && typeof baseCfg.telemetry === 'object' ? baseCfg.telemetry : {};
+          const uptimePatch = updateUptimeTelemetry(prevTele, {
+              nowMs: Date.parse(now) || Date.now(),
+              lastHeartbeatIso: currentRow.last_heartbeat || prevTele.reported_at || null,
+              degradedReason: body.degraded_reason,
+              rttMs: body.rtt_ms,
+              downlinkMbps: body.downlink_mbps,
+              effectiveType: body.effective_type,
+              deviceMemoryGb: body.device_memory_gb,
+          });
+          const mergedTelemetry = {
+              ...prevTele,
+              ...(telemetry || {}),
+              ...uptimePatch,
+              reported_at: now,
+          };
+          if (!uptimePatch.degraded_reason) {
+              delete mergedTelemetry.degraded_reason;
+          }
+
           let configPatch = {};
-          if (telemetry) {
-              const nextCfg = { ...baseCfg, telemetry };
-              if (JSON.stringify(nextCfg).length <= 4000) {
-                  configPatch = { config: nextCfg };
-              }
+          const nextCfg = { ...baseCfg, telemetry: mergedTelemetry };
+          if (JSON.stringify(nextCfg).length <= 4000) {
+              configPatch = { config: nextCfg };
           }
 
           // 2026-07-25 audit fix: UPDATE only - never create rows from an

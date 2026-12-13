@@ -3,13 +3,20 @@
  *
  * Renders active, in-date Custom Venue Flyer, F&B Special, and Sponsor Ad
  * slides on Promotions & Combined TV displays with readable #SmarterDesign
- * contrast (18px+ floor) and zero timer leaks.
+ * contrast (18px+ floor), optional QR coupon badge, break/idle schedule
+ * filtering, debounced impression reporting, and zero timer leaks.
  */
 import { useState, useEffect, useMemo } from 'react';
 import { Sparkles, UtensilsCrossed, Megaphone, Calendar } from 'lucide-react';
-import { filterActiveSlides, slideCategoryLabel } from '../../../lib/commander/tvSlides';
+import {
+  filterEligibleSponsorSlides,
+  slideCategoryLabel,
+} from '../../../lib/commander/tvSlides';
 import { subscribeTvTakeoverStore } from '../../../lib/commander/tvTakeoverStore';
 import { asArray } from '../../../lib/commander/apiShape';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { deviceCredentialHeaders } from '../../../lib/commander/deviceCredentialClient';
+import WaitlistQr from './WaitlistQr';
 
 const CATEGORY_ICONS = {
   food_beverage: UtensilsCrossed,
@@ -18,12 +25,15 @@ const CATEGORY_ICONS = {
   flyer: Sparkles,
 };
 
+const IMPRESSION_COOLDOWN_MS = 60_000;
+const recentImpressionMap = new Map();
+
 /**
- * Subscribe to the venue's active in-date custom slides via the shared
+ * Subscribe to the venue's active eligible custom/sponsor slides via the shared
  * takeover store (zero extra polling requests!) with optional per-device
- * override from deviceConfig.config.custom_slides.
+ * override from deviceConfig.config.custom_slides and break/idle filtering.
  */
-export function useVenueDisplaySlides(venueId, deviceConfig = null) {
+export function useVenueDisplaySlides(venueId, deviceConfig = null, scheduleContext = {}) {
   const [venueSlides, setVenueSlides] = useState([]);
 
   useEffect(() => {
@@ -42,16 +52,45 @@ export function useVenueDisplaySlides(venueId, deviceConfig = null) {
     [deviceConfig]
   );
 
+  const isTournamentBreak = Boolean(scheduleContext?.isTournamentBreak);
+  const isIdle = Boolean(scheduleContext?.isIdle);
+
   return useMemo(() => {
     const source = deviceSlides.length > 0 ? deviceSlides : venueSlides;
-    return filterActiveSlides(source);
-  }, [deviceSlides, venueSlides]);
+    return filterEligibleSponsorSlides(source, { isTournamentBreak, isIdle });
+  }, [deviceSlides, venueSlides, isTournamentBreak, isIdle]);
 }
 
 /**
  * Full-screen or panel slide view for a single custom flyer/F&B/sponsor slide.
  */
-export default function TvSlideRotation({ slide, compact = false }) {
+export default function TvSlideRotation({
+  slide,
+  compact = false,
+  venueId = null,
+  isPreview = false,
+}) {
+  const slideId = slide?.id || '';
+
+  // Debounced lightweight impression beacon for live non-preview TVs
+  useEffect(() => {
+    if (isPreview || !venueId || !slideId || typeof window === 'undefined') return undefined;
+    const key = `${venueId}:${slideId}`;
+    const lastMs = recentImpressionMap.get(key) || 0;
+    const nowMs = Date.now();
+    if (nowMs - lastMs < IMPRESSION_COOLDOWN_MS) return undefined;
+    const timer = setTimeout(() => {
+      recentImpressionMap.set(key, Date.now());
+      const credHeaders = deviceCredentialHeaders(venueId, null);
+      commanderFetch('/api/commander/displays/impressions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...credHeaders },
+        body: JSON.stringify({ venue_id: venueId, slide_id: slideId, count: 1 }),
+      }).catch(() => {});
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [isPreview, venueId, slideId]);
+
   if (!slide) return null;
   const Icon = CATEGORY_ICONS[slide.category] || Sparkles;
   const badgeText = slideCategoryLabel(slide.category);
@@ -78,14 +117,24 @@ export default function TvSlideRotation({ slide, compact = false }) {
         </div>
       )}
 
-      <div
-        className={`inline-flex items-center gap-2.5 rounded-full ${compact ? 'px-4 py-1.5 mb-3' : 'px-7 py-2.5 mb-5'}`}
-        style={{ backgroundColor: '#0A1829', border: '2px solid rgba(16, 84, 174, 0.65)' }}
-      >
-        <Icon className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
-        <span className="text-lg font-extrabold tracking-[0.22em] uppercase text-[#F2F7FF]">
-          {badgeText}
-        </span>
+      <div className="flex flex-wrap items-center justify-center gap-2 mb-4">
+        <div
+          className={`inline-flex items-center gap-2.5 rounded-full ${compact ? 'px-4 py-1.5' : 'px-7 py-2.5'}`}
+          style={{ backgroundColor: '#0A1829', border: '2px solid rgba(16, 84, 174, 0.65)' }}
+        >
+          <Icon className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
+          <span className="text-lg font-extrabold tracking-[0.22em] uppercase text-[#F2F7FF]">
+            {badgeText}
+          </span>
+        </div>
+        {slide.sponsor_name && (
+          <span
+            data-tv-sponsor-badge="1"
+            className="inline-flex items-center px-5 py-2 rounded-full bg-[#132A42] border border-[#445E77] text-base font-extrabold text-[#FFFFFF]"
+          >
+            Presented By {slide.sponsor_name}
+          </span>
+        )}
       </div>
 
       <h2
@@ -102,6 +151,23 @@ export default function TvSlideRotation({ slide, compact = false }) {
         >
           {slide.subtitle}
         </p>
+      )}
+
+      {slide.coupon_url && (
+        <div
+          data-tv-sponsor-qr="1"
+          className="mt-5 inline-flex items-center gap-4 rounded-2xl border-2 border-[#445E77] bg-[#040D18] px-5 py-3"
+        >
+          <div className="rounded-lg overflow-hidden bg-[#FFFFFF] p-1 shrink-0">
+            <WaitlistQr target={slide.coupon_url} />
+          </div>
+          <div className="text-left">
+            <p className="text-lg font-black text-[#FFFFFF]">Scan Offer QR</p>
+            <p className="text-sm font-semibold text-[#BDD0E2]">
+              {slide.sponsor_name ? `${slide.sponsor_name} Exclusive` : 'Special Room Offer'}
+            </p>
+          </div>
+        </div>
       )}
     </div>
   );

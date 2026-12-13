@@ -38,6 +38,7 @@ export const TV_VIEWPORT_ROUTES = Object.freeze([
   '/commander/displays/floor-wallboard',
   '/commander/displays/cashier-customer',
   '/commander/displays/live-clock',
+  '/commander/displays/l-bar',
   '/commander/tournaments/[id]/clock-display',
   '/commander/tournaments/[id]/seating-display',
   '/commander/tournaments/[id]/structure-display',

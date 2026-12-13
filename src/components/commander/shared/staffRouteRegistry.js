@@ -58,6 +58,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/displays/dealers': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/embed': 'Embeddable Broadcast Display On Chroma',
   '/commander/displays/floor-wallboard': 'Room Pit Boss Command Wallboard, Not A Staff Page',
+  '/commander/displays/l-bar': 'Sports And Live-TV L-Bar Overlay Display, Not A Staff Page',
   '/commander/displays/leaderboard': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/live-clock': 'Auto-Following Live Tournament Clock TV Display, Not A Staff Page',
   '/commander/displays/promotions': 'Room TV Wall Display, Not A Staff Page',
@@ -138,6 +139,10 @@ export const SATIN_DIALOG_IDS = {
   'schedule-broadcast': 'pages/commander/schedule.js',
   'cashier-seat-and-tournament': 'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx',
   'tablet-seat-scan-modal': 'src/components/commander/tablets/TabletSeatScanModal.jsx',
+  'tv-distance-simulator': 'src/components/commander/displays/TvDistanceSimulatorModal.jsx',
+  'tv-wall-templates': 'src/components/commander/displays/TvWallTemplatesModal.jsx',
+  'tv-commissioning-wizard': 'src/components/commander/displays/TvCommissioningWizard.jsx',
+  'floor-tv-remote-drawer': 'src/components/commander/floor/FloorTvRemoteDrawer.jsx',
 };
 
 /**

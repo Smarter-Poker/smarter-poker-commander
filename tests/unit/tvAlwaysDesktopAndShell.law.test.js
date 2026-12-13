@@ -43,6 +43,7 @@ const ALL_13_TV_FILES = [
   'pages/commander/displays/tables.js',
   'pages/commander/displays/floor-wallboard.js',
   'pages/commander/displays/cashier-customer.js',
+  'pages/commander/displays/l-bar.js',
   'pages/commander/lobby.js',
   'pages/commander/tournaments/[id]/clock-display.js',
   'pages/commander/tournaments/[id]/seating-display.js',
@@ -114,7 +115,7 @@ describe('Always-Desktop TV Viewport Math & Smart TV Detection', () => {
   });
 
   it('emits desktop viewport meta only on live non-preview/non-manage TV display routes', () => {
-    expect(TV_VIEWPORT_ROUTES).toHaveLength(16);
+    expect(TV_VIEWPORT_ROUTES).toHaveLength(17);
     for (const route of TV_VIEWPORT_ROUTES) {
       expect(isTvViewportRoute(route), route).toBe(true);
       expect(shouldUseDesktopTvViewport(route), route).toBe(true);

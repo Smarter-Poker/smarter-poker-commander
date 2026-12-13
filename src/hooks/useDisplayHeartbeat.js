@@ -46,6 +46,7 @@ const SCREEN_TO_PATH = {
   live_clock: '/commander/displays/live-clock',
   combined: '/commander/displays/combined',
   stream_overlay: '/commander/displays/stream-overlay',
+  l_bar: '/commander/displays/l-bar',
 };
 
 let cachedAppVersion = '';
@@ -147,6 +148,14 @@ export function nextRotationScreen(playlist, currentScreen) {
   const index = screens.indexOf(current);
   const next = screens[(index + 1) % screens.length];
   return next === current ? null : next;
+}
+
+/** Resolve staggered starting slot index for multi-TV wall zones. */
+export function staggeredRotationIndex(playlist, staggerIndex = 0) {
+  const screens = String(playlist || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (screens.length === 0) return 0;
+  const n = Math.max(0, Math.floor(Number(staggerIndex) || 0));
+  return n % screens.length;
 }
 
 function parseLocalScreenUrl(url) {
@@ -292,6 +301,8 @@ export default function useDisplayHeartbeat({
           const tvTele = typeof window !== 'undefined' && window.__commanderTvTelemetry && typeof window.__commanderTvTelemetry === 'object'
             ? window.__commanderTvTelemetry
             : null;
+          const navConn = typeof navigator !== 'undefined' ? (navigator.connection || navigator.mozConnection || navigator.webkitConnection || null) : null;
+          const devMemGb = typeof navigator !== 'undefined' && Number.isFinite(Number(navigator.deviceMemory)) ? Number(navigator.deviceMemory) : null;
           const hbRes = await commanderFetch('/api/commander/displays/heartbeat', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...credHeaders },
@@ -317,6 +328,10 @@ export default function useDisplayHeartbeat({
               ...(tvTele && Number.isFinite(tvTele.api_p95_ms) ? { api_p95_ms: tvTele.api_p95_ms } : {}),
               ...(tvTele && tvTele.health_status ? { health_status: tvTele.health_status } : {}),
               ...(tvTele && tvTele.degraded_reason ? { degraded_reason: tvTele.degraded_reason } : {}),
+              ...(navConn && Number.isFinite(Number(navConn.rtt)) ? { rtt_ms: Number(navConn.rtt) } : {}),
+              ...(navConn && Number.isFinite(Number(navConn.downlink)) ? { downlink_mbps: Number(navConn.downlink) } : {}),
+              ...(navConn && typeof navConn.effectiveType === 'string' ? { effective_type: navConn.effectiveType } : {}),
+              ...(devMemGb !== null ? { device_memory_gb: devMemGb } : {}),
             }),
             signal: controller.signal,
           });
@@ -466,12 +481,25 @@ export default function useDisplayHeartbeat({
     ? deviceConfig.config.stream_overlay
     : null;
   const rotationStreamOverlayKey = rotationStreamOverlay ? JSON.stringify(rotationStreamOverlay) : '';
+  const staggerIndex = Math.max(0, Math.floor(Number(deviceConfig?.config?.stagger_index) || 0));
+  const staggerAppliedRef = useRef(false);
 
   // Identical config readbacks must not restart the countdown every 45 seconds.
   // 5 seconds prior to rotation, prefetch the next board's primary read-only JSON
   // endpoints (bounded, abort-safe) so rotation renders with 0ms data delay on cycle 1.
   useEffect(() => {
     if (disabled || isPreview || !deviceId || rotationMode !== 'rotation') return undefined;
+    const screens = playlist ? playlist.split(',') : [];
+    const staggerScreen = !staggerAppliedRef.current && staggerIndex > 0 && screens.length > 1
+      ? screens[staggeredRotationIndex(playlist, staggerIndex)]
+      : null;
+    if (staggerScreen && staggerScreen !== String(currentScreen || '').toLowerCase()) {
+      staggerAppliedRef.current = true;
+      const target = buildScreenUrl(staggerScreen, deviceId, rotationVenue, rotationTournament, rotationStreamOverlayKey ? JSON.parse(rotationStreamOverlayKey) : null);
+      if (target) router.replace(target).catch(() => {});
+      return undefined;
+    }
+    staggerAppliedRef.current = true;
     const nextScreen = nextRotationScreen(playlist, currentScreen);
     if (!nextScreen) return undefined;
     const streamOverlayExtra = rotationStreamOverlayKey ? JSON.parse(rotationStreamOverlayKey) : null;
@@ -504,7 +532,7 @@ export default function useDisplayHeartbeat({
       clearTimeout(timer);
       prefetchController.abort();
     };
-  }, [disabled, isPreview, deviceId, rotationMode, playlist, intervalSec, currentScreen, rotationVenue, rotationTournament, rotationStreamOverlayKey, router]);
+  }, [disabled, isPreview, deviceId, rotationMode, playlist, intervalSec, staggerIndex, currentScreen, rotationVenue, rotationTournament, rotationStreamOverlayKey, router]);
 
   return { deviceId, deviceConfig };
 }

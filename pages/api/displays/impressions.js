@@ -1,0 +1,132 @@
+/**
+ * Sponsor & Venue Ad Slide Impression Counter API
+ * POST /api/commander/displays/impressions
+ *
+ * Records lightweight debounced slide impressions from paired Wall TVs (via
+ * floor device credential or signed staff session) into the venue's
+ * `desk_customization.display_slides` entry with strict venue scoping and
+ * rate limiting.
+ */
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { resolveFloorCaller } from '../../../src/lib/commander/deviceCredential';
+import { isSameVenue } from '../../../src/lib/commander/venueScope';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = requireServiceRoleKey('displays/impressions');
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+
+  try {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', ['POST']);
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
+    if (!applyRateLimit(req, res, LIMITS.write)) return;
+
+    const supabase = getSupabase();
+    const caller = await resolveFloorCaller(req, supabase);
+    if (caller.kind === 'error') {
+      return res.status(caller.error.status).json({ success: false, error: caller.error });
+    }
+    if (caller.kind !== 'staff' && caller.kind !== 'device') {
+      return res.status(401).json({
+        success: false,
+        error: { code: 'AUTH_REQUIRED', message: 'A Staff Session Or A Paired Device Is Required' },
+      });
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const venueId = caller.venue_id;
+    if (
+      body.venue_id !== undefined
+      && body.venue_id !== null
+      && body.venue_id !== ''
+      && !isSameVenue({ venue_id: venueId }, { venue_id: body.venue_id })
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'WRONG_VENUE', message: 'Slide Belongs To A Different Venue' },
+      });
+    }
+
+    const slideId = typeof body.slide_id === 'string' ? body.slide_id.trim().slice(0, 64) : '';
+    if (!slideId) {
+      return res.status(400).json({ success: false, error: 'Slide ID Is Required' });
+    }
+    const rawDelta = body.count === undefined ? 1 : Number(body.count);
+    const delta = Number.isInteger(rawDelta) && rawDelta >= 1 && rawDelta <= 20 ? rawDelta : 1;
+
+    const { data: settingsRow, error: fetchErr } = await supabase
+      .from('commander_venue_settings')
+      .select('desk_customization')
+      .eq('venue_id', venueId)
+      .maybeSingle();
+
+    if (fetchErr) {
+      console.warn('[displays/impressions] load settings error:', fetchErr.message || fetchErr);
+      return res.status(500).json({ success: false, error: 'Failed To Load Venue Slides' });
+    }
+
+    const desk = settingsRow?.desk_customization && typeof settingsRow.desk_customization === 'object'
+      ? settingsRow.desk_customization
+      : {};
+    const slides = Array.isArray(desk.display_slides)
+      ? desk.display_slides
+      : (Array.isArray(desk.tc_config?.sponsor_slides) ? desk.tc_config.sponsor_slides : []);
+
+    const idx = slides.findIndex((s) => s && String(s.id || '') === slideId);
+    if (idx < 0) {
+      return res.status(404).json({ success: false, error: 'Slide Not Found' });
+    }
+
+    const prevCount = Math.max(0, Math.floor(Number(slides[idx].impressions) || 0));
+    const nextCount = Math.min(100_000_000, prevCount + delta);
+    const nextSlides = slides.map((s, i) => (
+      i === idx
+        ? { ...s, impressions: nextCount, last_impression_at: new Date().toISOString() }
+        : s
+    ));
+
+    const { error: saveErr } = await setDeskKey(supabase, {
+      venueId,
+      path: ['display_slides'],
+      value: nextSlides,
+      updatedBy: caller.kind === 'staff' ? (caller.staff?.id || null) : null,
+    });
+
+    if (saveErr) {
+      console.warn('[displays/impressions] save error:', saveErr.message || saveErr);
+      return res.status(500).json({ success: false, error: 'Failed To Record Slide Impression' });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        slide_id: slideId,
+        impressions: nextCount,
+      },
+    });
+  } catch (err) {
+    try {
+      reportApiError(err, req);
+    } catch (_loggingErr) {
+      console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr);
+    }
+    console.warn('[API Error /displays/impressions]', err?.message || err);
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
+  }
+}

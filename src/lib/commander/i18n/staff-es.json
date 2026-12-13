@@ -14151,5 +14151,17 @@
   "Primary Audio TV": "TV De Audio Principal",
   "{{1}} Set As Primary Audio TV": "{{1}} Configurado Como TV De Audio Principal",
   "{{1}} Primary Audio Lock Cleared": "Bloqueo De Audio Principal De {{1}} Eliminado",
-  "Toggle Primary Audio TV For {{1}}": "Alternar TV De Audio Principal Para {{1}}"
+  "Toggle Primary Audio TV For {{1}}": "Alternar TV De Audio Principal Para {{1}}",
+  "Capture Live Proof From {{1}}": "Capturar Prueba En Vivo De {{1}}",
+  "Commission {{1}}": "Comisionar {{1}}",
+  "Commission TV": "Comisionar TV",
+  "Commissioned": "Comisionado",
+  "Distance Legibility Preview": "Vista Previa De Legibilidad A Distancia",
+  "Live Proof": "Prueba En Vivo",
+  "Live Proof Capture Requested From {{1}}": "Captura De Prueba En Vivo Solicitada A {{1}}",
+  "Network Error Requesting Live Proof": "Error De Red Al Solicitar Prueba En Vivo",
+  "Sports & Live-TV L-Bar Overlay": "Superposición En L Para Deportes Y TV En Vivo",
+  "Sports L-Bar Overlay": "Superposición En L De Deportes",
+  "Wall Templates": "Plantillas De Muro",
+  "Failed To Request Live Proof": "No Se Pudo Solicitar Prueba En Vivo"
 }
