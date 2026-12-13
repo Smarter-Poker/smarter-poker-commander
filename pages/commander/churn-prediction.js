@@ -51,6 +51,15 @@ function csvCell(val) {
   return safe;
 }
 
+function formatAttributionChannel(channel) {
+  const key = String(channel || 'in_app').trim().toLowerCase();
+  if (key === 'sms') return 'SMS';
+  if (key === 'push') return 'Push';
+  if (key === 'email') return 'Email';
+  if (key === 'in_app') return 'In-App';
+  return key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 const RISK_STYLES = {
   high: {
     badgeBg: 'bg-[#EF4444]/15',
@@ -498,7 +507,7 @@ export default function ChurnPrediction() {
                         ) : null}
                       </p>
                       <p className="text-[#93A9C0] truncate">
-                        {row.offer_title} · In-App Offer
+                        {row.offer_title} · {formatAttributionChannel(row.channel)}
                       </p>
                     </div>
                     <div className="shrink-0 text-right">
@@ -782,11 +791,18 @@ export default function ChurnPrediction() {
             player={winBackDialogPlayer}
             venueId={staff.venue_id}
             onClose={() => setWinBackDialogPlayer(null)}
-            onSuccess={({ player, compAmount: sentAmt, message: okMsg }) => {
-              setOfferSentIds((prev) => ({ ...prev, [player.player_id]: sentAmt }));
-              updateLocalOutreachStatus(player.player_id, 'contacted');
-              fetchAttribution();
-              setToast({ type: 'success', text: okMsg });
+            onSuccess={({ player, compAmount: sentAmt, sentCount, partialWarning, message: okMsg }) => {
+              if (sentCount > 0 || sentAmt > 0) {
+                if (sentCount > 0) {
+                  setOfferSentIds((prev) => ({ ...prev, [player.player_id]: sentAmt }));
+                  updateLocalOutreachStatus(player.player_id, 'contacted');
+                }
+                fetchAttribution();
+              }
+              setToast({
+                type: partialWarning ? 'error' : 'success',
+                text: partialWarning || okMsg,
+              });
             }}
           />
         )}

@@ -35,6 +35,8 @@ import {
   parseM280Status,
   parseM280ImageInfo,
   decodeM280PixelsToRgba,
+  buildEnhancedFlatbedCanvas,
+  mergeFlatbedFaceResults,
 } from '../../vendor/commander-shared/src/lib/idscan/m280Flatbed.mjs';
 import { parseAamva, looksLikeAamva } from '../../vendor/commander-shared/src/lib/idscan/aamva.mjs';
 import {
@@ -43,6 +45,7 @@ import {
 } from '../../vendor/commander-shared/src/lib/idscan/pdf417.mjs';
 import {
   hasFaceReader,
+  parseLicenceFace,
   resetFaceReaderForTests,
 } from '../../vendor/commander-shared/src/lib/idscan/licenceFace.mjs';
 import {
@@ -237,9 +240,12 @@ test('registerPdf417Fallback wraps createZxingPdf417Decoder inside an async lazy
   assert.equal(hasPdf417Fallback(), true);
 });
 
-test('registerFaceReader uses automatic PSM 3, errorHandler, 15s timeout, and keeps lazy loader registered after release', async () => {
+test('registerFaceReader uses automatic PSM 3, colon charset, per-call PSM switching, errorHandler, 15s timeout, and keeps lazy loader registered after release', async () => {
   const reg = read('src/lib/idscan/registerFaceReader.js');
   assert.match(reg, /tessedit_pageseg_mode:\s*'3'/);
+  assert.match(reg, /LICENCE_CHARSET\s*=\s*"[^"]*:/);
+  assert.match(reg, /ALLOWED_PSM\s*=\s*new Set\(\['3',\s*'4',\s*'6',\s*'11'\]\)/);
+  assert.match(reg, /requestedPsm !== activePsm/);
   assert.match(reg, /errorHandler:\s*\(\) => \{\}/);
   assert.match(reg, /FACE_READER_TIMEOUT_MS\s*=\s*15000/);
   assert.match(reg, /withTimeout\(/);
@@ -254,6 +260,37 @@ test('registerFaceReader uses automatic PSM 3, errorHandler, 15s timeout, and ke
   assert.equal(hasFaceReader(), true);
   await releaseFaceReader();
   assert.equal(hasFaceReader(), true);
+});
+
+test('M280 flatbed 2x grayscale multi-pass OCR + portrait-border AAMVA face parsing extracts all member fields', () => {
+  assert.equal(typeof buildEnhancedFlatbedCanvas, 'function');
+  const m280Src = read('vendor/commander-shared/src/lib/idscan/m280Flatbed.mjs');
+  assert.match(m280Src, /flatbed-crop-2x/);
+  assert.match(m280Src, /xRatio:\s*0\.28/);
+  assert.match(m280Src, /readLicenceFace\(rightZone2x,\s*\{\s*psm:\s*'6'\s*\}\)/);
+  assert.match(m280Src, /readLicenceFace\(fullEnhanced \|\| baseCanvas,\s*\{\s*psm:\s*'3'\s*\}\)/);
+
+  const modal = read('src/components/commander/members/AddMemberModal.jsx');
+  assert.match(modal, /flatbedDecoding/);
+  assert.match(modal, /Reading ID\.\.\./);
+
+  const passRight = parseLicenceFace(
+    'ILLINOIS DRIVER\'S LICENSE\n— 3 DOB: 08/15/1985\n| 1 SMITH |\n~~ 2 DANIEL JAMES\n~. 8 742 EVERGREEN TER\n\\ SPRINGFIELD, IL 62701',
+  );
+  const passFull = parseLicenceFace(
+    'ILLINOIS\n4d DLN: S530-1658-5227\n3 DOB: 08/15/1985\n: 2 4b EXP: 08/1 5/2029 4a ISS: 08/15/2021',
+  );
+  const merged = mergeFlatbedFaceResults(passRight, passFull);
+  assert.equal(merged.ok, true);
+  assert.equal(merged.fields.first_name, 'Daniel');
+  assert.equal(merged.fields.last_name, 'Smith');
+  assert.equal(merged.fields.date_of_birth, '1985-08-15');
+  assert.equal(merged.fields.id_number, 'S530-1658-5227');
+  assert.equal(merged.fields.id_expiry, '2029-08-15');
+  assert.equal(merged.fields.id_state, 'IL');
+  assert.equal(merged.fields.address_street, '742 Evergreen Ter');
+  assert.equal(merged.fields.address_city, 'Springfield');
+  assert.equal(merged.fields.address_zip, '62701');
 });
 
 test('AddMemberModal holds ID images in ref only, uploads to Club DB endpoint, and wipes on close/unmount/post-upload', () => {
@@ -273,8 +310,10 @@ test('AddMemberModal holds ID images in ref only, uploads to Club DB endpoint, a
   assert.doesNotMatch(modal, /\bindexedDB\b/);
   assert.doesNotMatch(modal, /\bcaches\./);
   assert.doesNotMatch(modal, /localStorage\.setItem\([^)]*(?:idImage|pendingId|front|back)/i);
-  // Escape effect has explicit dependency array.
-  assert.match(modal, /\}, \[isOpen, showIdCapture, handleClose\]\);/);
+  // SatinDialog owns Escape and focus-trap pausing during IdCaptureModal (no redundant document Escape listener).
+  assert.match(modal, /disableEscape=\{showIdCapture\}/);
+  assert.match(modal, /pauseFocusTrap=\{showIdCapture\}/);
+  assert.doesNotMatch(modal, /if\s*\(!isOpen \|\| showIdCapture\)\s*return undefined;/);
 });
 
 test('Member profile page gates Club ID Images behind CASHIER_VIEW_ROLES and renders canvas-only with zero downloads', () => {

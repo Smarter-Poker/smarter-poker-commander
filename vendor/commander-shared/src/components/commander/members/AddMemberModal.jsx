@@ -163,6 +163,8 @@ export default function AddMemberModal({
         deviceLabel: '',
         cameraReady: false,
     });
+    const [flatbedDecoding, setFlatbedDecoding] = useState(false);
+    const flatbedDecodingRef = useRef(false);
     const [flatbedError, setFlatbedError] = useState('');
     const [pingingSlot, setPingingSlot] = useState(false);
     const [idImagesAttached, setIdImagesAttached] = useState({ front: false, back: false });
@@ -438,19 +440,22 @@ export default function AddMemberModal({
 
     const handleScanFlatbed = useCallback(async () => {
         const flatbed = flatbedRef.current || getSharedFlatbedScanner();
-        if (!flatbed) return;
+        if (!flatbed || flatbedDecodingRef.current) return;
+        flatbedDecodingRef.current = true;
+        setFlatbedDecoding(true);
         setFlatbedError('');
         setIdNotice(null);
-        const frame = await flatbed.captureRawFrame();
-        if (!frame || !frame.ok) {
-            if (frame && !frame.busy && frame.error) setFlatbedError(frame.error);
-            return;
-        }
-        // Snapshot pixels before decodeM280FlatbedFrame wipes frame.rgba in its
-        // finally block so a successful decode can also encode the cropped card
-        // image for private club database storage.
-        const rgbaSnapshot = frame.rgba ? new Uint8ClampedArray(frame.rgba) : null;
+        let rgbaSnapshot = null;
         try {
+            const frame = await flatbed.captureRawFrame();
+            if (!frame || !frame.ok) {
+                if (frame && !frame.busy && frame.error) setFlatbedError(frame.error);
+                return;
+            }
+            // Snapshot pixels before decodeM280FlatbedFrame wipes frame.rgba in its
+            // finally block so a successful decode can also encode the cropped card
+            // image for private club database storage.
+            rgbaSnapshot = frame.rgba ? new Uint8ClampedArray(frame.rgba) : null;
             const decoded = await decodeM280FlatbedFrame(frame, {
                 decodePdf417FromCandidates,
                 parseAamva,
@@ -460,7 +465,7 @@ export default function AddMemberModal({
             if (!decoded.ok) {
                 setIdNotice({
                     tone: 'warn',
-                    text: 'No ID Detected On Flatbed Glass - Place The ID Face-Down On The Glass (Back Barcode Recommended) And Click Scan.',
+                    text: 'No ID Detected On Flatbed Glass - Place Front Or Back Of ID Face-Down On The Glass And Click Scan.',
                 });
                 return;
             }
@@ -486,6 +491,8 @@ export default function AddMemberModal({
             }
             applyIdFields(decoded.fields, decoded.meta || {}, 'scanner', flatbedImages);
         } finally {
+            flatbedDecodingRef.current = false;
+            setFlatbedDecoding(false);
             if (rgbaSnapshot) {
                 try { rgbaSnapshot.fill(0); } catch (_err) { /* ignore */ }
             }
@@ -823,14 +830,18 @@ export default function AddMemberModal({
                                         </div>
                                         <button
                                             type="button"
-                                            disabled={flatbedState.status === 'scanning'}
+                                            disabled={flatbedState.status === 'scanning' || flatbedDecoding}
                                             onClick={handleScanFlatbed}
                                             className="px-3 py-1.5 bg-[#0C55C0] text-[#F2F7FF] rounded-lg text-xs font-medium flex items-center gap-1.5 flex-shrink-0 disabled:opacity-60"
                                         >
-                                            {flatbedState.status === 'scanning'
+                                            {(flatbedState.status === 'scanning' || flatbedDecoding)
                                                 ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
                                                 : <ScanLine className="w-3.5 h-3.5" />}
-                                            {flatbedState.status === 'scanning' ? 'Scanning...' : 'Scan ID On Flatbed'}
+                                            {flatbedState.status === 'scanning'
+                                                ? 'Scanning...'
+                                                : flatbedDecoding
+                                                    ? 'Reading ID...'
+                                                    : 'Scan ID On Flatbed'}
                                         </button>
                                     </div>
                                 )}
@@ -882,17 +893,21 @@ export default function AddMemberModal({
                                                     <>
                                                         <button
                                                             type="button"
-                                                            disabled={flatbedState.status === 'scanning'}
+                                                            disabled={flatbedState.status === 'scanning' || flatbedDecoding}
                                                             onClick={handleScanFlatbed}
                                                             className="w-full py-2.5 px-3 bg-[#0C55C0] text-[#F2F7FF] rounded-lg text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
                                                         >
-                                                            {flatbedState.status === 'scanning'
+                                                            {(flatbedState.status === 'scanning' || flatbedDecoding)
                                                                 ? <Loader2 className="w-4 h-4 animate-spin" />
                                                                 : <ScanLine className="w-4 h-4" />}
-                                                            {flatbedState.status === 'scanning' ? 'Scanning Flatbed...' : 'Scan ID On Flatbed'}
+                                                            {flatbedState.status === 'scanning'
+                                                                ? 'Scanning Flatbed...'
+                                                                : flatbedDecoding
+                                                                    ? 'Reading ID...'
+                                                                    : 'Scan ID On Flatbed'}
                                                         </button>
                                                         <p className="text-xs text-[#9FB3C8]">
-                                                            Place ID Face-Down On The Glass (Back Barcode Recommended), Then Click Scan Or Press The Scanner Button.
+                                                            Place Front Or Back Of ID Face-Down On The Glass, Then Click Scan Or Press The Scanner Button.
                                                         </p>
                                                     </>
                                                 ) : (

@@ -40,7 +40,9 @@ export default function WinBackOfferDialog({ open, player, venueId, onClose, onS
   const [confirmReady, setConfirmReady] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [partialWarning, setPartialWarning] = useState('');
   const busyRef = useRef(false);
+  const idempotencyKeyRef = useRef(null);
 
   useEffect(() => {
     if (!open || !player) return;
@@ -53,11 +55,15 @@ export default function WinBackOfferDialog({ open, player, venueId, onClose, onS
     setMessage(defaultMessageFor(player, initialAmt));
     setConfirmReady(false);
     setError('');
+    setPartialWarning('');
+    idempotencyKeyRef.current = null;
   }, [open, player]);
 
   const toggleChannel = (channelId) => {
     setConfirmReady(false);
     setError('');
+    setPartialWarning('');
+    idempotencyKeyRef.current = null;
     setSelectedChannels((prev) => {
       if (prev.includes(channelId)) {
         return prev.length > 1 ? prev.filter((c) => c !== channelId) : prev;
@@ -71,6 +77,8 @@ export default function WinBackOfferDialog({ open, player, venueId, onClose, onS
     setMessage(defaultMessageFor(player, amt));
     setConfirmReady(false);
     setError('');
+    setPartialWarning('');
+    idempotencyKeyRef.current = null;
   };
 
   const handleClose = () => {
@@ -107,10 +115,19 @@ export default function WinBackOfferDialog({ open, player, venueId, onClose, onS
     busyRef.current = true;
     setSubmitting(true);
     setError('');
+    setPartialWarning('');
     try {
+      if (!idempotencyKeyRef.current) {
+        idempotencyKeyRef.current = typeof window !== 'undefined' && window.crypto?.randomUUID
+          ? window.crypto.randomUUID()
+          : `winback-${venueId}-${player.member_id}-${Date.now()}`;
+      }
       const res = await commanderFetch('/api/commander/ai/churn-winback', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKeyRef.current,
+        },
         body: JSON.stringify({
           venue_id: venueId,
           member_id: player.member_id,
@@ -126,12 +143,51 @@ export default function WinBackOfferDialog({ open, player, venueId, onClose, onS
         return;
       }
       const data = apiData(json);
+      const sentCount = Number(data.sent_count) || 0;
+      const failedCount = Number(data.failed_count) || 0;
+      const creditedComp = Number(data.comp_amount ?? parsedAmt) || 0;
+      const deliveries = Array.isArray(data.deliveries) ? data.deliveries : [];
+      const firstFailure = deliveries.find((d) => !d.ok && d.error)?.error || '';
+
+      if (sentCount === 0 && creditedComp <= 0) {
+        setError(
+          firstFailure
+            ? `No Delivery Channel Succeeded (${firstFailure}). Verify Contact Details Or Linked Account.`
+            : 'No Delivery Channel Succeeded. Verify Contact Details Or Linked Account.'
+        );
+        setConfirmReady(false);
+        idempotencyKeyRef.current = null;
+        return;
+      }
+
+      if (sentCount === 0 && creditedComp > 0) {
+        const warnText = firstFailure
+          ? `$${creditedComp.toFixed(2)} Comp Was Credited, But All Message Channels Failed (${firstFailure}). Notify The Player Directly.`
+          : `$${creditedComp.toFixed(2)} Comp Was Credited, But All Message Channels Failed. Notify The Player Directly.`;
+        setPartialWarning(warnText);
+        setConfirmReady(false);
+        onSuccess?.({
+          player,
+          compAmount: creditedComp,
+          sentCount,
+          failedCount,
+          partialWarning: warnText,
+          message: warnText,
+        });
+        return;
+      }
+
+      const partialMsg = failedCount > 0
+        ? `${json.message || `Sent Win-Back Offer To ${player.player_name}`} (${sentCount} Delivered, ${failedCount} Failed${firstFailure ? `: ${firstFailure}` : ''})`
+        : null;
+
       onSuccess?.({
         player,
-        compAmount: Number(data.comp_amount ?? parsedAmt) || 0,
-        sentCount: Number(data.sent_count) || 0,
-        failedCount: Number(data.failed_count) || 0,
-        message: json.message || `Sent Win-Back Offer To ${player.player_name}`,
+        compAmount: creditedComp,
+        sentCount,
+        failedCount,
+        partialWarning: partialMsg,
+        message: partialMsg || json.message || `Sent Win-Back Offer To ${player.player_name}`,
       });
       onClose?.();
     } catch {
@@ -211,6 +267,8 @@ export default function WinBackOfferDialog({ open, player, venueId, onClose, onS
               setCompAmount(e.target.value);
               setConfirmReady(false);
               setError('');
+              setPartialWarning('');
+              idempotencyKeyRef.current = null;
             }}
             className="w-full min-h-[44px] px-3 py-2 bg-[#132A42] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none"
           />
@@ -254,6 +312,8 @@ export default function WinBackOfferDialog({ open, player, venueId, onClose, onS
               setMessage(e.target.value);
               setConfirmReady(false);
               setError('');
+              setPartialWarning('');
+              idempotencyKeyRef.current = null;
             }}
             className="w-full px-3 py-2 bg-[#132A42] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none"
           />
@@ -268,8 +328,15 @@ export default function WinBackOfferDialog({ open, player, venueId, onClose, onS
           </SatinPanel>
         )}
 
+        {partialWarning && (
+          <div role="alert" data-testid="winback-warning-banner" className="rounded-xl px-3 py-2.5 bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#FCA5A5] flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-[#EF4444] flex-shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{partialWarning}</span>
+          </div>
+        )}
+
         {error && (
-          <div role="alert" className="rounded-xl px-3 py-2.5 bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#FCA5A5] flex items-center gap-2">
+          <div role="alert" data-testid="winback-error-banner" className="rounded-xl px-3 py-2.5 bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#FCA5A5] flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-[#EF4444] flex-shrink-0" aria-hidden="true" />
             <span>{error}</span>
           </div>
@@ -282,27 +349,29 @@ export default function WinBackOfferDialog({ open, player, venueId, onClose, onS
             onClick={handleClose}
             className="min-h-[44px] px-4 py-2.5 text-sm font-semibold"
           >
-            Cancel
+            {partialWarning ? 'Done' : 'Cancel'}
           </SatinButton>
-          <SatinButton
-            variant="primary"
-            disabled={submitting || !player.member_id}
-            onClick={handleSubmit}
-            className="flex-1 min-h-[44px] py-2.5 text-sm font-bold flex items-center justify-center gap-2"
-          >
-            {submitting ? (
-              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <Send className="w-4 h-4" aria-hidden="true" />
-            )}
-            <span>
-              {submitting
-                ? 'Sending Offer...'
-                : confirmReady
-                  ? 'Confirm & Send Win-Back Offer'
-                  : 'Review & Approve Offer'}
-            </span>
-          </SatinButton>
+          {!partialWarning && (
+            <SatinButton
+              variant="primary"
+              disabled={submitting || !player.member_id}
+              onClick={handleSubmit}
+              className="flex-1 min-h-[44px] py-2.5 text-sm font-bold flex items-center justify-center gap-2"
+            >
+              {submitting ? (
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Send className="w-4 h-4" aria-hidden="true" />
+              )}
+              <span>
+                {submitting
+                  ? 'Sending Offer...'
+                  : confirmReady
+                    ? 'Confirm & Send Win-Back Offer'
+                    : 'Review & Approve Offer'}
+              </span>
+            </SatinButton>
+          )}
         </div>
       </div>
     </SatinDialog>

@@ -14,10 +14,11 @@
  * Mobile-optimized, auto-refreshes via Realtime + polling.
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/router';
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { Shield, Timer, Loader2, CheckCircle2, XCircle, RefreshCw, Users, DollarSign, Pause, UtensilsCrossed, Clock, ChevronRight } from 'lucide-react';
+import { Shield, Timer, Loader2, CheckCircle2, XCircle, RefreshCw, Users, DollarSign, Pause, UtensilsCrossed, Clock, ChevronRight, Sparkles } from 'lucide-react';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { getToken, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
@@ -557,6 +558,20 @@ export default function PlayerCheckIn() {
             </div>
           </div>
         )}
+
+        {/* Player Promos & Comps Portal Link */}
+        <div className="mb-3">
+          <Link
+            href="/commander/my-promos"
+            className="w-full min-h-[44px] px-4 py-3 rounded-2xl bg-[#0A1829] border border-[#445E77] hover:border-[#1054AE] flex items-center justify-between gap-3 transition-colors"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Sparkles className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" aria-hidden="true" />
+              <span className="text-sm font-semibold text-[#F2F7FF] truncate">My Promos &amp; Comps</span>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[#BDD0E2] flex-shrink-0" aria-hidden="true" />
+          </Link>
+        </div>
 
         {/* Branding */}
         <div className="mt-8 text-center">
