@@ -42,6 +42,8 @@ import { formatDateKey } from '../../../src/lib/commander/businessDate';
 import { displayTxNotes } from '../../../src/components/commander/cashier/cashierUtils';
 import { compLogSign } from '../../../src/lib/commander/compRules';
 import { formatHoursMinutes, printCardTimeSlip } from '../../../src/lib/commander/cardTimeSlip';
+import StaffPinModal from '../../../src/components/commander/shared/StaffPinModal';
+import { getCachedVerifiedStaffPin } from '../../../src/lib/commander/staffPinCache';
 
 function formatSafeDate(raw) {
   if (!raw) return '--';
@@ -277,26 +279,19 @@ export default function MemberProfile() {
   }, [id, collapseIdImageCanvases]);
 
   // PIN modal state
-  const [pinModal, setPinModal] = useState(null); // { title, subtitle, action, requiredRoles }
-  const [pinValue, setPinValue] = useState('');
-  const [pinError, setPinError] = useState('');
-  const [pinLoading, setPinLoading] = useState(false);
-  const pinInputRef = useRef(null);
+  const [pinModal, setPinModal] = useState(null); // { title, subtitle, action, requiredRoles, roleErrorMessage }
 
-  // Escape dismisses open Member Card or PIN modal
+  // Escape dismisses open Member Card modal (StaffPinModal handles its own Escape via SatinDialog)
   useEffect(() => {
-    if (!showCardModal && !pinModal) return undefined;
+    if (!showCardModal || pinModal) return undefined;
     const onKeyDown = (e) => {
-      if (e.key !== 'Escape') return;
-      if (pinModal && !pinLoading) {
-        setPinModal(null);
-      } else if (showCardModal) {
+      if (e.key === 'Escape') {
         setShowCardModal(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showCardModal, pinModal, pinLoading]);
+  }, [showCardModal, pinModal]);
 
   // Toast
   const [toast, setToast] = useState(null);
@@ -619,58 +614,30 @@ export default function MemberProfile() {
     }
   }, [member, showIdImages]);
 
-  // Open Staff PIN modal for protected mutations
+  // Open unified StaffPinModal for protected mutations (reuses 5-minute role-matched PIN cache when valid)
   const openPinPrompt = (title, subtitle, action, { requiredRoles = CASHIER_VIEW_ROLES } = {}) => {
-    setPinValue('');
-    setPinError('');
-    setPinModal({ title, subtitle, action, requiredRoles });
-    setTimeout(() => pinInputRef.current?.focus(), 80);
-  };
+    const roles = requiredRoles || CASHIER_VIEW_ROLES;
+    const managerOnly = roles === MANAGER_ROLES
+      || (Array.isArray(roles) && roles.length > 0 && roles.every((r) => MANAGER_ROLES.includes(r)));
+    const roleErrorMessage = managerOnly
+      ? 'Manager PIN Required For This Action'
+      : 'Insufficient Role Permissions';
 
-  const handlePinConfirm = async () => {
-    if (!pinModal || pinLoading || submittingAction) return;
-    if (!pinValue || pinValue.length < 4) {
-      setPinError('Enter A Valid Staff PIN');
+    const cachedStaff = getCachedVerifiedStaffPin(venueId, roles);
+    if (cachedStaff && !submittingAction) {
+      setSubmittingAction(true);
+      Promise.resolve()
+        .then(() => action(cachedStaff))
+        .catch((err) => {
+          setToast({ type: 'error', text: err?.message || 'Action Failed. Please Try Again.' });
+        })
+        .finally(() => {
+          setSubmittingAction(false);
+        });
       return;
     }
 
-    setPinLoading(true);
-    setPinError('');
-    try {
-      const pinRes = await commanderFetch('/api/commander/staff/verify-pin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId, pin_code: pinValue }),
-      });
-      const pinJson = await readJson(pinRes);
-      if (!pinRes.ok || !pinJson?.success || !apiData(pinJson).valid) {
-        setPinError(extractErrText(pinJson, 'Invalid Staff PIN'));
-        return;
-      }
-
-      const verifiedStaff = apiData(pinJson).staff || {};
-      if (verifiedStaff.role && !hasRole(verifiedStaff, CASHIER_VIEW_ROLES)) {
-        setPinError('Insufficient Role Permissions');
-        return;
-      }
-      const requiredRoles = pinModal.requiredRoles || CASHIER_VIEW_ROLES;
-      if (verifiedStaff.role && !hasRole(verifiedStaff, requiredRoles)) {
-        const managerOnly = requiredRoles === MANAGER_ROLES
-          || (Array.isArray(requiredRoles) && requiredRoles.length > 0 && requiredRoles.every((r) => MANAGER_ROLES.includes(r)));
-        setPinError(managerOnly ? 'Manager PIN Required For This Action' : 'Insufficient Role Permissions');
-        return;
-      }
-
-      setSubmittingAction(true);
-      await pinModal.action(verifiedStaff);
-      setPinModal(null);
-      setPinValue('');
-    } catch (err) {
-      setPinError(err?.message || 'Verification Failed. Try Again.');
-    } finally {
-      setPinLoading(false);
-      setSubmittingAction(false);
-    }
+    setPinModal({ title, subtitle, action, requiredRoles: roles, roleErrorMessage });
   };
 
   const handlePrintTimeSlip = async (receipt) => {
@@ -2225,66 +2192,26 @@ export default function MemberProfile() {
           </div>
         )}
 
-        {/* Staff PIN Verification Modal */}
-        {pinModal && (
-          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-            <div
-              className="absolute inset-0 bg-black/70"
-              role="button"
-              tabIndex={0}
-              aria-label="Close PIN Verification"
-              onClick={() => !pinLoading && setPinModal(null)}
-              onKeyDown={(e) => {
-                if (!pinLoading && (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape')) {
-                  e.preventDefault();
-                  setPinModal(null);
-                }
-              }}
-            />
-            <div className="relative bg-[#0A1829] rounded-xl w-full max-w-xs p-6 border border-[#445E77] shadow-2xl text-center">
-              <div className="w-12 h-12 bg-[#0C55C0]/20 rounded-full flex items-center justify-center mx-auto mb-3">
-                <Lock className="w-6 h-6 text-[#F2F7FF]" />
-              </div>
-              <h3 className="text-base font-bold text-[#F2F7FF] mb-1">{pinModal.title}</h3>
-              <p className="text-xs text-[#9FB3C8] mb-4">{pinModal.subtitle}</p>
-              <input
-                ref={pinInputRef}
-                type="password"
-                inputMode="numeric"
-                maxLength={6}
-                value={pinValue}
-                onChange={(e) => { setPinValue(e.target.value.replace(/\D/g, '')); setPinError(''); }}
-                onKeyDown={(e) => { if (e.key === 'Enter') handlePinConfirm(); }}
-                placeholder="Enter PIN"
-                className="w-full px-4 py-3 bg-[#040D18] border-2 border-[#445E77] rounded-xl text-center text-2xl font-mono text-[#F2F7FF] tracking-[0.5em] focus:border-[#1054AE] focus:outline-none mb-3"
-              />
-              {pinError && (
-                <div className="flex items-center justify-center gap-1.5 text-xs text-[#EF4444] mb-3" role="alert">
-                  <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
-                  <span>{pinError}</span>
-                </div>
-              )}
-              <div className="flex gap-2">
-                <SatinButton variant="secondary"
-                  type="button"
-                  onClick={() => setPinModal(null)}
-                  disabled={pinLoading}
-                  className="flex-1 py-2.5 text-[#BDD0E2] rounded-lg text-sm font-medium"
-                >
-                  Cancel
-                </SatinButton>
-                <SatinButton variant="primary"
-                  type="button"
-                  onClick={handlePinConfirm}
-                  disabled={pinLoading}
-                  className="flex-1 py-2.5 text-white rounded-lg text-sm font-semibold disabled:opacity-50"
-                >
-                  {pinLoading ? 'Verifying...' : 'Confirm'}
-                </SatinButton>
-              </div>
-            </div>
-          </div>
-        )}
+        {/* Unified Touch & Keyboard Staff PIN Verification Modal */}
+        <StaffPinModal
+          open={Boolean(pinModal)}
+          onClose={() => setPinModal(null)}
+          venueId={venueId}
+          title={pinModal?.title || 'Verify Staff PIN'}
+          subtitle={pinModal?.subtitle || ''}
+          requiredRoles={pinModal?.requiredRoles || CASHIER_VIEW_ROLES}
+          roleErrorMessage={pinModal?.roleErrorMessage || 'Insufficient Role Permissions'}
+          cachePin={true}
+          onVerified={async (verifiedStaff) => {
+            if (!pinModal?.action) return;
+            setSubmittingAction(true);
+            try {
+              await pinModal.action(verifiedStaff);
+            } finally {
+              setSubmittingAction(false);
+            }
+          }}
+        />
 
         <IdCaptureModal
           isOpen={showIdCapture}

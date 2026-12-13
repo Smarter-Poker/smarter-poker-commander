@@ -353,17 +353,13 @@ async function enterPinInModal(page: Page, pin: string, { preferKeypad = true } 
 }
 
 async function ensureCardTimeHistoryVisible(page: Page) {
-  const details = page.locator('details', { hasText: 'Card Time History' }).first();
-  if (await details.count()) {
-    const isOpen = await details.evaluate((el) => (el as HTMLDetailsElement).open);
-    if (!isOpen) {
-      await details.locator('summary').click();
-    }
-    return details;
+  const toggleBtn = page.getByRole('button', { name: /Card Time History/i }).first();
+  await expect(toggleBtn).toBeVisible({ timeout: 10_000 });
+  const expanded = await toggleBtn.getAttribute('aria-expanded');
+  if (expanded === 'false') {
+    await toggleBtn.click();
   }
-  const heading = page.getByText('Card Time History', { exact: false }).first();
-  await expect(heading).toBeVisible();
-  return heading.locator('..');
+  return toggleBtn.locator('..');
 }
 
 test.describe('Member Card Time Adjustments And Staff PIN Lockouts', () => {
@@ -458,7 +454,7 @@ test.describe('Member Card Time Adjustments And Staff PIN Lockouts', () => {
       created_at: '2026-12-13T01:00:00.000Z',
     };
 
-    const { memberPutPayloads, uncaughtErrors } = await setupMemberCardTimeFixture(
+    const { verifyPinPayloads, memberPutPayloads, uncaughtErrors } = await setupMemberCardTimeFixture(
       page,
       context,
       baseURL,
@@ -491,27 +487,27 @@ test.describe('Member Card Time Adjustments And Staff PIN Lockouts', () => {
     await page.getByRole('button', { name: /Deduct.*PIN|Confirm Deduct/i }).first().click();
     await enterPinInModal(page, '1111', { preferKeypad: true });
 
+    await expect.poll(() => verifyPinPayloads.length).toBe(1);
     await expect.poll(() => memberPutPayloads.length).toBe(1);
     expect(Number(memberPutPayloads[0].time_balance_delta)).toBe(-30);
     expect(String(memberPutPayloads[0].card_operation_id || '')).toMatch(UUID_RE);
     await expect(page.getByText('3h 30m', { exact: true })).toBeVisible({ timeout: 10_000 });
 
-    // Part 2: Reverse Adjustment with BLANK reason (Manager PIN)
+    // Part 2: Reverse Adjustment on the existing +180m receipt with BLANK reason
+    // (reuses 5-minute Manager PIN cache so no second PIN prompt is needed)
     const history = await ensureCardTimeHistoryVisible(page);
-    await history.getByRole('button', { name: /Reverse Adjustment/i }).first().click();
+    const targetRow = history.locator('li', { hasText: 'Manual time addition' }).first();
+    await expect(targetRow).toBeVisible();
+    await targetRow.getByRole('button', { name: /^Reverse$/i }).click();
 
-    const reverseReasonInput = page
-      .getByLabel(/Reason For Reversal/i)
-      .or(history.getByPlaceholder(/Optional/i))
-      .first();
-    if (await reverseReasonInput.isVisible().catch(() => false)) {
-      await expect(reverseReasonInput).toHaveValue('');
-    }
+    const reverseReasonInput = targetRow.getByLabel(/Reason For Reversal/i);
+    await expect(reverseReasonInput).toBeVisible();
+    await expect(reverseReasonInput).toHaveValue('');
 
-    await page.getByRole('button', { name: /Reverse With Manager PIN|Confirm Reversal/i }).first().click();
-    await enterPinInModal(page, '1111', { preferKeypad: false });
+    await targetRow.getByRole('button', { name: /Reverse With Manager PIN/i }).click();
 
     await expect.poll(() => memberPutPayloads.length).toBe(2);
+    expect(verifyPinPayloads).toHaveLength(1);
     expect(memberPutPayloads[1]).toMatchObject({
       reverse_receipt_id: EXISTING_RECEIPT_ID,
     });
@@ -574,12 +570,13 @@ test.describe('Member Card Time Adjustments And Staff PIN Lockouts', () => {
     });
     expect(memberPutPayloads).toHaveLength(0);
 
-    // Retry inside the same open modal without re-selecting 3h
-    const clearBtn = modal.getByRole('button', { name: /^Clear$/i }).first();
-    if (await clearBtn.isVisible().catch(() => false)) {
-      await clearBtn.click();
+    // Retry inside the same open modal via Try Again button (digits preserved on 500) without re-selecting 3h
+    const tryAgainBtn = modal.getByRole('button', { name: /^Try Again$/i }).first();
+    if (await tryAgainBtn.isVisible().catch(() => false)) {
+      await tryAgainBtn.click();
+    } else {
+      await enterPinInModal(page, '4821', { preferKeypad: true });
     }
-    await enterPinInModal(page, '4821', { preferKeypad: true });
 
     await expect.poll(() => verifyPinPayloads.length).toBe(2);
     await expect.poll(() => memberPutPayloads.length).toBe(1);

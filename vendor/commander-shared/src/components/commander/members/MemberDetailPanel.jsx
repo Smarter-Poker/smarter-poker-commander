@@ -10,6 +10,7 @@
  * - Bottom section: Club Status, Available Time, Comps Available
  */
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { useRouter } from 'next/router';
 import {
     X, User, Mail, Phone, MapPin, Calendar, CreditCard,
     Clock, FileText, Edit2, Shield, ShieldCheck, Printer,
@@ -220,6 +221,26 @@ function resolveResendInviteOutcome(resOk, json) {
     };
 }
 
+function formatMemberRouteName(member) {
+    return [member?.first_name, member?.last_name].filter(Boolean).join(' ').trim();
+}
+
+function navigateCommanderRoute(url, { router, onNavigate } = {}) {
+    if (typeof url !== 'string' || !url.startsWith('/commander/')) return false;
+    if (typeof onNavigate === 'function') {
+        onNavigate(url);
+        return true;
+    }
+    if (router && typeof router.push === 'function') {
+        const result = router.push(url);
+        if (result && typeof result.catch === 'function') {
+            result.catch(() => {});
+        }
+        return true;
+    }
+    return false;
+}
+
 // Defined at module scope so React never remounts inputs on every keystroke
 function Field({ label, children }) {
     return (
@@ -237,8 +258,10 @@ export default function MemberDetailPanel({
     onUpdate,
     onPrepareIdCapture,
     onReleaseFaceReader,
+    onNavigate,
     onPrintCard,
 }) {
+    const router = useRouter();
     const [fullMember, setFullMember] = useState(member || null);
     const [detailLoaded, setDetailLoaded] = useState(false);
     const [editing, setEditing] = useState(false);
@@ -281,6 +304,12 @@ export default function MemberDetailPanel({
         collapseCanvas(backIdCanvasRef.current);
         setIdImageSides({ front: false, back: false });
     }, []);
+
+    const navigateToRoute = useCallback((url) => {
+        if (navigateCommanderRoute(url, { router, onNavigate })) {
+            onClose?.();
+        }
+    }, [router, onNavigate, onClose]);
 
     // Always collapse ID image canvases on unmount.
     useEffect(() => {
@@ -1170,7 +1199,8 @@ export default function MemberDetailPanel({
                                 <div className="grid grid-cols-3 gap-2">
                                     {/* Club Status */}
                                     <button
-                                        onClick={() => window.location.href = `/commander/cashier?action=membership&member=${encodeURIComponent((activeMember.first_name + ' ' + activeMember.last_name).trim())}&member_id=${activeMember.id}`}
+                                        type="button"
+                                        onClick={() => navigateToRoute(`/commander/cashier?action=membership&member=${encodeURIComponent(formatMemberRouteName(activeMember))}&member_id=${encodeURIComponent(activeMember.id ?? '')}`)}
                                         className="bg-[#0A1829] rounded-lg p-3 text-center border border-[#445E77] hover:bg-[#132A42]/50 transition-colors cursor-pointer block w-full"
                                     >
                                         <div className="w-8 h-8 rounded-full mx-auto mb-2 flex items-center justify-center"
@@ -1187,7 +1217,8 @@ export default function MemberDetailPanel({
 
                                     {/* Available Time */}
                                     <button
-                                        onClick={() => window.location.href = `/commander/cashier?action=addtime&member=${encodeURIComponent((activeMember.first_name + ' ' + activeMember.last_name).trim())}&member_id=${activeMember.id}`}
+                                        type="button"
+                                        onClick={() => navigateToRoute(`/commander/cashier?action=addtime&member=${encodeURIComponent(formatMemberRouteName(activeMember))}&member_id=${encodeURIComponent(activeMember.id ?? '')}`)}
                                         className="bg-[#0A1829] rounded-lg p-3 text-center border border-[#445E77] hover:bg-[#132A42]/50 transition-colors cursor-pointer block w-full"
                                     >
                                         <div className="w-8 h-8 rounded-full mx-auto mb-2 flex items-center justify-center bg-[#1054AE]/20">
@@ -1201,7 +1232,8 @@ export default function MemberDetailPanel({
 
                                     {/* Comps Available */}
                                     <button
-                                        onClick={() => window.location.href = `/commander/comps?member=${encodeURIComponent((activeMember.first_name + ' ' + activeMember.last_name).trim())}&member_id=${activeMember.id}`}
+                                        type="button"
+                                        onClick={() => navigateToRoute(`/commander/comps?member=${encodeURIComponent(formatMemberRouteName(activeMember))}&member_id=${encodeURIComponent(activeMember.id ?? '')}`)}
                                         className="bg-[#0A1829] rounded-lg p-3 text-center border border-[#445E77] hover:bg-[#132A42]/50 transition-colors cursor-pointer block w-full"
                                     >
                                         <div className="w-8 h-8 rounded-full mx-auto mb-2 flex items-center justify-center bg-[#0C55C0]/20">

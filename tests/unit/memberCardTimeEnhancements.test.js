@@ -475,10 +475,12 @@ describe('3. pages/commander/members/[id].js source contracts', () => {
     expect(src).toContain('/api/commander/members/loyalty-sync');
   });
 
-  it('enforces MANAGER_ROLES on Deduct Time, Reverse Adjustment, and Ban/Reinstate while keeping CASHIER_VIEW_ROLES on Add Time, Suspend, and Notes', () => {
+  it('enforces MANAGER_ROLES on Deduct Time, Reverse Adjustment, and Ban/Reinstate while keeping CASHIER_VIEW_ROLES on Add Time, Suspend, and Notes via unified StaffPinModal + 5-min cache', () => {
     expect(src).toContain('{ requiredRoles = CASHIER_VIEW_ROLES } = {}');
-    expect(src).toContain('!hasRole(verifiedStaff, CASHIER_VIEW_ROLES)');
-    expect(src).toContain('!hasRole(verifiedStaff, requiredRoles)');
+    expect(src).toContain('<StaffPinModal');
+    expect(src).toContain('getCachedVerifiedStaffPin(venueId, roles)');
+    expect(src).toContain('requiredRoles={pinModal?.requiredRoles || CASHIER_VIEW_ROLES}');
+    expect(src).toContain('cachePin={true}');
     expect(src).toContain('Manager PIN Required For This Action');
     expect(src).toContain('{ requiredRoles: isDeduct ? MANAGER_ROLES : CASHIER_VIEW_ROLES }');
     expect(src).toContain('{ requiredRoles: MANAGER_ROLES }');
