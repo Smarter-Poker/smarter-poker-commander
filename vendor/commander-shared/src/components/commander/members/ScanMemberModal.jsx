@@ -98,7 +98,9 @@ export default function ScanMemberModal({
     const [error, setError] = useState('');
     const [member, setMember] = useState(null);
     const [manualCode, setManualCode] = useState('');
+    const [facingMode, setFacingMode] = useState('environment');
     const videoRef = useRef(null);
+    const manualInputRef = useRef(null);
     const streamRef = useRef(null);
     const scanTimerRef = useRef(null);
     const scanInFlightRef = useRef(false);
@@ -188,20 +190,22 @@ export default function ScanMemberModal({
         }, 220);
     }, [stopScanning, lookupMember]);
 
-    const startScanning = useCallback(async () => {
+    const startScanning = useCallback(async (preferredFacing) => {
+        const targetFacing = preferredFacing || facingMode;
+        stopScanning();
         setError('');
         setActionNotice('');
         setMember(null);
         const supported = await isQrDecodingSupported();
         if (!supported) {
-            setError('Camera QR Scanner Is Unsupported On This Browser. Use USB Scanner Or Manual Entry Below.');
+            setError('Camera QR Scanner Is Unsupported On This Browser. Use Bluetooth / USB Scanner Or Manual Entry Below.');
             return;
         }
         try {
             let stream = null;
             try {
                 stream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } }
+                    video: { facingMode: { ideal: targetFacing }, width: { ideal: 640 }, height: { ideal: 480 } }
                 });
             } catch {
                 stream = await navigator.mediaDevices.getUserMedia({
@@ -210,19 +214,51 @@ export default function ScanMemberModal({
             }
             streamRef.current = stream;
             setScanning(true);
-            setTimeout(async () => {
-                if (!streamRef.current) return;
-                if (videoRef.current) {
-                    videoRef.current.srcObject = stream;
-                    await videoRef.current.play().catch(() => {});
-                }
-                scheduleScanTick();
-            }, 60);
         } catch {
             stopScanning();
-            setError('Camera Access Denied. Use USB Scanner Or Manual Entry Below.');
+            setError('Camera Access Denied. Use Bluetooth / USB Scanner Or Manual Entry Below.');
         }
-    }, [scheduleScanTick, stopScanning]);
+    }, [facingMode, stopScanning]);
+
+    // Attach camera stream once the <video> element mounts and start decode loop
+    useEffect(() => {
+        if (!scanning || !streamRef.current || !videoRef.current) return undefined;
+        let cancelled = false;
+        const videoEl = videoRef.current;
+        videoEl.srcObject = streamRef.current;
+        videoEl.play().catch(() => {}).finally(() => {
+            if (!cancelled && streamRef.current) scheduleScanTick();
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [scanning, scheduleScanTick]);
+
+    // Auto-focus the Bluetooth / USB wedge input whenever the modal is ready for a scan
+    useEffect(() => {
+        if (!isOpen || member || loading || scanning) return undefined;
+        const t = setTimeout(() => {
+            try { manualInputRef.current?.focus(); } catch { /* ignore */ }
+        }, 40);
+        return () => clearTimeout(t);
+    }, [isOpen, member, loading, scanning]);
+
+    // Capture global Bluetooth / USB hardware-wedge scans while this modal is open
+    useEffect(() => {
+        if (!isOpen || loading) return undefined;
+        const onHardwareScan = (event) => {
+            const parsed = event?.detail;
+            if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id')) return;
+            const code = parsed.code || parsed.raw;
+            if (!code) return;
+            event.preventDefault();
+            stopScanning();
+            setManualCode(code);
+            lookupMember(code);
+        };
+        window.addEventListener('commander-hardware-scan', onHardwareScan);
+        return () => window.removeEventListener('commander-hardware-scan', onHardwareScan);
+    }, [isOpen, loading, stopScanning, lookupMember]);
 
     useEffect(() => () => stopScanning(), [stopScanning]);
 
@@ -371,25 +407,44 @@ export default function ScanMemberModal({
                                         <div className="absolute inset-0 flex items-center justify-center pointer-events-none"><div className="w-48 h-48 border-2 border-[#1054AE] rounded-xl" /></div>
                                     </div>
                                     <p className="text-center text-sm text-[#BDD0E2]">Hold The Member Card QR Code In View</p>
-                                    <button type="button" onClick={stopScanning} className="w-full py-2.5 bg-[#132A42] text-[#BDD0E2] rounded-lg text-sm font-medium">Stop Camera</button>
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const next = facingMode === 'environment' ? 'user' : 'environment';
+                                                setFacingMode(next);
+                                                startScanning(next);
+                                            }}
+                                            className="w-full py-2.5 bg-[#132A42] text-[#F2F7FF] rounded-lg text-sm font-medium"
+                                        >
+                                            Flip Camera
+                                        </button>
+                                        <button type="button" onClick={stopScanning} className="w-full py-2.5 bg-[#132A42] text-[#BDD0E2] rounded-lg text-sm font-medium">Stop Camera</button>
+                                    </div>
                                 </div>
                             ) : (
-                                <button type="button" onClick={startScanning} className="w-full py-8 border-2 border-dashed border-[#445E77] rounded-xl flex flex-col items-center gap-3 hover:border-[#1054AE] transition-colors">
+                                <button type="button" onClick={() => startScanning()} className="w-full py-8 border-2 border-dashed border-[#445E77] rounded-xl flex flex-col items-center gap-3 hover:border-[#1054AE] transition-colors">
                                     <Camera className="w-10 h-10 text-[#BDD0E2]" />
                                     <span className="text-sm font-medium text-[#F2F7FF]">Open Camera To Scan</span>
                                     <span className="text-xs text-[#9FB3C8]">Scan A Member QR Code Card</span>
                                 </button>
                             )}
                             <div className="border-t border-[#445E77] pt-4">
-                                <p className="text-xs text-[#BDD0E2] mb-2">Or Scan With USB Reader / Enter Card Code:</p>
+                                <p className="text-xs text-[#BDD0E2] mb-2">Or Scan With Bluetooth / USB Reader Or Enter Card Code:</p>
                                 <div className="flex gap-2">
                                     <input
+                                        ref={manualInputRef}
                                         type="text"
                                         value={manualCode}
                                         onChange={e => setManualCode(e.target.value)}
                                         className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
                                         placeholder="CMD-1996-ABC12345 Or Member #"
-                                        onKeyDown={e => e.key === 'Enter' && lookupMember(manualCode.trim())}
+                                        onKeyDown={e => {
+                                            if (e.key === 'Enter') {
+                                                e.preventDefault();
+                                                lookupMember(manualCode.trim());
+                                            }
+                                        }}
                                     />
                                     <button type="button" onClick={() => lookupMember(manualCode.trim())} className="px-4 py-2.5 bg-[#0C55C0] text-white rounded-lg text-sm font-medium">Look Up</button>
                                 </div>

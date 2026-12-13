@@ -28,6 +28,7 @@ import { stripPaidTag } from '../../../src/lib/commander/handScore';
 import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
+import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import TvSlideRotation, { useVenueDisplaySlides } from '../../../src/components/commander/displays/TvSlideRotation';
 import WaitlistQr from '../../../src/components/commander/displays/WaitlistQr';
 import usePublicWaitlistAccess from '../../../src/hooks/usePublicWaitlistAccess';
@@ -319,10 +320,7 @@ export default function PromotionsDisplay() {
   }, [slides.length, currentIndex, currentSlideDurationMs]);
 
   const goFullscreen = () => {
-    try {
-      const p = document.documentElement?.requestFullscreen?.();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch { /* ignore */ }
+    requestElementFullscreen(document.documentElement);
   };
 
   const currentSlide = slides[currentIndex];
@@ -469,12 +467,12 @@ export default function PromotionsDisplay() {
                 </p>
               </div>
 
-              <h2 style={{ fontSize: 'clamp(40px, 5.5vw, 76px)', fontWeight: 900, color: '#FFFFFF', margin: '0 0 10px', lineHeight: 1.1 }}>
+              <h2 style={{ fontSize: 'clamp(40px, calc(var(--tv-stage-w, 100vw) * 0.055), 76px)', fontWeight: 900, color: '#FFFFFF', margin: '0 0 10px', lineHeight: 1.1 }}>
                 {stripPaidTag(currentSlide.highHand.hand_description || currentSlide.highHand.notes || '') || currentSlide.highHand.hand_rank || 'Qualifying High Hand'}
               </h2>
 
               {Number(currentSlide.highHand.prize_amount) > 0 && (
-                <p className="shimmer" style={{ fontSize: 'clamp(60px, 9vw, 112px)', fontWeight: 900, margin: '0 0 12px', lineHeight: 1, color: '#F2F7FF', textShadow: '0 0 40px rgba(16, 84, 174,0.4)' }}>
+                <p className="shimmer" style={{ fontSize: 'clamp(60px, calc(var(--tv-stage-w, 100vw) * 0.09), 112px)', fontWeight: 900, margin: '0 0 12px', lineHeight: 1, color: '#F2F7FF', textShadow: '0 0 40px rgba(16, 84, 174,0.4)' }}>
                   ${Number(currentSlide.highHand.prize_amount).toLocaleString()}
                 </p>
               )}
@@ -522,7 +520,7 @@ export default function PromotionsDisplay() {
                 </p>
               </div>
 
-              <h2 style={{ fontSize: 'clamp(36px, 5vw, 72px)', fontWeight: 900, color: '#fff', margin: '0 0 12px', lineHeight: 1.1, textShadow: '0 4px 16px rgba(0,0,0,0.4)' }}>
+              <h2 style={{ fontSize: 'clamp(36px, calc(var(--tv-stage-w, 100vw) * 0.05), 72px)', fontWeight: 900, color: '#fff', margin: '0 0 12px', lineHeight: 1.1, textShadow: '0 4px 16px rgba(0,0,0,0.4)' }}>
                 {currentSlide.promo.name}
               </h2>
 
@@ -530,7 +528,7 @@ export default function PromotionsDisplay() {
                 <p
                   className="shimmer"
                   style={{
-                    fontSize: 'clamp(64px, 10vw, 120px)',
+                    fontSize: 'clamp(64px, calc(var(--tv-stage-w, 100vw) * 0.1), 120px)',
                     fontWeight: 900,
                     margin: '0 0 12px',
                     lineHeight: 1,
@@ -543,7 +541,7 @@ export default function PromotionsDisplay() {
               )}
 
               {currentSlide.promo.description && (
-                <p style={{ fontSize: 'clamp(18px, 2.5vw, 28px)', color: 'rgba(255,255,255,0.78)', maxWidth: 900, margin: '0 auto 20px', lineHeight: 1.4 }}>
+                <p style={{ fontSize: 'clamp(18px, calc(var(--tv-stage-w, 100vw) * 0.025), 28px)', color: 'rgba(255,255,255,0.78)', maxWidth: 900, margin: '0 auto 20px', lineHeight: 1.4 }}>
                   {currentSlide.promo.description}
                 </p>
               )}

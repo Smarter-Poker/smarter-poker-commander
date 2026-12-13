@@ -26,9 +26,19 @@ next to any fail.
 - [ ] Tap an NFC card on an Android tablet (iPads do not support this).
 
 ## 4. TV display (2 min)
-- [ ] Open Displays, choose the waitlist board, put it full screen on the TV.
+- [ ] Open Displays, choose the waitlist board, put it full screen on the TV (press OK on the Fire TV remote or click once).
 - [ ] Trigger a TV Takeover from the desk: it appears on the TV within about
       15 seconds (screens refresh on a timer, not instantly).
+- [ ] On each Amazon Fire TV Stick (one-time per stick so Fire OS never sleeps):
+  - Set `Settings > Display & Sounds > Screensaver > Start Time` to `Never` and turn `Ambient Experience` OFF.
+  - Disable Fire TV `Still Watching` / `Sleep` power-saving prompts under `Settings > Preferences > Data Usage Monitoring` (OFF).
+  - For guaranteed 24/7 zero-sleep operation without ever needing a remote press after reboot, either run **Fully Kiosk Browser** (Start URL = your display URL, Kiosk Mode ON, Keep Screen On ON, Launch on Boot ON) or disable the Fire OS 20-minute deep-sleep timer once over ADB:
+    ```bash
+    adb connect <FIRE_STICK_IP>:5555
+    adb shell settings put secure sleep_timeout 0
+    adb shell settings put system screen_off_timeout 2147460000
+    ```
+    Commander's display pages also automatically hold both the W3C Screen Wake Lock and a silent looping media wake-lock in the browser so Amazon Silk stays awake continuously.
 
 ## 5. Player phone (3 min)
 - [ ] Join the waitlist at the kiosk, scan the QR on the ticket with the phone.

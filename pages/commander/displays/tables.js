@@ -30,6 +30,7 @@ import TvOrientationFrame from '../../../src/components/commander/displays/TvOri
 import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
+import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 
 const TvTakeoverOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
@@ -875,10 +876,7 @@ export default function TablesDisplay() {
   }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const goFullscreen = () => {
-    try {
-      const p = document.documentElement?.requestFullscreen?.();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch { /* ignore */ }
+    requestElementFullscreen(document.documentElement);
   };
 
   // Waitlist count per game+stakes key
