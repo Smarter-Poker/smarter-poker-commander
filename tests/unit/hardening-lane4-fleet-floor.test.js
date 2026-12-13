@@ -49,7 +49,6 @@ import {
   restoreBaseline,
 } from '../../src/lib/probe/floorSandboxWorkflow.mjs';
 import { createSandboxRoom } from './helpers/floorSandboxRoom.js';
-import { POKER_VENUES_COLUMNS } from '@smarter-poker/commander-shared/lib/commander/pokerVenuesSchema';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -529,8 +528,11 @@ describe('5. Core Floor Consoles, Light Mode CSS & Spanish i18n', () => {
 });
 
 describe('6. Sandbox Probe Workflow, Schema & E2E Spec Hardening', () => {
-  it('POKER_VENUES_COLUMNS includes is_sandbox', () => {
-    expect(POKER_VENUES_COLUMNS).toContain('is_sandbox');
+  it('sandbox flag migration defines is_sandbox on poker_venues, commander_tables, and commander_dealers', () => {
+    const sql = read('supabase/migrations/20261211203500_commander_floor_sandbox_flag.sql');
+    expect(sql).toContain('alter table public.poker_venues add column if not exists is_sandbox boolean');
+    expect(sql).toContain('alter table public.commander_tables add column if not exists is_sandbox boolean');
+    expect(sql).toContain('alter table public.commander_dealers add column if not exists is_sandbox boolean');
   });
 
   it('floorSandboxWorkflow fails hard when undo-push preview is ineligible, proves public/device/revoked access, and revokes dangling tokens in restoreBaseline', async () => {

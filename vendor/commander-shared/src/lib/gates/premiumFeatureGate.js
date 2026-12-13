@@ -6,28 +6,42 @@
 
 import { supabase } from '../supabase';
 import { busEmit } from '../../engine/EventBus';
+import { writeVipProof, readVipProof, clearVipProof } from './vipCache';
+
+// A person's Diamond balance is readable only by them and platform staff
+// (decided 2026-09-30): `authenticated` has no SELECT grant on
+// profiles.diamonds for any row, so the owner reads it through the owner path,
+// which only ever returns the caller's own row. Same contract as World Hub's
+// src/lib/ownProfile.js: somebody else's id reads nothing.
+async function readOwnVipAndDiamonds(userId) {
+    if (!userId) return { data: null, error: null };
+    const { data, error } = await supabase.rpc('get_my_full_profile');
+    if (error) return { data: null, error };
+    const row = Array.isArray(data) ? data[0] || null : data || null;
+    if (!row || String(row.id) !== String(userId)) return { data: null, error: null };
+    return { data: { is_vip: row.is_vip, diamonds: row.diamonds }, error: null };
+}
 
 /**
  * Check if user has access to a premium feature
+ *
+ * ═══════════════════════════════════════════════════════════════════════════
+ * SECURITY (2026-08-05): this function used to consult
+ * localStorage['sp-vip-status'] BEFORE any network call and return
+ * hasAccess:true on a bare string match. That made every premium feature on
+ * the platform a one-line devtools command:
+ *     localStorage.setItem('sp-vip-status', 'true')
+ * The cache is now consulted only on the failure path, is bound to the user
+ * id, expires after 24h, and anything it grants is flagged `degraded: true`.
+ * The server answer always wins whenever the server is reachable.
+ * ═══════════════════════════════════════════════════════════════════════════
+ *
  * @param {string} userId - User UUID
  * @param {string} featureKey - Feature identifier (e.g., 'bankroll_pro', 'poker_near_me', 'personal_assistant')
- * @returns {Promise<{hasAccess: boolean, isVip: boolean, expiresAt: Date|null, diamonds: number}>}
+ * @returns {Promise<{hasAccess: boolean, isVip: boolean, expiresAt: Date|null, diamonds: number, degraded?: boolean}>}
  */
 export async function checkFeatureAccess(userId, featureKey) {
     if (!userId) return { hasAccess: false, isVip: false, expiresAt: null, diamonds: 0 };
-
-    // ═══════════════════════════════════════════════════════════════════
-    // VIP DEFENSE LAYER 0: Check localStorage cache BEFORE any network
-    // This prevents VIP lockouts if network is slow/down
-    // ═══════════════════════════════════════════════════════════════════
-    if (typeof window !== 'undefined') {
-        try {
-            if (localStorage.getItem('sp-vip-status') === 'true') {
-                console.debug('[FeatureGate] VIP confirmed via localStorage cache - skipping network check');
-                return { hasAccess: true, isVip: true, expiresAt: null, diamonds: 0 };
-            }
-        } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-    }
 
     // Ensure Supabase session is ready before querying
     let sessionUserId = null;
@@ -50,11 +64,7 @@ export async function checkFeatureAccess(userId, featureKey) {
     let fetchError = null;
 
     const fetchProfile = async () => {
-        const { data, error } = await supabase
-            .from('profiles')
-            .select('is_vip, diamonds')
-            .eq('id', userId)
-            .maybeSingle();
+        const { data, error } = await readOwnVipAndDiamonds(userId);
         if (error) {
             console.warn('[FeatureGate] Profile fetch error:', error.message, '| userId:', userId);
             return { data: null, error };
@@ -99,13 +109,30 @@ export async function checkFeatureAccess(userId, featureKey) {
             clearTimeout(timeoutId);
             if (resp.ok) {
                 const vipData = await resp.json();
+                // The server answered. Its answer is authoritative in BOTH
+                // directions - a "no" here must clear the cache, otherwise a
+                // lapsed VIP keeps their offline fallback alive forever.
+                writeVipProof(userId, vipData.isVip === true);
                 if (vipData.isVip) {
                     console.debug('[FeatureGate] Server-side fallback confirmed VIP for userId:', userId);
                     return { hasAccess: true, isVip: true, expiresAt: null, diamonds: vipData.diamonds || 0 };
                 }
+                return { hasAccess: false, isVip: false, expiresAt: null, diamonds: vipData.diamonds || 0 };
             }
         } catch (fallbackErr) {
             console.warn('[FeatureGate] Server-side VIP fallback also failed:', fallbackErr.message);
+        }
+
+        // ═══════════════════════════════════════════════════════════════════
+        // DEGRADED FALLBACK - every server path has now failed.
+        // Only here may the local cache speak, and only for a non-expired
+        // entry this same user id verified earlier. `degraded: true` marks the
+        // result as unverified so callers can refuse to act on it for anything
+        // that spends money or mints diamonds.
+        // ═══════════════════════════════════════════════════════════════════
+        if (readVipProof(userId)) {
+            console.warn('[FeatureGate] Server unreachable - honouring cached VIP (degraded, unverified) for userId:', userId);
+            return { hasAccess: true, isVip: true, expiresAt: null, diamonds: 0, degraded: true };
         }
         return { hasAccess: false, isVip: false, expiresAt: null, diamonds: 0, error: 'Profile Fetch Failed' };
     }
@@ -114,12 +141,14 @@ export async function checkFeatureAccess(userId, featureKey) {
 
     // VIP users get unlimited access
     if (profile.is_vip) {
-        // Sync VIP status to localStorage for optimistic rendering
-        if (typeof window !== 'undefined') {
-            try { localStorage.setItem('sp-vip-status', 'true'); } catch (_) { console.warn('[App] Handled exception:', _?.message || _); }
-        }
+        // Server-verified answer - safe to record as an offline fallback.
+        writeVipProof(userId, true);
         return { hasAccess: true, isVip: true, expiresAt: null, diamonds: profile.diamonds || 0 };
     }
+
+    // Server-verified NOT VIP. Drop any stale fallback so an expired or
+    // revoked membership cannot keep granting access offline.
+    clearVipProof();
 
     const now = new Date().toISOString();
 
@@ -194,11 +223,7 @@ export async function checkFeatureAccess(userId, featureKey) {
  */
 export async function purchaseFeatureAccess(userId, featureKey, cost, durationHours = 24, description = '') {
     // Get current balance + VIP check
-    const { data: profile } = await supabase
-        .from('profiles')
-        .select('diamonds, is_vip')
-        .eq('id', userId)
-        .maybeSingle();
+    const { data: profile } = await readOwnVipAndDiamonds(userId);
 
     // VIP users don't need to purchase
     if (profile?.is_vip) {
@@ -275,13 +300,17 @@ export async function purchaseFeatureAccess(userId, featureKey, cost, durationHo
         });
 
     if (accessError) {
-        // Refund on failure - award back the diamonds
-        await supabase.rpc('award_diamonds', {
-            p_user_id: userId,
-            p_amount: cost,
-            p_source: 'feature_unlock_refund',
-            p_metadata: { feature_key: featureKey, reason: 'access_grant_failed' }
-        }).catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+        // Refund on failure - award back the diamonds (never chain .catch() on Supabase query builders)
+        try {
+            await supabase.rpc('award_diamonds', {
+                p_user_id: userId,
+                p_amount: cost,
+                p_source: 'feature_unlock_refund',
+                p_metadata: { feature_key: featureKey, reason: 'access_grant_failed' }
+            });
+        } catch (e) {
+            console.warn('[App] Handled promise rejection:', e?.message || e);
+        }
         return { success: false, error: 'Failed To Grant Access' };
     }
 
@@ -324,11 +353,7 @@ export async function purchaseVipWithDiamonds(userId) {
     if (!userId) return { success: false, error: 'Not Logged In' };
 
     // Check current status + balance
-    const { data: profile } = await supabase
-        .from('profiles')
-        .select('diamonds, is_vip')
-        .eq('id', userId)
-        .maybeSingle();
+    const { data: profile } = await readOwnVipAndDiamonds(userId);
 
     if (!profile) return { success: false, error: 'Profile Not Found' };
     if (profile.is_vip) return { success: false, error: 'Already A VIP Member' };
@@ -401,35 +426,46 @@ export async function purchaseVipWithDiamonds(userId) {
         .eq('id', userId);
 
     if (vipError) {
-        // Refund on failure
-        await supabase.rpc('award_diamonds', {
-            p_user_id: userId,
-            p_amount: VIP_DIAMOND_COST,
-            p_source: 'vip_membership_refund',
-            p_metadata: { reason: 'vip_activation_failed' }
-        }).catch(() => {
-            supabase.rpc('add_diamonds_to_balance', {
+        // Refund on failure (never chain .catch() on Supabase query builders)
+        try {
+            const { error: refundErr } = await supabase.rpc('award_diamonds', {
                 p_user_id: userId,
                 p_amount: VIP_DIAMOND_COST,
-                p_type: 'vip_membership_refund',
-                p_description: 'VIP membership refund (activation failed)',
-                p_reference_id: null
-            }).catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
-        });
+                p_source: 'vip_membership_refund',
+                p_metadata: { reason: 'vip_activation_failed' }
+            });
+            if (refundErr) throw refundErr;
+        } catch {
+            try {
+                await supabase.rpc('add_diamonds_to_balance', {
+                    p_user_id: userId,
+                    p_amount: VIP_DIAMOND_COST,
+                    p_type: 'vip_membership_refund',
+                    p_description: 'VIP membership refund (activation failed)',
+                    p_reference_id: null
+                });
+            } catch (e) {
+                console.warn('[App] Handled promise rejection:', e?.message || e);
+            }
+        }
         return { success: false, error: 'Failed To Activate VIP' };
     }
 
-    // Record in vip_subscriptions (non-critical, ignore errors)
-    await supabase.from('vip_subscriptions').upsert({
-        user_id: userId,
-        tier: 'monthly',
-        status: 'active',
-        price_usd: 0,
-        current_period_start: new Date().toISOString(),
-        current_period_end: expiresAt.toISOString(),
-        stripe_subscription_id: `diamond_${userId}_${Date.now()}`,
-        updated_at: new Date().toISOString()
-    }, { onConflict: 'user_id' }).catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+    // Record in vip_subscriptions (non-critical, ignore errors; never chain .catch() on Supabase query builders)
+    try {
+        await supabase.from('vip_subscriptions').upsert({
+            user_id: userId,
+            tier: 'monthly',
+            status: 'active',
+            price_usd: 0,
+            current_period_start: new Date().toISOString(),
+            current_period_end: expiresAt.toISOString(),
+            stripe_subscription_id: `diamond_${userId}_${Date.now()}`,
+            updated_at: new Date().toISOString()
+        }, { onConflict: 'user_id' });
+    } catch (e) {
+        console.warn('[App] Handled promise rejection:', e?.message || e);
+    }
 
     // 🚌 BUS EVENT: Notify the EventBus of VIP diamond purchase
     busEmit.diamondsSpent(VIP_DIAMOND_COST, 'VIP Diamond Membership');

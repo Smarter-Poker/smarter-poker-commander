@@ -19,7 +19,36 @@ export const PRINTER_PROTOCOL_KEY = 'commander_thermal_printer_protocol';
 export const PRINTER_INFO_KEY = 'commander_thermal_printer_info';
 export const LAN_PRINTER_STORAGE_KEY = 'commander_lan_printer_config';
 export const SYSTEM_PRINTER_STORAGE_KEY = 'commander_desktop_system_printer';
+export const RECEIPT_TEMPLATE_STORAGE_KEY = 'commander_tournament_receipt_template';
+export const POS_PRINT_SETTINGS_KEY = 'commander_pos_print_settings';
+export const PRINT_HISTORY_STORAGE_KEY = 'commander_print_history';
+export const FAILED_PRINT_QUEUE_KEY = 'commander_failed_print_queue';
+export const PRINTER_SYNC_CHANNEL_NAME = 'commander_printer_sync';
 export const LOCAL_PRINT_BRIDGE_URL = 'http://127.0.0.1:18100';
+export const VALID_TOURNAMENT_TEMPLATES = Object.freeze([
+  'classic-casino',
+  'championship-mspt',
+  'modern-high-contrast',
+]);
+export const DEFAULT_TOURNAMENT_TEMPLATE = 'classic-casino';
+const PRINT_DEDUPE_WINDOW_MS = 5000;
+const MAX_PRINT_HISTORY = 50;
+const MAX_FAILED_PRINT_QUEUE = 20;
+const PRIVATE_LAN_IPV4_RE = /^(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/;
+
+export const DEFAULT_POS_PRINT_SETTINGS = Object.freeze({
+  paperWidth: '80mm',
+  density: 'normal',
+  receiptLang: 'auto',
+  dualCopyTournament: false,
+  dualCopyCashier: false,
+  cashDrawerKickCashier: false,
+  rolePrinters: Object.freeze({
+    cage: '',
+    tournament: '',
+    floor: '',
+  }),
+});
 
 export const STAR_VENDOR_ID = 0x0519;
 export const STAR_TSP100III_PRODUCT_IDS = [0x0003, 0x0001, 0x0002, 0x000b, 0x0017, 0x0023, 0x0033];
@@ -78,11 +107,16 @@ let _connectedInfo = null;
 let _reconnectPromise = null;
 let _lanAutoDiscoveryTried = false;
 let _localHttpBridge = null;
+let _localBridgeMeta = { available: false, mode: 'none', version: '', capabilities: null };
 let _localBridgeProbePromise = null;
 let _localBridgeProbeFailedAt = 0;
 let _writeQueue = Promise.resolve();
 let _usbListenersBound = false;
+let _crossTabSyncBound = false;
+let _syncChannel = null;
+const _recentPrintDedupe = new Map();
 const _listeners = new Set();
+const _settingsListeners = new Set();
 const _escposPayloads = new WeakMap();
 
 function bytesToBase64(bytes) {
@@ -146,7 +180,19 @@ function createLocalHttpPrintBridge(baseUrl = LOCAL_PRINT_BRIDGE_URL) {
     transportKind: 'local-http',
     discover: (options) => requestJson('/discover', 'POST', options && typeof options === 'object' ? options : {}, 15000),
     probe: (host, port) => requestJson('/probe', 'POST', { host, port }, 6000),
-    printRaw: (host, port, bytes) => requestJson('/print-raw', 'POST', { host, port, bytesBase64: bytesToBase64(bytes) }, 12000),
+    status: (host, port) => requestJson('/status', 'POST', { host, port }, 4000),
+    kickDrawer: (host, port) => requestJson('/kick-drawer', 'POST', { host, port }, 4000),
+    printRaw: (host, port, bytes, opts) => requestJson(
+      '/print-raw',
+      'POST',
+      {
+        host,
+        port,
+        bytesBase64: bytesToBase64(bytes),
+        ...(opts?.openDrawer ? { openDrawer: true } : {}),
+      },
+      12000
+    ),
     listSystemPrinters: () => requestJson('/system-printers', 'GET', undefined, 5000),
     printSilent: (html, deviceName) => requestJson('/print-silent', 'POST', { html, ...(deviceName ? { deviceName } : {}) }, 16000),
   });
@@ -179,16 +225,29 @@ function getDesktopLanBridge() {
 export async function probeLocalPrintBridge(options = {}) {
   const force = Boolean(options?.force);
   if (getElectronPreloadLanBridge()) {
-    return { available: true, mode: 'electron' };
+    const version = (typeof navigator !== 'undefined' && (navigator.userAgent || '').match(/ClubCommander\/([\d.]+)/i)?.[1]) || '';
+    _localBridgeMeta = {
+      available: true,
+      mode: 'electron',
+      version,
+      capabilities: {
+        lanDiscovery: true,
+        rawTcp9100: true,
+        silentOsPrint: typeof getElectronPreloadLanBridge()?.printSilent === 'function',
+        starStatus: typeof getElectronPreloadLanBridge()?.status === 'function',
+        cashDrawerKick: typeof getElectronPreloadLanBridge()?.kickDrawer === 'function',
+      },
+    };
+    return { ..._localBridgeMeta };
   }
   if (_localHttpBridge && !force) {
-    return { available: true, mode: 'http' };
+    return { ..._localBridgeMeta, available: true, mode: 'http' };
   }
   if (typeof window === 'undefined' || typeof fetch !== 'function') {
-    return { available: false, mode: 'none' };
+    return { available: false, mode: 'none', version: '', capabilities: null };
   }
   if (!force && _localBridgeProbeFailedAt && (Date.now() - _localBridgeProbeFailedAt) < 15000) {
-    return { available: false, mode: 'none' };
+    return { available: false, mode: 'none', version: '', capabilities: null };
   }
   if (_localBridgeProbePromise && !force) {
     return _localBridgeProbePromise;
@@ -207,27 +266,32 @@ export async function probeLocalPrintBridge(options = {}) {
       });
       if (!res.ok) {
         _localHttpBridge = null;
+        _localBridgeMeta = { available: false, mode: 'none', version: '', capabilities: null };
         _localBridgeProbeFailedAt = Date.now();
-        return { available: false, mode: 'none' };
+        return { ..._localBridgeMeta };
       }
       const json = await res.json().catch(() => null);
       if (json?.ok && json?.service === 'club-commander-print-bridge') {
         _localHttpBridge = createLocalHttpPrintBridge(LOCAL_PRINT_BRIDGE_URL);
         _localBridgeProbeFailedAt = 0;
-        notifyListeners();
-        return {
+        _localBridgeMeta = {
           available: true,
           mode: 'http',
           version: typeof json.version === 'string' ? json.version : '',
+          capabilities: json.capabilities && typeof json.capabilities === 'object' ? json.capabilities : null,
         };
+        notifyListeners();
+        return { ..._localBridgeMeta };
       }
       _localHttpBridge = null;
+      _localBridgeMeta = { available: false, mode: 'none', version: '', capabilities: null };
       _localBridgeProbeFailedAt = Date.now();
-      return { available: false, mode: 'none' };
+      return { ..._localBridgeMeta };
     } catch {
       _localHttpBridge = null;
+      _localBridgeMeta = { available: false, mode: 'none', version: '', capabilities: null };
       _localBridgeProbeFailedAt = Date.now();
-      return { available: false, mode: 'none' };
+      return { ..._localBridgeMeta };
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -241,12 +305,444 @@ export async function probeLocalPrintBridge(options = {}) {
 }
 
 /**
+ * Return metadata from the most recent Localhost Companion Print Bridge probe
+ * (mode, Desktop app version, and capabilities).
+ */
+export function getLocalPrintBridgeInfo() {
+  if (getElectronPreloadLanBridge() && !_localBridgeMeta.available) {
+    const version = (typeof navigator !== 'undefined' && (navigator.userAgent || '').match(/ClubCommander\/([\d.]+)/i)?.[1]) || '';
+    return {
+      available: true,
+      mode: 'electron',
+      version,
+      capabilities: {
+        lanDiscovery: true,
+        rawTcp9100: true,
+        silentOsPrint: typeof getElectronPreloadLanBridge()?.printSilent === 'function',
+        starStatus: typeof getElectronPreloadLanBridge()?.status === 'function',
+        cashDrawerKick: typeof getElectronPreloadLanBridge()?.kickDrawer === 'function',
+      },
+    };
+  }
+  return { ..._localBridgeMeta };
+}
+
+/**
  * Reset cached localhost bridge probe state (primarily for tests / explicit retry).
  */
 export function resetLocalPrintBridgeState() {
   _localHttpBridge = null;
+  _localBridgeMeta = { available: false, mode: 'none', version: '', capabilities: null };
   _localBridgeProbePromise = null;
   _localBridgeProbeFailedAt = 0;
+  _recentPrintDedupe.clear();
+}
+
+export function resetPrintDedupeCache() {
+  _recentPrintDedupe.clear();
+}
+
+/* ─── POS Settings, Template Choice, Cross-Tab Sync & Audit History ──────── */
+
+function broadcastPrinterSync(kind = 'printer') {
+  if (typeof window === 'undefined') return;
+  try {
+    if (typeof BroadcastChannel === 'function') {
+      if (!_syncChannel) _syncChannel = new BroadcastChannel(PRINTER_SYNC_CHANNEL_NAME);
+      _syncChannel.postMessage({ kind, ts: Date.now() });
+    }
+  } catch { /* ignore unsupported BroadcastChannel */ }
+}
+
+function notifySettingsListeners() {
+  const payload = {
+    templateId: getTournamentReceiptTemplate(),
+    settings: getPosPrintSettings(),
+    printer: getConnectedPrinterInfo(),
+    history: getPrintHistory(),
+    failedQueue: getFailedPrintQueue(),
+  };
+  for (const fn of _settingsListeners) {
+    try { fn(payload); } catch { /* ignore subscriber errors */ }
+  }
+}
+
+function bindCrossTabSyncListeners() {
+  if (_crossTabSyncBound || typeof window === 'undefined') return;
+  _crossTabSyncBound = true;
+  const syncFromStorage = () => {
+    const savedLan = getSavedLanPrinter();
+    if (savedLan?.host && isDesktopLanPrintingAvailable()) {
+      const normalized = normalizeLanPrinterInfo(savedLan, savedLan.host, savedLan.port, savedLan.protocol);
+      _connectedLan = { host: normalized.host, port: normalized.port, info: normalized };
+      _connectedInfo = normalized;
+    } else if (!savedLan && _connectedLan) {
+      _connectedLan = null;
+      if (_connectedInfo?.transport === 'lan') _connectedInfo = null;
+    }
+    notifyListeners();
+    notifySettingsListeners();
+  };
+
+  try {
+    window.addEventListener('storage', (ev) => {
+      if (!ev || !ev.key) return;
+      if (
+        ev.key === LAN_PRINTER_STORAGE_KEY ||
+        ev.key === PRINTER_INFO_KEY ||
+        ev.key === RECEIPT_TEMPLATE_STORAGE_KEY ||
+        ev.key === POS_PRINT_SETTINGS_KEY ||
+        ev.key === PRINT_HISTORY_STORAGE_KEY ||
+        ev.key === FAILED_PRINT_QUEUE_KEY ||
+        ev.key === SILENT_AUTOPRINT_KEY ||
+        ev.key === SYSTEM_PRINTER_STORAGE_KEY
+      ) {
+        syncFromStorage();
+      }
+    });
+  } catch { /* ignore */ }
+
+  try {
+    if (typeof BroadcastChannel === 'function') {
+      if (!_syncChannel) _syncChannel = new BroadcastChannel(PRINTER_SYNC_CHANNEL_NAME);
+      _syncChannel.addEventListener('message', () => {
+        syncFromStorage();
+      });
+    }
+  } catch { /* ignore */ }
+}
+
+export function subscribePosPrintSettings(listener) {
+  if (typeof listener !== 'function') return () => {};
+  bindCrossTabSyncListeners();
+  _settingsListeners.add(listener);
+  return () => { _settingsListeners.delete(listener); };
+}
+
+export function getTournamentReceiptTemplate() {
+  if (typeof window === 'undefined' || !window.localStorage) return DEFAULT_TOURNAMENT_TEMPLATE;
+  try {
+    const val = String(window.localStorage.getItem(RECEIPT_TEMPLATE_STORAGE_KEY) || '').trim();
+    return VALID_TOURNAMENT_TEMPLATES.includes(val) ? val : DEFAULT_TOURNAMENT_TEMPLATE;
+  } catch {
+    return DEFAULT_TOURNAMENT_TEMPLATE;
+  }
+}
+
+export function setTournamentReceiptTemplate(templateId) {
+  const next = VALID_TOURNAMENT_TEMPLATES.includes(templateId)
+    ? templateId
+    : DEFAULT_TOURNAMENT_TEMPLATE;
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.setItem(RECEIPT_TEMPLATE_STORAGE_KEY, next);
+    } catch { /* ignore */ }
+  }
+  broadcastPrinterSync('template');
+  notifySettingsListeners();
+  return next;
+}
+
+function sanitizeRoleHost(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  return PRIVATE_LAN_IPV4_RE.test(raw) ? raw : '';
+}
+
+export function getPosPrintSettings() {
+  const fallback = {
+    ...DEFAULT_POS_PRINT_SETTINGS,
+    rolePrinters: { ...DEFAULT_POS_PRINT_SETTINGS.rolePrinters },
+  };
+  if (typeof window === 'undefined' || !window.localStorage) return fallback;
+  try {
+    const raw = window.localStorage.getItem(POS_PRINT_SETTINGS_KEY);
+    if (!raw) return fallback;
+    const p = JSON.parse(raw);
+    if (!p || typeof p !== 'object') return fallback;
+    return {
+      paperWidth: p.paperWidth === '58mm' ? '58mm' : '80mm',
+      density: p.density === 'dark' || p.density === 'extra-dark' ? p.density : 'normal',
+      receiptLang: p.receiptLang === 'en' || p.receiptLang === 'es' ? p.receiptLang : 'auto',
+      dualCopyTournament: Boolean(p.dualCopyTournament),
+      dualCopyCashier: Boolean(p.dualCopyCashier),
+      cashDrawerKickCashier: Boolean(p.cashDrawerKickCashier),
+      rolePrinters: {
+        cage: sanitizeRoleHost(p.rolePrinters?.cage),
+        tournament: sanitizeRoleHost(p.rolePrinters?.tournament),
+        floor: sanitizeRoleHost(p.rolePrinters?.floor),
+      },
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function setPosPrintSettings(patch = {}) {
+  const prev = getPosPrintSettings();
+  const nextRoles = {
+    cage: patch?.rolePrinters && 'cage' in patch.rolePrinters
+      ? sanitizeRoleHost(patch.rolePrinters.cage)
+      : prev.rolePrinters.cage,
+    tournament: patch?.rolePrinters && 'tournament' in patch.rolePrinters
+      ? sanitizeRoleHost(patch.rolePrinters.tournament)
+      : prev.rolePrinters.tournament,
+    floor: patch?.rolePrinters && 'floor' in patch.rolePrinters
+      ? sanitizeRoleHost(patch.rolePrinters.floor)
+      : prev.rolePrinters.floor,
+  };
+  const next = {
+    paperWidth: patch.paperWidth === '58mm' ? '58mm' : (patch.paperWidth === '80mm' ? '80mm' : prev.paperWidth),
+    density: patch.density === 'normal' || patch.density === 'dark' || patch.density === 'extra-dark'
+      ? patch.density
+      : prev.density,
+    receiptLang: patch.receiptLang === 'auto' || patch.receiptLang === 'en' || patch.receiptLang === 'es'
+      ? patch.receiptLang
+      : prev.receiptLang,
+    dualCopyTournament: typeof patch.dualCopyTournament === 'boolean' ? patch.dualCopyTournament : prev.dualCopyTournament,
+    dualCopyCashier: typeof patch.dualCopyCashier === 'boolean' ? patch.dualCopyCashier : prev.dualCopyCashier,
+    cashDrawerKickCashier: typeof patch.cashDrawerKickCashier === 'boolean' ? patch.cashDrawerKickCashier : prev.cashDrawerKickCashier,
+    rolePrinters: nextRoles,
+  };
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.setItem(POS_PRINT_SETTINGS_KEY, JSON.stringify(next));
+    } catch { /* ignore */ }
+  }
+  broadcastPrinterSync('settings');
+  notifySettingsListeners();
+  return next;
+}
+
+export function resolveEffectiveReceiptLang(explicitLang) {
+  if (explicitLang === 'es' || explicitLang === 'en') return explicitLang;
+  const pref = getPosPrintSettings().receiptLang;
+  if (pref === 'es' || pref === 'en') return pref;
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      const staffLang = String(window.localStorage.getItem('commander_staff_lang') || '').toLowerCase();
+      if (staffLang === 'es') return 'es';
+    } catch { /* ignore */ }
+  }
+  return 'en';
+}
+
+export function getPrintHistory() {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(PRINT_HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function recordPrintAudit(entry = {}) {
+  const item = {
+    id: entry.id || `pr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: entry.timestamp || new Date().toISOString(),
+    kind: String(entry.kind || 'receipt'),
+    title: String(entry.title || 'Receipt').slice(0, 120),
+    playerName: String(entry.playerName || '').slice(0, 80),
+    amount: String(entry.amount || '').slice(0, 32),
+    templateId: entry.templateId || '',
+    printerName: String(entry.printerName || '').slice(0, 80),
+    host: String(entry.host || '').slice(0, 64),
+    transport: String(entry.transport || ''),
+    ok: entry.ok !== false,
+    isReprint: Boolean(entry.isReprint),
+    error: entry.error ? String(entry.error).slice(0, 160) : '',
+    receiptPayload: entry.receiptPayload && typeof entry.receiptPayload === 'object' ? entry.receiptPayload : null,
+  };
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      const next = [item, ...getPrintHistory()].slice(0, MAX_PRINT_HISTORY);
+      window.localStorage.setItem(PRINT_HISTORY_STORAGE_KEY, JSON.stringify(next));
+    } catch { /* ignore */ }
+  }
+  notifySettingsListeners();
+  return item;
+}
+
+export function clearPrintHistory() {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try { window.localStorage.removeItem(PRINT_HISTORY_STORAGE_KEY); } catch { /* ignore */ }
+  }
+  broadcastPrinterSync('history');
+  notifySettingsListeners();
+}
+
+export function getFailedPrintQueue() {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(FAILED_PRINT_QUEUE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function enqueueFailedPrint(entry = {}) {
+  const item = {
+    id: entry.id || `fp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: entry.timestamp || new Date().toISOString(),
+    title: String(entry.title || 'Receipt').slice(0, 120),
+    playerName: String(entry.playerName || '').slice(0, 80),
+    error: String(entry.error || 'Printer Offline Or Paper Out.').slice(0, 180),
+    role: entry.role || '',
+    receiptPayload: entry.receiptPayload || null,
+    html: typeof entry.html === 'string' ? entry.html.slice(0, 48000) : '',
+  };
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      const next = [item, ...getFailedPrintQueue().filter((x) => x.id !== item.id)].slice(0, MAX_FAILED_PRINT_QUEUE);
+      window.localStorage.setItem(FAILED_PRINT_QUEUE_KEY, JSON.stringify(next));
+    } catch { /* ignore */ }
+  }
+  broadcastPrinterSync('failed-queue');
+  notifySettingsListeners();
+  return item;
+}
+
+export function dismissFailedPrint(id) {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      const next = getFailedPrintQueue().filter((x) => x.id !== id);
+      window.localStorage.setItem(FAILED_PRINT_QUEUE_KEY, JSON.stringify(next));
+    } catch { /* ignore */ }
+  }
+  broadcastPrinterSync('failed-queue');
+  notifySettingsListeners();
+}
+
+export function shouldSuppressDuplicatePrint(dedupeKey, { isReprint = false, nowMs = Date.now() } = {}) {
+  if (isReprint) return false;
+  const key = String(dedupeKey || '').trim();
+  if (!key) return false;
+  for (const [k, ts] of _recentPrintDedupe.entries()) {
+    if (nowMs - ts > PRINT_DEDUPE_WINDOW_MS) {
+      _recentPrintDedupe.delete(k);
+    }
+  }
+  const prev = _recentPrintDedupe.get(key);
+  if (prev && (nowMs - prev) < PRINT_DEDUPE_WINDOW_MS) {
+    return true;
+  }
+  _recentPrintDedupe.set(key, nowMs);
+  return false;
+}
+
+/**
+ * Query live Star TSP100III ASB status (online, paper out, paper low, cover open,
+ * cutter error) via Club Commander Desktop v1.1.6+ `/status` endpoint, with
+ * graceful probe fallback on Desktop v1.1.5.
+ */
+export async function getLanPrinterStatus(hostArg, portArg = 9100) {
+  if (!isDesktopLanPrintingAvailable()) {
+    await probeLocalPrintBridge();
+  }
+  const bridge = getDesktopLanBridge();
+  const saved = getSavedLanPrinter();
+  const host = String(hostArg || _connectedLan?.host || saved?.host || '').trim();
+  const port = Number(portArg || _connectedLan?.port || saved?.port || 9100) || 9100;
+  if (!bridge || !host) {
+    return {
+      ok: false,
+      online: false,
+      statusSupported: false,
+      coverOpen: false,
+      paperOut: false,
+      paperLow: false,
+      cutterError: false,
+      host,
+      port,
+      error: !bridge ? 'Desktop Print Bridge Not Detected.' : 'No Star LAN Printer Configured.',
+    };
+  }
+  try {
+    if (typeof bridge.status === 'function') {
+      const res = await bridge.status(host, port);
+      if (res && typeof res.online === 'boolean') {
+        return {
+          ok: res.ok !== false,
+          online: Boolean(res.online),
+          statusSupported: Boolean(res.statusSupported),
+          coverOpen: Boolean(res.coverOpen),
+          paperOut: Boolean(res.paperOut),
+          paperLow: Boolean(res.paperLow),
+          cutterError: Boolean(res.cutterError),
+          host,
+          port,
+          error: res.error || '',
+        };
+      }
+    }
+    const probe = await bridge.probe(host, port);
+    return {
+      ok: Boolean(probe?.ok),
+      online: Boolean(probe?.reachable),
+      statusSupported: false,
+      coverOpen: false,
+      paperOut: false,
+      paperLow: false,
+      cutterError: false,
+      host,
+      port,
+      error: probe?.reachable ? '' : (probe?.error || 'Printer Offline.'),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      online: false,
+      statusSupported: false,
+      coverOpen: false,
+      paperOut: false,
+      paperLow: false,
+      cutterError: false,
+      host,
+      port,
+      error: err?.message || 'Could Not Query Printer Status.',
+    };
+  }
+}
+
+/**
+ * Send a Star cash drawer DK kick pulse (BEL 0x07) to the configured Star LAN
+ * printer via Club Commander Desktop v1.1.6+ `/kick-drawer` (with raw fallback).
+ */
+export async function kickLanCashDrawer(hostArg, portArg = 9100) {
+  if (!isDesktopLanPrintingAvailable()) {
+    await probeLocalPrintBridge();
+  }
+  const bridge = getDesktopLanBridge();
+  const saved = getSavedLanPrinter();
+  const host = String(hostArg || _connectedLan?.host || saved?.host || '').trim();
+  const port = Number(portArg || _connectedLan?.port || saved?.port || 9100) || 9100;
+  if (!bridge || !host) {
+    return { ok: false, kicked: false, error: 'No Star LAN Printer Connected For Cash Drawer Kick.' };
+  }
+  try {
+    if (typeof bridge.kickDrawer === 'function') {
+      const res = await bridge.kickDrawer(host, port);
+      if (res?.ok && res?.kicked !== false) {
+        return { ok: true, kicked: true, host, port };
+      }
+    }
+    const fallback = await bridge.printRaw(host, port, new Uint8Array([0x07]));
+    return {
+      ok: Boolean(fallback?.ok && fallback?.printed),
+      kicked: Boolean(fallback?.ok && fallback?.printed),
+      host,
+      port,
+      error: fallback?.ok ? '' : (fallback?.error || 'Cash Drawer Kick Failed.'),
+    };
+  } catch (err) {
+    return { ok: false, kicked: false, host, port, error: err?.message || 'Cash Drawer Kick Failed.' };
+  }
 }
 
 /**
@@ -525,18 +1021,40 @@ function formatKeyValueLine(label, value, width = LINE_WIDTH) {
   return `${left.slice(0, maxLeft)} ${right}`;
 }
 
+function sanitizeCanvasText(text) {
+  return String(text ?? '')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\x00-\x1f\x7f]/g, ' ');
+}
+
 function normalizeReceipt(receipt) {
   const r = receipt && typeof receipt === 'object' ? receipt : {};
   return {
     venueName: String(r.venueName ?? r.venue_name ?? '').trim(),
     subtitle: String(r.subtitle ?? '').trim(),
     title: String(r.title ?? '').trim(),
+    eventName: String(r.eventName ?? r.event_name ?? '').trim(),
+    eventSubtitle: String(r.eventSubtitle ?? r.event_subtitle ?? '').trim(),
     centeredName: String(r.centeredName ?? r.centered_name ?? '').trim(),
     qrCode: String(r.qrCode ?? r.qr_code ?? '').trim(),
     qrCaption: String(r.qrCaption ?? r.qr_caption ?? '').trim(),
     lines: Array.isArray(r.lines) ? r.lines.filter((x) => x !== null && x !== undefined) : [],
     highlightBoxes: Array.isArray(r.highlightBoxes) ? r.highlightBoxes.filter(Boolean) : [],
+    alternateCallout: r.alternateCallout && typeof r.alternateCallout === 'object' ? r.alternateCallout : null,
+    totalLabel: String(r.totalLabel ?? 'TOTAL').trim() || 'TOTAL',
     total: r.total !== null && r.total !== undefined ? String(r.total).trim() : '',
+    ticketNumber: String(r.ticketNumber ?? r.ticket_number ?? '').trim(),
+    receivedLines: Array.isArray(r.receivedLines) ? r.receivedLines.filter(Boolean).map((s) => String(s).trim()) : [],
+    mediaRelease: String(r.mediaRelease ?? '').trim(),
+    disclaimer: String(r.disclaimer ?? '').trim(),
+    signatureLine: Boolean(r.signatureLine),
+    copyLabel: String(r.copyLabel ?? r.copy_label ?? '').trim(),
+    isReprint: Boolean(r.isReprint ?? r.is_reprint),
+    templateId: VALID_TOURNAMENT_TEMPLATES.includes(r.templateId) ? r.templateId : '',
+    paperWidth: r.paperWidth === '58mm' || r.paperWidth === '80mm' ? r.paperWidth : '',
+    density: r.density === 'normal' || r.density === 'dark' || r.density === 'extra-dark' ? r.density : '',
     footer: Array.isArray(r.footer)
       ? r.footer.filter(Boolean).map((s) => String(s).trim())
       : (r.footer ? String(r.footer).split('\n').map((s) => s.trim()).filter(Boolean) : []),
@@ -796,6 +1314,13 @@ export function buildEscPosReceipt(receipt = {}) {
   // ESC @ — Initialize printer
   bytes.push(ESC, 0x40);
 
+  if (r.isReprint) {
+    bytes.push(ESC, 0x61, 0x01);
+    bytes.push(ESC, 0x45, 0x01);
+    pushLine(bytes, '*** REPRINT ***');
+    bytes.push(ESC, 0x45, 0x00);
+  }
+
   // Centered bold header
   bytes.push(ESC, 0x61, 0x01); // Align center
   bytes.push(ESC, 0x45, 0x01); // Bold ON
@@ -960,21 +1485,43 @@ const MINI_FONT_5X7 = {
   Z: [31, 1, 2, 4, 8, 16, 31],
 };
 
+function resolveRasterMetrics(r) {
+  const settings = getPosPrintSettings();
+  const paperWidth = r.paperWidth || settings.paperWidth || '80mm';
+  const density = r.density || settings.density || 'normal';
+  const widthDots = paperWidth === '58mm' ? 384 : STAR_RASTER_WIDTH;
+  const rowBytes = widthDots / 8;
+  const lumThreshold = density === 'extra-dark' ? 205 : (density === 'dark' ? 185 : 160);
+  return { paperWidth, density, widthDots, rowBytes, lumThreshold };
+}
+
 function rasterizeReceiptWithCanvas(r) {
   if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+  const { widthDots, rowBytes, lumThreshold, paperWidth } = resolveRasterMetrics(r);
   const canvas = document.createElement('canvas');
-  canvas.width = STAR_RASTER_WIDTH;
+  canvas.width = widthDots;
   const ctx = canvas.getContext ? canvas.getContext('2d') : null;
   if (!ctx || typeof ctx.getImageData !== 'function') return null;
 
-  const PAD_X = 16;
-  const INNER_W = STAR_RASTER_WIDTH - PAD_X * 2;
+  const isNarrow = paperWidth === '58mm';
+  const PAD_X = isNarrow ? 10 : 16;
+  const INNER_W = widthDots - PAD_X * 2;
+  const tpl = r.templateId || '';
+  const isClassic = tpl === 'classic-casino';
+  const isMspt = tpl === 'championship-mspt';
+  const isPro = tpl === 'modern-high-contrast';
+  const FONT_SERIF = ["'Times New Roman'", 'Georgia', 'serif'].join(', ');
+  const FONT_SANS = ['Arial', 'Helvetica', 'sans-serif'].join(', ');
+  const bodyFamily = (isClassic || isMspt) ? FONT_SERIF : FONT_SANS;
+  const scaleFactor = isNarrow ? 0.74 : 1;
+  const sz = (px) => Math.max(12, Math.round(px * scaleFactor));
+
   const ops = [];
   let y = 18;
 
   const pushWrapped = (text, font, lineH, align = 'center') => {
     ctx.font = font;
-    const words = sanitizeAscii(text).trim().split(/\s+/).filter(Boolean);
+    const words = sanitizeCanvasText(text).trim().split(/\s+/).filter(Boolean);
     if (words.length === 0) return;
     let line = '';
     for (const w of words) {
@@ -993,71 +1540,128 @@ function rasterizeReceiptWithCanvas(r) {
     }
   };
 
+  if (r.isReprint) {
+    ops.push({ type: 'banner', text: '*** REPRINT ***', y, height: sz(34), font: `900 ${sz(22)}px ${FONT_SANS}` });
+    y += sz(42);
+  }
+
   if (r.venueName) {
-    pushWrapped(r.venueName.toUpperCase(), '900 34px Arial, Helvetica, sans-serif', 40, 'center');
+    pushWrapped(
+      r.venueName.toUpperCase(),
+      `900 ${sz(isClassic || isMspt ? 32 : 34)}px ${bodyFamily}`,
+      sz(38),
+      'center'
+    );
   }
   if (r.subtitle) {
-    pushWrapped(r.subtitle.toUpperCase(), '600 20px Arial, Helvetica, sans-serif', 26, 'center');
+    pushWrapped(r.subtitle.toUpperCase(), `600 ${sz(19)}px ${bodyFamily}`, sz(24), 'center');
+  }
+  if (isMspt && (r.venueName || r.title)) {
+    y += 4;
+    ops.push({ type: 'double-rule', y });
+    y += 12;
   }
   if (r.title) {
     y += 4;
-    pushWrapped(r.title.toUpperCase(), '800 24px Arial, Helvetica, sans-serif', 30, 'center');
+    if (isPro) {
+      ops.push({
+        type: 'banner',
+        text: sanitizeCanvasText(r.title).toUpperCase(),
+        y,
+        height: sz(40),
+        font: `900 ${sz(23)}px ${FONT_SANS}`,
+      });
+      y += sz(48);
+    } else {
+      pushWrapped(r.title.toUpperCase(), `800 ${sz(24)}px ${bodyFamily}`, sz(30), 'center');
+    }
   }
-  if (r.venueName || r.title) {
+  if (r.eventName) {
+    pushWrapped(r.eventName, `700 ${sz(23)}px ${bodyFamily}`, sz(28), 'center');
+  }
+  if (r.eventSubtitle) {
+    pushWrapped(r.eventSubtitle, `600 ${sz(20)}px ${bodyFamily}`, sz(25), 'center');
+  }
+  if (!isPro && !isMspt && (r.venueName || r.title)) {
     y += 6;
     ops.push({ type: 'rule', y, solid: true });
     y += 14;
+  } else if (isMspt) {
+    y += 4;
   }
 
-  if (r.highlightBoxes.length > 0) {
-    const count = Math.min(r.highlightBoxes.length, 3);
-    const boxW = Math.min(200, Math.floor((INNER_W - (count - 1) * 24) / count));
-    const totalW = count * boxW + (count - 1) * 24;
-    const startX = Math.floor((STAR_RASTER_WIDTH - totalW) / 2);
-    ops.push({
-      type: 'boxes',
-      y,
-      boxes: r.highlightBoxes.slice(0, count),
-      boxW,
-      startX,
-    });
-    y += 112;
-    ops.push({ type: 'rule', y, solid: false });
-    y += 14;
+  const shouldShowBoxesAfterLines = isClassic || isMspt;
+
+  const emitSeatBoxes = () => {
+    if (r.alternateCallout) {
+      y += 6;
+      ops.push({
+        type: 'alternate',
+        label: sanitizeCanvasText(r.alternateCallout.label || 'ALTERNATE'),
+        value: sanitizeCanvasText(r.alternateCallout.value ?? '--'),
+        y,
+        inverted: isPro,
+        fontFamily: bodyFamily,
+      });
+      y += sz(64);
+      return;
+    }
+    if (r.highlightBoxes.length > 0) {
+      const count = Math.min(r.highlightBoxes.length, 3);
+      const gap = isNarrow ? 14 : 24;
+      const boxW = Math.min(isNarrow ? 156 : 208, Math.floor((INNER_W - (count - 1) * gap) / count));
+      const totalW = count * boxW + (count - 1) * gap;
+      const startX = Math.floor((widthDots - totalW) / 2);
+      ops.push({
+        type: 'boxes',
+        y,
+        boxes: r.highlightBoxes.slice(0, count),
+        boxW,
+        gap,
+        startX,
+        invertedHeader: isPro,
+        fontFamily: bodyFamily,
+      });
+      y += sz(114);
+      if (!shouldShowBoxesAfterLines) {
+        ops.push({ type: 'rule', y, solid: false });
+        y += 14;
+      }
+    }
+  };
+
+  if (!shouldShowBoxesAfterLines) {
+    emitSeatBoxes();
   }
 
   if (r.centeredName) {
     y += 4;
-    pushWrapped(r.centeredName.toUpperCase(), '900 32px Arial, Helvetica, sans-serif', 38, 'center');
+    pushWrapped(r.centeredName.toUpperCase(), `900 ${sz(30)}px ${bodyFamily}`, sz(36), 'center');
     y += 6;
   }
 
-  if (r.qrCode) {
+  if (r.qrCode && !shouldShowBoxesAfterLines && !isPro) {
     const qrMatrix = buildQrMatrix(r.qrCode);
     if (qrMatrix) {
-      // Large centered crisp QR code in the middle of the 576-dot (80mm) printout
-      // Target ~340-384 dots (~43-48mm) with full 4-module white quiet zone
       const quietModules = 4;
       const totalModules = qrMatrix.size + quietModules * 2;
-      const modPx = Math.max(4, Math.floor(420 / totalModules));
+      const maxQrPx = isNarrow ? 280 : 420;
+      const modPx = Math.max(3, Math.floor(maxQrPx / totalModules));
       const qrDrawPx = qrMatrix.size * modPx;
       const quietPx = quietModules * modPx;
       const framePx = qrDrawPx + quietPx * 2;
-      const qrX = Math.floor((STAR_RASTER_WIDTH - qrDrawPx) / 2);
+      const qrX = Math.floor((widthDots - qrDrawPx) / 2);
       ops.push({
         type: 'qr',
         matrix: qrMatrix,
         modPx,
         x: qrX,
         y: y + quietPx,
-        frameX: Math.floor((STAR_RASTER_WIDTH - framePx) / 2),
-        frameY: y,
-        framePx,
       });
-      y += framePx + 12;
+      y += framePx + 10;
     }
     if (r.qrCaption) {
-      pushWrapped(r.qrCaption, '800 24px monospace', 30, 'center');
+      pushWrapped(r.qrCaption, `800 ${sz(22)}px monospace`, sz(28), 'center');
       y += 6;
     }
     if (r.lines.length > 0) {
@@ -1068,17 +1672,17 @@ function rasterizeReceiptWithCanvas(r) {
 
   for (const item of r.lines) {
     if (typeof item === 'object') {
-      const label = sanitizeAscii(item.label ?? item.key ?? '').trim();
-      const value = sanitizeAscii(item.value ?? '').trim();
-      ops.push({ type: 'kv', label, value, y });
-      y += 30;
+      const label = sanitizeCanvasText(item.label ?? item.key ?? '').trim();
+      const value = sanitizeCanvasText(item.value ?? '').trim();
+      ops.push({ type: 'kv', label, value, y, bold: Boolean(item.bold), fontFamily: bodyFamily });
+      y += sz(30);
     } else {
-      const txt = sanitizeAscii(item).trim();
+      const txt = sanitizeCanvasText(item).trim();
       if (/^[-=]{6,}$/.test(txt)) {
         ops.push({ type: 'rule', y: y + 6, solid: txt.startsWith('=') });
-        y += 18;
+        y += 16;
       } else {
-        pushWrapped(txt, '600 22px Arial, Helvetica, sans-serif', 28, 'left');
+        pushWrapped(txt, `600 ${sz(22)}px ${bodyFamily}`, sz(28), 'left');
       }
     }
   }
@@ -1086,53 +1690,178 @@ function rasterizeReceiptWithCanvas(r) {
   if (r.total) {
     y += 4;
     ops.push({ type: 'rule', y, solid: true });
-    y += 16;
-    ops.push({ type: 'total', label: 'TOTAL', value: sanitizeAscii(r.total), y });
-    y += 40;
+    y += 14;
+    ops.push({
+      type: 'total',
+      label: sanitizeCanvasText(r.totalLabel || 'TOTAL'),
+      value: sanitizeCanvasText(r.total),
+      y,
+      fontFamily: bodyFamily,
+    });
+    y += sz(40);
+  }
+
+  if (shouldShowBoxesAfterLines) {
+    y += 4;
+    ops.push({ type: 'rule', y, solid: true });
+    y += 14;
+    emitSeatBoxes();
+  }
+
+  if (r.receivedLines.length > 0) {
+    y += 4;
+    ops.push({ type: 'rule', y, solid: true });
+    y += 12;
+    for (const rl of r.receivedLines) {
+      pushWrapped(rl, `600 ${sz(20)}px ${bodyFamily}`, sz(26), 'left');
+    }
+  }
+
+  if (r.ticketNumber) {
+    y += 4;
+    ops.push({ type: 'rule', y, solid: true });
+    y += 10;
+    pushWrapped(r.ticketNumber, `900 ${sz(28)}px ${bodyFamily}`, sz(34), 'center');
+  }
+
+  if (r.qrCode && (shouldShowBoxesAfterLines || isPro)) {
+    const qrMatrix = buildQrMatrix(r.qrCode);
+    if (qrMatrix) {
+      const quietModules = 3;
+      const totalModules = qrMatrix.size + quietModules * 2;
+      const maxQrPx = isNarrow ? 210 : 260;
+      const modPx = Math.max(3, Math.floor(maxQrPx / totalModules));
+      const qrDrawPx = qrMatrix.size * modPx;
+      const quietPx = quietModules * modPx;
+      const framePx = qrDrawPx + quietPx * 2;
+      const qrX = Math.floor((widthDots - qrDrawPx) / 2);
+      ops.push({ type: 'qr', matrix: qrMatrix, modPx, x: qrX, y: y + quietPx });
+      y += framePx + 6;
+    }
+    if (r.qrCaption) {
+      pushWrapped(r.qrCaption, `700 ${sz(16)}px monospace`, sz(20), 'center');
+    }
+  }
+
+  if (r.mediaRelease) {
+    y += 6;
+    ops.push({ type: 'rule', y, solid: true });
+    y += 10;
+    pushWrapped(r.mediaRelease, `400 ${sz(16)}px ${bodyFamily}`, sz(20), 'center');
+  }
+
+  if (r.disclaimer) {
+    y += 4;
+    pushWrapped(r.disclaimer, `400 ${sz(16)}px ${bodyFamily}`, sz(20), 'center');
+  }
+
+  if (r.signatureLine) {
+    y += 28;
+    ops.push({ type: 'rule', y, solid: true });
+    y += 8;
+    pushWrapped('FLOOR / PLAYER INITIALS', `600 ${sz(15)}px ${bodyFamily}`, sz(20), 'center');
+  }
+
+  if (r.copyLabel) {
+    y += 6;
+    pushWrapped(r.copyLabel.toUpperCase(), `800 ${sz(20)}px ${bodyFamily}`, sz(26), 'center');
   }
 
   if (r.footer.length > 0) {
     y += 4;
     ops.push({ type: 'rule', y, solid: false });
-    y += 14;
+    y += 12;
     for (const fl of r.footer) {
-      pushWrapped(fl, '600 20px Arial, Helvetica, sans-serif', 26, 'center');
+      pushWrapped(fl, `600 ${sz(18)}px ${bodyFamily}`, sz(24), 'center');
     }
   }
 
-  y += 40; // Bottom feed margin before partial cut
+  if (r.isReprint) {
+    y += 6;
+    pushWrapped('*** REPRINT ***', `900 ${sz(22)}px ${FONT_SANS}`, sz(28), 'center');
+  }
+
+  y += 40;
   const height = Math.max(80, Math.min(y, 4096));
   canvas.height = height;
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 0, STAR_RASTER_WIDTH, height);
+  ctx.fillRect(0, 0, widthDots, height);
   ctx.fillStyle = '#000000';
   ctx.strokeStyle = '#000000';
   ctx.textBaseline = 'top';
 
   for (const op of ops) {
     if (op.type === 'text') {
+      ctx.fillStyle = '#000000';
       ctx.font = op.font;
       ctx.textAlign = op.align === 'center' ? 'center' : 'left';
-      ctx.fillText(op.text, op.align === 'center' ? STAR_RASTER_WIDTH / 2 : PAD_X, op.y);
+      ctx.fillText(op.text, op.align === 'center' ? widthDots / 2 : PAD_X, op.y);
+    } else if (op.type === 'banner') {
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(PAD_X, op.y, INNER_W, op.height);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = op.font;
+      ctx.textAlign = 'center';
+      ctx.fillText(op.text, widthDots / 2, op.y + Math.floor((op.height - sz(22)) / 2));
+      ctx.fillStyle = '#000000';
+    } else if (op.type === 'double-rule') {
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(PAD_X, op.y);
+      ctx.lineTo(widthDots - PAD_X, op.y);
+      ctx.moveTo(PAD_X, op.y + 5);
+      ctx.lineTo(widthDots - PAD_X, op.y + 5);
+      ctx.stroke();
     } else if (op.type === 'rule') {
       ctx.lineWidth = op.solid ? 3 : 2;
       ctx.setLineDash(op.solid ? [] : [8, 6]);
       ctx.beginPath();
       ctx.moveTo(PAD_X, op.y);
-      ctx.lineTo(STAR_RASTER_WIDTH - PAD_X, op.y);
+      ctx.lineTo(widthDots - PAD_X, op.y);
       ctx.stroke();
       ctx.setLineDash([]);
+    } else if (op.type === 'alternate') {
+      if (op.inverted) {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(PAD_X, op.y, INNER_W, sz(54));
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = `900 ${sz(30)}px ${op.fontFamily}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(`${op.label.toUpperCase()}   ${op.value}`, widthDots / 2, op.y + sz(12));
+        ctx.fillStyle = '#000000';
+      } else {
+        ctx.lineWidth = 3;
+        ctx.strokeRect(PAD_X, op.y, INNER_W, sz(54));
+        ctx.font = `900 ${sz(30)}px ${op.fontFamily}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(`${op.label}   ${op.value}`, widthDots / 2, op.y + sz(12));
+      }
     } else if (op.type === 'boxes') {
       op.boxes.forEach((box, idx) => {
-        const bx = op.startX + idx * (op.boxW + 24);
-        ctx.font = '800 20px Arial, Helvetica, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(sanitizeAscii(box.label || '').toUpperCase(), bx + op.boxW / 2, op.y);
-        ctx.lineWidth = 4;
-        ctx.strokeRect(bx, op.y + 26, op.boxW, 74);
-        ctx.font = '900 50px Arial, Helvetica, sans-serif';
-        ctx.fillText(sanitizeAscii(box.value ?? '--'), bx + op.boxW / 2, op.y + 38);
+        const bx = op.startX + idx * (op.boxW + op.gap);
+        if (op.invertedHeader) {
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(bx, op.y, op.boxW, sz(28));
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = `800 ${sz(18)}px ${FONT_SANS}`;
+          ctx.textAlign = 'center';
+          ctx.fillText(sanitizeCanvasText(box.label || '').toUpperCase(), bx + op.boxW / 2, op.y + sz(5));
+          ctx.fillStyle = '#000000';
+          ctx.lineWidth = 4;
+          ctx.strokeRect(bx, op.y + sz(28), op.boxW, sz(76));
+          ctx.font = `900 ${sz(52)}px ${FONT_SANS}`;
+          ctx.fillText(sanitizeCanvasText(box.value ?? '--'), bx + op.boxW / 2, op.y + sz(40));
+        } else {
+          ctx.fillStyle = '#000000';
+          ctx.font = `800 ${sz(20)}px ${op.fontFamily}`;
+          ctx.textAlign = 'center';
+          ctx.fillText(sanitizeCanvasText(box.label || ''), bx + op.boxW / 2, op.y);
+          ctx.lineWidth = 4;
+          ctx.strokeRect(bx, op.y + sz(26), op.boxW, sz(74));
+          ctx.font = `900 ${sz(50)}px ${op.fontFamily}`;
+          ctx.fillText(sanitizeCanvasText(box.value ?? '--'), bx + op.boxW / 2, op.y + sz(38));
+        }
       });
     } else if (op.type === 'qr') {
       const { matrix, modPx, x, y: qy } = op;
@@ -1145,53 +1874,68 @@ function rasterizeReceiptWithCanvas(r) {
         }
       }
     } else if (op.type === 'kv') {
-      ctx.font = '600 22px Arial, Helvetica, sans-serif';
+      ctx.fillStyle = '#000000';
+      ctx.font = `${op.bold ? 800 : 600} ${sz(22)}px ${op.fontFamily}`;
       ctx.textAlign = 'left';
       ctx.fillText(op.label, PAD_X, op.y);
-      ctx.font = '800 22px Arial, Helvetica, sans-serif';
+      ctx.font = `800 ${sz(22)}px ${op.fontFamily}`;
       ctx.textAlign = 'right';
-      ctx.fillText(op.value, STAR_RASTER_WIDTH - PAD_X, op.y);
+      ctx.fillText(op.value, widthDots - PAD_X, op.y);
     } else if (op.type === 'total') {
-      ctx.font = '900 30px Arial, Helvetica, sans-serif';
+      ctx.fillStyle = '#000000';
+      ctx.font = `900 ${sz(26)}px ${op.fontFamily}`;
       ctx.textAlign = 'left';
       ctx.fillText(op.label, PAD_X, op.y);
       ctx.textAlign = 'right';
-      ctx.fillText(op.value, STAR_RASTER_WIDTH - PAD_X, op.y);
+      ctx.fillText(op.value, widthDots - PAD_X, op.y);
     }
   }
 
-  const img = ctx.getImageData(0, 0, STAR_RASTER_WIDTH, height).data;
+  const img = ctx.getImageData(0, 0, widthDots, height).data;
   const rows = [];
   for (let rowY = 0; rowY < height; rowY++) {
-    const rowBytes = new Uint8Array(STAR_ROW_BYTES);
-    const rowOffset = rowY * STAR_RASTER_WIDTH * 4;
-    for (let x = 0; x < STAR_RASTER_WIDTH; x++) {
+    const rowBytesBuf = new Uint8Array(rowBytes);
+    const rowOffset = rowY * widthDots * 4;
+    for (let x = 0; x < widthDots; x++) {
       const p = rowOffset + x * 4;
       const lum = (img[p] * 77 + img[p + 1] * 150 + img[p + 2] * 29) >> 8;
-      if (lum < 160) {
-        rowBytes[x >> 3] |= 0x80 >> (x & 7);
+      if (lum < lumThreshold) {
+        rowBytesBuf[x >> 3] |= 0x80 >> (x & 7);
       }
     }
-    rows.push(rowBytes);
+    rows.push(rowBytesBuf);
   }
-  return rows;
+  return { rows, rowBytes };
 }
 
 function rasterizeReceiptPureJs(r) {
+  const { widthDots, rowBytes, paperWidth } = resolveRasterMetrics(r);
+  const maxCols = paperWidth === '58mm' ? 24 : 36;
   const textLines = [];
-  if (r.venueName) textLines.push({ text: r.venueName.toUpperCase(), scale: 3, center: true });
+  if (r.isReprint) textLines.push({ text: '*** REPRINT ***', scale: 2, center: true, inverted: true });
+  if (r.venueName) textLines.push({ text: r.venueName.toUpperCase(), scale: paperWidth === '58mm' ? 2 : 3, center: true });
   if (r.subtitle) textLines.push({ text: r.subtitle.toUpperCase(), scale: 2, center: true });
-  if (r.title) textLines.push({ text: r.title.toUpperCase(), scale: 2, center: true });
+  if (r.title) textLines.push({ text: r.title.toUpperCase(), scale: 2, center: true, inverted: r.templateId === 'modern-high-contrast' });
+  if (r.eventName) textLines.push({ text: r.eventName, scale: 2, center: true });
+  if (r.eventSubtitle) textLines.push({ text: r.eventSubtitle, scale: 2, center: true });
   if (r.venueName || r.title) textLines.push({ rule: true });
-  if (r.highlightBoxes.length > 0) {
+  if (r.alternateCallout) {
+    textLines.push({
+      text: `${sanitizeAscii(r.alternateCallout.label || 'ALTERNATE').toUpperCase()} ${sanitizeAscii(r.alternateCallout.value ?? '--')}`,
+      scale: paperWidth === '58mm' ? 2 : 3,
+      center: true,
+      inverted: r.templateId === 'modern-high-contrast',
+    });
+    textLines.push({ rule: true });
+  } else if (r.highlightBoxes.length > 0) {
     const line = r.highlightBoxes
       .map((b) => `${sanitizeAscii(b.label || '').toUpperCase()} ${sanitizeAscii(b.value ?? '--')}`)
       .join('  ');
-    textLines.push({ text: line, scale: 3, center: true });
+    textLines.push({ text: line, scale: paperWidth === '58mm' ? 2 : 3, center: true });
     textLines.push({ rule: true });
   }
   if (r.centeredName) {
-    textLines.push({ text: r.centeredName.toUpperCase(), scale: 3, center: true });
+    textLines.push({ text: r.centeredName.toUpperCase(), scale: paperWidth === '58mm' ? 2 : 3, center: true });
   }
   if (r.qrCode) {
     const qrMatrix = buildQrMatrix(r.qrCode);
@@ -1205,14 +1949,25 @@ function rasterizeReceiptPureJs(r) {
   }
   for (const item of r.lines) {
     if (typeof item === 'object') {
-      textLines.push({ text: formatKeyValueLine(item.label ?? item.key ?? '', item.value ?? '', 36), scale: 2, center: false });
+      textLines.push({ text: formatKeyValueLine(item.label ?? item.key ?? '', item.value ?? '', maxCols), scale: 2, center: false });
     } else {
       textLines.push({ text: sanitizeAscii(item), scale: 2, center: false });
     }
   }
   if (r.total) {
     textLines.push({ rule: true });
-    textLines.push({ text: formatKeyValueLine('TOTAL', r.total, 36), scale: 2, center: false });
+    textLines.push({ text: formatKeyValueLine(r.totalLabel || 'TOTAL', r.total, maxCols), scale: 2, center: false });
+  }
+  if (r.receivedLines.length > 0) {
+    textLines.push({ rule: true });
+    for (const rl of r.receivedLines) textLines.push({ text: rl, scale: 2, center: false });
+  }
+  if (r.ticketNumber) {
+    textLines.push({ rule: true });
+    textLines.push({ text: r.ticketNumber, scale: 2, center: true });
+  }
+  if (r.copyLabel) {
+    textLines.push({ text: r.copyLabel.toUpperCase(), scale: 2, center: true });
   }
   if (r.footer.length > 0) {
     textLines.push({ rule: true });
@@ -1223,7 +1978,7 @@ function rasterizeReceiptPureJs(r) {
 
   const rows = [];
   const pushBlank = (n) => {
-    for (let i = 0; i < n; i++) rows.push(new Uint8Array(STAR_ROW_BYTES));
+    for (let i = 0; i < n; i++) rows.push(new Uint8Array(rowBytes));
   };
 
   pushBlank(12);
@@ -1231,33 +1986,34 @@ function rasterizeReceiptPureJs(r) {
     if (entry.qrMatrix) {
       const m = entry.qrMatrix;
       const quietModules = 4;
-      const modPx = Math.max(4, Math.floor(420 / (m.size + quietModules * 2)));
+      const maxQrPx = paperWidth === '58mm' ? 280 : 420;
+      const modPx = Math.max(3, Math.floor(maxQrPx / (m.size + quietModules * 2)));
       const qrDrawPx = m.size * modPx;
-      const startX = Math.floor((STAR_RASTER_WIDTH - qrDrawPx) / 2);
+      const startX = Math.floor((widthDots - qrDrawPx) / 2);
       pushBlank(quietModules * modPx);
       for (let my = 0; my < m.size; my++) {
-        const rowBytes = new Uint8Array(STAR_ROW_BYTES);
+        const rowBytesBuf = new Uint8Array(rowBytes);
         for (let mx = 0; mx < m.size; mx++) {
           if (m.data[my * m.size + mx]) {
             const px0 = startX + mx * modPx;
             for (let dx = 0; dx < modPx; dx++) {
               const px = px0 + dx;
-              if (px >= 0 && px < STAR_RASTER_WIDTH) {
-                rowBytes[px >> 3] |= 0x80 >> (px & 7);
+              if (px >= 0 && px < widthDots) {
+                rowBytesBuf[px >> 3] |= 0x80 >> (px & 7);
               }
             }
           }
         }
         for (let dy = 0; dy < modPx; dy++) {
-          rows.push(rowBytes);
+          rows.push(rowBytesBuf);
         }
       }
       pushBlank(quietModules * modPx);
       continue;
     }
     if (entry.rule) {
-      const ruleRow = new Uint8Array(STAR_ROW_BYTES);
-      for (let x = 16; x < STAR_RASTER_WIDTH - 16; x++) {
+      const ruleRow = new Uint8Array(rowBytes);
+      for (let x = 12; x < widthDots - 12; x++) {
         ruleRow[x >> 3] |= 0x80 >> (x & 7);
       }
       rows.push(ruleRow, ruleRow);
@@ -1267,13 +2023,21 @@ function rasterizeReceiptPureJs(r) {
     const scale = entry.scale || 2;
     const str = sanitizeAscii(entry.text).toUpperCase();
     const charW = 6 * scale;
-    const maxChars = Math.max(1, Math.floor((STAR_RASTER_WIDTH - 32) / charW));
+    const maxChars = Math.max(1, Math.floor((widthDots - 24) / charW));
     const clipped = str.slice(0, maxChars);
     const totalPx = clipped.length * charW;
-    const startX = entry.center ? Math.max(16, Math.floor((STAR_RASTER_WIDTH - totalPx) / 2)) : 16;
+    const startX = entry.center ? Math.max(12, Math.floor((widthDots - totalPx) / 2)) : 12;
 
+    if (entry.inverted) {
+      const padBar = new Uint8Array(rowBytes);
+      for (let x = 12; x < widthDots - 12; x++) padBar[x >> 3] |= 0x80 >> (x & 7);
+      rows.push(padBar, padBar, padBar, padBar);
+    }
     for (let gy = 0; gy < 7; gy++) {
-      const rowBytes = new Uint8Array(STAR_ROW_BYTES);
+      const rowBytesBuf = new Uint8Array(rowBytes);
+      if (entry.inverted) {
+        for (let x = 12; x < widthDots - 12; x++) rowBytesBuf[x >> 3] |= 0x80 >> (x & 7);
+      }
       for (let ci = 0; ci < clipped.length; ci++) {
         const glyph = MINI_FONT_5X7[clipped[ci]] || MINI_FONT_5X7[' '];
         const bits = glyph[gy] || 0;
@@ -1282,42 +2046,44 @@ function rasterizeReceiptPureJs(r) {
           if (bits & (1 << (4 - bx))) {
             for (let sx = 0; sx < scale; sx++) {
               const px = gx0 + bx * scale + sx;
-              if (px >= 0 && px < STAR_RASTER_WIDTH) {
-                rowBytes[px >> 3] |= 0x80 >> (px & 7);
+              if (px >= 0 && px < widthDots) {
+                if (entry.inverted) {
+                  rowBytesBuf[px >> 3] &= ~(0x80 >> (px & 7));
+                } else {
+                  rowBytesBuf[px >> 3] |= 0x80 >> (px & 7);
+                }
               }
             }
           }
         }
       }
       for (let sy = 0; sy < scale; sy++) {
-        rows.push(rowBytes);
+        rows.push(rowBytesBuf);
       }
+    }
+    if (entry.inverted) {
+      const padBar = new Uint8Array(rowBytes);
+      for (let x = 12; x < widthDots - 12; x++) padBar[x >> 3] |= 0x80 >> (x & 7);
+      rows.push(padBar, padBar, padBar, padBar);
     }
     pushBlank(6);
   }
   pushBlank(24);
-  return rows;
+  return { rows, rowBytes };
 }
 
 /**
  * Encode a structured receipt into native Star Graphic Mode (Star Raster) bytes
- * for the Star Micronics TSP100III / TSP143IIIU (576 dots / 72 bytes per row).
- *
- * Wire sequence:
- *  - 1B 2A 72 52          (ESC * r R : Initialize raster mode)
- *  - 1B 2A 72 41          (ESC * r A : Enter raster mode)
- *  - 1B 2A 72 50 30 00    (ESC * r P 0 NUL : Continuous page length)
- *  - 1B 2A 72 45 31 33 00 (ESC * r E 13 NUL : EOT partial cut)
- *  - [62 48 00 <72 bytes>] per dot row (b nL=72 nH=0 data)
- *  - 1B 0C 04             (ESC FF EOT : Flush & execute partial cut)
- *  - 1B 2A 72 42          (ESC * r B : Quit raster mode)
+ * for the Star Micronics TSP100III / TSP143III (576 dots / 72 bytes for 80mm,
+ * or 384 dots / 48 bytes for 58mm).
  *
  * @param {object} receipt
  * @returns {Uint8Array}
  */
 export function buildStarGraphicReceipt(receipt = {}) {
   const r = normalizeReceipt(receipt);
-  const rows = rasterizeReceiptWithCanvas(r) || rasterizeReceiptPureJs(r);
+  const rendered = rasterizeReceiptWithCanvas(r) || rasterizeReceiptPureJs(r);
+  const { rows, rowBytes } = rendered;
 
   const header = [
     ESC, 0x2a, 0x72, 0x52,                   // ESC * r R (Initialize raster mode)
@@ -1330,7 +2096,7 @@ export function buildStarGraphicReceipt(receipt = {}) {
     ESC, 0x2a, 0x72, 0x42,                   // ESC * r B (Quit raster mode)
   ];
 
-  const rowStride = 3 + STAR_ROW_BYTES;
+  const rowStride = 3 + rowBytes;
   const totalLen = header.length + rows.length * rowStride + trailer.length;
   const out = new Uint8Array(totalLen);
   let offset = 0;
@@ -1340,10 +2106,10 @@ export function buildStarGraphicReceipt(receipt = {}) {
 
   for (let i = 0; i < rows.length; i++) {
     out[offset++] = 0x62; // 'b' transfer raster data w/ auto line feed
-    out[offset++] = STAR_ROW_BYTES & 0xff; // 0x48 (72)
-    out[offset++] = (STAR_ROW_BYTES >> 8) & 0xff; // 0x00
+    out[offset++] = rowBytes & 0xff;
+    out[offset++] = (rowBytes >> 8) & 0xff;
     out.set(rows[i], offset);
-    offset += STAR_ROW_BYTES;
+    offset += rowBytes;
   }
 
   out.set(trailer, offset);
@@ -1455,6 +2221,7 @@ export function getConnectedPrinterInfo() {
  */
 export function subscribeThermalPrinter(listener) {
   if (typeof listener !== 'function') return () => {};
+  bindCrossTabSyncListeners();
   _listeners.add(listener);
   return () => { _listeners.delete(listener); };
 }
@@ -1584,7 +2351,9 @@ function activateLanPrinter(info) {
   _connectedInfo = info;
   saveLanPrinterConfig(info);
   savePrinterInfo(info);
+  broadcastPrinterSync('lan-printer');
   notifyListeners();
+  notifySettingsListeners();
   return {
     connected: true,
     transport: 'lan',
@@ -1616,8 +2385,12 @@ export async function discoverLanPrinters(options = {}) {
     const extraSubnets = Array.isArray(options?.extraSubnets)
       ? options.extraSubnets.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 4)
       : [];
-    const res = extraSubnets.length > 0
-      ? await bridge.discover({ extraSubnets })
+    const payload = {
+      ...(extraSubnets.length > 0 ? { extraSubnets } : {}),
+      ...(options?.fastStarOnly ? { fastStarOnly: true } : {}),
+    };
+    const res = Object.keys(payload).length > 0
+      ? await bridge.discover(payload)
       : await bridge.discover();
     const rawList = Array.isArray(res?.printers) ? res.printers : [];
     const printers = rawList
@@ -1739,7 +2512,9 @@ export async function disconnectThermalPrinter(options = {}) {
     } catch { /* ignore */ }
   }
 
+  broadcastPrinterSync('disconnect');
   notifyListeners();
+  notifySettingsListeners();
 }
 
 /**
@@ -2009,37 +2784,84 @@ export async function connectThermalPrinter(options = {}) {
 
 /* ─── Direct Print Execution (Star Graphic Mode + ESC/POS) ──────────────── */
 
-async function writeBytesToConnectedPrinter(bytes) {
+async function writeBytesToConnectedPrinter(bytes, options = {}) {
+  const openDrawer = Boolean(options?.openDrawer);
+  const roleHost = options?.role ? sanitizeRoleHost(getPosPrintSettings().rolePrinters?.[options.role]) : '';
+  const bridge = getDesktopLanBridge();
+
+  // Multi-desk role printer override (e.g., dedicated Cage or Tournament Desk Star printer)
+  if (roleHost && bridge) {
+    const res = await bridge.printRaw(roleHost, 9100, bytes, { openDrawer });
+    if (res?.ok && res?.printed) {
+      return {
+        bytesWritten: Number(res.bytesWritten) || bytes.length,
+        transport: 'lan',
+        host: roleHost,
+        port: 9100,
+      };
+    }
+    throw new Error(res?.error || `Desk Printer Print Failed (${roleHost}:9100).`);
+  }
+
   if (_connectedLan && _connectedLan.host) {
-    const bridge = getDesktopLanBridge();
     if (!bridge) {
       throw new Error('Desktop LAN Printer Bridge Unavailable.');
     }
-    const res = await bridge.printRaw(_connectedLan.host, _connectedLan.port, bytes);
-    if (!res || !res.ok || !res.printed) {
-      throw new Error(res?.error || `LAN Print Failed (${_connectedLan.host}:${_connectedLan.port}).`);
+    const res = await bridge.printRaw(_connectedLan.host, _connectedLan.port, bytes, { openDrawer });
+    if (res && res.ok && res.printed) {
+      return {
+        bytesWritten: Number(res.bytesWritten) || bytes.length,
+        transport: 'lan',
+        host: _connectedLan.host,
+        port: _connectedLan.port,
+      };
     }
-    return { bytesWritten: Number(res.bytesWritten) || bytes.length, transport: 'lan' };
+
+    // Mid-shift DHCP IP auto-heal: if the Star TSP100III got a new router IP
+    // mid-shift, run one quick Star discovery and retry this receipt once.
+    if (!options._dhcpRetryAttempted) {
+      const scan = await discoverLanPrinters({ fastStarOnly: true }).catch(() => null);
+      const relocatedStar = Array.isArray(scan?.printers)
+        ? scan.printers.find((p) => p.isStarTsp100 && p.isThermalReceiptPrinter !== false)
+        : null;
+      if (relocatedStar && relocatedStar.host) {
+        activateLanPrinter(relocatedStar);
+        const retryRes = await bridge.printRaw(relocatedStar.host, relocatedStar.port || 9100, bytes, { openDrawer });
+        if (retryRes && retryRes.ok && retryRes.printed) {
+          return {
+            bytesWritten: Number(retryRes.bytesWritten) || bytes.length,
+            transport: 'lan',
+            host: relocatedStar.host,
+            port: relocatedStar.port || 9100,
+            dhcpAutoHealed: true,
+          };
+        }
+      }
+    }
+
+    throw new Error(res?.error || `LAN Print Failed (${_connectedLan.host}:${_connectedLan.port}).`);
   }
 
   if (_connectedUsb && _connectedUsb.device && _connectedUsb.device.opened) {
     const { device, endpointNumber } = _connectedUsb;
-    for (let offset = 0; offset < bytes.length; offset += USB_CHUNK_SIZE) {
-      const chunk = bytes.subarray(offset, Math.min(offset + USB_CHUNK_SIZE, bytes.length));
+    const usbPayload = openDrawer ? new Uint8Array([...bytes, 0x07]) : bytes;
+    for (let offset = 0; offset < usbPayload.length; offset += USB_CHUNK_SIZE) {
+      const chunk = usbPayload.subarray(offset, Math.min(offset + USB_CHUNK_SIZE, usbPayload.length));
       const res = await device.transferOut(endpointNumber, chunk);
       if (res && res.status && res.status !== 'ok') {
         throw new Error(`USB Transfer Failed (${res.status}).`);
       }
     }
-    return { bytesWritten: bytes.length, transport: 'usb' };
+    return { bytesWritten: usbPayload.length, transport: 'usb' };
   }
 
   if (_connectedPort && _connectedPort.writable) {
     let writer = null;
     try {
+      const serialPayload = openDrawer ? new Uint8Array([...bytes, 0x07]) : bytes;
       writer = _connectedPort.writable.getWriter();
-      await writer.write(bytes);
-      return { bytesWritten: bytes.length, transport: 'serial' };
+      await writer.write(serialPayload);
+      return { bytesWritten: serialPayload.length, transport: 'serial' };
     } finally {
       if (writer) {
         try { writer.releaseLock(); } catch { /* ignore */ }
@@ -2052,63 +2874,87 @@ async function writeBytesToConnectedPrinter(bytes) {
 
 /**
  * Write a receipt directly to the connected thermal printer (Star TSP100III over
- * WebUSB Star Graphic Mode, or ESC/POS over WebUSB/WebSerial).
+ * Router LAN / WebUSB Star Graphic Mode, or ESC/POS over LAN/WebUSB/WebSerial).
  *
- * Automatically attempts silent reconnect if a printer was previously paired.
- * Accepts either a structured receipt object OR a Uint8Array from buildEscPosReceipt().
- * Returns `{ printed: false, fallback: true }` when no direct printer is available
- * so callers seamlessly fall back to browser auto-print.
+ * Automatically attempts silent reconnect, supports mid-shift DHCP auto-heal,
+ * multi-desk role routing, cash drawer DK kick, and 5-second dedupe protection.
  *
  * @param {Uint8Array|object} receipt
- * @returns {Promise<{ printed: boolean, fallback: boolean, bytesWritten?: number, printer?: object, protocol?: string, transport?: string, error?: string }>}
+ * @param {object} [options]
  */
-export async function printEscPosReceipt(receipt) {
-  if (!isThermalPrinterConnected()) {
+export async function printEscPosReceipt(receipt, options = {}) {
+  const dedupeKey = options?.dedupeKey || (receipt && typeof receipt === 'object' ? receipt.dedupeKey : '');
+  const isReprint = Boolean(options?.isReprint || (receipt && typeof receipt === 'object' && receipt.isReprint));
+  if (dedupeKey && shouldSuppressDuplicatePrint(dedupeKey, { isReprint })) {
+    return {
+      printed: true,
+      fallback: false,
+      deduplicated: true,
+      bytesWritten: 0,
+      printer: _connectedInfo,
+    };
+  }
+
+  const roleHost = options?.role ? sanitizeRoleHost(getPosPrintSettings().rolePrinters?.[options.role]) : '';
+  if (!roleHost && !isThermalPrinterConnected()) {
     await tryReconnectThermalPrinter();
   }
-  if (!isThermalPrinterConnected()) {
+  if (!roleHost && !isThermalPrinterConnected()) {
     return { printed: false, fallback: true };
   }
 
-  const info = _connectedInfo || {
-    protocol: 'escpos',
-    transport: _connectedLan ? 'lan' : (_connectedUsb ? 'usb' : 'serial'),
-  };
+  const info = roleHost
+    ? normalizeLanPrinterInfo({ host: roleHost, port: 9100, isStarTsp100: true, protocol: 'star-graphic' }, roleHost, 9100)
+    : (_connectedInfo || {
+        protocol: 'escpos',
+        transport: _connectedLan ? 'lan' : (_connectedUsb ? 'usb' : 'serial'),
+      });
   let bytes;
 
   if (info.protocol === 'star-graphic') {
     if (receipt instanceof Uint8Array) {
       const original = _escposPayloads.get(receipt) || extractFallbackReceiptFromEscPos(receipt);
-      bytes = buildStarGraphicReceipt(original);
+      bytes = buildStarGraphicReceipt(isReprint ? { ...original, isReprint: true } : original);
     } else {
-      bytes = buildStarGraphicReceipt(receipt && typeof receipt === 'object' ? receipt : {});
+      const obj = receipt && typeof receipt === 'object' ? receipt : {};
+      bytes = buildStarGraphicReceipt(isReprint ? { ...obj, isReprint: true } : obj);
     }
   } else {
-    bytes = receipt instanceof Uint8Array
-      ? receipt
-      : buildEscPosReceipt(receipt && typeof receipt === 'object' ? receipt : {});
+    if (receipt instanceof Uint8Array) {
+      bytes = receipt;
+    } else {
+      const obj = receipt && typeof receipt === 'object' ? receipt : {};
+      bytes = buildEscPosReceipt(isReprint ? { ...obj, isReprint: true } : obj);
+    }
   }
 
-  // Serialize writes so multi-copy tournament receipts never interleave USB transfers
-  const runWrite = _writeQueue.then(() => writeBytesToConnectedPrinter(bytes));
+  // Serialize writes so multi-copy tournament receipts never interleave transfers
+  const runWrite = _writeQueue.then(() => writeBytesToConnectedPrinter(bytes, {
+    openDrawer: Boolean(options?.openDrawer),
+    role: options?.role || '',
+  }));
   _writeQueue = runWrite.catch(() => {});
 
   try {
     const written = await runWrite;
+    const effectivePrinter = written.dhcpAutoHealed && _connectedInfo ? _connectedInfo : info;
     return {
       printed: true,
       fallback: false,
       bytesWritten: written.bytesWritten,
       transport: written.transport,
-      protocol: info.protocol,
-      printer: info,
+      protocol: effectivePrinter.protocol,
+      printer: effectivePrinter,
+      dhcpAutoHealed: Boolean(written.dhcpAutoHealed),
     };
   } catch (err) {
-    _connectedLan = null;
-    _connectedUsb = null;
-    _connectedPort = null;
-    _connectedInfo = null;
-    notifyListeners();
+    if (!roleHost) {
+      _connectedLan = null;
+      _connectedUsb = null;
+      _connectedPort = null;
+      _connectedInfo = null;
+      notifyListeners();
+    }
     return {
       printed: false,
       fallback: true,
@@ -2122,23 +2968,42 @@ export async function printEscPosReceipt(receipt) {
  * Star TSP100III or ESC/POS thermal printer (one partial cut per receipt copy).
  *
  * @param {Array<object>} receipts
- * @returns {Promise<{ printed: boolean, fallback: boolean, count?: number, bytesWritten?: number, printer?: object, error?: string }>}
+ * @param {object} [options]
  */
-export async function printReceiptsDirect(receipts) {
+export async function printReceiptsDirect(receipts, options = {}) {
   const list = Array.isArray(receipts) ? receipts.filter(Boolean) : [receipts].filter(Boolean);
   if (list.length === 0) return { printed: false, fallback: true };
 
-  if (!isThermalPrinterConnected()) {
+  if (options?.dedupeKey && shouldSuppressDuplicatePrint(options.dedupeKey, { isReprint: Boolean(options?.isReprint) })) {
+    return {
+      printed: true,
+      fallback: false,
+      deduplicated: true,
+      count: 0,
+      bytesWritten: 0,
+      printer: _connectedInfo,
+    };
+  }
+
+  const roleHost = options?.role ? sanitizeRoleHost(getPosPrintSettings().rolePrinters?.[options.role]) : '';
+  if (!roleHost && !isThermalPrinterConnected()) {
     await tryReconnectThermalPrinter();
   }
-  if (!isThermalPrinterConnected()) {
+  if (!roleHost && !isThermalPrinterConnected()) {
     return { printed: false, fallback: true };
   }
 
   let totalBytes = 0;
   let lastResult = null;
-  for (const item of list) {
-    const res = await printEscPosReceipt(item);
+  for (let idx = 0; idx < list.length; idx++) {
+    const item = list[idx];
+    const isLast = idx === list.length - 1;
+    const res = await printEscPosReceipt(item, {
+      isReprint: Boolean(options?.isReprint || item?.isReprint),
+      role: options?.role || '',
+      // Fire cash drawer kick pulse once at the end of the final receipt copy
+      openDrawer: Boolean(options?.openDrawer && isLast),
+    });
     if (!res.printed) {
       return res;
     }
@@ -2154,5 +3019,6 @@ export async function printReceiptsDirect(receipts) {
     printer: lastResult?.printer || _connectedInfo,
     protocol: lastResult?.protocol,
     transport: lastResult?.transport,
+    dhcpAutoHealed: Boolean(lastResult?.dhcpAutoHealed),
   };
 }

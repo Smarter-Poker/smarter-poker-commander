@@ -278,11 +278,11 @@
     color: var(--sd-text) !important;
   }
 
-  /* Keep primary cobalt & selected keys crisp white text */
+  /* Keep primary cobalt & selected keys crisp white text (preserve red danger controls) */
   html[data-sd-theme="light"] .cmd-sd :is(button, a, [role="button"], [role="tab"]):is(
     .bg-\[\#0C55C0\], .bg-\[\#1054AE\], .cmd-btn-primary, .sd-primary,
     [data-variant="primary"], [aria-selected="true"], [aria-pressed="true"], [aria-current="page"]
-  ):not(:where([data-artwork="approved-global-header"] *, [data-cobalt-global-header] *, [aria-label="Mobile Commander Navigation"] *, [data-player-kiosk] *, .cmd-satin-switch, [data-variant="card"])) {
+  ):not(:where([data-artwork="approved-global-header"] *, [data-cobalt-global-header] *, [aria-label="Mobile Commander Navigation"] *, [data-player-kiosk] *, .cmd-satin-switch, [data-variant="card"], [data-variant="danger"], [data-tone="danger"])) {
     border-color: #1054ae;
     background-color: #1054ae;
     background-image: var(--sd-cobalt);
@@ -530,15 +530,16 @@
   ):not(:where(.cmd-sd-header *, header.approved-global-header *, .bg-\[\#0C55C0\] *, [data-dark-surface], [data-dark-surface] *, [data-floor-table-face], [data-floor-table-face] *, .ca-seat-box, .ca-seat-box *, [data-player-kiosk], [data-player-kiosk] *, [data-camera-scanner], [data-camera-scanner] *, button[aria-pressed="true"], button[aria-selected="true"])) {
     background-color: #f6fafe;
   }
-  /* Dark maroon alert/error boxes -> accessible soft rose tint on frost */
+  /* Dark maroon alert/error & kill-switch boxes -> high-contrast soft rose tint on frost */
   html[data-sd-theme="light"] .cmd-sd :is(
     .bg-\[\#2A0A0A\], [class*="bg-[#2A0A0A]/"],
     [style*="background:#2A0A0A" i], [style*="background: #2A0A0A" i],
     [style*="background-color:#2A0A0A" i], [style*="background-color: #2A0A0A" i],
     [style*="background: rgb(42, 10, 10)"], [style*="background-color: rgb(42, 10, 10)"]
-  ):not(:where(.cmd-sd-header *, header.approved-global-header *, [data-dark-surface], [data-dark-surface] *, [data-player-kiosk], [data-player-kiosk] *)) {
+  ):not(:where(.cmd-sd-header *, header.approved-global-header *, [data-dark-surface], [data-dark-surface] *, [data-player-kiosk], [data-player-kiosk] *, [data-tv-emergency], [data-tv-emergency] *)) {
     background-color: #fff1f2 !important;
-    border-color: #e2a3ab !important;
+    border-color: #dc2626 !important;
+    color: #7f1d1d;
   }
   /* Inline dark panel, badge & page root backgrounds */
   html[data-sd-theme="light"] .cmd-sd :is(div, section, article, main, form, aside, header, footer, nav, ul, li, span, p, td, th, details, summary):is(
@@ -763,6 +764,24 @@
   )) {
     color: var(--sd-silver) !important;
   }
+  /* Pastel crimson alert text -> deep WCAG AA danger ink on light surfaces */
+  html[data-sd-theme="light"] .cmd-sd :is(
+    .text-\[\#FCA5A5\],
+    [style*="color:#FCA5A5" i], [style*="color: #FCA5A5" i],
+    [style*="color: rgb(252, 165, 165)"]
+  ):not(:where(
+    .cmd-sd-header, .cmd-sd-header *,
+    header.approved-global-header, header.approved-global-header *,
+    [data-dark-surface], [data-dark-surface] *,
+    [data-tv-emergency], [data-tv-emergency] *,
+    [data-variant="danger"], [data-variant="danger"] *,
+    .bg-\[\#EF4444\], .bg-\[\#EF4444\] *,
+    .bg-\[\#DC2626\], .bg-\[\#DC2626\] *,
+    .bg-red-600, .bg-red-600 *,
+    .bg-red-700, .bg-red-700 *
+  )) {
+    color: var(--sd-danger-ink) !important;
+  }
 
   /* CommanderLayout styled-jsx hamburger drawer Light Mode parity (matches StandaloneGlobalHeader) */
   html[data-sd-theme="light"] .cmd-sd .cmd-menu-panel {
@@ -934,6 +953,10 @@
   }
 
   /* Light Mode TV display opt-in (only when venue display_theme="light" or ?theme=light) */
+  html[data-sd-theme="light"] .commander-public-screen > .bg-black,
+  html[data-sd-theme="light"] .commander-public-screen > [data-tv-orientation] > .bg-black,
+  html[data-sd-theme="light"] .commander-public-screen [data-tv-stage-canvas] > .bg-black,
+  html[data-sd-theme="light"] .commander-public-screen [data-tv-stage-canvas] > [data-tv-orientation] > .bg-black,
   html[data-sd-theme="light"] .commander-public-screen .bg-black:not(:where([data-dark-surface], [data-dark-surface] *, [data-player-kiosk], [data-player-kiosk] *, [data-camera-scanner], [data-camera-scanner] *)) {
     background-color: var(--sd-ink);
     background-image: linear-gradient(180deg, #f0f5fb 0%, #e4ecf5 100%);

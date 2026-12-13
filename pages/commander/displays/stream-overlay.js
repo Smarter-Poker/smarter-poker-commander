@@ -27,6 +27,12 @@ import { apiData, asArray, asObject, asNumber } from '../../../src/lib/commander
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { AUTO_DETECT_RETRY_MS, pickOverlayTournament } from '../../../src/lib/commander/streamSettings';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
+import {
+  formatPublicPlayerAlias,
+  formatCashFeatureTableSummary,
+} from '../../../src/components/commander/streaming/streamOverlayUtils';
+
+export { formatPublicPlayerAlias, formatCashFeatureTableSummary };
 
 const TvEmergencyOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
@@ -35,24 +41,6 @@ const TvEmergencyOverlay = dynamic(
 
 const POLL_FAST_MS = 5000;
 const POLL_SLOW_MS = 15000;
-
-/**
- * Privacy-safe broadcast alias: First Name + Last Initial only.
- * Strips email/phone artifacts so zero sensitive PII ever renders on stream.
- */
-export function formatPublicPlayerAlias(rawName) {
-  const cleaned = String(rawName || '')
-    .replace(/\S+@\S+\.\S+/g, '')
-    .replace(/\+?\d[\d\s().-]{6,}\d/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!cleaned) return 'Player';
-  const parts = cleaned.split(' ').filter(Boolean);
-  if (parts.length === 1) return parts[0];
-  const first = parts[0];
-  const lastInitial = parts[parts.length - 1].charAt(0).toUpperCase();
-  return lastInitial ? `${first} ${lastInitial}.` : first;
-}
 
 /** Format countdown clock MM:SS (or H:MM:SS for levels >= 60m). */
 export function formatOverlayClock(totalSeconds) {
@@ -156,16 +144,21 @@ export default function TournamentStreamOverlay() {
   const router = useRouter();
   const queryTournamentId = firstQueryValue(router.query.tournamentId || router.query.tournament_id);
   const queryVenueId = firstQueryValue(router.query.venueId || router.query.venue_id || router.query.venue);
+  const rawQueryTable = firstQueryValue(router.query.table || router.query.table_number);
+  const parsedTableNum = rawQueryTable && /^\d+$/.test(rawQueryTable) ? Number(rawQueryTable) : null;
+  const queryTableNumber = parsedTableNum && parsedTableNum >= 1 && parsedTableNum <= 500 ? parsedTableNum : null;
   const bgMode = firstQueryValue(router.query.bg).toLowerCase() === 'chroma' ? 'chroma' : 'transparent';
   const positionMode = firstQueryValue(router.query.position).toLowerCase() === 'top' ? 'top' : 'bottom';
+  const isCashTableMode = Boolean(!queryTournamentId && queryTableNumber && queryVenueId);
 
   const [resolvedTournamentId, setResolvedTournamentId] = useState('');
   const [resolvedVenueId, setResolvedVenueId] = useState('');
   const [overlayData, setOverlayData] = useState(null);
+  const [cashOverlay, setCashOverlay] = useState(null);
   const [remainingSeconds, setRemainingSeconds] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [detectAttempt, setDetectAttempt] = useState(0);
-  const { deviceId } = useDisplayHeartbeat({
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({
     venueId: resolvedVenueId || queryVenueId || null,
     currentScreen: 'stream_overlay',
     tournamentId: resolvedTournamentId || null,
@@ -177,15 +170,37 @@ export default function TournamentStreamOverlay() {
   const timerRef = useRef(null);
 
   // Resolve tournamentId directly or auto-discover active/upcoming tournament for venueId
+  // When ?table=N is provided without tournamentId, run in Cash Feature Table mode.
+  const isCashTableModeRef = useRef(isCashTableMode);
+  isCashTableModeRef.current = isCashTableMode;
+
+  useEffect(() => {
+    if (!router.isReady) return;
+    if (isCashTableMode) {
+      setResolvedTournamentId('');
+      setResolvedVenueId(queryVenueId);
+    } else {
+      setCashOverlay(null);
+      if (!queryTournamentId && queryVenueId) {
+        setDetectAttempt((n) => n + 1);
+      }
+    }
+  }, [router.isReady, isCashTableMode, queryTournamentId, queryVenueId]);
+
   useEffect(() => {
     if (!router.isReady) return;
     if (queryTournamentId) {
       setResolvedTournamentId(queryTournamentId);
+      setCashOverlay(null);
       if (queryVenueId) setResolvedVenueId(queryVenueId);
+      return;
+    }
+    if (isCashTableModeRef.current) {
       return;
     }
     if (!queryVenueId) {
       setResolvedTournamentId('');
+      setCashOverlay(null);
       return;
     }
 
@@ -215,12 +230,40 @@ export default function TournamentStreamOverlay() {
     return () => controller.abort();
   }, [router.isReady, queryTournamentId, queryVenueId, detectAttempt]);
 
-  // Keep looking while auto-detect has found nothing yet.
+  // Keep looking while auto-detect has found nothing yet (tournament mode only).
   useEffect(() => {
-    if (!router.isReady || queryTournamentId || !queryVenueId || resolvedTournamentId) return undefined;
+    if (!router.isReady || queryTournamentId || isCashTableMode || !queryVenueId || resolvedTournamentId) return undefined;
     const t = setInterval(() => setDetectAttempt((n) => n + 1), AUTO_DETECT_RETRY_MS);
     return () => clearInterval(t);
-  }, [router.isReady, queryTournamentId, queryVenueId, resolvedTournamentId]);
+  }, [router.isReady, queryTournamentId, isCashTableMode, queryVenueId, resolvedTournamentId]);
+
+  const fetchCashTableState = useCallback(async (signal) => {
+    if (!isCashTableMode || !queryVenueId || !queryTableNumber) return;
+    const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
+    try {
+      const res = await fetch(
+        `/api/commander/public/stream-table?venue_id=${encodeURIComponent(queryVenueId)}&table=${encodeURIComponent(queryTableNumber)}`,
+        fetchOpts
+      );
+      const json = await res.json().catch(() => null);
+      if (signal?.aborted) return;
+      if (!res.ok || !json?.success) {
+        setLoadError('Waiting For Feature Table Stream Feed');
+        return;
+      }
+      const summary = formatCashFeatureTableSummary(apiData(json));
+      if (!summary) {
+        setLoadError('Waiting For Feature Table Stream Feed');
+        return;
+      }
+      setCashOverlay(summary);
+      setLoadError('');
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        setLoadError('Reconnecting To Feature Table Feed');
+      }
+    }
+  }, [isCashTableMode, queryVenueId, queryTableNumber]);
 
   const fetchOverlayState = useCallback(async (signal) => {
     if (!resolvedTournamentId) return;
@@ -328,15 +371,24 @@ export default function TournamentStreamOverlay() {
 
   // Initial fetch with AbortController cleanup
   useEffect(() => {
-    if (!router.isReady || !resolvedTournamentId) return undefined;
+    if (!router.isReady) return undefined;
+    if (isCashTableMode) {
+      const controller = new AbortController();
+      fetchCashTableState(controller.signal);
+      return () => controller.abort();
+    }
+    if (!resolvedTournamentId) return undefined;
     const controller = new AbortController();
     fetchOverlayState(controller.signal);
     return () => controller.abort();
-  }, [router.isReady, resolvedTournamentId, fetchOverlayState]);
+  }, [router.isReady, isCashTableMode, resolvedTournamentId, fetchOverlayState, fetchCashTableState]);
 
   // Supabase broadcast sync + adaptive polling fallback (automatically cleaned up on unmount)
-  useCommanderSync(resolvedVenueId || '', () => fetchOverlayState(), {
-    entities: ['tournaments'],
+  useCommanderSync(resolvedVenueId || '', () => {
+    if (isCashTableMode) fetchCashTableState();
+    else fetchOverlayState();
+  }, {
+    entities: isCashTableMode ? ['tables', 'games', 'streaming', 'dealers'] : ['tournaments'],
     poll: { fastMs: POLL_FAST_MS, slowMs: POLL_SLOW_MS },
   });
 
@@ -438,7 +490,7 @@ export default function TournamentStreamOverlay() {
       >
         {/* Top-Right Compact Broadcast Bug (or Bottom-Right when ticker is pinned Top) */}
         <aside
-          aria-label="Broadcast Prize Pool And Chip Leader"
+          aria-label={isCashTableMode ? 'Broadcast Feature Table Status' : 'Broadcast Prize Pool And Chip Leader'}
           className={`fixed right-6 z-20 w-[300px] rounded-xl border border-[#1054AE]/70 bg-[#040D18]/92 shadow-2xl backdrop-blur-md overflow-hidden ${
             isTopBar ? 'bottom-6' : 'top-6'
           }`}
@@ -446,88 +498,211 @@ export default function TournamentStreamOverlay() {
           <div className="px-3.5 py-2 bg-gradient-to-r from-[#0C55C0] via-[#1054AE] to-[#0A1829] flex items-center justify-between gap-2">
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#FFFFFF] flex items-center gap-1.5">
               <Radio className="w-3.5 h-3.5 text-[#F2F7FF]" />
-              Live Broadcast
+              {isCashTableMode ? 'Feature Table' : 'Live Broadcast'}
             </span>
             <span
               className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide ${
-                onBreak
-                  ? 'bg-[#1054AE]/20 text-[#F2F7FF]'
-                  : isPaused
-                    ? 'bg-[#445E77]/60 text-[#F2F7FF]'
-                    : 'bg-[#1054AE]/25 text-[#F2F7FF]'
+                isCashTableMode
+                  ? 'bg-[#1054AE]/25 text-[#F2F7FF]'
+                  : onBreak
+                    ? 'bg-[#1054AE]/20 text-[#F2F7FF]'
+                    : isPaused
+                      ? 'bg-[#445E77]/60 text-[#F2F7FF]'
+                      : 'bg-[#1054AE]/25 text-[#F2F7FF]'
               }`}
             >
-              {statusLabel}
+              {isCashTableMode ? (cashOverlay?.streamStatus || 'Standby') : statusLabel}
             </span>
           </div>
 
-          <div className="p-3.5 space-y-2.5">
-            {/* Prize Pool & Guarantee */}
-            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#2A4560]">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-[#0C55C0]/25 border border-[#1054AE]/40 flex items-center justify-center shrink-0">
-                  <Trophy className="w-4 h-4 text-[#F2F7FF]" />
-                </div>
+          {isCashTableMode ? (
+            <div className="p-3.5 space-y-2.5" data-stream-overlay-mode="cash_table">
+              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#2A4560]">
                 <div className="min-w-0">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8]">
-                    Prize Pool
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8] truncate">
+                    {cashOverlay?.venueName || 'Poker Room'}
                   </p>
-                  <p className="text-base font-extrabold text-[#FFFFFF] tabular-nums leading-tight">
-                    {formatCurrency(overlayData?.prizePool || 0)}
-                  </p>
-                </div>
-              </div>
-              {asNumber(overlayData?.guaranteedPool, 0) > 0 && (
-                <div className="text-right shrink-0">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8]">
-                    Guarantee
-                  </p>
-                  <p className="text-xs font-bold text-[#F2F7FF] tabular-nums">
-                    {formatCurrency(overlayData.guaranteedPool)} GTD
+                  <p className="text-base font-extrabold text-[#FFFFFF] leading-tight truncate">
+                    {cashOverlay?.tableLabel || `Table ${queryTableNumber}`}
                   </p>
                 </div>
-              )}
-            </div>
-
-            {/* Chip Leader (First Name + Last Initial Only — Zero PII) */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-[#132A42] border border-[#1054AE]/40 flex items-center justify-center shrink-0">
-                  <Crown className="w-4 h-4 text-[#F2F7FF]" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8]">
-                    Chip Leader
-                  </p>
-                  <p className="text-sm font-bold text-[#F2F7FF] truncate">
-                    {overlayData?.chipLeader ? overlayData.chipLeader.alias : 'TBD'}
-                  </p>
-                </div>
-              </div>
-              <div className="text-right shrink-0">
-                <p className="text-sm font-extrabold text-[#F2F7FF] tabular-nums">
-                  {overlayData?.chipLeader ? formatChips(overlayData.chipLeader.chips) : '--'}
-                </p>
-                {overlayData?.chipLeader && bigBlindVal > 0 && (
-                  <p className="text-[10px] font-semibold text-[#BDD0E2] tabular-nums">
-                    {(overlayData.chipLeader.chips / bigBlindVal).toFixed(1)} BB
-                  </p>
+                {cashOverlay?.showBlinds !== false && (
+                  <div className="text-right shrink-0">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8]">
+                      Game
+                    </p>
+                    <p className="text-sm font-extrabold text-[#F2F7FF] tabular-nums">
+                      {cashOverlay?.gameLine || 'NLH'}
+                    </p>
+                  </div>
                 )}
               </div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8]">
+                    Seated Players
+                  </p>
+                  <p className="text-sm font-extrabold text-[#F2F7FF] tabular-nums">
+                    {cashOverlay ? `${cashOverlay.seatedCount} / ${cashOverlay.maxSeats}` : '--'}
+                  </p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8]">
+                    {cashOverlay?.dealerAlias ? 'Dealer' : 'Broadcast Delay'}
+                  </p>
+                  <p className="text-sm font-bold text-[#F2F7FF] truncate">
+                    {cashOverlay?.dealerAlias || (cashOverlay?.delayMinutes ? `${cashOverlay.delayMinutes}m Delay` : 'Live')}
+                  </p>
+                </div>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="p-3.5 space-y-2.5">
+              {/* Prize Pool & Guarantee */}
+              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#2A4560]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-[#0C55C0]/25 border border-[#1054AE]/40 flex items-center justify-center shrink-0">
+                    <Trophy className="w-4 h-4 text-[#F2F7FF]" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8]">
+                      Prize Pool
+                    </p>
+                    <p className="text-base font-extrabold text-[#FFFFFF] tabular-nums leading-tight">
+                      {formatCurrency(overlayData?.prizePool || 0)}
+                    </p>
+                  </div>
+                </div>
+                {asNumber(overlayData?.guaranteedPool, 0) > 0 && (
+                  <div className="text-right shrink-0">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8]">
+                      Guarantee
+                    </p>
+                    <p className="text-xs font-bold text-[#F2F7FF] tabular-nums">
+                      {formatCurrency(overlayData.guaranteedPool)} GTD
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Chip Leader (First Name + Last Initial Only - Zero PII) */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-[#132A42] border border-[#1054AE]/40 flex items-center justify-center shrink-0">
+                    <Crown className="w-4 h-4 text-[#F2F7FF]" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8]">
+                      Chip Leader
+                    </p>
+                    <p className="text-sm font-bold text-[#F2F7FF] truncate">
+                      {overlayData?.chipLeader ? overlayData.chipLeader.alias : 'TBD'}
+                    </p>
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="text-sm font-extrabold text-[#F2F7FF] tabular-nums">
+                    {overlayData?.chipLeader ? formatChips(overlayData.chipLeader.chips) : '--'}
+                  </p>
+                  {overlayData?.chipLeader && bigBlindVal > 0 && (
+                    <p className="text-[10px] font-semibold text-[#BDD0E2] tabular-nums">
+                      {(overlayData.chipLeader.chips / bigBlindVal).toFixed(1)} BB
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </aside>
 
         {/* Lower-Third (or Top Bar) Broadcast Ticker */}
         <section
-          aria-label="Tournament Broadcast Lower Third"
+          aria-label={isCashTableMode ? 'Cash Feature Table Broadcast Lower Third' : 'Tournament Broadcast Lower Third'}
           className={`fixed left-6 right-6 z-20 ${isTopBar ? 'top-6' : 'bottom-6'}`}
         >
           <div className="rounded-xl border border-[#1054AE]/80 bg-[#040D18]/94 shadow-2xl backdrop-blur-md overflow-hidden">
             {/* Top Accent Hairline */}
             <div className="h-1 w-full bg-gradient-to-r from-[#0C55C0] via-[#1054AE] to-[#1054AE]" />
 
-            {!resolvedTournamentId && router.isReady ? (
+            {isCashTableMode ? (
+              cashOverlay ? (
+                <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-4" data-testid="cash-feature-table-lower-third">
+                  <div className="min-w-[200px] max-w-[340px]">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2 py-0.5 rounded bg-[#0C55C0] text-[11px] font-extrabold uppercase tracking-wider text-[#FFFFFF]">
+                        {cashOverlay.tableLabel}
+                      </span>
+                      {cashOverlay.showBlinds && (
+                        <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#1054AE]/50 text-[11px] font-bold uppercase tracking-wider text-[#F2F7FF]">
+                          {cashOverlay.gameLine}
+                        </span>
+                      )}
+                      {cashOverlay.delayMinutes > 0 && (
+                        <span className="px-2 py-0.5 rounded bg-[#0A1829] border border-[#2A4560] text-[10px] font-bold text-[#BDD0E2]">
+                          {cashOverlay.delayMinutes}m Delay
+                        </span>
+                      )}
+                      {loadError && (
+                        <span className="px-2 py-0.5 rounded bg-[#2A0A0A] border border-[#DC2626]/60 text-[10px] font-bold text-[#F2F7FF]">
+                          {loadError}
+                        </span>
+                      )}
+                    </div>
+                    <h1 className="text-lg font-extrabold text-[#FFFFFF] truncate mt-1 leading-tight">
+                      {cashOverlay.streamTitle}
+                    </h1>
+                  </div>
+
+                  {cashOverlay.showPlayerNames && cashOverlay.seats.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 flex-1 justify-end">
+                      {cashOverlay.seats.map((seat) => (
+                        <div
+                          key={seat.seatNumber}
+                          className="px-3 py-1.5 rounded-lg bg-[#0A1829] border border-[#2A4560] flex items-center gap-2 shrink-0"
+                        >
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#9FB3C8]">
+                            S{seat.seatNumber}
+                          </span>
+                          <span className="text-sm font-bold text-[#F2F7FF] whitespace-nowrap">
+                            {seat.alias}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {cashOverlay.houseRules.length > 0 && (
+                    <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                      {cashOverlay.houseRules.map((rule) => (
+                        <span
+                          key={rule}
+                          className="px-2.5 py-1 rounded-full bg-[#132A42] border border-[#1054AE]/60 text-[11px] font-bold text-[#F2F7FF]"
+                        >
+                          {rule}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="px-6 py-4 flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <AlertTriangle className="w-5 h-5 text-[#F2F7FF]" />
+                    <div>
+                      <p className="text-sm font-bold text-[#FFFFFF]">
+                        Feature Table {queryTableNumber} Stream Overlay
+                      </p>
+                      <p className="text-xs text-[#BDD0E2]">
+                        {loadError || 'Connecting To Live Feature Table Feed.'}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="px-3 py-1 rounded-md bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]">
+                    16:9 Broadcast Source
+                  </span>
+                </div>
+              )
+            ) : !resolvedTournamentId && router.isReady ? (
               <div className="px-6 py-4 flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
                   <AlertTriangle className="w-5 h-5 text-[#F2F7FF]" />
@@ -636,7 +811,7 @@ export default function TournamentStreamOverlay() {
         </section>
       </div>
       {deviceId && (resolvedVenueId || queryVenueId) && (
-        <TvEmergencyOverlay venueId={resolvedVenueId || queryVenueId} />
+        <TvEmergencyOverlay venueId={resolvedVenueId || queryVenueId} deviceConfig={deviceConfig} />
       )}
     </>
   );

@@ -274,6 +274,12 @@ export function generateVenueSocialSlug(venueName, venueId = null) {
 
 const SOCIAL_PAGE_SELECT = 'id, owner_id, name, slug, is_public, linked_venue_id, follower_count, created_at';
 
+// Slugs permanently redirected by World Hub next.config.js (e.g. legacy
+// /hub/social-pages/club-jaqk -> /hub/social-pages/the-felt-society).
+// Never mint a new social_pages row with one of these slugs or club visitors
+// would be redirected to a different club's page.
+export const RESERVED_SOCIAL_PAGE_SLUGS = new Set(['club-jaqk', 'clubjaqk']);
+
 /**
  * Resolve a venue's linked World Hub social_pages row deterministically:
  *   1. `poker_venues.social_hub_page_id`
@@ -454,6 +460,10 @@ export async function ensureVenueSocialPage(supabase, {
   let candidateSlug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(rawVenueSlug)
     ? rawVenueSlug
     : generateVenueSocialSlug(resolvedName, venueNum);
+
+  if (RESERVED_SOCIAL_PAGE_SLUGS.has(candidateSlug)) {
+    candidateSlug = `${candidateSlug}-${venueStr}`;
+  }
 
   const { data: conflictPage, error: conflictErr } = await supabase
     .from('social_pages')

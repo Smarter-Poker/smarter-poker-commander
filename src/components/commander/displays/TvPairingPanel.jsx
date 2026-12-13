@@ -26,9 +26,58 @@ import {
   detectBrowserCastSupport,
   startWirelessPresentation,
 } from '../../../lib/commander/tvPairing';
+import {
+  TV_TEXT_SCALE_PCTS,
+  normalizeOverscanPct,
+  normalizeTvRotation,
+  normalizeTvTextScale,
+} from '../../../lib/commander/tvViewportFit';
 import { SatinButton } from '../shared/Satin';
 
 const SCAN_INTERVAL_MS = 5000;
+
+const TV_ROOM_PRESETS = [
+  {
+    id: 'waitlist_wall',
+    label: 'Waitlist Wall',
+    display_mode: 'waitlist',
+    rotation_screens: ['waitlist', 'high_hand', 'promotions'],
+    rotation_interval: 30,
+    rotation_deg: 0,
+    overscan_pct: 0,
+    text_scale: 100,
+  },
+  {
+    id: 'live_clock',
+    label: 'Live Clock',
+    display_mode: 'live_clock',
+    rotation_screens: ['live_clock'],
+    rotation_interval: 30,
+    rotation_deg: 0,
+    overscan_pct: 0,
+    text_scale: 100,
+  },
+  {
+    id: 'portrait_waitlist',
+    label: 'Portrait Waitlist 90°',
+    display_mode: 'waitlist',
+    rotation_screens: ['waitlist', 'high_hand', 'promotions'],
+    rotation_interval: 30,
+    rotation_deg: 90,
+    overscan_pct: 0,
+    text_scale: 112,
+  },
+  {
+    id: 'promos_high_hand',
+    label: 'Promos & High Hand',
+    display_mode: 'rotation',
+    rotation_screens: ['promotions', 'high_hand', 'announcements'],
+    rotation_interval: 30,
+    rotation_deg: 0,
+    overscan_pct: 0,
+    text_scale: 100,
+  },
+];
 
 const DEVICE_TYPE_OPTIONS = [
   { value: 'tv', label: 'Wall TV / Smart TV' },
@@ -118,6 +167,9 @@ export default function TvPairingPanel({
       : ['waitlist', 'high_hand', 'promotions'],
     rotation_interval: Number(targetDevice?.rotation_interval) || 30,
     clock_tournament_id: targetDevice?.clock_tournament_id || (activeTournaments[0]?.id || ''),
+    rotation_deg: normalizeTvRotation(targetDevice?.config?.rotation_deg),
+    overscan_pct: normalizeOverscanPct(targetDevice?.config?.overscan_pct),
+    text_scale: normalizeTvTextScale(targetDevice?.config?.text_scale),
   });
 
   const castSupport = useMemo(() => detectBrowserCastSupport(), []);
@@ -149,6 +201,9 @@ export default function TvPairingPanel({
         : ['waitlist', 'high_hand', 'promotions'],
       rotation_interval: Number(targetDevice.rotation_interval) || 30,
       clock_tournament_id: targetDevice.clock_tournament_id || defaultTournamentId,
+      rotation_deg: normalizeTvRotation(targetDevice.config?.rotation_deg),
+      overscan_pct: normalizeOverscanPct(targetDevice.config?.overscan_pct),
+      text_scale: normalizeTvTextScale(targetDevice.config?.text_scale),
     });
     setActiveTab('cast');
     setInviteData(null);
@@ -208,12 +263,27 @@ export default function TvPairingPanel({
       display_mode: draft.display_mode || 'rotation',
       rotation_screens: draft.rotation_screens.length > 0 ? draft.rotation_screens : ['waitlist', 'high_hand', 'promotions'],
       rotation_interval: Number(draft.rotation_interval) || 30,
+      rotation_deg: normalizeTvRotation(draft.rotation_deg),
+      overscan_pct: normalizeOverscanPct(draft.overscan_pct),
+      text_scale: normalizeTvTextScale(draft.text_scale),
     };
     if (draft.device_id.trim()) payload.device_id = draft.device_id.trim();
     if (draft.display_mode === 'clock' && draft.clock_tournament_id) {
       payload.clock_tournament_id = draft.clock_tournament_id;
     }
     return payload;
+  };
+
+  const applyRoomPreset = (preset) => {
+    setDraft((prev) => ({
+      ...prev,
+      display_mode: preset.display_mode,
+      rotation_screens: [...preset.rotation_screens],
+      rotation_interval: preset.rotation_interval,
+      rotation_deg: preset.rotation_deg,
+      overscan_pct: preset.overscan_pct,
+      text_scale: preset.text_scale,
+    }));
   };
 
   const handleClaimTv = async (rawCode, fallbackBrandName = '') => {
@@ -368,6 +438,9 @@ export default function TvPairingPanel({
           display_mode: draft.display_mode || 'rotation',
           rotation_screens: draft.rotation_screens.length > 0 ? draft.rotation_screens : ['waitlist', 'high_hand', 'promotions'],
           rotation_interval: Number(draft.rotation_interval) || 30,
+          rotation_deg: normalizeTvRotation(draft.rotation_deg),
+          overscan_pct: normalizeOverscanPct(draft.overscan_pct),
+          text_scale: normalizeTvTextScale(draft.text_scale),
           ...(draft.display_mode === 'clock' && draft.clock_tournament_id
             ? { clock_tournament_id: draft.clock_tournament_id }
             : {}),
@@ -424,6 +497,33 @@ export default function TvPairingPanel({
 
   const renderScreenConfigFields = ({ showDeviceId = false } = {}) => (
     <div className="space-y-3">
+      <div>
+        <p className="text-xs font-semibold text-[#BDD0E2] mb-1.5">Quick Room Presets</p>
+        <div className="flex flex-wrap gap-2">
+          {TV_ROOM_PRESETS.map((preset) => {
+            const isSelected = draft.display_mode === preset.display_mode
+              && Number(draft.rotation_deg) === preset.rotation_deg
+              && Number(draft.text_scale) === preset.text_scale;
+            return (
+              <SatinButton
+                key={preset.id}
+                variant={isSelected ? 'primary' : 'secondary'}
+                type="button"
+                data-testid={`tv-preset-${preset.id}`}
+                onClick={() => applyRoomPreset(preset)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                  isSelected
+                    ? 'border-[#1054AE] text-white'
+                    : 'border-[#445E77] text-[#BDD0E2]'
+                }`}
+              >
+                {preset.label}
+              </SatinButton>
+            );
+          })}
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label htmlFor="tv-pair-device-name" className="block text-xs font-semibold text-[#BDD0E2] mb-1">
@@ -496,6 +596,57 @@ export default function TvPairingPanel({
             <option value={30}>30 Seconds</option>
             <option value={45}>45 Seconds</option>
             <option value={60}>60 Seconds</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div>
+          <label htmlFor="tv-pair-rotation" className="block text-xs font-semibold text-[#BDD0E2] mb-1">
+            TV Rotation
+          </label>
+          <select
+            id="tv-pair-rotation"
+            data-testid="tv-pair-rotation-select"
+            value={draft.rotation_deg}
+            onChange={(e) => setDraft((p) => ({ ...p, rotation_deg: normalizeTvRotation(e.target.value) }))}
+            className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-white"
+          >
+            <option value={0}>0° Landscape</option>
+            <option value={90}>90° Portrait CW</option>
+            <option value={270}>270° Portrait CCW</option>
+          </select>
+        </div>
+        <div>
+          <label htmlFor="tv-pair-overscan" className="block text-xs font-semibold text-[#BDD0E2] mb-1">
+            Overscan Inset
+          </label>
+          <select
+            id="tv-pair-overscan"
+            data-testid="tv-pair-overscan-select"
+            value={draft.overscan_pct}
+            onChange={(e) => setDraft((p) => ({ ...p, overscan_pct: normalizeOverscanPct(e.target.value) }))}
+            className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-white"
+          >
+            {[0, 1, 2, 2.5, 3, 4, 5].map((pct) => (
+              <option key={pct} value={pct}>{pct === 0 ? '0% Default' : `${pct}%`}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="tv-pair-text-scale" className="block text-xs font-semibold text-[#BDD0E2] mb-1">
+            Readability Text Scale
+          </label>
+          <select
+            id="tv-pair-text-scale"
+            data-testid="tv-pair-text-scale-select"
+            value={draft.text_scale}
+            onChange={(e) => setDraft((p) => ({ ...p, text_scale: normalizeTvTextScale(e.target.value) }))}
+            className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-white"
+          >
+            {TV_TEXT_SCALE_PCTS.map((pct) => (
+              <option key={pct} value={pct}>{pct === 100 ? '100% Standard' : `${pct}% Large`}</option>
+            ))}
           </select>
         </div>
       </div>

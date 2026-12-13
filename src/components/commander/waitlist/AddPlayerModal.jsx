@@ -36,6 +36,7 @@ export default function AddPlayerModal({
   onOpenEntry,
   holdMinutes,
   defaultGame = '',
+  deskFilter,
   defaultSource = 'walk_in'
 }) {
   const [name, setName] = useState('');
@@ -204,6 +205,7 @@ export default function AddPlayerModal({
           </button>
         </div>
 
+        {deskFilter}
         <form onSubmit={handleSubmit}>
           <fieldset disabled={submitting || Boolean(outcomes)} style={{ border: 0, margin: 0, padding: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div>

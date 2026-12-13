@@ -33,6 +33,7 @@ import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow'
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import { URGENT_ALERT_RING_CSS, useUrgentAlertCue } from '../../../src/lib/commander/floorUrgentAlertCue';
 
@@ -357,6 +358,8 @@ export default function FloorWallboardDisplay() {
 
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'floor-wallboard' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
+  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual || router.query.lang);
+  const tr = bilingual.tr;
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
 
   useEffect(() => {
@@ -638,9 +641,16 @@ export default function FloorWallboardDisplay() {
               </SatinButton>
             )}
             <div>
-              <h1 className="text-xl sm:text-2xl font-black tracking-wide text-white">
-                PIT BOSS COMMAND WALLBOARD
-              </h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-xl sm:text-2xl font-black tracking-wide text-white">
+                  {tr('PIT BOSS COMMAND WALLBOARD')}
+                </h1>
+                {bilingual.badgeLabel && (
+                  <span data-tv-bilingual-badge={bilingual.mode} className="text-sm font-extrabold px-2.5 py-0.5 rounded-full bg-[#040D18]/60 border border-[#445E77] text-[#F2F7FF]">
+                    {bilingual.badgeLabel}
+                  </span>
+                )}
+              </div>
               {venueName && <p className="text-xs font-semibold text-[#F2F7FF]">{venueName}</p>}
             </div>
           </div>
@@ -671,31 +681,31 @@ export default function FloorWallboardDisplay() {
         {/* Room Summary KPIs Strip */}
         <section aria-label="Room Summary KPIs" className="bg-[#0A1829]/80 border-b border-[#2A4560] px-4 sm:px-6 py-3 grid grid-cols-2 sm:grid-cols-5 gap-3 flex-shrink-0">
           <div className="rounded-xl border border-[#2A4560] bg-[#040D18] px-4 py-2.5">
-            <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Active Tables</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">{tr('Active Tables')}</p>
             <p className="text-2xl sm:text-3xl font-black text-[#F2F7FF] tabular-nums">
               {model.kpis.active_tables}
               <span className="text-sm font-semibold text-[#9FB3C8]"> / {model.kpis.total_tables}</span>
             </p>
           </div>
           <div className="rounded-xl border border-[#2A4560] bg-[#040D18] px-4 py-2.5">
-            <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Seat Occupancy</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">{tr('Seat Occupancy')}</p>
             <p className="text-2xl sm:text-3xl font-black text-white tabular-nums">
               {model.kpis.occupied_seats}/{model.kpis.active_seat_capacity}
               <span className="text-sm font-bold text-[#F2F7FF] ml-1.5">{model.kpis.occupancy_pct}%</span>
             </p>
           </div>
           <div className={`rounded-xl border px-4 py-2.5 ${model.kpis.active_calls > 0 ? 'border-[#EF4444] bg-[#EF4444]/15' : 'border-[#2A4560] bg-[#040D18]'}`}>
-            <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Active Floor Calls</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">{tr('Active Floor Calls')}</p>
             <p className={`text-2xl sm:text-3xl font-black tabular-nums ${model.kpis.active_calls > 0 ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`}>
               {model.kpis.active_calls}
             </p>
           </div>
           <div className="rounded-xl border border-[#2A4560] bg-[#040D18] px-4 py-2.5">
-            <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Waitlist Players</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">{tr('Waitlist Players')}</p>
             <p className="text-2xl sm:text-3xl font-black text-[#F2F7FF] tabular-nums">{model.kpis.total_waiting}</p>
           </div>
           <div className={`rounded-xl border px-4 py-2.5 ${model.kpis.maintenance_tables > 0 ? 'border-[#EF4444]/60 bg-[#EF4444]/10' : 'border-[#2A4560] bg-[#040D18]'}`}>
-            <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Maintenance</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">{tr('Maintenance')}</p>
             <p className={`text-2xl sm:text-3xl font-black tabular-nums ${model.kpis.maintenance_tables > 0 ? 'text-[#EF4444]' : 'text-[#BDD0E2]'}`}>
               {model.kpis.maintenance_tables}
             </p>
@@ -860,10 +870,10 @@ export default function FloorWallboardDisplay() {
                     >
                       <h2 className="mb-3 text-base sm:text-lg font-extrabold uppercase tracking-wider text-[#EF4444] flex items-center gap-2">
                         <Bell className="w-5 h-5" aria-hidden="true" />
-                        Active Floor Calls ({model.activeCalls.length})
+                        {tr('Active Floor Calls')} ({model.activeCalls.length})
                       </h2>
                       {model.activeCalls.length === 0 ? (
-                        <p className="text-base font-semibold text-[#BDD0E2] py-4">All Floor Calls Clear</p>
+                        <p className="text-base font-semibold text-[#BDD0E2] py-4">{tr('All Floor Calls Clear')}</p>
                       ) : (
                         <ul className="space-y-2.5">
                           {model.activeCalls.map((call) => {
@@ -928,7 +938,7 @@ export default function FloorWallboardDisplay() {
                         Waitlist Depth By Stakes ({model.kpis.total_waiting})
                       </h2>
                       {model.waitlistDepth.length === 0 ? (
-                        <p className="text-base font-semibold text-[#BDD0E2] py-4">No Players Waiting</p>
+                        <p className="text-base font-semibold text-[#BDD0E2] py-4">{tr('No Players Waiting')}</p>
                       ) : (
                         <ul className="space-y-2">
                           {model.waitlistDepth.map((grp) => (
@@ -961,10 +971,10 @@ export default function FloorWallboardDisplay() {
       </div>
       </TvOrientationFrame>
 
-      <TvStaleNote label={staleLabel} />
+      <TvStaleNote label={tr(staleLabel)} />
       <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
       <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />
+      <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} deviceConfig={deviceConfig} />
     </>
   );
 

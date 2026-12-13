@@ -42,6 +42,7 @@ export function resetHardwareWedgeBurstStateForTests() {
 const STRUCTURED_SCAN_KINDS = new Set([
   'member_card',
   'staff_badge',
+  'receipt_verify',
   'satellite_voucher',
   'aamva_id',
   'magstripe',
@@ -78,6 +79,42 @@ export function isDriverLicenseScan(parsed) {
   return Boolean(parsed && (parsed.kind === 'aamva_id' || parsed.kind === 'magstripe'));
 }
 
+const SIGNED_RECEIPT_TOKEN_RE = /^v1\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}$/;
+
+/**
+ * Extract a signed receipt/voucher verification token (`v1.<payload>.<sig>`) from
+ * either a full `/commander/verify-receipt?t=...` URL or a raw token string.
+ */
+export function extractReceiptVerifyToken(raw) {
+  const value = String(raw || '').replace(/[\x00-\x1F\x7F]+/g, '').trim();
+  if (!value) return '';
+  if (SIGNED_RECEIPT_TOKEN_RE.test(value)) return value;
+  const queryMatch = value.match(/\/verify-receipt\b[^#]*?[?&](?:t|token)=([^&#]+)/i);
+  if (queryMatch && queryMatch[1]) {
+    let tok = queryMatch[1].trim();
+    try { tok = decodeURIComponent(tok).trim(); } catch { /* keep raw */ }
+    if (SIGNED_RECEIPT_TOKEN_RE.test(tok)) return tok;
+  }
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      const u = new URL(value);
+      if (/\/verify-receipt\/?$/i.test(u.pathname)) {
+        const tok = String(u.searchParams.get('t') || u.searchParams.get('token') || '').trim();
+        if (SIGNED_RECEIPT_TOKEN_RE.test(tok)) return tok;
+      }
+    } catch { /* ignore */ }
+  }
+  return '';
+}
+
+/**
+ * True when a parsed hardware scan represents a signed Club Commander receipt / voucher QR.
+ * @param {object} parsed
+ */
+export function isReceiptVerifyScan(parsed) {
+  return Boolean(parsed && parsed.kind === 'receipt_verify' && parsed.token);
+}
+
 /**
  * Normalize minor hardware-wedge quirks (STX/ETX wrappers, stray leading/trailing
  * prefix characters on structured prefixes, and Caps-Lock prefix inversion).
@@ -86,9 +123,13 @@ export function normalizeHardwareToken(raw) {
   let value = String(raw || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/g, '').trim();
   if (!value) return '';
   // Strip stray leading '?' or ']' prefix some scanners inject before structured tokens
-  const strippedNoise = value.replace(/^[?\]~]+(?=(?:https?:\/\/|CMD-|STAFF-|DLR-|EMP-|MBR-|SP-|SAT-))/i, '');
+  const strippedNoise = value.replace(/^[?\]~]+(?=(?:https?:\/\/|CMDV2\.|CMD-|STAFF-|DLR-|EMP-|MBR-|SP-|SAT-|v1\.))/i, '');
   if (strippedNoise !== value) {
     value = strippedNoise.replace(/[?~]+$/, '').trim();
+  }
+  // Normalize rotating mobile pass prefix casing ("cmdv2." -> "CMDV2.")
+  if (/^cmdv2\./i.test(value)) {
+    value = `CMDV2.${value.slice(6)}`;
   }
   // Normalize known structured prefix casing (e.g. "cmd-1996-abc" -> "CMD-1996-abc")
   // while preserving the suffix case so lowercase hex QR codes stay exact.
@@ -178,6 +219,23 @@ export function classifyHardwareScan(raw) {
       fullName,
       lookupQuery: fullName,
     };
+  }
+
+  // Signed Receipt / Voucher Verification QR URLs or raw v1 tokens
+  const receiptToken = extractReceiptVerifyToken(value);
+  if (receiptToken) {
+    return {
+      kind: 'receipt_verify',
+      raw: value,
+      token: receiptToken,
+      code: receiptToken,
+      lookupQuery: receiptToken,
+    };
+  }
+
+  // Rotating Signed Mobile Pass QR (`CMDV2.<venueId>.<memberId>.<window>.<sig>`)
+  if (/^CMDV2\.[A-Za-z0-9_-]{1,32}\.[A-Za-z0-9-]{4,64}\.\d{5,14}\.[a-f0-9]{16}$/i.test(value)) {
+    return { kind: 'member_card', raw: value, code: value, lookupQuery: value };
   }
 
   // Check-in URL QR codes (e.g. https://commander.smarter.poker/check-in/CMD-101-a1b2c3d4 or ?code=...)

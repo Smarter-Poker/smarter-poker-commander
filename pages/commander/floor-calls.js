@@ -48,6 +48,8 @@ import {
   URGENT_ALERT_RING_CSS,
   useUrgentAlertCue,
 } from '../../src/lib/commander/floorUrgentAlertCue';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
 
 const FloorCallsSecondaryPanels = dynamic(
   () => import('../../src/components/commander/floor/FloorCallsSecondaryPanels'),
@@ -917,6 +919,72 @@ export default function FloorCalls() {
     await updateCall(call.id, 'resolved', 'Delivered By Runner');
   };
 
+  // Hardware QR Scan on Floor Calls -> matches active table/player calls and offers 1-Tap Resolve
+  const [scannedFloorAction, setScannedFloorAction] = useState(null);
+  const callsRef = useRef(calls);
+  callsRef.current = calls;
+
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          setScannedFloorAction({ error: 'Member Card Not Found' });
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
+        const normName = fullName.toLowerCase();
+        let seatedTable = null;
+        try {
+          const sessRes = await commanderFetch(`/api/commander/dealer/sessions?venue_id=${encodeURIComponent(venueId)}&status=active`);
+          const sessJson = await readJson(sessRes);
+          const sessions = asArray(apiData(sessJson).sessions);
+          const activeSess = sessions.find((s) => String(s.member_id || '') === String(member.id));
+          if (activeSess?.table_number != null) seatedTable = Number(activeSess.table_number);
+        } catch { /* non-fatal */ }
+
+        const activeCalls = callsRef.current || [];
+        const matchedCalls = activeCalls.filter((c) => {
+          if (seatedTable != null && Number(c.table_number) === seatedTable) return true;
+          const desc = `${c.description || ''} ${c.called_by || ''}`.toLowerCase();
+          return normName && desc.includes(normName);
+        });
+        playScanTone(matchedCalls.length > 0 ? 'success' : 'alert');
+        recordScanTelemetry({
+          venueId,
+          eventType: 'floor_call_qr_scan',
+          message: `Floor Calls QR Scan: ${fullName}${seatedTable ? ` (Table ${seatedTable})` : ''}`,
+          memberId: member.id,
+          tableNumber: seatedTable,
+        });
+        setScannedFloorAction({
+          memberName: fullName,
+          seatedTable,
+          matchedCalls,
+        });
+      } catch {
+        playScanTone('error');
+        setScannedFloorAction({ error: 'Could Not Verify Member Card' });
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [venueId]);
+
   /* ─── Derived Data ─────────────────────────────────────────── */
 
   const filtered = calls.filter(c => {
@@ -1151,6 +1219,64 @@ export default function FloorCalls() {
               <span>{urgentFlashBanner}</span>
             </div>
             <button type="button" onClick={() => setUrgentFlashBanner(null)} aria-label="Dismiss Alert" style={{ background: 'none', border: 'none', color: '#F2F7FF', cursor: 'pointer', padding: 4 }}>
+              <X size={16} />
+            </button>
+          </div>
+        )}
+
+        {/* ── Scanned Player QR Floor-Call Quick Action Bar ── */}
+        {scannedFloorAction && (
+          <div
+            data-testid="floor-calls-qr-action-bar"
+            style={{
+              background: '#0A1829',
+              borderBottom: '1px solid #1054AE',
+              padding: '12px 16px',
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+            }}
+          >
+            {scannedFloorAction.error ? (
+              <span style={{ color: '#EF4444', fontSize: 13, fontWeight: 700 }}>{scannedFloorAction.error}</span>
+            ) : (
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, flex: 1 }}>
+                <QrCode size={18} color="#F2F7FF" />
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>
+                    {scannedFloorAction.memberName}
+                    {scannedFloorAction.seatedTable ? ` · Table ${scannedFloorAction.seatedTable}` : ''}
+                  </div>
+                  <div style={{ fontSize: 12, color: '#BDD0E2' }}>
+                    {scannedFloorAction.matchedCalls.length > 0
+                      ? `${scannedFloorAction.matchedCalls.length} Active Floor Call${scannedFloorAction.matchedCalls.length === 1 ? '' : 's'} Found`
+                      : 'No Active Floor Call Matching This Player Right Now'}
+                  </div>
+                </div>
+                {scannedFloorAction.matchedCalls.slice(0, 2).map((c) => (
+                  <SatinButton
+                    key={c.id}
+                    variant="primary"
+                    size="sm"
+                    onClick={async () => {
+                      await updateCall(c.id, 'resolved', `Fulfilled Via QR Scan (${scannedFloorAction.memberName})`);
+                      setScannedFloorAction(null);
+                    }}
+                    className="text-xs px-3 py-1.5 font-bold"
+                  >
+                    Fulfill Table {c.table_number} ({c.reason || 'Call'})
+                  </SatinButton>
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setScannedFloorAction(null)}
+              aria-label="Dismiss Floor QR Bar"
+              style={{ background: 'none', border: 'none', color: '#9FB3C8', cursor: 'pointer', padding: 4 }}
+            >
               <X size={16} />
             </button>
           </div>

@@ -24,14 +24,17 @@ export function raceOnRead(db, table, mutate) {
       b[op] = (...args) => { isSelect = false; return orig.apply(b, args); };
     }
     const baseMaybe = b.maybeSingle;
-    b.maybeSingle = async () => {
-      const out = await baseMaybe.call(b);
-      if (isSelect && !fired) {
-        fired = true;
-        mutate(db.tables[table]);
-      }
-      return out;
-    };
+    b.maybeSingle = () => ({
+      then(ok, bad) {
+        return Promise.resolve(baseMaybe.call(b)).then((out) => {
+          if (isSelect && !fired) {
+            fired = true;
+            mutate(db.tables[table]);
+          }
+          return out;
+        }).then(ok, bad);
+      },
+    });
     return b;
   };
   return () => fired;
