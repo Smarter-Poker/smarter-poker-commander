@@ -30,7 +30,7 @@
 /* A single recessed frame, immediately under the photographic masthead. */
 .frame {
   --edge: #6385a4;
-  --reflection: linear-gradient(90deg,transparent 4%,#1054ae 27%,#bdeaff 50%,#1054ae 74%,transparent 96%);
+  --reflection: linear-gradient(90deg,transparent 4%,#1054ae 27%,#f2f7ff 50%,#1054ae 74%,transparent 96%);
   --rim: inset 0 1px 1px #ffffff8a, inset 0 -1px 2px #000a, 0 3px 7px #000b;
   --label: clamp(14px, 3.95cqw, 21px);
   --space: clamp(12px, 3.6cqw, 21px);
@@ -92,9 +92,9 @@
 }
 .frame .segment button[aria-pressed="true"], .frame .actions button[data-variant="primary"],
 .frame .tabs button[aria-pressed="true"] {
-  border-color: #80b4ec;
+  border-color: #bdd0e2;
   box-shadow: var(--rim), inset 0 0 9px #1054ae, 0 0 6px #1054ae88;
-  background-image: linear-gradient(180deg, #ffffff32, transparent 12%, #040d1824 77%, #3d8bec40), var(--sd-cobalt);
+  background-image: linear-gradient(180deg, #ffffff32, transparent 12%, #040d1824 77%, #1054ae40), var(--sd-cobalt);
 }
 .grid {
   gap: var(--gutter);
@@ -124,10 +124,10 @@
   box-shadow: inset 0 1px 1px #fff9, inset 0 -1px 2px #bdd0e22e;
 }
 .grid .card[data-variant][aria-pressed="true"] {
-  border-color: #e0f6ff;
-  box-shadow: 0 0 0 2px #53caff, 0 0 7px 2px #1ba3ff, 0 0 19px #1054ae, 0 4px 7px #000;
+  border-color: #f2f7ff;
+  box-shadow: 0 0 0 2px #1054ae, 0 0 7px 2px #1054ae, 0 0 19px #1054ae, 0 4px 7px #000;
 }
-.grid .card[aria-pressed="true"]::after { box-shadow: inset 0 0 5px 1px #45c0ff; }
+.grid .card[aria-pressed="true"]::after { box-shadow: inset 0 0 5px 1px #bdd0e2; }
 .art {
   position: relative;
   display: block;
@@ -151,7 +151,7 @@
 .art[data-material="royal"] picture { filter: saturate(1.34) brightness(1.12); }
 .art[data-material="crimson"] picture { filter: hue-rotate(120deg) saturate(1.25) brightness(1.12); }
 .art[data-material="ice"] picture { filter: hue-rotate(-18deg) saturate(.4) brightness(1.85); }
-.art[data-material="ice"]::after { background: linear-gradient(125deg, #cbe6ffab, #9bd0ff42 34%, transparent 66%), linear-gradient(transparent 57%, #040d18bc); }
+.art[data-material="ice"]::after { background: linear-gradient(125deg, #f2f7ffab, #bdd0e242 34%, transparent 66%), linear-gradient(transparent 57%, #040d18bc); }
 .art[data-material="black"] picture { filter: grayscale(1) brightness(.92); }
 .swatches {
   display: flex;
@@ -200,7 +200,7 @@
   width: clamp(22px, 5.2cqw, 30px);
   aspect-ratio: 1;
   color: #021022;
-  background: linear-gradient(#beeeff, #42baff);
+  background: linear-gradient(#f2f7ff, #bdd0e2);
   box-shadow: inset 0 1px 2px #fff, 0 0 0 2px #040d18, 0 3px 6px #000b;
 }
 .default {
@@ -235,7 +235,7 @@
   box-shadow: inset 0 4px 12px #0009, 0 2px 4px #0008;
 }
 .preview { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--gutter); margin-top: var(--space); scroll-margin-block: 100px; }
-.board { border-radius: 12px; border: 2px solid #408fec; box-shadow: 0 3px 9px #000b, 0 0 12px #1054ae60; }
+.board { border-radius: 12px; border: 2px solid #1054ae; box-shadow: 0 3px 9px #000b, 0 0 12px #1054ae60; }
 .settings {
   margin: var(--space) 0 0;
   min-width: 0;
