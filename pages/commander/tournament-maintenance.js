@@ -26,7 +26,7 @@ import {
 import { downloadCsv, openPrintReport } from '../../src/lib/commander/reportExport';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { nextVenueLocalStart, parseVenueLocalStart, venueLocalStart } from '../../src/lib/commander/tournamentSchedule';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
 
 const MAINT_STEPS = [
     {
@@ -695,82 +695,92 @@ export default function TournamentMaintenance() {
 
             {/* Reschedule Modal */}
             {rescheduleTarget && (
-                <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => !rescheduling && setRescheduleTarget(null)}>
-                    <div className="cmd-panel w-full max-w-md p-5 space-y-4" onClick={e => e.stopPropagation()}>
-                        <div className="flex items-center justify-between">
-                            <h3 className="text-base font-bold text-white">Reschedule Tournament</h3>
-                            <SatinButton variant="secondary" onClick={() => !rescheduling && setRescheduleTarget(null)} aria-label="Close" className="p-1.5 rounded-lg text-[#BDD0E2]">
-                                <X className="w-4 h-4" />
-                            </SatinButton>
-                        </div>
-                        <p className="text-xs text-[#9FB3C8] truncate">{rescheduleTarget.name || 'Tournament'}</p>
-                        <div>
-                            <label htmlFor="reschedule-start" className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1">New Start Date And Time ({venueTz})</label>
-                            <input
-                                id="reschedule-start"
-                                type="datetime-local"
-                                value={rescheduleValue}
-                                onChange={e => setRescheduleValue(e.target.value)}
-                                className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
-                            />
-                        </div>
-                        <div className="flex gap-2">
-                            <SatinButton variant="secondary" onClick={() => setRescheduleTarget(null)} disabled={rescheduling} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-sm font-semibold">
-                                Cancel
-                            </SatinButton>
-                            <SatinButton variant="primary" onClick={submitReschedule} disabled={rescheduling} className="flex-1 py-2.5 rounded-lg text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50">
-                                {rescheduling ? <Loader2 className="w-4 h-4 animate-spin" /> : <CalendarClock className="w-4 h-4" />}
-                                Save Date
-                            </SatinButton>
-                        </div>
+                <SatinDialog
+                    id="tournament-maint-reschedule"
+                    open
+                    onDismiss={() => { if (!rescheduling) setRescheduleTarget(null); }}
+                    disableEscape={rescheduling}
+                    labelledBy="tournament-maint-reschedule-title"
+                    sheetClassName="w-full max-w-md p-5 space-y-4"
+                >
+                    <div className="flex items-center justify-between">
+                        <h3 id="tournament-maint-reschedule-title" className="text-base font-bold text-white">Reschedule Tournament</h3>
+                        <SatinButton variant="secondary" onClick={() => !rescheduling && setRescheduleTarget(null)} disabled={rescheduling} aria-label="Close" className="p-1.5 rounded-lg text-[#BDD0E2]">
+                            <X className="w-4 h-4" />
+                        </SatinButton>
                     </div>
-                </div>
+                    <p className="text-xs text-[#9FB3C8] truncate">{rescheduleTarget.name || 'Tournament'}</p>
+                    <div>
+                        <label htmlFor="reschedule-start" className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1">New Start Date And Time ({venueTz})</label>
+                        <input
+                            id="reschedule-start"
+                            type="datetime-local"
+                            value={rescheduleValue}
+                            onChange={e => setRescheduleValue(e.target.value)}
+                            className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
+                        />
+                    </div>
+                    <div className="flex gap-2">
+                        <SatinButton variant="secondary" onClick={() => setRescheduleTarget(null)} disabled={rescheduling} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-sm font-semibold">
+                            Cancel
+                        </SatinButton>
+                        <SatinButton variant="primary" onClick={submitReschedule} disabled={rescheduling} className="flex-1 py-2.5 rounded-lg text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50">
+                            {rescheduling ? <Loader2 className="w-4 h-4 animate-spin" /> : <CalendarClock className="w-4 h-4" />}
+                            Save Date
+                        </SatinButton>
+                    </div>
+                </SatinDialog>
             )}
 
             {/* Clone Modal */}
             {cloneTarget && (
-                <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => !cloning && setCloneTarget(null)}>
-                    <div className="cmd-panel w-full max-w-md p-5 space-y-4" onClick={e => e.stopPropagation()}>
-                        <div className="flex items-center justify-between">
-                            <h3 className="text-base font-bold text-white">Clone To Another Day</h3>
-                            <SatinButton variant="secondary" onClick={() => !cloning && setCloneTarget(null)} aria-label="Close" className="p-1.5 rounded-lg text-[#BDD0E2]">
-                                <X className="w-4 h-4" />
-                            </SatinButton>
-                        </div>
-                        <p className="text-xs text-[#9FB3C8] truncate">{cloneTarget.name || 'Tournament'}</p>
-                        <div>
-                            <label htmlFor="calendar-clone-start" className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1">Start Date And Time ({venueTz})</label>
-                            <input
-                                id="calendar-clone-start"
-                                type="datetime-local"
-                                value={cloneValue}
-                                onChange={e => setCloneValue(e.target.value)}
-                                className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
-                            />
-                        </div>
-                        <div>
-                            <label className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1">Repeat Weekly</label>
-                            <select
-                                value={cloneCount}
-                                onChange={e => setCloneCount(Number(e.target.value) || 1)}
-                                className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
-                            >
-                                {Array.from({ length: 12 }, (_, i) => i + 1).map(c => (
-                                    <option key={c} value={c}>{c === 1 ? '1 Event' : `${c} Weekly Events`}</option>
-                                ))}
-                            </select>
-                        </div>
-                        <div className="flex gap-2">
-                            <SatinButton variant="secondary" onClick={() => setCloneTarget(null)} disabled={cloning} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-sm font-semibold">
-                                Cancel
-                            </SatinButton>
-                            <SatinButton variant="primary" onClick={submitClone} disabled={cloning} className="flex-1 py-2.5 rounded-lg text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50">
-                                {cloning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Copy className="w-4 h-4" />}
-                                Clone
-                            </SatinButton>
-                        </div>
+                <SatinDialog
+                    id="tournament-maint-clone"
+                    open
+                    onDismiss={() => { if (!cloning) setCloneTarget(null); }}
+                    disableEscape={cloning}
+                    labelledBy="tournament-maint-clone-title"
+                    sheetClassName="w-full max-w-md p-5 space-y-4"
+                >
+                    <div className="flex items-center justify-between">
+                        <h3 id="tournament-maint-clone-title" className="text-base font-bold text-white">Clone To Another Day</h3>
+                        <SatinButton variant="secondary" onClick={() => !cloning && setCloneTarget(null)} disabled={cloning} aria-label="Close" className="p-1.5 rounded-lg text-[#BDD0E2]">
+                            <X className="w-4 h-4" />
+                        </SatinButton>
                     </div>
-                </div>
+                    <p className="text-xs text-[#9FB3C8] truncate">{cloneTarget.name || 'Tournament'}</p>
+                    <div>
+                        <label htmlFor="calendar-clone-start" className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1">Start Date And Time ({venueTz})</label>
+                        <input
+                            id="calendar-clone-start"
+                            type="datetime-local"
+                            value={cloneValue}
+                            onChange={e => setCloneValue(e.target.value)}
+                            className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
+                        />
+                    </div>
+                    <div>
+                        <label className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1">Repeat Weekly</label>
+                        <select
+                            value={cloneCount}
+                            onChange={e => setCloneCount(Number(e.target.value) || 1)}
+                            className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
+                        >
+                            {Array.from({ length: 12 }, (_, i) => i + 1).map(c => (
+                                <option key={c} value={c}>{c === 1 ? '1 Event' : `${c} Weekly Events`}</option>
+                            ))}
+                        </select>
+                    </div>
+                    <div className="flex gap-2">
+                        <SatinButton variant="secondary" onClick={() => setCloneTarget(null)} disabled={cloning} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-sm font-semibold">
+                            Cancel
+                        </SatinButton>
+                        <SatinButton variant="primary" onClick={submitClone} disabled={cloning} className="flex-1 py-2.5 rounded-lg text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50">
+                            {cloning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Copy className="w-4 h-4" />}
+                            Clone
+                        </SatinButton>
+                    </div>
+                </SatinDialog>
             )}
 
             <CreateTournamentModal

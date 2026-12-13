@@ -39,6 +39,7 @@ export function leagueInVenue(league, venueId) {
   return Array.isArray(league.venues) && league.venues.some((v) => String(v) === want);
 }
 
+// Auth: PUBLIC - read-only public poker league catalog (non-PII display columns only)
 export default async function handler(req, res) {
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;

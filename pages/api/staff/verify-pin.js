@@ -140,7 +140,12 @@ async function classifyCaller(req, venueId) {
 }
 
 function setPinDeviceCookie(req, res, venueId, caller) {
-  const token = signPinDeviceToken(venueId, caller.kind === 'device' ? caller.id : undefined);
+  const existingDeviceId = verifyPinDeviceToken(venueId, readCookie(req, pinDeviceCookieName(venueId)));
+  // Preserve an already-enrolled browser's device cookie when a signed-in staff
+  // session verifies an override PIN instead of rotating the device token ID.
+  if (caller.kind === 'staff' && existingDeviceId) return;
+  const reuseId = caller.kind === 'device' ? caller.id : existingDeviceId || undefined;
+  const token = signPinDeviceToken(venueId, reuseId);
   if (!token) return;
   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
   res.setHeader('Set-Cookie', `${pinDeviceCookieName(venueId)}=${token}; Path=/; Max-Age=${PIN_DEVICE_TTL_SECONDS}; HttpOnly; SameSite=Lax${secure}`);
@@ -241,7 +246,7 @@ export default async function handler(req, res) {
       }
 
       let staff = null;
-      let error = null;
+      let dbError = null;
 
       if (hasBadgeQr) {
         const cleanBadge = parseScanPayload(qr_code);
@@ -262,7 +267,7 @@ export default async function handler(req, res) {
           .eq('is_active', true)
           .maybeSingle();
         staff = badgeStaff || null;
-        error = badgeErr;
+        dbError = badgeErr || null;
       } else {
         // 2026-08-07 security fix: this compared the PLAINTEXT `pin_code` column.
         // PINs are now bcrypt-hashed into commander_staff.pin_hash (a BEFORE
@@ -272,7 +277,7 @@ export default async function handler(req, res) {
         const { data: staffId, error: rpcError } = await getSupabase()
           .rpc('fn_verify_staff_pin', { p_venue_id: String(venue_id), p_pin: String(pin_code) });
 
-        error = rpcError;
+        dbError = rpcError || null;
 
         if (!rpcError && staffId) {
           const { data: staffRow, error: rowError } = await getSupabase()
@@ -282,11 +287,23 @@ export default async function handler(req, res) {
             .eq('is_active', true)
             .maybeSingle();
           staff = staffRow || null;
-          error = rowError;
+          dbError = rowError || null;
         }
       }
 
-      if (error || !staff) {
+      if (dbError) {
+        console.warn('[verify-pin] database lookup error:', redactErrorForLog(dbError));
+        res.setHeader('Retry-After', 15);
+        return res.status(503).json({
+          success: false,
+          error: {
+            code: 'DATABASE_ERROR',
+            message: 'PIN Verification Is Temporarily Unavailable. Try Again Shortly.',
+          },
+        });
+      }
+
+      if (!staff) {
         const counted = await recordFailure(budget, String(venue_id));
         // A failure that could not be counted is a free guess: refuse rather
         // than answer, for everyone except a verified staff session.
@@ -343,7 +360,7 @@ export default async function handler(req, res) {
         metadata: {
           auth_method: hasBadgeQr ? 'badge_qr' : 'pin',
           is_override: Boolean(isOverride),
-          requested_by_staff_id: caller?.staff?.id || caller?.id || null,
+          requested_by_staff_id: caller?.kind === 'staff' ? caller.id : null,
         },
         req
       });

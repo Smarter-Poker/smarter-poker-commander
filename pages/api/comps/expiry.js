@@ -21,11 +21,29 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { logAction } from '../../../src/lib/commander/audit';
 import { isWebPushConfigured, sendWebPushToPlayer } from '../../../src/lib/commander/webPushSender';
 import {
+  evaluateMemberExclusionRecord,
+  getExcludedPlayerIdsForVenue,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
+import {
+  loadEffectivePlayerNotificationPrefs,
+  isChannelNotificationOptedOut,
+  isPushNotificationAllowed,
+} from '../../../src/lib/commander/playerNotificationPrefs';
+import {
   buildExpiryIdempotencyKey,
   buildWarningWindowKey,
   readCompExpiryPolicy,
   validateCompExpiryPolicy,
 } from '../../../src/lib/commander/compExpiry';
+
+function isLawfullyErasedMember(member) {
+  if (!member || typeof member !== 'object') return false;
+  return (
+    String(member.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:') ||
+    (String(member.first_name || '') === 'REDACTED' && String(member.last_name || '') === 'ERASURE')
+  );
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -375,12 +393,65 @@ async function handleSendWarnings(req, res, supabase, venueId, staff) {
       data: {
         warned_count: 0,
         skipped_already_warned: 0,
+        skipped_excluded: 0,
+        skipped_opted_out: 0,
         total_eligible_warnings: 0,
         total_warned_amount: 0,
       },
       message: `No Members Are Within ${warningDays} Days Of Comp Expiry`,
     });
   }
+
+  // Fail-closed Responsible Gaming, ban, erasure, and notification opt-out filter:
+  // never send comp-expiry solicitations to self-excluded, banned, suspended,
+  // lawfully erased, or opted-out players.
+  let excludedIdSet;
+  try {
+    const excludedIds = await getExcludedPlayerIdsForVenue(supabase, venueId);
+    excludedIdSet = new Set((excludedIds || []).map(String));
+  } catch (exErr) {
+    console.error('[comps/expiry] Self-exclusion lookup failed (fail-closed):', exErr?.message || exErr);
+    return res.status(503).json({
+      success: false,
+      code: 'EXCLUSION_CHECK_UNAVAILABLE',
+      error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+    });
+  }
+
+  const memberComplianceById = new Map();
+  const targetMemberIds = Array.from(new Set(targets.map((m) => m.id).filter(Boolean).map(String)));
+  const MEMBER_LOOKUP_CHUNK = 200;
+  for (let i = 0; i < targetMemberIds.length; i += MEMBER_LOOKUP_CHUNK) {
+    const chunk = targetMemberIds.slice(i, i + MEMBER_LOOKUP_CHUNK);
+    const { data: memberRows, error: memberErr } = await supabase
+      .from('commander_members')
+      .select('id, user_id, first_name, last_name, membership_status, notes')
+      .eq('venue_id', venueId)
+      .in('id', chunk);
+    if (memberErr) {
+      console.error('[comps/expiry] Member compliance lookup failed (fail-closed):', memberErr.message || memberErr);
+      return res.status(503).json({
+        success: false,
+        code: 'EXCLUSION_CHECK_UNAVAILABLE',
+        error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+      });
+    }
+    for (const row of memberRows || []) {
+      if (row?.id) memberComplianceById.set(String(row.id), row);
+    }
+  }
+
+  const targetUserIds = Array.from(
+    new Set(
+      targets
+        .map((m) => m.user_id || memberComplianceById.get(String(m.id))?.user_id || null)
+        .filter(Boolean)
+        .map(String)
+    )
+  );
+  const effectivePrefsMap = targetUserIds.length > 0
+    ? await loadEffectivePlayerNotificationPrefs(supabase, venueId, targetUserIds)
+    : new Map();
 
   const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
   const todayKey = businessDateKey(new Date(), timeZone, rolloverHour);
@@ -414,13 +485,35 @@ async function handleSendWarnings(req, res, supabase, venueId, staff) {
   }
 
   const nowIso = new Date().toISOString();
+  const nowMs = Date.parse(nowIso);
   const rowsToInsert = [];
   let skippedAlreadyWarned = 0;
+  let skippedExcluded = 0;
+  let skippedOptedOut = 0;
   let totalWarnedAmount = 0;
   let pushDeliveredCount = 0;
   const webPushReady = isWebPushConfigured();
 
   for (const m of targets) {
+    const complianceRow = memberComplianceById.get(String(m.id)) || null;
+    const effectiveUserId = m.user_id || complianceRow?.user_id || null;
+
+    if (
+      isLawfullyErasedMember(complianceRow) ||
+      excludedIdSet.has(String(m.id)) ||
+      (effectiveUserId && excludedIdSet.has(String(effectiveUserId))) ||
+      (complianceRow && evaluateMemberExclusionRecord({ member: complianceRow, nowMs }).excluded)
+    ) {
+      skippedExcluded += 1;
+      continue;
+    }
+
+    const prefs = effectiveUserId ? (effectivePrefsMap.get(String(effectiveUserId)) || null) : null;
+    if (isChannelNotificationOptedOut(prefs, 'in_app', 'promotion')) {
+      skippedOptedOut += 1;
+      continue;
+    }
+
     if (alreadyWarnedMemberIds.has(String(m.id))) {
       skippedAlreadyWarned += 1;
       continue;
@@ -428,11 +521,12 @@ async function handleSendWarnings(req, res, supabase, venueId, staff) {
     const daysLeft = m.days_until_expiry ?? warningDays;
     const msgText = `Your $${m.comp_balance.toFixed(2)} Comp Balance Will Expire In ${daysLeft} Day${daysLeft === 1 ? '' : 's'} Due To Inactivity. Visit The Club To Keep Or Redeem Your Comps.`;
     let webPushSent = 0;
-    if (webPushReady && m.user_id) {
+    const pushAllowed = isPushNotificationAllowed(prefs) && !isChannelNotificationOptedOut(prefs, 'push', 'promotion');
+    if (webPushReady && effectiveUserId && pushAllowed) {
       try {
         const wp = await sendWebPushToPlayer(supabase, {
           venueId: Number(venueId),
-          playerId: m.user_id,
+          playerId: effectiveUserId,
           payload: {
             title: 'Comp Balance Expiring Soon',
             body: msgText,
@@ -450,7 +544,7 @@ async function handleSendWarnings(req, res, supabase, venueId, staff) {
     // actual web push delivery count is tracked in metadata.web_push_sent.
     rowsToInsert.push({
       venue_id: Number(venueId),
-      player_id: m.user_id || null,
+      player_id: effectiveUserId || null,
       notification_type: 'custom',
       channel: 'in_app',
       status: 'sent',
@@ -496,6 +590,8 @@ async function handleSendWarnings(req, res, supabase, venueId, staff) {
       warned_count: rowsToInsert.length,
       push_delivered_count: pushDeliveredCount,
       skipped_already_warned: skippedAlreadyWarned,
+      skipped_excluded: skippedExcluded,
+      skipped_opted_out: skippedOptedOut,
       total_warned_amount: totalWarnedAmount,
       warning_days: warningDays,
       expiry_days: expiryDays,
@@ -509,13 +605,17 @@ async function handleSendWarnings(req, res, supabase, venueId, staff) {
       warned_count: rowsToInsert.length,
       push_delivered_count: pushDeliveredCount,
       skipped_already_warned: skippedAlreadyWarned,
+      skipped_excluded: skippedExcluded,
+      skipped_opted_out: skippedOptedOut,
       total_eligible_warnings: targets.length,
       total_warned_amount: totalWarnedAmount,
       warning_window_key: windowKey,
     },
     message: rowsToInsert.length > 0
       ? `Sent ${rowsToInsert.length} Expiry Warning${rowsToInsert.length === 1 ? '' : 's'}${skippedAlreadyWarned > 0 ? ` (${skippedAlreadyWarned} Already Warned)` : ''}`
-      : `All ${skippedAlreadyWarned} Eligible Member${skippedAlreadyWarned === 1 ? '' : 's'} Were Already Warned In This Window`,
+      : skippedAlreadyWarned > 0
+        ? `All ${skippedAlreadyWarned} Eligible Member${skippedAlreadyWarned === 1 ? '' : 's'} Were Already Warned In This Window`
+        : 'No Eligible Non-Excluded Members To Warn',
   });
 }
 

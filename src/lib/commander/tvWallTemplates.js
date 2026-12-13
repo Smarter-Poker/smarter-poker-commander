@@ -19,6 +19,8 @@ import {
   sanitizeTvChimeProfiles,
   resolveWaitlistThemeColors,
   hasSavedWaitlistColors,
+  normalizeWallSlice,
+  normalizeFallbackScreen,
 } from './displayPrefs';
 import { cleanTvSchedule } from './tvSchedule';
 import { TV_ROTATIONS, normalizeOverscanPct } from './tvViewportFit';
@@ -108,6 +110,8 @@ export function exportWallTemplate({
     const overscanPct = normalizeOverscanPct(cfg.overscan_pct);
     const wallZone = sanitizeWallZoneName(cfg.wall_zone);
     const staggerIndex = normalizeStaggerIndex(cfg.stagger_index);
+    const wallSlice = normalizeWallSlice(cfg.wall_slice) || '';
+    const fallbackScreen = normalizeFallbackScreen(cfg.fallback_screen) || '';
     const schedCheck = cfg.tv_schedule ? cleanTvSchedule(cfg.tv_schedule) : { schedule: null };
     const audioProfile = cfg.audio_profile && typeof cfg.audio_profile === 'object'
       ? sanitizeTvChimeProfiles(cfg.audio_profile)
@@ -126,6 +130,8 @@ export function exportWallTemplate({
       overscan_pct: overscanPct,
       wall_zone: wallZone,
       stagger_index: staggerIndex,
+      ...(wallSlice ? { wall_slice: wallSlice } : {}),
+      ...(fallbackScreen ? { fallback_screen: fallbackScreen } : {}),
       audio_chimes: cfg.audio_chimes === true,
       voice_callouts: cfg.voice_callouts === true,
       primary_audio: cfg.primary_audio === true,
@@ -221,6 +227,8 @@ export function validateWallTemplate(raw) {
     const overscanPct = normalizeOverscanPct(slot.overscan_pct);
     const wallZone = sanitizeWallZoneName(slot.wall_zone);
     const staggerIndex = normalizeStaggerIndex(slot.stagger_index);
+    const wallSlice = normalizeWallSlice(slot.wall_slice) || '';
+    const fallbackScreen = normalizeFallbackScreen(slot.fallback_screen) || '';
 
     let cleanSched = null;
     if (slot.tv_schedule !== undefined && slot.tv_schedule !== null) {
@@ -248,6 +256,8 @@ export function validateWallTemplate(raw) {
       overscan_pct: overscanPct,
       wall_zone: wallZone,
       stagger_index: staggerIndex,
+      ...(wallSlice ? { wall_slice: wallSlice } : {}),
+      ...(fallbackScreen ? { fallback_screen: fallbackScreen } : {}),
       audio_chimes: slot.audio_chimes === true,
       voice_callouts: slot.voice_callouts === true,
       primary_audio: slot.primary_audio === true,

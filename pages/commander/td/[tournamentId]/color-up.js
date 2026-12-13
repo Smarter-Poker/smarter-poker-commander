@@ -31,7 +31,7 @@ import {
   autoPrintReceipt,
 } from '../../../../src/lib/commander/receiptTemplates';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
-import { SatinButton } from '../../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 
 const TournamentProMathDrawer = dynamic(
   () => import('../../../../src/components/commander/tournaments/TournamentProMathDrawer'),
@@ -1337,33 +1337,35 @@ ${raceOrder.map(r => `<tr>
 
         {/* ===== APPLY CONFIRMATION ===== */}
         {showApplyConfirm && (
-          <div className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center px-4"
-            onClick={() => setShowApplyConfirm(false)}>
-            <div className="bg-[#0A1829] rounded-2xl w-full max-w-sm p-6 border border-[#445E77]"
-              onClick={e => e.stopPropagation()}>
-              <div className="text-center mb-4">
-                <div className="w-14 h-14 rounded-full mx-auto mb-3 flex items-center justify-center bg-[#1054AE]/20">
-                  <Zap className="w-7 h-7 text-[#F2F7FF]" />
-                </div>
-                <h3 className="text-lg font-bold text-white">Apply Chip Race?</h3>
-                <p className="text-sm text-[#BDD0E2] mt-1">
-                  {applyRows.length} Player{applyRows.length === 1 ? '' : 's'} Will Have Their Stack Overwritten With The Post-Race Total.
-                  Racing Off {raceDenom.toLocaleString()} Into {nextDenom.toLocaleString()}. This Cannot Be Undone Automatically.
-                </p>
+          <SatinDialog
+            id="td-color-up-apply-confirm"
+            open
+            onDismiss={() => setShowApplyConfirm(false)}
+            labelledBy="td-color-up-apply-title"
+            sheetClassName="w-full max-w-sm p-6"
+          >
+            <div className="text-center mb-4">
+              <div className="w-14 h-14 rounded-full mx-auto mb-3 flex items-center justify-center bg-[#1054AE]/20">
+                <Zap className="w-7 h-7 text-[#F2F7FF]" />
               </div>
-              <div className="flex gap-3">
-                <SatinButton variant="secondary" onClick={() => setShowApplyConfirm(false)}
-                  className="flex-1 h-12 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">
-                  Cancel
-                </SatinButton>
-                <SatinButton variant="primary"
-                  onClick={async () => { setShowApplyConfirm(false); await handleApplyRace(); }}
-                  className="flex-1 h-12 rounded-xl text-white font-bold active:opacity-80">
-                  Apply
-                </SatinButton>
-              </div>
+              <h3 id="td-color-up-apply-title" className="text-lg font-bold text-white">Apply Chip Race?</h3>
+              <p className="text-sm text-[#BDD0E2] mt-1">
+                {applyRows.length} Player{applyRows.length === 1 ? '' : 's'} Will Have Their Stack Overwritten With The Post-Race Total.
+                Racing Off {raceDenom.toLocaleString()} Into {nextDenom.toLocaleString()}. This Cannot Be Undone Automatically.
+              </p>
             </div>
-          </div>
+            <div className="flex gap-3">
+              <SatinButton variant="secondary" onClick={() => setShowApplyConfirm(false)}
+                className="flex-1 h-12 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">
+                Cancel
+              </SatinButton>
+              <SatinButton variant="primary"
+                onClick={async () => { setShowApplyConfirm(false); await handleApplyRace(); }}
+                className="flex-1 h-12 rounded-xl text-white font-bold active:opacity-80">
+                Apply
+              </SatinButton>
+            </div>
+          </SatinDialog>
         )}
 
         {/* ===== TOAST ===== */}

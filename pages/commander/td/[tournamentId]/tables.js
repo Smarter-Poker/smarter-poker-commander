@@ -27,7 +27,7 @@ import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../../src/lib/commander/apiShape';
 import { calculateOverlayRadar, pickNextAlternateToSeat } from '../../../../src/lib/commander/tournamentMath';
 import { floorOperationKey, finishFloorOperation } from '../../../../src/lib/commander/floorOperationKey';
-import { SatinButton } from '../../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 
 const FlightMergeModal = dynamic(
   () => import('../../../../src/components/commander/td/FlightMergeModal'),
@@ -1476,15 +1476,19 @@ export default function TDTablesMap() {
 
         {/* ===== TABLE DETAIL MODAL ===== */}
         {selectedTable && (
-          <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center"
-            onClick={() => setSelectedTable(null)}>
-            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg max-h-[80vh] overflow-hidden flex flex-col"
-              onClick={e => e.stopPropagation()}>
+          <SatinDialog
+            id="td-table-detail"
+            open
+            onDismiss={() => setSelectedTable(null)}
+            labelledBy="td-table-detail-title"
+            className="items-end sm:items-center justify-center p-0 sm:p-4"
+            sheetClassName="w-full max-w-lg max-h-[80vh] overflow-hidden flex flex-col p-0 rounded-t-2xl sm:rounded-2xl"
+          >
 
               {/* Modal header */}
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#445E77]">
                 <div>
-                  <h3 className="text-lg font-bold text-white">Table {selectedTable.table_number}</h3>
+                  <h3 id="td-table-detail-title" className="text-lg font-bold text-white">Table {selectedTable.table_number}</h3>
                   {(() => {
                     const pendingOnTable = (selectedTable.players || []).filter(isPlayerPendingVerify).length;
                     const incomingOnTable = (selectedTable.players || []).filter(isPlayerIncomingMove).length;
@@ -1513,7 +1517,7 @@ export default function TDTablesMap() {
                     );
                   })()}
                 </div>
-                <SatinButton variant="secondary" onClick={() => setSelectedTable(null)}
+                <SatinButton variant="secondary" onClick={() => setSelectedTable(null)} aria-label="Close Table Details"
                   className="w-10 h-10 rounded-full flex items-center justify-center active:bg-[#1B3753]">
                   <X className="w-5 h-5 text-[#F2F7FF]" />
                 </SatinButton>
@@ -1755,22 +1759,26 @@ export default function TDTablesMap() {
                   </div>
                 )}
               </div>
-            </div>
-          </div>
+          </SatinDialog>
         )}
 
         {/* ===== BALANCE MOVES SHEET ===== */}
         {balanceSuggestion && (
-          <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center"
-            onClick={() => { if (!balanceExecuting) { setBalanceSuggestion(null); setBalanceFailures([]); } }}>
-            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg max-h-[85vh] overflow-hidden flex flex-col"
-              onClick={e => e.stopPropagation()}>
+          <SatinDialog
+            id="td-balance-moves"
+            open
+            onDismiss={() => { if (!balanceExecuting) { setBalanceSuggestion(null); setBalanceFailures([]); } }}
+            disableEscape={balanceExecuting}
+            labelledBy="td-balance-moves-title"
+            className="items-end sm:items-center justify-center p-0 sm:p-4"
+            sheetClassName="w-full max-w-lg max-h-[85vh] overflow-hidden flex flex-col p-0 rounded-t-2xl sm:rounded-2xl"
+          >
               <div className="px-5 py-4 border-b border-[#445E77] flex items-start gap-3">
                 <div className="w-10 h-10 rounded-full bg-[#0C55C0]/20 flex items-center justify-center flex-shrink-0">
                   <Scale className="w-5 h-5 text-[#F2F7FF]" />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <h3 className="text-lg font-bold text-white">
+                  <h3 id="td-balance-moves-title" className="text-lg font-bold text-white">
                     {balanceSuggestion.type === 'break' ? 'Break And Rebalance' : 'Balance Tables'}
                   </h3>
                   <p className="text-xs text-[#BDD0E2]">{balanceSuggestion.message || 'Review The Proposed Moves'}</p>
@@ -1787,6 +1795,7 @@ export default function TDTablesMap() {
                 </div>
                 <SatinButton variant="secondary" onClick={() => { setBalanceSuggestion(null); setBalanceFailures([]); }}
                   disabled={balanceExecuting}
+                  aria-label="Close Balance Sheet"
                   className="w-10 h-10 rounded-full flex items-center justify-center active:bg-[#1B3753] disabled:opacity-50 flex-shrink-0">
                   <X className="w-5 h-5 text-[#F2F7FF]" />
                 </SatinButton>
@@ -1899,16 +1908,20 @@ export default function TDTablesMap() {
                   }
                 </SatinButton>
               </div>
-            </div>
-          </div>
+          </SatinDialog>
         )}
 
         {/* ===== SEAT CONFLICT REPAIR SHEET ===== */}
         {conflictPlan && (
-          <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center"
-            onClick={closeConflictSheet}>
-            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg max-h-[85vh] overflow-hidden flex flex-col"
-              onClick={e => e.stopPropagation()}>
+          <SatinDialog
+            id="td-seat-conflict-repair"
+            open
+            onDismiss={closeConflictSheet}
+            disableEscape={conflictExecuting}
+            labelledBy="td-seat-conflict-title"
+            className="items-end sm:items-center justify-center p-0 sm:p-4"
+            sheetClassName="w-full max-w-lg max-h-[85vh] overflow-hidden flex flex-col p-0 rounded-t-2xl sm:rounded-2xl"
+          >
               <div className="px-5 py-4 border-b border-[#445E77] flex items-start gap-3">
                 <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${conflictResult ? 'bg-[#1054AE]/20' : 'bg-[#EF4444]/20'}`}>
                   {conflictResult
@@ -1917,7 +1930,7 @@ export default function TDTablesMap() {
                   }
                 </div>
                 <div className="flex-1 min-w-0">
-                  <h3 className="text-lg font-bold text-white">
+                  <h3 id="td-seat-conflict-title" className="text-lg font-bold text-white">
                     {conflictResult ? 'Seat Conflicts Repaired' : 'Resolve Seat Conflicts'}
                   </h3>
                   <p className="text-xs text-[#BDD0E2]">
@@ -1929,6 +1942,7 @@ export default function TDTablesMap() {
                 </div>
                 <SatinButton variant="secondary" onClick={closeConflictSheet}
                   disabled={conflictExecuting}
+                  aria-label="Close Conflict Repair"
                   className="w-10 h-10 rounded-full flex items-center justify-center active:bg-[#1B3753] disabled:opacity-50 flex-shrink-0">
                   <X className="w-5 h-5 text-[#F2F7FF]" />
                 </SatinButton>
@@ -2044,23 +2058,26 @@ export default function TDTablesMap() {
                   </>
                 )}
               </div>
-            </div>
-          </div>
+          </SatinDialog>
         )}
 
         {/* ===== SEAT DRAW RESULTS SHEET ===== */}
         {seatDrawResults && (
-          <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center"
-            onClick={() => setSeatDrawResults(null)}>
-            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg max-h-[85vh] overflow-hidden flex flex-col"
-              onClick={e => e.stopPropagation()}>
+          <SatinDialog
+            id="td-seat-draw-results"
+            open
+            onDismiss={() => setSeatDrawResults(null)}
+            labelledBy="td-seat-draw-title"
+            className="items-end sm:items-center justify-center p-0 sm:p-4"
+            sheetClassName="w-full max-w-lg max-h-[85vh] overflow-hidden flex flex-col p-0 rounded-t-2xl sm:rounded-2xl"
+          >
               <div className="px-5 py-4 border-b border-[#445E77]">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-full bg-[#1054AE]/20 flex items-center justify-center flex-shrink-0">
                     <Shuffle className="w-5 h-5 text-[#F2F7FF]" />
                   </div>
                   <div>
-                    <h3 className="text-lg font-bold text-white">Seat Draw Complete</h3>
+                    <h3 id="td-seat-draw-title" className="text-lg font-bold text-white">Seat Draw Complete</h3>
                     <p className="text-xs text-[#BDD0E2]">
                       {seatDrawResults.message || `${seatDrawResults.players_drawn || 0} Players Seated`}
                     </p>
@@ -2103,24 +2120,27 @@ export default function TDTablesMap() {
                   Done
                 </SatinButton>
               </div>
-            </div>
-          </div>
+          </SatinDialog>
         )}
 
         {/* ===== POST-BREAK SEAT-CHANGE CARDS SUMMARY ===== */}
         {lastBreakReceipts && (
-          <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center"
-            onClick={() => setLastBreakReceipts(null)}>
-            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg max-h-[80vh] overflow-hidden flex flex-col border-t border-[#445E77]"
-              onClick={e => e.stopPropagation()}>
+          <SatinDialog
+            id="td-break-receipts-summary"
+            open
+            onDismiss={() => setLastBreakReceipts(null)}
+            labelledBy="td-break-receipts-title"
+            className="items-end sm:items-center justify-center p-0 sm:p-4"
+            sheetClassName="w-full max-w-lg max-h-[80vh] overflow-hidden flex flex-col p-0 rounded-t-2xl sm:rounded-2xl"
+          >
               <div className="px-5 py-4 border-b border-[#445E77] flex items-center justify-between">
                 <div>
-                  <h3 className="text-lg font-bold text-white">{lastBreakReceipts.title}</h3>
+                  <h3 id="td-break-receipts-title" className="text-lg font-bold text-white">{lastBreakReceipts.title}</h3>
                   <p className="text-xs text-[#BDD0E2]">
                     {lastBreakReceipts.receipts.length} Seat-Change Card{lastBreakReceipts.receipts.length === 1 ? '' : 's'} Ready
                   </p>
                 </div>
-                <SatinButton variant="secondary" onClick={() => setLastBreakReceipts(null)}
+                <SatinButton variant="secondary" onClick={() => setLastBreakReceipts(null)} aria-label="Close Seat-Change Cards"
                   className="w-10 h-10 rounded-full flex items-center justify-center active:bg-[#1B3753]">
                   <X className="w-5 h-5 text-[#F2F7FF]" />
                 </SatinButton>
@@ -2145,14 +2165,19 @@ export default function TDTablesMap() {
                   <Printer className="w-4 h-4" /> Reprint All Cards
                 </SatinButton>
               </div>
-            </div>
-          </div>
+          </SatinDialog>
         )}
 
         {/* ===== CONFIRMATION MODAL ===== */}
         {confirmAction && (
-          <div className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center px-4" onClick={() => setConfirmAction(null)}>
-            <div className="bg-[#0A1829] rounded-2xl w-full max-w-sm p-6 border border-[#445E77]" onClick={e => e.stopPropagation()}>
+          <SatinDialog
+            id="td-table-confirm-action"
+            open
+            onDismiss={() => setConfirmAction(null)}
+            labelledBy="td-table-confirm-title"
+            tone={confirmAction.type === 'eliminate' ? 'danger' : 'info'}
+            sheetClassName="w-full max-w-sm p-6"
+          >
               <div className="text-center mb-4">
                 <div className="w-14 h-14 rounded-full mx-auto mb-3 flex items-center justify-center" style={{ backgroundColor: `${confirmAction.color}20` }}>
                   {confirmAction.type === 'seat_draw'
@@ -2160,23 +2185,21 @@ export default function TDTablesMap() {
                     : <UserX className="w-7 h-7" style={{ color: confirmAction.color }} />
                   }
                 </div>
-                <h3 className="text-lg font-bold text-white">{confirmAction.message}</h3>
+                <h3 id="td-table-confirm-title" className="text-lg font-bold text-white">{confirmAction.message}</h3>
                 <p className="text-sm text-[#BDD0E2] mt-1">{confirmAction.detail}</p>
               </div>
               <div className="flex gap-3">
                 <SatinButton variant="secondary" onClick={() => setConfirmAction(null)}
                   className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</SatinButton>
-                <button onClick={async () => { setConfirmAction(null); await confirmAction.onConfirm(); }}
+                <SatinButton
+                  variant={confirmAction.type === 'eliminate' || confirmAction.color === '#EF4444' ? 'danger' : 'primary'}
+                  onClick={async () => { setConfirmAction(null); await confirmAction.onConfirm(); }}
                   className="flex-1 py-3 rounded-xl font-bold active:opacity-80"
-                  style={{
-                    backgroundColor: confirmAction.color,
-                    color: confirmAction.color === '#F2F7FF' ? '#040D18' : '#FFFFFF',
-                  }}>
+                >
                   Confirm
-                </button>
+                </SatinButton>
               </div>
-            </div>
-          </div>
+          </SatinDialog>
         )}
 
         {/* Bottom Nav */}

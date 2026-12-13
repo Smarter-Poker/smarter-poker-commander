@@ -36,6 +36,7 @@ import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCo
 import { supabase } from '../../src/lib/supabase';
 import useDebounce from '../../src/hooks/useDebounce';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
+import { hasRole, CASHIER_ROLES, MANAGER_ROLES } from '../../src/lib/commander/roleGuard';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { extractErrorMessage as apiMessage, apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 
@@ -51,6 +52,21 @@ const playCommanderSuccess = () => {
 
 function extractErrorMessage(payload, fallback = 'Transaction Failed') {
   return typeof payload === 'string' ? payload.trim() || fallback : apiMessage(payload, fallback);
+}
+
+function generateCashierUuid() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  return '00000000-0000-4000-8000-000000000000'.replace(/[0]/g, () => Math.floor(Math.random() * 16).toString(16));
 }
 
 function formatCurrency(amount) {
@@ -238,6 +254,8 @@ export default function Cashier() {
   // PIN verification
   const [pinStep, setPinStep] = useState(false);
   const [pinDigits, setPinDigits] = useState('');
+  const pinDigitsRef = useRef('');
+  pinDigitsRef.current = pinDigits;
   const [pinError, setPinError] = useState('');
   const [pinVerifying, setPinVerifying] = useState(false);
   const [verifiedStaff, setVerifiedStaff] = useState(null);
@@ -349,7 +367,10 @@ export default function Cashier() {
     const onKeyDown = (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'Escape') {
-        if (pinStep) { setPinStep(false); setDualCustodyRequired(false); return; }
+        if (pinStep) {
+          if (!pinVerifying) { setPinStep(false); setDualCustodyRequired(false); }
+          return;
+        }
         if (showComplianceDrawer) { setShowComplianceDrawer(false); return; }
         if (receiptPreviewTx) { setReceiptPreviewTx(null); return; }
         if (showPrintCard) { setShowPrintCard(false); return; }
@@ -386,7 +407,7 @@ export default function Cashier() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pinStep, showComplianceDrawer, receiptPreviewTx, showPrintCard, showPlayerHistory, showPlayerSearch, cageOpMode, showBuyIn, showAddTime, showMembership]);
+  }, [pinStep, pinVerifying, showComplianceDrawer, receiptPreviewTx, showPrintCard, showPlayerHistory, showPlayerSearch, cageOpMode, showBuyIn, showAddTime, showMembership]);
 
   const fetchData = useCallback(async () => {
     if (!venueId) return;
@@ -905,10 +926,7 @@ export default function Cashier() {
   }, [debouncedSearchQuery, showPlayerSearch, venueId, executeSearch]);
 
   // === Dual-Custody Manager Co-Sign Guard ===
-  const isManagerOrOwner = (staff) => {
-    const role = String(staff?.role || '').toLowerCase();
-    return role === 'manager' || role === 'owner';
-  };
+  const isManagerOrOwner = (staff) => hasRole(staff, MANAGER_ROLES);
 
   const requiresManagerDualCustody = (action) => {
     const threshold = Number.isFinite(Number(dualCustodyThreshold)) ? Number(dualCustodyThreshold) : 500;
@@ -943,25 +961,32 @@ export default function Cashier() {
   };
 
   const handlePinDigit = (d) => {
-    if (pinVerifying || pinDigits.length >= 4) return;
-    const next = pinDigits + d;
+    if (pinVerifying || pinDigitsRef.current.length >= 6) return;
+    const next = pinDigitsRef.current + d;
+    pinDigitsRef.current = next;
     setPinDigits(next);
     setPinError('');
-    if (next.length === 4) verifyPinAndExecute(next);
   };
 
   const verifyPinAndExecute = async (digits) => {
     if (!club.current()) return setPinError(CLUB_CHANGED);
+    const clean = String(digits ?? pinDigits).replace(/\D/g, '');
+    if (clean.length < 4 || clean.length > 6 || pinVerifying) return;
     setPinVerifying(true);
     setPinError('');
     try {
       const pinRes = await commanderFetch('/api/commander/staff/verify-pin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId, pin_code: digits }),
+        body: JSON.stringify({ venue_id: venueId, pin_code: clean, purpose: 'override' }),
       });
       const pinJson = await readJson(pinRes);
       const pinData = apiData(pinJson);
+      if (pinRes.status >= 500) {
+        setPinError(extractErrorMessage(pinJson, 'Unable To Reach Verification Service. Please Try Again.'));
+        setPinVerifying(false);
+        return;
+      }
       if (!pinRes.ok || !pinJson?.success || !pinData.valid) {
         const errMsg = extractErrorMessage(
           pinJson,
@@ -981,9 +1006,26 @@ export default function Cashier() {
         setPinVerifying(false);
         return;
       }
+      if (!dualCustodyRequired && !hasRole(staff, CASHIER_ROLES)) {
+        lockPin();
+        setPinError('Insufficient Role Permissions');
+        setPinDigits('');
+        setPinVerifying(false);
+        return;
+      }
 
-      setVerifiedStaff(staff);
-      setPinCacheExpiry(Date.now() + 5 * 60 * 1000);
+      const terminalStaff = getStaffData();
+      const shouldCachePin = !(
+        (dualCustodyRequired || hasRole(staff, MANAGER_ROLES))
+        && !hasRole(terminalStaff, MANAGER_ROLES)
+      );
+      if (shouldCachePin) {
+        setVerifiedStaff(staff);
+        setPinCacheExpiry(Date.now() + 5 * 60 * 1000);
+      } else {
+        lockPin();
+      }
+      setPinDigits('');
       setPinStep(false);
       setDualCustodyRequired(false);
 
@@ -997,10 +1039,42 @@ export default function Cashier() {
     } catch (err) {
       console.warn('PIN verification error:', err);
       setPinError('Network Error, Check Connection');
-      setPinDigits('');
     }
     setPinVerifying(false);
   };
+
+  useEffect(() => {
+    if (!pinStep) return undefined;
+    const onPinKeyDown = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (pinVerifying) return;
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        if (pinDigitsRef.current.length < 6) {
+          const next = pinDigitsRef.current + e.key;
+          pinDigitsRef.current = next;
+          setPinDigits(next);
+          setPinError('');
+        }
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        const next = pinDigitsRef.current.slice(0, -1);
+        pinDigitsRef.current = next;
+        setPinDigits(next);
+        setPinError('');
+      } else if (e.key === 'Delete') {
+        e.preventDefault();
+        pinDigitsRef.current = '';
+        setPinDigits('');
+        setPinError('');
+      } else if (e.key === 'Enter' && pinDigitsRef.current.length >= 4 && pinDigitsRef.current.length <= 6) {
+        e.preventDefault();
+        verifyPinAndExecute(pinDigitsRef.current);
+      }
+    };
+    window.addEventListener('keydown', onPinKeyDown);
+    return () => window.removeEventListener('keydown', onPinKeyDown);
+  }, [pinStep, pinVerifying, pinDigits]);
 
   // === Execute Actions ===
   const executeAction = async (action, staff) => {
@@ -1199,7 +1273,7 @@ export default function Cashier() {
     const purchaseSlot = `commander.prepaid.${JSON.stringify([venueId, selectedPlayer.id, mins, price, timePayMethod, staff?.id])}`;
     let operation;
     try {
-      operation = sessionStorage.getItem(purchaseSlot) || crypto.randomUUID();
+      operation = sessionStorage.getItem(purchaseSlot) || generateCashierUuid();
       sessionStorage.setItem(purchaseSlot,operation);
     } catch {
       setMessage({ type: 'error', text: 'The Cashier Cannot Save A Purchase Receipt Key On This Device' });
@@ -1230,6 +1304,7 @@ export default function Cashier() {
         fetchData();
         return;
       }
+      const wasReplayed = Boolean(json?.replayed || apiData(json)?.replayed);
       const newBalance = json.prepaid_balance;
       const txId = apiData(json).id;
       const hours = Math.floor(mins / 60);
@@ -1238,6 +1313,12 @@ export default function Cashier() {
       setSelectedPlayer(prev => prev ? { ...prev, time_balance_minutes: newBalance } : prev);
       setShowAddTime(false);
       sessionStorage.removeItem(purchaseSlot);
+      if (wasReplayed) {
+        setMessage({ type: 'success', text: 'Purchase Already Recorded - Balance Confirmed' });
+        fetchData();
+        broadcastChange('members');
+        return;
+      }
       playSuccessSound();
       busEmit.celebration('confetti');
       const newHrs = Math.floor(newBalance / 60);
@@ -1311,7 +1392,7 @@ export default function Cashier() {
         setMessage({ type: 'error', text: 'A Membership Receipt Is Unconfirmed. Retry With The Original Plan, Payment Method, And Staff PIN.' });
         return;
       }
-      operation = pending?.operation || crypto.randomUUID();
+      operation = pending?.operation || generateCashierUuid();
       priceAtConfirmation = pending?.price ?? tierInfo.price;
       sessionStorage.setItem(slot, JSON.stringify({ intent, operation, price: priceAtConfirmation }));
     } catch {
@@ -2031,7 +2112,8 @@ export default function Cashier() {
             pinVerifying={pinVerifying}
             onPinDigit={handlePinDigit}
             onPinDelete={() => { setPinDigits(pinDigits.slice(0, -1)); setPinError(''); }}
-            onClosePin={() => { setPinStep(false); setDualCustodyRequired(false); }}
+            onPinSubmit={() => verifyPinAndExecute(pinDigits)}
+            onClosePin={() => { if (!pinVerifying) { setPinStep(false); setDualCustodyRequired(false); } }}
           />
         )}
 

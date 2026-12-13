@@ -116,12 +116,12 @@ async function handleList(req, res) {
   const supabase = getSupabase();
 
   try {
-    // 1. Fetch exclusions scoped to this venue OR network/global exclusions.
+    // 1. Fetch exclusions scoped to this venue OR network/global/all exclusions.
     const [exclusionsRes, membersCountRes, bannedMembersRes] = await Promise.all([
       supabase
         .from('commander_self_exclusions')
         .select('*')
-        .or(`venue_id.eq.${safeVenueId},scope.eq.network`)
+        .or(`venue_id.eq.${safeVenueId},scope.eq.network,scope.eq.global,scope.eq.all`)
         .order('created_at', { ascending: false })
         .limit(500),
       supabase
@@ -145,28 +145,60 @@ async function handleList(req, res) {
     // room; it used to be shown and enforced in every room (QA 2026-12-07).
     const rawExclusions = (exclusionsRes.data || []).filter((ex) => exclusionAppliesToVenue(ex, venueId));
 
-    // 2. Resolve player names across commander_members (by id) and profiles.
+    // 2. Resolve player names across commander_members (by member_id, id, and user_id) and profiles.
     const playerIds = Array.from(new Set(rawExclusions.map((e) => e.player_id).filter(Boolean).map(String)));
+    const memberLookupIds = Array.from(
+      new Set(rawExclusions.flatMap((e) => [e.member_id, e.player_id]).filter(Boolean).map(String))
+    );
     const memberByAnyId = {};
     const profileNameById = {};
 
-    if (playerIds.length > 0) {
+    if (memberLookupIds.length > 0 || playerIds.length > 0) {
       const [venueMembersById, profilesRes] = await Promise.all([
-        supabase
-          .from('commander_members')
-          .select('id, first_name, last_name, member_number, phone, membership_status')
-          .eq('venue_id', venueId)
-          .in('id', playerIds)
-          .limit(500),
-        supabase
-          .from('profiles')
-          .select('id, display_name, full_name')
-          .in('id', playerIds)
-          .limit(500)
+        memberLookupIds.length > 0
+          ? supabase
+            .from('commander_members')
+            .select('id, user_id, first_name, last_name, member_number, phone, membership_status')
+            .eq('venue_id', venueId)
+            .in('id', memberLookupIds)
+            .limit(500)
+          : Promise.resolve({ data: [], error: null }),
+        playerIds.length > 0
+          ? supabase
+            .from('profiles')
+            .select('id, display_name, full_name')
+            .in('id', playerIds)
+            .limit(500)
+          : Promise.resolve({ data: [], error: null })
       ]);
+
+      if (venueMembersById.error) {
+        console.warn('[responsible-gaming/exclusion] member id enrichment warning:', venueMembersById.error.message || venueMembersById.error);
+      }
+      if (profilesRes.error) {
+        console.warn('[responsible-gaming/exclusion] profile name enrichment warning:', profilesRes.error.message || profilesRes.error);
+      }
 
       for (const m of venueMembersById.data || []) {
         if (m.id) memberByAnyId[String(m.id)] = m;
+        if (m.user_id) memberByAnyId[String(m.user_id)] = m;
+      }
+
+      const unmatchedPlayerIds = playerIds.filter((pid) => !memberByAnyId[pid]);
+      if (unmatchedPlayerIds.length > 0) {
+        const { data: venueMembersByUser, error: byUserErr } = await supabase
+          .from('commander_members')
+          .select('id, user_id, first_name, last_name, member_number, phone, membership_status')
+          .eq('venue_id', venueId)
+          .in('user_id', unmatchedPlayerIds)
+          .limit(500);
+        if (byUserErr && String(byUserErr.code || '') !== '42703') {
+          console.warn('[responsible-gaming/exclusion] member user_id enrichment warning:', byUserErr.message || byUserErr);
+        }
+        for (const m of venueMembersByUser || []) {
+          if (m.id && !memberByAnyId[String(m.id)]) memberByAnyId[String(m.id)] = m;
+          if (m.user_id && !memberByAnyId[String(m.user_id)]) memberByAnyId[String(m.user_id)] = m;
+        }
       }
 
       for (const p of profilesRes.data || []) {
@@ -176,7 +208,9 @@ async function handleList(req, res) {
 
     const nowMs = Date.now();
     const enrichedExclusions = rawExclusions.map((ex) => {
-      const member = memberByAnyId[String(ex.player_id)] || null;
+      const member = (ex.member_id && memberByAnyId[String(ex.member_id)])
+        || (ex.player_id && memberByAnyId[String(ex.player_id)])
+        || null;
       const memberFullName = member
         ? `${member.first_name || ''} ${member.last_name || ''}`.trim()
         : '';
@@ -185,7 +219,7 @@ async function handleList(req, res) {
 
       return {
         ...ex,
-        member_id: member?.id || null,
+        member_id: ex.member_id || member?.id || null,
         member_number: member?.member_number || null,
         player_name: playerName,
         computed_status: computedStatus,
@@ -339,11 +373,11 @@ async function handleCreate(req, res) {
       : null;
 
     try {
-      // Resolve member record at this venue by commander_members.id
+      // Resolve member record at this venue by commander_members.id (or linked user_id)
       let memberRecord = null;
       let memberQuery = supabase
         .from('commander_members')
-        .select('id, first_name, last_name, venue_id, membership_status')
+        .select('id, user_id, first_name, last_name, venue_id, membership_status')
         .eq('id', rawTargetId)
         .limit(5);
 
@@ -351,11 +385,40 @@ async function handleCreate(req, res) {
         memberQuery = memberQuery.eq('venue_id', venueId);
       }
 
-      const { data: matchedMembers, error: memberErr } = await memberQuery;
+      let { data: matchedMembers, error: memberErr } = await memberQuery;
+      if (memberErr && String(memberErr.code || '') === '42703') {
+        let legacyQuery = supabase
+          .from('commander_members')
+          .select('id, first_name, last_name, venue_id, membership_status')
+          .eq('id', rawTargetId)
+          .limit(5);
+        if (venueId !== null && venueId !== undefined) {
+          legacyQuery = legacyQuery.eq('venue_id', venueId);
+        }
+        const legacyRes = await legacyQuery;
+        matchedMembers = legacyRes.data;
+        memberErr = legacyRes.error;
+      }
       if (memberErr) throw memberErr;
 
       if (Array.isArray(matchedMembers) && matchedMembers.length > 0) {
         memberRecord = matchedMembers.find((m) => String(m.id) === rawTargetId) || matchedMembers[0];
+      }
+
+      if (!memberRecord) {
+        let userIdQuery = supabase
+          .from('commander_members')
+          .select('id, user_id, first_name, last_name, venue_id, membership_status')
+          .eq('user_id', rawTargetId)
+          .limit(5);
+        if (venueId !== null && venueId !== undefined) {
+          userIdQuery = userIdQuery.eq('venue_id', venueId);
+        }
+        const { data: byUserMembers, error: byUserErr } = await userIdQuery;
+        if (byUserErr && String(byUserErr.code || '') !== '42703') throw byUserErr;
+        if (Array.isArray(byUserMembers) && byUserMembers.length > 0) {
+          memberRecord = byUserMembers.find((m) => String(m.user_id) === rawTargetId) || byUserMembers[0];
+        }
       }
 
       if (!memberRecord && !isPlatformSuperAdmin(staff)) {
@@ -365,10 +428,11 @@ async function handleCreate(req, res) {
         });
       }
 
-      // A room member has no platform profile: the row is keyed by the member
-      // id (player_id) and tied to the member (member_id). See migration
-      // 20261207210000_commander_rg_rows_for_room_members.sql.
-      const canonicalPlayerId = memberRecord?.id || rawTargetId;
+      // Key linked members by their canonical platform user_id so every player-side
+      // surface (public waitlist, squads, kiosk, cross-venue network checks) matches
+      // immediately; fall back to member.id for unlinked room-only members, and always
+      // link member_id to the commander_members row.
+      const canonicalPlayerId = memberRecord?.user_id || memberRecord?.id || rawTargetId;
 
       let expires_at = null;
       if (!isPermanent) {
@@ -529,9 +593,16 @@ async function handlePatch(req, res) {
       });
     }
 
-    // Global / network exclusions (venue_id === null or scope === 'network') can ONLY
+    // Global / network exclusions (venue_id === null or scope in network/global/all) can ONLY
     // be lifted or modified by a platform super-admin — never a single-venue manager.
-    if (exclusion.scope === 'network' || exclusion.venue_id === null || exclusion.venue_id === undefined) {
+    const normalizedScope = String(exclusion.scope || '').trim().toLowerCase();
+    if (
+      normalizedScope === 'network' ||
+      normalizedScope === 'global' ||
+      normalizedScope === 'all' ||
+      exclusion.venue_id === null ||
+      exclusion.venue_id === undefined
+    ) {
       if (!isPlatformSuperAdmin(manager)) {
         return res.status(403).json({
           success: false,
@@ -586,7 +657,7 @@ async function handlePatch(req, res) {
 
       // If lifting a venue ban, reinstate member status at this venue
       if (exclusion.exclusion_type === 'venue_ban') {
-        const targetId = sanitizeId(member_id || exclusion.player_id);
+        const targetId = sanitizeId(member_id || exclusion.member_id || exclusion.player_id);
         if (targetId && manager.venue_id !== null && manager.venue_id !== undefined) {
           const { error: reinstateErr } = await supabase
             .from('commander_members')

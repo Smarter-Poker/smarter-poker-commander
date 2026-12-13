@@ -358,7 +358,7 @@ export default function GameTypesPage() {
     }
   }
 
-  const canManage = staff?.role === 'owner' || staff?.role === 'manager';
+  const canManage = ['owner', 'manager', 'admin'].includes(String(staff?.role || '').toLowerCase());
   const activeCount = gameTypes.filter(g => g.is_active).length;
   const archivedCount = gameTypes.filter(g => !g.is_active).length;
 

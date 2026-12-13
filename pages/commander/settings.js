@@ -1092,7 +1092,7 @@ export default function CommanderSettingsPage() {
   const effectivePerms = getEffectivePermissions(staff);
   const canManageSettings =
     effectivePerms.manage_settings === true &&
-    ['owner', 'manager'].includes(staff.role);
+    ['owner', 'manager', 'admin'].includes(String(staff.role || '').toLowerCase());
   const controlsDisabled = !canManageSettings || !settingsLoaded;
   const visibleTabs = SETTINGS_TABS.filter((t) => !t.ownerOnly || staff.role === 'owner');
   const currentTab = visibleTabs.find((t) => t.id === activeTab) || visibleTabs[0];

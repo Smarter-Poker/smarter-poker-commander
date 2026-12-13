@@ -11,6 +11,7 @@ import { createClient } from '../../../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
+import { denyTableStaff } from '../../../../../../src/lib/commander/tournamentRoles';
 import { UUID_RE } from '../../../../../../src/lib/commander/memberQrLookup';
 import {
   resolveTableTabletCaller,
@@ -95,6 +96,7 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
     const caller = await resolveTableTabletCaller(req, res, supabase, { allowDevice: true });
     if (!caller.ok) return;
+    if (caller.access === 'staff' && denyTableStaff(res, caller.staff)) return;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const runnerType = typeof body.request_type === 'string' ? body.request_type.trim() : '';

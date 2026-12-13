@@ -22,6 +22,9 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
+import { STAFF_PIN_ENTRY_MAX } from '../../../lib/commander/staffPinRules';
+
+const STAFF_PIN_ENTRY_MIN = 4;
 
 function handleBackdropKey(e, onClose) {
   if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') {
@@ -350,8 +353,8 @@ export default function TabletActionModals({
               </h3>
               <p style={{ margin: '4px 0 0', fontSize: 12, color: '#BDD0E2' }}>Enter Staff 4-Digit PIN</p>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'center', gap: 10 }}>
-              {[0, 1, 2, 3].map((i) => (
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 8 }}>
+              {Array.from({ length: Math.max(STAFF_PIN_ENTRY_MIN, Math.min(STAFF_PIN_ENTRY_MAX, pinValue.length)) }, (_, i) => i).map((i) => (
                 <div
                   key={i}
                   style={{
@@ -372,7 +375,7 @@ export default function TabletActionModals({
                   key={d}
                   type="button"
                   className="cmd-device-key"
-                  onClick={() => { if (pinValue.length < 4) { setPinValue((v) => v + d); setPinError(''); } }}
+                  onClick={() => { if (pinValue.length < STAFF_PIN_ENTRY_MAX) { setPinValue((v) => v + d); setPinError(''); } }}
                   style={{
                     minWidth: 44, minHeight: 44, padding: '12px 0', borderRadius: 10, border: '1px solid #445E77',
                     color: '#F2F7FF', fontSize: 20, fontWeight: 700, cursor: 'pointer',
@@ -395,7 +398,7 @@ export default function TabletActionModals({
               <button
                 type="button"
                 className="cmd-device-key"
-                onClick={() => { if (pinValue.length < 4) { setPinValue((v) => v + '0'); setPinError(''); } }}
+                onClick={() => { if (pinValue.length < STAFF_PIN_ENTRY_MAX) { setPinValue((v) => v + '0'); setPinError(''); } }}
                 style={{
                   minWidth: 44, minHeight: 44, padding: '12px 0', borderRadius: 10, border: '1px solid #445E77',
                   color: '#F2F7FF', fontSize: 20, fontWeight: 700, cursor: 'pointer',
@@ -430,10 +433,10 @@ export default function TabletActionModals({
                 className="cmd-device-key"
                 data-tone="primary"
                 onClick={verifyPinAndSwitch}
-                disabled={pinBusy || pinValue.length !== 4}
+                disabled={pinBusy || pinValue.length < STAFF_PIN_ENTRY_MIN || pinValue.length > STAFF_PIN_ENTRY_MAX}
                 style={{
                   flex: 1, minHeight: 44, padding: '12px', borderRadius: 10, border: 'none', color: '#fff',
-                  fontSize: 14, fontWeight: 700, cursor: 'pointer', opacity: pinBusy || pinValue.length !== 4 ? 0.5 : 1,
+                  fontSize: 14, fontWeight: 700, cursor: 'pointer', opacity: pinBusy || pinValue.length < STAFF_PIN_ENTRY_MIN || pinValue.length > STAFF_PIN_ENTRY_MAX ? 0.5 : 1,
                 }}
               >
                 {pinBusy ? 'Checking...' : 'Unlock'}

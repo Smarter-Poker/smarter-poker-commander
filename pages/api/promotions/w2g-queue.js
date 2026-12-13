@@ -384,9 +384,12 @@ async function handlePost(req, res, staff, venueId) {
     }
   }
 
+  // Always scope initial lookup strictly to venueId so cross-venue UUIDs
+  // return the exact same 404 NOT_FOUND as nonexistent UUIDs (zero existence oracle).
   const { data: rows, error: fetchErr } = await supabase
     .from('commander_tax_events')
     .select('id, venue_id, event_type, gross_amount, buy_in, net_amount, tin_status, w2g_generated, w2g_document_url')
+    .eq('venue_id', venueId)
     .in('id', ids);
 
   if (fetchErr) throw fetchErr;
@@ -412,12 +415,6 @@ async function handlePost(req, res, staff, venueId) {
 
   for (const row of foundRows) {
     if (denyCrossVenue(res, staff, row, 'Tax Event')) return;
-    if (String(row.venue_id) !== String(venueId)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'Tax Event Does Not Belong To This Venue' },
-      });
-    }
   }
 
   if (action === 'update_tin_status') {
@@ -450,6 +447,7 @@ async function handlePost(req, res, staff, venueId) {
 
   const nowIso = new Date().toISOString();
   const updatedRows = [];
+  const conflictedIds = [];
 
   for (const row of foundRows) {
     const gross = roundMoney(Math.max(0, Number(row.gross_amount) || 0));
@@ -459,6 +457,7 @@ async function handlePost(req, res, staff, venueId) {
       : roundMoney(gross - buyIn);
 
     let patch;
+    let updateQuery;
     if (action === 'update_tin_status') {
       const withholdReq = backupWithholdingRequired(nextTinStatus);
       const withholdAmt = withholdReq
@@ -472,6 +471,18 @@ async function handlePost(req, res, staff, venueId) {
         withholding_rate: withholdReq ? BACKUP_WITHHOLDING_RATE : null,
         withholding_amount: withholdAmt,
       };
+      // Conditional CAS: refuse if w2g_generated became true or tin_status changed concurrently.
+      updateQuery = supabase
+        .from('commander_tax_events')
+        .update(patch)
+        .eq('id', row.id)
+        .eq('venue_id', venueId);
+      updateQuery = row.w2g_generated === false
+        ? updateQuery.eq('w2g_generated', false)
+        : updateQuery.is('w2g_generated', null);
+      updateQuery = row.tin_status == null
+        ? updateQuery.is('tin_status', null)
+        : updateQuery.eq('tin_status', row.tin_status);
     } else {
       const withholdReq = backupWithholdingRequired(row.tin_status);
       const withholdAmt = withholdReq
@@ -484,18 +495,44 @@ async function handlePost(req, res, staff, venueId) {
         withholding_rate: withholdReq ? BACKUP_WITHHOLDING_RATE : null,
         withholding_amount: withholdAmt,
       };
+      // Conditional CAS: refuse if tin_status changed or w2g_generated transitioned concurrently.
+      updateQuery = supabase
+        .from('commander_tax_events')
+        .update(patch)
+        .eq('id', row.id)
+        .eq('venue_id', venueId)
+        .eq('tin_status', row.tin_status);
+      if (row.w2g_generated === false) {
+        updateQuery = updateQuery.eq('w2g_generated', false);
+      } else if (row.w2g_generated == null) {
+        updateQuery = updateQuery.is('w2g_generated', null);
+      } else {
+        updateQuery = updateQuery.eq('w2g_generated', true);
+      }
     }
 
-    const { data: saved, error: updErr } = await supabase
-      .from('commander_tax_events')
-      .update(patch)
-      .eq('id', row.id)
-      .eq('venue_id', venueId)
+    const { data: saved, error: updErr } = await updateQuery
       .select('id, venue_id, event_type, event_date, gross_amount, net_amount, tin_status, tin_status_at, withholding_required, withholding_amount, w2g_generated, w2g_document_url')
       .maybeSingle();
 
     if (updErr) throw updErr;
-    if (saved) updatedRows.push(saved);
+    if (saved) {
+      updatedRows.push(saved);
+    } else {
+      conflictedIds.push(row.id);
+    }
+  }
+
+  if (conflictedIds.length > 0) {
+    return res.status(409).json({
+      success: false,
+      error: {
+        code: 'CONCURRENT_STATE_CONFLICT',
+        message: 'One Or More Tax Events Changed Concurrently - Refresh And Try Again',
+        conflicted_ids: conflictedIds,
+        updated_count: updatedRows.length,
+      },
+    });
   }
 
   try {

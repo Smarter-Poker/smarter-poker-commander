@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { promiseLike } from './helpers/memoryDb';
 
 const ROOT = join(__dirname, '..', '..');
 
@@ -26,7 +27,7 @@ function makeQueryBuilder(tableName) {
     selectOpts: null,
   };
 
-  const resolve = async () => {
+  const resolve = () => {
     mockState.ops.push({ ...ctx, filters: [...ctx.filters] });
     const fn = mockState.tables[tableName];
     if (typeof fn === 'function') return fn(ctx);
@@ -67,18 +68,18 @@ function makeQueryBuilder(tableName) {
     gte(col, val) { ctx.filters.push(['gte', col, val]); return builder; },
     order() { return builder; },
     limit() { return builder; },
-    maybeSingle() { return resolve(); },
-    single() { return resolve(); },
-    then(onFulfilled, onRejected) { return resolve().then(onFulfilled, onRejected); },
+    maybeSingle() { return promiseLike(resolve()); },
+    single() { return promiseLike(resolve()); },
+    then(onFulfilled, onRejected) { return Promise.resolve(resolve()).then(onFulfilled, onRejected); },
   };
   return builder;
 }
 
 const mockSupabaseClient = {
   from: (tableName) => makeQueryBuilder(tableName),
-  rpc: vi.fn(async (name) => name === 'commander_seat_waitlist_atomic'
+  rpc: vi.fn((name) => promiseLike(name === 'commander_seat_waitlist_atomic'
     ? { data: { entry: { status: 'seated' }, seated_at: new Date().toISOString(), current_players: 3 }, error: null }
-    : { data: 1, error: null }),
+    : { data: 1, error: null })),
 };
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({
@@ -331,7 +332,7 @@ describe('P0-26 & P0-27: Must-Move Status API (upsert instead of insert + GET ne
   it('sends the reviewed player and destination to the atomic move with a stable request ID', async () => {
     const { default: handler } = await import('../../pages/api/games/must-move-status.js');
     const key = '10000000-0000-4000-8000-000000000001';
-    mockSupabaseClient.rpc.mockResolvedValueOnce({ data: { to_seat: 6 }, error: null });
+    mockSupabaseClient.rpc.mockImplementationOnce(() => promiseLike({ data: { to_seat: 6 }, error: null }));
     const res = mockRes();
     await handler({ method: 'POST', headers: {}, body: { must_move_game_id: 'g-feeder', target_game_id: 'g-main',
       seat_id: 'selected', target_seat_number: 6, request_id: key, expected: { player_name: 'Sam Spade' } } }, res);

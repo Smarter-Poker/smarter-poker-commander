@@ -56,7 +56,9 @@ export function pickActiveLiveTournament(rows = []) {
 // Auth: PUBLIC_READ - non-sensitive public tournament schedule for room wall TVs
 export default async function handler(req, res) {
   try {
-    res.setHeader('Cache-Control', 'public, max-age=5, stale-while-revalidate=10');
+    // Fail-closed default: every error response and every authenticated
+    // header-derived response MUST remain private and non-cacheable.
+    res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method !== 'GET') {
       return res.status(405).json({
@@ -66,8 +68,10 @@ export default async function handler(req, res) {
     }
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
-    let venueId = req.query.venue_id || req.query.venue || '';
-    if (!venueId) {
+    const rawQueryVenue = req.query.venue_id || req.query.venue || '';
+    const hasExplicitQueryVenue = Boolean(String(rawQueryVenue || '').trim());
+    let venueId = rawQueryVenue;
+    if (!hasExplicitQueryVenue) {
       const caller = await resolveFloorCaller(req, getSupabase);
       if (caller.kind === 'error') {
         return res.status(caller.error.status).json({
@@ -112,6 +116,14 @@ export default async function handler(req, res) {
     const upcomingTournaments = list
       .filter((t) => t.id !== activeTournament?.id)
       .slice(0, 6);
+
+    // Only cache publicly when the response is 200 OK AND venue_id came strictly
+    // from the URL query parameter (never from x-staff-session / x-device-credential).
+    if (hasExplicitQueryVenue) {
+      res.setHeader('Cache-Control', 'public, max-age=5, stale-while-revalidate=10');
+    } else {
+      res.setHeader('Cache-Control', 'private, no-store');
+    }
 
     return res.status(200).json({
       success: true,

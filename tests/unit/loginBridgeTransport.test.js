@@ -200,4 +200,52 @@ describe('structural failures cannot trigger credential-bearing probe requests',
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(report.failures[0].code).toBe('commander_transport_connection');
   });
+
+  it('continues into signed-in leg when an unauthenticated write canary answers 429', async () => {
+    const customFetch = vi.fn(async (url) => {
+      const u = new URL(url);
+      if (u.pathname === '/api/commander/cashier/prepaid') {
+        return Response.json({ error: 'Too Many Requests' }, { status: 429 });
+      }
+      return publicResponse(url);
+    });
+    const report = await runLoginBridgeProbe({
+      ...options,
+      fetchImpl: customFetch,
+      email: 'synthetic-probe@example.test',
+      password: 'synthetic-password',
+    });
+    expect(report.warnings).toContainEqual(expect.objectContaining({
+      code: 'commander_canary_cashier_prepaid',
+      ok: false,
+      warnOnly: true,
+    }));
+    expect(customFetch.mock.calls.some(([url]) => url.endsWith('/auth/v1/token?grant_type=password'))).toBe(true);
+    expect(report.failures).toEqual([
+      expect.objectContaining({ leg: 'signed-in', name: 'Supabase password grant succeeds' }),
+    ]);
+  });
+
+  it('rejects non-object JSON arrays on structural auth-refusal canaries and withholds credentials', async () => {
+    const customFetch = vi.fn(async (url) => {
+      const u = new URL(url);
+      if (u.pathname === '/api/commander/staff/pin-lockouts') {
+        return Response.json([], { status: 401 });
+      }
+      return publicResponse(url);
+    });
+    const report = await runLoginBridgeProbe({
+      ...options,
+      fetchImpl: customFetch,
+      email: 'synthetic-probe@example.test',
+      password: 'synthetic-password',
+    });
+    expect(report.ok).toBe(false);
+    expect(report.failures).toContainEqual(expect.objectContaining({
+      code: 'commander_canary_pin_lockouts',
+      ok: false,
+      warnOnly: false,
+    }));
+    expect(customFetch.mock.calls.some(([url]) => url.endsWith('/auth/v1/token?grant_type=password'))).toBe(false);
+  });
 });

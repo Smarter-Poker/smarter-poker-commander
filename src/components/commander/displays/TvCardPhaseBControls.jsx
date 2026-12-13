@@ -13,7 +13,12 @@
 import { Grid, Volume2, Wrench, ShieldCheck, Layers, Copy, Link2, Activity, RefreshCw } from 'lucide-react';
 import { SatinButton, SatinChip } from '../shared/Satin';
 import { STANDARD_TV_ZONES, deviceZoneOf } from '../../../lib/commander/tvZones';
-import { PUBLISHED_FIRETV_APK_VERSION, isFireTvApkOutdated } from '../../../lib/commander/displayPrefs';
+import {
+  PUBLISHED_FIRETV_APK_VERSION,
+  isFireTvApkOutdated,
+  normalizeWallSlice,
+  normalizeFallbackScreen,
+} from '../../../lib/commander/displayPrefs';
 
 export default function TvCardPhaseBControls({
   device,
@@ -42,6 +47,8 @@ export default function TvCardPhaseBControls({
   const hdmiOff = tele.hdmi_connected === false;
   const syncPlaylist = cfg.sync_playlist === true;
   const playlistOffset = Math.max(0, Math.min(10, Math.floor(Number(cfg.playlist_offset) || 0)));
+  const wallSlice = normalizeWallSlice(cfg.wall_slice) || '';
+  const fallbackScreen = normalizeFallbackScreen(cfg.fallback_screen) || '';
   const otherTvs = allDevices.filter(
     (d) => d.device_id !== device.device_id && ['tv', 'monitor', 'projector'].includes(d.device_type)
   );
@@ -110,6 +117,53 @@ export default function TvCardPhaseBControls({
               <option value="branded">Branded Standby</option>
               <option value="oled_black">OLED Pure Black</option>
               <option value="blackout">Full Blackout</option>
+            </select>
+          </label>
+
+          <label className="inline-flex items-center gap-1.5 text-xs text-[#BDD0E2]">
+            <span>Wall Split:</span>
+            <select
+              data-testid={`tv-wall-slice-select-${device.device_id}`}
+              aria-label={`Waitlist Wall Split For ${name}`}
+              value={wallSlice}
+              disabled={disabled}
+              onChange={(e) => onUpdate?.(
+                device.device_id,
+                { wall_slice: e.target.value },
+                `${name} Wall Split Updated`
+              )}
+              className="px-2 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-white"
+            >
+              <option value="">Full Board</option>
+              <option value="1/2">Screen 1 Of 2</option>
+              <option value="2/2">Screen 2 Of 2</option>
+              <option value="1/3">Screen 1 Of 3</option>
+              <option value="2/3">Screen 2 Of 3</option>
+              <option value="3/3">Screen 3 Of 3</option>
+            </select>
+          </label>
+
+          <label className="inline-flex items-center gap-1.5 text-xs text-[#BDD0E2]">
+            <span>Empty Fallback:</span>
+            <select
+              data-testid={`tv-fallback-screen-select-${device.device_id}`}
+              aria-label={`Empty-State Fallback Screen For ${name}`}
+              value={fallbackScreen}
+              disabled={disabled}
+              onChange={(e) => onUpdate?.(
+                device.device_id,
+                { fallback_screen: e.target.value },
+                `${name} Fallback Screen Updated`
+              )}
+              className="px-2 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-white"
+            >
+              <option value="">Standby</option>
+              <option value="waitlist">Waitlist</option>
+              <option value="promotions">Promotions</option>
+              <option value="announcements">Announcements</option>
+              <option value="leaderboard">Leaderboard</option>
+              <option value="tables">Tables</option>
+              <option value="combined">Combined</option>
             </select>
           </label>
 

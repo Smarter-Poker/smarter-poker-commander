@@ -1,7 +1,7 @@
 /**
  * Reports Hub
  * /commander/reports
- * Unified intelligence hub linking all 13 reporting & analytics screens with
+ * Unified intelligence hub linking all 15 reporting & analytics screens with
  * real house revenue, custom range, and a Shift Packet export with period comparisons.
  */
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
@@ -68,7 +68,7 @@ const CORE_REPORTS = [
     title: 'Manual Time Adjustments',
     description: 'Manual Card Time Additions, Deductions, Reversals, And Staff Breakdown',
     color: '#F2F7FF',
-    supportsRange: false,
+    supportsRange: true,
   },
   {
     id: 'revenue',
@@ -188,6 +188,8 @@ const INTELLIGENCE_REPORTS = [
     color: '#F2F7FF',
   },
 ];
+
+const TOTAL_REPORTS = CORE_REPORTS.length + INTELLIGENCE_REPORTS.length;
 
 function fmtMoney(v) {
   return '$' + asNumber(v, 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -432,7 +434,8 @@ export default function ReportsHubPage() {
         qs.set('start', customStart);
         qs.set('end', customEnd);
       }
-      router.push(`${report.href}?${qs.toString()}`);
+      const sep = report.href.includes('?') ? '&' : '?';
+      router.push(`${report.href}${sep}${qs.toString()}`);
       return;
     }
     router.push(report.href);
@@ -448,7 +451,7 @@ export default function ReportsHubPage() {
       <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Reports Hub"
-          summary="All 14 Club Commander Reports, Live Intelligence Feeds, And Data Exports In One Place. Pick A Period To Compare Performance Against The Previous Window Or Export A Shift Summary Packet."
+          summary={`All ${TOTAL_REPORTS} Club Commander Reports, Live Intelligence Feeds, And Data Exports In One Place. Pick A Period To Compare Performance Against The Previous Window Or Export A Shift Summary Packet.`}
           status={rangeLabel}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
