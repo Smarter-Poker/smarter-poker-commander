@@ -178,6 +178,15 @@ export async function lookupVenueMemberByScan(
         token,
       };
     }
+    if (!UUID_RE.test(String(parsed.memberId || ''))) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_MOBILE_PASS',
+        error: 'Invalid Mobile Pass Format',
+        token,
+      };
+    }
     const { data: mobileMember, error: mobileErr } = await supabase
       .from('commander_members')
       .select('*')
@@ -362,7 +371,16 @@ export async function lookupVenueMemberByScan(
 
   // 4b. Retired / rotated lost-card detection within THIS club (zero cross-venue leak)
   if (!member && !token.includes('*') && token.length >= 4) {
-    const variants = [...new Set([token, token.toUpperCase(), token.toLowerCase()])];
+    const variantSet = new Set([token, token.toUpperCase(), token.toLowerCase()]);
+    // Include canonical mixed-case variant (`CMD-<venue>-<lower>` / `STAFF-<lower>`)
+    // so Postgres case-sensitive `overlaps()` matches legacy mixed-case entries even
+    // when scanned with Caps Lock / uppercase keyboard wedges.
+    const cmdPrefixMatch = /^(CMD-\d+-|STAFF-)([A-Za-z0-9-]+)$/i.exec(token);
+    if (cmdPrefixMatch) {
+      variantSet.add(`${cmdPrefixMatch[1].toUpperCase()}${cmdPrefixMatch[2].toLowerCase()}`);
+      variantSet.add(`${cmdPrefixMatch[1].toUpperCase()}${cmdPrefixMatch[2].toUpperCase()}`);
+    }
+    const variants = [...variantSet];
     const q = supabase
       .from('commander_members')
       .select('id, venue_id, card_version, previous_qr_codes')

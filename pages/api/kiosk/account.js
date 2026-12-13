@@ -79,7 +79,7 @@ export default async function handler(req, res) {
       detectOtherClubQr: false,
     });
     if (!lookup.ok) {
-      if (lookup.code === 'CARD_REVOKED') {
+      if (lookup.code === 'CARD_REVOKED' || lookup.code === 'CARD_REPLACED') {
         await emitBlockedScanSecurityAlert(sb, {
           venueId,
           code: lookup.code,
@@ -89,6 +89,7 @@ export default async function handler(req, res) {
       }
       if (
         (lookup.status === 403 && lookup.code !== 'CARD_OTHER_VENUE') ||
+        (lookup.status === 409 && lookup.code === 'CARD_REPLACED') ||
         lookup.status === 503 ||
         lookup.status === 400
       ) {

@@ -47,14 +47,13 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Digital Member Pass')) return;
 
     res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method !== 'GET' && req.method !== 'POST') {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
-
-    if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Digital Member Pass')) return;
 
     const memberId = String(
       (req.method === 'POST' ? req.body?.member_id || req.body?.memberId : null) ||
@@ -63,21 +62,21 @@ export default async function handler(req, res) {
       ''
     ).trim();
 
-    if (!memberId) {
-      return res.status(400).json({ success: false, error: 'Member ID Is Required' });
+    if (!memberId || memberId.length > 128) {
+      return res.status(400).json({ success: false, error: 'Valid Member ID Is Required' });
     }
 
     const sb = getSupabase();
     let { data: member, error } = await sb
       .from('commander_members')
-      .select('id, user_id, venue_id, first_name, last_name, member_number, membership_tier, membership_status, membership_expires, qr_code, card_version, notes, venue:poker_venues(id, name)')
+      .select('id, user_id, venue_id, first_name, last_name, member_number, membership_tier, membership_status, membership_active, membership_expires, qr_code, card_version, notes, venue:poker_venues(id, name)')
       .eq('id', memberId)
       .maybeSingle();
 
     if (error && String(error.code || '') === '42703') {
       const retry = await sb
         .from('commander_members')
-        .select('id, user_id, venue_id, first_name, last_name, member_number, membership_tier, membership_status, membership_expires, qr_code, notes, venue:poker_venues(id, name)')
+        .select('id, user_id, venue_id, first_name, last_name, member_number, membership_tier, membership_status, membership_active, membership_expires, qr_code, notes, venue:poker_venues(id, name)')
         .eq('id', memberId)
         .maybeSingle();
       member = retry.data;
@@ -85,6 +84,9 @@ export default async function handler(req, res) {
     }
 
     if (error) {
+      if (String(error.code || '') === '22P02') {
+        return res.status(400).json({ success: false, error: 'Valid Member ID Is Required' });
+      }
       console.warn('[members/wallet-pass] member lookup failed:', error.message || error);
       return res.status(500).json({ success: false, error: 'Failed To Load Member Record' });
     }
@@ -126,7 +128,7 @@ export default async function handler(req, res) {
     }
 
     const tc = settingsRow?.desk_customization?.tc_config || {};
-    const themePref = tc.member_card_theme || 'light';
+    const themePref = tc.member_card_theme || settingsRow?.desk_customization?.member_card_theme || 'light';
     const effectiveTheme = resolveEffectiveCardTheme(member, themePref);
     const cardVersion = Math.max(1, Number(member.card_version) || 1);
 
@@ -139,7 +141,11 @@ export default async function handler(req, res) {
       return res.status(503).json({ success: false, error: 'Digital Pass Signing Is Unavailable' });
     }
 
-    const origin = process.env.NEXT_PUBLIC_COMMANDER_URL || 'https://commander.smarter.poker';
+    const origin =
+      process.env.COMMANDER_PUBLIC_ORIGIN ||
+      process.env.NEXT_PUBLIC_COMMANDER_ORIGIN ||
+      process.env.NEXT_PUBLIC_COMMANDER_URL ||
+      'https://commander.smarter.poker';
     const passPath = buildMemberPassUrl(token);
     const passUrl = buildMemberDigitalPassUrl({ id: member.id, venue_id: member.venue_id, card_version: cardVersion }, origin)
       || buildMemberPassUrl(token, origin);

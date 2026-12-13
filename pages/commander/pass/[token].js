@@ -13,7 +13,7 @@ import { useRouter } from 'next/router';
 import { ShieldCheck, AlertTriangle, RefreshCw, Smartphone } from 'lucide-react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
-import { readJson } from '../../../src/lib/commander/apiShape';
+import { apiData, readJson } from '../../../src/lib/commander/apiShape';
 import { qrImageUrl } from '../../../src/lib/commander/qrSymbol';
 
 function splitClubLines(venueName) {
@@ -36,17 +36,22 @@ export default function DigitalMemberPassPage() {
   const [canRetry, setCanRetry] = useState(false);
   const mountedRef = useRef(true);
   const fetchCtrlRef = useRef(null);
+  const refreshTimerRef = useRef(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (refreshTimerRef.current) {
+        clearTimeout(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
       try { fetchCtrlRef.current?.abort(); } catch { /* ignore */ }
       fetchCtrlRef.current = null;
     };
   }, []);
 
-  const verifyPass = useCallback(async () => {
+  const verifyPass = useCallback(async ({ silent = false } = {}) => {
     if (!token) {
       setLoading(false);
       setCanRetry(false);
@@ -54,14 +59,20 @@ export default function DigitalMemberPassPage() {
       setError('Invalid Digital Member Pass Link.');
       return;
     }
+    if (refreshTimerRef.current) {
+      clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = null;
+    }
     try { fetchCtrlRef.current?.abort(); } catch { /* ignore */ }
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     fetchCtrlRef.current = ctrl;
     const signal = ctrl?.signal;
 
-    setLoading(true);
-    setError('');
-    setCanRetry(false);
+    if (!silent) {
+      setLoading(true);
+      setError('');
+      setCanRetry(false);
+    }
     try {
       const res = await fetch(
         `/api/commander/public/member-pass?t=${encodeURIComponent(token)}`,
@@ -69,7 +80,8 @@ export default function DigitalMemberPassPage() {
       );
       const json = await readJson(res);
       if (signal?.aborted || !mountedRef.current) return;
-      if (!res.ok || !json?.success || !json?.data) {
+      const payload = apiData(json);
+      if (!res.ok || !json?.success || !payload || typeof payload !== 'object' || Object.keys(payload).length === 0) {
         const errMsg = (typeof json?.error === 'string' && json.error)
           || json?.error?.message
           || 'This Digital Member Pass Could Not Be Verified.';
@@ -78,14 +90,23 @@ export default function DigitalMemberPassPage() {
         setCanRetry(res.status >= 500 || res.status === 429 || !json);
         return;
       }
-      setPassData(json.data);
+      setError('');
+      setPassData(payload);
+      const refreshSec = Number(payload.refresh_after_seconds);
+      if (payload.valid && payload.rotating && Number.isFinite(refreshSec) && refreshSec >= 15) {
+        refreshTimerRef.current = setTimeout(() => {
+          if (mountedRef.current) verifyPass({ silent: true });
+        }, refreshSec * 1000);
+      }
     } catch (err) {
       if (err?.name === 'AbortError' || signal?.aborted || !mountedRef.current) return;
-      setPassData(null);
-      setCanRetry(true);
-      setError('Could Not Reach Club Verification Server. Please Retry.');
+      if (!silent) {
+        setPassData(null);
+        setCanRetry(true);
+        setError('Could Not Reach Club Verification Server. Please Retry.');
+      }
     } finally {
-      if (!signal?.aborted && mountedRef.current) {
+      if (!silent && !signal?.aborted && mountedRef.current) {
         setLoading(false);
       }
       if (fetchCtrlRef.current === ctrl) {
@@ -98,6 +119,10 @@ export default function DigitalMemberPassPage() {
     if (!router.isReady) return undefined;
     verifyPass();
     return () => {
+      if (refreshTimerRef.current) {
+        clearTimeout(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
       try { fetchCtrlRef.current?.abort(); } catch { /* ignore */ }
     };
   }, [router.isReady, verifyPass]);
@@ -159,7 +184,7 @@ export default function DigitalMemberPassPage() {
                     variant="primary"
                     size="sm"
                     data-testid="digital-member-pass-retry"
-                    onClick={verifyPass}
+                    onClick={() => verifyPass()}
                     className="min-h-[44px] px-5 inline-flex items-center gap-2"
                   >
                     <RefreshCw className="w-4 h-4" aria-hidden="true" />
@@ -199,16 +224,16 @@ export default function DigitalMemberPassPage() {
               </div>
 
               <div className="flex-1 min-h-0 w-full grid grid-cols-[1fr_auto_1fr] items-center justify-items-center gap-2 py-2">
-                <div className="w-full flex flex-col items-center justify-center text-center">
+                <div className="w-full min-w-0 overflow-hidden flex flex-col items-center justify-center text-center">
                   {clubLines.map((word, idx) => (
-                    <div key={`${word}-${idx}`} className="text-[17px] font-black uppercase leading-tight tracking-tight">
+                    <div key={`${word}-${idx}`} className="max-w-full truncate text-[16px] font-black uppercase leading-tight tracking-tight">
                       {word}
                     </div>
                   ))}
                 </div>
 
                 <div
-                  className="w-[144px] h-[144px] bg-white flex items-center justify-center shrink-0"
+                  className="w-[clamp(108px,36vw,144px)] aspect-square bg-white flex items-center justify-center shrink-0"
                   style={isDark ? { padding: '5px', borderRadius: '8px' } : undefined}
                 >
                   {qrDataUrl && (
@@ -221,7 +246,7 @@ export default function DigitalMemberPassPage() {
                   )}
                 </div>
 
-                <div className="w-full flex items-center justify-center">
+                <div className="w-full min-w-0 overflow-hidden flex items-center justify-center">
                   <div
                     className="w-full text-[12px] font-black uppercase tracking-wide py-1.5 px-1 rounded text-center truncate"
                     style={{ border: `2px solid ${isDark ? '#FFFFFF' : '#000000'}` }}
@@ -240,9 +265,11 @@ export default function DigitalMemberPassPage() {
             </div>
           ) : null}
 
-          <p className="text-center text-xs text-[#9FB3C8] px-2">
-            Increase Screen Brightness And Present This QR Code At The Front Desk, Cashier Cage, Cash Table, Or Tournament Registration. Valid At {passData?.venue_name || 'Issuing Club'} Only.
-          </p>
+          {passData?.valid && qrDataUrl && (
+            <p className="text-center text-xs text-[#9FB3C8] px-2">
+              Increase Screen Brightness And Present This QR Code At The Front Desk, Cashier Cage, Cash Table, Or Tournament Registration. Valid At {passData.venue_name || 'Issuing Club'} Only.
+            </p>
+          )}
         </div>
       </main>
     </>

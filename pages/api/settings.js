@@ -575,6 +575,9 @@ function validateSettingsPayload(updates) {
   }
 
   if (updates.member_card_default_copies !== undefined && updates.member_card_default_copies !== null) {
+    if (typeof updates.member_card_default_copies === 'boolean' || updates.member_card_default_copies === '') {
+      return 'Member Card Default Copies Must Be 1 Or 2';
+    }
     const n = Number(updates.member_card_default_copies);
     if (!Number.isInteger(n) || (n !== 1 && n !== 2)) {
       return 'Member Card Default Copies Must Be 1 Or 2';
