@@ -86,7 +86,7 @@ export const SETTINGS_TABS = [
   { id: 'alerts', label: 'Notifications', title: 'Notifications', sub: 'Seat-Call Texts, App Alerts, Owner Email Reports And Message Wording',
     keys: ['owner_report_emails_text', 'scheduled_reports', 'sms_cooldown_minutes', 'sms_seat_call_template', 'sms_timeout_template'], profile: [] },
   { id: 'floor', label: 'Waitlist & Floor', title: 'Waitlist & Floor', sub: 'Waitlist Rules, Public Screens, Kiosk Lock, Floor Call Categories And Needs Attention Alerts',
-    keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'theme_config', 'member_card_theme', 'kiosk_exit_pin', 'floor_call_types', 'floor_role_permissions', 'seat_hold_alert_minutes', 'meal_break_alert_minutes', 'runner_sla_alert_minutes'], profile: [] },
+    keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'theme_config', 'member_card_theme', 'member_card_density', 'member_card_default_copies', 'member_card_auto_print_on_enroll', 'kiosk_exit_pin', 'floor_call_types', 'floor_role_permissions', 'seat_hold_alert_minutes', 'meal_break_alert_minutes', 'runner_sla_alert_minutes'], profile: [] },
   { id: 'billing', label: 'Time Billing', title: 'Time Billing & Comps', sub: 'Hourly Rates, Comp Earn Rate, Per-Game Overrides And Bulk Time Packages',
     keys: ['venue_type', 'time_billing_rate', 'auto_comp_rate', 'game_rate_overrides', 'bulk_time_packages'], profile: [] },
   { id: 'security', label: 'Security & Approvals', title: 'Security & Approvals', sub: 'Your Two-Factor Sign In, PIN Gate For Sensitive Pages And Dollar Limits That Need A Second Sign-Off',
@@ -287,6 +287,9 @@ const DEFAULT_SETTINGS = {
   floor_role_permissions: DEFAULT_FLOOR_ROLE_PERMISSIONS,
   theme_config: DEFAULT_THEME_CONFIG,
   member_card_theme: 'light',
+  member_card_density: 'crisp',
+  member_card_default_copies: 1,
+  member_card_auto_print_on_enroll: true,
 };
 
 /**
@@ -511,11 +514,19 @@ export default function CommanderSettingsPage() {
             },
           }
         : DEFAULT_THEME_CONFIG,
-      member_card_theme: d.member_card_theme === 'dark' ? 'dark' : 'light',
+      member_card_theme: ['dark', 'by_tier'].includes(d.member_card_theme) ? d.member_card_theme : 'light',
+      member_card_density: ['normal', 'bold'].includes(d.member_card_density) ? d.member_card_density : 'crisp',
+      member_card_default_copies: Number(d.member_card_default_copies) === 2 ? 2 : 1,
+      member_card_auto_print_on_enroll: d.member_card_auto_print_on_enroll !== false,
     };
     cacheVenueThemeAsync(nextSettings.theme_config);
     import('../../src/lib/commander/memberCardPrint')
-      .then((mod) => mod.setMemberCardPrintPrefs({ theme: nextSettings.member_card_theme }))
+      .then((mod) => mod.setMemberCardPrintPrefs({
+        theme: nextSettings.member_card_theme,
+        density: nextSettings.member_card_density,
+        copies: nextSettings.member_card_default_copies,
+        autoPrintOnEnroll: nextSettings.member_card_auto_print_on_enroll,
+      }))
       .catch(() => {});
 
     const vp = isPlainObject(d.venue_profile) ? d.venue_profile : {};
@@ -778,7 +789,10 @@ export default function CommanderSettingsPage() {
         game_rate_overrides: settings.game_rate_overrides,
         dual_approval_thresholds: hydrateDualApprovalThresholds(settings.dual_approval_thresholds),
         theme_config: settings.theme_config || DEFAULT_THEME_CONFIG,
-        member_card_theme: settings.member_card_theme === 'dark' ? 'dark' : 'light',
+        member_card_theme: ['dark', 'by_tier'].includes(settings.member_card_theme) ? settings.member_card_theme : 'light',
+        member_card_density: ['normal', 'bold'].includes(settings.member_card_density) ? settings.member_card_density : 'crisp',
+        member_card_default_copies: Number(settings.member_card_default_copies) === 2 ? 2 : 1,
+        member_card_auto_print_on_enroll: settings.member_card_auto_print_on_enroll !== false,
         venue_profile: venueProfile,
       };
       if (staff?.role === 'owner') {
@@ -804,7 +818,12 @@ export default function CommanderSettingsPage() {
       safeWriteSecurityGate(settings.security_gate_enabled);
       cacheVenueThemeAsync(settings.theme_config);
       import('../../src/lib/commander/memberCardPrint')
-        .then((mod) => mod.setMemberCardPrintPrefs({ theme: settings.member_card_theme === 'dark' ? 'dark' : 'light' }))
+        .then((mod) => mod.setMemberCardPrintPrefs({
+          theme: ['dark', 'by_tier'].includes(settings.member_card_theme) ? settings.member_card_theme : 'light',
+          density: ['normal', 'bold'].includes(settings.member_card_density) ? settings.member_card_density : 'crisp',
+          copies: Number(settings.member_card_default_copies) === 2 ? 2 : 1,
+          autoPrintOnEnroll: settings.member_card_auto_print_on_enroll !== false,
+        }))
         .catch(() => {});
       // The PIN is write-only: once stored, the field empties and the page
       // says a PIN is set, the same as after a reload.
@@ -1809,28 +1828,126 @@ export default function CommanderSettingsPage() {
                   onChangeThemeConfig={(nextCfg) => handleChange('theme_config', nextCfg)}
                   disabled={controlsDisabled}
                 />
-                <div className="pt-4 border-t border-[#445E77]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <div className="font-medium text-white">Member Card Sticker Style</div>
-                    <p className="text-sm text-[#BDD0E2]">
-                      Choose White Background With Black Letters Or Solid Black Background With White Letters For All Printed Member Stickers
-                    </p>
+                <div className="pt-4 border-t border-[#445E77]/60 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <div className="font-medium text-white">Member Card Sticker Style</div>
+                      <p className="text-sm text-[#BDD0E2]">
+                        Choose White Background, Solid Black Background, Or Automatic Color By Membership Tier For All Printed Member Stickers
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <SatinChip
+                        selected={settings.member_card_theme === 'light'}
+                        disabled={controlsDisabled}
+                        onClick={() => handleChange('member_card_theme', 'light')}
+                      >
+                        White Background
+                      </SatinChip>
+                      <SatinChip
+                        selected={settings.member_card_theme === 'dark'}
+                        disabled={controlsDisabled}
+                        onClick={() => handleChange('member_card_theme', 'dark')}
+                      >
+                        Black Background
+                      </SatinChip>
+                      <SatinChip
+                        selected={settings.member_card_theme === 'by_tier'}
+                        disabled={controlsDisabled}
+                        onClick={() => handleChange('member_card_theme', 'by_tier')}
+                      >
+                        Auto By Tier
+                      </SatinChip>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <SatinChip
-                      selected={settings.member_card_theme !== 'dark'}
-                      disabled={controlsDisabled}
-                      onClick={() => handleChange('member_card_theme', 'light')}
-                    >
-                      White Background
-                    </SatinChip>
-                    <SatinChip
-                      selected={settings.member_card_theme === 'dark'}
-                      disabled={controlsDisabled}
-                      onClick={() => handleChange('member_card_theme', 'dark')}
-                    >
-                      Black Background
-                    </SatinChip>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <div className="font-medium text-white">Black Sticker Text Weight</div>
+                      <p className="text-sm text-[#BDD0E2]">
+                        Tune White Letter Stroke Compensation So Solid Black Thermal Stickers Stay Razor Sharp
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <SatinChip
+                        selected={settings.member_card_density === 'normal'}
+                        disabled={controlsDisabled}
+                        onClick={() => handleChange('member_card_density', 'normal')}
+                      >
+                        Standard
+                      </SatinChip>
+                      <SatinChip
+                        selected={settings.member_card_density === 'crisp'}
+                        disabled={controlsDisabled}
+                        onClick={() => handleChange('member_card_density', 'crisp')}
+                      >
+                        Crisp
+                      </SatinChip>
+                      <SatinChip
+                        selected={settings.member_card_density === 'bold'}
+                        disabled={controlsDisabled}
+                        onClick={() => handleChange('member_card_density', 'bold')}
+                      >
+                        Bold
+                      </SatinChip>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <div className="font-medium text-white">Sticker Copies And Sign-Up Auto-Print</div>
+                      <p className="text-sm text-[#BDD0E2]">
+                        Set Default Copy Count Per Print And Whether New Member Sign-Ups Automatically Print A Sticker
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <SatinChip
+                        selected={Number(settings.member_card_default_copies) !== 2}
+                        disabled={controlsDisabled}
+                        onClick={() => handleChange('member_card_default_copies', 1)}
+                      >
+                        Single Copy
+                      </SatinChip>
+                      <SatinChip
+                        selected={Number(settings.member_card_default_copies) === 2}
+                        disabled={controlsDisabled}
+                        onClick={() => handleChange('member_card_default_copies', 2)}
+                      >
+                        Two Copies
+                      </SatinChip>
+                      <SatinChip
+                        selected={settings.member_card_auto_print_on_enroll !== false}
+                        disabled={controlsDisabled}
+                        onClick={() => handleChange('member_card_auto_print_on_enroll', settings.member_card_auto_print_on_enroll === false)}
+                      >
+                        Auto-Print On Sign-Up
+                      </SatinChip>
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const { autoPrintTestSticker } = await import('../../src/lib/commander/memberCardPrint');
+                            const res = await autoPrintTestSticker({
+                              venueName: venueProfile?.name || 'Club Commander',
+                              theme: settings.member_card_theme,
+                              density: settings.member_card_density,
+                            });
+                            if (res?.printed) {
+                              setSuccess('Test Sticker Sent To Printer');
+                              setTimeout(() => setSuccess(null), 3500);
+                            } else {
+                              setError(res?.error || 'Could Not Print Test Sticker');
+                            }
+                          } catch {
+                            setError('Could Not Print Test Sticker');
+                          }
+                        }}
+                      >
+                        Print Test Sticker
+                      </SatinButton>
+                    </div>
                   </div>
                 </div>
               </div>

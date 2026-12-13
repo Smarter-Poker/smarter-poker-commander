@@ -1519,6 +1519,8 @@ export async function autoPrintReceipt({
   delayMs,
   forceDirect = false,
   preferLabelPrinter = false,
+  pageSizeMicrons = null,
+  copies = 1,
 } = {}) {
   const thermalList = Array.isArray(thermalReceipts)
     ? thermalReceipts.filter(Boolean)
@@ -1553,7 +1555,11 @@ export async function autoPrintReceipt({
         printHtmlSilentlyViaDesktop,
       } = await import('./escposPrinter');
       if ((forceDirect || isSilentAutoPrintEnabled()) && isDesktopSilentPrintAvailable()) {
-        const desktopRes = await printHtmlSilentlyViaDesktop(html, { preferLabelPrinter });
+        const desktopRes = await printHtmlSilentlyViaDesktop(html, {
+          preferLabelPrinter,
+          ...(pageSizeMicrons ? { pageSizeMicrons } : {}),
+          ...(Number(copies) > 1 ? { copies } : {}),
+        });
         if (desktopRes?.printed) {
           return {
             printed: true,

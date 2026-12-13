@@ -14,7 +14,7 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Users, UserPlus, ScanLine, Search, Filter, ChevronDown, User,
   Clock, Loader2, DollarSign, Upload, Download,
-  ExternalLink, ArrowUpDown, ShieldAlert, Check, AlertCircle, X, Link2, Usb,
+  ExternalLink, ArrowUpDown, ShieldAlert, Check, AlertCircle, X, Link2, Usb, QrCode,
 } from 'lucide-react';
 import { parseAamva, looksLikeAamva } from '@smarter-poker/commander-shared/lib/idscan/aamva.mjs';
 import { decodePdf417FromCandidates } from '@smarter-poker/commander-shared/lib/idscan/pdf417.mjs';
@@ -94,6 +94,7 @@ const QUICK_CHIPS = [
   { id: 'vip', label: 'Yearly Or Legacy VIP Access' },
   { id: 'has_time', label: 'Has Time' },
   { id: 'has_comps', label: 'Has Comps' },
+  { id: 'needs_card', label: 'Needs Card Printed' },
 ];
 
 const LINKED_CHIPS = [
@@ -310,6 +311,7 @@ export default function MembersPage() {
     else if (quickFilter === 'vip') params.set('vip', 'true');
     else if (quickFilter === 'has_time') params.set('has_time', 'true');
     else if (quickFilter === 'has_comps') params.set('has_comps', 'true');
+    else if (quickFilter === 'needs_card') params.set('needs_card', 'true');
 
     // Explicit dropdown overrides
     if (statusFilter) params.set('status', statusFilter);
@@ -646,6 +648,55 @@ export default function MembersPage() {
     import('../../src/lib/commander/registerQrFallback').catch(() => {});
   }, [showScanModal]);
 
+  const [batchPrinting, setBatchPrinting] = useState(false);
+
+  // Keep a fresh 15-minute brief-outage offline QR verification snapshot synced
+  useEffect(() => {
+    if (!venueId) return undefined;
+    let active = true;
+    const sync = () => {
+      import('../../src/lib/commander/offlineQrCache')
+        .then((mod) => { if (active) return mod.syncOfflineQrCache(venueId, commanderFetch); })
+        .catch(() => {});
+    };
+    sync();
+    const timer = setInterval(sync, 10 * 60 * 1000);
+    return () => { active = false; clearInterval(timer); };
+  }, [venueId]);
+
+  const handleBatchPrintCards = useCallback(async () => {
+    if (batchPrinting || !members.length) return;
+    const targets = quickFilter === 'needs_card'
+      ? members
+      : members.filter((m) => !m.card_printed_at);
+    const list = targets.length > 0 ? targets : members;
+    setBatchPrinting(true);
+    try {
+      const { autoPrintBatchMemberCards } = await import('../../src/lib/commander/memberCardPrint');
+      const res = await autoPrintBatchMemberCards(list, { venueName: venueName || 'Club Commander' });
+      if (!res?.printed) {
+        setToast({ type: 'error', text: res?.error || 'Could Not Print Card Batch' });
+        return;
+      }
+      setToast({ type: 'success', text: `Sent ${res.count} Member Card Sticker${res.count === 1 ? '' : 's'} To Printer` });
+      if (Array.isArray(res.memberIds) && res.memberIds.length > 0) {
+        Promise.all(
+          res.memberIds.map((mid) =>
+            commanderFetch(`/api/commander/members/${encodeURIComponent(mid)}/card-actions`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'record_print', copies: 1, method: res.method || 'batch' }),
+            }).catch(() => {})
+          )
+        ).then(() => fetchMembers()).catch(() => {});
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Print Card Batch' });
+    } finally {
+      setBatchPrinting(false);
+    }
+  }, [batchPrinting, members, quickFilter, venueName, fetchMembers]);
+
   const scanMemberByCode = useCallback(async (rawCode) => {
     const raw = String(rawCode || '').trim();
     if (!raw || !venueId) return;
@@ -672,7 +723,24 @@ export default function MembersPage() {
         router.push(`/commander/members/${encodeURIComponent(scanned.id)}`);
       }
     } catch {
-      setToast({ type: 'error', text: 'Scan Failed. Please Try Again.' });
+      // Brief-outage fail-closed offline verification fallback (15-min TTL, bans/exclusions enforced)
+      try {
+        const { lookupOfflineQr } = await import('../../src/lib/commander/offlineQrCache');
+        const offlineRes = lookupOfflineQr(venueId, raw);
+        if (offlineRes?.ok && offlineRes?.member) {
+          const m = offlineRes.member;
+          setShowScanModal(false);
+          setToast({
+            type: 'success',
+            text: `Verified Offline (Cached): ${`${m.first_name || ''} ${m.last_name || ''}`.trim() || m.member_number}`,
+          });
+          setSelectedMember(m);
+        } else {
+          setToast({ type: 'error', text: offlineRes?.error || 'Scan Failed. Please Try Again.' });
+        }
+      } catch {
+        setToast({ type: 'error', text: 'Scan Failed. Please Try Again.' });
+      }
     } finally {
       setWedgeScanning(false);
     }
@@ -983,6 +1051,15 @@ export default function MembersPage() {
               innerClassName="max-w-6xl mx-auto"
             >
               <div className="flex flex-wrap items-center gap-2">
+                <SatinButton
+                  variant="secondary"
+                  onClick={handleBatchPrintCards}
+                  disabled={batchPrinting || members.length === 0}
+                  className="gap-1.5 px-3 py-2 text-sm font-medium"
+                >
+                  {batchPrinting ? <Loader2 className="w-4 h-4 animate-spin" /> : <QrCode className="w-4 h-4" />}
+                  {quickFilter === 'needs_card' ? `Print Batch (${members.length})` : 'Print Unprinted Batch'}
+                </SatinButton>
                 <SatinButton
                   variant="secondary"
                   onClick={() => router.push('/commander/member-import')}

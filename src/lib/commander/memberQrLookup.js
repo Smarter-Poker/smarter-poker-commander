@@ -235,6 +235,32 @@ export async function lookupVenueMemberByScan(
     };
   }
 
+  // 4b. Retired / rotated lost-card detection within THIS club (zero cross-venue leak)
+  if (!member && !token.includes('*') && token.length >= 4) {
+    try {
+      const variants = [...new Set([token, token.toUpperCase(), token.toLowerCase()])];
+      const q = supabase
+        .from('commander_members')
+        .select('id, venue_id, card_version, previous_qr_codes')
+        .eq('venue_id', venueId);
+      if (typeof q?.overlaps === 'function') {
+        const { data: retired } = await q.overlaps('previous_qr_codes', variants).limit(1);
+        const replaced = retired?.[0];
+        if (replaced && String(replaced.venue_id) === String(venueId)) {
+          const ver = Number(replaced.card_version) || 2;
+          return {
+            ok: false,
+            status: 409,
+            code: 'CARD_REPLACED',
+            card_version: ver,
+            error: `This Card Was Replaced (V${ver} Issued) - Ask Player For Their New Card`,
+            token,
+          };
+        }
+      }
+    } catch { /* non-fatal on mocks or pre-migration tables: fall through */ }
+  }
+
   // 5. Cross-club card detection (zero PII leaked: reads only venue_id)
   if (!member && detectOtherClubQr && !token.includes('*') && token.length >= 4) {
     try {
