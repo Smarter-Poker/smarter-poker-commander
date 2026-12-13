@@ -77,7 +77,7 @@ export default async function handler(req, res) {
     // player_name, so any venue's floor and seated players were public.
     // Paired room TVs may read GET with redacted player names.
     const _authResult = req.method === 'GET'
-      ? await guardStaffOrTvRead(req, res, getSupabase())
+      ? await guardStaffOrTvRead(req, res, getSupabase)
       : await guardStaff(req, res);
     if (!_authResult) return;
 

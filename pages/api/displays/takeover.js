@@ -216,7 +216,7 @@ export default async function handler(req, res) {
 
     const staff =
       req.method === 'GET'
-        ? await guardStaffOrTvRead(req, res, getSupabase(), { allowKinds: ['tv', 'kiosk', 'tablet'] })
+        ? await guardStaffOrTvRead(req, res, getSupabase, { allowKinds: ['tv', 'kiosk', 'tablet'] })
         : await guardManager(req, res);
     if (!staff) return;
 

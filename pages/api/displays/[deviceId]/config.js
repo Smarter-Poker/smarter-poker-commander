@@ -41,7 +41,7 @@ export default async function handler(req, res) {
     const { deviceId } = req.query;
 
     if (req.method === 'GET') {
-      const _staff = await guardStaffOrTvRead(req, res, getSupabase());
+      const _staff = await guardStaffOrTvRead(req, res, getSupabase);
       if (!_staff) return;
       return handleGet(req, res, deviceId, _staff);
     }

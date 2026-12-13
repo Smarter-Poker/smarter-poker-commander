@@ -45,7 +45,7 @@ export default async function handler(req, res) {
       // room's tablets and TVs online. A heartbeat is now accepted only from a
       // signed-in staff session or a paired floor device, and the room is the
       // caller's, never the request's.
-      const caller = await resolveFloorCaller(req, getSupabase());
+      const caller = await resolveFloorCaller(req, getSupabase);
       if (caller.kind === 'error') {
           return res.status(caller.error.status).json({ success: false, error: caller.error });
       }

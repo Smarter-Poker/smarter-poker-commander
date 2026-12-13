@@ -55,7 +55,7 @@ export default async function handler(req, res) {
 
     // Staff auth is required on writes; paired room TVs may read sanitized active waitlist on GET.
     const _authResult = req.method === 'GET'
-      ? await guardStaffOrTvRead(req, res, getSupabase())
+      ? await guardStaffOrTvRead(req, res, getSupabase)
       : await guardStaff(req, res);
     if (!_authResult) return;
 

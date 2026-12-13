@@ -65,7 +65,7 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'GET') {
-      const staff = await guardStaffOrTvRead(req, res, getSupabase());
+      const staff = await guardStaffOrTvRead(req, res, getSupabase);
       if (!staff) return;
       const requestedVenueId = req.query?.venue_id ?? staff.venue_id;
 

@@ -64,7 +64,7 @@ async function getRotations(req, res) {
     });
   }
 
-  const staff = await guardStaffOrTvRead(req, res, getSupabase());
+  const staff = await guardStaffOrTvRead(req, res, getSupabase);
   if (!staff) return;
 
   if (denyCrossVenue(res, staff, { venue_id }, 'Dealer Rotations')) return;

@@ -30,7 +30,7 @@ export default async function handler(req, res) {
     }
 
     const staff = req.method === 'GET'
-      ? await guardStaffOrTvRead(req, res, getSupabase())
+      ? await guardStaffOrTvRead(req, res, getSupabase)
       : await guardStaff(req, res);
     if (!staff) return;
     // The dealer roster is managed from /commander/dealers, an owner/manager

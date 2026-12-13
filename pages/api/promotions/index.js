@@ -58,7 +58,7 @@ export default async function handler(req, res) {
     }
 
     const _g = req.method === 'GET'
-      ? await guardStaffOrTvRead(req, res, getSupabase())
+      ? await guardStaffOrTvRead(req, res, getSupabase)
       : await guardStaff(req, res);
     if (!_g) return;
 

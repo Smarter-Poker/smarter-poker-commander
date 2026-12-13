@@ -494,4 +494,39 @@ describe('Live TV Discovery + 6-Char Code Pairing Handshake (/api/displays/pair)
     });
     expect(redeem2.statusCode).toBe(404);
   });
+
+  it('rejects unsigned staff sessions and forged device credentials with 401 before lazily initializing Supabase', async () => {
+    const throwingGetter = vi.fn(() => {
+      const err = new Error('SUPABASE_SERVICE_ROLE_KEY is not configured');
+      err.code = 'SERVICE_ROLE_KEY_MISSING';
+      throw err;
+    });
+
+    const unsignedRes = await call(async (req, res) => {
+      const caller = await dc.guardStaffOrTvRead(req, res, throwingGetter);
+      if (!caller) return;
+      res.status(200).json({ ok: true });
+    }, {
+      method: 'GET',
+      headers: {
+        'x-staff-session': JSON.stringify({ user_id: 'x', venue_id: 1, role: 'owner', session_ts: Date.now() }),
+      },
+    });
+    expect(unsignedRes.statusCode).toBe(401);
+    expect(throwingGetter).not.toHaveBeenCalled();
+
+    const forgedTvRes = await call(async (req, res) => {
+      const caller = await dc.guardStaffOrTvRead(req, res, throwingGetter);
+      if (!caller) return;
+      res.status(200).json({ ok: true });
+    }, {
+      method: 'GET',
+      headers: {
+        'x-device-credential': 'forged.not-a-valid-signature',
+      },
+    });
+    expect(forgedTvRes.statusCode).toBe(401);
+    expect(forgedTvRes.body.error.code).toBe('DEVICE_CREDENTIAL_INVALID');
+    expect(throwingGetter).not.toHaveBeenCalled();
+  });
 });

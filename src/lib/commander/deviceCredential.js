@@ -441,16 +441,25 @@ const DEVICE_ERRORS = {
  * passed) lets a route that already read settings skip an extra DB read.
  * Returns { device } or { error: { status, code, message } }.
  */
-export async function checkDeviceCredential(token, supabase, { knownVersion, revocationState, now = Date.now() } = {}) {
+export async function checkDeviceCredential(token, supabaseOrGetter, { knownVersion, revocationState, now = Date.now() } = {}) {
   const parsed = parseDeviceCredential(token, now);
   if (parsed.error) return { error: DEVICE_ERRORS.invalid };
   const credential = parsed.credential;
 
   let state = revocationState && typeof revocationState === 'object' ? revocationState : null;
   if (!state) {
-    if (Number.isInteger(knownVersion) && !supabase) {
+    if (Number.isInteger(knownVersion) && !supabaseOrGetter) {
       state = { version: knownVersion, revoked_table_versions: {}, revoked_device_ids: {} };
     } else {
+      let supabase = supabaseOrGetter;
+      if (typeof supabaseOrGetter === 'function') {
+        try {
+          supabase = supabaseOrGetter();
+        } catch (err) {
+          console.warn('[device-credential] supabase client unavailable:', err?.message || err);
+          return { error: DEVICE_ERRORS.unavailable };
+        }
+      }
       const read = await readDeviceRevocationState(supabase, credential.venue_id, now);
       if (read.error) {
         console.warn('[device-credential] revocation read failed:', read.error?.message || read.error);
@@ -487,7 +496,7 @@ function headerValue(req, name) {
  * A presented-but-refused device credential is an error, not "none": the
  * device must learn it is no longer paired rather than be served as a stranger.
  */
-export async function resolveFloorCaller(req, supabase) {
+export async function resolveFloorCaller(req, supabaseOrGetter) {
   let staffError = null;
   if (headerValue(req, 'x-staff-session')) {
     let result;
@@ -505,7 +514,7 @@ export async function resolveFloorCaller(req, supabase) {
 
   const token = headerValue(req, DEVICE_CREDENTIAL_HEADER);
   if (token) {
-    const checked = await checkDeviceCredential(token, supabase);
+    const checked = await checkDeviceCredential(token, supabaseOrGetter);
     if (checked.error) return { kind: 'error', error: checked.error };
     return { kind: 'device', device: checked.device, venue_id: checked.device.venue_id };
   }
@@ -517,6 +526,10 @@ export async function resolveFloorCaller(req, supabase) {
  * Guard for read-only GET routes consumed by both staff consoles and paired
  * room TV displays.
  *
+ * Accepts either a Supabase client or a lazy getter `() => getSupabase()` so
+ * unauthenticated / forged requests reject with 401 before touching or
+ * requiring SUPABASE_SERVICE_ROLE_KEY.
+ *
  * - If no `x-device-credential` header is sent, delegates directly to
  *   `guardStaff(req, res)` so existing staff/anonymous auth behavior and error
  *   shapes stay byte-for-byte identical.
@@ -527,7 +540,7 @@ export async function resolveFloorCaller(req, supabase) {
  * Returns a caller object carrying `venue_id` (safe for `denyCrossVenue`),
  * `role`, and `isTvDevice: true` for TV callers, or `null` after sending 401/403.
  */
-export async function guardStaffOrTvRead(req, res, supabase, { allowKinds = ['tv'] } = {}) {
+export async function guardStaffOrTvRead(req, res, supabaseOrGetter, { allowKinds = ['tv'] } = {}) {
   const token = headerValue(req, DEVICE_CREDENTIAL_HEADER);
   if (!token) {
     const staff = await guardStaff(req, res);
@@ -536,7 +549,7 @@ export async function guardStaffOrTvRead(req, res, supabase, { allowKinds = ['tv
   }
 
   if (headerValue(req, 'x-staff-session') || headerValue(req, 'authorization')) {
-    const caller = await resolveFloorCaller(req, supabase);
+    const caller = await resolveFloorCaller(req, supabaseOrGetter);
     if (caller.kind === 'staff') return caller.staff;
     if (caller.kind === 'error') {
       res.status(caller.error.status).json({ success: false, error: caller.error });
@@ -560,7 +573,7 @@ export async function guardStaffOrTvRead(req, res, supabase, { allowKinds = ['tv
     }
   }
 
-  const checked = await checkDeviceCredential(token, supabase);
+  const checked = await checkDeviceCredential(token, supabaseOrGetter);
   if (checked.error) {
     res.status(checked.error.status).json({ success: false, error: checked.error });
     return null;

@@ -150,7 +150,7 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const staff = await guardStaffOrTvRead(req, res, getSupabase());
+    const staff = await guardStaffOrTvRead(req, res, getSupabase);
     if (!staff) return;
 
     const venueId = req.query.venue_id || (staff && staff !== true ? staff.venue_id : null);

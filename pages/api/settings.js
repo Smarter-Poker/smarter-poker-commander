@@ -646,7 +646,7 @@ export default async function handler(req, res) {
     let interestListOnly = null;
     let quietHoursOnly = null;
     if (req.method === 'GET') {
-      staff = await guardStaffOrTvRead(req, res, getSupabase());
+      staff = await guardStaffOrTvRead(req, res, getSupabase);
     } else if (req.method === 'PUT') {
       const bodyObj = req.body && typeof req.body === 'object' ? req.body : {};
       interestListOnly = interestListOnlyUpdate(bodyObj);
