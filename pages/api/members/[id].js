@@ -18,6 +18,9 @@ import {
   formatBirthMonthYear,
   resolveProfileFullName,
   connectUserToClub,
+  normalizeHubAvatarUrl,
+  resolveEffectiveMemberPhoto,
+  validateMemberPhotoUrl,
 } from '../../../src/lib/commander/clubAccountLink';
 
 const { guardStaff } = commanderAuth;
@@ -93,7 +96,9 @@ const VALID_STATUSES = new Set(['active', 'suspended', 'expired', 'banned']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LINKED_PROFILE_SELECT = 'id, username, display_name, full_name, first_name, last_name, avatar_url, birthday, birth_year';
 
-async function fetchLinkedProfile(userId) {
+const STRICT_ISO_TIMESTAMP_RE = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+async function fetchLinkedProfile(userId, fallbackDob = null) {
   if (!userId) return { profile: null, error: null };
   const { data, error } = await getSupabase()
     .from('profiles')
@@ -102,6 +107,22 @@ async function fetchLinkedProfile(userId) {
     .maybeSingle();
   if (error) return { profile: null, error };
   if (!data) return { profile: null, error: null };
+
+  let dobSource = data.birthday || fallbackDob || null;
+  if (!dobSource && !data.birth_year) {
+    const { data: memberRows, error: dobErr } = await getSupabase()
+      .from('commander_members')
+      .select('date_of_birth')
+      .eq('user_id', userId)
+      .limit(5);
+    if (dobErr) {
+      console.warn('[members/[id]] fallback dob lookup warning:', dobErr.message || dobErr);
+    } else if (Array.isArray(memberRows)) {
+      const hit = memberRows.find((r) => r?.date_of_birth);
+      if (hit?.date_of_birth) dobSource = hit.date_of_birth;
+    }
+  }
+
   return {
     profile: {
       id: data.id,
@@ -109,22 +130,44 @@ async function fetchLinkedProfile(userId) {
       display_name: data.display_name || null,
       full_name: data.full_name || null,
       display_full_name: resolveProfileFullName(data),
-      avatar_url: data.avatar_url || null,
-      birth_month_year: formatBirthMonthYear(data.birthday, data.birth_year),
+      avatar_url: normalizeHubAvatarUrl(data.avatar_url),
+      birth_month_year: formatBirthMonthYear(dobSource, data.birth_year),
     },
     error: null,
   };
 }
 
-function coerceDateValue(raw) {
+async function lookupVenueName(venueId) {
+  if (!venueId) return null;
+  const { data, error } = await getSupabase()
+    .from('poker_venues')
+    .select('name')
+    .eq('id', venueId)
+    .maybeSingle();
+  if (error) {
+    console.warn('[members/[id]] venue name lookup warning:', error.message || error);
+    return null;
+  }
+  return data?.name || null;
+}
+
+function coerceDateValue(raw, { allowTimestamp = false } = {}) {
   if (raw === null) return { ok: true, value: null };
-  const s = String(raw).trim();
+  if (typeof raw !== 'string') return { ok: false };
+  const s = raw.trim();
   if (!s) return { ok: true, value: null };
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
     return isDateKey(s) ? { ok: true, value: s } : { ok: false };
   }
-  const d = new Date(s);
-  return Number.isNaN(d.getTime()) ? { ok: false } : { ok: true, value: s };
+  const isoMatch = STRICT_ISO_TIMESTAMP_RE.exec(s);
+  if (isoMatch) {
+    const datePart = isoMatch[1];
+    if (!isDateKey(datePart)) return { ok: false };
+    const d = new Date(s);
+    if (Number.isNaN(d.getTime())) return { ok: false };
+    return { ok: true, value: allowTimestamp ? s : datePart };
+  }
+  return { ok: false };
 }
 
 export default async function handler(req, res) {
@@ -203,7 +246,7 @@ async function handleGet(req, res, id, staff) {
 
   let linked_profile = null;
   if (member.user_id) {
-    const profRes = await fetchLinkedProfile(member.user_id);
+    const profRes = await fetchLinkedProfile(member.user_id, member.date_of_birth || null);
     if (profRes.error) {
       console.warn('[members/[id]] linked profile lookup warning:', profRes.error.message || profRes.error);
     } else {
@@ -212,7 +255,7 @@ async function handleGet(req, res, id, staff) {
   }
 
   const safeMember = memberRowFor(staff, member);
-  const effectivePhotoUrl = linked_profile?.avatar_url || safeMember?.photo_url || null;
+  const effectivePhotoUrl = resolveEffectiveMemberPhoto(linked_profile?.avatar_url, safeMember?.photo_url);
 
   return res.status(200).json({
     success: true,
@@ -290,7 +333,7 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
       resolvedLinkedProfile = null;
     } else if (typeof body.user_id === 'string' && UUID_RE.test(body.user_id.trim())) {
       const targetUserId = body.user_id.trim();
-      const profRes = await fetchLinkedProfile(targetUserId);
+      const profRes = await fetchLinkedProfile(targetUserId, existingMember.date_of_birth || null);
       if (profRes.error) {
         console.warn('[members/[id]] profile verify error:', profRes.error.message || profRes.error);
         return res.status(500).json({ success: false, error: 'Could Not Verify Player Account' });
@@ -350,11 +393,21 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
     }
 
     if (DATE_FIELDS.has(field)) {
-      const coerced = coerceDateValue(body[field]);
+      const coerced = coerceDateValue(body[field], { allowTimestamp: field === 'membership_expires' });
       if (!coerced.ok) {
         return res.status(400).json({ success: false, error: 'Invalid Date Format' });
       }
       updates[field] = coerced.value;
+    } else if (field === 'photo_url') {
+      const photoCheck = validateMemberPhotoUrl(body[field]);
+      if (!photoCheck.ok) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_PHOTO_URL',
+          error: 'Profile Photo Must Be A Valid HTTPS URL Or JPEG/PNG/WebP Image',
+        });
+      }
+      updates[field] = photoCheck.value;
     } else if (field === 'membership_status') {
       const statusVal = String(body[field] || '').trim().toLowerCase();
       const existingStatus = String(existingMember.membership_status || '').trim().toLowerCase();
@@ -390,7 +443,7 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
         if (field === 'email' && trimmed !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
           return res.status(400).json({ success: false, error: 'Invalid Email Address' });
         }
-        updates[field] = trimmed === '' ? null : trimmed;
+        updates[field] = trimmed === '' ? null : (field === 'email' ? trimmed.toLowerCase() : trimmed);
       }
     } else if (field === 'first_name' || field === 'last_name') {
       const trimmed = String(body[field] || '').trim();
@@ -430,7 +483,34 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
       console.warn('Card adjustment failed:', error.code);
       return res.status(500).json({ success: false, error: 'Card Time Adjustment Failed' });
     }
-    return res.status(200).json({ success: true, data: { member: memberRowFor(terminalStaff, data.member), receipt: data.receipt } });
+    const adjustedMember = data?.member || null;
+    if (updates.user_id && String(updates.user_id) !== String(existingMember.user_id || '')) {
+      const venueName = await lookupVenueName(existingMember.venue_id);
+      await connectUserToClub(getSupabase(), {
+        userId: updates.user_id,
+        venueId: existingMember.venue_id,
+        venueName,
+        dateOfBirth: adjustedMember?.date_of_birth || existingMember.date_of_birth || null,
+      });
+    }
+    let adjustedLinkedProfile = resolvedLinkedProfile;
+    if (adjustedLinkedProfile === undefined && adjustedMember?.user_id) {
+      const profRes = await fetchLinkedProfile(
+        adjustedMember.user_id,
+        adjustedMember?.date_of_birth || existingMember.date_of_birth || null,
+      );
+      if (!profRes.error) adjustedLinkedProfile = profRes.profile;
+    }
+    const safeAdjusted = memberRowFor(terminalStaff, adjustedMember);
+    const adjustedPhotoUrl = resolveEffectiveMemberPhoto(adjustedLinkedProfile?.avatar_url, safeAdjusted?.photo_url);
+    return res.status(200).json({
+      success: true,
+      data: {
+        member: safeAdjusted ? { ...safeAdjusted, effective_photo_url: adjustedPhotoUrl } : safeAdjusted,
+        ...(adjustedLinkedProfile !== undefined ? { linked_profile: adjustedLinkedProfile } : {}),
+        receipt: data.receipt,
+      },
+    });
   }
 
   if (Object.keys(updates).length === 0) {
@@ -468,21 +548,23 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
   }
 
   if (updates.user_id && String(updates.user_id) !== String(existingMember.user_id || '')) {
+    const venueName = await lookupVenueName(existingMember.venue_id);
     await connectUserToClub(getSupabase(), {
       userId: updates.user_id,
       venueId: existingMember.venue_id,
+      venueName,
       dateOfBirth: member?.date_of_birth || existingMember.date_of_birth || null,
     });
   }
 
   let linked_profile = resolvedLinkedProfile;
   if (linked_profile === undefined && member?.user_id) {
-    const profRes = await fetchLinkedProfile(member.user_id);
+    const profRes = await fetchLinkedProfile(member.user_id, member?.date_of_birth || existingMember.date_of_birth || null);
     if (!profRes.error) linked_profile = profRes.profile;
   }
 
   const safeUpdated = memberRowFor(terminalStaff, member);
-  const effectivePhotoUrl = linked_profile?.avatar_url || safeUpdated?.photo_url || null;
+  const effectivePhotoUrl = resolveEffectiveMemberPhoto(linked_profile?.avatar_url, safeUpdated?.photo_url);
 
   return res.status(200).json({
     success: true,
