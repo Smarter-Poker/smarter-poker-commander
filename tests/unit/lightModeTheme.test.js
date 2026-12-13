@@ -143,12 +143,22 @@ describe('Wiring, zero-FOUC boot, print isolation, and dual-drawer parity', () =
     expect(doc).not.toContain('dangerouslySetInnerHTML');
     const staticBoot = read('public/scripts/theme-boot.js').trim();
     expect(staticBoot).toContain('p==="/commander/verify-receipt"');
-    expect(staticBoot).toBe(buildThemeBootScript());
+    expect(staticBoot).toContain('p.indexOf("/commander/pass/")===0');
+    expect(staticBoot).toContain('p==="/tv"||p==="/commander/tv"');
+    // Keep exact parity with vendored buildThemeBootScript() for all shared boot logic beyond the
+    // Commander-local /tv, /commander/tv, and /commander/pass/ route classifications.
+    const sharedBoot = buildThemeBootScript();
+    const tailMarker = 'var kiosk=p==="/commander/kiosk";';
+    expect(staticBoot.slice(staticBoot.indexOf(tailMarker))).toBe(sharedBoot.slice(sharedBoot.indexOf(tailMarker)));
     expect(staticBoot).toContain('dataset.sdTheme');
     expect(classifyThemeRoute('/commander/verify-receipt')).toBe('public');
     expect(classifyAppThemeRoute('/commander/verify-receipt')).toBe('public');
+    expect(classifyAppThemeRoute('/commander/pass/abc123')).toBe('public');
+    expect(classifyAppThemeRoute('/commander/pass/[token]')).toBe('public');
     expect(classifyAppThemeRoute('/commander/dashboard')).toBe('staff');
     expect(classifyAppThemeRoute('/commander/displays/waitlist')).toBe('tv');
+    expect(classifyAppThemeRoute('/tv')).toBe('tv');
+    expect(classifyAppThemeRoute('/commander/tv')).toBe('tv');
   });
 
   it('preserves danger aria-pressed crimson styling in dark & light CSS without raising specificity above card variant', () => {
@@ -236,6 +246,13 @@ describe('Wiring, zero-FOUC boot, print isolation, and dual-drawer parity', () =
     };
     expect(runStaticBoot({ pathname: '/commander/dashboard', lsTheme: 'auto', venue: schedVenue, osPrefersLight: false, nowIso: '2026-06-15T17:00:00Z' }).sdTheme).toBe('light');
     expect(runStaticBoot({ pathname: '/commander/dashboard', lsTheme: 'auto', venue: schedVenue, osPrefersLight: true, nowIso: '2026-06-16T02:00:00Z' }).sdTheme).toBe('dark');
+
+    // Regression guard: /commander/pass/* classifies as public (follows OS light mode pre-paint)
+    expect(runStaticBoot({ pathname: '/commander/pass/signed-token', osPrefersLight: true }).sdTheme).toBe('light');
+    // Regression guard: /tv and /commander/tv classify as tv (stay dark even when venue default is light)
+    const lightRoomDarkTv = { default_theme: 'light', kiosk_theme: 'light', display_theme: 'dark' };
+    expect(runStaticBoot({ pathname: '/tv', venue: lightRoomDarkTv, osPrefersLight: true }).sdTheme).toBe('dark');
+    expect(runStaticBoot({ pathname: '/commander/tv', venue: lightRoomDarkTv, osPrefersLight: true }).sdTheme).toBe('dark');
   });
 
   it('hardens venue hydration, kiosk dark-artwork isolation, and InlineStyle/Tailwind Light Mode coverage', () => {
@@ -481,9 +498,9 @@ describe('Wiring, zero-FOUC boot, print isolation, and dual-drawer parity', () =
       lsAfter: 'dark',
     });
 
-    // 8. Codebase-wide law: every dark-surface Tailwind bg-[#XXXXXX] class in Commander
-    //    pages/components must be covered in styles/commander-light-mode.css (prevents future
-    //    PRs from introducing dark cards whose text inverts to unreadable dark-on-dark).
+    // 8. Codebase-wide law: every dark-surface Tailwind bg-[#XXXXXX] AND bg-[#XXXXXX]/NN
+    //    class in Commander pages/components must be covered in styles/commander-light-mode.css
+    //    (prevents future PRs from introducing dark cards whose text inverts to dark-on-dark).
     const walkJs = (dir) => {
       const out = [];
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -505,18 +522,35 @@ describe('Wiring, zero-FOUC boot, print isolation, and dual-drawer parity', () =
       '000000', '0C55C0', '1054AE', '0A4AA8', '07377E', '1565D0', '166FE5', '1D4ED8', '2563EB',
       'EF4444', 'DC2626', 'B91C1C',
     ]);
+    // Strictly shrinking ratchet for legacy /NN opacity classes owned by parallel PRs/slices;
+    // zero new opacity dark-hex leaks may ever enter the tree.
+    const LEGACY_ALPHA_RATCHET = new Set([
+      'pages/commander/player/[tableNumber].js:#122B46/30',
+      'pages/commander/td/[tournamentId]/payouts.js:#132240/60',
+      'src/components/commander/dealers/TokePoolModal.jsx:#132240/60',
+    ]);
+    const upperCss = lightCss.toUpperCase();
     const uncovered = new Set();
     const files = [
       ...walkJs(join(ROOT, 'pages/commander')),
       ...walkJs(join(ROOT, 'src/components/commander')),
     ];
     for (const file of files) {
+      const relPath = file.slice(ROOT.length + 1).replace(/\\/g, '/');
       const src = readFileSync(file, 'utf8');
-      for (const m of src.matchAll(/\bbg-\[#([0-9A-Fa-f]{6})\](?![/\d])/g)) {
+      for (const m of src.matchAll(/\bbg-\[#([0-9A-Fa-f]{6})\](?:\/(\d+))?/g)) {
         const hex = m[1].toUpperCase();
+        const alpha = m[2] || null;
         if (ACCENT_HEXES.has(hex)) continue;
-        if (relLum(hex) < 0.08 && !lightCss.toUpperCase().includes(`BG-\\[\\#${hex}\\]`)) {
-          uncovered.add(`#${hex}`);
+        if (relLum(hex) >= 0.08) continue;
+        if (alpha) {
+          const entry = `${relPath}:#${hex}/${alpha}`;
+          if (LEGACY_ALPHA_RATCHET.has(entry)) continue;
+          if (!upperCss.includes(`BG-[#${hex}]/`)) {
+            uncovered.add(entry);
+          }
+        } else if (!upperCss.includes(`BG-\\[\\#${hex}\\]`)) {
+          uncovered.add(`${relPath}:#${hex}`);
         }
       }
     }

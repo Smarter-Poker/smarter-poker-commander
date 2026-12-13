@@ -16,7 +16,7 @@
  *     call clock overlay, shot clock overlay, and move-mode banner.
  */
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import QRCode from 'qrcode';
+import { qrSymbol } from '../../../lib/commander/qrSymbol';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -112,12 +112,7 @@ function TabletQrSvg({ target, size = 180 }) {
   const symbol = useMemo(() => {
     if (!target) return null;
     try {
-      const { modules } = QRCode.create(target, { errorCorrectionLevel: 'M' });
-      const cells = [];
-      modules.data.forEach((dark, i) => {
-        if (dark) cells.push(`M${i % modules.size} ${Math.floor(i / modules.size)}h1v1h-1z`);
-      });
-      return { width: modules.size + 8, path: cells.join('') };
+      return qrSymbol(String(target));
     } catch {
       return null;
     }
@@ -295,7 +290,7 @@ export function QrPairingWizardModal({
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <QrCode size={18} color="#F2F7FF" aria-hidden="true" />
+            <QrCode size={18} style={{ color: 'var(--sd-text, #F2F7FF)' }} aria-hidden="true" />
             <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#F2F7FF' }}>QR Pairing Wizard</h3>
           </div>
           <SatinButton
@@ -581,7 +576,7 @@ export function ReassignTabletModal({ target, tables, busy, result = null, onCon
           <>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <QrCode size={18} color="#F2F7FF" aria-hidden="true" />
+                <QrCode size={18} style={{ color: 'var(--sd-text, #F2F7FF)' }} aria-hidden="true" />
                 <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#F2F7FF' }}>
                   Pair Reassigned Tablet To Table {result.to_table}
                 </h3>
@@ -643,7 +638,7 @@ export function ReassignTabletModal({ target, tables, busy, result = null, onCon
         ) : (
           <>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-              <ArrowRightLeft size={18} color="#F2F7FF" aria-hidden="true" />
+              <ArrowRightLeft size={18} style={{ color: 'var(--sd-text, #F2F7FF)' }} aria-hidden="true" />
               <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#F2F7FF' }}>
                 Reassign Table {target.from_table} Tablet
               </h3>
@@ -783,7 +778,7 @@ export function FullscreenTableChrome({
   const clockDanger = clockActive && callClockSeconds <= 10;
 
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#1a1f22', display: 'flex', flexDirection: 'column', animation: 'fullscreenIn 0.2s ease-out', overscrollBehavior: 'none', touchAction: 'manipulation', overflow: 'hidden', height: '100vh', width: '100vw' }}>
+    <div data-dark-surface="true" style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#1a1f22', display: 'flex', flexDirection: 'column', animation: 'fullscreenIn 0.2s ease-out', overscrollBehavior: 'none', touchAction: 'manipulation', overflow: 'hidden', height: '100vh', width: '100vw' }}>
       {!lockedTable && (
         <div style={{ position: 'absolute', top: 8, right: 8, zIndex: 70, display: 'flex', alignItems: 'center', gap: 10 }}>
           <SatinButton
