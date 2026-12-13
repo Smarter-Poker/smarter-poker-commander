@@ -4,15 +4,22 @@
  * Provides 3 distinct studio-recorded human voices (Gideon, Helena, Fraser)
  * served as static normalized MP3 clips under `/audio/announcements/<voice>/<clip>.mp3`.
  *
- * Persistence:
- *   - Selected voice ID stored in `localStorage` under `commander_announcer_voice`.
- *   - Tournament clock presets may also specify `display_options.announcer_voice`
- *     which overrides the local default on paired TV displays unless overridden on-screen.
+ * Features:
+ *   - 14 standard tournament & room announcement clips per voice (42 MP3s)
+ *   - Offline Cache Storage + in-memory Blob URL preloading (`preloadAnnouncerVoice`)
+ *   - Browser autoplay lock detection & one-tap arming (`getAudioUnlockState`, `armRoomAudio`)
+ *   - Chime-to-voice pre-roll sequencing (`delayMs`) with overlap cancellation
+ *   - Event deduplication (`dedupeKey`) to prevent Realtime + poll double-fire
+ *   - Shared `localStorage` persistence (`commander_announcer_voice`) & cross-tab sync
  */
 
 export const ANNOUNCER_VOICE_STORAGE_KEY = 'commander_announcer_voice';
 export const ANNOUNCER_VOICE_EVENT = 'commander-announcer-voice-change';
+export const AUDIO_LOCK_EVENT = 'commander-audio-lock-change';
+export const VOICE_CACHE_NAME = 'commander-announcer-voices-v1';
 export const DEFAULT_ANNOUNCER_VOICE = 'gideon';
+export const DEFAULT_CHIME_PREROLL_MS = 350;
+export const DEFAULT_DEDUPE_MS = 6000;
 
 export const ANNOUNCER_VOICES = Object.freeze([
   Object.freeze({
@@ -52,9 +59,29 @@ export const ANNOUNCEMENT_CLIPS = Object.freeze({
   seats_open: 'Attention Poker Players, Seats Are Now Open. Please Check In With The Brush Desk.',
 });
 
+export const PAUSE_REASON_PRESETS = Object.freeze([
+  'Floor Ruling',
+  'Chip Color-Up',
+  'Table Redraw',
+  'Dealer Change',
+]);
+
 const VOICE_IDS = new Set(ANNOUNCER_VOICES.map((v) => v.id));
 
 let activeAudio = null;
+let pendingTimer = null;
+let playSeq = 0;
+let audioLockState = 'unknown'; // 'unknown' | 'armed' | 'locked'
+let lastAnnouncementPlayedAt = null;
+const recentDedupeMap = new Map();
+const preloadedBlobUrls = new Map();
+const preloadedVoices = new Set();
+
+export function sanitizePauseReason(raw) {
+  if (raw === null || raw === undefined) return null;
+  const clean = String(raw).replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+  return clean || null;
+}
 
 export function normalizeAnnouncerVoice(voiceId) {
   const clean = String(voiceId || '').trim().toLowerCase();
@@ -73,13 +100,26 @@ export function getNextAnnouncerVoice(voiceId) {
   return next ? next.id : DEFAULT_ANNOUNCER_VOICE;
 }
 
-export function getSelectedAnnouncerVoice() {
-  if (typeof window === 'undefined') return DEFAULT_ANNOUNCER_VOICE;
+export function getSelectedAnnouncerVoice(fallbackVoice = DEFAULT_ANNOUNCER_VOICE) {
+  if (typeof window === 'undefined') return normalizeAnnouncerVoice(fallbackVoice);
   try {
     const saved = window.localStorage?.getItem(ANNOUNCER_VOICE_STORAGE_KEY);
-    return normalizeAnnouncerVoice(saved);
+    if (saved && VOICE_IDS.has(String(saved).trim().toLowerCase())) {
+      return normalizeAnnouncerVoice(saved);
+    }
+    return normalizeAnnouncerVoice(fallbackVoice);
   } catch {
-    return DEFAULT_ANNOUNCER_VOICE;
+    return normalizeAnnouncerVoice(fallbackVoice);
+  }
+}
+
+export function hasSavedLocalAnnouncerVoice() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const saved = window.localStorage?.getItem(ANNOUNCER_VOICE_STORAGE_KEY);
+    return Boolean(saved && VOICE_IDS.has(String(saved).trim().toLowerCase()));
+  } catch {
+    return false;
   }
 }
 
@@ -103,6 +143,141 @@ export function getAnnouncementClipUrl(voiceId, clipKey) {
   if (!safeClip) return null;
   const prefix = (typeof process !== 'undefined' && process.env && process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX) || '';
   return `${prefix}/audio/announcements/${safeVoice}/${safeClip}.mp3`;
+}
+
+export function getAudioUnlockState() {
+  if (typeof window !== 'undefined' && window.__COMMANDER_NATIVE_TV_KIOSK__ === true) {
+    return 'armed';
+  }
+  return audioLockState;
+}
+
+export function getLastAnnouncementPlayedAt() {
+  return lastAnnouncementPlayedAt;
+}
+
+function setAudioLockState(nextState) {
+  if (audioLockState === nextState) return;
+  audioLockState = nextState;
+  if (typeof window !== 'undefined') {
+    if (window.__commanderTvTelemetry && typeof window.__commanderTvTelemetry === 'object') {
+      window.__commanderTvTelemetry.audio_unlocked = nextState === 'armed';
+    }
+    if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      try {
+        window.dispatchEvent(new CustomEvent(AUDIO_LOCK_EVENT, { detail: { state: nextState } }));
+      } catch {
+        // ignore event errors
+      }
+    }
+  }
+}
+
+/**
+ * Unlock browser audio autoplay inside a user gesture (click/tap) and warm the
+ * active announcer voice pack into offline Cache Storage.
+ */
+export function armRoomAudio(voiceId) {
+  if (typeof window === 'undefined') return false;
+  let unlocked = false;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (typeof AudioCtx === 'function') {
+      const ctx = new AudioCtx();
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        ctx.resume().catch(() => {});
+      }
+      setTimeout(() => {
+        try { ctx.close(); } catch { /* ignore */ }
+      }, 250);
+      unlocked = true;
+    }
+  } catch {
+    // ignore Web Audio unlock failure
+  }
+  try {
+    const AudioCtor = window.Audio;
+    if (typeof AudioCtor === 'function') {
+      if (!activeAudio) activeAudio = new AudioCtor();
+      activeAudio.muted = true;
+      const p = activeAudio.play?.();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          try {
+            activeAudio.pause();
+            activeAudio.currentTime = 0;
+            activeAudio.muted = false;
+          } catch { /* ignore */ }
+        }).catch(() => {
+          try { activeAudio.muted = false; } catch { /* ignore */ }
+        });
+      } else {
+        activeAudio.muted = false;
+      }
+      unlocked = true;
+    }
+  } catch {
+    // ignore HTMLAudio unlock failure
+  }
+  setAudioLockState('armed');
+  preloadAnnouncerVoice(voiceId || getSelectedAnnouncerVoice()).catch(() => {});
+  return unlocked;
+}
+
+/**
+ * Preload all 14 MP3 clips for the selected voice into Cache Storage (and
+ * in-memory Blob URLs) so playback starts with 0 ms network latency and
+ * continues working even if room Wi-Fi drops mid-tournament.
+ */
+export async function preloadAnnouncerVoice(voiceId) {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return { cached: 0, total: 0 };
+  const safeVoice = normalizeAnnouncerVoice(voiceId);
+  const clipKeys = Object.keys(ANNOUNCEMENT_CLIPS);
+  if (preloadedVoices.has(safeVoice)) {
+    return { cached: clipKeys.length, total: clipKeys.length };
+  }
+  preloadedVoices.add(safeVoice);
+
+  let cache = null;
+  try {
+    if (typeof window.caches !== 'undefined' && typeof window.caches.open === 'function') {
+      cache = await window.caches.open(VOICE_CACHE_NAME);
+    }
+  } catch {
+    cache = null;
+  }
+
+  let cached = 0;
+  await Promise.allSettled(
+    clipKeys.map(async (clipKey) => {
+      const url = getAnnouncementClipUrl(safeVoice, clipKey);
+      if (!url) return;
+      try {
+        let response = cache ? await cache.match(url) : null;
+        if (!response) {
+          response = await fetch(url, { cache: 'force-cache' });
+          if (!response || !response.ok) return;
+          if (cache) {
+            try { await cache.put(url, response.clone()); } catch { /* ignore quota */ }
+          }
+        }
+        if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && !preloadedBlobUrls.has(url)) {
+          const blob = await response.blob();
+          if (blob && blob.size > 0) {
+            preloadedBlobUrls.set(url, URL.createObjectURL(blob));
+          }
+        }
+        cached += 1;
+      } catch {
+        // non-fatal offline prefetch error
+      }
+    })
+  );
+
+  if (cached === 0) {
+    preloadedVoices.delete(safeVoice);
+  }
+  return { cached, total: clipKeys.length };
 }
 
 /**
@@ -164,7 +339,21 @@ export function matchAnnouncementClip(textOrKey) {
   return null;
 }
 
+/**
+ * Pure clip sequence planner for blind level changes (extensible for future
+ * spoken number fragments when additional audio clips are added).
+ */
+export function buildBlindAnnouncementClips(level = {}) {
+  if (level?.is_break) return ['break_started'];
+  return ['level_up'];
+}
+
 export function stopAnnouncementClip() {
+  playSeq += 1;
+  if (pendingTimer) {
+    clearTimeout(pendingTimer);
+    pendingTimer = null;
+  }
   if (!activeAudio) return;
   try {
     activeAudio.pause();
@@ -172,6 +361,31 @@ export function stopAnnouncementClip() {
   } catch {
     // ignore media reset errors
   }
+}
+
+export function resetAnnouncementDedupe() {
+  recentDedupeMap.clear();
+  audioLockState = 'unknown';
+  lastAnnouncementPlayedAt = null;
+  activeAudio = null;
+}
+
+function claimDedupeKey(dedupeKey, dedupeMs = DEFAULT_DEDUPE_MS) {
+  if (!dedupeKey) return true;
+  const now = Date.now();
+  const prev = recentDedupeMap.get(dedupeKey);
+  if (prev && now - prev < dedupeMs) {
+    return false;
+  }
+  recentDedupeMap.set(dedupeKey, now);
+  if (recentDedupeMap.size > 50) {
+    for (const [k, ts] of recentDedupeMap.entries()) {
+      if (now - ts > Math.max(dedupeMs, 30000)) {
+        recentDedupeMap.delete(k);
+      }
+    }
+  }
+  return true;
 }
 
 export function playAnnouncementClip(clipKey, options = {}) {
@@ -182,66 +396,115 @@ export function playAnnouncementClip(clipKey, options = {}) {
   const resolvedClip = matchAnnouncementClip(clipKey);
   if (!resolvedClip) return false;
 
+  if (options?.dedupeKey && !claimDedupeKey(options.dedupeKey, options?.dedupeMs ?? DEFAULT_DEDUPE_MS)) {
+    return false;
+  }
+
   const voiceId = normalizeAnnouncerVoice(options?.voiceId || getSelectedAnnouncerVoice());
   const url = getAnnouncementClipUrl(voiceId, resolvedClip);
   if (!url) return false;
 
-  try {
-    stopAnnouncementClip();
-    if (!activeAudio) {
-      activeAudio = new AudioCtor();
-    }
-    const audio = activeAudio;
-    const rawVol = typeof options?.volume === 'number' ? options.volume : 1.0;
-    audio.volume = Number.isFinite(rawVol) ? Math.min(1, Math.max(0, rawVol)) : 1.0;
-    audio.src = url;
-    audio.currentTime = 0;
+  const delayMs = Number.isFinite(Number(options?.delayMs)) && Number(options.delayMs) > 0
+    ? Math.min(2000, Math.round(Number(options.delayMs)))
+    : 0;
 
-    if (typeof options?.onError === 'function') {
-      audio.onerror = () => {
-        try { options.onError(); } catch { /* ignore */ }
-      };
-    } else {
-      audio.onerror = null;
-    }
+  stopAnnouncementClip();
+  const seq = playSeq;
 
-    const playResult = audio.play();
-    if (playResult && typeof playResult.catch === 'function') {
-      playResult.catch(() => {
-        if (typeof options?.onError === 'function') {
+  const startPlayback = () => {
+    if (seq !== playSeq) return false;
+    try {
+      if (!activeAudio) {
+        activeAudio = new AudioCtor();
+      }
+      const audio = activeAudio;
+      const rawVol = typeof options?.volume === 'number' ? options.volume : 1.0;
+      audio.muted = false;
+      audio.volume = Number.isFinite(rawVol) ? Math.min(1, Math.max(0, rawVol)) : 1.0;
+      audio.src = preloadedBlobUrls.get(url) || url;
+      audio.currentTime = 0;
+
+      if (typeof options?.onError === 'function') {
+        audio.onerror = () => {
           try { options.onError(); } catch { /* ignore */ }
-        }
-      });
+        };
+      } else {
+        audio.onerror = null;
+      }
+
+      const playResult = audio.play();
+      lastAnnouncementPlayedAt = new Date().toISOString();
+      if (playResult && typeof playResult.then === 'function') {
+        playResult
+          .then(() => {
+            setAudioLockState('armed');
+          })
+          .catch((err) => {
+            if (err && (err.name === 'NotAllowedError' || /not allowed|user didn't interact/i.test(String(err.message || '')))) {
+              setAudioLockState('locked');
+            }
+            if (typeof options?.onError === 'function') {
+              try { options.onError(); } catch { /* ignore */ }
+            }
+          });
+      } else {
+        setAudioLockState('armed');
+      }
+      return true;
+    } catch {
+      if (typeof options?.onError === 'function') {
+        try { options.onError(); } catch { /* ignore */ }
+      }
+      return false;
     }
+  };
+
+  if (delayMs > 0) {
+    pendingTimer = setTimeout(() => {
+      pendingTimer = null;
+      startPlayback();
+    }, delayMs);
     return true;
-  } catch {
-    if (typeof options?.onError === 'function') {
-      try { options.onError(); } catch { /* ignore */ }
-    }
-    return false;
   }
+
+  return startPlayback();
 }
 
 export function previewAnnouncerVoice(voiceId, clipKey = 'tournament_starting') {
   const safeVoice = normalizeAnnouncerVoice(voiceId);
+  setAudioLockState('armed');
+  preloadAnnouncerVoice(safeVoice).catch(() => {});
   return playAnnouncementClip(clipKey, { voiceId: safeVoice, volume: 1.0 });
 }
 
 const announcementVoices = {
   ANNOUNCER_VOICE_STORAGE_KEY,
   ANNOUNCER_VOICE_EVENT,
+  AUDIO_LOCK_EVENT,
+  VOICE_CACHE_NAME,
   DEFAULT_ANNOUNCER_VOICE,
+  DEFAULT_CHIME_PREROLL_MS,
+  DEFAULT_DEDUPE_MS,
   ANNOUNCER_VOICES,
   ANNOUNCEMENT_CLIPS,
+  PAUSE_REASON_PRESETS,
+  sanitizePauseReason,
   normalizeAnnouncerVoice,
   getAnnouncerVoiceMeta,
   getNextAnnouncerVoice,
   getSelectedAnnouncerVoice,
+  hasSavedLocalAnnouncerVoice,
   setSelectedAnnouncerVoice,
   getAnnouncementClipUrl,
+  getAudioUnlockState,
+  getLastAnnouncementPlayedAt,
+  armRoomAudio,
+  preloadAnnouncerVoice,
   matchAnnouncementClip,
+  buildBlindAnnouncementClips,
   playAnnouncementClip,
   stopAnnouncementClip,
+  resetAnnouncementDedupe,
   previewAnnouncerVoice,
 };
 

@@ -23,6 +23,7 @@ import InlineStyle from '../../../../src/components/commander/shared/InlineStyle
 import useClientNow, { formatClientTime } from '../../../../src/hooks/useClientNow';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
 import { useTvScreen } from '../../../../src/lib/commander/tvScreen';
+import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../../src/lib/commander/tvOfflineCache';
 import { requestElementFullscreen } from '../../../../src/lib/commander/tvViewportFit';
 import { getVenueId } from '../../../../src/lib/commander/clientAuth';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
@@ -54,6 +55,19 @@ export default function SeatingDisplay() {
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'seating', tournamentId: id || null, disabled: isPreview });
   const { staleLabel } = useTvScreen();
 
+  // Hydrate immediately from reboot-resilient offline snapshot during brief Wi-Fi drops.
+  useEffect(() => {
+    if (!router.isReady || !id) return;
+    const cached = loadTvBoardSnapshot(`seating_${id}`, venueId || 'default');
+    if (cached?.payload) {
+      if (cached.payload.tournament) setTournament((prev) => prev || cached.payload.tournament);
+      if (Array.isArray(cached.payload.entries) && cached.payload.entries.length > 0) {
+        setEntries((prev) => (prev.length > 0 ? prev : cached.payload.entries));
+      }
+      setLoading(false);
+    }
+  }, [router.isReady, id, venueId]);
+
   const fetchData = useCallback(async (signal) => {
     if (!router.isReady || !id) return;
     const opts = signal ? { signal } : {};
@@ -68,8 +82,10 @@ export default function SeatingDisplay() {
         const fvJson = await fvRes.json().catch(() => null);
         if (fvJson?.success) {
           const payload = apiData(fvJson);
-          setTournament(asObject(payload.tournament));
+          const tourneyObj = asObject(payload.tournament);
+          setTournament(tourneyObj);
           const fvEntries = asArray(payload.entries);
+          let resolvedEntries = fvEntries;
           if (fvEntries.length > 0) {
             setEntries(fvEntries);
           } else {
@@ -85,8 +101,13 @@ export default function SeatingDisplay() {
                 });
               }
             }
+            resolvedEntries = flattened;
             setEntries(flattened);
           }
+          saveTvBoardSnapshot(`seating_${id}`, tourneyObj?.venue_id || venueId || 'default', {
+            tournament: tourneyObj,
+            entries: resolvedEntries,
+          });
           setLoadError(null);
           setLoading(false);
           setNow(new Date());
@@ -103,8 +124,13 @@ export default function SeatingDisplay() {
         const tData = apiData(tRes);
         const eData = apiData(eRes);
         if (tRes?.success && tData.tournament) {
+          const pubEntries = asArray(eData.entries).length > 0 ? asArray(eData.entries) : asArray(tData.tournament?.entries);
           setTournament(tData.tournament);
-          setEntries(asArray(eData.entries).length > 0 ? asArray(eData.entries) : asArray(tData.tournament?.entries));
+          setEntries(pubEntries);
+          saveTvBoardSnapshot(`seating_${id}`, tData.tournament?.venue_id || venueId || 'default', {
+            tournament: tData.tournament,
+            entries: pubEntries,
+          });
           setLoadError(null);
         } else {
           const msg = typeof tRes?.error === 'string'

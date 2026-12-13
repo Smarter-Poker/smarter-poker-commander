@@ -36,7 +36,7 @@ function ordinal(value) {
 
 // Presentation only: the owning clock supplies its confirmed time and amounts.
 // Identical markup is used by the real TV and the saved-theme preview.
-export default function TournamentClockBoard({ countdown, level, status, totalEntries, playersRemaining,
+export default function TournamentClockBoard({ countdown, level, status, statusDetail, totalEntries, playersRemaining,
   averageStack, totalChips, blinds, ante, nextRound, nextRoundTitle, registration, progress = 0,
   prizePool, payouts = [], nextBreak, colorUp, leaders = [], qr, onTimerClick,
   showPrizePool = true, showPayouts = true, denominations, payoutPage = 0, tr = (s) => s }) {
@@ -57,6 +57,7 @@ export default function TournamentClockBoard({ countdown, level, status, totalEn
         <div className={styles.timeFrame} data-clock-section="timer">
           <div className={styles.level}>{tr(`Level ${level}`)}</div>
           {status && <div className={styles.status}>{status}</div>}
+          {statusDetail && <div data-clock-pause-reason="1" style={{ fontSize: '1.35cqw', fontWeight: 700, color: '#F2F7FF', letterSpacing: '0.04em', opacity: 0.92, marginTop: '0.15em', textAlign: 'center' }}>{statusDetail}</div>}
           <div className={styles.timerWindow} style={longTimer ? { fontSize: `${87.5 / timerText.length}cqw` } : undefined}>
             <div role="timer" aria-label="Tournament Countdown" className={styles.timer} style={longTimer ? { '--countdown-fit': `${100 / timerWidth}cqw` } : undefined} onClick={onTimerClick}>{countdown}</div>
           </div>

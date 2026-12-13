@@ -362,7 +362,7 @@ async function activityReport(req, res, tournamentId, staff) {
         // so the venue can be checked before any player name is returned.
         const { data: tournament, error: tournamentErr } = await getSupabase()
             .from('commander_tournaments')
-            .select('id, venue_id')
+            .select('id, venue_id, settings')
             .eq('id', tournamentId)
             .maybeSingle();
 
@@ -444,11 +444,23 @@ async function activityReport(req, res, tournamentId, staff) {
         // Sort by timestamp descending
         activities.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
 
+        const clockState = tournament?.settings?.clock_state || {};
+        const pauseHistory = Array.isArray(clockState.pause_history) ? clockState.pause_history : [];
+        const basePausedMs = Number(clockState.pausedDuration) || 0;
+        const activePauseMs = clockState.pausedAt && clockState.isRunning === false
+            ? Math.max(0, Date.now() - new Date(clockState.pausedAt).getTime())
+            : 0;
+
         return res.status(200).json({
             success: true,
             data: {
                 activities,
-                total_events: activities.length
+                total_events: activities.length,
+                pause_history: pauseHistory,
+                total_paused_ms: Math.round(basePausedMs + activePauseMs),
+                current_pause_reason: typeof clockState.pause_reason === 'string' && clockState.pause_reason.trim()
+                    ? clockState.pause_reason.trim()
+                    : null,
             }
         });
     } catch (error) {

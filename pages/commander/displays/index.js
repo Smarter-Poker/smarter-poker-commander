@@ -102,6 +102,10 @@ const TvPairingPanel = dynamic(
   () => import('../../../src/components/commander/displays/TvPairingPanel'),
   { ssr: false }
 );
+const TvDiagnosticsDrawer = dynamic(
+  () => import('../../../src/components/commander/displays/TvDiagnosticsDrawer'),
+  { ssr: false }
+);
 
 const DISPLAY_STEPS = [
   {
@@ -205,6 +209,7 @@ export default function DisplayManagement() {
   const [showDistanceSim, setShowDistanceSim] = useState(false);
   const [showWallTemplates, setShowWallTemplates] = useState(false);
   const [commissioningDevice, setCommissioningDevice] = useState(null);
+  const [diagnosticsDeviceId, setDiagnosticsDeviceId] = useState('');
   const [requestingProofId, setRequestingProofId] = useState('');
   const [customAlert, setCustomAlert] = useState({
     headline: '',
@@ -1061,6 +1066,43 @@ export default function DisplayManagement() {
       router.replace('/commander/displays', undefined, { shallow: true }).catch(() => {});
     }
   }, [queryPairCode, claimTvCode, claimTvDeviceId, router]);
+
+  const handleReplaceStick = async (dev) => {
+    const ok = await requestConfirm({
+      title: 'Replace Hardware Stick',
+      message: `Revoke The Old Stick On ${dev.device_name || dev.device_id}, Preserve All Display Settings, Zones, Schedules, And Impressions, And Immediately Generate A Fresh Pairing QR / Code For The Replacement Stick?`,
+      confirmLabel: 'Replace Stick',
+      destructive: true,
+    });
+    if (!ok) return;
+    setUpdatingDeviceId(dev.device_id);
+    try {
+      const res = await commanderFetch(`/api/commander/displays/${encodeURIComponent(dev.device_id)}/config`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'unpair_stick' }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Unpair Old TV Stick') });
+      } else {
+        setToast({
+          type: 'success',
+          text: `${dev.device_name || 'TV'} Ready For Replacement Stick. Scan QR Or Enter Code Now.`,
+        });
+        broadcastChange('displays');
+        if (venueId) broadcastTvSignal(venueId, 'config', { device_id: dev.device_id, unpaired: true });
+        await fetchData();
+        setDiagnosticsDeviceId('');
+        setPairTargetDevice(dev);
+        setShowPairForm(true);
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Starting Hardware Stick Swap' });
+    } finally {
+      setUpdatingDeviceId(null);
+    }
+  };
 
   const handleUnpairStick = async (dev) => {
     const ok = await requestConfirm({
@@ -2451,6 +2493,8 @@ export default function DisplayManagement() {
                         onTestAudio={handleTestAudioTv}
                         onHardRepair={handleHardRepairTv}
                         onCloneFrom={handleCloneFromTv}
+                        onOpenDiagnostics={(d) => setDiagnosticsDeviceId(d.device_id)}
+                        onReplaceStick={handleReplaceStick}
                       />
                     )}
                     {isTv && <TvAudioProfileEditor device={dev} disabled={isBusy} onSave={patchDeviceQuiet} />}
@@ -2970,6 +3014,20 @@ export default function DisplayManagement() {
           onClose={() => setCommissioningDevice(null)}
           onCompleted={fetchData}
           onToast={setToast}
+        />
+      )}
+      {diagnosticsDeviceId && (
+        <TvDiagnosticsDrawer
+          open={true}
+          device={devices.find((d) => d.device_id === diagnosticsDeviceId) || null}
+          serverVersion={serverVersion}
+          busy={Boolean(updatingDeviceId)}
+          capturingProof={requestingProofId === diagnosticsDeviceId}
+          formatSeen={formatSeen}
+          onClose={() => setDiagnosticsDeviceId('')}
+          onCaptureProof={handleRequestLiveProof}
+          onHardRepair={handleHardRepairTv}
+          onReplaceStick={handleReplaceStick}
         />
       )}
       <ConfirmDialog />

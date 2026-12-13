@@ -23,6 +23,7 @@ import InlineStyle from '../../../../src/components/commander/shared/InlineStyle
 import useClientNow, { formatClientTime } from '../../../../src/hooks/useClientNow';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
 import { useTvScreen } from '../../../../src/lib/commander/tvScreen';
+import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../../src/lib/commander/tvOfflineCache';
 import { requestElementFullscreen } from '../../../../src/lib/commander/tvViewportFit';
 import { getVenueId } from '../../../../src/lib/commander/clientAuth';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
@@ -92,6 +93,17 @@ export default function StructureDisplay() {
   const { staleLabel } = useTvScreen();
   const currentRef = useRef(null);
 
+  // Hydrate immediately from reboot-resilient offline snapshot during brief Wi-Fi drops.
+  useEffect(() => {
+    if (!router.isReady || !id) return;
+    const cached = loadTvBoardSnapshot(`structure_${id}`, venueId || 'default');
+    if (cached?.payload) {
+      if (cached.payload.tournament) setTournament((prev) => prev || cached.payload.tournament);
+      if (cached.payload.clockData) setClockData((prev) => prev || cached.payload.clockData);
+      setLoading(false);
+    }
+  }, [router.isReady, id, venueId]);
+
   const fetchData = useCallback(async (signal) => {
     if (!router.isReady || !id) return;
     const opts = signal ? { signal } : {};
@@ -108,10 +120,15 @@ export default function StructureDisplay() {
           const payload = apiData(fvJson);
           const tourney = asObject(payload.tournament);
           const clockObj = asObject(payload.clock);
-          setTournament(tourney);
-          setClockData({
+          const nextClockData = {
             tournament: { current_level: clockObj.current_level ?? -1 },
             blindStructure: parseBlinds(tourney.blind_structure),
+          };
+          setTournament(tourney);
+          setClockData(nextClockData);
+          saveTvBoardSnapshot(`structure_${id}`, tourney?.venue_id || venueId || 'default', {
+            tournament: tourney,
+            clockData: nextClockData,
           });
           setLoadError(null);
           setLoading(false);
@@ -131,6 +148,10 @@ export default function StructureDisplay() {
         if (tRes?.success && tData.tournament) {
           setTournament(tData.tournament);
           if (cRes?.success) setClockData(cData);
+          saveTvBoardSnapshot(`structure_${id}`, tData.tournament?.venue_id || venueId || 'default', {
+            tournament: tData.tournament,
+            clockData: cRes?.success ? cData : null,
+          });
           setLoadError(null);
         } else {
           const msg = typeof tRes?.error === 'string'
