@@ -10,6 +10,7 @@
  * - Tabs: Overview, Sessions (member_id filtered), Transactions (Cashier), Comps, Tournaments, Notes
  * NO EMOJIS (per /no-emoji-commander)
  */
+import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import '../../../src/lib/idscan/registerPdf417Fallback';
 import '../../../src/lib/idscan/registerFaceReader';
 import { releaseFaceReader } from '../../../src/lib/idscan/registerFaceReader';
@@ -170,6 +171,7 @@ function formatTier(val) {
 }
 
 export default function MemberProfile() {
+  const { logoUrl: venueReceiptLogo } = useClubBranding();
   useEffect(() => { busEmit.sessionStart('commander-members-id'); }, []);
   const router = useRouter();
   const { id } = router.query;
@@ -639,7 +641,7 @@ function MemberProfileView({ id, staffSession }) {
   const handlePrintTimeSlip = async (receipt) => {
     if (!receipt || !member) return;
     try {
-      const res = await printCardTimeSlip(receipt, member, venueName || 'Club Commander');
+      const res = await printCardTimeSlip(receipt, member, venueName || 'Club Commander', venueReceiptLogo);
       if (res?.printed) {
         setToast({ type: 'success', text: 'Card Time Slip Sent To Printer' });
       } else {
