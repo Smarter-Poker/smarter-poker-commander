@@ -1355,6 +1355,7 @@ export default function MembershipKiosk() {
               venueId={venueId}
               staffHeader={staffHeader}
               venueName={displayVenueName}
+              venueLogoUrl={logoUrl}
               onBack={reset}
               onStartCamera={startCameraScan}
               cameraActive={cameraActive}

@@ -19,6 +19,7 @@ import {
   autoPrintReceipt,
   buildReceiptVerificationHtmlBlock,
   resolveReceiptVerificationUrl,
+  receiptLogoHtml,
 } from '../../../lib/commander/receiptTemplates';
 import { isSilentAutoPrintEnabled } from '../../../lib/commander/escposPrinter';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
@@ -64,6 +65,7 @@ export default function KioskCompRedemptionPanel({
   venueId,
   staffHeader = '',
   venueName = '',
+  venueLogoUrl = '',
   onBack,
   onStartCamera, cameraActive, cameraError, videoRef, onStopCamera,
 }) {
@@ -237,6 +239,7 @@ export default function KioskCompRedemptionPanel({
 </head>
 <body>
   <div class="center">
+    ${receiptLogoHtml(venueLogoUrl)}
     <h2 style="margin:0;font-size:15px;">${titleVenue}</h2>
     <p style="margin:2px 0 0;font-size:11px;">KIOSK COMP VOUCHER</p>
     <div class="code">${safeCode}</div>
@@ -256,6 +259,7 @@ export default function KioskCompRedemptionPanel({
 </html>`;
     const thermalReceipts = [{
       venueName: venueName || 'Club Commander Poker Room',
+      venueLogoUrl,
       title: 'KIOSK COMP VOUCHER',
       lines: [
         { label: 'Voucher Code', value: r.voucher_code || '' },
@@ -270,7 +274,7 @@ export default function KioskCompRedemptionPanel({
       footer: ['Present This Voucher At Point Of Service.', 'Smarter.Poker Club Commander'],
     }];
     await autoPrintReceipt({ html, thermalReceipts, title: 'Comp Redemption Voucher' });
-  }, [receipt, venueName]);
+  }, [receipt, venueName, venueLogoUrl]);
 
   useEffect(() => {
     if (!receipt?.voucher_code) return;
