@@ -1,1 +1,3 @@
 Player kiosk uses the original approved flow-board artwork for the panel and key edges, camera alignment example, headings and account metrics. Game selection uses individual rows with an editable alert number. The account overview places the four featured metrics above its tabs and shows recent visits below. Manual check-in options remain available under Enter Player Details.
+
+The kiosk also uses companion artwork for scanning, manual lookup, account tabs, rewards, setup and exception states. Registration shows the issued QR and payment status together. The optional promotions checkbox starts unchecked and the signup records the player's explicit choice with the existing timestamped registration consent.

@@ -7,6 +7,7 @@ import { SatinButton } from '../shared/Satin';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 
 const TABS = ['Overview', 'Visit History', 'Transactions', 'Personal Info'];
+const tabArt = { Overview: 'account-title', 'Visit History': 'history-companion', Transactions: 'transactions-companion', 'Personal Info': 'personal-companion' };
 const date = value => value ? new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Not Recorded';
 const number = value => Number.isFinite(Number(value)) ? Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 }) : 'Unavailable';
 const duration = value => { const minutes = Math.max(0, Number(value) || 0); return `${Math.floor(minutes / 60)} Hr ${Math.floor(minutes % 60)} Min`; };
@@ -52,14 +53,14 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, onF
   const edit = (key, value) => setProfile(current => ({ ...current, [key]: value }));
   return <div>
     <KioskIcon name="balances" className="kiosk-heading-icon" />
-    <h2 className="reference-title account-title text-center font-bold">Check Balances</h2>
+    <h2 className={'reference-title ' + (error && !member ? 'unavailable-exception' : tabArt[tab])}>{error && !member ? 'Account Unavailable' : tab === 'Overview' ? 'Check Balances' : tab}</h2>
     {busy && !member && <p role="status" className="kiosk-message">Opening Your Account...</p>}
     {error && <p role="alert" className="kiosk-message">{error}</p>}
     {!member && !busy && <SatinButton variant="primary" className="w-full py-4" onClick={onRescan}>Scan Again</SatinButton>}
     {member && <>
       <div className="kiosk-identity"><p>{member.first_name} {member.last_name} · {member.member_number}</p>
       <p>{member.membership_active ? 'Membership Active' : member.membership_payment_required ? 'Membership Payment Required' : `Membership ${titleCase(String(member.membership_status || 'inactive').replace(/_/g, ' '))}`}{member.membership_expires ? ` · Expires ${date(member.membership_expires)}` : ''}</p></div>
-      {tab === 'Overview' && <div className="kiosk-stats">{[['Prepaid Time Remaining', duration(member.time_balance_minutes)], ['Hours Played', number(data.rewards?.hours ?? member.total_hours_played) + ' Hr'], ['Reward Points', data.rewards ? number(data.rewards.points) : 'Unavailable'], ['Last Visit', date(member.last_visit)]].map(([label, value]) => <div key={label} className="kiosk-readout"><span>{label}</span><strong>{value}</strong></div>)}</div>}
+      {tab === 'Overview' && <div className="kiosk-stats">{[['Prepaid Time Remaining', duration(member.time_balance_minutes)], ['Hours Played', number(data.rewards?.hours ?? member.total_hours_played) + ' Hr'], ['Reward Points', data.rewards ? number(data.rewards.points) : 'Unavailable'], ['Last Visit', member.last_visit ? new Date(member.last_visit).toLocaleDateString(undefined, { dateStyle: 'medium' }) : 'Not Recorded']].map(([label, value]) => <div key={label} className="kiosk-readout"><span>{label}</span><strong>{value}</strong></div>)}</div>}
       <div className="kiosk-tabs" role="tablist" aria-label="Account Sections">{TABS.map(label => <button key={label} type="button" role="tab" aria-selected={tab === label} aria-pressed={tab === label} id={`kiosk-tab-${label.replace(/ /g, '-')}`} aria-controls="kiosk-account-section" onClick={() => { setTab(label); setNotice(''); }}>{label}</button>)}</div>
       <section role="tabpanel" id="kiosk-account-section" aria-labelledby={`kiosk-tab-${tab.replace(/ /g, '-')}`}>
         {tab === 'Overview' && <>

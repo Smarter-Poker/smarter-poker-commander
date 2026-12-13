@@ -222,6 +222,13 @@ function NumericKeypad({ value, onChange, maxDigits = 10 }) {
   );
 }
 
+function CardGuide({ venue, logo }) {
+  return (<figure className="kiosk-camera-guide">
+                  <div className="kiosk-card-example"><img src="/images/commander/kiosk/scan-example.webp" alt="Example Of A Player Card Held Inside The Camera Guides" /><span className="kiosk-example-venue">{venue}</span><span className="kiosk-example-mark">{logo && <img src={logo} alt="" />}</span></div>
+                  <figcaption>Position Your QR Code In The Camera</figcaption>
+                </figure>);
+}
+
 export default function MembershipKiosk() {
   useEffect(() => { busEmit.sessionStart('commander-kiosk'); }, []);
   const router = useRouter();
@@ -1208,12 +1215,13 @@ export default function MembershipKiosk() {
   );
 
   if (staffMissing) return (
-    <div data-player-kiosk="" style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, color: '#F2F7FF', padding: 24, textAlign: 'center' }}>
+    <div data-player-kiosk="" data-kiosk-mode="setup" lang={lang}>
       <SEOHead title="Commander - Kiosk" description="Club Commander Poker Room Kiosk." noindex={true} />
-      <AlertTriangle style={{ width: 44, height: 44, color: '#F2F7FF' }} />
+      <div className="kiosk-stage"><section className="kiosk-flow kiosk-setup">
+      <h2 className="reference-title setup-exception">Kiosk Setup</h2>
       <span style={{ fontSize: 20, fontWeight: 700 }}>Staff Sign-In Required</span>
       <span style={{ fontSize: 15, color: '#BDD0E2', maxWidth: 360 }}>This Kiosk Must Be Started From A Signed-In Staff Session Before Players Can Check In.</span>
-      <SatinButton variant="primary" onClick={() => router.push('/commander/login')} style={{ padding: '10px 24px', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}>Go To Staff Sign-In</SatinButton>
+      <SatinButton variant="primary" onClick={() => router.push('/commander/login')} style={{ padding: '10px 24px', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}>Go To Staff Sign-In</SatinButton></section></div>
     </div>
   );
 
@@ -1224,6 +1232,7 @@ export default function MembershipKiosk() {
     </div>
   );
 
+  const checkInComplete = mode === 'success' && successMeta?.receiptTitle === 'Member Check-In Receipt';
   const displayVenueName = venueName || (clubName && clubName !== 'Poker Room' ? clubName : '');
 
 
@@ -1361,7 +1370,7 @@ export default function MembershipKiosk() {
           <section className="kiosk-flow">
 
             {/* ===== CHECK-IN: 3-Option Picker ===== */}
-            {mode === 'checkin_pick' && (
+            {(mode === 'checkin_pick' || checkInComplete) && (
               <div className="w-full max-w-md space-y-5">
                 <div className="text-center mb-2">
                   <div className="w-20 h-20 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-4">
@@ -1373,17 +1382,15 @@ export default function MembershipKiosk() {
 
                 <SatinButton variant="primary"
                   type="button"
+                  disabled={checkInComplete}
                   onClick={() => { haptic(); openScanner('checkin_scan', handleScanCheckIn); }}
                   className="w-full py-6 rounded-2xl border-2 border-[#1054AE] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
                 >
                   <KioskIcon name="checkin" className="w-7 h-7 text-[#F2F7FF]" />
                   {t(lang, 'scanPlayerCard', 'Scan Player Card')}
                 </SatinButton>
-                <figure className="kiosk-camera-guide">
-                  <div className="kiosk-card-example"><img src="/images/commander/kiosk/scan-example.webp" alt="Example Of A Player Card Held Inside The Camera Guides" /><span className="kiosk-example-venue">{displayVenueName}</span><span className="kiosk-example-mark">{logoUrl && <img src={logoUrl} alt="" />}</span></div>
-                  <figcaption>Position Your QR Code In The Camera</figcaption>
-                </figure>
-                <details className="kiosk-manual"><summary>Enter Player Details</summary>
+                <CardGuide venue={displayVenueName} logo={logoUrl} />
+                <details className="kiosk-manual"><summary onClick={event => { if (checkInComplete) event.preventDefault(); }}>Enter Player Details</summary>
 
 
                 <SatinButton variant="primary"
@@ -1404,6 +1411,11 @@ export default function MembershipKiosk() {
                   {t(lang, 'searchByPhone', 'Search By Phone')}
                 </SatinButton>
               </details>
+                {checkInComplete && <div className="kiosk-checkin-result kiosk-readout">
+                  <h2 className="kiosk-result-name">{successMsg}</h2>
+                  <p role="status">{printingReceipt ? 'Sending Your Receipt To The Printer...' : printStatus}</p>
+                  <SatinButton variant="secondary" onClick={reset}>Done</SatinButton>
+                </div>}
               </div>
             )}
 
@@ -1414,7 +1426,7 @@ export default function MembershipKiosk() {
                   <div className="w-20 h-20 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-3">
                     <KioskIcon name="checkin" className="w-10 h-10 text-[#F2F7FF]" />
                   </div>
-                  <h2 className="text-2xl font-bold text-white mb-1">Scan Your Player Card</h2>
+                  <h2 className="reference-title scan-companion">Scan Player Card</h2>
                   <p className="text-[#BDD0E2] text-sm">Hold Your Card QR Code Up To The Scanner Or Enter Card Number</p>
                 </div>
 
@@ -1504,7 +1516,7 @@ export default function MembershipKiosk() {
                   <div className="w-20 h-20 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-3">
                     <Search className="w-10 h-10 text-[#F2F7FF]" />
                   </div>
-                  <h2 className="text-2xl font-bold text-white mb-1">{t(lang, 'checkInByName', 'Check In By Name')}</h2>
+                  <h2 className={'reference-title ' + (idQuickFillOpen ? 'id-exception' : noMatchPrompt ? 'missing-exception' : 'name-companion')}>{idQuickFillOpen ? 'ID Barcode Quick-Fill' : noMatchPrompt ? 'No Matching Player' : lang === 'en' ? 'Search By Name' : t(lang, 'checkInByName', 'Check In By Name')}</h2>
                   <p className="text-[#BDD0E2] text-sm">Enter Your First And Last Name</p>
                 </div>
 
@@ -1534,6 +1546,7 @@ export default function MembershipKiosk() {
                       </button>
                     </div>
                     <p className="text-xs text-[#BDD0E2]">{t(lang, 'idQuickFillHint', 'Scan Back Of ID With USB Scanner Or Paste Barcode')}</p>
+                    <img className="kiosk-barcode-example" src="/images/commander/kiosk/barcode-exception.webp" alt="Scanning The Barcode On The Back Of An ID" />
                     <textarea
                       rows={2}
                       value={idRawInput}
@@ -1641,7 +1654,7 @@ export default function MembershipKiosk() {
                   <div className="w-16 h-16 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-2">
                     <Phone className="w-8 h-8 text-[#F2F7FF]" />
                   </div>
-                  <h2 className="text-2xl font-bold text-white mb-1">Check In By Phone</h2>
+                  <h2 className="reference-title phone-companion">Search By Phone</h2>
                   <p className="text-[#BDD0E2] text-sm">Enter The Phone Number On Your Account</p>
                 </div>
 
@@ -1701,7 +1714,7 @@ export default function MembershipKiosk() {
             {mode === 'account_scan' && (
               <div className="space-y-4">
                 <KioskIcon name="balances" className="kiosk-heading-icon" />
-                <h2 className="text-3xl font-bold text-center">Check Balances</h2>
+                <h2 className={'reference-title ' + (scanError?.includes('Denied') ? 'denied-companion' : 'open-companion')}>{scanError?.includes('Denied') ? 'Camera Access Denied' : 'Open My Account'}</h2>
                 <p className="text-center text-[#BDD0E2]">Scan Your Player QR Card To Securely Open Your Account.</p>
                 <SatinButton variant="primary" className="w-full py-5" onClick={() => startCameraScan(handleAccountCard)}><Camera aria-hidden="true" /> Scan Player Card</SatinButton>
                 {cameraActive && <div><video ref={videoRef} playsInline muted className="w-full aspect-[4/3] object-cover rounded-xl" /><SatinButton variant="secondary" className="w-full py-3 mt-2" onClick={stopCamera}>Stop Camera</SatinButton></div>}
@@ -1719,7 +1732,7 @@ export default function MembershipKiosk() {
                   <div className="w-20 h-20 rounded-full bg-[#1054AE]/20 flex items-center justify-center mx-auto mb-3">
                     <KioskIcon name="checkin" className="w-10 h-10 text-[#F2F7FF]" />
                   </div>
-                  <h2 className="text-2xl font-bold text-white mb-1">Scan Card To Join</h2>
+                  <h2 className="reference-title scan-companion">Scan Player Card</h2>
                   <p className="text-[#BDD0E2] text-sm">Hold Your Card QR Code Up To The Scanner</p>
                 </div>
 
@@ -1845,6 +1858,7 @@ export default function MembershipKiosk() {
                       </button>
                     </div>
                     <p className="text-xs text-[#BDD0E2]">{t(lang, 'idQuickFillHint', 'Scan Back Of ID With USB Scanner Or Paste Barcode')}</p>
+                    <img className="kiosk-barcode-example" src="/images/commander/kiosk/barcode-exception.webp" alt="Scanning The Barcode On The Back Of An ID" />
                     <textarea
                       rows={2}
                       value={idRawInput}
@@ -1950,7 +1964,7 @@ export default function MembershipKiosk() {
                   </div>
                 ) : availableGames.length === 0 ? (
                   <div className="text-center py-10">
-                    <p className="text-lg font-bold text-white">No Games Currently Spread</p>
+                    <h2 className="reference-title empty-exception">No Games Currently Spread</h2>
                     <p className="text-sm text-[#BDD0E2] mt-2">Please Check With The Floor For Today&apos;s Games.</p>
                   </div>
                 ) : (
@@ -1980,11 +1994,7 @@ export default function MembershipKiosk() {
                             {g.running_tables > 0 ? `${g.running_tables} Running` : 'Interest List'}
                             {g.waiting_count > 0 ? ` · ${g.waiting_count} Waiting` : ''}
                           </p>
-                          {isSelected && (
-                            <p className="text-xs font-bold text-[#F2F7FF] mt-1 flex items-center justify-center gap-1">
-                              <CheckCircle2 className="w-3.5 h-3.5" /> Selected
-                            </p>
-                          )}
+
                         </SatinButton>
                       );
                     })}
@@ -2011,12 +2021,14 @@ export default function MembershipKiosk() {
             )}
 
             {/* ===== SUCCESS ===== */}
-            {mode === 'success' && (
+            {mode === 'success' && !checkInComplete && (
               <div className="w-full max-w-md text-center space-y-5">
                 <div className="w-24 h-24 rounded-full bg-[#1054AE]/20 flex items-center justify-center mx-auto">
                   <CheckCircle2 className="w-12 h-12 text-[#F2F7FF]" />
                 </div>
-                <h2 className="text-2xl font-bold text-white whitespace-pre-line">{successMsg}</h2>
+                {successMeta?.receiptTitle === 'Waitlist Ticket' && <h2 className="reference-title queued-companion">Waiting List Confirmation</h2>}
+
+                <h2 className="kiosk-result-name text-2xl font-bold text-white whitespace-pre-line">{successMsg}</h2>
 
                 {/* Waitlist Queue Position + SMS + Status QR */}
                 {successMeta && (

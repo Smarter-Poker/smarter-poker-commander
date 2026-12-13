@@ -199,7 +199,7 @@
 [data-player-kiosk] .kiosk-stats .kiosk-readout {padding-left:clamp(50px,9vw,85px)}
 [data-player-kiosk] .kiosk-stats .kiosk-readout::before {left:3%;width:clamp(30px,5vw,52px)}
 [data-player-kiosk] .kiosk-flow:has(.checkin-title) .text-center>p {display:none}
-[data-player-kiosk][lang="en"][data-kiosk-mode="checkin_pick"] .kiosk-flow>div>button:first-of-type {--action-art:url('/images/commander/kiosk/scan-key.webp')}
+[data-player-kiosk][lang="en"] .kiosk-flow:has(.checkin-title)>div>button:first-of-type {--action-art:url('/images/commander/kiosk/scan-key.webp')}
 [data-player-kiosk][lang="en"][data-kiosk-mode="join_game"] .kiosk-flow button:has(>.lucide-plus) {--action-art:url('/images/commander/kiosk/join-key.webp')}
 [data-player-kiosk][lang="en"] .kiosk-signup form button[type="submit"] {--action-art:url('/images/commander/kiosk/signup-key.webp')}
 [data-player-kiosk][lang="en"] .kiosk-stage :is(.kiosk-flow:has(.checkin-title)>div>button:first-of-type,.kiosk-flow:has(.kiosk-game-options) button:has(>.lucide-plus),.kiosk-signup form button[type="submit"]) {
@@ -230,3 +230,103 @@
 [data-player-kiosk][lang="en"] :is(.account-title,.member-title) {clip-path:polygon(0 0,34% 0,34% 11%,100% 11%,100% 100%,0 100%)}
 [data-player-kiosk] .kiosk-player-row {display:flex;align-items:center;gap:14px;border:5px solid transparent;border-image:var(--steel-art) 9 13 fill stretch;padding:2px 12px}
 [data-player-kiosk] .kiosk-player-row .kiosk-chrome-icon {width:32px;height:30px}
+/* The source panels measure 700 by 490. Use their original proportions on kiosk displays. */
+@media(min-width:701px) {
+  [data-player-kiosk] .kiosk-stage {width:min(100%,860px);padding:8px 3% 12px;container-type:inline-size}
+  [data-player-kiosk] .kiosk-stage:not(:has(.kiosk-welcome)) {min-height:0;aspect-ratio:700/490}
+  [data-player-kiosk] .kiosk-header {margin:0;min-height:38px}
+  [data-player-kiosk] .kiosk-stage .kiosk-back {margin:0}
+  [data-player-kiosk] .kiosk-flow {width:88%}
+  [data-player-kiosk] .kiosk-flow:has(.checkin-title) {width:82%}
+  [data-player-kiosk] .kiosk-flow.kiosk-account {width:100%}
+  [data-player-kiosk] .kiosk-flow:has(.reference-title) h2.reference-title {height:9cqw;margin:0 auto 1cqw;clip-path:none}
+  [data-player-kiosk] .kiosk-signup label:has(input:not([type="checkbox"])) {grid-template-columns:20% 1fr}
+  [data-player-kiosk] .kiosk-stage:has(.kiosk-welcome) {width:min(100%,1450px);min-height:0;padding:0 4% 10px;border:0;background:transparent}
+  [data-player-kiosk] .kiosk-stage:has(.kiosk-welcome) .kiosk-club-logo {width:26cqw;height:16cqw;max-height:25vh}
+  [data-player-kiosk] .kiosk-stage h1 {font-style:normal;font-size:clamp(32px,5.4vw,82px);margin:0}
+  [data-player-kiosk] .kiosk-tagline {font-size:clamp(18px,2.75vw,41px);margin-bottom:2cqw}
+  [data-player-kiosk][lang="en"] .kiosk-destination-copy {opacity:0}
+  [data-player-kiosk][lang="en"] .kiosk-destination:has([data-kiosk-icon="checkin"]) {--home-key:url('/images/commander/kiosk/home-checkin.webp')}
+  [data-player-kiosk][lang="en"] .kiosk-destination:has([data-kiosk-icon="waiting"]) {--home-key:url('/images/commander/kiosk/home-waiting.webp')}
+  [data-player-kiosk][lang="en"] .kiosk-destination:has([data-kiosk-icon="balances"]) {--home-key:url('/images/commander/kiosk/home-balances.webp')}
+  [data-player-kiosk][lang="en"] .kiosk-destination:has([data-kiosk-icon="member"]) {--home-key:url('/images/commander/kiosk/home-member.webp')}
+  [data-player-kiosk][lang="en"] .kiosk-stage .kiosk-rewards {--home-key:url('/images/commander/kiosk/home-points.webp')}
+}
+[data-player-kiosk]:not([data-kiosk-mode="home"]) :is(.kiosk-language,.kiosk-footer) {display:none}
+[data-player-kiosk]:not([data-kiosk-mode="home"]) .kiosk-header {margin-top:0}
+[data-player-kiosk][lang="en"] .kiosk-stage .kiosk-back,
+[data-player-kiosk][lang="en"] .kiosk-stage .kiosk-manual summary,
+[data-player-kiosk][lang="en"] .kiosk-stage .kiosk-account-actions button {
+  color:transparent!important;background:var(--control-art) center/100% 100% no-repeat!important;border:0!important;border-image:none!important;box-shadow:none!important;
+}
+[data-player-kiosk] .kiosk-back {--control-art:url('/images/commander/kiosk/back-key.webp')}
+[data-player-kiosk][lang="en"] .kiosk-back svg {opacity:0}
+[data-player-kiosk] .kiosk-manual summary {--control-art:url('/images/commander/kiosk/manual-key.webp')}
+[data-player-kiosk] .kiosk-account-actions button:first-child {--control-art:url('/images/commander/kiosk/edit-key.webp')}
+[data-player-kiosk] .kiosk-account-actions button:last-child {--control-art:url('/images/commander/kiosk/finish-key.webp')}
+[data-player-kiosk][lang="en"][data-kiosk-mode="join_game"] .kiosk-steps {background:url('/images/commander/kiosk/step-two.webp') center/100% 100% no-repeat;border:0;aspect-ratio:12.6;align-items:center}
+[data-player-kiosk][lang="en"][data-kiosk-mode="join_game"] .kiosk-steps span {opacity:0}
+[data-player-kiosk] .kiosk-game-options button p:first-child {display:flex;align-items:center;gap:12px}
+[data-player-kiosk] .kiosk-game-options button p:first-child::before {content:"";width:17px;height:17px;border:2px solid #d3dce5;border-radius:100%;box-shadow:0 1px 3px black}
+[data-player-kiosk] .kiosk-game-options button[aria-pressed="true"] p:first-child::before {background:radial-gradient(circle,#e6f2ff 40%,transparent 48%)}
+[data-player-kiosk] .kiosk-game-options button p:nth-child(2) {border-left:1px solid #a2b4c4;padding-left:14px}
+
+.scan-companion {--title-art:url('/images/commander/kiosk/scan-companion.webp')}
+.denied-companion {--title-art:url('/images/commander/kiosk/denied-companion.webp')}
+.name-companion {--title-art:url('/images/commander/kiosk/name-companion.webp')}
+.phone-companion {--title-art:url('/images/commander/kiosk/phone-companion.webp')}
+.queued-companion {--title-art:url('/images/commander/kiosk/queued-companion.webp')}
+.open-companion {--title-art:url('/images/commander/kiosk/open-companion.webp')}
+.history-companion {--title-art:url('/images/commander/kiosk/history-companion.webp')}
+.transactions-companion {--title-art:url('/images/commander/kiosk/transactions-companion.webp')}
+.personal-companion {--title-art:url('/images/commander/kiosk/personal-companion.webp')}
+.points-companion {--title-art:url('/images/commander/kiosk/points-companion.webp')}
+.created-companion {--title-art:url('/images/commander/kiosk/created-companion.webp')}
+[data-player-kiosk] .kiosk-consents {display:grid;grid-template-columns:1.2fr 1fr;gap:12px;align-items:center}
+[data-player-kiosk] .kiosk-flow:has(.points-companion) [data-testid="kiosk-comp-panel"] {background:transparent!important;box-shadow:none!important;border:0!important}
+[data-player-kiosk] .kiosk-flow:has(.points-companion) [data-testid="kiosk-comp-panel"]>div:first-child>div:first-child {width:100%;justify-content:center}
+[data-player-kiosk] h2.points-companion {width:100%}
+[data-player-kiosk] .kiosk-stage video {max-height:38dvh;aspect-ratio:2.9;object-fit:cover}
+[data-player-kiosk] .kiosk-flow .rounded-full:has(>svg) {display:none}
+@media(min-width:701px){
+ [data-player-kiosk] .kiosk-stage:not(:has(.kiosk-welcome)) {aspect-ratio:auto;min-height:min(60vw,600px)}
+ [data-player-kiosk] .kiosk-header {min-height:32px;position:relative}
+ [data-player-kiosk] .kiosk-header .kiosk-back {position:absolute;left:0;top:2px;z-index:1}
+ [data-player-kiosk] .kiosk-header>div {grid-column:2}
+ [data-player-kiosk] .kiosk-history {gap:1px;margin:8px 0}
+ [data-player-kiosk] .kiosk-flow:has(.phone-companion)>div {display:grid;grid-template-columns:1.2fr 1fr;gap:12px;align-items:center}
+ [data-player-kiosk] .kiosk-flow:has(.phone-companion)>div>div:first-child {grid-column:1/-1}
+ [data-player-kiosk] .kiosk-flow:has(.phone-companion) .grid-cols-3 {grid-column:2;grid-row:2/5}
+}
+@media(max-width:600px){[data-player-kiosk] .kiosk-consents {grid-template-columns:1fr}}
+
+.id-exception {--title-art:url('/images/commander/kiosk/id-exception.webp')}
+.missing-exception {--title-art:url('/images/commander/kiosk/missing-exception.webp')}
+.empty-exception {--title-art:url('/images/commander/kiosk/empty-exception.webp')}
+.unavailable-exception {--title-art:url('/images/commander/kiosk/unavailable-exception.webp')}
+.setup-exception {--title-art:url('/images/commander/kiosk/setup-exception.webp')}
+.reward-exception {--title-art:url('/images/commander/kiosk/reward-exception.webp')}
+.voucher-exception {--title-art:url('/images/commander/kiosk/voucher-exception.webp')}
+.checked-exception {--title-art:url('/images/commander/kiosk/checked-exception.webp')}
+[data-player-kiosk] .kiosk-barcode-example {width:min(100%,375px);margin:8px auto}
+[data-player-kiosk] .kiosk-setup {display:grid;justify-items:center;align-content:center;gap:20px;margin:auto;text-align:center}
+[data-player-kiosk] .kiosk-setup .reference-title {width:100%}
+[data-player-kiosk] .kiosk-flow:has(.checked-exception)>div>.rounded-full {display:none}
+[data-player-kiosk] .kiosk-flow .kiosk-result-name {font:700 22px/1.2 Arial,sans-serif!important}
+[data-player-kiosk] .kiosk-result-name::before {display:none}
+[data-player-kiosk] .kiosk-flow :is(.reward-exception,.points-companion) {min-width:min(55vw,520px)}
+[data-player-kiosk] [role="dialog"] form {border:6px solid transparent!important;border-image:var(--steel-art) 9 13 fill stretch!important}
+
+[data-player-kiosk] .kiosk-signup-fields {display:grid;gap:8px;margin:0;padding:0;border:0;min-width:0}
+[data-player-kiosk] .kiosk-checkin-result,[data-player-kiosk] .kiosk-registration-result {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+[data-player-kiosk] .kiosk-registration-result>div {flex:2 1 210px}
+[data-player-kiosk] .kiosk-registration-result>p {flex:1 1 110px}
+[data-player-kiosk] .kiosk-registration-result img {width:65px;height:65px;background:white;padding:3px}
+[data-player-kiosk] .kiosk-checkin-result .kiosk-result-name {margin:0}
+[data-player-kiosk] .kiosk-registration-result strong {font-size:18px}
+@media(min-width:701px){
+ [data-player-kiosk] .kiosk-stage:has(.reference-title) {max-width:860px}
+ [data-player-kiosk] .kiosk-stage:has(.reference-title) .kiosk-flow {padding-bottom:0}
+ [data-player-kiosk] .kiosk-flow:has(.checkin-title) .space-y-5>*+* {margin-top:1.3cqw}
+ [data-player-kiosk] .kiosk-flow .kiosk-result-name {height:auto}
+}

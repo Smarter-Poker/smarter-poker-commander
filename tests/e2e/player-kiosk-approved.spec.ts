@@ -57,7 +57,7 @@ async function verifySurface(page: Page, label: string) {
   await expect(page.locator('[data-public-commander-header]')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), label).toBe(true);
   await expect(page.getByText('Thermal Printer Ready', { exact: true })).toHaveCount(0);
-  if (process.env.KIOSK_SHOTS_DIR) { mkdirSync(process.env.KIOSK_SHOTS_DIR, { recursive: true }); await page.screenshot({ path: join(process.env.KIOSK_SHOTS_DIR, `${label}.png`), fullPage: true }); }
+  if (process.env.KIOSK_SHOTS_DIR) { mkdirSync(process.env.KIOSK_SHOTS_DIR, { recursive: true }); await page.locator('.kiosk-stage').screenshot({ path: join(process.env.KIOSK_SHOTS_DIR, `${label}.png`) }); }
 }
 for (const width of [390, 768, 1440]) {
   test(`approved kiosk pages and return paths at ${width}px`, async ({ page, baseURL }) => {
@@ -115,6 +115,7 @@ for (const width of [390, 768, 1440]) {
     await verifySurface(page, `${width}-waitlist-confirmation`);
     await page.getByRole('button', { name: 'Done', exact: true }).click();
     await page.getByRole('button', { name: /^Check Balances/ }).click();
+    await verifySurface(page, `${width}-account-lookup`);
     await page.getByLabel('Player QR Card Code', { exact: true }).fill(MEMBER.qr_code);
     await page.getByRole('button', { name: 'Open My Account' }).click();
     await expect(page.getByText('2,450', { exact: true })).toBeVisible();
@@ -133,7 +134,8 @@ for (const width of [390, 768, 1440]) {
     await page.getByLabel('First Name', { exact: true }).fill('New');
     await page.getByLabel('Last Name', { exact: true }).fill('Player');
     await page.getByLabel('Mobile Phone', { exact: true }).fill('3125550199');
-    await page.getByRole('checkbox').check();
+    await expect(page.getByLabel('Send Me Optional Promotions')).not.toBeChecked();
+    await page.getByRole('checkbox', { name: /I Agree/ }).check();
     await page.getByRole('button', { name: 'Create Account' }).click();
     await expect(page.getByText('Membership Payment Required', { exact: true })).toBeVisible();
     await expect(page.getByAltText('Your Player Card QR Code')).toBeVisible();
@@ -153,7 +155,7 @@ test('account failure, denied camera and idle privacy recovery', async ({ page, 
   await page.getByRole('button', { name: /^Check Balances/ }).click();
   await page.evaluate(() => { (navigator.mediaDevices as any).getUserMedia = async () => { throw new Error('Denied'); }; });
   await page.getByRole('button', { name: 'Scan Player Card', exact: true }).click();
-  await expect(page.getByText(/Camera Access Denied/)).toBeVisible();
+  await expect(page.locator('[data-player-kiosk]').getByRole('alert')).toContainText('Camera Access Denied');
   await verifySurface(page, 'denied-camera');
   await page.route('**/api/commander/kiosk/account', route => route.fulfill({ status: 503, json: { success: false, error: 'Account Service Is Unavailable' } }));
   await page.getByLabel('Player QR Card Code', { exact: true }).fill(MEMBER.qr_code);
@@ -166,4 +168,23 @@ test('account failure, denied camera and idle privacy recovery', async ({ page, 
   await page.getByRole('button', { name: /^Redeem Points/ }).click();
   await page.getByRole('button', { name: 'Scan Player Card', exact: true }).click();
   await expect(page.locator('[data-player-kiosk]').getByRole('alert')).toContainText('Camera Access Denied');
+});
+
+test('kiosk exception pages retain the reference art and an accessible return path', async ({ page, baseURL }) => {
+  await fixtures(page, baseURL);
+  await page.goto('/commander/kiosk');
+  await page.getByRole('button', { name: /^Check In/ }).click();
+  await page.getByText('Enter Player Details', { exact: true }).click();
+  await page.getByRole('button', { name: 'Search By Name' }).click();
+  await page.getByPlaceholder('First And Last Name').fill('Absent Player');
+  await page.getByRole('button', { name: 'Check In', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'No Matching Player' })).toHaveCSS('background-image', /missing-exception/);
+  await verifySurface(page, 'no-matching-player');
+  await page.route('**/api/commander/game-types?*', route => route.fulfill({ json: { success: true, data: [] } }));
+  await page.getByRole('button', { name: 'Join Waitlist Instead' }).click();
+  await page.getByRole('button', { name: /Next.*Select Game/ }).click();
+  await expect(page.getByRole('heading', { name: 'No Games Currently Spread' })).toHaveCSS('background-image', /empty-exception/);
+  await verifySurface(page, 'no-games');
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page.getByPlaceholder('First And Last Name')).toBeVisible();
 });
