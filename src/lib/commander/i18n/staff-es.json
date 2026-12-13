@@ -1,4 +1,10 @@
 {
+  "Could Not Load Open Print Reviews": "No se pudieron cargar las revisiones abiertas",
+  "Only Confirm If You Have This Copy On Paper": "Confirme solo si tiene esta copia en papel",
+  "Copy Confirmed On Paper": "Copia confirmada en papel",
+  "Needs Review": "Requiere revisión",
+  "No Open Print Reviews": "No hay revisiones de impresión abiertas",
+  "Jobs With Uncertain Printer Delivery Appear Here": "Aquí aparecen los trabajos con entrega de impresión incierta",
   "Amount Tendered": "Cantidad entregada",
   "Tender Details": "Detalles del pago",
   "This Job Is Already Claimed": "Este trabajo ya está asignado.",

@@ -2,12 +2,12 @@
 export const PREPARED_PRINT_COPY = 'prepared_print_copy';
 
 export function makePrintDeliveryReview(copies, sent, uncertain, role) {
-  if (!Array.isArray(copies) || copies.length === 0 || copies.length > 256 ||
+  if (!Array.isArray(copies) || copies.length === 0 || copies.length > 1500 ||
       !Number.isInteger(sent) || sent < 0 || sent >= copies.length ||
       typeof uncertain !== 'boolean' || (sent === 0 && !uncertain) ||
       copies.some((copy) => !copy || typeof copy !== 'object' ||
         typeof copy.title !== 'string' || !Array.isArray(copy.lines)) ||
-      JSON.stringify(copies).length > 350000) return null;
+      new TextEncoder().encode(JSON.stringify(copies)).length > 1500000) return null;
 
   return {
     role: ['cage', 'tournament', 'floor'].includes(role) ? role : '',

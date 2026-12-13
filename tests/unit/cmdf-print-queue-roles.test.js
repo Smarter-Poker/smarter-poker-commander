@@ -149,6 +149,19 @@ it('keeps an uncertain batch on the original job and admits each missing copy on
   expect(jobs()).toHaveLength(2);
   expect(first.body.data.job.payload.receipts).toMatchObject([{ copyLabel: 'CASINO COPY' }]);
   expect((await read(S.owner)).body.data.job.recovery_jobs).toMatchObject([{ index: 2, status: 'queued' }]);
+  expect((await run(S.manager, 'printed')).statusCode).toBe(409);
+  const found = await run(S.manager, 'recover_copy', { copy_index: 1, copy_found: true });
+  expect(found.statusCode).toBe(200);
+  expect(found.body.data.job).toMatchObject({ status: 'printed', payload: { copy_found: true } });
+  const retryFound = await run(S.floor, 'recover_copy', { copy_index: 1, confirmed_missing: true });
+  expect(retryFound.body.data.job.id).toBe(found.body.data.job.id);
+  expect(jobs()).toHaveLength(3);
+  const markChild = await call(job, {
+    method: 'POST', query: { id: first.body.data.job.id }, body: { action: 'printed' },
+    headers: await staffHeader(S.floor),
+  });
+  expect(markChild.statusCode).toBe(200);
+  expect((await run(S.manager, 'printed')).statusCode).toBe(200);
 });
 
 it('blocks full reprint of a claimed job before a review snapshot is saved', async () => {

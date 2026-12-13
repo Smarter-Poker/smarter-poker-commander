@@ -388,6 +388,7 @@ export default function PrintStation() {
   useEffect(() => { busEmit.sessionStart('commander-print-station'); }, []);
 
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
+  const [openReviews, setOpenReviews] = useState([]);
   const [reviewJob, setReviewJob] = useState(null);
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
@@ -943,6 +944,24 @@ export default function PrintStation() {
     setToast({ type: 'success', text: 'Auto Print Resumed.' });
   };
 
+  const fetchOpenReviews = useCallback(async (signal) => {
+    try {
+      const res = await commanderFetch('/api/commander/print-jobs?needs_review=1&limit=200&fields=summary', { signal });
+      const json = await res.json();
+      if (res.ok && json?.success) setOpenReviews(asArray(apiData(json).jobs));
+      else setToast({ type: 'error', text: 'Could Not Load Open Print Reviews.' });
+    } catch (error) {
+      if (error?.name !== 'AbortError') setToast({ type: 'error', text: 'Could Not Load Open Print Reviews.' });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab !== 'review') return undefined;
+    const controller = new AbortController();
+    fetchOpenReviews(controller.signal);
+    return () => controller.abort();
+  }, [tab, fetchOpenReviews]);
+
   const viewCopyReview = async (job) => {
     const loaded = await withReceipts(job);
     if (!loaded?.payload?.print_delivery_review) {
@@ -952,23 +971,23 @@ export default function PrintStation() {
     setReviewJob(loaded);
   };
 
-  const recoverCopy = async (index, delivery) => {
+  const recoverCopy = async (index, delivery, found = false) => {
     if (!reviewJob || busyId) return;
     const jobId = reviewJob.id;
     setBusyId(`${jobId}-recover-copy`);
     try {
       if (delivery === 'unknown' && !await requestConfirm({
-        title: 'Confirm Missing Copy',
-        message: 'Check The Printer. Continue Only If This Copy Did Not Print.',
-        confirmLabel: 'Queue Missing Copy',
+        title: found ? 'Confirm Copy Found' : 'Confirm Missing Copy',
+        message: found ? 'Only Confirm If You Have This Copy On Paper.' : 'Check The Printer. Continue Only If This Copy Did Not Print.',
+        confirmLabel: found ? 'Confirm Copy Found' : 'Queue Missing Copy',
       })) return;
-      const result = await act(jobId, 'recover_copy', { copy_index: index, confirmed_missing: delivery === 'unknown' });
+      const result = await act(jobId, 'recover_copy', { copy_index: index, confirmed_missing: delivery === 'unknown' && !found, copy_found: found });
       if (result.ok && result.job?.status === 'queued' && !autoPrintRef.current) {
         await printJob(result.job);
       }
       setToast({
         type: result.ok ? 'success' : 'error',
-        text: result.ok ? 'Recovery Copy Recorded In Print Queue.' : result.message,
+        text: result.ok ? (found ? 'Copy Confirmed On Paper.' : 'Recovery Copy Recorded In Print Queue.') : result.message,
       });
       await Promise.all([fetchJobs(), viewCopyReview({ id: jobId })]);
     } finally {
@@ -985,6 +1004,10 @@ export default function PrintStation() {
       }
       const result = await act(job.id, action);
       if (result.ok) {
+        if (action === 'printed' || action === 'void') {
+          setReviewJob((previous) => previous?.id === job.id ? null : previous);
+          setOpenReviews((previous) => previous.filter((item) => item.id !== job.id));
+        }
         // When autoPrint is OFF and staff clicks Reprint, print immediately so paper comes out on tap!
         if (action === 'reprint' && !autoPrintRef.current && result.job) {
           const ok = await printJob(result.job, { isReprint: true });
@@ -1499,7 +1522,10 @@ export default function PrintStation() {
 
   const totalCards = queued.reduce((sum, j) => sum + (Number(j.receipt_count) || 0), 0);
   const notMineCount = allQueued.filter(j => !isMine(j)).length;
-  const list = tab === 'queue' ? queued : (tab === 'all' ? allQueued : recent);
+  const reviewComplete = reviewJob?.payload?.print_delivery_review?.copies.every(({ state }, index) =>
+    state === 'sent' || reviewJob.recovery_jobs?.some((job) => job.index === index && job.status === 'printed')
+  );
+  const list = tab === 'queue' ? queued : tab === 'all' ? allQueued : tab === 'review' ? openReviews : recent;
 
   const filteredMembers = membersList.filter(m => {
     if (!memberSearch.trim()) return true;
@@ -1637,12 +1663,18 @@ export default function PrintStation() {
           <section aria-label="Receipt Copy Review" className="m-4 rounded-xl border border-[#445E77] p-4">
             <div className="flex items-center justify-between gap-3">
               <h2 className="font-bold">Receipt Copy Review</h2>
+              {reviewComplete && (
+                <SatinButton type="button" variant="primary" onClick={() => runAction(reviewJob, 'printed')}>
+                  Mark Printed
+                </SatinButton>
+              )}
               <SatinButton variant="ghost" onClick={() => setReviewJob(null)}>Close</SatinButton>
             </div>
             <ul className="mt-3 space-y-2">
               {reviewJob.payload.print_delivery_review.copies.map(({ receipt, state }, index) => {
                 const recovered = reviewJob.recovery_jobs?.find((job) => job.index === index);
-                const status = recovered?.needsReview ? 'Recovery Needs Review'
+                const status = recovered?.found ? 'Copy Confirmed On Paper'
+                  : recovered?.needsReview ? 'Recovery Needs Review'
                   : recovered?.status === 'printed' ? 'Recovery Copy Sent'
                     : recovered ? 'Recovery Job Exists'
                       : state === 'sent' ? 'Sent To Printer' : state === 'unknown' ? 'Delivery Unknown' : 'Not Sent';
@@ -1650,6 +1682,11 @@ export default function PrintStation() {
                 <li key={index} className="flex flex-wrap items-center justify-between gap-2">
                   <span>{index + 1}. {receipt.copyLabel || receipt.footer?.[0] || receipt.title}</span>
                   <span>{status}</span>
+                  {state === 'unknown' && !recovered && (
+                    <SatinButton type="button" variant="secondary" disabled={Boolean(busyId)} onClick={() => recoverCopy(index, state, true)}>
+                      Confirm Copy Found
+                    </SatinButton>
+                  )}
                   {state !== 'sent' && !recovered && (
                     <SatinButton type="button" variant="secondary" disabled={Boolean(busyId)} onClick={() => recoverCopy(index, state)}>
                       {state === 'unknown' ? 'Review And Reprint' : 'Queue Missing Copy'}
@@ -2222,13 +2259,14 @@ export default function PrintStation() {
             )}
 
             {/* Tabs */}
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               {[
                 { key: 'queue', label: `Queue (${queued.length.toLocaleString()})` },
                 {
                   key: 'all',
                   label: `All Jobs (${allQueued.length.toLocaleString()})${notMineCount > 0 ? ` +${notMineCount}` : ''}`,
                 },
+                { key: 'review', label: 'Needs Review' },
                 { key: 'recent', label: 'Recent' },
               ].map(t => (
                 <SatinButton variant={tab === t.key ? 'primary' : 'secondary'}
@@ -2256,7 +2294,7 @@ export default function PrintStation() {
                 <p className="text-base font-bold text-white">
                   {tab === 'queue' ? 'No Cards Waiting.'
                     : tab === 'all' ? 'Nothing Queued Anywhere In The Venue.'
-                      : 'Nothing Printed Yet.'}
+                      : tab === 'review' ? 'No Open Print Reviews.' : 'Nothing Printed Yet.'}
                 </p>
                 <p className="text-sm text-[#BDD0E2] mt-2 leading-relaxed">
                   {tab === 'queue'
@@ -2265,7 +2303,7 @@ export default function PrintStation() {
                       : 'Seat Change Cards Will Appear Here Automatically When A Table Breaks.')
                     : tab === 'all'
                       ? 'Every Queued Job In This Venue Appears Here, Whichever Station It Belongs To.'
-                      : 'Printed And Voided Jobs From This Venue Show Up Here.'}
+                      : tab === 'review' ? 'Jobs With Uncertain Printer Delivery Appear Here.' : 'Printed And Voided Jobs From This Venue Show Up Here.'}
                 </p>
               </div>
             ) : (

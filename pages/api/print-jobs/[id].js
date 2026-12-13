@@ -19,6 +19,8 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
+export const config = { api: { bodyParser: { sizeLimit: '2mb' } } };
+
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -82,13 +84,14 @@ export default async function handler(req, res) {
       if (one.payload?.print_delivery_review) {
         const { data: children, error: recoveryError } = await getSupabase().from('commander_print_jobs')
           .select('id,status,error,payload').eq('reprint_of', one.id).eq('venue_id', one.venue_id)
-          .eq('source', 'print_recovery').limit(256);
+          .eq('source', 'print_recovery').limit(1500);
         if (recoveryError) throw recoveryError;
         one.recovery_jobs = (children || []).map((child) => ({
           index: child.payload?.recovery_copy_index,
           id: child.id,
           status: child.status,
           needsReview: child.status === 'printing' && Boolean(child.error),
+          found: child.payload?.copy_found === true,
         }));
       }
       return res.status(200).json({ success: true, data: { job: one } });
@@ -133,7 +136,8 @@ export default async function handler(req, res) {
     const review = job.payload?.print_delivery_review;
     if (action === 'recover_copy') {
       const index = req.body?.copy_index;
-      const receipt = getRecoverablePrintCopy(review, index, req.body?.confirmed_missing);
+      const found = req.body?.copy_found === true && review?.copies?.[index]?.state === 'unknown';
+      const receipt = getRecoverablePrintCopy(review, index, found || req.body?.confirmed_missing);
       if (!receipt || job.status !== 'printing') {
         return res.status(409).json({ success: false, error: 'This Copy Cannot Be Recovered.' });
       }
@@ -146,11 +150,12 @@ export default async function handler(req, res) {
         tournament_id: job.tournament_id,
         table_number: job.table_number,
         job_type: job.job_type,
-        status: 'queued',
+        status: found ? 'printed' : 'queued',
+        ...(found ? { printed_at: new Date().toISOString(), printed_by: staff.id || null } : {}),
         source: 'print_recovery',
         title: `Recovery Copy, ${job.title || 'Receipt'}`.slice(0, 150),
         receipt_count: 1,
-        payload: { receipts: [receipt], print_role: review.role, recovery_copy_index: index },
+        payload: { receipts: [receipt], print_role: review.role, recovery_copy_index: index, copy_found: found },
         created_by: staff.id || null,
         reprint_of: job.id,
       });
@@ -159,6 +164,9 @@ export default async function handler(req, res) {
         .select('*').eq('id', childId).eq('venue_id', job.venue_id).eq('reprint_of', job.id).maybeSingle();
       if (childError) throw childError;
       if (!child) return res.status(409).json({ success: false, error: 'Recovery Job Unavailable.' });
+      if (found && !child.payload?.copy_found) {
+        return res.status(409).json({ success: false, error: 'A Recovery Job Already Exists For This Copy.' });
+      }
       return res.status(200).json({ success: true, data: { job: child } });
     }
 
@@ -220,6 +228,17 @@ export default async function handler(req, res) {
           message: `${receipts.length} Receipt(s) Queued For Reprint.`,
         }
       });
+    }
+
+    if (review && action === 'printed') {
+      const { data: children, error: childError } = await getSupabase().from('commander_print_jobs')
+        .select('payload').eq('reprint_of', job.id).eq('venue_id', job.venue_id)
+        .eq('source', 'print_recovery').eq('status', 'printed');
+      if (childError) throw childError;
+      const resolved = new Set((children || []).map((child) => child.payload?.recovery_copy_index));
+      if (review.copies.some((copy, index) => copy.state !== 'sent' && !resolved.has(index))) {
+        return res.status(409).json({ success: false, error: 'Resolve Each Missing Copy Before Closing This Review.' });
+      }
     }
 
     // Conditional transitions so two print stations cannot both claim a job.

@@ -2225,8 +2225,8 @@ body { font-family: Arial, Helvetica, sans-serif; background: #fff; color: #000;
     const qrSvg = p.qrCode ? buildQrSvgMarkup(p.qrCode, isNarrow ? 24 : 28) : '';
 
     return `<div class="slip" data-fallback-receipt="1">
-  ${isReprint ? `<div class="reprint-banner">${escapeHtml(reprintText)}</div>` : ''}
   ${receiptLogoHtml(p.venueLogoUrl || p.venue_logo_url)}
+  ${isReprint ? `<div class="reprint-banner">${escapeHtml(reprintText)}</div>` : ''}
   <div class="c venue">${escapeHtml(p.venueName || 'SMARTER.POKER')}</div>
   ${p.subtitle ? `<div class="c sub">${escapeHtml(p.subtitle)}</div>` : ''}
   ${p.title ? `<div class="c title">${escapeHtml(p.title)}</div>` : ''}
@@ -2241,7 +2241,8 @@ body { font-family: Arial, Helvetica, sans-serif; background: #fff; color: #000;
       const value = String(item.value ?? '').trim();
       return `<div class="rw"><span>${escapeHtml(label ? `${label}:` : '')}</span><span class="rw-v">${escapeHtml(value)}</span></div>`;
     }
-    return `<div class="line">${escapeHtml(String(item ?? ''))}</div>`;
+    return `<div class="line">${escapeHtml(String(item ?? ''))}  ${p.copyLabel ? `<div class="copy">${escapeHtml(p.copyLabel)}</div>` : ''}
+</div>`;
   }).join('')}` : ''}
   ${p.total ? (p.totalLabel
     ? `<div class="tot"><span>${escapeHtml(p.totalLabel)}</span><span>${escapeHtml(p.total)}</span></div>`

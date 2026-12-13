@@ -147,7 +147,8 @@ async function listJobs(req, res, staff) {
     .order('created_at', { ascending: false })
     .limit(limit);
 
-  if (status) query = query.eq('status', status);
+  if (req.query.needs_review === '1') query = query.eq('status', 'printing').not('error', 'is', null);
+  else if (status) query = query.eq('status', status);
   if (req.query.tournament_id) query = query.eq('tournament_id', req.query.tournament_id);
   if (tableNumbers.length > 0) {
     query = includeUnrouted
