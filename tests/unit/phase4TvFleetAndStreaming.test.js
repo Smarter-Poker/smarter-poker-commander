@@ -900,6 +900,7 @@ describe('Phase 5 Hardening: Audio Profiles, Full Bilingual Coverage, Takeover R
     expect(read('src/components/commander/displays/TvAudioProfileEditor.jsx')).toContain('audio_chimes');
     expect(read('pages/commander/displays/waitlist.js')).toMatch(/triggerTvAudioAlert\(\s*'waitlist_call'/);
     expect(read('pages/commander/tournaments/[id]/clock-display.js')).toContain('isWithinTvQuietHours');
+    expect(read('src/components/commander/displays/TvDisplayShell.jsx')).toMatch(/<TvEmergencyOverlay[^>]*deviceConfig=\{deviceConfig\}/);
     for (const p of [
       'pages/commander/displays/waitlist.js',
       'pages/commander/displays/tables.js',
@@ -913,7 +914,7 @@ describe('Phase 5 Hardening: Audio Profiles, Full Bilingual Coverage, Takeover R
       'pages/commander/displays/stream-overlay.js',
       'pages/commander/tournaments/[id]/clock-display.js',
     ]) {
-      expect(read(p), `${p} must pass deviceConfig to TvEmergencyOverlay`).toMatch(/<TvEmergencyOverlay[^>]*deviceConfig=\{deviceConfig\}/);
+      expect(read(p), `${p} must pass deviceConfig to TvEmergencyOverlay or TvDisplayShell`).toMatch(/<(?:TvEmergencyOverlay|TvDisplayShell)[^>]*deviceConfig=\{deviceConfig\}/);
     }
   });
 
