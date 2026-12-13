@@ -802,13 +802,18 @@ test('a delayed phone refresh cannot overwrite the confirmed extension', async (
   const oldDeadline = '2026-12-10T21:04:00Z';
   const extendedDeadline = '2026-12-10T21:19:00Z';
   let extended = false;
-  let reads = 0;
+  let delayNextRead = false;
+  let delayedReadStarted = false;
   let releaseDelayed!: () => void;
   const delayed = new Promise<void>(resolve => { releaseDelayed = resolve; });
   await page.route('**/api/commander/waitlist/refresh-race', async route => {
     const data = { id: 'refresh-race', venue_id: venueId, status: 'called', player_name: 'Alex', game_type: 'NLH', stakes: '1/2',
       call_expires_at: extended ? extendedDeadline : oldDeadline, arrival_extension_used: extended, venue_time_zone: 'America/Chicago' };
-    if (++reads === 2) await delayed;
+    if (delayNextRead) {
+      delayNextRead = false;
+      delayedReadStarted = true;
+      await delayed;
+    }
     await route.fulfill({ json: { success: true, data } });
   });
   await page.route('**/api/commander/waitlist/checkin', route => {
@@ -817,12 +822,16 @@ test('a delayed phone refresh cannot overwrite the confirmed extension', async (
   });
   await page.goto('/commander/waitlist/status/refresh-race?k=fixture');
   await expect(page.locator('time[datetime="' + oldDeadline + '"]')).toBeVisible();
-  await page.clock.fastForward(15_000);
-  await expect.poll(() => reads).toBe(2);
-  await page.getByRole('button', { name: 'On My Way (+15m)' }).click();
-  await expect(page.getByRole('button', { name: 'Extension Used' })).toBeDisabled();
   const staleResponse = page.waitForResponse(response => response.url().endsWith('/waitlist/refresh-race'));
-  releaseDelayed();
+  delayNextRead = true;
+  try {
+    await page.clock.fastForward(15_000);
+    await expect.poll(() => delayedReadStarted).toBe(true);
+    await page.getByRole('button', { name: 'On My Way (+15m)' }).click();
+    await expect(page.getByRole('button', { name: 'Extension Used' })).toBeDisabled();
+  } finally {
+    releaseDelayed();
+  }
   await staleResponse;
   await page.clock.runFor(150);
   await expect(page.locator('time[datetime="' + extendedDeadline + '"]')).toBeVisible();
@@ -1262,6 +1271,15 @@ test('interest lists retain free-form stakes on reload, signup and rename and av
       desk_customization: { gameTypes },
     } } });
   });
+  await page.route('**/waitlist/open-game', route => {
+    const body = route.request().postDataJSON();
+    expect(body.staff_pin).toBe('4091');
+    expect(body.request_id).toMatch(/^[a-f0-9-]{36}$/);
+    const label = body.game_type + '::' + body.stakes;
+    const exists = gameTypes.some(game => game.toLowerCase() === label.toLowerCase());
+    if (!exists) { gameTypes = [...gameTypes, label]; saves.push([...gameTypes]); }
+    return route.fulfill({ json: { success: true, data: { game_types: gameTypes, already_open: exists } } });
+  });
   await page.route('**/waitlist/added', route => {
     if (route.request().method() !== 'PATCH') return route.fallback();
     Object.assign(entries[0], route.request().postDataJSON());
@@ -1272,6 +1290,8 @@ test('interest lists retain free-form stakes on reload, signup and rename and av
     await page.getByRole('button', { name: 'Add Game', exact: true }).click();
     await page.getByPlaceholder('NLH, PLO, Etc.').fill(game);
     await page.getByPlaceholder('$1/$3, $2/$5, Etc.').fill(stakes);
+    await expect(page.locator('.wl-dialogs').getByRole('button', { name: 'Add Game', exact: true })).toBeDisabled();
+    await page.getByLabel('Staff PIN', { exact: true }).fill('4091');
     await page.locator('.wl-dialogs').getByRole('button', { name: 'Add Game', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Close Add Game Modal' })).toHaveCount(0);
   };
@@ -1299,51 +1319,39 @@ test('interest lists retain free-form stakes on reload, signup and rename and av
   expect(state.errors).toEqual([]);
 });
 
-test('desk adds a game after refreshing a concurrently changed interest list', async ({ page, context, baseURL }) => {
+test('desk includes concurrent interest games returned by the signed add operation', async ({ page, context, baseURL }) => {
   await room(page, context, baseURL);
   const current = [...games, 'HORSE 5/10'];
-  const writes: { expected_game_types: string[]; desk_customization: { gameTypes: string[] } }[] = [];
-  await page.route(/\/settings(?:\?|$)/, async route => {
-    if (route.request().method() !== 'PUT') return route.fallback();
-    writes.push(route.request().postDataJSON());
-    if (writes.length === 1) return route.fulfill({ status: 409, json: {
-      success: false, code: 'INTEREST_LIST_CHANGED', error: 'The Game List Changed', current_game_types: current,
-    } });
-    return route.fulfill({ json: { success: true, data: { desk_customization: writes[1].desk_customization } } });
+  let writes = 0;
+  await page.route('**/waitlist/open-game', route => {
+    writes++;
+    expect(route.request().postDataJSON()).toMatchObject({ game_type: 'OMAHA', stakes: '3/6', staff_pin: '4091' });
+    return route.fulfill({ json: { success: true, data: { game_types: [...current, 'OMAHA 3/6'] } } });
   });
   await page.goto('/commander/waitlist/desk');
   await page.getByRole('button', { name: 'Add Game', exact: true }).click();
   await page.getByPlaceholder('NLH, PLO, Etc.').fill('Omaha');
   await page.getByPlaceholder('$1/$3, $2/$5, Etc.').fill('3/6');
+  await page.getByLabel('Staff PIN', { exact: true }).fill('4091');
   const add = page.locator('.wl-dialogs').getByRole('button', { name: 'Add Game', exact: true });
   await add.click();
-  await expect(page.getByText('The Game List Changed', { exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'HORSE 5/10', exact: true })).toBeAttached();
-  await add.click();
   await expect(add).toHaveCount(0);
-  expect(writes.map(write => write.expected_game_types)).toEqual([games, current]);
-  expect(writes[1].desk_customization.gameTypes).toEqual([...current, 'OMAHA 3/6']);
+  await expect(page.getByRole('region', { name: 'HORSE 5/10', exact: true })).toBeAttached();
+  expect(writes).toBe(1);
 });
 
-test('desk add game reports partial table failure and retries only unfinished setup', async ({ page, context, baseURL }) => {
+test('desk validates a table start and retains its signed operation through an uncertain result', async ({ page, context, baseURL }) => {
   await room(page, context, baseURL);
-  let settings = 0;
-  let starts = 0;
+  const ids: string[] = [];
   let release!: () => void;
   const holdResponse = new Promise<void>(resolve => { release = resolve; });
-  await page.route(/\/(settings|games)(?:\?|$)/, async route => {
-    const request = route.request();
-    if (request.method() === 'PUT' && new URL(request.url()).pathname.endsWith('/settings')) {
-      settings++;
-      return route.fulfill({ json: { success: true, data: {} } });
-    }
-    if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/games')) {
-      starts++;
-      await holdResponse;
-      if (starts === 1) return route.fulfill({ status: 409, json: { success: false, error: { message: 'Table Already In Use' } } });
-      return route.fulfill({ json: { success: true, data: { id: 'game-opened' } } });
-    }
-    return route.fallback();
+  await page.route('**/waitlist/open-game', async route => {
+    const body = route.request().postDataJSON();
+    ids.push(body.request_id);
+    expect(body).toMatchObject({ game_type: 'OMAHA', stakes: '3/6', table_number: 1, staff_pin: '4091' });
+    await holdResponse;
+    if (ids.length === 1) return route.abort();
+    return route.fulfill({ json: { success: true, data: { game_types: [...games, 'OMAHA 3/6'], replayed: true } } });
   });
   await page.goto('/commander/waitlist/desk');
   await page.getByRole('button', { name: 'Add Game', exact: true }).click();
@@ -1354,23 +1362,24 @@ test('desk add game reports partial table failure and retries only unfinished se
   const add = page.locator('.wl-dialogs').getByRole('button', { name: 'Add Game', exact: true });
   await expect(add).toHaveCSS('box-shadow', /inset/);
   await expect(add).toHaveCSS('box-shadow', /rgba?\([^)]+\) 0px [1-9][\d.]*px [\d.]+px [\d.]+px(?:,|$)/);
+  await expect(add).toBeDisabled();
+  await page.getByLabel('Staff PIN', { exact: true }).fill('4091');
   await add.click();
   await expect(page.getByText('Enter A Positive Whole Table Number')).toBeVisible();
-  expect(settings).toBe(0);
+  expect(ids).toHaveLength(0);
   await table.fill('1');
   await add.evaluate(button => { (button as HTMLElement).click(); (button as HTMLElement).click(); });
   try {
-    await expect.poll(() => starts).toBe(1);
+    await expect.poll(() => ids.length).toBe(1);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: 'Close Add Game Modal' })).toBeDisabled();
     await expect(table).toBeDisabled();
   } finally { release(); }
-  await expect(page.getByText('List Saved · Table Already In Use')).toBeVisible();
-  expect(starts).toBe(1);
-  await table.fill('2');
+  await expect(page.getByText('Could Not Confirm Opening The Waitlist Game')).toBeVisible();
   await add.click();
   await expect(table).toHaveCount(0);
-  expect({ settings, starts }).toEqual({ settings: 1, starts: 2 });
+  expect(ids).toHaveLength(2);
+  expect(ids[0]).toBe(ids[1]);
 });
 
 for (const width of [390, 1440]) {
@@ -1814,4 +1823,105 @@ test('a late seat-preference read cannot restore a completed request', async ({ 
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await expect(drawer.getByRole('button', { name: 'Refresh Table Change Board' })).toBeEnabled();
   await expect(drawer).not.toContainText('Riley North');
+});
+
+test('desk centers the waiting count and the mean estimated wait at three quarters of the title size', async ({ page, context, baseURL }) => {
+  const queue = [entry('first', 'Fixture One', games[0], 1), entry('second', 'Fixture Two', games[0], 2)];
+  await room(page, context, baseURL, queue);
+  await page.route('**/api/commander/waitlist?**', route => route.fulfill({
+    json: { success: true, data: queue.map((row, index) => ({ ...row, live_wait_minutes: 30 + index * 30 })) },
+  }));
+  await page.goto('/commander/waitlist/desk');
+  const header = page.getByRole('region', { name: games[0], exact: true }).locator('.wl-card-heading');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(header.getByText('2 Waiting', { exact: true })).toBeVisible();
+    await expect(header.getByText('45 Min Avg', { exact: true })).toBeVisible();
+    const sizes = await header.evaluate(el => {
+      const count = el.querySelector('.wl-count')!;
+      const title = el.querySelector('.wl-game-title')!;
+      const card = el.getBoundingClientRect();
+      const metric = count.getBoundingClientRect();
+      return { offset: Math.abs(metric.x + metric.width / 2 - card.x - card.width / 2),
+        ratio: parseFloat(getComputedStyle(count).fontSize) / parseFloat(getComputedStyle(title).fontSize) };
+    });
+    expect(sizes.offset).toBeLessThan(1);
+    expect(sizes.ratio).toBeCloseTo(0.75, 2);
+  }
+});
+
+test('the desk protects a running game and verifies a PIN before closing an interest list', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  let closed = false;
+  const attempts: { request_id: string; staff_pin: string }[] = [];
+  await page.route('**/api/commander/waitlist?**', route => route.fulfill({ json: {
+    success: true, data: [], game_types: closed ? [] : ['HORSE 4/8'],
+    cash_games: [{ id: 'game-0', table_id: 'table-0', game_type: 'NLH', stakes: '1/2', status: 'running' }],
+  } }));
+  await page.route('**/api/commander/waitlist/close-game', route => {
+    const body = route.request().postDataJSON();
+    attempts.push(body);
+    if (body.staff_pin !== '5678') return route.fulfill({ status: 403, json: {
+      success: false, error: { code: 'INVALID_STAFF_PIN', message: 'An Authorized Staff PIN Is Required' },
+    } });
+    closed = true;
+    return route.fulfill({ json: { success: true, data: { game_types: [], removed_count: 0 } } });
+  });
+  await page.goto('/commander/waitlist/desk');
+  const popup = page.getByRole('dialog', { name: 'Close Game' });
+  await page.getByRole('button', { name: 'Close NLH 1/2', exact: true }).click();
+  await expect(popup).toContainText('This Game Is Running.');
+  await expect(popup.getByRole('button', { name: 'Yes' })).toHaveCount(0);
+  await popup.getByRole('button', { name: 'Back' }).click();
+  const close = page.getByRole('button', { name: 'Close HORSE 4/8', exact: true });
+  await close.click();
+  await expect(popup).toContainText('Are You Sure You Want To Close This Game?');
+  await popup.getByRole('button', { name: 'Cancel' }).click();
+  expect(attempts).toHaveLength(0);
+  await close.click();
+  await popup.getByRole('button', { name: 'Yes' }).click();
+  await popup.getByLabel('Staff PIN').fill('1234');
+  await popup.getByRole('button', { name: 'Close Game', exact: true }).click();
+  await expect(popup.getByRole('alert')).toContainText('An Authorized Staff PIN Is Required');
+  await popup.getByLabel('Staff PIN').fill('5678');
+  await popup.getByRole('button', { name: 'Close Game', exact: true }).click();
+  await expect(close).toHaveCount(0);
+  await expect(popup).toHaveCount(0);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0].request_id).toEqual(attempts[1].request_id);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Close NLH 1/2', exact: true })).toBeVisible();
+  await expect(close).toHaveCount(0);
+});
+
+test('tablet confirms the reviewed cash game and retries the same request after a lost reply', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  const gameId = 'face0000-0000-4000-8000-000000000006';
+  const table = { ...tables[0], mode: 'cash', current_game_id: gameId, game: { id: gameId, game_type: 'nlh', stakes: '1/2' } };
+  const respond = (suffix: string, data: unknown) => page.route('**/api/commander/**' + suffix + '*', route => route.fulfill({ json: { success: true, data } }));
+  await respond('/tables/by-number', table);
+  await respond('/tablet-data', { table, players: [], access: 'staff', venue_id: venueId });
+  await respond('/dealer/sessions', []);
+  const requests: Record<string, unknown>[] = [];
+  await page.route('**/api/commander/dealer/end-game', route => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) return route.abort();
+    return route.fulfill({ json: { success: true, data: { closed: true, game_id: gameId, table_id: table.id } } });
+  });
+  await page.goto('/commander/dealer/1?venue_id=' + venueId);
+  const open = page.getByRole('button', { name: 'End Game', exact: true }).first();
+  await open.click();
+  const dialog = page.getByRole('dialog', { name: 'End Game', exact: true });
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(requests).toHaveLength(0);
+  await open.click();
+  const confirm = dialog.getByRole('button', { name: 'End Game' });
+  await confirm.click();
+  await expect(page.getByText('Could Not Confirm Game Closure. Check Your Connection And Retry.')).toBeVisible();
+  await confirm.click();
+  await expect(page).toHaveURL(/\/commander\/poker-room/);
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toMatchObject({ game_id: gameId, table_id: table.id, table_number: 1 });
+  expect(requests[0].request_id).toBeTruthy();
+  expect(requests[1]).toEqual(requests[0]);
 });

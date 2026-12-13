@@ -954,6 +954,18 @@
       "type": "string",
       "venue_id": "number"
     },
+    "commander_member_invites": {
+      "id": "string",
+      "venue_id": "number",
+      "member_id": "string",
+      "email": "string",
+      "token_hash": "string",
+      "invited_by_staff_id": "string | null",
+      "created_at": "string",
+      "expires_at": "string",
+      "claimed_at": "string | null",
+      "claimed_by_user_id": "string | null"
+    },
     "commander_members": {
       "cashier_membership_revision": "string | null",
       "test_batch": "string | null",
@@ -1022,9 +1034,7 @@
       "tier": "string",
       "tournament_discount_pct": "number | null",
       "updated_at": "string | null",
-      "venue_id": "number",
-      "price_change_policy": "string",
-      "price_history": "Json"
+      "venue_id": "number"
     },
     "commander_notification_log": {
       "announcement_id": "string | null",
@@ -1304,6 +1314,40 @@
       "updated_at": "string | null",
       "user_id": "string | null",
       "venue_id": "number | null"
+    },
+    "commander_reward_point_adjustments": {
+      "id": "string",
+      "venue_id": "number",
+      "member_id": "string",
+      "points_delta": "number",
+      "floor_tier": "string | null",
+      "floor_expires_at": "string | null",
+      "source": "string",
+      "reason": "string",
+      "created_by_staff_id": "string | null",
+      "created_by_name": "string | null",
+      "created_at": "string"
+    },
+    "commander_reward_seat_intervals": {
+      "ended_at": "string | null",
+      "id": "number",
+      "member_id": "string",
+      "seat_number": "number",
+      "started_at": "string",
+      "table_number": "number",
+      "venue_id": "number"
+    },
+    "commander_reward_tier_events": {
+      "id": "string",
+      "venue_id": "number",
+      "member_id": "string",
+      "previous_tier": "string",
+      "new_tier": "string",
+      "new_tier_label": "string",
+      "points_at_event": "number",
+      "cadence_bucket": "string",
+      "acknowledged_at": "string | null",
+      "created_at": "string"
     },
     "commander_room_presets": {
       "auto_apply_schedule": "Json | null",
@@ -1870,15 +1914,6 @@
       "venue_response": "string | null",
       "visit_date": "string | null"
     },
-    "commander_reward_seat_intervals": {
-      "ended_at": "string | null",
-      "id": "number",
-      "member_id": "string",
-      "seat_number": "number",
-      "started_at": "string",
-      "table_number": "number",
-      "venue_id": "number"
-    },
     "commander_venue_reward_rules": {
       "enabled": "boolean",
       "gold_label": "string",
@@ -1897,33 +1932,7 @@
       "venue_id": "number",
       "vip_label": "string",
       "vip_perk": "string",
-      "vip_points": "number",
-      "tier_count": "number",
-      "tier5_label": "string",
-      "tier5_points": "number",
-      "tier5_perk": "string",
-      "standard_color": "string",
-      "gold_color": "string",
-      "platinum_color": "string",
-      "vip_color": "string",
-      "tier5_color": "string",
-      "gold_comp_multiplier": "number",
-      "platinum_comp_multiplier": "number",
-      "vip_comp_multiplier": "number",
-      "tier5_comp_multiplier": "number",
-      "gold_seat_discount_pct": "number",
-      "platinum_seat_discount_pct": "number",
-      "vip_seat_discount_pct": "number",
-      "tier5_seat_discount_pct": "number",
-      "gold_priority_waitlist": "boolean",
-      "platinum_priority_waitlist": "boolean",
-      "vip_priority_waitlist": "boolean",
-      "tier5_priority_waitlist": "boolean",
-      "reset_cadence": "string",
-      "points_per_tournament": "number",
-      "promo_multiplier": "number",
-      "promo_multiplier_label": "string",
-      "publish_on_public_page": "boolean"
+      "vip_points": "number"
     },
     "commander_venue_settings": {
       "auto_comp_rate": "number | null",
@@ -2044,6 +2053,21 @@
       "type": "string",
       "updated_at": "string | null",
       "user_id": "string"
+    },
+    "page_followers": {
+      "id": "number",
+      "user_id": "string | null",
+      "page_type": "string",
+      "page_id": "string",
+      "followed_at": "string | null"
+    },
+    "poker_near_me_favorites": {
+      "id": "string",
+      "user_id": "string",
+      "venue_id": "string",
+      "venue_name": "string | null",
+      "venue_type": "string | null",
+      "created_at": "string | null"
     },
     "poker_venues": {
       "about": "string | null",
@@ -2267,6 +2291,16 @@
       "scanned_by": "string | null",
       "user_agent": "string | null",
       "venue_id": "number"
+    },
+    "social_page_followers": {
+      "id": "string",
+      "page_id": "string | null",
+      "user_id": "string | null",
+      "role": "string | null",
+      "notifications_enabled": "boolean | null",
+      "created_at": "string | null",
+      "status": "string",
+      "updated_at": "string | null"
     },
     "social_page_posts": {
       "author_id": "string | null",
@@ -2519,68 +2553,6 @@
       "updated_at": "string | null",
       "voluntary_straddle": "boolean | null",
       "wait_for_big_blind": "boolean"
-    },
-    "commander_member_invites": {
-      "id": "string",
-      "venue_id": "number",
-      "member_id": "string",
-      "email": "string",
-      "token_hash": "string",
-      "invited_by_staff_id": "string | null",
-      "created_at": "string",
-      "expires_at": "string",
-      "claimed_at": "string | null",
-      "claimed_by_user_id": "string | null"
-    },
-    "page_followers": {
-      "id": "number",
-      "user_id": "string | null",
-      "page_type": "string",
-      "page_id": "string",
-      "followed_at": "string | null"
-    },
-    "social_page_followers": {
-      "id": "string",
-      "page_id": "string | null",
-      "user_id": "string | null",
-      "role": "string | null",
-      "notifications_enabled": "boolean | null",
-      "created_at": "string | null",
-      "status": "string",
-      "updated_at": "string | null"
-    },
-    "poker_near_me_favorites": {
-      "id": "string",
-      "user_id": "string",
-      "venue_id": "string",
-      "venue_name": "string | null",
-      "venue_type": "string | null",
-      "created_at": "string | null"
-    },
-    "commander_reward_point_adjustments": {
-      "id": "string",
-      "venue_id": "number",
-      "member_id": "string",
-      "points_delta": "number",
-      "floor_tier": "string | null",
-      "floor_expires_at": "string | null",
-      "source": "string",
-      "reason": "string",
-      "created_by_staff_id": "string | null",
-      "created_by_name": "string | null",
-      "created_at": "string"
-    },
-    "commander_reward_tier_events": {
-      "id": "string",
-      "venue_id": "number",
-      "member_id": "string",
-      "previous_tier": "string",
-      "new_tier": "string",
-      "new_tier_label": "string",
-      "points_at_event": "number",
-      "cadence_bucket": "string",
-      "acknowledged_at": "string | null",
-      "created_at": "string"
     }
   },
   "rpcs": {
@@ -2689,6 +2661,17 @@
         "p_clock_state",
         "p_updates"
       ]
+    },
+    "commander_close_waitlist_interest": {
+      "params": [
+        "p_game_type",
+        "p_keep_if_running",
+        "p_request_id",
+        "p_staff",
+        "p_stakes",
+        "p_venue"
+      ],
+      "sourceMigration": "20261213094001_commander_waitlist_close_game.sql"
     },
     "commander_commit_day2_seating": {
       "params": [
@@ -2954,6 +2937,17 @@
       ],
       "sourceMigration": "20261210233000_commander_waitlist_deadlines.sql"
     },
+    "commander_tablet_end_cash_game": {
+      "params": [
+        "p_game",
+        "p_key",
+        "p_staff",
+        "p_table",
+        "p_table_number",
+        "p_venue"
+      ],
+      "sourceMigration": "20261213094002_commander_tablet_end_cash_game.sql"
+    },
     "commander_test_batch_review": {
       "params": [
         "p_venue",
@@ -3027,6 +3021,13 @@
         "p_idempotency_key"
       ]
     },
+    "commander_venue_rewards_summary": {
+      "params": [
+        "p_venue",
+        "p_preview"
+      ],
+      "sourceMigration": "20261213110000_commander_rewards_engine_v2_and_plans_hardening.sql"
+    },
     "commander_verify_audit_chain": {
       "params": [
         "p_venue_id"
@@ -3060,6 +3061,19 @@
         "p_original_day"
       ],
       "sourceMigration": "20261211010000_commander_membership_cash_settlement.sql"
+    },
+    "commander_waitlist_open_game": {
+      "params": [
+        "p_floor_key",
+        "p_key",
+        "p_label",
+        "p_signer",
+        "p_stakes",
+        "p_table",
+        "p_type",
+        "p_venue"
+      ],
+      "sourceMigration": "20261213104001_commander_waitlist_open_game.sql"
     },
     "complete_stripe_webhook_event": {
       "params": [
@@ -3312,14 +3326,7 @@
         "p_user_id",
         "p_pin_hash"
       ]
-    },
-    "commander_venue_rewards_summary": {
-      "params": [
-        "p_venue",
-        "p_preview"
-      ],
-      "sourceMigration": "20261213110000_commander_rewards_engine_v2_and_plans_hardening.sql"
     }
   },
-  "rpcCount": 85
+  "rpcCount": 88
 }

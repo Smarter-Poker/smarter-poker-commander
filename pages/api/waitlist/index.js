@@ -131,7 +131,15 @@ export default async function handler(req, res) {
           const { player_phone: _pp, phone: _ph, email: _em, notes: _nt, ...safeRow } = row;
           return { ...safeRow, player_name: shortDisplayName(row.player_name) };
         });
-        return res.status(200).json({ success: true, data: payloadRows, hold_minutes: holdMinutes, cash_games: cashContext.games });
+        let deskGameTypes;
+        if (fetchAllActive && !_authResult.isTvDevice) {
+          const settings = await getSupabase().from('commander_venue_settings')
+            .select('game_types:desk_customization->gameTypes').eq('venue_id', venue_id).maybeSingle();
+          if (settings.error) throw settings.error;
+          deskGameTypes = Array.isArray(settings.data?.game_types) ? settings.data.game_types : [];
+        }
+        return res.status(200).json({ success: true, data: payloadRows, hold_minutes: holdMinutes,
+          cash_games: cashContext.games, game_types: deskGameTypes });
       } catch (error) {
         captureException(error, { action: 'waitlist_get', endpoint: '/api/commander/waitlist' });
         return res.status(500).json({
@@ -467,6 +475,7 @@ export default async function handler(req, res) {
         insertError = fallbackResult.error;
       }
 
+      if (insertError?.code === 'PWL04') return res.status(409).json({ success: false, error: { code: 'WAITLIST_GAME_CLOSED', message: 'This Waitlist Is Closed.' } });
       if (insertError?.code === '23505' && await replyToReplay()) return;
       if (insertError || !entry) {
         console.warn('Commander waitlist insert error:', insertError);

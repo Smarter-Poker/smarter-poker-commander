@@ -42,6 +42,7 @@ import TvSlideRotation, {
   useVenueRewardsLadder,
 } from '../../../src/components/commander/displays/TvSlideRotation';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../src/lib/commander/tvOfflineCache';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
@@ -172,6 +173,34 @@ export default function CombinedDisplay() {
     }
   }, [queryTournament]);
 
+  // Hydrate immediately from reboot-resilient offline snapshot during brief Wi-Fi drops.
+  useEffect(() => {
+    if (!venueId) return;
+    const cached = loadTvBoardSnapshot('combined', venueId);
+    if (cached?.payload) {
+      if (Array.isArray(cached.payload.waitlists) && cached.payload.waitlists.length > 0) {
+        setWaitlists((prev) => (prev.length > 0 ? prev : cached.payload.waitlists));
+      }
+      if (Array.isArray(cached.payload.tables) && cached.payload.tables.length > 0) {
+        setTables((prev) => (prev.length > 0 ? prev : cached.payload.tables));
+      }
+      if (Array.isArray(cached.payload.promotions) && cached.payload.promotions.length > 0) {
+        setPromotions((prev) => (prev.length > 0 ? prev : cached.payload.promotions));
+      }
+      if (cached.payload.highHand) setHighHand((prev) => prev || cached.payload.highHand);
+      if (Array.isArray(cached.payload.recentHighHands) && cached.payload.recentHighHands.length > 0) {
+        setRecentHighHands((prev) => (prev.length > 0 ? prev : cached.payload.recentHighHands));
+      }
+      if (cached.payload.clockData && panels.includes('clock')) {
+        setClockData((prev) => prev || cached.payload.clockData);
+        if (Number.isFinite(Number(cached.payload.clockData?.clock?.timeRemaining))) {
+          setClockSeconds((prev) => (prev > 0 ? prev : Number(cached.payload.clockData.clock.timeRemaining)));
+        }
+      }
+      setLoading(false);
+    }
+  }, [venueId, panels]);
+
   const fetchData = useCallback(async (signal) => {
     const vid = venueId;
     const opts = signal ? { signal } : {};
@@ -199,6 +228,7 @@ export default function CombinedDisplay() {
 
       const tasks = [];
       let anyError = false;
+      const snap = {};
 
       if (panels.includes('clock') && tid) {
         tasks.push(
@@ -216,6 +246,7 @@ export default function CombinedDisplay() {
                   setClockData(null);
                   return;
                 }
+                snap.clockData = parsed;
                 setClockData(parsed);
                 setClockSeconds(parsed.clock.timeRemaining);
               }
@@ -237,7 +268,9 @@ export default function CombinedDisplay() {
                   : asArray(d.entries).length > 0
                     ? asArray(d.entries)
                     : asArray(json.data);
-                setWaitlists(list.filter(w => ['waiting', 'called'].includes(w.status)));
+                const filtered = list.filter(w => ['waiting', 'called'].includes(w.status));
+                snap.waitlists = filtered;
+                setWaitlists(filtered);
               }
             })
             .catch(() => { anyError = true; })
@@ -252,7 +285,9 @@ export default function CombinedDisplay() {
               const json = await res.json().catch(() => null);
               if (json?.success) {
                 const d = apiData(json);
-                setTables(asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(json.data));
+                const nextTables = asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(json.data);
+                snap.tables = nextTables;
+                setTables(nextTables);
               }
             })
             .catch(() => { anyError = true; })
@@ -265,7 +300,9 @@ export default function CombinedDisplay() {
             .then(async (res) => {
               if (!res.ok) { anyError = true; return; }
               const json = await res.json().catch(() => null);
-              setPromotions(normalizeActivePromotions(json));
+              const nextPromos = normalizeActivePromotions(json);
+              snap.promotions = nextPromos;
+              setPromotions(nextPromos);
             })
             .catch(() => { anyError = true; })
         );
@@ -292,6 +329,8 @@ export default function CombinedDisplay() {
                   prizeAmount: nextHh.prize_amount,
                 }, deviceConfigRef.current, { timeZone: deviceConfigRef.current?.time_zone });
               }
+              snap.highHand = nextHh;
+              snap.recentHighHands = handFeed.recent ?? [];
               setHighHand(nextHh);
               setRecentHighHands(handFeed.recent ?? []);
             })
@@ -302,7 +341,12 @@ export default function CombinedDisplay() {
       await Promise.allSettled(tasks);
       if (opts.signal?.aborted) return;
       setFetchError(anyError && tasks.length > 0 ? 'Some Display Panels Are Reconnecting...' : '');
-      if (!anyError) markGood();
+      if (!anyError) {
+        markGood();
+        if (vid && Object.keys(snap).length > 0) {
+          saveTvBoardSnapshot('combined', vid, snap);
+        }
+      }
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[displays/combined]', err);

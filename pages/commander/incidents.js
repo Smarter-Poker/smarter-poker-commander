@@ -230,7 +230,7 @@ function IncidentCard({ incident, now, onClick }) {
   );
 }
 
-function IncidentFormModal({ venueId, venueTables, initialIncident, onSubmit, onClose }) {
+function IncidentFormModal({ venueId, venueTables, initialIncident, scannedPlayer, onSubmit, onClose }) {
   const isEdit = Boolean(initialIncident?.id);
   const [formData, setFormData] = useState({
     incident_type: initialIncident?.incident_type || 'dispute',
@@ -244,6 +244,23 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, onSubmit, on
     follow_up_required: Boolean(initialIncident?.follow_up_required),
     description: initialIncident?.description || '',
   });
+  // Attach scanned player without remounting the modal so unsaved form fields are preserved
+  useEffect(() => {
+    if (!scannedPlayer) return;
+    const scannedNames = asArray(scannedPlayer.players_involved).filter(Boolean);
+    setFormData((prev) => {
+      const existing = prev.players_involved.split(',').map((p) => p.trim()).filter(Boolean);
+      const merged = [...existing];
+      for (const n of scannedNames) {
+        if (!merged.some((x) => x.toLowerCase() === n.toLowerCase())) merged.push(n);
+      }
+      return {
+        ...prev,
+        player_id: scannedPlayer.player_id || prev.player_id,
+        players_involved: merged.join(', '),
+      };
+    });
+  }, [scannedPlayer]);
   const [memberSearch, setMemberSearch] = useState('');
   const debouncedMemberSearch = useDebounce(memberSearch, 250);
   const [memberResults, setMemberResults] = useState([]);
@@ -969,15 +986,25 @@ export default function IncidentsPage() {
       try {
         let member = null;
         let fallbackName = '';
+        let serverErr = '';
         if (isDriverLicenseScan(parsed)) {
           const { parseAamva } = await import('../../vendor/commander-shared/src/lib/idscan/aamva.mjs');
           const rec = parseAamva(parsed.raw);
           fallbackName = `${rec?.fields?.first_name || ''} ${rec?.fields?.last_name || ''}`.trim();
+          const idNum = String(rec?.fields?.id_number || '').trim().toLowerCase();
+          const first = String(rec?.fields?.first_name || '').trim().toLowerCase();
+          const last = String(rec?.fields?.last_name || '').trim().toLowerCase();
           const term = String(rec?.fields?.id_number || fallbackName).trim();
           if (term) {
             const res = await commanderFetch(`/api/commander/members?venue_id=${encodeURIComponent(venueId)}&search=${encodeURIComponent(term)}&limit=10`);
             const json = await readJson(res);
-            member = asArray(apiData(json).members)[0] || null;
+            const rows = asArray(apiData(json).members);
+            member = rows.find((m) =>
+              (idNum && m.id_number && String(m.id_number).trim().toLowerCase() === idNum) ||
+              (first && last &&
+                String(m.first_name || '').trim().toLowerCase() === first &&
+                String(m.last_name || '').trim().toLowerCase() === last)
+            ) || null;
           }
         } else {
           const code = parsed.code || parsed.raw;
@@ -987,6 +1014,10 @@ export default function IncidentsPage() {
             body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false }),
           });
           const json = await readJson(res);
+          serverErr =
+            (typeof json?.error === 'string' && json.error.trim()) ||
+            (json?.error && typeof json.error.message === 'string' && json.error.message.trim()) ||
+            '';
           member = apiData(json).member || null;
         }
         const playerName = member
@@ -994,7 +1025,7 @@ export default function IncidentsPage() {
           : fallbackName;
         if (!member?.id && !playerName) {
           playScanTone('error');
-          setToast({ type: 'error', text: 'Member Not Found For Incident Report' });
+          setToast({ type: 'error', text: serverErr || 'Member Not Found For Incident Report' });
           return;
         }
         playScanTone('success');
@@ -1005,6 +1036,7 @@ export default function IncidentsPage() {
           memberId: member?.id || null,
         });
         setScannedIncidentSeed({
+          _nonce: Date.now(),
           player_id: member?.id || '',
           players_involved: playerName ? [playerName] : [],
         });
@@ -1414,10 +1446,10 @@ export default function IncidentsPage() {
       {/* Create Modal */}
       {showCreateModal && (
         <IncidentFormModal
-          key={scannedIncidentSeed ? `scan-${scannedIncidentSeed.player_id || scannedIncidentSeed.players_involved?.[0] || 'new'}` : 'new'}
           venueId={venueId}
           venueTables={venueTables}
           initialIncident={scannedIncidentSeed}
+          scannedPlayer={scannedIncidentSeed}
           onSubmit={async (payload) => {
             await handleCreateIncident(payload);
             setScannedIncidentSeed(null);

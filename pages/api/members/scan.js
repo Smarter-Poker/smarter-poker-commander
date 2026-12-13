@@ -134,12 +134,44 @@ export default async function handler(req, res) {
       }
     }
 
+    // Best-effort active seat lookup (venue-scoped, works for all staff roles including security on floor-calls)
+    let activeTableNumber = null;
+    let activeSeatNumber = null;
+    try {
+      const { data: activeSess, error: activeSessErr } = await getSupabase()
+        .from('commander_table_sessions')
+        .select('table_number, seat_number')
+        .eq('venue_id', effectiveVenueId)
+        .eq('member_id', member.id)
+        .in('status', ['active', 'paused', 'meal_break'])
+        .order('started_at', { ascending: false })
+        .limit(1);
+      if (activeSessErr) console.warn('[members/scan] active seat lookup warning:', activeSessErr.message || activeSessErr);
+      if (activeSess?.[0]?.table_number != null) {
+        activeTableNumber = activeSess[0].table_number;
+        activeSeatNumber = activeSess[0].seat_number ?? null;
+      }
+    } catch { /* non-fatal */ }
+
+    const scannedPayload = memberRowFor(_authResult, record_visit !== false
+      ? { ...visitedMember, comp_balance: latestCompBalance }
+      : member);
+    if (scannedPayload) {
+      if (!scannedPayload.effective_photo_url) {
+        scannedPayload.effective_photo_url = member.photo_url || member.avatar_url || null;
+      }
+      if (activeTableNumber != null) {
+        scannedPayload.active_table_number = activeTableNumber;
+        scannedPayload.active_seat_number = activeSeatNumber;
+      }
+    }
+
     return res.status(200).json({
       success: true,
       data: {
-        member: memberRowFor(_authResult, record_visit !== false
-          ? { ...visitedMember, comp_balance: latestCompBalance }
-          : member),
+        member: scannedPayload,
+        active_table_number: activeTableNumber,
+        active_seat_number: activeSeatNumber,
         milestones_awarded: milestonesAwarded,
         winback_redeemed: winbackRedeemed,
       },

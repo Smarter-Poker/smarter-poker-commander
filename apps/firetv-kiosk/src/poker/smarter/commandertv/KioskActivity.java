@@ -3,6 +3,8 @@ package poker.smarter.commandertv;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.ConnectivityManager;
@@ -52,7 +54,9 @@ import java.util.Enumeration;
 public class KioskActivity extends Activity {
 
     private static final String DEFAULT_START_URL = "https://commander.smarter.poker/tv";
-    private static final String NATIVE_APP_VERSION = "1.2.0";
+    private static final String PREFS_NAME = "commander_kiosk_prefs";
+    private static final String PREF_LAUNCH_URL = "persisted_commander_url";
+    private static final String NATIVE_APP_VERSION = "1.2.1";
     private static final long INITIAL_RETRY_DELAY_MS = 5000L;
     private static final long MAX_RETRY_DELAY_MS = 30000L;
     private static final String NATIVE_KIOSK_JS =
@@ -201,11 +205,38 @@ public class KioskActivity extends Activity {
         applyImmersiveMode();
         registerNetworkRecoveryCallback();
 
-        String launchUrl = getIntent() != null ? getIntent().getStringExtra("commander_url") : null;
-        if (launchUrl != null && isAllowedHost(Uri.parse(launchUrl))) {
+        String launchUrl = resolveAndPersistLaunchUrl(getIntent());
+        if (launchUrl != null) {
             lastTargetUrl = launchUrl;
         }
         webView.loadUrl(lastTargetUrl);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String nextUrl = resolveAndPersistLaunchUrl(intent);
+        if (nextUrl != null && !nextUrl.equals(lastTargetUrl)) {
+            lastTargetUrl = nextUrl;
+            if (webView != null && !isFinishing()) {
+                webView.loadUrl(lastTargetUrl);
+            }
+        }
+    }
+
+    private String resolveAndPersistLaunchUrl(Intent intent) {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String fromIntent = intent != null ? intent.getStringExtra("commander_url") : null;
+        if (fromIntent != null && isAllowedHost(Uri.parse(fromIntent))) {
+            prefs.edit().putString(PREF_LAUNCH_URL, fromIntent).apply();
+            return fromIntent;
+        }
+        String saved = prefs.getString(PREF_LAUNCH_URL, null);
+        if (saved != null && isAllowedHost(Uri.parse(saved))) {
+            return saved;
+        }
+        return null;
     }
 
     private boolean isAllowedHost(Uri uri) {
@@ -236,24 +267,32 @@ public class KioskActivity extends Activity {
     }
 
     private String getLocalIpv4Address() {
+        String fallbackIp = "";
         try {
             Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
             while (ifaces != null && ifaces.hasMoreElements()) {
                 NetworkInterface iface = ifaces.nextElement();
                 if (iface == null || iface.isLoopback() || !iface.isUp()) continue;
+                String ifName = iface.getName() != null ? iface.getName().toLowerCase() : "";
+                if (ifName.startsWith("tun") || ifName.startsWith("tap") || ifName.startsWith("dummy")) continue;
                 Enumeration<InetAddress> addrs = iface.getInetAddresses();
                 while (addrs != null && addrs.hasMoreElements()) {
                     InetAddress addr = addrs.nextElement();
-                    if (addr instanceof Inet4Address && !addr.isLoopbackAddress()) {
+                    if (addr instanceof Inet4Address && !addr.isLoopbackAddress() && !addr.isLinkLocalAddress()) {
                         String hostAddr = addr.getHostAddress();
-                        if (hostAddr != null && !hostAddr.isEmpty()) return hostAddr;
+                        if (hostAddr != null && !hostAddr.isEmpty()) {
+                            if (addr.isSiteLocalAddress() && (ifName.startsWith("wlan") || ifName.startsWith("eth"))) {
+                                return hostAddr;
+                            }
+                            if (fallbackIp.isEmpty()) fallbackIp = hostAddr;
+                        }
                     }
                 }
             }
         } catch (Throwable ignored) {
             // Non-fatal on restricted network configurations.
         }
-        return "";
+        return fallbackIp;
     }
 
     private Integer getWifiRssi() {
@@ -293,6 +332,14 @@ public class KioskActivity extends Activity {
                 public void run() {
                     if (isFinishing()) return;
                     try {
+                        if (dimmed) {
+                            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                        } else {
+                            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                        }
+                        if (webView != null) {
+                            webView.setKeepScreenOn(!dimmed);
+                        }
                         WindowManager.LayoutParams lp = getWindow().getAttributes();
                         lp.screenBrightness = dimmed ? 0.01f : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
                         getWindow().setAttributes(lp);

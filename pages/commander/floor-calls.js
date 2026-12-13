@@ -940,22 +940,23 @@ export default function FloorCalls() {
           body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false }),
         });
         const json = await readJson(res);
-        const member = apiData(json).member;
+        const scanPayload = apiData(json);
+        const member = scanPayload.member;
         if (!res.ok || !json?.success || !member?.id) {
           playScanTone('error');
-          setScannedFloorAction({ error: 'Member Card Not Found' });
+          const serverErr =
+            (typeof json?.error === 'string' && json.error.trim()) ||
+            (json?.error && typeof json.error.message === 'string' && json.error.message.trim()) ||
+            'Member Card Not Found';
+          setScannedFloorAction({ error: serverErr });
           return;
         }
         const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
         const normName = fullName.toLowerCase();
-        let seatedTable = null;
-        try {
-          const sessRes = await commanderFetch(`/api/commander/dealer/sessions?venue_id=${encodeURIComponent(venueId)}&status=active`);
-          const sessJson = await readJson(sessRes);
-          const sessions = asArray(apiData(sessJson).sessions);
-          const activeSess = sessions.find((s) => String(s.member_id || '') === String(member.id));
-          if (activeSess?.table_number != null) seatedTable = Number(activeSess.table_number);
-        } catch { /* non-fatal */ }
+        // Use authoritative active_table_number returned directly by /api/commander/members/scan
+        // (works for all staff roles including security without hitting table-scoped /dealer/sessions).
+        const rawTable = scanPayload.active_table_number ?? member.active_table_number ?? null;
+        const seatedTable = rawTable !== null && rawTable !== undefined ? Number(rawTable) : null;
 
         const activeCalls = callsRef.current || [];
         const matchedCalls = activeCalls.filter((c) => {
@@ -1230,8 +1231,8 @@ export default function FloorCalls() {
                     variant="primary"
                     size="sm"
                     onClick={async () => {
-                      await updateCall(c.id, 'resolved', `Fulfilled Via QR Scan (${scannedFloorAction.memberName})`);
-                      setScannedFloorAction(null);
+                      const ok = await updateCall(c.id, 'resolved', `Fulfilled Via QR Scan (${scannedFloorAction.memberName})`);
+                      if (ok !== false) setScannedFloorAction(null);
                     }}
                     className="text-xs px-3 py-1.5 font-bold"
                   >
