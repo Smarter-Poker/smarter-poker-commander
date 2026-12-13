@@ -11,6 +11,14 @@ import { isPendingKioskMembership } from '../../../src/lib/commander/kioskMember
 import { parseScanPayload, lookupVenueMemberByScan, checkMemberScanEligibility } from '../../../src/lib/commander/memberQrLookup';
 import { emitBlockedScanSecurityAlert } from '../../../src/lib/commander/blockedScanAlert';
 
+function isLawfullyErasedMember(member) {
+  if (!member || typeof member !== 'object') return false;
+  return (
+    String(member.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:') ||
+    (String(member.first_name || '') === 'REDACTED' && String(member.last_name || '') === 'ERASURE')
+  );
+}
+
 const MEMBER_FIELDS = 'id,venue_id,first_name,last_name,phone,email,address,member_number,membership_status,membership_active,membership_expires,total_visits,total_hours_played,last_visit,time_balance_minutes,comp_balance,created_at';
 function publicMember(row) {
   const fields = Object.fromEntries(MEMBER_FIELDS.split(',').filter(key => Object.prototype.hasOwnProperty.call(row, key)).map(key => [key, row[key]]));
@@ -94,15 +102,19 @@ export default async function handler(req, res) {
       return res.status(404).json({ success: false, error: 'QR Card Not Recognized At This Venue. Please Scan Your Card Or See The Desk.' });
     }
     const member = lookup.member;
+    if (isLawfullyErasedMember(member)) {
+      return res.status(403).json({
+        success: false,
+        code: 'ALREADY_ERASED',
+        error: 'This Member Account Is Closed. Please See The Desk.',
+      });
+    }
+
+    // Fail-closed responsible gaming & ban gate BEFORE BOTH read and update:
+    // banned, suspended, and self-excluded players must never read or overwrite
+    // their own PII on a self-service kiosk, and exclusion DB outages return 503.
     const elig = await checkMemberScanEligibility(sb, { member, venueId });
-    if (!elig.ok) {
-      if (elig.status === 503) {
-        return res.status(503).json({
-          success: false,
-          code: elig.code || 'EXCLUSION_CHECK_UNAVAILABLE',
-          error: elig.error,
-        });
-      }
+    if (!elig.ok && elig.code !== 'MEMBERSHIP_PAYMENT_REQUIRED') {
       if (elig.code === 'MEMBER_BANNED' || elig.code === 'SELF_EXCLUDED') {
         const displayName = [member.first_name, member.last_name].filter(Boolean).join(' ').trim();
         await emitBlockedScanSecurityAlert(sb, {
@@ -113,18 +125,12 @@ export default async function handler(req, res) {
           tableNumber: 0,
           doorLabel: 'Player Kiosk',
         });
-        // Always refuse profile mutations for banned/self-excluded accounts, and
-        // block self-excluded accounts from accessing kiosk account screens.
-        // Read-only banned lookups still surface the member's `banned` banner
-        // while alerting floor security immediately.
-        if (elig.code === 'SELF_EXCLUDED' || req.body?.action === 'update') {
-          return res.status(403).json({
-            success: false,
-            code: elig.code,
-            error: elig.error,
-          });
-        }
       }
+      return res.status(elig.status).json({
+        success: false,
+        code: elig.code,
+        error: elig.error,
+      });
     }
     if (req.body?.action === 'update') {
       const clean = cleanKioskProfile(req.body?.profile);

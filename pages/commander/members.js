@@ -683,10 +683,39 @@ export default function MembersPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ qr_code: raw, venue_id: venueId }),
       });
+      const json = await readJson(res).catch(() => null);
       if (res.status >= 502) {
-        throw new Error(`HTTP ${res.status}`);
+        // Brief-outage fail-closed offline verification fallback (15-min TTL, bans/exclusions enforced).
+        // Preserve explicit server errors (e.g. "Visit Unconfirmed") when no offline cache record matches.
+        try {
+          const { lookupOfflineQr } = await import('../../src/lib/commander/offlineQrCache');
+          const offlineRes = lookupOfflineQr(venueId, raw);
+          if (offlineRes?.ok && offlineRes?.member) {
+            const m = offlineRes.member;
+            setShowScanModal(false);
+            setToast({
+              type: 'success',
+              text: `Verified Offline (Cached): ${`${m.first_name || ''} ${m.last_name || ''}`.trim() || m.member_number}`,
+            });
+            setSelectedMember(m);
+            return;
+          }
+          if (
+            offlineRes?.code === 'MEMBER_BANNED' ||
+            offlineRes?.code === 'SELF_EXCLUDED' ||
+            offlineRes?.code === 'CARD_REPLACED' ||
+            offlineRes?.code === 'CARD_REVOKED' ||
+            offlineRes?.code === 'CARD_OTHER_VENUE'
+          ) {
+            setToast({ type: 'error', text: offlineRes.error || extractErrText(json, 'Scan Failed') });
+            return;
+          }
+        } catch {
+          // Fall through to preserve the upstream server error text
+        }
+        setToast({ type: 'error', text: extractErrText(json, 'Scan Failed') });
+        return;
       }
-      const json = await readJson(res);
       if (!res.ok || !json?.success) {
         setToast({ type: 'error', text: extractErrText(json, 'Scan Failed') });
         return;

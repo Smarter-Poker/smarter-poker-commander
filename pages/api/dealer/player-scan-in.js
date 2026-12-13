@@ -35,6 +35,8 @@ import { businessDayStartISO } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { emitBlockedScanSecurityAlert } from '../../../src/lib/commander/blockedScanAlert';
 import { parseSeatTransferToken } from '../../../src/lib/commander/hardwareWedge';
+import { verifySeatTransferToken } from '../../../src/lib/commander/seatTransferToken';
+import { denyTableStaff } from '../../../src/lib/commander/tournamentRoles';
 import {
   lookupVenueMemberByScan,
   checkMemberScanEligibility,
@@ -61,8 +63,72 @@ function getSupabase() {
 }
 
 const NON_SEAT_HOLD_STATUSES = ['alternate', 'bagged'];
+const ACTIVE_TABLE_CHANGE_STATUSES = new Set(['waiting', 'called', 'assigned']);
 const TOURNAMENT_ENTRY_COLUMNS =
   'id, tournament_id, player_id, player_name, table_number, seat_number, current_chips, status, metadata, rebuy_count, addon_taken';
+
+function normalizeNameKey(name) {
+  return String(name || '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/**
+ * True when the venue's live table-change queue (`desk_customization.table_change_queue`
+ * or `desk_customization.tc_config.table_changes`) has an active assignment authorizing
+ * this player to move into `toTable` (from `fromTable` when specified).
+ */
+export function hasActiveTableChangeAssignment(
+  deskCustomization,
+  { member, playerName, fromTable, toTable } = {}
+) {
+  if (!deskCustomization || typeof deskCustomization !== 'object') return false;
+  const targetTableNum = Number(toTable);
+  const sourceTableNum = Number(fromTable);
+  if (!Number.isInteger(targetTableNum) || targetTableNum < 1) return false;
+
+  const primaryQueue = Array.isArray(deskCustomization.table_change_queue)
+    ? deskCustomization.table_change_queue
+    : [];
+  const legacyQueue = Array.isArray(deskCustomization.tc_config?.table_changes)
+    ? deskCustomization.tc_config.table_changes
+    : [];
+  const combined = [...primaryQueue, ...legacyQueue];
+  if (combined.length === 0) return false;
+
+  const memberIdStr = member?.id != null ? String(member.id).trim().toLowerCase() : '';
+  const userIdStr = member?.user_id != null ? String(member.user_id).trim().toLowerCase() : '';
+  const playerKey = normalizeNameKey(playerName);
+
+  return combined.some((item) => {
+    if (!item || typeof item !== 'object') return false;
+    const status = String(item.status || 'waiting').trim().toLowerCase();
+    if (!ACTIVE_TABLE_CHANGE_STATUSES.has(status)) return false;
+
+    const rawDest = item.to_table !== undefined && item.to_table !== null && item.to_table !== ''
+      ? item.to_table
+      : item.target_table;
+    const destNum = Number(rawDest);
+    if (!Number.isInteger(destNum) || destNum !== targetTableNum) return false;
+
+    if (item.from_table !== undefined && item.from_table !== null && item.from_table !== '') {
+      const itemFrom = Number(item.from_table);
+      if (Number.isInteger(itemFrom) && itemFrom > 0 && Number.isInteger(sourceTableNum) && itemFrom !== sourceTableNum) {
+        return false;
+      }
+    }
+
+    if (item.member_id !== undefined && item.member_id !== null && String(item.member_id).trim()) {
+      const itemMember = String(item.member_id).trim().toLowerCase();
+      return (Boolean(memberIdStr) && itemMember === memberIdStr)
+        || (Boolean(userIdStr) && itemMember === userIdStr);
+    }
+    if (item.player_id !== undefined && item.player_id !== null && String(item.player_id).trim()) {
+      const itemPlayer = String(item.player_id).trim().toLowerCase();
+      return (Boolean(userIdStr) && itemPlayer === userIdStr)
+        || (Boolean(memberIdStr) && itemPlayer === memberIdStr);
+    }
+    return Boolean(playerKey) && normalizeNameKey(item.player_name) === playerKey;
+  });
+}
 
 async function resolveSafeCashierStaffId(supabase, staffId) {
   if (!staffId) return null;
@@ -897,6 +963,7 @@ export default async function handler(req, res) {
       guardStaffImpl: guardStaff,
     });
     if (!caller.ok) return;
+    if (caller.access === 'staff' && denyTableStaff(res, caller.staff)) return;
     void hasDeviceCredHeader;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
@@ -974,38 +1041,71 @@ export default async function handler(req, res) {
     };
 
     try {
-      // ── 0. Optional Must-Move / Table-Break Seat Transfer QR ticket (`SEAT-MOVE-<venue>-<fromT>-<toT>-<toS>-<memberId>`) ──
+      // ── 0. Optional Must-Move / Table-Break Seat Transfer QR ticket ──
+      // Paired table tablets (`caller.access === 'device'`) MUST present an HMAC-signed
+      // `SEAT-MOVE-V2-...` token verified via `verifySeatTransferToken` (never unsigned
+      // plaintext `SEAT-MOVE-...`, which would allow arbitrary UUID lookup & cross-table steals).
       const transferTicket = parseSeatTransferToken(qr_code);
-      if (transferTicket) {
-        if (String(transferTicket.venueId) !== String(resolvedVenueId)) {
-          outRes.status(403).json({
-            success: false,
-            code: 'CARD_OTHER_VENUE',
-            error: 'Transfer Ticket Belongs To A Different Club',
+      const looksLikeSignedTransfer = /^SEAT-MOVE-V2-/i.test(String(qr_code || '').trim());
+      let verifiedTransferTicket = null;
+      let activeTransferTicket = null;
+
+      if (transferTicket || looksLikeSignedTransfer) {
+        if (caller.access === 'device' || looksLikeSignedTransfer || transferTicket?.signed) {
+          const verified = verifySeatTransferToken(qr_code, {
+            expectedVenueId: resolvedVenueId,
+            expectedToTable: tableNum,
           });
-          await finalizeIdem();
-          return;
-        }
-        if (transferTicket.toTable !== tableNum) {
-          outRes.status(409).json({
-            success: false,
-            code: 'WRONG_TRANSFER_TABLE',
-            error: `Player Transfer Ticket Is Assigned To Table ${transferTicket.toTable}${transferTicket.toSeat ? ` Seat ${transferTicket.toSeat}` : ''}`,
-            assigned_table_number: transferTicket.toTable,
-            assigned_seat_number: transferTicket.toSeat || null,
-          });
-          await finalizeIdem();
-          return;
+          if (!verified.ok) {
+            outRes.status(verified.status).json({
+              success: false,
+              code: verified.code,
+              error: verified.error,
+              ...(verified.assigned_table_number !== undefined
+                ? {
+                    assigned_table_number: verified.assigned_table_number,
+                    assigned_seat_number: verified.assigned_seat_number ?? null,
+                  }
+                : {}),
+            });
+            await finalizeIdem();
+            return;
+          }
+          verifiedTransferTicket = verified.transfer;
+          activeTransferTicket = verified.transfer;
+        } else if (transferTicket) {
+          // Staff path scanning a legacy unsigned transfer slip still enforces venue & target table.
+          if (String(transferTicket.venueId) !== String(resolvedVenueId)) {
+            outRes.status(403).json({
+              success: false,
+              code: 'CARD_OTHER_VENUE',
+              error: 'Transfer Ticket Belongs To A Different Club',
+            });
+            await finalizeIdem();
+            return;
+          }
+          if (transferTicket.toTable !== tableNum) {
+            outRes.status(409).json({
+              success: false,
+              code: 'WRONG_TRANSFER_TABLE',
+              error: `Player Transfer Ticket Is Assigned To Table ${transferTicket.toTable}${transferTicket.toSeat ? ` Seat ${transferTicket.toSeat}` : ''}`,
+              assigned_table_number: transferTicket.toTable,
+              assigned_seat_number: transferTicket.toSeat || null,
+            });
+            await finalizeIdem();
+            return;
+          }
+          activeTransferTicket = transferTicket;
         }
       }
-      const effectiveMoveExisting = moveExisting || Boolean(transferTicket);
+      const effectiveMoveExisting = moveExisting || Boolean(activeTransferTicket);
 
       // ── 1. Authoritative case-insensitive, venue-scoped QR / member_number lookup + cross-club guard ──
-      // Paired devices require physical QR/card scan (no UUID/phone enumeration); staff keeps UUID & phone lookup.
+      // Paired devices require physical QR/card scan OR cryptographically verified SEAT-MOVE-V2 token.
       const lookup = await lookupVenueMemberByScan(supabase, {
         venueId: resolvedVenueId,
-        rawInput: transferTicket ? transferTicket.memberId : qr_code,
-        allowUuid: caller.access === 'staff' || Boolean(transferTicket),
+        rawInput: activeTransferTicket ? activeTransferTicket.memberId : qr_code,
+        allowUuid: caller.access === 'staff' || Boolean(verifiedTransferTicket),
         allowPhone: caller.access === 'staff',
         detectOtherClubQr: true,
       });
@@ -1081,7 +1181,7 @@ export default async function handler(req, res) {
       const requestedSeat =
         seat_number !== undefined && seat_number !== null && seat_number !== ''
           ? parseInt(seat_number, 10)
-          : (transferTicket?.toSeat || null);
+          : (activeTransferTicket?.toSeat || null);
 
       // ── 2b. TOURNAMENT TABLE PATH (NEVER writes commander_table_sessions!) ──
       if (isTournamentTableRow(tableRow)) {
@@ -1103,7 +1203,7 @@ export default async function handler(req, res) {
       let venueType = 'texas'; // default
       const { data: settings, error: settingsErr } = await supabase
         .from('commander_venue_settings')
-        .select('venue_type, time_billing_rate')
+        .select('venue_type, time_billing_rate, desk_customization')
         .eq('venue_id', resolvedVenueId)
         .maybeSingle();
       if (settingsErr) throw settingsErr;
@@ -1163,6 +1263,50 @@ export default async function handler(req, res) {
           current_seat_number: existingSession.seat_number,
           same_table: Number(existingSession.table_number) === tableNum,
         });
+      }
+
+      // Table-tablet isolation: a paired device (`caller.access === 'device'`) may move
+      // a player within its own table, but NEVER pull an active session off another table
+      // unless authorized by a cryptographically signed SEAT-MOVE-V2 transfer ticket OR an
+      // active floor/waitlist table-change assignment targeting this table.
+      if (existingSession && effectiveMoveExisting && caller.access === 'device') {
+        const isCrossTableMove = Number(existingSession.table_number) !== tableNum;
+        if (isCrossTableMove) {
+          if (verifiedTransferTicket) {
+            if (
+              verifiedTransferTicket.fromTable > 0
+              && Number(verifiedTransferTicket.fromTable) !== Number(existingSession.table_number)
+            ) {
+              outRes.status(409).json({
+                success: false,
+                code: 'WRONG_TRANSFER_SOURCE_TABLE',
+                error: `Player Is Currently Seated At Table ${existingSession.table_number}, Not Table ${verifiedTransferTicket.fromTable}`,
+                current_table_number: existingSession.table_number,
+                current_seat_number: existingSession.seat_number,
+              });
+              await finalizeIdem();
+              return;
+            }
+          } else {
+            const hasQueuedTransfer = hasActiveTableChangeAssignment(settings?.desk_customization, {
+              member,
+              playerName,
+              fromTable: existingSession.table_number,
+              toTable: tableNum,
+            });
+            if (!hasQueuedTransfer) {
+              outRes.status(403).json({
+                success: false,
+                code: 'CROSS_TABLE_MOVE_REQUIRES_AUTHORIZATION',
+                error: 'Cross-Table Moves From A Table Tablet Require A Signed Transfer Ticket Or Active Table-Change Assignment',
+                current_table_number: existingSession.table_number,
+                current_seat_number: existingSession.seat_number,
+              });
+              await finalizeIdem();
+              return;
+            }
+          }
+        }
       }
 
       // Check time balance for brand-new Texas cash sessions (skip when moving an active session)

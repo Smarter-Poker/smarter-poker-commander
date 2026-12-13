@@ -48,7 +48,7 @@ const KIND_LEDGER_ROUTES = {
   comp: { href: '/commander/comps', label: 'Open Comps Ledger' },
 };
 
-const SUPERVISOR_ROLES = new Set(['owner', 'manager', 'dualrate', 'floor', 'cashier']);
+const SUPERVISOR_ROLES = new Set(['owner', 'manager', 'admin', 'dualrate', 'floor', 'cashier']);
 
 function formatUsd(val) {
   const n = Number(val);

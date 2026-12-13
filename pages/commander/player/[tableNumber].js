@@ -44,6 +44,9 @@ import { clearTabletOfflineQueue } from '../../../src/lib/commander/tabletOfflin
 import { useTabletKioskGuard } from '../../../src/lib/commander/tabletKioskGuard';
 import TabletStatusStrip, { getTabletCopy, readStoredTabletLang, writeStoredTabletLang } from '../../../src/components/commander/tablets/TabletStatusStrip';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
+import { STAFF_PIN_ENTRY_MAX } from '../../../src/lib/commander/staffPinRules';
+
+const STAFF_PIN_ENTRY_MIN = 4;
 
 const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
 const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
@@ -838,8 +841,9 @@ export default function PlayerTableDisplay() {
 
   // PIN-Gated Switch To Dealer Mode Or In-Place Tablet Pairing Recovery
   const handleVerifyDealerPin = async () => {
-    if (!pinValue || pinValue.length !== 4) {
-      setPinError('Enter 4-Digit Staff PIN');
+    const cleanPin = String(pinValue || '').replace(/\D/g, '');
+    if (cleanPin.length < STAFF_PIN_ENTRY_MIN || cleanPin.length > STAFF_PIN_ENTRY_MAX) {
+      setPinError('Enter A 4 To 6 Digit Staff PIN');
       return;
     }
     const targetVenueId = effectiveVenueId || lastKnownVenueIdRef.current || undefined;
@@ -850,15 +854,19 @@ export default function PlayerTableDisplay() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          pin_code: pinValue,
+          pin_code: cleanPin,
           venue_id: targetVenueId,
           purpose: 'override',
         })
       });
+      if (res.status >= 500) {
+        setPinError('Server Error Checking PIN. Try Again.');
+        return;
+      }
       const json = await res.json().catch(() => ({}));
       const payload = apiData(json);
       const staffObj = payload.staff || payload.session || null;
-      if (res.ok && json.success && staffObj) {
+      if (res.ok && json.success && payload.valid !== false && staffObj?.id) {
         const pairVenueId = targetVenueId || staffObj.venue_id || undefined;
         if (pairVenueId) lastKnownVenueIdRef.current = pairVenueId;
         // Any staff PIN entered on this tablet pairs it with its table.
@@ -1671,8 +1679,8 @@ export default function PlayerTableDisplay() {
               <p className="text-xs text-[#BDD0E2] mt-1">Enter Staff 4-Digit PIN</p>
             </div>
 
-            <div className="flex justify-center gap-2.5">
-              {[0, 1, 2, 3].map(i => (
+            <div className="flex justify-center gap-2">
+              {Array.from({ length: Math.max(STAFF_PIN_ENTRY_MIN, Math.min(STAFF_PIN_ENTRY_MAX, pinValue.length)) }, (_, i) => i).map(i => (
                 <div key={i} className={`w-10 h-12 rounded-xl border-2 flex items-center justify-center ${pinValue.length > i ? 'bg-[#0C55C0] border-[#1054AE]' : 'bg-[#040D18] border-[#445E77]'}`}>
                   {pinValue.length > i && <div className="w-3 h-3 rounded-full bg-white" />}
                 </div>
@@ -1688,7 +1696,7 @@ export default function PlayerTableDisplay() {
                 <SatinButton variant="secondary"
                   key={d}
                   type="button"
-                  onClick={() => { if (pinValue.length < 4) { setPinValue(v => v + d); setPinError(''); } }}
+                  onClick={() => { if (pinValue.length < STAFF_PIN_ENTRY_MAX) { setPinValue(v => v + d); setPinError(''); } }}
                   className="py-3 rounded-xl border border-[#445E77] text-white text-xl font-bold"
                 >
                   {d}
@@ -1703,7 +1711,7 @@ export default function PlayerTableDisplay() {
               </SatinButton>
               <SatinButton variant="secondary"
                 type="button"
-                onClick={() => { if (pinValue.length < 4) { setPinValue(v => v + '0'); setPinError(''); } }}
+                onClick={() => { if (pinValue.length < STAFF_PIN_ENTRY_MAX) { setPinValue(v => v + '0'); setPinError(''); } }}
                 className="py-3 rounded-xl border border-[#445E77] text-white text-xl font-bold"
               >
                 0
@@ -1729,7 +1737,7 @@ export default function PlayerTableDisplay() {
               <SatinButton variant="primary"
                 type="button"
                 onClick={handleVerifyDealerPin}
-                disabled={pinBusy || pinValue.length !== 4}
+                disabled={pinBusy || pinValue.length < STAFF_PIN_ENTRY_MIN || pinValue.length > STAFF_PIN_ENTRY_MAX}
                 className="flex-1 py-3 rounded-xl text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-1.5"
               >
                 {pinBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : null}

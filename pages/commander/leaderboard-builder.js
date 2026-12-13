@@ -29,7 +29,7 @@ import { apiData, asArray, readJson, apiError } from '../../src/lib/commander/ap
 import { downloadCsv } from '../../src/lib/commander/reportExport';
 import { prizesToFormRows, serializePrizes } from '../../src/lib/commander/leaderboardPrizes';
 import { canChangeLeaderboardEntries, LEADERBOARD_ENTRY_ROLE_REASON } from '../../src/lib/commander/leaderboardRoles';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
 
 const SeriesPoyPanel = dynamic(
   () => import('../../src/components/commander/tournaments/SeriesPoyPanel'),
@@ -745,24 +745,29 @@ export default function LeaderboardBuilder() {
 
           {/* CREATE / EDIT BOARD MODAL */}
           {showBoardForm && (
-            <div
-              className="fixed inset-0 bg-black/75 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-              onClick={e => { if (e.target === e.currentTarget) setShowBoardForm(false); }}
+            <SatinDialog
+              id="leaderboard-board-form"
+              open
+              onDismiss={() => { if (!savingBoard) setShowBoardForm(false); }}
+              disableEscape={savingBoard}
+              labelledBy="leaderboard-board-form-title"
+              className="items-end sm:items-center p-0 sm:p-4"
+              sheetClassName="w-full sm:max-w-2xl rounded-t-3xl sm:rounded-2xl max-h-[92vh] overflow-y-auto p-0"
             >
-              <div className="bg-[#0A1829] border border-[#2A4560] w-full sm:max-w-2xl rounded-t-3xl sm:rounded-2xl max-h-[92vh] overflow-y-auto">
-                <div className="px-5 py-4 border-b border-[#2A4560] flex items-center justify-between sticky top-0 bg-[#0A1829] z-10">
-                  <h2 className="text-lg font-bold text-white">
-                    {editingBoardId ? 'Edit Leaderboard' : 'Create New Leaderboard'}
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => setShowBoardForm(false)}
-                    className="min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center hover:bg-[#132A42]"
-                    aria-label="Close Modal"
-                  >
-                    <X className="w-5 h-5 text-[#BDD0E2]" />
-                  </button>
-                </div>
+              <div className="px-5 py-4 border-b border-[#2A4560] flex items-center justify-between sticky top-0 bg-[#0A1829] z-10">
+                <h2 id="leaderboard-board-form-title" className="text-lg font-bold text-white">
+                  {editingBoardId ? 'Edit Leaderboard' : 'Create New Leaderboard'}
+                </h2>
+                <button
+                  type="button"
+                  disabled={savingBoard}
+                  onClick={() => setShowBoardForm(false)}
+                  className="min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center hover:bg-[#132A42] disabled:opacity-50"
+                  aria-label="Close Modal"
+                >
+                  <X className="w-5 h-5 text-[#BDD0E2]" />
+                </button>
+              </div>
 
                 <div className="p-5 space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -980,8 +985,7 @@ export default function LeaderboardBuilder() {
                     </SatinButton>
                   </div>
                 </div>
-              </div>
-            </div>
+            </SatinDialog>
           )}
 
           {/* BOARD LIST */}

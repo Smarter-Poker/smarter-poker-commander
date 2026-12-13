@@ -38,7 +38,8 @@ import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../src/lib/commander/paymentM
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
-import { getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth';
+import { getStaffData, getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth';
+import { hasRole, CASHIER_ROLES, MANAGER_ROLES } from '../../src/lib/commander/roleGuard';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
@@ -196,6 +197,7 @@ export default function TimeBilling() {
   const fetchSeqRef = useRef(0);
   const pricingSavingRef = useRef(false);
   const pinVerifyingRef = useRef(false);
+  const pinDigitsRef = useRef('');
   const actionBusyRef = useRef(null);
   const stoppingRef = useRef(null);
   const startingRef = useRef(false);
@@ -319,7 +321,7 @@ export default function TimeBilling() {
   }, [fetchData]);
 
   // Cross-tab + cross-device real-time sync (wrapped so AbortSignal is never passed as arg)
-  useCommanderSync(syncVenueId, () => fetchData(), { entities: ['tables', 'settings'] });
+  useCommanderSync(syncVenueId, () => fetchData(), { entities: ['tables', 'settings', 'members'] });
 
   // Live clock tick every 5 seconds so session durations and charges update smoothly
   useEffect(() => {
@@ -472,6 +474,7 @@ export default function TimeBilling() {
       }
       return;
     }
+    pinDigitsRef.current = '';
     setPinDigits('');
     setPinError('');
     setPendingAction({ type, session });
@@ -480,7 +483,8 @@ export default function TimeBilling() {
 
   // PIN gate: verify then execute pending action (always reads JSON before checking res.ok)
   const verifyPinAndExecute = async (digits) => {
-    if (digits.length !== 4 || pinVerifying || pinVerifyingRef.current) return;
+    const clean = String(digits ?? pinDigitsRef.current).replace(/\D/g, '');
+    if (clean.length < 4 || clean.length > 6 || pinVerifying || pinVerifyingRef.current) return;
     pinVerifyingRef.current = true;
     setPinVerifying(true);
     setPinError('');
@@ -489,20 +493,49 @@ export default function TimeBilling() {
       const pinRes = await commanderFetch('/api/commander/staff/verify-pin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId, pin_code: digits }),
+        body: JSON.stringify({ venue_id: venueId, pin_code: clean, purpose: 'override' }),
       });
       const pinJson = await readJson(pinRes);
       const pinData = apiData(pinJson);
 
+      if (pinRes.status >= 500) {
+        setPinError(extractError(pinJson, 'Unable To Reach Verification Service. Please Try Again.'));
+        return;
+      }
+
+      if (pinRes.status === 429) {
+        setPinError(extractError(pinJson, 'Too Many Attempts, Try Again Later'));
+        pinDigitsRef.current = '';
+        setPinDigits('');
+        return;
+      }
+
       if (!pinRes.ok || !pinJson?.success || !pinData.valid) {
         setPinError(extractError(pinJson, 'Invalid PIN'));
+        pinDigitsRef.current = '';
         setPinDigits('');
         return;
       }
 
       const staffObj = pinData.staff;
-      setVerifiedStaff(staffObj);
-      setPinCacheExpiry(Date.now() + 5 * 60 * 1000);
+      if (!hasRole(staffObj, CASHIER_ROLES)) {
+        setPinError('Insufficient Role Permissions');
+        pinDigitsRef.current = '';
+        setPinDigits('');
+        return;
+      }
+
+      const terminalStaff = getStaffData();
+      const canCacheStaff = !hasRole(staffObj, MANAGER_ROLES) || hasRole(terminalStaff, MANAGER_ROLES);
+      if (canCacheStaff) {
+        setVerifiedStaff(staffObj);
+        setPinCacheExpiry(Date.now() + 5 * 60 * 1000);
+      } else {
+        setVerifiedStaff(null);
+        setPinCacheExpiry(0);
+      }
+      pinDigitsRef.current = '';
+      setPinDigits('');
       setPinStep(false);
 
       const action = pendingAction;
@@ -515,7 +548,6 @@ export default function TimeBilling() {
     } catch (err) {
       console.warn('PIN verify error:', err);
       setPinError('Network Error. Please Try Again.');
-      setPinDigits('');
     } finally {
       pinVerifyingRef.current = false;
       setPinVerifying(false);
@@ -523,12 +555,58 @@ export default function TimeBilling() {
   };
 
   const handlePinDigit = (d) => {
-    if (pinVerifying || pinVerifyingRef.current || pinDigits.length >= 4) return;
-    const next = pinDigits + d;
+    if (pinVerifying || pinVerifyingRef.current || pinDigitsRef.current.length >= 6) return;
+    const next = pinDigitsRef.current + d;
+    pinDigitsRef.current = next;
     setPinDigits(next);
     setPinError('');
-    if (next.length === 4) verifyPinAndExecute(next);
   };
+
+  useEffect(() => {
+    if (!pinStep) return undefined;
+    const onKeyDown = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'Escape') {
+        if (!pinVerifyingRef.current) {
+          e.preventDefault();
+          pinDigitsRef.current = '';
+          setPinStep(false);
+          setPinDigits('');
+          setPinError('');
+          setPendingAction(null);
+        }
+        return;
+      }
+      if (pinVerifyingRef.current) return;
+      if (e.key >= '0' && e.key <= '9') {
+        e.preventDefault();
+        if (pinDigitsRef.current.length < 6) {
+          const next = pinDigitsRef.current + e.key;
+          pinDigitsRef.current = next;
+          setPinDigits(next);
+          setPinError('');
+        }
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        const next = pinDigitsRef.current.slice(0, -1);
+        pinDigitsRef.current = next;
+        setPinDigits(next);
+        setPinError('');
+      } else if (e.key === 'Delete') {
+        e.preventDefault();
+        pinDigitsRef.current = '';
+        setPinDigits('');
+        setPinError('');
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (pinDigitsRef.current.length >= 4 && pinDigitsRef.current.length <= 6) {
+          verifyPinAndExecute(pinDigitsRef.current);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pinStep, pendingAction]);
 
   // Pause / Resume / Meal Break / Add Time action handler
   const handleSessionAction = async (session, action, extraBody = {}) => {
@@ -1754,7 +1832,7 @@ export default function TimeBilling() {
             <div className="flex items-center justify-between mb-1">
               <h3 className="text-base font-bold text-white">Enter Staff PIN</h3>
               <button
-                onClick={() => { setPinStep(false); setPinDigits(''); setPinError(''); setPendingAction(null); }}
+                onClick={() => { pinDigitsRef.current = ''; setPinStep(false); setPinDigits(''); setPinError(''); setPendingAction(null); }}
                 className="p-1 text-[#BDD0E2]"
                 aria-label="Close PIN Modal"
               >
@@ -1764,12 +1842,21 @@ export default function TimeBilling() {
             <p className="text-[11px] text-[#BDD0E2] mb-4">
               {pendingAction?.type === 'stop' ? 'Authorize Stopping This Session' : 'Authorize This Payment'}
             </p>
-            <div className="flex justify-center gap-3 mb-4">
-              {[0, 1, 2, 3].map(i => (
-                <div key={i} className={`w-4 h-4 rounded-full ${i < pinDigits.length ? 'bg-[#0C55C0]' : 'bg-[#132A42]'}`} />
+            <div className="flex justify-center gap-2.5 mb-4">
+              {[0, 1, 2, 3, 4, 5].map(i => (
+                <div
+                  key={i}
+                  className={`w-4 h-4 rounded-full border ${
+                    i < pinDigits.length
+                      ? 'bg-[#0C55C0] border-[#1054AE]'
+                      : i < 4
+                        ? 'bg-[#132A42] border-[#5A7590]'
+                        : 'bg-[#040D18] border-[#445E77]/60'
+                  }`}
+                />
               ))}
             </div>
-            {pinError && <p className="text-center text-xs text-[#EF4444] mb-3">{pinError}</p>}
+            {pinError && <p role="alert" className="text-center text-xs text-[#EF4444] mb-3">{pinError}</p>}
             <div className="grid grid-cols-3 gap-2">
               {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => (
                 <SatinButton
@@ -1784,7 +1871,7 @@ export default function TimeBilling() {
               ))}
               <SatinButton
                 variant="ghost"
-                onClick={() => setPinDigits('')}
+                onClick={() => { pinDigitsRef.current = ''; setPinDigits(''); setPinError(''); }}
                 disabled={pinVerifying}
                 className="py-3 text-xs font-medium justify-center"
               >
@@ -1800,14 +1887,22 @@ export default function TimeBilling() {
               </SatinButton>
               <SatinButton
                 variant="ghost"
-                onClick={() => setPinDigits(d => d.slice(0, -1))}
+                onClick={() => { const next = pinDigitsRef.current.slice(0, -1); pinDigitsRef.current = next; setPinDigits(next); setPinError(''); }}
                 disabled={pinVerifying}
                 className="py-3 text-xs font-medium justify-center"
               >
                 Del
               </SatinButton>
             </div>
-            {pinVerifying && <div className="flex justify-center mt-4"><Loader2 className="w-5 h-5 text-[#F2F7FF] animate-spin" /></div>}
+            <SatinButton
+              variant="primary"
+              onClick={() => verifyPinAndExecute(pinDigits)}
+              disabled={pinVerifying || pinDigits.length < 4 || pinDigits.length > 6}
+              className="w-full mt-3 py-2.5 text-sm font-bold justify-center disabled:opacity-50"
+            >
+              Confirm PIN
+            </SatinButton>
+            {pinVerifying && <div className="flex justify-center mt-3"><Loader2 className="w-5 h-5 text-[#F2F7FF] animate-spin" /></div>}
           </div>
         </div>
       )}

@@ -23,7 +23,61 @@ import { isMobilePassTokenFormat } from '../../../src/lib/commander/mobilePassTo
 import {
   evaluateMemberExclusionRecord,
   exclusionAppliesToVenue,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
 } from '../../../src/lib/commander/selfExclusionGuard';
+
+async function loadActiveExclusionsById(supabase, results, venueFilter, nowMs) {
+  const lookupIds = new Set();
+  for (const r of results || []) {
+    if (r?.user_id) lookupIds.add(String(r.user_id));
+    if (r?.id && !String(r.id).startsWith('wl-')) lookupIds.add(String(r.id));
+  }
+
+  const exclusionByPlayerId = new Map();
+  if (lookupIds.size === 0) {
+    return { exclusionByPlayerId, error: null };
+  }
+
+  const idList = Array.from(lookupIds);
+  const [byPlayerRes, byMemberRes] = await Promise.all([
+    supabase
+      .from('commander_self_exclusions')
+      .select('id, player_id, member_id, venue_id, scope, exclusion_type, exclusion_status, reason, expires_at, lifted_at')
+      .in('player_id', idList)
+      .is('lifted_at', null)
+      .limit(200),
+    supabase
+      .from('commander_self_exclusions')
+      .select('id, player_id, member_id, venue_id, scope, exclusion_type, exclusion_status, reason, expires_at, lifted_at')
+      .in('member_id', idList)
+      .is('lifted_at', null)
+      .limit(200),
+  ]);
+
+  if (byPlayerRes?.error) {
+    return { exclusionByPlayerId, error: byPlayerRes.error };
+  }
+  if (byMemberRes?.error && String(byMemberRes.error.code || '') !== '42703') {
+    return { exclusionByPlayerId, error: byMemberRes.error };
+  }
+
+  const allExclusions = [
+    ...(Array.isArray(byPlayerRes?.data) ? byPlayerRes.data : []),
+    ...(Array.isArray(byMemberRes?.data) ? byMemberRes.data : []),
+  ];
+  for (const ex of allExclusions) {
+    if (!exclusionAppliesToVenue(ex, venueFilter)) continue;
+    if (!evaluateMemberExclusionRecord({ exclusionRow: ex, nowMs }).excluded) continue;
+    if (ex.player_id && !exclusionByPlayerId.has(String(ex.player_id))) {
+      exclusionByPlayerId.set(String(ex.player_id), ex);
+    }
+    if (ex.member_id && !exclusionByPlayerId.has(String(ex.member_id))) {
+      exclusionByPlayerId.set(String(ex.member_id), ex);
+    }
+  }
+
+  return { exclusionByPlayerId, error: null };
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -123,57 +177,34 @@ export default async function handler(req, res) {
         });
       }
       const m = mobileLookup.member;
-      let dbExcluded = false;
-      try {
-        const ids = [...new Set([m.user_id, m.id].filter(Boolean).map(String))];
-        const exQueries = [];
-        if (m.id) {
-          exQueries.push(
-            getSupabase()
-              .from('commander_self_exclusions')
-              .select('member_id, player_id, venue_id, exclusion_type, exclusion_status, scope, expires_at, lifted_at')
-              .eq('member_id', String(m.id))
-              .is('lifted_at', null)
-              .limit(20)
-          );
-        }
-        if (ids.length > 0) {
-          exQueries.push(
-            getSupabase()
-              .from('commander_self_exclusions')
-              .select('member_id, player_id, venue_id, exclusion_type, exclusion_status, scope, expires_at, lifted_at')
-              .in('player_id', ids)
-              .is('lifted_at', null)
-              .limit(20)
-          );
-        }
-        const exResults = await Promise.all(exQueries);
-        const nowMs = Date.now();
-        for (const r of exResults) {
-          if (r?.error) {
-            console.warn('[members/search] mobile pass exclusion check warning:', r.error.message || r.error);
-            dbExcluded = true;
-            break;
-          }
-          for (const row of (r?.data || [])) {
-            const scope = String(row?.scope || '').trim().toLowerCase();
-            const applies = scope === 'global' || scope === 'all' || exclusionAppliesToVenue(row, venueFilter);
-            if (applies && evaluateMemberExclusionRecord({ exclusionRow: row, nowMs }).excluded) {
-              dbExcluded = true;
-              break;
-            }
-          }
-        }
-      } catch (exErr) {
-        console.warn('[members/search] mobile pass exclusion check warning:', exErr?.message || exErr);
-        dbExcluded = true;
+      const nowMs = Date.now();
+      const { exclusionByPlayerId, error: mobileExErr } = await loadActiveExclusionsById(
+        getSupabase(),
+        [m],
+        venueFilter,
+        nowMs
+      );
+      if (mobileExErr) {
+        console.error('[members/search] Mobile pass self-exclusion enrichment failed:', mobileExErr.message || mobileExErr);
+        return res.status(503).json({
+          success: false,
+          code: 'EXCLUSION_CHECK_UNAVAILABLE',
+          error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+        });
       }
+      const dbEx = (m.user_id && exclusionByPlayerId.get(String(m.user_id)))
+        || exclusionByPlayerId.get(String(m.id))
+        || null;
+      const noteEval = evaluateMemberExclusionRecord({ member: m, nowMs });
+      const ex = dbEx || (noteEval.excluded ? noteEval : null);
       const safeRow = memberSearchRowFor(staff, {
         ...m,
         phone: formatPhone(m.phone),
         is_banned: (m.membership_status || '').toLowerCase() === 'banned',
         is_suspended: (m.membership_status || '').toLowerCase() === 'suspended',
-        is_excluded: Boolean(evaluateMemberExclusionRecord({ member: m }).excluded || dbExcluded),
+        is_excluded: Boolean(ex),
+        exclusion_expires_at: ex?.expires_at || null,
+        exclusion_reason: ex?.reason || null,
       });
       return res.status(200).json({ success: true, data: [safeRow] });
     }
@@ -194,7 +225,8 @@ export default async function handler(req, res) {
         staffQ = staffQ.ilike('display_name', `%${escapeIlike(searchQuery)}%`);
       }
 
-      const { data: staffMembers } = await staffQ.order('role', { ascending: true });
+      const { data: staffMembers, error: staffListErr } = await staffQ.order('role', { ascending: true });
+      if (staffListErr) console.warn('[members/search] staff lookup warning:', staffListErr.message || staffListErr);
 
       if (staffMembers && staffMembers.length > 0) {
         const staffUserIds = staffMembers
@@ -336,7 +368,8 @@ export default async function handler(req, res) {
           wlQuery = wlQuery.ilike('player_name', `%${escapeIlike(searchQuery)}%`);
         }
 
-        const { data: wlMatches } = await wlQuery.order('created_at', { ascending: false });
+        const { data: wlMatches, error: wlListErr } = await wlQuery.order('created_at', { ascending: false });
+        if (wlListErr) console.warn('[members/search] waitlist lookup warning:', wlListErr.message || wlListErr);
         if (wlMatches && wlMatches.length > 0) {
           const seen = new Set();
           for (const wl of wlMatches) {
@@ -367,108 +400,97 @@ export default async function handler(req, res) {
       }
     }
 
-    // 3b. Detect lost / revoked card QR searches so staff see a clear warning instead of empty results
+    // 3b. Detect lost / revoked / replaced card QR searches (BOTH previous_qr_codes AND [REVOKED_QR:] notes)
     if (results.length === 0 && /^(?:CMD|STAFF|MBR|SP)-[A-Za-z0-9-]{3,}$/i.test(searchQuery)) {
-      try {
-        const variantSet = new Set([searchQuery, searchQuery.toUpperCase(), searchQuery.toLowerCase()]);
-        const cmdMatch = /^(CMD-\d+-|STAFF-)([A-Za-z0-9-]+)$/i.exec(searchQuery);
-        if (cmdMatch) {
-          variantSet.add(`${cmdMatch[1].toUpperCase()}${cmdMatch[2].toLowerCase()}`);
-          variantSet.add(`${cmdMatch[1].toUpperCase()}${cmdMatch[2].toUpperCase()}`);
-        }
-        const prevQ = getSupabase()
-          .from('commander_members')
-          .select('id, first_name, last_name, card_version')
-          .eq('venue_id', venueFilter);
-        if (typeof prevQ?.overlaps === 'function') {
-          const { data: prevRows, error: prevErr } = await prevQ.overlaps('previous_qr_codes', [...variantSet]).limit(1);
-          if (prevErr && String(prevErr.code || '') !== '42703') {
-            console.warn('[members/search] previous_qr_codes check warning:', prevErr.message || prevErr);
-          }
-          if (prevRows?.length > 0) {
-            const revName = `${prevRows[0].first_name || ''} ${prevRows[0].last_name || ''}`.trim();
-            return res.status(200).json({
-              success: true,
-              data: [],
-              card_revoked: true,
-              error_notice: revName
-                ? `Revoked / Lost Card For ${revName}. Ask Member For Their Replacement Card.`
-                : 'This Card Was Replaced Or Revoked. Ask Member For Their Current Card.',
+      const variantSet = new Set([searchQuery, searchQuery.toUpperCase(), searchQuery.toLowerCase()]);
+      const cmdMatch = /^(CMD-\d+-|STAFF-)([A-Za-z0-9-]+)$/i.exec(searchQuery);
+      if (cmdMatch) {
+        variantSet.add(`${cmdMatch[1].toUpperCase()}${cmdMatch[2].toLowerCase()}`);
+        variantSet.add(`${cmdMatch[1].toUpperCase()}${cmdMatch[2].toUpperCase()}`);
+      }
+      const variants = [...variantSet];
+      const prevQuery = getSupabase()
+        .from('commander_members')
+        .select('id, first_name, last_name, card_version, previous_qr_codes')
+        .eq('venue_id', venueFilter);
+      if (typeof prevQuery?.overlaps === 'function') {
+        const { data: prevRows, error: prevErr } = await prevQuery.overlaps('previous_qr_codes', variants).limit(1);
+        if (prevErr) {
+          if (String(prevErr.code || '') !== '42703') {
+            console.warn('[members/search] replaced-card check warning:', prevErr.message || prevErr);
+            return res.status(503).json({
+              success: false,
+              code: 'CARD_VERIFICATION_UNAVAILABLE',
+              error: 'Could Not Verify Card Status. Please Try Again.',
             });
           }
-        }
-        const { data: revRows, error: revErr } = await getSupabase()
-          .from('commander_members')
-          .select('id, first_name, last_name')
-          .eq('venue_id', venueFilter)
-          .ilike('notes', `%[REVOKED_QR:${escapeIlikeExact(searchQuery)}]%`)
-          .limit(1);
-        if (revErr) console.warn('[members/search] revoked-card check warning:', revErr.message || revErr);
-        if (revRows?.length > 0) {
-          const revName = `${revRows[0].first_name || ''} ${revRows[0].last_name || ''}`.trim();
+        } else if (prevRows?.length > 0) {
+          const revName = `${prevRows[0].first_name || ''} ${prevRows[0].last_name || ''}`.trim();
+          const ver = Number(prevRows[0].card_version) || 2;
           return res.status(200).json({
             success: true,
             data: [],
             card_revoked: true,
+            card_replaced: true,
+            card_version: ver,
             error_notice: revName
-              ? `Revoked / Lost Card For ${revName}. Ask Member For Their Replacement Card.`
-              : 'This Card Was Replaced Or Revoked. Ask Member For Their Current Card.',
+              ? `Revoked / Lost Card For ${revName} (V${ver} Issued). Ask Member For Their Replacement Card.`
+              : `This Card Was Replaced (V${ver} Issued). Ask Member For Their Current Card.`,
           });
         }
-      } catch { /* non-fatal */ }
+      }
+
+      const { data: revRows, error: revErr } = await getSupabase()
+        .from('commander_members')
+        .select('id, first_name, last_name')
+        .eq('venue_id', venueFilter)
+        .ilike('notes', `%[REVOKED_QR:${escapeIlikeExact(searchQuery)}]%`)
+        .limit(1);
+      if (revErr) {
+        console.warn('[members/search] revoked-card check warning:', revErr.message || revErr);
+        return res.status(503).json({
+          success: false,
+          code: 'CARD_VERIFICATION_UNAVAILABLE',
+          error: 'Could Not Verify Card Status. Please Try Again.',
+        });
+      }
+      if (revRows?.length > 0) {
+        const revName = `${revRows[0].first_name || ''} ${revRows[0].last_name || ''}`.trim();
+        return res.status(200).json({
+          success: true,
+          data: [],
+          card_revoked: true,
+          error_notice: revName
+            ? `Revoked / Lost Card For ${revName}. Ask Member For Their Replacement Card.`
+            : 'This Card Was Replaced Or Revoked. Ask Member For Their Current Card.',
+        });
+      }
     }
 
     // 4. Enrich with active self-exclusion and ban/suspension flags (query BOTH member_id & player_id)
-    const lookupIds = new Set();
-    for (const r of results) {
-      if (r.user_id) lookupIds.add(String(r.user_id));
-      if (r.id && !String(r.id).startsWith('wl-')) lookupIds.add(String(r.id));
-    }
-
-    const exclusionByPlayerId = new Map();
-    if (lookupIds.size > 0) {
-      try {
-        const idList = Array.from(lookupIds);
-        const nowIso = new Date().toISOString();
-        const [byPlayerRes, byMemberRes] = await Promise.all([
-          getSupabase()
-            .from('commander_self_exclusions')
-            .select('id, player_id, member_id, venue_id, scope, exclusion_type, exclusion_status, reason, expires_at, lifted_at')
-            .in('player_id', idList)
-            .is('lifted_at', null)
-            .limit(200),
-          getSupabase()
-            .from('commander_self_exclusions')
-            .select('id, player_id, member_id, venue_id, scope, exclusion_type, exclusion_status, reason, expires_at, lifted_at')
-            .in('member_id', idList)
-            .is('lifted_at', null)
-            .limit(200),
-        ]);
-        const allExclusions = [
-          ...(Array.isArray(byPlayerRes?.data) ? byPlayerRes.data : []),
-          ...(Array.isArray(byMemberRes?.data) ? byMemberRes.data : []),
-        ];
-        for (const ex of allExclusions) {
-          if (ex.expires_at && ex.expires_at <= nowIso) continue;
-          if (!exclusionAppliesToVenue(ex, venueFilter)) continue;
-          if (ex.player_id && !exclusionByPlayerId.has(String(ex.player_id))) {
-            exclusionByPlayerId.set(String(ex.player_id), ex);
-          }
-          if (ex.member_id && !exclusionByPlayerId.has(String(ex.member_id))) {
-            exclusionByPlayerId.set(String(ex.member_id), ex);
-          }
-        }
-      } catch (exErr) {
-        console.warn('Self-exclusion enrichment warning:', exErr);
-      }
+    //    Fail closed (503) on DB errors rather than silently labeling excluded players `is_excluded: false`.
+    const nowMs = Date.now();
+    const { exclusionByPlayerId, error: exLookupErr } = await loadActiveExclusionsById(
+      getSupabase(),
+      results,
+      venueFilter,
+      nowMs
+    );
+    if (exLookupErr) {
+      console.error('[members/search] Self-exclusion enrichment failed (fail-closed):', exLookupErr.message || exLookupErr);
+      return res.status(503).json({
+        success: false,
+        code: 'EXCLUSION_CHECK_UNAVAILABLE',
+        error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+      });
     }
 
     const enriched = results.map((r) => {
       const dbEx = (r.user_id && exclusionByPlayerId.get(String(r.user_id)))
         || exclusionByPlayerId.get(String(r.id))
         || null;
-      const noteEval = evaluateMemberExclusionRecord({ member: r });
-      const ex = dbEx || (noteEval.excluded ? noteEval.exclusion : null);
+      const noteEval = evaluateMemberExclusionRecord({ member: r, nowMs });
+      const ex = dbEx || (noteEval.excluded ? noteEval : null);
       const status = (r.membership_status || '').toLowerCase();
       return {
         ...r,

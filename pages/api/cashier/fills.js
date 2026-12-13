@@ -10,7 +10,7 @@
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardCageSecondFactor, guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
-import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
+import { denyUnlessRole, CASHIER_VIEW_ROLES, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { openPinGate } from '../../../src/lib/commander/pinGuessBudget';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -39,7 +39,7 @@ export const DUAL_SIGNOFF_THRESHOLD = 1000;
 const MIN_TICKET_AMOUNT = 0.01;
 const MAX_TICKET_AMOUNT = 500000;
 const MAX_STORED_TICKETS = 250;
-const CO_SIGN_ALLOWED_ROLES = new Set(['owner', 'manager']);
+const CO_SIGN_ALLOWED_ROLES = new Set(MANAGER_ROLES);
 
 let _supabase = null;
 function getSupabase() {
@@ -220,7 +220,7 @@ async function verifyCoSignManagerPin(supabase, venueId, pinCode, staff) {
   const role = String(coSignStaff.role || '').toLowerCase();
   if (!CO_SIGN_ALLOWED_ROLES.has(role)) {
     // A valid PIN of somebody who may not co-sign is a failure too.
-    return failed('Dual-Custody Co-Sign Requires Manager Or Owner PIN');
+    return failed('Dual-Custody Co-Sign Requires Owner, Manager, Or Admin PIN');
   }
 
   const actorName = coSignStaff.display_name || role.charAt(0).toUpperCase() + role.slice(1);

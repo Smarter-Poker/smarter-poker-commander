@@ -15,6 +15,7 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { getLatestDesktopRelease } from '../../src/lib/commander/desktopReleaseSource';
 import { LEGACY_PLATFORM_KEYS, RELEASES_PAGE_URL, pickDownload } from '../../src/lib/commander/desktopRelease';
 
+// Auth: PUBLIC - read-only desktop installer download redirect
 export default async function handler(req, res) {
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;

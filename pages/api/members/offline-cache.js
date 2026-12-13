@@ -10,14 +10,24 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
-import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { evaluateMemberExclusionRecord, exclusionAppliesToVenue } from '../../../src/lib/commander/selfExclusionGuard';
-import { isPendingKioskMembership } from '../../../src/lib/commander/kioskMembership';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import {
+  evaluateMemberExclusionRecord,
+  getExcludedPlayerIdsForVenue,
+} from '../../../src/lib/commander/selfExclusionGuard';
+import { extractRevokedQrCodesFromMember } from '../../../src/lib/commander/memberQrLookup';
+import { isPendingKioskMembership } from '../../../src/lib/commander/kioskMembership';
+
+const OFFLINE_CACHE_MAX_MEMBERS = 50000;
+const MEMBER_OFFLINE_SELECT =
+  'id, venue_id, first_name, last_name, member_number, membership_tier, membership_status, membership_active, qr_code, card_version, previous_qr_codes, notes, user_id, time_balance_minutes, comp_balance';
+const MEMBER_OFFLINE_SELECT_LEGACY =
+  'id, venue_id, first_name, last_name, member_number, membership_tier, membership_status, membership_active, qr_code, notes, user_id, time_balance_minutes, comp_balance';
 
 let _supabase = null;
 function getSupabase() {
@@ -49,101 +59,67 @@ export default async function handler(req, res) {
     }
     if (denyCrossVenue(res, staff, { venue_id: effectiveVenueId }, 'Member')) return;
 
-    const safeVenueId = String(effectiveVenueId).trim().replace(/[^a-zA-Z0-9_-]/g, '');
-    if (!safeVenueId) {
-      return res.status(400).json({ success: false, error: 'Valid Venue ID Is Required' });
-    }
-
     const sb = getSupabase();
-    let members = [];
-    let exclusions = [];
-    let membersTruncated = false;
-
+    let membersPage;
+    let excludedIds;
     try {
-      const fetchMembersWithLifecycle = () =>
-        readAllPages(
-          () => sb
-            .from('commander_members')
-            .select('id, venue_id, first_name, last_name, member_number, membership_tier, membership_status, membership_active, qr_code, card_version, previous_qr_codes, notes, user_id')
-            .eq('venue_id', effectiveVenueId)
-            .order('id', { ascending: true }),
-          { maxRows: 10000 }
-        );
-
-      const fetchExclusionsForVenue = () =>
-        readAllPages(
-          () => sb
-            .from('commander_self_exclusions')
-            .select('id, member_id, player_id, venue_id, exclusion_type, exclusion_status, scope, expires_at, lifted_at')
-            .is('lifted_at', null)
-            .or(`venue_id.eq.${safeVenueId},scope.eq.network,scope.eq.global,scope.eq.all`)
-            .order('id', { ascending: true }),
-          { maxRows: 50000 }
-        );
-
-      let memberRes;
-      try {
-        [memberRes, { rows: exclusions }] = await Promise.all([
-          fetchMembersWithLifecycle(),
-          fetchExclusionsForVenue(),
-        ]);
-      } catch (err) {
-        if (String(err?.code || '') === '42703') {
-          [memberRes, { rows: exclusions }] = await Promise.all([
-            readAllPages(
+      const readMembers = async () => {
+        try {
+          return await readAllPages(
+            () => sb
+              .from('commander_members')
+              .select(MEMBER_OFFLINE_SELECT)
+              .eq('venue_id', effectiveVenueId),
+            { maxRows: OFFLINE_CACHE_MAX_MEMBERS }
+          );
+        } catch (err) {
+          if (String(err?.code || '') === '42703') {
+            return await readAllPages(
               () => sb
                 .from('commander_members')
-                .select('id, venue_id, first_name, last_name, member_number, membership_tier, membership_status, membership_active, qr_code, notes, user_id')
-                .eq('venue_id', effectiveVenueId)
-                .order('id', { ascending: true }),
-              { maxRows: 10000 }
-            ),
-            fetchExclusionsForVenue(),
-          ]);
-        } else {
+                .select(MEMBER_OFFLINE_SELECT_LEGACY)
+                .eq('venue_id', effectiveVenueId),
+              { maxRows: OFFLINE_CACHE_MAX_MEMBERS }
+            );
+          }
           throw err;
         }
-      }
-      members = memberRes.rows || [];
-      membersTruncated = Boolean(memberRes.truncated);
-    } catch {
+      };
+
+      [membersPage, excludedIds] = await Promise.all([
+        readMembers(),
+        getExcludedPlayerIdsForVenue(sb, effectiveVenueId),
+      ]);
+    } catch (snapErr) {
+      console.error('[members/offline-cache] Snapshot build failed (fail-closed):', snapErr?.message || snapErr);
       return res.status(503).json({
         success: false,
         error: 'Could Not Build Offline Verification Snapshot (Fail-Closed)',
       });
     }
 
-    const nowMs = Date.now();
-    const excludedMemberIds = new Set();
-    const excludedPlayerIds = new Set();
-    for (const row of (exclusions || [])) {
-      const scope = String(row?.scope || '').trim().toLowerCase();
-      const applies = scope === 'global' || scope === 'all' || exclusionAppliesToVenue(row, effectiveVenueId);
-      if (applies && evaluateMemberExclusionRecord({ exclusionRow: row, nowMs }).excluded) {
-        if (row.member_id) excludedMemberIds.add(String(row.member_id));
-        if (row.player_id) excludedPlayerIds.add(String(row.player_id));
-      }
+    if (membersPage?.truncated) {
+      return res.status(503).json({
+        success: false,
+        code: 'OFFLINE_CACHE_TRUNCATED',
+        error: 'Member Roster Exceeds Offline Verification Limit (Fail-Closed)',
+      });
     }
 
-    const entries = (members || [])
+    const nowMs = Date.now();
+    const excludedIdSet = new Set((excludedIds || []).map(String));
+
+    const entries = (membersPage?.rows || [])
       .filter((m) => !(
         String(m.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:') ||
         (String(m.first_name || '') === 'REDACTED' && String(m.last_name || '') === 'ERASURE')
       ))
       .map((m) => {
         const status = String(m.membership_status || 'active').toLowerCase();
-        const noteExcluded = evaluateMemberExclusionRecord({ member: m }).excluded;
+        const noteExcluded = evaluateMemberExclusionRecord({ member: m, nowMs }).excluded;
         const dbExcluded =
-          excludedMemberIds.has(String(m.id)) ||
-          (m.user_id && excludedPlayerIds.has(String(m.user_id))) ||
-          excludedPlayerIds.has(String(m.id));
-        const noteRevoked = [...String(m.notes || '').matchAll(/\[REVOKED_QR:([^\]]+)\]/gi)]
-          .map((match) => String(match[1] || '').trim().toUpperCase())
-          .filter(Boolean);
-        const colRevoked = Array.isArray(m.previous_qr_codes)
-          ? m.previous_qr_codes.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)
-          : [];
-        const previousQrCodes = [...new Set([...colRevoked, ...noteRevoked])];
+          excludedIdSet.has(String(m.id)) ||
+          (m.user_id && excludedIdSet.has(String(m.user_id)));
         return {
           id: m.id,
           venue_id: m.venue_id,
@@ -154,7 +130,7 @@ export default async function handler(req, res) {
           membership_status: status,
           qr_code: m.qr_code || '',
           card_version: Math.max(1, Number(m.card_version) || 1),
-          previous_qr_codes: previousQrCodes,
+          previous_qr_codes: extractRevokedQrCodesFromMember(m),
           is_banned: status === 'banned',
           is_suspended: status === 'suspended',
           is_self_excluded: Boolean(noteExcluded || dbExcluded),
@@ -168,7 +144,7 @@ export default async function handler(req, res) {
         venue_id: effectiveVenueId,
         generated_at: new Date().toISOString(),
         ttl_ms: 15 * 60 * 1000,
-        truncated: membersTruncated,
+        truncated: false,
         entries,
       },
     });

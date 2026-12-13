@@ -12,9 +12,27 @@
  *     low-RAM Fire TV attribute, non-blocking bottom-center fullscreen pill,
  *     and single-row no-wrap dealer rotation bar even with 20 tables.
  */
-import { test, expect } from '@playwright/test';
+import { test, expect, type BrowserContext, type Route } from '@playwright/test';
 
 test.use({ video: 'off' });
+
+function fulfillExternal(route: Route) {
+  const type = route.request().resourceType();
+  if (type === 'stylesheet' || type === 'font') {
+    return route.fulfill({ status: 200, contentType: 'text/css', body: '' });
+  }
+  return route.fulfill({ status: 204, body: '' });
+}
+
+async function isolateExternalNetwork(context: BrowserContext, baseURL: string | undefined) {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
+  await context.routeWebSocket('**/*', (ws) => ws.close());
+  await context.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return fulfillExternal(route);
+    return route.continue();
+  });
+}
 
 const VENUE_ID = '9001';
 const FIRE_TV_UA =
@@ -77,6 +95,7 @@ test.describe('Fire TV Pro Wall System', () => {
       userAgent: FIRE_TV_UA,
       serviceWorkers: 'block',
     });
+    await isolateExternalNetwork(context, baseURL);
     const page = await context.newPage();
 
     let pairPolls = 0;
@@ -157,7 +176,9 @@ test.describe('Fire TV Pro Wall System', () => {
     const context = await browser.newContext({
       viewport: { width: 960, height: 540 },
       userAgent: FIRE_TV_UA,
+      serviceWorkers: 'block',
     });
+    await isolateExternalNetwork(context, baseURL);
     const page = await context.newPage();
     await installWaitlistMocks(page, 20);
 
@@ -213,7 +234,9 @@ test.describe('Fire TV Pro Wall System', () => {
     const context = await browser.newContext({
       viewport: { width: 960, height: 540 },
       userAgent: FIRE_TV_UA,
+      serviceWorkers: 'block',
     });
+    await isolateExternalNetwork(context, baseURL);
     const page = await context.newPage();
     await installWaitlistMocks(page, 20);
 
@@ -251,6 +274,7 @@ test.describe('Fire TV Pro Wall System', () => {
       userAgent: FIRE_TV_UA,
       serviceWorkers: 'block',
     });
+    await isolateExternalNetwork(context, baseURL);
 
     await context.addInitScript(() => {
       let fsEl: Element | null = null;
@@ -368,7 +392,12 @@ test.describe('Fire TV Pro Wall System', () => {
   });
 
   test('unpaired /commander/displays/live-clock without venue_id renders clean pairing prompt instead of hanging', async ({ browser, baseURL }) => {
-    const context = await browser.newContext({ viewport: { width: 960, height: 540 }, userAgent: FIRE_TV_UA });
+    const context = await browser.newContext({
+      viewport: { width: 960, height: 540 },
+      userAgent: FIRE_TV_UA,
+      serviceWorkers: 'block',
+    });
+    await isolateExternalNetwork(context, baseURL);
     const page = await context.newPage();
     await page.goto(`${baseURL}/commander/displays/live-clock`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
     await expect(page.getByText('Checking Tournament Schedule...')).toHaveCount(0, { timeout: 10_000 });

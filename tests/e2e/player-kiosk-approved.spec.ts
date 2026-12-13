@@ -1,9 +1,16 @@
 /** Approved kiosk flow regression. All writes are isolated loopback fixtures. */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 test.use({ serviceWorkers: 'block', video: 'off' });
 const MEMBER = { id: 'member-fixture', venue_id: 990021, member_number: 'JAQK-00001', qr_code: 'CMD-990021-card-token', first_name: 'Alex', last_name: 'Morgan', phone: '3125550100', email: 'alex@example.com', address: {}, membership_active: true, total_visits: 14, total_hours_played: 128.5, comp_balance: 45, time_balance_minutes: 390, last_visit: '2026-12-11T18:00:00Z' };
+function fulfillExternal(route: Route) {
+  const type = route.request().resourceType();
+  if (type === 'stylesheet' || type === 'font') {
+    return route.fulfill({ status: 200, contentType: 'text/css', body: '' });
+  }
+  return route.fulfill({ status: 204, body: '' });
+}
 async function fixtures(page: Page, baseURL: string | undefined) {
   const origin = new URL(baseURL || 'http://127.0.0.1:3331').origin;
   if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin)) throw new Error('Kiosk fixtures require loopback');
@@ -35,7 +42,7 @@ async function fixtures(page: Page, baseURL: string | undefined) {
   });
   await page.route('**/*', async route => {
     const request = route.request(), url = new URL(request.url());
-    if (url.origin !== origin) return route.abort();
+    if (url.origin !== origin) return fulfillExternal(route);
     if (!url.pathname.startsWith('/api/')) return route.continue();
     const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
     const body = request.method() === 'POST' ? request.postDataJSON() : null;
@@ -240,12 +247,14 @@ test('a delayed player scan cannot check in the previous visitor after timeout',
   await page.getByPlaceholder('Scan QR Or Enter Member Number...').fill(MEMBER.qr_code);
   await page.getByRole('button',{name:'Check In',exact:true}).click();
   const home = page.getByRole('heading',{name:'Welcome To Club JAQK'});
+  let scanRes: ReturnType<typeof page.waitForResponse> | null = null;
   try {
     await expect.poll(()=>started).toBe(true);
     await page.clock.fastForward(61000);
     await expect(home).toBeVisible();
+    scanRes = page.waitForResponse((r) => r.url().includes('/members/scan'));
   } finally { release(); }
-  await page.waitForLoadState('networkidle');
+  await scanRes;
   await expect(home).toBeVisible();
   expect(writes.filter(row=>row.path==='/members/checkin')).toHaveLength(0);
 });

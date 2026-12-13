@@ -69,7 +69,7 @@ export function shapePlayerForView(player, view) {
     }
     const { member_id: _mid, member_number: _mn, ...deviceView } = player;
     if (view === VIEW_DEVICE) return deviceView;
-    const { verified_by: _vb, entry_id: _eid, ...publicView } = deviceView;
+    const { verified_by: _vb, entry_id: _eid, member_time_balance_minutes: _mtb, ...publicView } = deviceView;
     return {
         ...publicView,
         // No row id for a stranger: a stable per-seat key keeps list rendering steady.
@@ -770,10 +770,35 @@ export default async function handler(req, res) {
           const venueSettings = venueSettingsRes.data || null;
           if (venueSettings?.venue_type) venueType = venueSettings.venue_type;
 
-          // 2. Active player sessions
+          // 2. Active player sessions + live prepaid card balances for seated members
           const sessions = sessionsRes.data || [];
           if (sessionsRes.error) {
               console.warn('Sessions query failed, continuing with empty:', sessionsRes.error.message);
+          }
+
+          const sessionMemberIds = [...new Set(
+              (sessions || []).map((s) => s?.member_id).filter(Boolean)
+          )];
+          const memberBalanceMap = new Map();
+          if (trusted && resolvedVenueId && sessionMemberIds.length > 0) {
+              try {
+                  const { data: memberRows, error: memberBalErr } = await getSupabase()
+                      .from('commander_members')
+                      .select('id, time_balance_minutes')
+                      .eq('venue_id', resolvedVenueId)
+                      .in('id', sessionMemberIds);
+                  if (memberBalErr) {
+                      console.warn('[tablet-data] Member time balance lookup failed:', memberBalErr.message || memberBalErr);
+                  } else if (Array.isArray(memberRows)) {
+                      for (const row of memberRows) {
+                          if (row?.id != null && typeof row.time_balance_minutes === 'number' && Number.isFinite(row.time_balance_minutes)) {
+                              memberBalanceMap.set(String(row.id), row.time_balance_minutes);
+                          }
+                      }
+                  }
+              } catch (memberBalEx) {
+                  console.warn('[tablet-data] Member time balance lookup exception:', memberBalEx?.message || memberBalEx);
+              }
           }
 
           // Calculate time remaining for each session
@@ -801,6 +826,9 @@ export default async function handler(req, res) {
                   missed_blinds: s.missed_blinds || 0,
                   membership_tier: s.membership_tier,
                   member_number: s.member_number,
+                  member_time_balance_minutes: s.member_id && memberBalanceMap.has(String(s.member_id))
+                      ? memberBalanceMap.get(String(s.member_id))
+                      : null,
                   time_allocated_minutes: s.time_allocated_minutes,
                   time_added_minutes: s.time_added_minutes,
                   started_at: s.started_at,

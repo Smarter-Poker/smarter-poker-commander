@@ -44,7 +44,7 @@ export default async function handler(req, res) {
     const rawToken = Array.isArray(req.query.t) ? req.query.t[0] : (req.query.t || req.query.token || '');
     const verified = verifyMemberPassToken(String(rawToken || ''));
     if (!verified.valid) {
-      if (verified.unavailable) {
+      if (verified.reason === 'signing_unavailable') {
         return res.status(503).json({ success: false, code: 'PASS_VERIFICATION_UNAVAILABLE', error: verified.error || 'Pass Verification Unavailable' });
       }
       return res.status(400).json({ success: false, code: 'INVALID_PASS_TOKEN', error: verified.error || 'Invalid Pass Token' });
@@ -89,7 +89,6 @@ export default async function handler(req, res) {
     const liveVersion = Math.max(1, Number(member.card_version) || 1);
     const liveStatus = String(member.membership_status || 'active').trim().toLowerCase();
     const isReplaced = liveVersion !== verified.cardVersion;
-
     // Fail-closed compliance check (bans, suspensions, self-exclusions in notes or DB, unpaid kiosk)
     const elig = await checkMemberScanEligibility(sb, { member, venueId: member.venue_id });
     if (!elig.ok && elig.status === 503) {

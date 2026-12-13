@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import handler from '../../pages/api/dealer/end-game';
+import { promiseLike } from './helpers/memoryDb';
 
 const api = vi.hoisted(() => ({ rpc: vi.fn(), guard: vi.fn(), device: vi.fn() }));
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => ({ rpc: api.rpc }) }));
@@ -20,7 +21,7 @@ describe('dealer tablet End Game', () => {
     vi.resetAllMocks();
     api.guard.mockResolvedValue({ id: 'staff', venue_id: 7, role: 'dealer' });
     api.device.mockResolvedValue({ device: { venue_id: 7, kind: 'tablet', table_number: 6 } });
-    api.rpc.mockResolvedValue({ data: { closed: true } });
+    api.rpc.mockImplementation(() => promiseLike({ data: { closed: true } }));
   });
   it('binds a signed dealer to the paired table and verified venue', async () => {
     const res = await post({ venue_id: 800, staff_id: 'untrusted' });
@@ -52,7 +53,7 @@ describe('dealer tablet End Game', () => {
     expect(api.rpc).not.toHaveBeenCalled();
   });
   it('forwards transaction rejection to the tablet', async () => {
-    api.rpc.mockResolvedValue({ error: { code: 'P0409', message: 'The Game Still Has Players' } });
+    api.rpc.mockImplementation(() => promiseLike({ error: { code: 'P0409', message: 'The Game Still Has Players' } }));
     expect((await post()).status).toHaveBeenCalledWith(409);
   });
 });
