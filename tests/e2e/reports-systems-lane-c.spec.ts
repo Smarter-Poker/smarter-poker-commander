@@ -8,12 +8,20 @@
  * The PIN session is a client-shaped fixture; no real account, venue or
  * financial operation is used. LANE_C_SHOTS=<dir> also saves full-page pictures.
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Route } from '@playwright/test';
 import { createHmac } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-test.use({ serviceWorkers: 'block', video: 'off' });
+test.use({ serviceWorkers: 'block', video: 'off', timezoneId: 'America/Chicago' });
+
+function fulfillExternal(route: Route) {
+  const type = route.request().resourceType();
+  if (type === 'stylesheet' || type === 'font') {
+    return route.fulfill({ status: 200, contentType: 'text/css', body: '' });
+  }
+  return route.fulfill({ status: 204, body: '' });
+}
 
 const SHOTS = process.env.LANE_C_SHOTS || '';
 const iso = (daysAgo: number) => new Date(Date.now() - daysAgo * 86400000).toISOString();
@@ -128,7 +136,7 @@ async function fixture(page: Page, baseURL: string | undefined): Promise<Mode> {
       return route.fulfill({ status, headers, json });
     }
     if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
-    if (url.origin !== origin) return route.abort('blockedbyclient');
+    if (url.origin !== origin) return fulfillExternal(route);
     return route.continue();
   });
   return mode;
@@ -204,8 +212,8 @@ for (const width of [1440, 390]) {
       await expect(chip('Waitlist')).toContainText('1');
       await expect(chip('Cashier')).toContainText('1');
       await expect(chip('Time')).toContainText('1');
-      // An event from another year says which year.
-      await expect(page.getByText(new RegExp(', ' + new Date(Date.now() - 400 * 86400000).getFullYear()))).toBeVisible();
+      // An event from another year says which year (formatted in America/Chicago).
+      await expect(page.getByText(new RegExp(', ' + dateKey(400).slice(0, 4)))).toBeVisible();
       await picture(page, 'activity-' + width);
 
       await chip('Tables').click();

@@ -12,7 +12,15 @@
  * category/query/history tests use the real local router. This proves dashboard
  * wiring and role presentation, not destination-page or backend authorization.
  */
-import { test as base, expect, type Page } from '@playwright/test';
+import { test as base, expect, type Page, type Route } from '@playwright/test';
+
+function fulfillExternal(route: Route) {
+  const type = route.request().resourceType();
+  if (type === 'stylesheet' || type === 'font') {
+    return route.fulfill({ status: 200, contentType: 'text/css', body: '' });
+  }
+  return route.fulfill({ status: 204, body: '' });
+}
 
 type Feature = readonly [label: string, href: string];
 type Card = { id: string; title: string; features: readonly Feature[] };
@@ -223,7 +231,7 @@ const test = base.extend<{ staffRole: string; staffUserId: string | null; staffT
             body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7n8AAAAASUVORK5CYII=', 'base64'),
           });
         } else {
-          await route.abort('blockedbyclient');
+          await fulfillExternal(route);
         }
         return;
       }
@@ -955,7 +963,7 @@ base('both staff menus switch accounts and open staff tabs follow the selected c
       } });
     }
     if (url.pathname.startsWith('/api/')) return route.fulfill({ json: { success: true, data: {} } });
-    if (url.origin !== origin) return route.abort();
+    if (url.origin !== origin) return fulfillExternal(route);
     return route.continue();
   });
   await context.addInitScript(() => {
@@ -1248,7 +1256,7 @@ test('room counts distinguish delayed, failed and empty reads', async ({ page, d
 test('saved and discarded floor layouts across two staff contexts', async ({ page, browser, context, dashboard, baseURL }) => {
   await dashboard.open();
   const origin = localOrigin(baseURL);
-  const second = await browser.newContext({ baseURL: origin, storageState: await context.storageState() });
+  const second = await browser.newContext({ baseURL: origin, storageState: await context.storageState(), serviceWorkers: 'block' });
   try {
     await second.addInitScript(() => {
       const staff = JSON.parse(localStorage.getItem('commander_staff') || '{}');
@@ -1261,7 +1269,7 @@ test('saved and discarded floor layouts across two staff contexts', async ({ pag
       if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/rest/v1/') || url.pathname.startsWith('/auth/')) {
         return route.fulfill({ json: { success: true, data: {} } });
       }
-      if (url.origin !== origin) return route.abort();
+      if (url.origin !== origin) return fulfillExternal(route);
       return route.continue();
     });
     const observer = await second.newPage();
@@ -1383,7 +1391,7 @@ test('tablet preview stays unpaired and a paired tablet receives a resolved floo
   await page.getByRole('button', { name: 'Send Request' }).click();
   await expect.poll(() => submittedKey).toMatch(/^[a-f0-9-]{36}$/);
   const origin = localOrigin(baseURL);
-  const dispatchContext = await browser.newContext({ baseURL: origin, storageState: await context.storageState() });
+  const dispatchContext = await browser.newContext({ baseURL: origin, storageState: await context.storageState(), serviceWorkers: 'block' });
   try {
     await dispatchContext.addInitScript(() => {
       const staff = JSON.parse(localStorage.getItem('commander_staff') || '{}');
@@ -1414,7 +1422,7 @@ test('tablet preview stays unpaired and a paired tablet receives a resolved floo
       if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/rest/v1/') || url.pathname.startsWith('/auth/')) {
         return route.fulfill({ json: { success: true, data: {} } });
       }
-      if (url.origin !== origin) return route.abort();
+      if (url.origin !== origin) return fulfillExternal(route);
       return route.continue();
     });
     const dispatcher = await dispatchContext.newPage();
@@ -2116,7 +2124,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000
     await page.screenshot({ path: info.outputPath('staged-dealer-relief.png') });
 
     await relief.click();
-    const confirm = page.getByRole('alertdialog', { name: 'The Clock Is On Break' });
+    const confirm = page.getByRole('dialog', { name: 'The Clock Is On Break' });
     await expect(confirm).toBeVisible();
     const push = confirm.getByRole('button', { name: 'Push Anyway' });
     const wait = confirm.getByRole('button', { name: 'Wait' });

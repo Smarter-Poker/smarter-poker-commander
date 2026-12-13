@@ -21,7 +21,7 @@ import SdSwatchPicker from '../../src/components/commander/shared/SdSwatchPicker
 import { normalizeClockPreset } from '../../src/lib/commander/sdPalette';
 import { asArray, apiData, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 import { playSoundPack } from '../../src/lib/commander/soundEngine';
-import { SatinButton, SatinPanel } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
 import {
     ANNOUNCER_VOICES,
     DEFAULT_ANNOUNCER_VOICE,
@@ -444,12 +444,31 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                         ))}
                                     </div>
 
-                                    <label className="block mt-4 text-sm">Quick Themes
-                                        <select style={inputStyle} value="" onChange={e => setFormTheme({ ...formTheme, ...STARTER_THEMES[Number(e.target.value)].theme })}>
-                                            <option disabled value="">Replace Colors Only</option>
-                                            {STARTER_THEMES.map((item, i) => <option key={item.name} value={i}>{item.name}</option>)}
-                                        </select>
-                                    </label>
+                                    <p style={{ ...sectionTitle, marginTop: 16 }}>Quick Themes</p>
+                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                        {STARTER_THEMES.map(st => (
+                                            <SatinChip
+                                                key={st.name}
+                                                selected={formTheme.background === st.theme.background && formTheme.accent === st.theme.accent}
+                                                onClick={() => setFormTheme({ ...formTheme, ...st.theme })}
+                                                style={{ padding: '6px 12px', fontSize: 12 }}
+                                            >
+                                                <span
+                                                    aria-hidden="true"
+                                                    data-dark-surface=""
+                                                    style={{
+                                                        width: 12,
+                                                        height: 12,
+                                                        borderRadius: '50%',
+                                                        background: st.theme.background,
+                                                        border: `2px solid ${st.theme.accent}`,
+                                                        flexShrink: 0,
+                                                    }}
+                                                />
+                                                {st.name}
+                                            </SatinChip>
+                                        ))}
+                                    </div>
                                 </div>
                             )}
                             {tab === 'Display' && <>
