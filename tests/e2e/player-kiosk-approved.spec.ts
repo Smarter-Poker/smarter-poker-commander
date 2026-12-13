@@ -71,6 +71,9 @@ for (const width of [390, 768, 1440]) {
     await verifySurface(page, `${width}-welcome`);
     await expect(page.getByRole('button', { name: /Tournament Self/ })).toHaveCount(0);
     await page.getByRole('button', { name: /^Check In/ }).click();
+    await expect(page.locator('.kiosk-stage')).toHaveCSS('border-image-source', /panel-material/);
+    await expect(page.getByRole('heading', { name: 'Check In', exact: true })).toHaveCSS('background-image', /checkin-title/);
+    await expect(page.getByRole('img', { name: /Example Of A Player Card/ })).toHaveJSProperty('naturalWidth', 528);
     await verifySurface(page, `${width}-checkin-options`);
     await page.getByRole('button', { name: 'Scan Player Card', exact: true }).click();
     await expect(page.locator('video')).toBeVisible();
@@ -78,11 +81,13 @@ for (const width of [390, 768, 1440]) {
     await verifySurface(page, `${width}-camera`);
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     expect(await page.evaluate(() => (window as any).__kioskCameraStops)).toBeGreaterThan(0);
+    await page.getByText('Enter Player Details', { exact: true }).click();
     await page.getByRole('button', { name: 'Search By Name', exact: true }).click();
     await verifySurface(page, `${width}-checkin-name`);
     await page.getByRole('button', { name: /Scan Driver/ }).click();
     await verifySurface(page, `${width}-id-quick-fill`);
     await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await page.getByText('Enter Player Details', { exact: true }).click();
     await page.getByRole('button', { name: 'Search By Phone', exact: true }).click();
     await verifySurface(page, `${width}-checkin-phone`);
     await page.getByRole('button', { name: 'Back', exact: true }).click();
@@ -105,7 +110,7 @@ for (const width of [390, 768, 1440]) {
     await page.getByRole('button', { name: /Next/ }).click();
     await verifySurface(page, `${width}-select-game`);
     await page.getByRole('button', { name: /\$1\/\$2 NLH/ }).click();
-    await page.getByRole('button', { name: /Join 1 Waitlist/ }).click();
+    await page.getByRole('button', { name: 'Join Waiting List', exact: true }).click();
     await expect(page.getByText('#2', { exact: true })).toBeVisible();
     await verifySurface(page, `${width}-waitlist-confirmation`);
     await page.getByRole('button', { name: 'Done', exact: true }).click();

@@ -55,9 +55,9 @@ export default function KioskSelfSignup({ venueId, staffHeader, venueName, onClo
     <SatinButton variant="primary" className="w-full py-4" onClick={onClose}>Done</SatinButton>
   </div>;
   return <form onSubmit={submit} className="space-y-4">
-    <h2 className="font-bold text-center">New Member</h2>
+    <h2 className="reference-title member-title font-bold text-center">New Member</h2>
     <p className="text-center text-[#BDD0E2]">Create Your Player Account. Clubs Require Membership Payment At The Desk Before Activation.</p>
-    {['first_name','last_name','phone','email'].map((key,index) => <label key={key} className="block"><span className="block mb-2">{['First Name','Last Name','Mobile Phone','Email (Optional)'][index]}</span><input value={form[key]} type={key === 'email' ? 'email' : key === 'phone' ? 'tel' : 'text'} onChange={set(key)} required={key !== 'email'} autoComplete="off" maxLength={key === 'email' ? 200 : key === 'phone' ? 24 : 60} /></label>)}
+    {['first_name','last_name','phone','email'].map((key,index) => <label key={key} className="block"><span className="block mb-2">{['First Name','Last Name','Mobile Phone','Email (Optional)'][index]}</span><input placeholder={['First Name','Last Name','555-123-4567','name@email.com'][index]} value={form[key]} type={key === 'email' ? 'email' : key === 'phone' ? 'tel' : 'text'} onChange={set(key)} required={key !== 'email'} autoComplete="off" maxLength={key === 'email' ? 200 : key === 'phone' ? 24 : 60} /></label>)}
     <label className="flex gap-3 items-start"><input type="checkbox" checked={form.consent} onChange={set('consent')} required /><span>I Agree To The Room Rules And To Be Contacted About My Seat And Account At This Number Or Email.</span></label>
     {error && <p role="alert" className="kiosk-message">{error}</p>}
     <SatinButton variant="primary" type="submit" disabled={busy || !form.consent} className="w-full py-5 text-xl">{busy ? 'Creating Account...' : 'Create Account'}</SatinButton>

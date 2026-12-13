@@ -1228,7 +1228,7 @@ export default function MembershipKiosk() {
 
 
   return (
-    <div data-player-kiosk="" data-kiosk-mode={mode}>
+    <div data-player-kiosk="" data-kiosk-mode={mode} lang={lang}>
       {kioskLocked && unlockPrompt && (
         <div role="dialog" aria-modal="true" aria-label="Unlock Kiosk" className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4">
           <form
@@ -1367,7 +1367,7 @@ export default function MembershipKiosk() {
                   <div className="w-20 h-20 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-4">
                     <KioskIcon name="checkin" className="w-10 h-10 text-[#F2F7FF]" />
                   </div>
-                  <h2 className="text-3xl font-bold text-white mb-2">{t(lang, 'checkIn', 'Check In')}</h2>
+                  <h2 className="reference-title checkin-title text-3xl font-bold text-white mb-2">{t(lang, 'checkIn', 'Check In')}</h2>
                   <p className="text-[#BDD0E2] text-base">{t(lang, 'chooseCheckIn', 'Choose How You Would Like To Check In')}</p>
                 </div>
 
@@ -1379,6 +1379,12 @@ export default function MembershipKiosk() {
                   <KioskIcon name="checkin" className="w-7 h-7 text-[#F2F7FF]" />
                   {t(lang, 'scanPlayerCard', 'Scan Player Card')}
                 </SatinButton>
+                <figure className="kiosk-camera-guide">
+                  <img src="/images/commander/kiosk/scan-example.webp" alt="Example Of A Player Card Held Inside The Camera Guides" />
+                  <figcaption>Position Your QR Code In The Camera</figcaption>
+                </figure>
+                <details className="kiosk-manual"><summary>Enter Player Details</summary>
+
 
                 <SatinButton variant="primary"
                   type="button"
@@ -1397,6 +1403,7 @@ export default function MembershipKiosk() {
                   <Phone className="w-7 h-7 text-[#F2F7FF]" />
                   {t(lang, 'searchByPhone', 'Search By Phone')}
                 </SatinButton>
+              </details>
               </div>
             )}
 
@@ -1800,7 +1807,7 @@ export default function MembershipKiosk() {
             {/* ===== JOIN WAITLIST: Enter Name & Phone ===== */}
             {mode === 'join_name' && (
               <div className="w-full max-w-md space-y-4">
-                <h2 className="text-2xl font-bold text-white text-center mb-1">{(lang === 'es' ? 'Unirse A La Lista' : 'Join Waiting List')}</h2>
+                <h2 className="reference-title waiting-title text-center">{lang === 'es' ? 'Unirse A La Lista' : 'Join Waiting List'}</h2><div className="kiosk-steps" aria-label="Waiting List Progress"><span aria-current="step">1. Identify</span><span>2. Select Game</span></div>
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <SatinButton variant="primary"
@@ -1921,7 +1928,7 @@ export default function MembershipKiosk() {
             {/* ===== JOIN WAITLIST: Select Game(s) ===== */}
             {mode === 'join_game' && (
               <div className="w-full max-w-md space-y-4">
-                <h2 className="text-2xl font-bold text-white text-center mb-1">{t(lang, 'selectGame', 'Select Game')}</h2>
+                <h2 className="reference-title waiting-title text-center">{lang === 'es' ? 'Unirse A La Lista' : 'Join Waiting List'}</h2><div className="kiosk-steps" aria-label="Waiting List Progress"><span>1. Identify</span><span aria-current="step">2. Select Game</span></div>
                 <p className="text-center text-[#BDD0E2] text-sm mb-2">
                   Joining As <span className="text-white font-bold">{titleCase(joinName)}</span>
                 </p>
@@ -1948,12 +1955,13 @@ export default function MembershipKiosk() {
                     <p className="text-sm text-[#BDD0E2] mt-2">Please Check With The Floor For Today&apos;s Games.</p>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 gap-3 max-h-[50vh] overflow-y-auto pr-1">
+                  <div className="kiosk-game-options">
                     {availableGames.map(g => {
                       const isSelected = selectedGames.some(s => s.label === g.label);
                       return (
-                        <SatinButton variant="primary"
+                        <SatinButton variant={isSelected ? "primary" : "secondary"}
                           key={g.label}
+                          aria-pressed={isSelected}
                           type="button"
                           onClick={() => {
                             haptic();
@@ -1984,15 +1992,18 @@ export default function MembershipKiosk() {
                   </div>
                 )}
 
-                {selectedGames.length > 0 && (
+                <label className="block">Mobile Phone For Seat Alerts
+                  <input type="tel" value={joinPhone} onChange={event => setJoinPhone(liveFormatPhone(event.target.value))} placeholder="555-123-4567" />
+                </label>
+                {availableGames.length > 0 && (
                   <SatinButton variant="primary"
                     type="button"
                     onClick={submitJoinWaitlist}
-                    disabled={submitting}
+                    disabled={submitting || !selectedGames.length}
                     className="w-full py-5 rounded-2xl text-white text-xl font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2"
                   >
                     {submitting ? <Loader2 className="w-6 h-6 animate-spin" /> : <Plus className="w-6 h-6" />}
-                    Join {selectedGames.length} Waitlist{selectedGames.length > 1 ? 's' : ''}
+                    Join Waiting List
                   </SatinButton>
                 )}
 

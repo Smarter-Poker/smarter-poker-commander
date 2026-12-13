@@ -1,0 +1,1 @@
+Player kiosk uses the original approved flow-board artwork for the panel and key edges, camera alignment example, headings and account metrics. Game selection uses individual rows with an editable alert number. The account overview places the four featured metrics above its tabs and shows recent visits below. Manual check-in options remain available under Enter Player Details.
