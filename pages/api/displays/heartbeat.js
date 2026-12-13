@@ -19,6 +19,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { DISPLAY_SCREENS } from '../../../src/lib/commander/displayRegistration';
 import { sanitizeTvTelemetry } from '../../../src/lib/commander/displayPrefs';
 import { updateUptimeTelemetry } from '../../../src/lib/commander/tvLiveProof';
+import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 
 let _supabase = null;
 function getSupabase() {
@@ -83,6 +84,10 @@ export default async function handler(req, res) {
           }
           // Deterministic device_id from venue + table (matches registration)
           deviceId = `tablet-${venue_id}-table-${tableNum}`;
+      }
+
+      if (isInternalPairingRow({ device_id: deviceId })) {
+          return res.status(404).json({ success: false, error: 'Device Not Registered' });
       }
 
       // A table tablet or paired wall TV credential is bound to itself only.

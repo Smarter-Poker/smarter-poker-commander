@@ -53,6 +53,14 @@ const { default: heartbeatHandler } = await import('../../pages/api/displays/hea
 const ROOT = join(__dirname, '../..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 
+describe('Fire OS restart guidance', () => {
+  it('tells paired-TV operators to open the app after restart instead of promising automatic startup', () => {
+    const pairing = read('pages/tv.js');
+    expect(pairing).toContain('Open Commander TV After Restarting The Fire Stick.');
+    expect(pairing).not.toContain('This TV Launches Automatically');
+  });
+});
+
 describe('1. API Security: Per-TV Device Scoping, Credential Revocation & Atomic CAS Pair Burn', () => {
   const floorStaff = staffRow('floor-h1', 42, 'floor');
 

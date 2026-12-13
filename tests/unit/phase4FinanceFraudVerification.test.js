@@ -379,7 +379,11 @@ describe('Item #12 - Staff Anomaly Radar Promo, High-Hand & Jackpot Detectors', 
   });
 
   it('GET /api/reports/anomaly-radar surfaces all 4 new promo/jackpot fraud signals end-to-end', async () => {
-    const t = Date.now();
+    // Anchor at yesterday 18:00 UTC (12:00 PM CST) inside the 7-day range so
+    // same-day structuring awards never split across midnight in UTC or US zones.
+    const anchorDate = new Date(Date.now() - 24 * HOUR);
+    anchorDate.setUTCHours(18, 0, 0, 0);
+    const t = anchorDate.getTime();
     const recent = (ms) => new Date(t - ms).toISOString();
     harness.reset({
       commander_staff: [MANAGER],

@@ -1,0 +1,7 @@
+# Premium defaults and continuous clock conveyors
+
+Standalone newly paired clocks without an assigned tournament now open the same premium room auto-follow clock as assigned-event clocks. The pairing producer and heartbeat consumer agree, and auto-follow stays on its selected event without a redirect loop. Intentional combined screens and pinned event clocks retain their routes. New presets, setup/preview and live fallback share one palette and essential-panel default; saved choices remain overrides.
+
+The clock's previous hover/focus CSS paused both tickers, retained remote focus stopped motion, percentage transforms jumped when live text changed size, and short leader groups left empty space. A measured linear compositor animation now keeps its identity through unchanged polls, preserves travelled pixels across resized content, repeats short leader groups to fill the viewport, and uses seamless identical copies. Focus no longer halts ambient motion. Reduced motion and explicit remote payout paging retain static keyboard-scrollable access. Overflow scrollbars are hidden on TV conveyors.
+
+Regression evidence: the old focused ticker moved zero pixels during a 1.2-second sample; the old standalone pairing route returned the legacy combined panel. Maintained tests cover both failures, poll continuity, geometry-change offsets, empty/single/overflow content, reduced motion, manual paging and default producer/consumer agreement. Exact qualification and post-publication physical TV verification are recorded in the existing checkpoint.

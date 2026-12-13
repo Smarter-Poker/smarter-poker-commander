@@ -15,6 +15,7 @@ import { isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { readVenueListing } from '../../../../src/lib/commander/listedVenue';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { evaluateTvSchedule } from '../../../../src/lib/commander/tvSchedule';
+import { isInternalPairingRow } from '../../../../src/lib/commander/tvPairing';
 
 // What a caller with no staff session and no paired-device credential never
 // receives (2026-12-08): database row ids, account ids and member photos.
@@ -82,9 +83,15 @@ export default async function handler(req, res) {
       //   - staff or device of another room: refused;
       //   - nobody: the public lobby view only (already "First L." names; no
       //     row ids, account ids or photos), and only for a listed room.
-      const caller = await resolveFloorCaller(req, getSupabase());
+      const caller = await resolveFloorCaller(req, getSupabase);
       if (caller.kind === 'error') {
         return res.status(caller.error.status).json({ success: false, error: caller.error });
+      }
+      if (isInternalPairingRow({ device_id: deviceId })) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'Display Not Registered' }
+        });
       }
       const trusted = caller.kind === 'staff' || caller.kind === 'device';
 
@@ -95,7 +102,7 @@ export default async function handler(req, res) {
         .eq('device_id', deviceId)
         .maybeSingle();
 
-      if (displayError || !display) {
+      if (displayError || !display || isInternalPairingRow(display)) {
         return res.status(404).json({
           success: false,
           error: { code: 'NOT_FOUND', message: 'Display Not Registered' }

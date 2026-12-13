@@ -1,5 +1,5 @@
 /**
- * Member Detail Panel — Full member profile view with PIN-protected edit
+ * Member Detail Panel - Full member profile view with PIN-protected edit
  * NO EMOJIS (per /no-emoji-commander)
  * 
  * Features:
@@ -13,7 +13,7 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import {
     X, User, Mail, Phone, MapPin, Calendar, CreditCard,
     Clock, FileText, Edit2, Shield, ShieldCheck, Printer,
-    DollarSign, AlertTriangle, Lock, Eye, EyeOff, ScanLine, Loader2,
+    DollarSign, AlertTriangle, Lock, Eye, EyeOff, ScanLine, Loader2, Send,
 } from 'lucide-react';
 import MemberCard from './MemberCard';
 import IdCaptureModal from './IdCaptureModal';
@@ -123,6 +123,103 @@ function buildEditForm(source) {
     };
 }
 
+const CR80_PHOTO_PREF_KEY = 'commander_card_cr80_photo';
+const INVITE_ERROR_FALLBACK = 'Could Not Send Smarter.Poker Invite';
+
+function readCr80PhotoPref() {
+    try {
+        if (typeof localStorage === 'undefined') return true;
+        return localStorage.getItem(CR80_PHOTO_PREF_KEY) !== 'false';
+    } catch (_err) {
+        return true;
+    }
+}
+
+function writeCr80PhotoPref(next) {
+    try {
+        if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(CR80_PHOTO_PREF_KEY, next ? 'true' : 'false');
+        }
+    } catch (_err) {
+        // Ignore storage quota or restricted context errors.
+    }
+}
+
+function mergeMemberPatch(baseMember, patchMember) {
+    const base = isPlainObject(baseMember) ? baseMember : {};
+    if (!isPlainObject(patchMember)) return base;
+    const merged = { ...base };
+    for (const [key, val] of Object.entries(patchMember)) {
+        if (val !== undefined) merged[key] = val;
+    }
+    return merged;
+}
+
+function resolveResendInviteOutcome(resOk, json) {
+    if (!resOk || !json?.success) {
+        return {
+            ok: false,
+            notice: {
+                tone: 'err',
+                text: extractError(json, INVITE_ERROR_FALLBACK),
+            },
+            linkedMember: null,
+        };
+    }
+
+    const data = apiData(json);
+    if (data.mode === 'linked_existing') {
+        return {
+            ok: true,
+            notice: {
+                tone: 'ok',
+                text: data.sms_sent
+                    ? 'Existing Smarter.Poker Account Linked & Club Added (SMS Sent)'
+                    : 'Existing Smarter.Poker Account Linked & Club Added',
+            },
+            linkedMember: isPlainObject(data.member) ? data.member : null,
+        };
+    }
+
+    if (data.email_sent && data.sms_sent) {
+        return {
+            ok: true,
+            notice: { tone: 'ok', text: 'Smarter.Poker Invite Sent By Email & SMS' },
+            linkedMember: null,
+        };
+    }
+
+    if (data.email_sent) {
+        return {
+            ok: true,
+            notice: {
+                tone: 'ok',
+                text: data.sms_reason === 'sms_suppressed'
+                    ? 'Smarter.Poker Invite Emailed (SMS Skipped: Number Opted Out)'
+                    : 'Smarter.Poker Invite Emailed',
+            },
+            linkedMember: null,
+        };
+    }
+
+    if (data.sms_sent) {
+        return {
+            ok: true,
+            notice: { tone: 'ok', text: 'Smarter.Poker Invite Sent By SMS' },
+            linkedMember: null,
+        };
+    }
+
+    return {
+        ok: true,
+        notice: {
+            tone: 'warn',
+            text: 'Invite Link Created, But Email & SMS Providers Are Not Configured',
+        },
+        linkedMember: null,
+    };
+}
+
 // Defined at module scope so React never remounts inputs on every keystroke
 function Field({ label, children }) {
     return (
@@ -140,6 +237,7 @@ export default function MemberDetailPanel({
     onUpdate,
     onPrepareIdCapture,
     onReleaseFaceReader,
+    onPrintCard,
 }) {
     const [fullMember, setFullMember] = useState(member || null);
     const [detailLoaded, setDetailLoaded] = useState(false);
@@ -147,6 +245,10 @@ export default function MemberDetailPanel({
     const [editForm, setEditForm] = useState({});
     const [saving, setSaving] = useState(false);
     const [showCard, setShowCard] = useState(false);
+    const [resendingInvite, setResendingInvite] = useState(false);
+    const [inviteNotice, setInviteNotice] = useState(null);
+    const [includeSmsInvite, setIncludeSmsInvite] = useState(true);
+    const [includeCr80Photo, setIncludeCr80Photo] = useState(() => readCr80PhotoPref());
 
     // PIN verification
     const [showPinModal, setShowPinModal] = useState(false);
@@ -169,6 +271,8 @@ export default function MemberDetailPanel({
     const mountedRef = useRef(true);
     const memberRef = useRef(member);
     memberRef.current = member;
+    const activeMemberRef = useRef(fullMember || member || null);
+    activeMemberRef.current = fullMember || member || null;
     const prevMemberIdRef = useRef(undefined);
     const memberId = member?.id || null;
 
@@ -205,6 +309,8 @@ export default function MemberDetailPanel({
             setShowIdCapture(false);
             setIdImagesError('');
             setIdImagesNotice('');
+            setResendingInvite(false);
+            setInviteNotice(null);
             collapseIdImageCanvases();
         }
         if (!memberId) return undefined;
@@ -511,6 +617,62 @@ export default function MemberDetailPanel({
         || activeMember.id_number !== undefined
         || activeMember.date_of_birth !== undefined,
     );
+    const isMemberRestricted = ['banned', 'suspended'].includes(
+        String(activeMember.membership_status || '').toLowerCase(),
+    );
+    const hasInviteEmail = Boolean(sanitizeOptionalText(activeMember.email));
+    const hasInvitePhone = Boolean(sanitizeOptionalText(activeMember.phone));
+    const hasInviteContact = hasInviteEmail || hasInvitePhone;
+    const showInviteAction = Boolean(!editing && !activeMember.user_id && !isMemberRestricted);
+    const showInviteSection = Boolean(!editing && !isMemberRestricted && (!activeMember.user_id || inviteNotice));
+
+    const handleResendInvite = async () => {
+        if (resendingInvite || !activeMember?.id) return;
+        const targetMemberId = activeMember.id;
+        setResendingInvite(true);
+        setInviteNotice(null);
+
+        try {
+            const res = await commanderFetch(
+                '/api/commander/members/' + encodeURIComponent(targetMemberId) + '/resend-invite',
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ send_sms: Boolean(includeSmsInvite && sanitizeOptionalText(activeMember.phone)) }),
+                },
+            );
+            const json = res ? await res.json().catch(() => null) : null;
+            if (!mountedRef.current || prevMemberIdRef.current !== targetMemberId) return;
+
+            const outcome = resolveResendInviteOutcome(Boolean(res?.ok), json);
+            if (outcome.linkedMember) {
+                const latestBase = activeMemberRef.current && activeMemberRef.current.id === targetMemberId
+                    ? activeMemberRef.current
+                    : activeMember;
+                const merged = mergeMemberPatch(latestBase, outcome.linkedMember);
+                setFullMember(merged);
+                onUpdate?.(merged);
+            }
+            setInviteNotice(outcome.notice);
+        } catch (err) {
+            if (!mountedRef.current || prevMemberIdRef.current !== targetMemberId) return;
+            setInviteNotice({
+                tone: 'err',
+                text: err?.message || INVITE_ERROR_FALLBACK,
+            });
+        } finally {
+            if (mountedRef.current && prevMemberIdRef.current === targetMemberId) {
+                setResendingInvite(false);
+            }
+        }
+    };
+
+    const handleToggleCr80Photo = (event) => {
+        const next = Boolean(event?.target?.checked);
+        setIncludeCr80Photo(next);
+        writeCr80PhotoPref(next);
+    };
+
     const startEdit = () => {
         collapseIdImageCanvases();
         setShowIdImages(false);
@@ -834,6 +996,74 @@ export default function MemberDetailPanel({
                                 <div className="flex items-center gap-3 text-[#BDD0E2]"><MapPin className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">{fullAddress || 'No Address On File'}</span></div>
                             </div>
 
+                            {/* Smarter.Poker Account Invite */}
+                            {showInviteSection && (
+                                <div
+                                    data-testid="member-detail-invite-section"
+                                    className="bg-[#040D18] rounded-xl p-4 space-y-2.5 border border-[#445E77]/60"
+                                >
+                                    <div className="flex items-center gap-2">
+                                        <Send className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                                        <h4 className="text-xs font-bold text-[#9FB3C8] uppercase tracking-wider">Smarter.Poker Account Invite</h4>
+                                    </div>
+
+                                    {showInviteAction && (
+                                        hasInviteContact ? (
+                                            <div className="space-y-2.5">
+                                                {hasInvitePhone && (
+                                                    <label className="flex items-center gap-2 text-xs text-[#BDD0E2] cursor-pointer select-none">
+                                                        <input
+                                                            type="checkbox"
+                                                            data-testid="member-detail-resend-sms-toggle"
+                                                            checked={includeSmsInvite}
+                                                            onChange={(e) => setIncludeSmsInvite(e.target.checked)}
+                                                            className="h-4 w-4 rounded border-[#5A7590] bg-[#132A42] accent-[#0C55C0] focus:outline-none"
+                                                        />
+                                                        <span>Also Text Link To Phone</span>
+                                                    </label>
+                                                )}
+
+                                                <button
+                                                    type="button"
+                                                    data-testid="member-detail-resend-invite-button"
+                                                    disabled={resendingInvite}
+                                                    onClick={handleResendInvite}
+                                                    className="w-full py-2 px-3 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                                                >
+                                                    {resendingInvite
+                                                        ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                        : <Send className="w-3.5 h-3.5" />}
+                                                    {resendingInvite ? 'Sending Invite...' : 'Resend Smarter.Poker Invite'}
+                                                </button>
+                                            </div>
+                                        ) : (
+                                            <p className="text-xs text-[#9FB3C8]">
+                                                Add An Email Or Phone Number To Send A Smarter.Poker Invite
+                                            </p>
+                                        )
+                                    )}
+
+                                    {inviteNotice && (
+                                        <div
+                                            role={inviteNotice.tone === 'err' ? 'alert' : 'status'}
+                                            data-testid="member-detail-invite-notice"
+                                            className={`p-2.5 rounded-lg text-xs flex items-start gap-2 border ${
+                                                inviteNotice.tone === 'err'
+                                                    ? 'bg-[#EF4444]/10 border-[#EF4444]/30 text-[#EF4444]'
+                                                    : inviteNotice.tone === 'warn'
+                                                        ? 'bg-[#1054AE]/10 border-[#1054AE]/40 text-[#BDD0E2]'
+                                                        : 'bg-[#0C55C0]/10 border-[#1054AE]/40 text-[#F2F7FF]'
+                                            }`}
+                                        >
+                                            {inviteNotice.tone === 'ok'
+                                                ? <ShieldCheck className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
+                                                : <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />}
+                                            <span>{inviteNotice.text}</span>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
                             {/* Personal Info */}
                             <div className="bg-[#040D18] rounded-xl p-4 space-y-2.5 text-sm">
                                 <h4 className="text-xs font-bold text-[#9FB3C8] uppercase tracking-wider mb-2">Personal Details</h4>
@@ -989,7 +1219,17 @@ export default function MemberDetailPanel({
                             {/* Card Preview */}
                             {showCard ? (
                                 <div className="flex flex-col items-center">
-                                    <MemberCard member={activeMember} venueName={venueName} />
+                                    <MemberCard member={activeMember} venueName={venueName} onPrint={onPrintCard ? () => onPrintCard(activeMember, { includePhoto: includeCr80Photo }) : undefined} />
+                                    <label className="mt-2.5 flex items-center gap-2 text-xs text-[#BDD0E2] cursor-pointer select-none">
+                                        <input
+                                            type="checkbox"
+                                            data-testid="member-detail-cr80-photo-toggle"
+                                            checked={includeCr80Photo}
+                                            onChange={handleToggleCr80Photo}
+                                            className="h-4 w-4 rounded border-[#5A7590] bg-[#132A42] accent-[#0C55C0] focus:outline-none"
+                                        />
+                                        <span>Include Member Photo On CR80 Card</span>
+                                    </label>
                                     <button onClick={() => setShowCard(false)} className="mt-2 text-sm text-[#BDD0E2]">Hide Card</button>
                                 </div>
                             ) : (

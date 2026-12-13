@@ -12,6 +12,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 
 let _supabase = null;
 function getSupabase() {
@@ -70,10 +71,11 @@ export default async function handler(req, res) {
 
           // Mark devices as offline if heartbeat is stale (>2 min)
           const TWO_MINUTES = 2 * 60 * 1000;
-          const rows = tabletsOnly ? (data || []).filter(d => {
+          const nonInternal = (data || []).filter((d) => !isInternalPairingRow(d));
+          const rows = tabletsOnly ? nonInternal.filter(d => {
               const issuedAt = Number(d.device_id.split('-').at(-1));
               return issuedAt > 0 && Date.now() - issuedAt < DEVICE_CREDENTIAL_TTL_MS;
-          }) : data || [];
+          }) : nonInternal;
           const enriched = rows.map(d => {
               const { config: rawCfg, ...rest } = d;
               const telemetry = rawCfg && typeof rawCfg === 'object' ? rawCfg.telemetry : null;

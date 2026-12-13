@@ -7,11 +7,13 @@
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../src/lib/commander/auth';
+import { guardStaffOrTvRead } from '../../src/lib/commander/deviceCredential';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColors, normalizeClockDisplayOptions, CLOCK_THEME_KEYS } from '../../src/lib/commander/sdPalette';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../src/lib/commander/clockDisplayDefaults';
 
 let _supabase = null;
 function getSupabase() {
@@ -38,7 +40,11 @@ export default async function handler(req, res) {
       // JSON.parse'ing the UNSIGNED x-staff-session header, so any caller could
       // read a chosen venue's clock presets - and with no header at all the
       // query ran unfiltered and returned presets across ALL venues.
-      const staff = await guardStaff(req, res);
+      // Paired room TVs (clock-display) read presets with signed x-device-credential;
+      // mutations strictly require a verified supervisor staff session.
+      const staff = req.method === 'GET'
+        ? await guardStaffOrTvRead(req, res, getSupabase)
+        : await guardStaff(req, res);
       if (!staff) return;
       res.setHeader('Cache-Control', 'private, no-store');
       // 2026-12-10 (security leftovers): any staff session (dealer, cashier,
@@ -101,8 +107,8 @@ export default async function handler(req, res) {
                   .insert({
                       venue_id: venueId,
                       name: String(name).trim(),
-                      theme: normalizeSdColors(theme || {}, CLOCK_THEME_KEYS),
-                      display_options: normalizeClockDisplayOptions(display_options || {}),
+                      theme: { ...DEFAULT_CLOCK_THEME, ...normalizeSdColors(theme || {}, CLOCK_THEME_KEYS) },
+                      display_options: { ...DEFAULT_CLOCK_DISPLAY_OPTIONS, ...normalizeClockDisplayOptions(display_options || {}) },
                       is_default: Boolean(is_default),
                   })
                   .select()

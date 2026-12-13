@@ -46,13 +46,47 @@ import { DISPLAY_SCREENS } from '../../src/lib/commander/displayRegistration';
 import { DISPLAY_MODE_OPTIONS } from '../../src/lib/commander/displayHubOptions';
 import { shouldNavigateToTargetScreen, buildScreenUrl } from '../../src/hooks/useDisplayHeartbeat';
 
-const { default: pairHandler, normalizePairCode, isValidPairCode, buildPairedTargetUrl, PAIR_CODE_TTL_MS } =
+const { default: pairHandler, normalizePairCode, isValidPairCode, buildPairedTargetUrl, buildPairedRedirectUrl, PAIR_CODE_TTL_MS } =
   await import('../../pages/api/displays/pair.js');
 const { default: configHandler } = await import('../../pages/api/displays/[deviceId]/config.js');
 const { default: liveClockHandler, pickActiveLiveTournament } = await import('../../pages/api/displays/live-clock.js');
+const { default: clockPresetsHandler } = await import('../../pages/api/clock-presets.js');
 
 const ROOT = join(__dirname, '../..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
+
+it('persists premium new-preset defaults while keeping explicitly selected room options', async () => {
+  const owner = staffRow('default-clock-owner', 42, 'owner');
+  resetCmdg({ commander_staff:[owner], commander_clock_presets:[] });
+  const headers = await staffHeader(owner);
+  const created = await call(clockPresetsHandler,{ method:'POST',headers,body:{ name:'New Account Clock' } });
+  expect(created.statusCode).toBe(201);
+  expect(created.body.data.theme).toMatchObject({background:'#0D192E',accent:'#1054AE'});
+  expect(created.body.data.display_options).toMatchObject({show_payouts:true,show_prize_pool:true,show_chip_colors:false});
+  const chosen = await call(clockPresetsHandler,{ method:'POST',headers,body:{ name:'Saved Choice',theme:{accent:'#BDD0E2'},display_options:{show_payouts:false} } });
+  expect(chosen.statusCode).toBe(201);
+  expect(chosen.body.data.theme.accent).toBe('#BDD0E2');
+  expect(chosen.body.data.display_options.show_payouts).toBe(false);
+});
+
+it('launches a newly paired standalone clock in the premium auto-follow route without per-TV event setup', () => {
+  const display = { display_mode:'clock', device_id:'tv-new-room', venue_id:42 };
+  const expected = '/commander/displays/live-clock?device_id=tv-new-room&venue_id=42';
+  expect(buildPairedTargetUrl(display)).toBe(expected);
+  expect(buildPairedRedirectUrl(display)).toBe(expected);
+  expect(buildScreenUrl('clock', 'tv-new-room', 42, null)).toBe(expected);
+  expect(buildPairedTargetUrl({ ...display, display_mode:'rotation', rotation_screens:['clock','waitlist'] })).toBe(expected);
+  expect(buildScreenUrl('clock', 'tv-new-room', 42, 'event-1')).toContain('/tournaments/event-1/clock-display');
+  expect(buildScreenUrl('combined', 'tv-new-room', 42, null)).toContain('/displays/combined');
+  expect(shouldNavigateToTargetScreen({ mode:'clock', currentScreen:'clock',
+    currentUrl:'/commander/tournaments/event-1/clock-display?auto_follow=1&venue_id=42', targetUrl:expected })).toBe(false);
+  expect(shouldNavigateToTargetScreen({ mode:'clock', currentScreen:'clock',
+    currentUrl:'/commander/tournaments/event-1/clock-display?auto_follow=1&venue_id=42',
+    targetUrl:buildScreenUrl('clock','tv-new-room',42,'event-2') })).toBe(true);
+  expect(shouldNavigateToTargetScreen({ mode:'clock', currentScreen:'clock',
+    currentUrl:'/commander/tournaments/event-1/clock-display?auto_follow=1&venue_id=42',
+    targetUrl:buildScreenUrl('clock','tv-new-room',42,'event-1') })).toBe(true);
+});
 
 describe('Fire TV Pro Engine — Rotation, Overscan, Burn-In, Audio, Overnight Refresh & Remote', () => {
   it('computes exact 90deg CW and 270deg CCW portrait transforms inside landscape Fire TV HDMI', () => {
