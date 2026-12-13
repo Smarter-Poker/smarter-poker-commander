@@ -41,12 +41,11 @@ export default async function handler(req, res) {
     }
     if (!applyRateLimit(req, res, LIMITS.write)) return;
 
-    const supabase = getSupabase();
     let venueId = null;
     let updatedBy = null;
 
     if (!req.headers['x-staff-session'] && req.headers[DEVICE_CREDENTIAL_HEADER]) {
-      const caller = await resolveFloorCaller(req, supabase);
+      const caller = await resolveFloorCaller(req, getSupabase);
       if (caller.kind === 'error') {
         return res.status(caller.error.status).json({ success: false, error: caller.error });
       }
@@ -63,6 +62,8 @@ export default async function handler(req, res) {
       venueId = staff.venue_id;
       updatedBy = staff.id || null;
     }
+
+    const supabase = getSupabase();
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     if (

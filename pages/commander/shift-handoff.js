@@ -27,7 +27,7 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   CheckCircle2, Clock, Users, AlertTriangle, Loader2, Send, FileText,
   Star, ListChecks, MessageSquare, LayoutGrid, ChevronDown, ChevronUp,
-  ArrowLeft, DollarSign, Gift, Bell, Copy, Printer, Lock, RefreshCw, Search
+  ArrowLeft, DollarSign, Gift, Bell, Copy, Printer, Lock, RefreshCw, Search, Tv
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
@@ -226,9 +226,18 @@ export default function ShiftHandoff() {
   const hasCashCount = parsedCashCount !== null && Number.isFinite(parsedCashCount);
   const liveCashVariance = hasCashCount ? Math.round((parsedCashCount - expectedDrawer) * 100) / 100 : null;
 
-  // SH-P1-3: 1-click Copy Open Incidents & Pending Floor Calls into Issues field
+  // SH-P1-3: 1-click Copy Open Incidents, Pending Floor Calls & Offline/Degraded TVs into Issues field
   const handleCopyLiveIssues = () => {
     const lines = outstandingItems(livePreview?.open_incidents, livePreview?.pending_floor_calls);
+    const tvFleet = livePreview?.tv_fleet;
+    if (tvFleet && Number(tvFleet.offline) > 0) {
+      const names = asArray(tvFleet.offline_names).join(', ');
+      lines.push(`[TV Fleet Offline] ${tvFleet.offline} Of ${tvFleet.total} TVs Offline${names ? ` (${names})` : ''}`);
+    }
+    if (tvFleet && Number(tvFleet.degraded) > 0) {
+      const names = asArray(tvFleet.degraded_names).join(', ');
+      lines.push(`[TV Fleet Degraded] ${tvFleet.degraded} TVs Degraded${Number(tvFleet.hdmi_off) > 0 ? ` (${tvFleet.hdmi_off} HDMI Off)` : ''}${names ? ` (${names})` : ''}`);
+    }
     if (lines.length === 0) {
       setToast({ type: 'error', msg: 'No Open Incidents Or Floor Calls To Copy' });
       return;
@@ -404,6 +413,9 @@ export default function ShiftHandoff() {
     <tr><td>Opening Bank</td><td class="val">${cage.opening_bank_recorded ? escapeHtml(formatMoney(cage.opening_bank)) : 'Unrecorded'}</td></tr>
     <tr><td>Outstanding Card Minutes / Reported Pending Device Actions</td><td class="val">${escapeHtml(cage.outstanding_card_minutes ?? 'Unknown')} / ${escapeHtml(cage.device_pending_count ?? 'Unknown')}</td></tr>
     <tr><td>Chip Rack Count</td><td class="val">${cage.chip_rack_count != null ? escapeHtml(formatMoney(cage.chip_rack_count)) : 'N/A'}</td></tr>
+    ` : ''}
+    ${h.tv_fleet_snapshot && Number(h.tv_fleet_snapshot.total) > 0 ? `
+    <tr><td>TV Fleet Health (Online / Offline / Degraded / HDMI Off)</td><td class="val">${escapeHtml(h.tv_fleet_snapshot.online)} / ${escapeHtml(h.tv_fleet_snapshot.offline)} / ${escapeHtml(h.tv_fleet_snapshot.degraded)} / ${escapeHtml(h.tv_fleet_snapshot.hdmi_off ?? 0)}</td></tr>
     ` : ''}
   </table>
   ${tables.length > 0 ? `<h2>Tables (${tables.length})</h2><table>${tables.map((t) => `<tr><td>T${escapeHtml(t.table_number)} - ${escapeHtml(t.game)}</td><td class="val">${escapeHtml(t.players)}/${escapeHtml(t.max_seats)}</td></tr>`).join('')}</table>` : ''}
@@ -634,7 +646,7 @@ export default function ShiftHandoff() {
                 <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-3">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">Live Snapshot Preview (Attached Automatically)</span>
-                    {(asArray(livePreview.open_incidents).length > 0 || asArray(livePreview.pending_floor_calls).length > 0) && (
+                    {(asArray(livePreview.open_incidents).length > 0 || asArray(livePreview.pending_floor_calls).length > 0 || Number(livePreview.tv_fleet?.offline) > 0 || Number(livePreview.tv_fleet?.degraded) > 0) && (
                       <SatinButton
                         variant="secondary"
                         size="sm"
@@ -678,6 +690,30 @@ export default function ShiftHandoff() {
                       <span className="text-[#BDD0E2]">
                         {asArray(livePreview.pending_floor_calls).map((fc) => `T${fc.table_number || '?'} (${fc.reason})`).join(', ')}
                       </span>
+                    </div>
+                  )}
+                  {livePreview.tv_fleet && Number(livePreview.tv_fleet.total) > 0 && (
+                    <div
+                      data-testid="shift-handoff-tv-fleet-live"
+                      className={`flex items-center justify-between gap-2 flex-wrap px-3 py-2 rounded-lg border text-xs ${
+                        Number(livePreview.tv_fleet.offline) > 0 || Number(livePreview.tv_fleet.hdmi_off) > 0
+                          ? 'bg-[#EF4444]/10 border-[#EF4444]/40 text-[#F2F7FF]'
+                          : 'bg-[#040D18] border-[#2A4560] text-[#BDD0E2]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Tv size={13} className="text-[#F2F7FF]" />
+                        <span className="font-bold text-[#F2F7FF]">TV Fleet Health:</span>
+                        <span>
+                          {livePreview.tv_fleet.online}/{livePreview.tv_fleet.total} Online
+                          {Number(livePreview.tv_fleet.offline) > 0 ? ` · ${livePreview.tv_fleet.offline} Offline` : ''}
+                          {Number(livePreview.tv_fleet.degraded) > 0 ? ` · ${livePreview.tv_fleet.degraded} Degraded` : ''}
+                          {Number(livePreview.tv_fleet.hdmi_off) > 0 ? ` · ${livePreview.tv_fleet.hdmi_off} HDMI Off` : ''}
+                        </span>
+                      </div>
+                      <a href="/commander/displays" className="underline text-[#F2F7FF] font-semibold">
+                        Manage TVs
+                      </a>
                     </div>
                   )}
                 </div>
@@ -1025,6 +1061,29 @@ export default function ShiftHandoff() {
                                 </div>
                               )}
                             </div>
+                          </div>
+                        )}
+
+                        {/* TV Fleet Health snapshot */}
+                        {h.tv_fleet_snapshot && Number(h.tv_fleet_snapshot.total) > 0 && (
+                          <div
+                            data-testid="shift-handoff-tv-fleet-saved"
+                            className="bg-[#040D18] border border-[#2A4560] rounded-lg p-3 space-y-1 text-xs"
+                          >
+                            <div className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-[#F2F7FF]">
+                              <Tv size={13} /> TV Fleet Snapshot
+                            </div>
+                            <div className="text-[#BDD0E2]">
+                              {h.tv_fleet_snapshot.online}/{h.tv_fleet_snapshot.total} Online
+                              {Number(h.tv_fleet_snapshot.offline) > 0 ? ` · ${h.tv_fleet_snapshot.offline} Offline` : ''}
+                              {Number(h.tv_fleet_snapshot.degraded) > 0 ? ` · ${h.tv_fleet_snapshot.degraded} Degraded` : ''}
+                              {Number(h.tv_fleet_snapshot.hdmi_off) > 0 ? ` · ${h.tv_fleet_snapshot.hdmi_off} HDMI Off` : ''}
+                            </div>
+                            {asArray(h.tv_fleet_snapshot.offline_names).length > 0 && (
+                              <div className="text-[#EF4444]">
+                                Offline TVs: {asArray(h.tv_fleet_snapshot.offline_names).join(', ')}
+                              </div>
+                            )}
                           </div>
                         )}
 

@@ -220,7 +220,7 @@ test('Smart QR appends ?src=<device_id> when paired and preserves exact canonica
   // Unpaired Waitlist -> exact canonical URL without ?src=
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(screenUrl('/commander/displays/waitlist'), { waitUntil: 'domcontentloaded', timeout: 90_000 });
-  const wlLink = page.getByLabel('Player Display Footer').getByRole('link', { name: 'Scan To Join', exact: true });
+  const wlLink = page.getByRole('group', { name: 'Mobile Waiting List' }).getByRole('link', { name: 'Scan To Join', exact: true });
   await expect(wlLink).toHaveAttribute('href', `https://smarter.poker/hub/commander/waitlist/${TV_VENUE_ID}`, { timeout: 20_000 });
 
   // Paired Waitlist -> appends ?src=room-tv
