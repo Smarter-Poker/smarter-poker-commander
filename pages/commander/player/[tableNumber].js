@@ -45,8 +45,6 @@ import TabletStatusStrip, { getTabletCopy, readStoredTabletLang, writeStoredTabl
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { STAFF_PIN_ENTRY_MAX } from '../../../src/lib/commander/staffPinRules';
 
-const STAFF_PIN_ENTRY_MIN = 4;
-
 function formatCountdown(seconds) {
   if (seconds === null || seconds === undefined) return '--:--';
   if (seconds <= 0) return '0:00';
@@ -852,8 +850,8 @@ export default function PlayerTableDisplay() {
   // PIN-Gated Switch To Dealer Mode Or In-Place Tablet Pairing Recovery
   const handleVerifyDealerPin = async () => {
     const cleanPin = String(pinValue || '').replace(/\D/g, '');
-    if (cleanPin.length < STAFF_PIN_ENTRY_MIN || cleanPin.length > STAFF_PIN_ENTRY_MAX) {
-      setPinError('Enter A 4 To 6 Digit Staff PIN');
+    if (cleanPin.length !== STAFF_PIN_ENTRY_MAX) {
+      setPinError('Enter A 4-Digit Staff PIN');
       return;
     }
     const targetVenueId = effectiveVenueId || lastKnownVenueIdRef.current || undefined;
@@ -1693,7 +1691,7 @@ export default function PlayerTableDisplay() {
             </div>
 
             <div className="flex justify-center gap-2">
-              {Array.from({ length: Math.max(STAFF_PIN_ENTRY_MIN, Math.min(STAFF_PIN_ENTRY_MAX, pinValue.length)) }, (_, i) => i).map(i => (
+              {[0, 1, 2, 3].map(i => (
                 <div key={i} className={`w-10 h-12 rounded-xl border-2 flex items-center justify-center ${pinValue.length > i ? 'bg-[#0C55C0] border-[#1054AE]' : 'bg-[#040D18] border-[#445E77]'}`}>
                   {pinValue.length > i && <div className="w-3 h-3 rounded-full bg-white" />}
                 </div>
@@ -1750,7 +1748,7 @@ export default function PlayerTableDisplay() {
               <SatinButton variant="primary"
                 type="button"
                 onClick={handleVerifyDealerPin}
-                disabled={pinBusy || pinValue.length < STAFF_PIN_ENTRY_MIN || pinValue.length > STAFF_PIN_ENTRY_MAX}
+                disabled={pinBusy || pinValue.length !== STAFF_PIN_ENTRY_MAX}
                 className="flex-1 py-3 rounded-xl text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-1.5"
               >
                 {pinBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : null}

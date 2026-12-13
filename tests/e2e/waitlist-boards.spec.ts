@@ -1532,7 +1532,7 @@ for (const width of [390, 1440]) {
       await page.goto('/commander/members/fixture-member');
       await page.getByRole('button', { name: 'Print Member Card', exact: true }).click();
       expect(await decode(page.getByRole('img', { name: 'QR Code', exact: true }))).toEqual([expected]);
-      await expect(page.locator('div.fixed').filter({ has: page.getByLabel('Close Card Preview') }).getByText('No Plan', { exact: true })).toBeVisible();
+      await expect(page.getByRole('dialog', { name: 'Member Card' }).filter({ has: page.getByLabel('Close Card Preview') }).getByText('No Plan', { exact: true })).toBeVisible();
       if (token) await page.screenshot({ path: info.outputPath('membership-card-qr-' + width + '.jpg') });
       token = null;
     }

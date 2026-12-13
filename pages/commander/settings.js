@@ -112,7 +112,7 @@ export const SETTINGS_TABS = [
   { id: 'billing', label: 'Time Billing', title: 'Time Billing & Comps', sub: 'Hourly Rates, Comp Earn Rate, Per-Game Overrides And Bulk Time Packages',
     keys: ['venue_type', 'time_billing_rate', 'auto_comp_rate', 'game_rate_overrides', 'bulk_time_packages', 'paid_memberships_enabled', 'publish_membership_plans'], profile: [] },
   { id: 'security', label: 'Security & Approvals', title: 'Security & Approvals', sub: 'Your Two-Factor Sign In, PIN Gate For Sensitive Pages And Dollar Limits That Need A Second Sign-Off',
-    keys: ['dual_approval_thresholds'], profile: [] },
+    keys: ['dual_approval_thresholds', 'manual_time_manager_threshold_minutes'], profile: [] },
   { id: 'plan', label: 'Plan & Billing', title: 'Plan & Billing', sub: 'Your Club Commander Plan', ownerOnly: true, keys: [], profile: [] },
   { id: 'more', label: 'Related Pages', title: 'Related Pages', sub: 'Other Places Where This Room Is Set Up', keys: [], profile: [] },
 ];
@@ -298,6 +298,7 @@ const DEFAULT_SETTINGS = {
   floor_call_types: DEFAULT_FLOOR_CALL_TYPES,
   game_rate_overrides: [],
   dual_approval_thresholds: DEFAULT_DUAL_APPROVAL_THRESHOLDS,
+  manual_time_manager_threshold_minutes: 240,
   // Needs Attention alert switches (each saves instantly; ON unless saved off)
   ...floorAlertSwitches(null),
   floor_alert_overdue_holds_enabled: true,
@@ -530,6 +531,7 @@ export default function CommanderSettingsPage() {
       floor_call_types: asArray(d.floor_call_types).length > 0 ? asArray(d.floor_call_types) : DEFAULT_FLOOR_CALL_TYPES,
       game_rate_overrides: hydrateOverrides(d.game_rate_overrides),
       dual_approval_thresholds: hydrateDualApprovalThresholds(d.dual_approval_thresholds),
+      manual_time_manager_threshold_minutes: storedOrDefault(d, 'manual_time_manager_threshold_minutes'),
       ...floorAlertSwitches(d),
       floor_alert_overdue_holds_enabled: d.floor_alert_overdue_holds_enabled !== false,
       seat_hold_alert_minutes: storedOrDefault(d, 'seat_hold_alert_minutes'),
@@ -841,6 +843,7 @@ export default function CommanderSettingsPage() {
         runner_sla_alert_minutes: settings.runner_sla_alert_minutes,
         game_rate_overrides: settings.game_rate_overrides,
         dual_approval_thresholds: hydrateDualApprovalThresholds(settings.dual_approval_thresholds),
+        manual_time_manager_threshold_minutes: settings.manual_time_manager_threshold_minutes,
         theme_config: settings.theme_config || DEFAULT_THEME_CONFIG,
         member_card_theme: ['dark', 'by_tier'].includes(settings.member_card_theme) ? settings.member_card_theme : 'light',
         member_card_density: ['normal', 'bold'].includes(settings.member_card_density) ? settings.member_card_density : 'crisp',
@@ -2357,6 +2360,16 @@ export default function CommanderSettingsPage() {
                     />
                   );
                 })}
+                <SettingNumber
+                  label="Manager PIN Threshold For Card Time (Minutes)"
+                  description="Manual Card Time Additions At Or Above This Limit Require A Manager PIN (15 To 14400)"
+                  value={settings.manual_time_manager_threshold_minutes}
+                  min={15}
+                  max={14400}
+                  step={15}
+                  disabled={controlsDisabled}
+                  onChange={(val) => handleChange('manual_time_manager_threshold_minutes', val)}
+                />
                 <div className="p-4 flex flex-wrap items-center justify-between gap-2 bg-[#040D18]/60">
                   <p className="text-xs text-[#BDD0E2]">
                     Audit Records Are Chained With SHA-256 Integrity Hashes For Gaming Commission Review.

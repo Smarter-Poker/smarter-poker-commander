@@ -24,8 +24,6 @@ import {
 import { SatinButton } from '../shared/Satin';
 import { STAFF_PIN_ENTRY_MAX } from '../../../lib/commander/staffPinRules';
 
-const STAFF_PIN_ENTRY_MIN = 4;
-
 function handleBackdropKey(e, onClose) {
   if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') {
     e.preventDefault();
@@ -354,7 +352,7 @@ export default function TabletActionModals({
               <p style={{ margin: '4px 0 0', fontSize: 12, color: '#BDD0E2' }}>Enter Staff 4-Digit PIN</p>
             </div>
             <div style={{ display: 'flex', justifyContent: 'center', gap: 8 }}>
-              {Array.from({ length: Math.max(STAFF_PIN_ENTRY_MIN, Math.min(STAFF_PIN_ENTRY_MAX, pinValue.length)) }, (_, i) => i).map((i) => (
+              {[0, 1, 2, 3].map((i) => (
                 <div
                   key={i}
                   style={{
@@ -433,10 +431,10 @@ export default function TabletActionModals({
                 className="cmd-device-key"
                 data-tone="primary"
                 onClick={verifyPinAndSwitch}
-                disabled={pinBusy || pinValue.length < STAFF_PIN_ENTRY_MIN || pinValue.length > STAFF_PIN_ENTRY_MAX}
+                disabled={pinBusy || pinValue.length !== STAFF_PIN_ENTRY_MAX}
                 style={{
                   flex: 1, minHeight: 44, padding: '12px', borderRadius: 10, border: 'none', color: '#fff',
-                  fontSize: 14, fontWeight: 700, cursor: 'pointer', opacity: pinBusy || pinValue.length < STAFF_PIN_ENTRY_MIN || pinValue.length > STAFF_PIN_ENTRY_MAX ? 0.5 : 1,
+                  fontSize: 14, fontWeight: 700, cursor: 'pointer', opacity: pinBusy || pinValue.length !== STAFF_PIN_ENTRY_MAX ? 0.5 : 1,
                 }}
               >
                 {pinBusy ? 'Checking...' : 'Unlock'}

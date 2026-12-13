@@ -68,8 +68,11 @@ export async function pinLockoutSeconds(supabase, budget, tag = 'pin-budget') {
   }
 }
 
-/** Count one failure on every tier. Returns false when any tier could not be written. */
-export async function recordPinFailure(supabase, budget, venueId, tag = 'pin-budget') {
+/**
+ * Count one failure on every tier with escalation details.
+ * Returns { counted, triggeredTiers, maxBlockedSeconds, maxTier }.
+ */
+export async function recordPinFailureDetailed(supabase, budget, venueId, tag = 'pin-budget') {
   try {
     const results = await Promise.all(budget.tiers.map((tier) => supabase.rpc('fn_rate_limit_hit', {
       p_identifier: budget.identifier,
@@ -80,20 +83,42 @@ export async function recordPinFailure(supabase, budget, venueId, tag = 'pin-bud
       p_identifier_type: budget.type,
     })));
     let counted = true;
+    const triggeredTiers = [];
+    let maxBlockedSeconds = 0;
+    let maxTier = 0;
     results.forEach(({ data, error }, i) => {
       if (error) {
         counted = false;
         console.error(`[${tag}] failure counter unavailable:`, error.message || error);
       } else if (data && data.allowed === false && data.reason === 'RATE_LIMITED') {
+        const tier = budget.tiers[i];
+        const tierNumber = i + 1;
+        const retryAfter = Number(data.retry_after) || (tier.lockoutMinutes * 60);
+        triggeredTiers.push({
+          tierIndex: i,
+          tierNumber,
+          endpoint: tier.endpoint,
+          max: tier.max,
+          lockoutMinutes: tier.lockoutMinutes,
+          retryAfter,
+        });
+        if (retryAfter > maxBlockedSeconds) maxBlockedSeconds = retryAfter;
+        if (tierNumber > maxTier) maxTier = tierNumber;
         // The attempt that crossed the line. One line per lock, at error level.
-        console.error(`[${tag}] PIN LOGIN LOCKED: venue ${venueId} budget ${budget.identifier} tier ${budget.tiers[i].endpoint} for ${budget.tiers[i].lockoutMinutes} minutes after ${budget.tiers[i].max} failed attempts`);
+        console.error(`[${tag}] PIN LOGIN LOCKED: venue ${venueId} budget ${budget.identifier} tier ${tier.endpoint} for ${tier.lockoutMinutes} minutes after ${tier.max} failed attempts`);
       }
     });
-    return counted;
+    return { counted, triggeredTiers, maxBlockedSeconds, maxTier };
   } catch (e) {
     console.error(`[${tag}] failure counter unavailable:`, e?.message || e);
-    return false;
+    return { counted: false, triggeredTiers: [], maxBlockedSeconds: 0, maxTier: 0 };
   }
+}
+
+/** Count one failure on every tier. Returns false when any tier could not be written. */
+export async function recordPinFailure(supabase, budget, venueId, tag = 'pin-budget') {
+  const result = await recordPinFailureDetailed(supabase, budget, venueId, tag);
+  return result.counted;
 }
 
 export function pinWaitText(seconds) {
@@ -156,4 +181,14 @@ export function sendPinRefusal(res, refusal) {
   res.status(refusal.status).json({ success: false, error: { code: refusal.code, message: refusal.message } });
 }
 
-export default { VENUE_FAILURE_TIERS, KNOWN_CALLER_TIERS, pinBudgetFor, pinLockoutSeconds, recordPinFailure, pinWaitText, openPinGate, sendPinRefusal };
+export default {
+  VENUE_FAILURE_TIERS,
+  KNOWN_CALLER_TIERS,
+  pinBudgetFor,
+  pinLockoutSeconds,
+  recordPinFailure,
+  recordPinFailureDetailed,
+  pinWaitText,
+  openPinGate,
+  sendPinRefusal,
+};

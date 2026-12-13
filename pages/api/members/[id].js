@@ -20,6 +20,7 @@ import {
   MEMBER_ID_DOCUMENT_FIELDS,
 } from '../../../src/lib/commander/memberPrivacy';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
+import { formatHoursMinutes } from '../../../src/lib/commander/cardTimeSlip';
 import {
   formatBirthMonthYear,
   resolveProfileFullName,
@@ -64,6 +65,43 @@ const BALANCE_FIELDS = new Set([
   'comp_lifetime_redeemed',
 ]);
 const MAX_BALANCE_VALUE = 1000000;
+const DEFAULT_MANUAL_TIME_MANAGER_THRESHOLD_MINUTES = 240;
+const MIN_MANUAL_TIME_MANAGER_THRESHOLD_MINUTES = 15;
+const MAX_MANUAL_TIME_MANAGER_THRESHOLD_MINUTES = 14400;
+
+async function lookupManualTimeThresholdMinutes(venueId) {
+  if (!venueId) return DEFAULT_MANUAL_TIME_MANAGER_THRESHOLD_MINUTES;
+  try {
+    const { data, error } = await getSupabase()
+      .from('commander_venue_settings')
+      .select('*')
+      .eq('venue_id', venueId)
+      .maybeSingle()
+      .then((r) => r, () => ({ data: null, error: null }));
+    if (error) {
+      console.warn('[members/[id]] venue threshold lookup warning:', error.message || error);
+      return DEFAULT_MANUAL_TIME_MANAGER_THRESHOLD_MINUTES;
+    }
+    const raw = data?.manual_time_manager_threshold_minutes
+      ?? data?.desk_customization?.tc_config?.manual_time_manager_threshold_minutes;
+    if (raw === undefined || raw === null || raw === '') {
+      return DEFAULT_MANUAL_TIME_MANAGER_THRESHOLD_MINUTES;
+    }
+    const parsed = Number(raw);
+    if (
+      typeof raw !== 'boolean'
+      && Number.isInteger(parsed)
+      && parsed >= MIN_MANUAL_TIME_MANAGER_THRESHOLD_MINUTES
+      && parsed <= MAX_MANUAL_TIME_MANAGER_THRESHOLD_MINUTES
+    ) {
+      return parsed;
+    }
+    return DEFAULT_MANUAL_TIME_MANAGER_THRESHOLD_MINUTES;
+  } catch (err) {
+    console.warn('[members/[id]] venue threshold lookup error:', err?.message || err);
+    return DEFAULT_MANUAL_TIME_MANAGER_THRESHOLD_MINUTES;
+  }
+}
 
 async function resolveVerifiedActor(req, terminalStaff) {
   const rawOverride = req.headers?.['x-staff-override'] || req.body?.override_staff_session;
@@ -263,6 +301,7 @@ async function handleGet(req, res, id, staff) {
 
   const safeMember = memberRowFor(staff, member);
   const effectivePhotoUrl = resolveEffectiveMemberPhoto(linked_profile?.avatar_url, safeMember?.photo_url);
+  const managerThresholdMinutes = await lookupManualTimeThresholdMinutes(member.venue_id);
 
   // Best-effort earned rewards badge (only surfaced when configured & enabled).
   let earned_rewards = null;
@@ -300,6 +339,7 @@ async function handleGet(req, res, id, staff) {
       ...(earned_rewards ? { earned_rewards } : {}),
       linked_profile,
       receipts,
+      manager_threshold_minutes: managerThresholdMinutes,
     },
   });
 }
@@ -539,10 +579,15 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
   if (body.time_balance_delta !== undefined || body.reverse_receipt_id !== undefined) {
     const reverse = body.reverse_receipt_id !== undefined;
     const hasCardAction = body.card_action !== undefined && body.card_action !== null;
-    if (hasCardAction && body.card_action !== 'manual' && body.card_action !== 'manual_deduct') {
+    if (
+      hasCardAction
+      && body.card_action !== 'manual'
+      && body.card_action !== 'manual_add'
+      && body.card_action !== 'manual_deduct'
+    ) {
       return res.status(400).json({ success: false, error: 'Invalid Time Balance Adjustment' });
     }
-    const manualAdd = body.card_action === 'manual';
+    const manualAdd = body.card_action === 'manual' || body.card_action === 'manual_add';
     const manualDeduct = body.card_action === 'manual_deduct';
     const manual = manualAdd || manualDeduct;
     const delta = Number(body.time_balance_delta);
@@ -571,6 +616,15 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
         ((manual || reverse) && (!op || Object.keys(updates).length)) ||
         (op !== undefined && !uuid.test(op)) || hasNonStringReason || reason.length > 240 || updates.time_balance_minutes !== undefined) {
       return res.status(400).json({ success: false, error: 'Invalid Time Balance Adjustment' });
+    }
+    const thresholdMinutes = await lookupManualTimeThresholdMinutes(existingMember.venue_id);
+    if (!reverse && delta > 0 && Math.abs(delta) >= thresholdMinutes && !isManagerActor) {
+      return res.status(403).json({
+        success: false,
+        code: 'MANAGER_REQUIRED',
+        error: `Adjustments Of ${thresholdMinutes} Minutes Or More Require Manager PIN`,
+        manager_threshold_minutes: thresholdMinutes,
+      });
     }
     const defaultReason = reverse
       ? 'Card adjustment reversal'
@@ -611,6 +665,13 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
           )
           : (!reverse && delta !== 0 && nextMinutes !== null && nextMinutes === priorMinutes)
       );
+    const beforeMinutes = hasReceiptBounds ? returnedReceipt.before_minutes : priorMinutes;
+    const afterMinutes = hasReceiptBounds
+      ? returnedReceipt.after_minutes
+      : (nextMinutes !== null ? nextMinutes : (priorMinutes + (reverse ? 0 : delta)));
+    const appliedDeltaMinutes = afterMinutes - beforeMinutes;
+    const effectiveKind = returnedReceipt?.kind || (reverse ? 'reversal' : manual ? 'manual' : 'adjustment');
+    const highValue = Math.abs(reverse ? appliedDeltaMinutes : delta) >= thresholdMinutes;
     if (!replayed) {
       try {
         const { data: activeSessions, error: sessErr } = await getSupabase()
@@ -657,6 +718,44 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
       } catch (syncErr) {
         console.warn('[members/[id]] table sync notification warning:', syncErr?.message || syncErr);
       }
+
+      if (adjustedMember?.user_id) {
+        try {
+          const changeLabel = appliedDeltaMinutes > 0
+            ? `+${appliedDeltaMinutes}m`
+            : `${appliedDeltaMinutes}m`;
+          const notifTitle = reverse ? 'Card Time Adjustment Reversed' : 'Card Time Balance Updated';
+          const notifMessage = `Your Card Time Changed By ${changeLabel} (${formatHoursMinutes(beforeMinutes)} -> ${formatHoursMinutes(afterMinutes)}).`;
+          const { error: notifErr } = await getSupabase()
+            .from('commander_notifications')
+            .insert({
+              venue_id: existingMember.venue_id,
+              player_id: adjustedMember.user_id,
+              notification_type: 'custom',
+              channel: 'in_app',
+              title: notifTitle,
+              message: notifMessage,
+              status: 'sent',
+              sent_at: new Date().toISOString(),
+              metadata: {
+                sub_type: 'card_time_adjusted',
+                event_type: 'card_time_adjusted',
+                receipt_id: returnedReceipt?.id || null,
+                member_id: id,
+                delta_minutes: appliedDeltaMinutes,
+                before_minutes: beforeMinutes,
+                after_minutes: afterMinutes,
+                kind: effectiveKind,
+              },
+            })
+            .then((r) => r, () => ({ error: null }));
+          if (notifErr) {
+            console.warn('[members/[id]] linked player notification warning:', notifErr.message || notifErr);
+          }
+        } catch (notifEx) {
+          console.warn('[members/[id]] linked player notification error:', notifEx?.message || notifEx);
+        }
+      }
     }
     if (updates.user_id && String(updates.user_id) !== String(existingMember.user_id || '')) {
       const venueName = await lookupVenueName(existingMember.venue_id);
@@ -684,6 +783,8 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
         ...(adjustedLinkedProfile !== undefined ? { linked_profile: adjustedLinkedProfile } : {}),
         receipt: data.receipt,
         replayed,
+        high_value: highValue,
+        manager_threshold_minutes: thresholdMinutes,
       },
     });
   }

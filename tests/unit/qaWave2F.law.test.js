@@ -334,14 +334,15 @@ describe('D-14 .. D-19', () => {
   it('D-16 Enter adds a floor call category', () => {
     expect(read('pages/commander/settings.js')).toMatch(/e\.key === 'Enter'[\s\S]{0,80}addFloorCallType\(\)/);
   });
-  it('D-17 one PIN rule', () => {
-    expect(isSettableStaffPin('1234')).toBe(true);
+  it('D-17 one PIN rule (strictly 4 digits)', () => {
+    expect(isSettableStaffPin('4829')).toBe(true);
     expect(isSettableStaffPin('123456')).toBe(false);
-    expect(isEnterableStaffPin('123456')).toBe(true);
+    expect(isEnterableStaffPin('4829')).toBe(true);
+    expect(isEnterableStaffPin('123456')).toBe(false);
     expect(isEnterableStaffPin('123')).toBe(false);
     expect(read('pages/api/time-clock.js')).toMatch(/isEnterableStaffPin\(cleanPin\)/);
-    expect(read('pages/api/staff/index.js')).toMatch(/isSettableStaffPin\(cleanPin\)/);
-    expect(read('pages/api/staff/[id].js')).toMatch(/isSettableStaffPin\(cleanPin\)/);
+    expect(read('pages/api/staff/index.js')).toMatch(/validateNewStaffPin\(cleanPin\)/);
+    expect(read('pages/api/staff/[id].js')).toMatch(/validateNewStaffPin\(cleanPin\)/);
     const modal = read('src/components/commander/auth/LoginAuthModals.jsx');
     expect(modal).not.toMatch(/4-6/);
     expect(modal).toMatch(/STAFF_PIN_ENTRY_MESSAGE/);

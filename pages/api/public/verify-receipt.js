@@ -19,9 +19,12 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { verifyReceiptVerificationToken } from '../../../src/lib/commander/receiptVerification';
 import { publicAlias } from '../../../src/lib/commander/publicAlias';
+import { verifyStaffSession } from '../../../src/lib/commander/auth';
+import { CASHIER_VIEW_ROLES, hasRole } from '../../../src/lib/commander/roleGuard';
 
 const MISSING_TABLE_CODES = new Set(['42P01', 'PGRST205']);
 const VOIDED_STATUSES = new Set(['void', 'voided', 'rejected', 'cancelled', 'expired', 'denied']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function escapeRegExp(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -248,6 +251,158 @@ export default async function handler(req, res) {
       success: false,
       error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' },
     });
+  }
+
+  if (Object.prototype.hasOwnProperty.call(req.query || {}, 'card_time_receipt_id')) {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const staffAuth = await verifyStaffSession(req);
+    if (!staffAuth?.staff) {
+      return res.status(401).json({
+        success: false,
+        error: {
+          code: 'UNAUTHORIZED',
+          message: 'Staff Sign-In Required To Verify Card Time Receipts',
+        },
+      });
+    }
+    if (!hasRole(staffAuth.staff, CASHIER_VIEW_ROLES)) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'FORBIDDEN',
+          message: 'Authorized Desk Role Required To Verify Card Time Receipts',
+        },
+      });
+    }
+
+    const receiptId = firstQueryParam(req.query.card_time_receipt_id);
+    if (!UUID_RE.test(receiptId)) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'INVALID_RECEIPT_ID',
+          message: 'Enter A Valid Card Time Receipt ID',
+        },
+      });
+    }
+
+    try {
+      const supabase = getSupabase();
+      const venueId = staffAuth.staff.venue_id;
+      const { data: receiptRow, error: receiptErr } = await supabase
+        .from('commander_card_time_receipts')
+        .select('id, venue_id, member_id, member_number, before_minutes, after_minutes, actor_id, actor_name, reason, kind, reverses_id, created_at')
+        .eq('id', receiptId)
+        .eq('venue_id', venueId)
+        .maybeSingle();
+
+      if (receiptErr) {
+        console.warn('[public/verify-receipt] card time lookup error:', receiptErr.code || 'error');
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SERVER_ERROR', message: 'Could Not Verify Card Time Receipt' },
+        });
+      }
+
+      if (!receiptRow) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'Card Time Receipt Not Found' },
+        });
+      }
+
+      const [reversalRes, memberRes, venueRes] = await Promise.all([
+        supabase
+          .from('commander_card_time_receipts')
+          .select('id, actor_name, reason, created_at')
+          .eq('venue_id', venueId)
+          .eq('reverses_id', receiptRow.id)
+          .limit(1)
+          .maybeSingle(),
+        receiptRow.member_id
+          ? supabase
+              .from('commander_members')
+              .select('id, first_name, last_name, member_number')
+              .eq('id', receiptRow.member_id)
+              .eq('venue_id', venueId)
+              .maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+        supabase
+          .from('poker_venues')
+          .select('id, name')
+          .eq('id', venueId)
+          .maybeSingle(),
+      ]);
+
+      if (reversalRes.error) {
+        console.warn('[public/verify-receipt] reversal lookup warning:', reversalRes.error.message || reversalRes.error);
+      }
+      if (memberRes.error) {
+        console.warn('[public/verify-receipt] member lookup warning:', memberRes.error.message || memberRes.error);
+      }
+      if (venueRes.error) {
+        console.warn('[public/verify-receipt] venue lookup warning:', venueRes.error.message || venueRes.error);
+      }
+
+      const reversalRow = !reversalRes.error ? (reversalRes.data || null) : null;
+      const memberRow = !memberRes.error ? (memberRes.data || null) : null;
+      const venueName = venueRes.data?.name ? String(venueRes.data.name) : 'Poker Room';
+      const reversed = Boolean(reversalRow?.id);
+      const beforeMinutes = Number(receiptRow.before_minutes ?? 0);
+      const afterMinutes = Number(receiptRow.after_minutes ?? beforeMinutes);
+      const deltaMinutes = afterMinutes - beforeMinutes;
+      const memberName = [memberRow?.first_name, memberRow?.last_name]
+        .filter(Boolean)
+        .join(' ')
+        .trim() || 'Member';
+      const cardNumber = receiptRow.member_number || memberRow?.member_number || '--';
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          authentic: true,
+          type: 'card_time',
+          kind: 'card_time',
+          status: reversed ? 'reversed' : 'active',
+          reversed,
+          voided: reversed,
+          venue_name: venueName,
+          issued_at: receiptRow.created_at || null,
+          verified_at: new Date().toISOString(),
+          receipt: {
+            id: receiptRow.id,
+            member_id: receiptRow.member_id,
+            member_name: memberName,
+            member_number: cardNumber,
+            before_minutes: beforeMinutes,
+            after_minutes: afterMinutes,
+            delta_minutes: deltaMinutes,
+            reason: receiptRow.reason || 'Card Time Adjustment',
+            kind: receiptRow.kind || 'manual',
+            actor_name: receiptRow.actor_name || 'Staff',
+            reverses_id: receiptRow.reverses_id || null,
+            reversed_by_id: reversalRow?.id || null,
+            reversed_at: reversalRow?.created_at || null,
+            reversed_by_actor: reversalRow?.actor_name || null,
+            created_at: receiptRow.created_at || null,
+          },
+        },
+      });
+    } catch (err) {
+      try {
+        reportApiError(err, req);
+      } catch (_loggingErr) {
+        console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr);
+      }
+      console.warn('[API Error] public/verify-receipt card_time:', err?.code || 'error');
+      if (!res.headersSent) {
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SERVER_ERROR', message: 'Could Not Verify Card Time Receipt' },
+        });
+      }
+      return;
+    }
   }
 
   const rawToken = firstQueryParam(req.query.t || req.query.token);

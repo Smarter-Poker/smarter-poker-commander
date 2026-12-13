@@ -12,7 +12,7 @@ import { openPinGate, sendPinRefusal } from '../../src/lib/commander/pinGuessBud
 import { logAudit } from '../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
-import { businessDateKey, isDateKey } from '../../src/lib/commander/businessDate';
+import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 import { parseBreakMeta, encodeNotesWithBreak, computeNetHoursWorked } from './time-clock';
 import { releaseAllTableSeatsForVenue } from '../../src/lib/commander/tableSeatMirror';
@@ -70,6 +70,96 @@ function getSupabase() {
 }
 
 export const OPEN_GAME_STATUSES = ['running', 'breaking', 'waiting'];
+const DEFAULT_MANUAL_TIME_MANAGER_THRESHOLD_MINUTES = 240;
+
+function resolveCardTimePricingSettings(settingsRow) {
+  const rawRate = Number(settingsRow?.time_billing_rate);
+  const hourlyRate = Number.isFinite(rawRate) && rawRate > 0
+    ? Math.round((rawRate + Number.EPSILON) * 100) / 100
+    : null;
+  const tcConfig = settingsRow?.desk_customization?.tc_config;
+  const rawThreshold = settingsRow?.manual_time_manager_threshold_minutes
+    ?? tcConfig?.manual_time_manager_threshold_minutes
+    ?? settingsRow?.desk_customization?.manual_time_manager_threshold_minutes;
+  const parsedThreshold = Number(rawThreshold);
+  const managerThreshold = Number.isFinite(parsedThreshold) && parsedThreshold > 0
+    ? Math.round(parsedThreshold)
+    : DEFAULT_MANUAL_TIME_MANAGER_THRESHOLD_MINUTES;
+  return { hourlyRate, managerThreshold };
+}
+
+async function readBusinessDayCardTimeSummary(supabase, venueId, range, settingsRow) {
+  const { hourlyRate, managerThreshold } = resolveCardTimePricingSettings(settingsRow);
+  const rows = [];
+  if (range?.start && range?.end) {
+    try {
+      for (let offset = 0; offset < 10000; offset += 500) {
+        const res = await supabase
+          .from('commander_card_time_receipts')
+          .select('id, before_minutes, after_minutes, kind')
+          .eq('venue_id', venueId)
+          .in('kind', ['manual', 'reversal'])
+          .gte('created_at', range.start)
+          .lt('created_at', range.end)
+          .order('id', { ascending: true })
+          .range(offset, offset + 499)
+          .then((r) => r, () => ({ data: [], error: null }));
+        if (res?.error) {
+          console.warn('[close-day] card time adjustments lookup warning:', res.error.message || res.error);
+          break;
+        }
+        const page = Array.isArray(res?.data) ? res.data : [];
+        rows.push(...page);
+        if (page.length < 500) break;
+      }
+    } catch (err) {
+      console.warn('[close-day] card time adjustments summary warning:', err?.message || err);
+    }
+  }
+
+  let addedMinutes = 0;
+  let deductedMinutes = 0;
+  let reversedMinutes = 0;
+  let netMinutes = 0;
+  let reversalCount = 0;
+  let highValueCount = 0;
+
+  for (const row of rows) {
+    const beforeMin = Number(row.before_minutes) || 0;
+    const afterMin = Number(row.after_minutes) || 0;
+    const delta = afterMin - beforeMin;
+    netMinutes += delta;
+    if (Math.abs(delta) >= managerThreshold) {
+      highValueCount += 1;
+    }
+    if (row.kind === 'reversal') {
+      reversalCount += 1;
+      reversedMinutes += Math.abs(delta);
+    } else if (delta > 0) {
+      addedMinutes += delta;
+    } else if (delta < 0) {
+      deductedMinutes += Math.abs(delta);
+    }
+  }
+
+  const rawEstimate = hourlyRate > 0
+    ? Math.round(((netMinutes / 60) * hourlyRate) * 100) / 100
+    : null;
+  const estimatedValueNet = rawEstimate === null ? null : (Object.is(rawEstimate, -0) ? 0 : rawEstimate);
+
+  return {
+    count: rows.length,
+    added_minutes: addedMinutes,
+    deducted_minutes: deductedMinutes,
+    reversed_minutes: reversedMinutes,
+    net_minutes: netMinutes,
+    reversal_count: reversalCount,
+    high_value_count: highValueCount,
+    hourly_rate: hourlyRate,
+    manager_threshold_minutes: managerThreshold,
+    estimated_value_net: estimatedValueNet,
+  };
+}
 
 // Auth: GET requires any authenticated staff; POST requires manager/owner role.
 export default async function handler(req, res) {
@@ -1406,7 +1496,7 @@ async function listCloses(req, res, staff) {
         computeDayMoneySummary(supabase, venueId, targetDateKey, { timeZone, rolloverHour, includePromotions: true }),
         supabase
           .from('commander_venue_settings')
-          .select('room_open, desk_customization')
+          .select('*')
           .eq('venue_id', venueId)
           .maybeSingle(),
         supabase
@@ -1483,13 +1573,23 @@ async function listCloses(req, res, staff) {
         varianceThreshold: serverVarianceThreshold,
       });
 
+      const targetRange = businessDayRange(targetDateKey, timeZone, rolloverHour);
+      const cardTimeAdjustments = await readBusinessDayCardTimeSummary(
+        supabase,
+        venueId,
+        targetRange,
+        venueSettingsRes.data || null,
+      );
+
       payload.variance_threshold = serverVarianceThreshold;
       payload.reconciliation_preview = reconciliationPreview;
+      payload.card_time_adjustments = cardTimeAdjustments;
       payload.summary = {
         room_open: money.room_open,
         cage: money.cage,
         revenue: money.revenue,
         promotions: money.promotions,
+        card_time_adjustments: cardTimeAdjustments,
         ...(money.adjustments_net_delta !== undefined
           ? { adjustments_net_delta: money.adjustments_net_delta, manager_adjustments: money.manager_adjustments }
           : {}),

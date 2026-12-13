@@ -43,8 +43,10 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { redactErrorForLog } from '../../../src/lib/commander/logRedaction';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import {
-  VENUE_FAILURE_TIERS, KNOWN_CALLER_TIERS, pinBudgetFor, pinLockoutSeconds, recordPinFailure, pinWaitText,
+  VENUE_FAILURE_TIERS, KNOWN_CALLER_TIERS, pinBudgetFor, pinLockoutSeconds, recordPinFailureDetailed, pinWaitText,
 } from '../../../src/lib/commander/pinGuessBudget';
+import { isEnterableStaffPin, STAFF_PIN_SET_MESSAGE } from '../../../src/lib/commander/staffPinRules';
+import { sendVenuePush } from '../../../src/lib/commander/venuePush';
 
 let _supabase = null;
 function getSupabase() {
@@ -65,24 +67,31 @@ const MAX_PER_MINUTE = 5;
 const WINDOW_MINUTES = 1;
 const LOCKOUT_MINUTES = 5;
 
+// NAT-safe limits for enrolled terminals and signed staff sessions so a room
+// of 20 tablets sharing one venue Wi-Fi IP never trips each other's burst limit.
+const KNOWN_TERMINAL_MAX_PER_MINUTE = 15;
+const KNOWN_TERMINAL_LOCKOUT_MINUTES = 5;
+const KNOWN_IP_CEILING_MAX_PER_MINUTE = 60;
+const KNOWN_IP_CEILING_LOCKOUT_MINUTES = 2;
+
 const VENUE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
-function getKey(req, venueId) {
+function getClientIp(req) {
   const fwd = req.headers['x-forwarded-for'];
-  const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
-  return `${ip}:${venueId}`;
+  return fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
 }
 
 /** { ok: true } | { ok: false, retry, reason } | { unavailable: true } */
-async function checkRate(key) {
+async function checkRateBucket({ identifier, identifierType = 'ip', maxRequests, windowMinutes = WINDOW_MINUTES, lockoutMinutes }) {
   let data, error;
   try {
     ({ data, error } = await getSupabase().rpc('fn_rate_limit_hit', {
-      p_identifier: key,
+      p_identifier: identifier,
+      p_identifier_type: identifierType,
       p_endpoint: 'staff/verify-pin',
-      p_max_requests: MAX_PER_MINUTE,
-      p_window_minutes: WINDOW_MINUTES,
-      p_lockout_minutes: LOCKOUT_MINUTES,
+      p_max_requests: maxRequests,
+      p_window_minutes: windowMinutes,
+      p_lockout_minutes: lockoutMinutes,
     }));
   } catch (e) {
     error = e;
@@ -97,6 +106,38 @@ async function checkRate(key) {
   return { ok: true };
 }
 
+async function checkCallerBurstRate(req, venueId, caller) {
+  const ip = getClientIp(req);
+  const vid = String(venueId);
+  if (caller && (caller.kind === 'device' || caller.kind === 'staff')) {
+    const termKey = `term:${caller.kind}:${caller.id}:${vid}`;
+    const termCheck = await checkRateBucket({
+      identifier: termKey,
+      identifierType: 'ip',
+      maxRequests: KNOWN_TERMINAL_MAX_PER_MINUTE,
+      windowMinutes: WINDOW_MINUTES,
+      lockoutMinutes: KNOWN_TERMINAL_LOCKOUT_MINUTES,
+    });
+    if (termCheck.unavailable || !termCheck.ok) return termCheck;
+
+    return checkRateBucket({
+      identifier: `${ip}:known:${vid}`,
+      identifierType: 'ip',
+      maxRequests: KNOWN_IP_CEILING_MAX_PER_MINUTE,
+      windowMinutes: WINDOW_MINUTES,
+      lockoutMinutes: KNOWN_IP_CEILING_LOCKOUT_MINUTES,
+    });
+  }
+
+  return checkRateBucket({
+    identifier: `${ip}:${vid}`,
+    identifierType: 'ip',
+    maxRequests: MAX_PER_MINUTE,
+    windowMinutes: WINDOW_MINUTES,
+    lockoutMinutes: LOCKOUT_MINUTES,
+  });
+}
+
 // The failure budgets (venue-wide for callers this route cannot place, a
 // separate one per enrolled device or signed staff session) live in
 // src/lib/commander/pinGuessBudget.js since 2026-12-08, because every other
@@ -105,7 +146,7 @@ export { VENUE_FAILURE_TIERS, KNOWN_CALLER_TIERS };
 
 const budgetFor = pinBudgetFor;
 const lockoutSeconds = (budget) => pinLockoutSeconds(getSupabase(), budget, 'verify-pin');
-const recordFailure = (budget, venueId) => recordPinFailure(getSupabase(), budget, venueId, 'verify-pin');
+const recordFailure = (budget, venueId) => recordPinFailureDetailed(getSupabase(), budget, venueId, 'verify-pin');
 
 function pinDeviceCookieName(venueId) {
   return `cmd_pin_dev_${venueId}`;
@@ -200,8 +241,16 @@ export default async function handler(req, res) {
 
       // A venue id is a short token. Anything else cannot name a room and
       // gets the same answer as a wrong PIN, without creating counter rows.
-      if (!VENUE_ID_RE.test(String(venue_id)) || (!hasBadgeQr && String(pin_code).length > 32)) {
+      if (!VENUE_ID_RE.test(String(venue_id))) {
         return res.status(200).json(INVALID_ANSWER);
+      }
+
+      const cleanPin = !hasBadgeQr ? String(pin_code).trim() : '';
+      if (!hasBadgeQr && !isEnterableStaffPin(cleanPin)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: STAFF_PIN_SET_MESSAGE },
+        });
       }
 
       const caller = await classifyCaller(req, String(venue_id));
@@ -218,8 +267,7 @@ export default async function handler(req, res) {
       }
       const budget = budgetFor(caller, String(venue_id));
 
-      const key = getKey(req, venue_id);
-      const rl = await checkRate(key);
+      const rl = await checkCallerBurstRate(req, venue_id, caller);
       if (rl.unavailable) {
         if (caller.kind !== 'staff') return limiterDown(res);
       } else if (!rl.ok) {
@@ -275,7 +323,7 @@ export default async function handler(req, res) {
         // matches the hash and falls back to the legacy plaintext column for any
         // row not yet hashed, so no staff member can be locked out mid-migration.
         const { data: staffId, error: rpcError } = await getSupabase()
-          .rpc('fn_verify_staff_pin', { p_venue_id: String(venue_id), p_pin: String(pin_code) });
+          .rpc('fn_verify_staff_pin', { p_venue_id: String(venue_id), p_pin: cleanPin });
 
         dbError = rpcError || null;
 
@@ -304,10 +352,52 @@ export default async function handler(req, res) {
       }
 
       if (!staff) {
-        const counted = await recordFailure(budget, String(venue_id));
+        const failureResult = await recordFailure(budget, String(venue_id));
         // A failure that could not be counted is a free guess: refuse rather
         // than answer, for everyone except a verified staff session.
-        if (!counted && caller.kind !== 'staff') return limiterDown(res);
+        if (!failureResult.counted && caller.kind !== 'staff') return limiterDown(res);
+
+        // Escalation alert: when a failed attempt trips a Tier 2/3 lockout
+        // (or any lockout >= 5 minutes), write an immutable security audit log
+        // and nudge subscribed manager screens ('staff') to refresh PinLockoutBanner.
+        if (
+          failureResult.triggeredTiers.length > 0
+          && (failureResult.maxBlockedSeconds >= 300 || failureResult.maxTier >= 2)
+        ) {
+          try {
+            await logAction(
+              { action: 'pin_lockout_triggered', category: 'security' },
+              {
+                venueId: venue_id,
+                staffId: caller?.kind === 'staff' ? caller.id : null,
+                targetType: 'commander_rate_limits',
+                targetId: `venue:${venue_id}`,
+                targetName: caller.kind === 'unknown'
+                  ? 'Venue-Wide PIN Lockout'
+                  : (caller.kind === 'device' ? 'Enrolled Terminal' : 'Staff Session'),
+                metadata: {
+                  caller_kind: caller.kind,
+                  tier: failureResult.maxTier,
+                  blocked_seconds: failureResult.maxBlockedSeconds,
+                  endpoints: failureResult.triggeredTiers.map((t) => t.endpoint),
+                },
+                req,
+              },
+            );
+          } catch (auditErr) {
+            console.warn('[verify-pin] lockout audit log error:', auditErr?.message || auditErr);
+          }
+          const sbUrl = String(process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '');
+          const skipTestNetworkPush = Boolean(process.env.VITEST)
+            && !sendVenuePush?.mock
+            && /example\.(supabase\.co|invalid)/i.test(sbUrl);
+          if (!skipTestNetworkPush) {
+            try {
+              await sendVenuePush(Number(venue_id) || venue_id, ['staff']);
+            } catch { /* best-effort realtime nudge */ }
+          }
+        }
+
         return res.status(200).json(INVALID_ANSWER);
       }
 

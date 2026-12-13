@@ -405,33 +405,32 @@ describe('3. Badge QR callers (purpose: override) & useHighHandQrScan SUPERVISOR
 });
 
 describe('4. StaffPinModal & PinLockoutBanner hardening contracts', () => {
-  it('StaffPinModal supports variable 4-6 digit PINs by default, guards Enter on buttons, and renders Confirm PIN via SSR', () => {
+  it('StaffPinModal enforces strict 4-digit PINs, guards Enter on buttons, and renders Confirm PIN via SSR', () => {
     const src = readRepo('src/components/commander/shared/StaffPinModal.jsx');
-    expect(src).toContain('minPinLength = STAFF_PIN_ENTRY_MIN');
-    expect(src).toContain('maxPinLength = STAFF_PIN_ENTRY_MAX');
+    expect(src).toContain('STAFF_PIN_LENGTH = STAFF_PIN_ENTRY_MAX');
     expect(src).toContain('STAFF_PIN_ENTRY_MAX');
-    expect(src).toContain('Enter A ${effectiveMin} To ${effectiveMax} Digit Staff PIN');
+    expect(src).toContain('Enter A 4-Digit Staff PIN');
     expect(src).toContain('isContentEditable');
     expect(src).toContain("activeTag === 'BUTTON' || activeTag === 'A'");
     expect(src).not.toContain("e.key === 'Escape'");
     expect(src).toContain('disableEscape={verifying}');
 
-    // Default render (variable 4-6 digits) shows Confirm PIN button so 4-digit users submit explicitly and 5/6-digit users are never locked out
+    // Default render (strictly 4 digits) shows Confirm PIN button disabled until 4 digits entered
     const defaultHtml = renderToStaticMarkup(React.createElement(StaffPinModal, {
       open: true,
       venueId: 1996,
     }));
     expect(defaultHtml).toContain('Confirm PIN');
-    expect(defaultHtml).toContain('0 Of 4 To 6 Digits Entered');
+    expect(defaultHtml).toContain('0 Of 4 Digits Entered');
 
-    // Explicit fixed pinLength={4} keeps autoSubmit default (no Confirm PIN button)
-    const fixedHtml = renderToStaticMarkup(React.createElement(StaffPinModal, {
+    // Explicit autoSubmit={true} hides Confirm PIN button while preserving 4-digit dots
+    const autoHtml = renderToStaticMarkup(React.createElement(StaffPinModal, {
       open: true,
       venueId: 1996,
-      pinLength: 4,
+      autoSubmit: true,
     }));
-    expect(fixedHtml).not.toContain('Confirm PIN');
-    expect(fixedHtml).toContain('0 Of 4 Digits Entered');
+    expect(autoHtml).not.toContain('Confirm PIN');
+    expect(autoHtml).toContain('0 Of 4 Digits Entered');
   });
 
   it('PinLockoutBanner renders tier_label, syncs on focus/visibility/useCommanderSync, ticks countdown, and handles 404 clear cleanly', () => {

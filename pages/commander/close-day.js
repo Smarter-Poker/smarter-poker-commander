@@ -55,6 +55,11 @@ const StepLoadingFallback = () => (
   </div>
 );
 
+const CloseDayCardTimeCard = dynamic(
+  () => import('../../src/components/commander/close-day/CloseDayCardTimeCard'),
+  { ssr: false }
+);
+
 const CloseDayTokePoolCard = dynamic(
   () => import('../../src/components/commander/reports/CloseDayTokePoolCard'),
   { ssr: false }
@@ -129,6 +134,7 @@ export default function CloseDay() {
   const [dayStats, setDayStats] = useState({});
   const [cageStats, setCageStats] = useState({ promo_payout_cash: 0 });
   const [promotionsTieOut, setPromotionsTieOut] = useState(null);
+  const [cardTimeAdjustments, setCardTimeAdjustments] = useState(null);
   const [adjustmentsNetDelta, setAdjustmentsNetDelta] = useState(0);
   const [startingBankInput, setStartingBankInput] = useState('');
   const [actualCashCount, setActualCashCount] = useState('');
@@ -304,6 +310,8 @@ export default function CloseDay() {
         promo_payout_cash: asNumber(cage.promo_payout_cash, 0),
       });
       setPromotionsTieOut(liveSummary.promotions && typeof liveSummary.promotions === 'object' ? liveSummary.promotions : null);
+      const rawCardTime = liveSummary.card_time_adjustments || closePayload.card_time_adjustments || null;
+      setCardTimeAdjustments(rawCardTime && typeof rawCardTime === 'object' ? rawCardTime : null);
       setAdjustmentsNetDelta(asNumber(liveSummary.adjustments_net_delta ?? revenue.adjustments_net_delta, 0));
 
       setActiveTournaments(asArray(readiness.active_tournaments));
@@ -533,6 +541,7 @@ export default function CloseDay() {
             waitlist: waitlistCount, active_tournaments: activeTournaments.length, clocked_in_staff: clockedInStaff.length,
             open_floor_calls: openFloorCalls.length, pending_handoffs: pendingHandoffs.length,
             blind_count_mode: blindMode, blind_cosign_by: blindManagerCoSign?.name || null,
+            ...(cardTimeAdjustments ? { card_time_adjustments: cardTimeAdjustments } : {}),
           },
           totals: mergedTotals,
         }),
@@ -558,7 +567,7 @@ export default function CloseDay() {
     loadError, loading, checklistBlocking, pin, verifying, venueId, todayClose, dayStats, cageStats, expectedDrawer,
     parsedStartingBank, varianceReason, hasActualCash, parsedActualCash, cashVariance, notes, openTables.length,
     activeSessions.length, waitlistCount, activeTournaments.length, clockedInStaff.length, openFloorCalls.length,
-    pendingHandoffs.length, blindMode, blindManagerCoSign, fetchStatus,
+    pendingHandoffs.length, blindMode, blindManagerCoSign, cardTimeAdjustments, fetchStatus,
   ]);
 
   const handleSubmitAdjustment = async (e) => {
@@ -717,7 +726,7 @@ export default function CloseDay() {
     router, venueId, currencyRefresh, CurrencyReportsPanel, printZReport, printThermalZTape, lastClose, todayClose, blindMode,
     handleToggleBlindMode, blindSubmitted, cageStats, expectedDrawer, startingBankInput, setStartingBankInput,
     actualCashCount, setActualCashCount, hasActualCash, parsedActualCash, cashVariance, cageReconciliation,
-    varianceReason, setVarianceReason, dayStats, promotionsTieOut, digestPhone, setDigestPhone, sendingDigest,
+    varianceReason, setVarianceReason, dayStats, promotionsTieOut, cardTimeAdjustments, digestPhone, setDigestPhone, sendingDigest,
     digestPreview, handleDownloadQuickBooks, handleDownloadXero, handleSendOwnerDigest, notes, setNotes, setPin,
     setPinError, blindBlocked, varianceReasonMissing, blindPhysicalTotal, handleResetBlindCount, blindDenomCounts,
     adjustBlindDenom, setBlindDenomExact, handleSubmitBlindCount, blindResult, blindManagerCoSign,
@@ -770,6 +779,10 @@ export default function CloseDay() {
           {!loadError && step === 1 && <CloseDayStep1Tables ctx={stepCtx} />}
           {!loadError && step === 2 && <CloseDayStep2ZReport ctx={stepCtx} />}
           {!loadError && (step === 3 || step === 4) && <CloseDayStep3BlindCount ctx={stepCtx} />}
+
+          {!loadError && cardTimeAdjustments && (
+            <CloseDayCardTimeCard cardTimeAdjustments={cardTimeAdjustments} />
+          )}
 
           <CloseDayHistoryModal ctx={stepCtx} />
           {venueId && <CloseDayTokePoolCard venueId={venueId} />}

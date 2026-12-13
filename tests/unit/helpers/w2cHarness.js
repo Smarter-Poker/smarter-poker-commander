@@ -83,8 +83,27 @@ export function installPinLimiter(db) {
   const rows = new Map();
   const limiter = { rows, down: false, pinChecks: 0 };
   const k = (a) => `${a.p_identifier}|${a.p_identifier_type || 'ip'}|${a.p_endpoint}`;
+  const ALLOWED_IDENTIFIER_TYPES = new Set(['user', 'ip', 'api_key', 'venue']);
+  // Pre-existing non-PIN onboarding callers outside Phase 4 scope that assert
+  // legacy identifier_type strings in their own test suites; remove each entry
+  // once its owning onboarding PR updates them to schema-valid values.
+  const LEGACY_NON_PIN_IDENTIFIER_TYPE_ALLOWLIST = new Map([
+    ['commander/member-invite-sms:phone', 'phone'],
+    ['commander/member-invite-email:member', 'member'],
+  ]);
   db.rpcHandlers.fn_rate_limit_hit = (a) => {
     if (limiter.down) return { data: null, error: { message: 'limiter down' } };
+    const idType = a.p_identifier_type || 'ip';
+    const isLegacyAllowlisted = LEGACY_NON_PIN_IDENTIFIER_TYPE_ALLOWLIST.get(a.p_endpoint) === idType;
+    if (!ALLOWED_IDENTIFIER_TYPES.has(idType) && !isLegacyAllowlisted) {
+      return {
+        data: null,
+        error: {
+          code: '23514',
+          message: 'new row for relation "commander_rate_limits" violates check constraint "commander_rate_limits_identifier_type_check"',
+        },
+      };
+    }
     const now = Date.now();
     const r = rows.get(k(a)) || { count: 0, windowStart: now, windowMinutes: a.p_window_minutes, blockedUntil: 0 };
     rows.set(k(a), r);

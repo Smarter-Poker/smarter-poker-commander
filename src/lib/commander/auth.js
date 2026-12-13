@@ -24,6 +24,7 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
+import { OVERRIDE_TTL_MS } from '@smarter-poker/commander-shared/lib/commander/staffOverride';
 import { requireServiceRoleKey } from './serviceRoleKey';
 
 // Constants + pure helpers come from the shared package's client-safe module.
@@ -253,7 +254,8 @@ function canonicalSessionString(s) {
   const base = [s.id || '', s.user_id || '', s.venue_id ?? '', s.role || '', s.session_ts ?? ''].join('|');
   const platformClaim = s.sid ? `|sid:${s.sid}` : '';
   const receiptClaim = receiptAuthorizationClaim(s);
-  return `${base}${platformClaim}${receiptClaim ? `|receipt-auth:${receiptClaim}` : ''}`;
+  const overrideClaim = s.override === true ? '|ovr:1' : '';
+  return `${base}${platformClaim}${receiptClaim ? `|receipt-auth:${receiptClaim}` : ''}${overrideClaim}`;
 }
 
 /**
@@ -649,7 +651,7 @@ export async function verifyStaffSession(req) {
 
     const { data: staff, error: staffError } = await getAdminClient()
       .from('commander_staff')
-      .select('id, venue_id, role, is_active, linked_user_id, user_id, display_name, permissions')
+      .select('id, venue_id, role, is_active, linked_user_id, user_id, display_name, permissions, pin_updated_at')
       .eq('id', sessionData.id)
       .eq('is_active', true)
       .maybeSingle();
@@ -667,6 +669,30 @@ export async function verifyStaffSession(req) {
     // never be defeated by a row that lost its venue.
     if (staff.venue_id === undefined || staff.venue_id === null) {
       return { error: { status: 403, code: 'NO_VENUE', message: 'This Staff Account Is Not Assigned To A Venue' } };
+    }
+
+    // Phase 4: Immediately revoke PIN and override tokens minted before the
+    // staff member's latest PIN reset/rotation. Override sessions backdate
+    // session_ts by (PIN_SESSION_TTL_MS - OVERRIDE_TTL_MS) so TTL expires in
+    // OVERRIDE_TTL_MS; reconstruct the actual issuance timestamp for override
+    // tokens (signed via `|ovr:1` in canonicalSessionString).
+    if (staff.pin_updated_at) {
+      const pinUpdatedMs = new Date(staff.pin_updated_at).getTime();
+      const rawSessionTs = Number(sessionData.session_ts);
+      if (Number.isFinite(pinUpdatedMs) && Number.isFinite(rawSessionTs)) {
+        const effectiveIssuedAt = sessionData.override === true
+          ? rawSessionTs + PIN_SESSION_TTL_MS - OVERRIDE_TTL_MS
+          : rawSessionTs;
+        if (effectiveIssuedAt < pinUpdatedMs) {
+          return {
+            error: {
+              status: 401,
+              code: 'SESSION_EXPIRED',
+              message: 'Staff PIN Was Changed - Please Re-Enter Your PIN',
+            },
+          };
+        }
+      }
     }
 
     const receiptAuthorization = receiptAuthorizationClaim(sessionData);
