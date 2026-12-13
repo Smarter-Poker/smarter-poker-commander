@@ -395,8 +395,8 @@ describe('2. CR80 Member Portrait Printing, API Enrichment & Saved Toggle', () =
       includePhoto: true,
     });
     expect(cr80WithPhoto).toContain('size: 86mm 54mm');
-    expect(cr80WithPhoto).toContain('width: 29mm; height: 29mm');
-    expect(cr80WithPhoto).toContain('class="middle-with-photo"');
+    expect(cr80WithPhoto).toContain('width: 57vh; height: 57vh');
+    expect(cr80WithPhoto).toContain('class="flank-right-stack"');
     expect(cr80WithPhoto).toContain(`<img class="member-portrait" src="${SAFE_PORTRAIT_DATA}" alt="" />`);
     expect(cr80WithPhoto).not.toMatch(/box-shadow|text-shadow|linear-gradient|radial-gradient/i);
 
@@ -429,9 +429,9 @@ describe('2. CR80 Member Portrait Printing, API Enrichment & Saved Toggle', () =
       cr80WithPhoto,
       'Jane Doe',
     );
-    expect(combined).toContain('.enroll-card-page .middle-with-photo');
+    expect(combined).toContain('.enroll-card-page .flank-right-stack');
     expect(combined).toContain('.enroll-card-page .member-portrait');
-    expect(combined).toContain('min-height: 54mm');
+    expect(combined).not.toContain('size: 86mm 54mm');
   });
 
   it('autoPrintMemberCard preserves exact print_station return shape and GET /api/members/card returns effective_photo_url', async () => {
