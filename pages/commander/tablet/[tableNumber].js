@@ -2217,7 +2217,7 @@ export default function TabletDisplay() {
                                 {/* Center info + High Hand & Waitlist Pills */}
                                 <div className="ca-seat-center" style={{
                                     position: 'absolute', top: '48%', left: '50%',
-                                    transform: 'translate(-50%, -50%)', zIndex: 5, textAlign: 'center'
+                                    transform: 'translate(-50%, -50%)', zIndex: 1, pointerEvents: 'none', textAlign: 'center'
                                 }}>
                                     <div style={{ fontSize: sp(14, 9), fontWeight: 600, color: 'rgba(255,255,255,0.55)', textTransform: 'uppercase', letterSpacing: 2, marginBottom: 6 }}>
                                         {venueName || 'Poker Room'} · Table {tableNum}
@@ -2392,7 +2392,7 @@ export default function TabletDisplay() {
                                             }}
                                             style={{
                                             position: 'absolute', top: pos.top, left: pos.left,
-                                            transform: badgeTransform, zIndex: 2,
+                                            transform: badgeTransform, zIndex: 6,
                                             display: 'flex', flexDirection: badgeDirection, alignItems: 'center', gap: sp(10, 3),
                                             background: (isExpired || seatAwayExpired)
                                                 ? 'rgba(239,68,68,0.18)'
