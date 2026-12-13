@@ -1,0 +1,114 @@
+import { useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Edit2, Layers, Play, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { SatinButton, SatinPanel } from '../shared/Satin';
+import { GAME_VARIANTS, TEMPLATE_CATEGORIES, TOURNAMENT_TYPES, formatChips } from './tournamentTemplates';
+import { cardArt, cardFormat, cardGame, cardTitle, matchingTemplates } from './templateCatalog';
+import { normalizeStructure } from '../../../lib/commander/structureValidation';
+import styles from './TemplateGallery.module.css';
+
+const PAGE_SIZE = 4;
+const ASSETS = (process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '') + '/images/commander/template-gallery/';
+
+function Card({ template, venue, onLaunch, onEdit, onDelete }) {
+    const title = cardTitle(template);
+    const levels = normalizeStructure(template.blind_structure).filter(row => row && !row.is_break);
+    const durations = levels.map(l => Number(l.duration)).filter(n => n > 0);
+    const min = Math.min(...durations);
+    const max = Math.max(...durations);
+    const stack = Number(template.starting_chips);
+    const opening = Number(levels[0]?.big_blind);
+    const stats = [
+        ['Stack', stack ? formatChips(stack) : 'N/A'],
+        ['Depth', opening > 0 && stack ? Math.round(stack / opening) + ' BB' : 'N/A'],
+        ['Level Time', durations.length ? (min === max ? min : min + '–' + max) + ' Min' : 'N/A'],
+    ];
+    return <article aria-label={title} className={styles.frame}>
+        <SatinPanel className={styles.card}>
+            <div className={styles.scene}>
+                <img src={ASSETS + cardArt(template) + '.webp'} alt="" decoding="async" width="880" height="440" />
+                <div className={styles.copy}>
+                    <div className={styles.game}>{cardGame(template)}</div>
+                    <h2 className={title.length > 23 ? styles.longTitle : undefined}>{title}</h2>
+                    <div className={styles.format}>{cardFormat(template)}</div>
+                </div>
+            </div>
+            <dl className={styles.stats}>
+                {stats.map(([label, value]) => <div key={label}>
+                    <dt>{label}</dt><dd>{value}</dd>
+                </div>)}
+            </dl>
+            <div className={styles.actions}>
+                <SatinButton variant="primary" onClick={() => onLaunch(template)}>
+                    <Play aria-hidden="true" />Launch Event
+                </SatinButton>
+                <SatinButton onClick={() => onEdit(template, false)}>
+                    {venue ? <Edit2 aria-hidden="true" /> : <SlidersHorizontal aria-hidden="true" />}
+                    {venue ? 'Edit' : 'Customize'}
+                </SatinButton>
+                <SatinButton onClick={() => onEdit(template, true)}><Layers aria-hidden="true" />Levels</SatinButton>
+                {venue && <SatinButton variant="danger" aria-label={'Delete ' + title} onClick={() => onDelete(template)}>
+                    <Trash2 aria-hidden="true" />
+                </SatinButton>}
+            </div>
+        </SatinPanel>
+    </article>;
+}
+
+export default function TemplateGallery({ templates, venue, ...actions }) {
+    const [query, setQuery] = useState('');
+    const [game, setGame] = useState('all');
+    const [format, setFormat] = useState('all');
+    const [position, setPosition] = useState(1);
+    const firstCard = useRef(null);
+    const filtered = matchingTemplates(templates, query, game, format);
+    const total = Math.ceil(filtered.length / PAGE_SIZE);
+    const page = Math.min(position, total || 1);
+    const visible = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+    const formats = venue ? [
+        { id: 'all', label: 'All Formats' }, { id: 'multiday', label: 'Multi-Day / Multi-Flight' },
+        ...TOURNAMENT_TYPES.map(t => ({ id: t.value, label: t.label })),
+    ] : TEMPLATE_CATEGORIES;
+    const pages = Array.from({ length: total }, (_, i) => i + 1)
+        .filter(n => n === 1 || n === total || Math.abs(n - page) <= 1 || (page === 1 && n === 3) || (page === total && n === total - 2));
+
+    function go(n) {
+        setPosition(n);
+        firstCard.current?.focus({ preventScroll: true });
+        firstCard.current?.scrollIntoView({ block: 'start' });
+    }
+
+    return <section aria-label={venue ? 'Saved Venue Templates' : 'Template Library'}>
+        <div className={styles.filters}>
+            <label className={styles.search}>
+                <Search size={19} aria-hidden="true" />
+                <input type="search" placeholder="Search Templates" aria-label="Search Templates" value={query}
+                    onChange={e => { setQuery(e.target.value); setPosition(1); }} />
+            </label>
+            <select aria-label="Game" value={game} onChange={e => { setGame(e.target.value); setPosition(1); }}>
+                <option value="all">All Games</option>
+                {GAME_VARIANTS.map(g => <option key={g.value} value={g.value}>{g.label.replace('-or-', '-Or-')}</option>)}
+            </select>
+            <select aria-label="Format" value={format} onChange={e => { setFormat(e.target.value); setPosition(1); }}>
+                {formats.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
+            </select>
+        </div>
+        <div role="status" className="sr-only">{filtered.length} Templates, Page {page} Of {total || 1}</div>
+        {visible.length ? <div ref={firstCard} tabIndex={-1} className={styles.grid}>
+            {visible.map(t => <Card key={t.id} template={t} venue={venue} {...actions} />)}
+        </div> : <SatinPanel className="p-6 text-center space-y-3">
+            {!templates.length ? <p>Choose New Template Or Customize A Library Template To Get Started.</p> : <>
+                <p>No Templates Match These Filters.</p>
+                <SatinButton onClick={() => { setQuery(''); setGame('all'); setFormat('all'); setPosition(1); }}>Clear Filters</SatinButton>
+            </>}
+        </SatinPanel>}
+        {total > 1 && <nav className={styles.pager} aria-label="Template Pages">
+            <SatinButton aria-label="Previous Page" disabled={page === 1} onClick={() => go(page - 1)}><ChevronLeft /></SatinButton>
+            {pages.map((n, i) => <span key={n}>
+                {n > pages[i - 1] + 1 && <span aria-hidden="true">…</span>}
+                <SatinButton variant={page === n ? 'primary' : 'ghost'} aria-label={'Page ' + n}
+                    aria-current={page === n ? 'page' : undefined} onClick={() => go(n)}>{n}</SatinButton>
+            </span>)}
+            <SatinButton aria-label="Next Page" disabled={page === total} onClick={() => go(page + 1)}><ChevronRight /></SatinButton>
+        </nav>}
+    </section>;
+}

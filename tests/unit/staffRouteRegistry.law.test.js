@@ -122,7 +122,6 @@ describe('popup registry', () => {
     'pages/commander/td/[tournamentId]/clock.js': 2,
     'pages/commander/td/[tournamentId]/index.js': 6,
     'pages/commander/time-billing.js': 1,
-    'pages/commander/tournament-settings.js': 1,
   };
 
   it('no page under pages/commander/** adds an unregistered fixed inset-0 modal backdrop missing role="dialog" / SatinDialog', () => {
