@@ -146,7 +146,13 @@ export default async function handler(req, res) {
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const reason = String(body.reason || 'Lost Or Damaged Card Replacement').trim().slice(0, 160);
-    const oldQr = existing.qr_code || null;
+    const oldQr = existing.qr_code ? String(existing.qr_code).trim() : null;
+    const existingPrev = Array.isArray(existing.previous_qr_codes) ? existing.previous_qr_codes : [];
+    const nextPrev = oldQr && !existingPrev.some((code) => String(code || '').toLowerCase() === oldQr.toLowerCase())
+      ? [...existingPrev, oldQr].slice(-25)
+      : existingPrev;
+    const nextVersion = Math.max(1, Number(existing.card_version) || 1) + 1;
+    const actorStaffId = staff.id && UUID_RE.test(String(staff.id)) ? String(staff.id) : null;
 
     // Generate collision-free replacement QR token
     let newQr = null;
@@ -159,7 +165,8 @@ export default async function handler(req, res) {
         .ilike('qr_code', candidate)
         .maybeSingle();
       if (dupeErr) throw dupeErr;
-      if (!dupe && candidate.toLowerCase() !== String(oldQr || '').toLowerCase()) {
+      const matchesPrev = nextPrev.some((code) => String(code || '').toLowerCase() === candidate.toLowerCase());
+      if (!dupe && !matchesPrev && candidate.toLowerCase() !== String(oldQr || '').toLowerCase()) {
         newQr = candidate;
         break;
       }
@@ -171,22 +178,37 @@ export default async function handler(req, res) {
     const nowIso = new Date().toISOString();
     const updatedNotes = appendRevokedQrTag(existing.notes, oldQr);
 
-    let updateQuery = supabase
-      .from('commander_members')
-      .update({
-        qr_code: newQr,
-        notes: updatedNotes,
-        updated_at: nowIso,
-        last_edited_at: nowIso,
-        last_edited_by: staff.display_name || staff.email || 'Staff',
-        last_edited_by_staff_id: staff.id || null,
-      })
-      .eq('id', existing.id)
-      .eq('venue_id', existing.venue_id);
-    // Optimistic lock on qr_code prevents concurrent card rotations from dropping a revoked QR tag
-    updateQuery = oldQr ? updateQuery.eq('qr_code', oldQr) : updateQuery.is('qr_code', null);
+    const baseUpdate = {
+      qr_code: newQr,
+      notes: updatedNotes,
+      updated_at: nowIso,
+      last_edited_at: nowIso,
+      last_edited_by: staff.display_name || staff.email || 'Staff',
+      last_edited_by_staff_id: actorStaffId,
+    };
 
-    const { data: updated, error: updateErr } = await updateQuery.select('*').maybeSingle();
+    const runRotateUpdate = async (fields) => {
+      let query = supabase
+        .from('commander_members')
+        .update(fields)
+        .eq('id', existing.id)
+        .eq('venue_id', existing.venue_id);
+      // Optimistic lock on qr_code prevents concurrent card rotations from dropping a revoked QR tag
+      query = oldQr ? query.eq('qr_code', oldQr) : query.is('qr_code', null);
+      return query.select('*').maybeSingle();
+    };
+
+    let { data: updated, error: updateErr } = await runRotateUpdate({
+      ...baseUpdate,
+      previous_qr_codes: nextPrev,
+      card_version: nextVersion,
+    });
+
+    if (updateErr && String(updateErr.code || '') === '42703') {
+      const retry = await runRotateUpdate(baseUpdate);
+      updated = retry.data;
+      updateErr = retry.error;
+    }
 
     if (updateErr) throw updateErr;
     if (!updated) {
@@ -204,12 +226,13 @@ export default async function handler(req, res) {
         event_type: 'qr_card_revoked',
         message: `Replaced Lost Card For ${fullName}`,
         detail: reason,
-        actor_id: staff.id || null,
+        actor_id: actorStaffId,
         actor_name: staff.display_name || staff.email || 'Staff',
         member_id: updated.id,
         metadata: {
           revoked_qr: oldQr,
           new_qr: newQr,
+          card_version: updated.card_version ?? nextVersion,
           reason,
         },
       });
@@ -249,6 +272,7 @@ export default async function handler(req, res) {
         member: safeUpdated,
         revoked_qr: oldQr,
         new_qr: newQr,
+        card_version: updated.card_version ?? nextVersion,
       },
     });
   } catch (err) {

@@ -71,7 +71,7 @@ export default async function handler(req, res) {
     const liveVersion = Math.max(1, Number(member.card_version) || 1);
     const liveStatus = String(member.membership_status || 'active').trim().toLowerCase();
     const isReplaced = liveVersion !== verified.cardVersion;
-    const isBlocked = liveStatus === 'banned' || liveStatus === 'suspended';
+    const isBlocked = liveStatus === 'banned' || liveStatus === 'suspended' || liveStatus === 'self_excluded';
 
     const { data: settingsRow, error: settingsErr } = await sb
       .from('commander_venue_settings')

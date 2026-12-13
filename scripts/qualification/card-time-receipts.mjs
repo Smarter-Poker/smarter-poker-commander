@@ -31,14 +31,20 @@ try {
   started = true;
   await sql('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPassRLS;');
   await sql(`create table commander_members(id uuid primary key, venue_id integer, member_number text, time_balance_minutes integer,
-    last_edited_by_staff_id uuid,last_edited_by text,last_edited_at timestamptz,updated_at timestamptz,notes text);
-    insert into commander_members values ('${member}',1,'CARD-A',0),('${other}',2,'CARD-A',0);`);
+    last_edited_by_staff_id uuid,last_edited_by text,last_edited_at timestamptz,updated_at timestamptz,notes text,user_id uuid);
+    insert into commander_members(id, venue_id, member_number, time_balance_minutes) values ('${member}',1,'CARD-A',0),('${other}',2,'CARD-A',0);`);
   const migration = await readFile(new URL('../../supabase/migrations/20261211001000_commander_card_time_receipts.sql',import.meta.url),'utf8');
   await sql(migration);
+  const replayedMigration = await readFile(new URL('../../supabase/migrations/20261213160000_commander_adjust_card_minutes_replayed_and_user_id.sql',import.meta.url),'utf8');
+  await sql(replayedMigration);
   const op = randomUUID();
-  const first = await Promise.all([sql(apply(op)), sql(apply(op))]);
-  const receipt = JSON.parse(first[0]).receipt;
-  assert.deepEqual(receipt,JSON.parse(first[1]).receipt);
+  const first = (await Promise.all([sql(apply(op)), sql(apply(op))])).map(JSON.parse);
+  const receipt = first[0].receipt;
+  assert.deepEqual(receipt,first[1].receipt);
+  assert.deepEqual(first.map(x => x.replayed).sort(),[false,true]);
+  const retry = JSON.parse(await sql(apply(op)));
+  assert.equal(retry.replayed,true);
+  assert.deepEqual(retry.receipt,receipt);
   assert.equal(receipt.before_minutes,0);
   assert.equal(receipt.after_minutes,30);
   assert.equal(receipt.actor_id,actor);
@@ -59,7 +65,15 @@ try {
   await assert.rejects(sql(`set role authenticated; ${apply(randomUUID())}`), /permission denied/);
   await assert.rejects(sql('set role service_role; delete from commander_card_time_receipts'), /permission denied/);
   assert.equal(await sql(`select count(*) from commander_card_time_receipts where venue_id=2`),'0');
-  console.log('Card receipt database checks passed: retry, conflicting key, concurrent grants, scoped reversal, concurrent reversal, paid-sale reversal refusal, spent minutes, system audit and permissions.');
+  const linkedUser = randomUUID();
+  const linkedRes = JSON.parse(await sql(
+    `select public.commander_adjust_card_minutes(1,'${member}',5,'${JSON.stringify({ user_id: linkedUser })}','${actor}','Floor','adjustment','Link player account','${randomUUID()}',null)`
+  ));
+  assert.equal(linkedRes.replayed,false);
+  assert.equal(linkedRes.member.user_id,linkedUser);
+  assert.equal(linkedRes.member.time_balance_minutes,10);
+  assert.equal(await sql(`select user_id from commander_members where id='${member}'`),linkedUser);
+  console.log('Card receipt database checks passed: retry, replayed flag, user_id allowlist, conflicting key, concurrent grants, scoped reversal, concurrent reversal, paid-sale reversal refusal, spent minutes, system audit and permissions.');
   await qualifyPrepaidSettlement(sql,{member,other,actor});
   await qualifyMembershipSettlement(sql,{member,other,actor});
   await qualifyMemberVisits(sql,member);

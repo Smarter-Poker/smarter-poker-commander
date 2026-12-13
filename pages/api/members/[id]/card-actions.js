@@ -13,6 +13,7 @@
  */
 import crypto from 'node:crypto';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
+import * as commanderAuth from '../../../../src/lib/commander/auth';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { hasRole, MANAGER_ROLES } from '../../../../src/lib/commander/roleGuard';
@@ -22,6 +23,49 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { logAudit } from '../../../../src/lib/commander/audit';
+import { checkMemberScanEligibility } from '../../../../src/lib/commander/memberQrLookup';
+
+const MAX_REVOKED_TAGS = 12;
+
+async function resolveVerifiedActor(req, terminalStaff) {
+  const rawOverride = req.headers?.['x-staff-override'] || req.body?.override_staff_session;
+  if (!rawOverride) return { staff: terminalStaff, overrideUsed: false };
+  if (typeof commanderAuth.verifyStaffSession !== 'function') {
+    return { error: { status: 403, message: 'Staff Override Verification Unavailable' } };
+  }
+  const serialized = typeof rawOverride === 'string' ? rawOverride : JSON.stringify(rawOverride);
+  const verified = await commanderAuth.verifyStaffSession({ headers: { 'x-staff-session': serialized } });
+  if (!verified?.staff) {
+    return { error: { status: 403, message: 'Invalid Or Expired Staff Override Session' } };
+  }
+  if (
+    terminalStaff &&
+    terminalStaff !== true &&
+    terminalStaff.venue_id !== undefined &&
+    terminalStaff.venue_id !== null &&
+    String(verified.staff.venue_id) !== String(terminalStaff.venue_id)
+  ) {
+    return { error: { status: 403, message: 'Override Staff Is Not Authorized For This Venue' } };
+  }
+  return { staff: verified.staff, overrideUsed: true };
+}
+
+function appendRevokedQrTag(existingNotes, oldQr) {
+  const base = String(existingNotes || '').trim();
+  const cleanOld = String(oldQr || '').replace(/[\[\]\s\x00-\x1F]+/g, '').trim();
+  if (!cleanOld) return base || null;
+  const tag = `[REVOKED_QR:${cleanOld}]`;
+  if (base.toLowerCase().includes(tag.toLowerCase())) {
+    return base;
+  }
+  const existingRevoked = base.match(/\[REVOKED_QR:[^\]]+\]/gi) || [];
+  let trimmedBase = base;
+  if (existingRevoked.length >= MAX_REVOKED_TAGS) {
+    const oldest = existingRevoked[0];
+    trimmedBase = trimmedBase.replace(oldest, '').replace(/\s{2,}/g, ' ').trim();
+  }
+  return trimmedBase ? `${trimmedBase} ${tag}` : tag;
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -152,8 +196,14 @@ export default async function handler(req, res) {
       });
     }
 
-    // action === 'rotate_qr' (Manager / Owner only)
-    if (!hasRole(staff, MANAGER_ROLES)) {
+    // action === 'rotate_qr' (Manager / Owner only, supporting signed x-staff-override / override_staff_session)
+    const actor = await resolveVerifiedActor(req, staff);
+    if (actor.error) {
+      return res.status(actor.error.status).json({ success: false, error: actor.error.message });
+    }
+    const actorStaff = actor.staff;
+
+    if (!hasRole(actorStaff, MANAGER_ROLES)) {
       return res.status(403).json({
         success: false,
         code: 'MANAGER_REQUIRED',
@@ -161,41 +211,67 @@ export default async function handler(req, res) {
       });
     }
 
+    if (
+      String(member.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:') ||
+      (String(member.first_name || '') === 'REDACTED' && String(member.last_name || '') === 'ERASURE')
+    ) {
+      return res.status(409).json({
+        success: false,
+        code: 'ALREADY_ERASED',
+        error: 'Cannot Rotate Card For An Erased Member Record',
+      });
+    }
+
+    const elig = await checkMemberScanEligibility(sb, { member, venueId: member.venue_id });
+    if (!elig.ok && (elig.status === 503 || elig.code === 'MEMBER_BANNED' || elig.code === 'SELF_EXCLUDED')) {
+      return res.status(elig.status).json({
+        success: false,
+        code: elig.code,
+        error: elig.status === 503
+          ? elig.error
+          : `Cannot Issue Replacement Card: ${elig.error}`,
+      });
+    }
+
     const oldQr = String(member.qr_code || '').trim();
     const existingPrev = Array.isArray(member.previous_qr_codes) ? member.previous_qr_codes : [];
-    const nextPrev = oldQr && !existingPrev.includes(oldQr)
+    const nextPrev = oldQr && !existingPrev.some((code) => String(code || '').toLowerCase() === oldQr.toLowerCase())
       ? [...existingPrev, oldQr].slice(-25)
       : existingPrev;
 
     let newQr = generateVenueScopedQrCode(member.venue_id);
-    if (newQr === oldQr || nextPrev.includes(newQr)) {
+    if (newQr.toLowerCase() === oldQr.toLowerCase() || nextPrev.some((c) => String(c || '').toLowerCase() === newQr.toLowerCase())) {
       newQr = generateVenueScopedQrCode(member.venue_id);
     }
 
     const nextVersion = Math.max(1, Number(member.card_version) || 1) + 1;
     const cleanReason = String(reason || 'Lost or damaged physical card').trim().slice(0, 200);
+    const updatedNotes = appendRevokedQrTag(member.notes, oldQr || null);
 
-    let { data: rotated, error: rotErr } = await sb
-      .from('commander_members')
-      .update({
-        qr_code: newQr,
-        previous_qr_codes: nextPrev,
-        card_version: nextVersion,
-        updated_at: nowIso,
-      })
-      .eq('id', member.id)
-      .eq('venue_id', member.venue_id)
-      .select('*')
-      .maybeSingle();
+    const runRotateUpdate = async (fields) => {
+      let query = sb
+        .from('commander_members')
+        .update(fields)
+        .eq('id', member.id)
+        .eq('venue_id', member.venue_id);
+      query = oldQr ? query.eq('qr_code', oldQr) : query.is('qr_code', null);
+      return query.select('*').maybeSingle();
+    };
+
+    let { data: rotated, error: rotErr } = await runRotateUpdate({
+      qr_code: newQr,
+      previous_qr_codes: nextPrev,
+      card_version: nextVersion,
+      notes: updatedNotes,
+      updated_at: nowIso,
+    });
 
     if (rotErr && String(rotErr.code || '') === '42703') {
-      const retry = await sb
-        .from('commander_members')
-        .update({ qr_code: newQr, updated_at: nowIso })
-        .eq('id', member.id)
-        .eq('venue_id', member.venue_id)
-        .select('*')
-        .maybeSingle();
+      const retry = await runRotateUpdate({
+        qr_code: newQr,
+        notes: updatedNotes,
+        updated_at: nowIso,
+      });
       rotated = retry.data;
       rotErr = retry.error;
     }
@@ -204,12 +280,19 @@ export default async function handler(req, res) {
       noteWrite({ error: rotErr }, 'members/card-actions:rotate_qr');
       return res.status(500).json({ success: false, error: 'Failed To Rotate Member QR Code' });
     }
+    if (!rotated) {
+      return res.status(409).json({
+        success: false,
+        code: 'CONCURRENT_ROTATION',
+        error: 'Card Was Already Rotated By Another Terminal. Please Reload And Verify.',
+      });
+    }
     noteWrite({ data: rotated, error: null }, 'members/card-actions:rotate_qr');
 
     await logAudit({
       venue_id: member.venue_id,
-      staff_id: staff.id || null,
-      actor_name: staff.display_name || staff.name || staff.role || 'Manager',
+      staff_id: actorStaff.id || null,
+      actor_name: actorStaff.display_name || actorStaff.name || actorStaff.role || 'Manager',
       action: 'member_card_rotated',
       action_category: 'member',
       target_type: 'member',
