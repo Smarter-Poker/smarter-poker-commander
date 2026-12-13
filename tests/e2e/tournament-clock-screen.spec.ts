@@ -101,6 +101,35 @@ test('premium clock keeps translated labels after the material and bilingual int
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test('director controls share the right header column without moving the venue or tournament title', async ({ page, context, baseURL }) => {
+  const { writes } = await screens(context, baseURL);
+  await page.setViewportSize({ width: 960, height: 540 });
+  await page.goto('/commander/tournaments/' + a + '/clock-display?venue_id=990001');
+  const title = page.getByRole('heading', { name: 'Thursday Open', exact: true });
+  const header = page.locator('header').filter({ has: title });
+  const logo = header.getByRole('img', { name: 'Screen Test Room Logo' });
+  const pause = header.getByRole('button', { name: 'Pause Clock', exact: true });
+  const label = header.getByText('Tournament Clock', { exact: true });
+  await expect(logo).toBeVisible();
+  await expect(pause).toBeVisible();
+  await expect(label).toBeVisible();
+  const box = (locator: typeof title) => locator.boundingBox().then(result => {
+    if (!result) throw new Error('Expected a visible clock header element');
+    return result;
+  });
+  const [headerBox, titleBox, logoBox, pauseBox, labelBox] = await Promise.all([header, title, logo, pause, label].map(box));
+  expect(logoBox.x).toBeLessThan(titleBox.x);
+  expect(Math.abs(titleBox.x + titleBox.width / 2 - (headerBox.x + headerBox.width / 2))).toBeLessThan(2);
+  expect(pauseBox.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width);
+  expect(labelBox.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width);
+  expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(headerBox.x + headerBox.width);
+
+  await page.goto('/commander/tournaments/' + a + '/clock-display?device_id=rail-tv&venue_id=990001');
+  await expect(page.getByRole('timer')).toBeVisible();
+  await expect(page.locator('[data-clock-staff-controls]')).toHaveCount(0);
+  expect(writes.filter(path => path.endsWith('/clock'))).toEqual([]);
+});
+
 test('a selected event and saved preset render the level and scheduled break without clock writes', async ({ page, context, baseURL }) => {
   const { writes } = await screens(context, baseURL);
   await page.goto('/commander/clock-setup');

@@ -14,7 +14,8 @@
 .identity svg, .identity img { width: 3.1cqw; height: 3.1cqw; object-fit: contain; flex: none; color: #dce8f5; filter: drop-shadow(0 1px 1px #000); }
 .identity > span { border-left: 1px solid #b8c5d4; padding-left: .4em; }
 .eventTitle { flex: 1; min-width: 0; margin: 0; text-align: center; font-size: 2.85cqw; line-height: 1.1; font-weight: 850; overflow-wrap: anywhere; }
-.screenLabel { justify-self: end; padding-inline-start: .8em; font-size: 1.75cqw; color: var(--clock-text); border-left: 1px solid #7f97b0; }
+.headerRight { min-width: 0; display: flex; flex-direction: column; align-items: flex-end; gap: .25cqw; }
+.screenLabel { padding-inline-start: .8em; font-size: 1.75cqw; color: var(--clock-text); border-left: 1px solid #7f97b0; }
 .main { flex: 1; min-height: 0; display: grid; grid-template-columns: 24.5% minmax(0, 1fr) 26%; gap: .75%; padding: .42% .95%; }
 .stats, .right { display: flex; flex-direction: column; gap: 1.35%; min-width: 0; min-height: 0; }
 .stat, .timeFrame, .blindsFrame, .compact, .payouts, .leaders, .qr { border: 2px solid transparent; border-radius: 9px;

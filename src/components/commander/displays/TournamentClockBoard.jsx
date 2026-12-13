@@ -17,11 +17,13 @@ export function ClockDisplayHeader({ venueName, title, logo, fallbackLogo, tr = 
   return <header className={styles.header}>
     <div className={styles.identity}><VenueBrandMark logo={logo} fallbackLogo={fallbackLogo} name={venueName || 'Club Commander'} /><span>{venueName || 'Club Commander'}</span></div>
     <div role="heading" aria-level={2} className={styles.eventTitle}>{title || tr('Tournament')}</div>
-    {controls}
-    <span className={styles.screenLabel}>
-      {tr('Tournament Clock')}
-      {bilingualBadge ? <strong data-tv-bilingual-badge={bilingualMode} style={{ marginLeft: 10, padding: '2px 8px', borderRadius: 999, border: '1px solid #445E77', fontSize: '0.8em' }}>{bilingualBadge}</strong> : null}
-    </span>
+    <div className={styles.headerRight}>
+      <span className={styles.screenLabel}>
+        {tr('Tournament Clock')}
+        {bilingualBadge ? <strong data-tv-bilingual-badge={bilingualMode} style={{ marginLeft: 10, padding: '2px 8px', borderRadius: 999, border: '1px solid #445E77', fontSize: '0.8em' }}>{bilingualBadge}</strong> : null}
+      </span>
+      {controls}
+    </div>
   </header>;
 }
 
