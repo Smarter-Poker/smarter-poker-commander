@@ -1,0 +1,277 @@
+/**
+ * Auto-Following Live Tournament Clock Board
+ * Route: /commander/displays/live-clock
+ *
+ * Wall TVs pointed here (or set to "Live Tournament Clock (Auto-Follow)" in
+ * /commander/displays) automatically detect whichever tournament is currently
+ * running / final_table / break / registering at the room and jump straight
+ * to its full clock-display with &auto_follow=1. When that event finishes,
+ * clock-display returns here and seamlessly picks up the next event (or shows
+ * the branded upcoming tournament countdown board until cards are in the air).
+ */
+import { useEffect, useState, useCallback, useRef } from 'react';
+import { useRouter } from 'next/router';
+import { Trophy, Clock, Calendar } from 'lucide-react';
+import SEOHead from '../../../src/components/seo/SEOHead';
+import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
+import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
+import useWakeLock from '../../../src/hooks/useWakeLock';
+import useClientNow from '../../../src/hooks/useClientNow';
+import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
+import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
+import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
+import TvTakeoverOverlay from '../../../src/components/commander/displays/TvTakeoverOverlay';
+import TvEmergencyOverlay from '../../../src/components/commander/displays/TvEmergencyOverlay';
+import FloorStatusStrip from '../../../src/components/commander/displays/FloorStatusStrip';
+
+function formatCountdown(targetIso, nowMs) {
+  if (!targetIso || !nowMs) return '--:--:--';
+  const targetMs = Date.parse(targetIso);
+  if (!Number.isFinite(targetMs)) return '--:--:--';
+  const diffSec = Math.max(0, Math.floor((targetMs - nowMs) / 1000));
+  const h = Math.floor(diffSec / 3600);
+  const m = Math.floor((diffSec % 3600) / 60);
+  const s = diffSec % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function formatMoney(n) {
+  const num = Number(n) || 0;
+  return num > 0 ? `$${num.toLocaleString()}` : '';
+}
+
+function formatStartTime(iso) {
+  if (!iso) return 'TBA';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'TBA';
+  return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+}
+
+export default function LiveTournamentClockDisplay() {
+  const router = useRouter();
+  useWakeLock();
+  const isPreview = router.query.preview === '1' || router.query.preview === 'true';
+  const fallbackMode = String(router.query.fallback || '').trim().toLowerCase();
+  const [venueId, setVenueId] = useState('');
+  const [venueName, setVenueName] = useState('');
+  const [activeTournament, setActiveTournament] = useState(null);
+  const [upcoming, setUpcoming] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [nowMs] = useClientNow({ asNumber: true, intervalMs: 1000 });
+  const redirectedRef = useRef('');
+
+  useEffect(() => {
+    if (!router.isReady) return;
+    const fromQuery = router.query.venue_id || router.query.venue || '';
+    if (fromQuery) {
+      setVenueId(String(fromQuery));
+      return;
+    }
+    try {
+      const staff = JSON.parse(localStorage.getItem('commander_staff') || 'null');
+      if (staff?.venue_id) {
+        setVenueId(String(staff.venue_id));
+        return;
+      }
+      const paired = JSON.parse(localStorage.getItem('commander_paired_tv_v1') || 'null');
+      if (paired?.venue_id) setVenueId(String(paired.venue_id));
+    } catch { /* ignore */ }
+  }, [router.isReady, router.query.venue_id, router.query.venue]);
+
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({
+    venueId: venueId || null,
+    currentScreen: 'live_clock',
+    disabled: isPreview,
+    screenReady: !loading,
+  });
+  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
+
+  const fetchLiveClock = useCallback(async (signal) => {
+    if (!venueId) return;
+    try {
+      const res = await fetch(
+        `/api/commander/displays/live-clock?venue_id=${encodeURIComponent(venueId)}`,
+        { cache: 'no-store', signal }
+      );
+      if (!res.ok) return;
+      const json = await res.json().catch(() => null);
+      if (!json?.success) return;
+      const payload = apiData(json);
+      setVenueName(payload?.venue_name || '');
+      const active = payload?.active_tournament || null;
+      setActiveTournament(active);
+      setUpcoming(asArray(payload?.upcoming_tournaments));
+      setLoading(false);
+
+      if (!isPreview && active?.id && redirectedRef.current !== active.id) {
+        redirectedRef.current = active.id;
+        const params = new URLSearchParams();
+        if (deviceId) params.set('device_id', deviceId);
+        params.set('venue_id', String(venueId));
+        params.set('auto_follow', '1');
+        if (router.query.orientation) params.set('orientation', String(router.query.orientation));
+        router.replace(`/commander/tournaments/${encodeURIComponent(active.id)}/clock-display?${params.toString()}`).catch(() => {});
+      } else if (!isPreview && !active && fallbackMode === 'waitlist') {
+        const params = new URLSearchParams();
+        if (deviceId) params.set('device_id', deviceId);
+        params.set('venue_id', String(venueId));
+        router.replace(`/commander/displays/waitlist?${params.toString()}`).catch(() => {});
+      }
+    } catch { /* retry on next sync */ }
+  }, [venueId, isPreview, deviceId, fallbackMode, router]);
+
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const ctrl = new AbortController();
+    fetchLiveClock(ctrl.signal);
+    return () => ctrl.abort();
+  }, [venueId, fetchLiveClock]);
+
+  useCommanderSync(isPreview ? null : venueId, () => fetchLiveClock(), {
+    entities: ['tournaments'],
+    poll: { fastMs: 15000, slowMs: 30000 },
+  });
+
+  const nextEvent = activeTournament || upcoming[0] || null;
+  const totalBuyin = nextEvent ? (Number(nextEvent.buyin_amount) || 0) + (Number(nextEvent.buyin_fee) || 0) : 0;
+
+  return (
+    <>
+      <SEOHead
+        title="Live Tournament Clock | Club Commander"
+        description="Auto-following poker room tournament clock display."
+        noindex={true}
+      />
+      <TvOrientationFrame orientation={orientation}>
+        <div
+          className="h-screen w-screen overflow-hidden flex flex-col justify-between select-none"
+          data-tv-live-clock-board="1"
+          style={{ background: '#040D18', color: '#F2F7FF' }}
+        >
+          {/* Header */}
+          <header style={{
+            padding: '28px 48px 20px',
+            borderBottom: '2px solid #1054AE',
+            background: '#0A1829',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+              <Trophy size={40} color="#1054AE" aria-hidden="true" />
+              <div>
+                <div style={{ fontSize: 16, fontWeight: 800, letterSpacing: 2.5, textTransform: 'uppercase', color: '#BDD0E2' }}>
+                  {venueName || 'Club Commander Poker Room'}
+                </div>
+                <h1 style={{ fontSize: 38, fontWeight: 900, color: '#FFFFFF', margin: 0, lineHeight: 1.05 }}>
+                  Live Tournament Clock
+                </h1>
+              </div>
+            </div>
+            <div style={{
+              padding: '10px 20px',
+              borderRadius: 999,
+              background: '#122B46',
+              border: '1px solid #445E77',
+              fontSize: 18,
+              fontWeight: 800,
+              color: '#F2F7FF',
+            }}>
+              Auto-Follow Active
+            </div>
+          </header>
+
+          {/* Main Schedule / Countdown Area */}
+          <main style={{ flex: 1, minHeight: 0, padding: '32px 48px', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 28 }}>
+            {nextEvent ? (
+              <>
+                <div style={{
+                  background: '#0A1829',
+                  border: '2px solid #1054AE',
+                  borderRadius: 22,
+                  padding: '32px 40px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 32,
+                }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 18, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase', color: '#BDD0E2', marginBottom: 8 }}>
+                      {activeTournament ? 'Live Event In Progress' : 'Next Scheduled Tournament'}
+                    </div>
+                    <div style={{ fontSize: 48, fontWeight: 900, color: '#FFFFFF', lineHeight: 1.1, marginBottom: 12 }}>
+                      {nextEvent.name}
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 20, fontSize: 22, fontWeight: 700, color: '#BDD0E2' }}>
+                      {totalBuyin > 0 && <span>Buy-In: <strong style={{ color: '#FFFFFF' }}>{formatMoney(totalBuyin)}</strong></span>}
+                      {Number(nextEvent.guaranteed_pool) > 0 && (
+                        <span>Guaranteed: <strong style={{ color: '#FFFFFF' }}>{formatMoney(nextEvent.guaranteed_pool)}</strong></span>
+                      )}
+                      {Number(nextEvent.starting_chips) > 0 && (
+                        <span>Starting Stack: <strong style={{ color: '#FFFFFF' }}>{Number(nextEvent.starting_chips).toLocaleString()}</strong></span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 18, fontWeight: 700, color: '#BDD0E2', marginBottom: 6 }}>
+                      <Clock size={20} aria-hidden="true" />
+                      <span>{activeTournament ? 'Launching Live Clock' : `Starts At ${formatStartTime(nextEvent.scheduled_start)}`}</span>
+                    </div>
+                    <div style={{ fontSize: 64, fontWeight: 900, color: '#FFFFFF', fontVariantNumeric: 'tabular-nums', lineHeight: 1 }}>
+                      {activeTournament ? 'LIVE' : formatCountdown(nextEvent.scheduled_start, nowMs)}
+                    </div>
+                  </div>
+                </div>
+
+                {upcoming.length > 1 && (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 18 }}>
+                    {upcoming.slice(activeTournament ? 0 : 1, activeTournament ? 3 : 4).map((ev) => {
+                      const bi = (Number(ev.buyin_amount) || 0) + (Number(ev.buyin_fee) || 0);
+                      return (
+                        <div key={ev.id} style={{
+                          background: '#0A1829',
+                          border: '1px solid #445E77',
+                          borderRadius: 16,
+                          padding: '18px 22px',
+                        }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 16, fontWeight: 700, color: '#BDD0E2', marginBottom: 6 }}>
+                            <Calendar size={16} aria-hidden="true" />
+                            <span>{formatStartTime(ev.scheduled_start)}</span>
+                          </div>
+                          <div style={{ fontSize: 24, fontWeight: 800, color: '#FFFFFF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginBottom: 6 }}>
+                            {ev.name}
+                          </div>
+                          <div style={{ fontSize: 18, fontWeight: 700, color: '#BDD0E2' }}>
+                            {bi > 0 ? formatMoney(bi) : 'Open Entry'}
+                            {Number(ev.guaranteed_pool) > 0 ? ` · ${formatMoney(ev.guaranteed_pool)} GTD` : ''}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
+                <Trophy size={72} color="#1054AE" aria-hidden="true" />
+                <div style={{ fontSize: 42, fontWeight: 900, color: '#FFFFFF' }}>
+                  {loading ? 'Checking Tournament Schedule...' : 'Standing By For Next Tournament'}
+                </div>
+                <div style={{ fontSize: 22, color: '#BDD0E2', maxWidth: 760 }}>
+                  This Display Automatically Switches To The Live Tournament Clock As Soon As Registration Opens Or Cards Are In The Air.
+                </div>
+              </div>
+            )}
+          </main>
+
+          <FloorStatusStrip venueId={venueId || null} deviceConfig={deviceConfig} showPoweredBy={true} />
+        </div>
+      </TvOrientationFrame>
+      <TvDimOverlay config={deviceConfig} />
+      <TvTakeoverOverlay venueId={venueId || null} deviceConfig={deviceConfig} />
+      <TvEmergencyOverlay venueId={venueId || null} venueName={venueName} />
+    </>
+  );
+}

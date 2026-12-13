@@ -241,13 +241,45 @@
   color: #f2f7ff;
 }
 
-/* Room TV scheduled dimming (2026-12-11): above the board, below takeovers. */
+/* Room TV scheduled dimming (2026-12-11): above the board, below takeovers.
+   Preserves exact 0.85 blackout alpha while drifting a faint low-luma standby
+   badge so 24/7 never-sleep OLED/LCD panels stay burn-in safe overnight. */
 .cmd-tv-dim {
   position: fixed;
   inset: 0;
   z-index: 88;
   background: rgba(0, 0, 0, .85);
   pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cmd-tv-dim__drift {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  opacity: 0.32;
+  animation: cmd-tv-standby-drift 48s ease-in-out infinite alternate;
+}
+.cmd-tv-dim__club {
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: #BDD0E2;
+}
+.cmd-tv-dim__sub {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  color: #9FB3C8;
+}
+@keyframes cmd-tv-standby-drift {
+  0% { transform: translate(-28px, -18px); }
+  50% { transform: translate(24px, 14px); }
+  100% { transform: translate(-16px, 22px); }
 }
 
 /* Sticky Emergency Room Notice: sits above both dim veil (88) and timed takeovers (90). */

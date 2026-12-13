@@ -626,7 +626,11 @@ export default function Cashier() {
     setScanning(true);
     try {
       const { startCardCamera } = await loadCashierDeviceActions();
-      await startCardCamera({ streamRef, videoRef, handleScanResult });
+      await startCardCamera({
+        streamRef,
+        videoRef,
+        handleScanResult: (val) => handleScanResultRef.current?.(val),
+      });
     } catch (err) {
       console.warn('Camera Error:', err);
       setMessage({ type: 'error', text: 'Camera Access Denied Or Unavailable' });
