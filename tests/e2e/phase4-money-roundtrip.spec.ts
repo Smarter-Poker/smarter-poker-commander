@@ -631,11 +631,14 @@ async function installRoundTripFixtures(page: Page, baseURL: string | undefined,
           success: true,
           high_hand: hh,
           award: linkedAward,
+          linked_award_id: linkedAward.id,
           w2g_event: taxEvent,
           w2g_reportable: true,
           cage_recorded: true,
           dual_custody: linkedAward.metadata.dual_custody,
           print_job_id: 'pj-hh-1',
+          verification_token: 'v1.phase5-e2e-token.sig',
+          verification_url: '/commander/verify-receipt?t=v1.phase5-e2e-token.sig',
         },
       });
     }
@@ -656,7 +659,13 @@ async function installRoundTripFixtures(page: Page, baseURL: string | undefined,
           json: {
             success: true,
             award: state.awards[0],
-            data: { award: state.awards[0] },
+            linked_high_hand_id: 'hh-rt-1',
+            linked_high_hand_voided: true,
+            data: {
+              award: state.awards[0],
+              linked_high_hand_id: 'hh-rt-1',
+              linked_high_hand_voided: true,
+            },
             message: 'Award Voided',
           },
         });
@@ -1064,6 +1073,7 @@ test.describe('Phase 4 Full Money Round-Trips', () => {
       expect(casResults[key].status).toBe(409);
       expect(casResults[key].body.code).toBe('CONCURRENT_MODIFICATION');
       expect(casResults[key].body.error).toBe('Modified By Another Manager. Reload To Avoid Overwriting.');
+      expect(casResults[key].body.current_updated_at).toBeTruthy();
     }
   });
 });

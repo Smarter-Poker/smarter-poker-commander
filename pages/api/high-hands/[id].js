@@ -19,6 +19,7 @@ import { recomputePromotionTotals } from '../../../src/lib/commander/promotionTo
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { canDo, rolesFor } from '../../../src/lib/commander/promotionRoles';
 import { announceBigWin } from '../../../src/lib/commander/bigWinTakeover';
+import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
 import {
   beginPromoIdempotency,
   refuseIneligiblePromoPlayer,
@@ -296,13 +297,14 @@ async function updateHighHand(req, res, id, staff) {
           return res.status(400).json({ success: false, error: 'Prize Amount Must Be Between 0 And 1,000,000' });
         }
       }
-      const finalPrize = hasExplicitPrize
+      const rawFinalPrize = hasExplicitPrize
         ? Number(prize_amount)
         : Number(existing.prize_amount || 0);
-      if (!Number.isFinite(finalPrize) || finalPrize < 0 || finalPrize > 1000000) {
+      if (!Number.isFinite(rawFinalPrize) || rawFinalPrize < 0 || rawFinalPrize > 1000000) {
         await idem.fail();
         return res.status(400).json({ success: false, error: 'Prize Amount Must Be Between 0 And 1,000,000' });
       }
+      const finalPrize = Math.round((rawFinalPrize + Number.EPSILON) * 100) / 100;
 
       // Dual-Custody Second-Staff PIN Check when payout meets/exceeds venue threshold
       const dualCustody = await enforcePromoDualCustody(getSupabase(), req, res, {
@@ -361,12 +363,22 @@ async function updateHighHand(req, res, id, staff) {
       };
 
       const resolvedPlayerId = eligibility.verdict?.resolved_user_id
-        || await resolveMemberUserId(getSupabase(), existing.venue_id, member_id || null, existing.player_id || null);
+        || await resolveMemberUserId(getSupabase(), existing.venue_id, member_id || null, existing.player_id || null)
+        || existing.player_id
+        || null;
       const taxCtx = await resolvePromoTaxContext(getSupabase(), {
         venueId: existing.venue_id,
         amount: finalPrize,
         paidAt: nowIso,
       });
+      const signedReceipt = createSignedReceiptVerification({
+        kind: 'hh',
+        id: existing.id,
+        venueId: existing.venue_id,
+        amount: finalPrize,
+      });
+      const verificationToken = signedReceipt?.token || null;
+      const verificationUrl = signedReceipt?.url || null;
       const printPayload = buildPromoPayoutSlipPayload({
         kind: 'high_hand',
         winnerName: existing.player_name || 'Winner',
@@ -380,8 +392,19 @@ async function updateHighHand(req, res, id, staff) {
         w2gRequired: Boolean(taxCtx.reportable),
         referenceId: `HH-${String(existing.id).slice(0, 8)}`,
       });
+      if (printPayload && signedReceipt) {
+        if (Array.isArray(printPayload.receipts) && printPayload.receipts[0]) {
+          printPayload.receipts[0].verification_token = signedReceipt.token;
+          printPayload.receipts[0].verification_url = signedReceipt.url;
+        }
+        printPayload.meta = {
+          ...(printPayload.meta || {}),
+          verification_token: signedReceipt.token,
+          verification_url: signedReceipt.url,
+        };
+      }
 
-      // Single atomic DB transaction: status update + cage cash_out + W-2G draft + thermal print job.
+      // Single atomic DB transaction: status update + linked award + cage cash_out + W-2G draft + thermal print job.
       const { data: rpcData, error: paidErr } = await getSupabase().rpc('fn_commander_promo_payout_atomic', {
         p_venue_id: Number(existing.venue_id),
         p_source_kind: 'high_hand',
@@ -402,6 +425,7 @@ async function updateHighHand(req, res, id, staff) {
         p_tax_threshold: taxCtx.threshold,
         p_print_payload: printPayload,
         p_now: nowIso,
+        p_linked_promotion_id: targetPromoId || null,
       });
 
       if (paidErr) {
@@ -418,6 +442,10 @@ async function updateHighHand(req, res, id, staff) {
           });
         }
         if (errCode === 'P0001') {
+          const msgLower = String(paidErr.message || '').toLowerCase();
+          if (msgLower.includes('rejected') || msgLower.includes('void')) {
+            return res.status(409).json({ success: false, error: 'Rejected High Hand Cannot Be Paid' });
+          }
           return res.status(409).json({ success: false, error: 'High Hand Already Marked Paid' });
         }
         if (errCode === '22023') {
@@ -432,42 +460,18 @@ async function updateHighHand(req, res, id, staff) {
         return res.status(409).json({ success: false, error: 'High Hand Already Marked Paid' });
       }
 
-      // Log linked payout in commander_promotion_awards if a promotion_id is known (deduped by High Hand ID)
+      // Linked promotion award is created atomically inside fn_commander_promo_payout_atomic.
       if (targetPromoId) {
-        const awardNoteKey = `High Hand ID ${existing.id}`;
-        const { data: dupAward, error: dupAwardErr } = await getSupabase()
-          .from('commander_promotion_awards')
-          .select('id')
-          .eq('venue_id', existing.venue_id)
-          .eq('promotion_id', targetPromoId)
-          .eq('notes', awardNoteKey)
-          .maybeSingle();
-
-        if (dupAwardErr) {
-          console.error('[high-hands/id] dupAward lookup failed:', dupAwardErr.message || dupAwardErr);
-        } else if (!dupAward) {
-          const { data: awardRow, error: awardErr } = await getSupabase()
+        if (rpcData?.linked_award && typeof rpcData.linked_award === 'object') {
+          createdAward = rpcData.linked_award;
+        } else if (rpcData?.linked_award_id) {
+          const { data: awardRow, error: awardReadErr } = await getSupabase()
             .from('commander_promotion_awards')
-            .insert({
-              promotion_id: targetPromoId,
-              venue_id: existing.venue_id,
-              player_id: existing.player_id || null,
-              player_name: existing.player_name || 'Walk-In Player',
-              award_type: 'high_hand',
-              prize_value: Number.isFinite(finalPrize) && finalPrize > 0 ? finalPrize : 0,
-              prize_description: stripPaidTag(existingNotes) || 'High Hand Winner',
-              game_details: resolvedProofUrl ? { proof_photo_url: resolvedProofUrl } : null,
-              metadata: awardMetadata,
-              status: 'paid',
-              approved_by: staff.id || null,
-              approved_at: nowIso,
-              paid_at: nowIso,
-              notes: awardNoteKey,
-            })
             .select('*')
+            .eq('id', rpcData.linked_award_id)
             .maybeSingle();
-          if (awardErr) {
-            console.warn('[high-hands/id] Linked award insert warning:', awardErr.message || awardErr);
+          if (awardReadErr) {
+            console.warn('[high-hands/id] Linked award readback warning:', awardReadErr.message || awardReadErr);
           } else if (awardRow) {
             createdAward = awardRow;
           }
@@ -520,7 +524,7 @@ async function updateHighHand(req, res, id, staff) {
       const [winnerReceipt, roomAlert] = await Promise.all([
         sendWinnerDigitalReceipt(getSupabase(), {
           venueId: existing.venue_id,
-          playerId: existing.player_id || null,
+          playerId: resolvedPlayerId || existing.player_id || null,
           memberId: member_id || null,
           winnerName: enriched.player_name || existing.player_name || 'Winner',
           kind: 'high_hand',
@@ -576,6 +580,7 @@ async function updateHighHand(req, res, id, staff) {
         high_hand: enriched,
         tv_takeover: tvTakeover,
         award: createdAward,
+        linked_award_id: rpcData?.linked_award_id || createdAward?.id || null,
         social_post: socialPost,
         cage_recorded: cageRecorded,
         cage_tx_id: rpcData?.cage_tx_id || null,
@@ -583,11 +588,14 @@ async function updateHighHand(req, res, id, staff) {
         w2g_event: w2gEvent,
         w2g_reportable: Boolean(taxCtx.reportable),
         print_job_id: printJobId,
+        verification_token: verificationToken,
+        verification_url: verificationUrl,
         winner_receipt: winnerReceipt,
         room_alert: roomAlert,
         data: {
           high_hand: enriched,
           award: createdAward,
+          linked_award_id: rpcData?.linked_award_id || createdAward?.id || null,
           social_post: socialPost,
           cage_recorded: cageRecorded,
           cage_tx_id: rpcData?.cage_tx_id || null,
@@ -595,6 +603,8 @@ async function updateHighHand(req, res, id, staff) {
           w2g_event: w2gEvent,
           w2g_reportable: Boolean(taxCtx.reportable),
           print_job_id: printJobId,
+          verification_token: verificationToken,
+          verification_url: verificationUrl,
           winner_receipt: winnerReceipt,
           room_alert: roomAlert,
         },

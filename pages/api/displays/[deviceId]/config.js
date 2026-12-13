@@ -437,7 +437,16 @@ async function handlePatch(req, res, deviceId, staff) {
     }
 
     if (!display) {
-      if (expectedUpdatedAt) return sendConcurrentModification(res, null);
+      if (expectedUpdatedAt) {
+        const { data: freshRow, error: freshErr } = await getSupabase()
+          .from('commander_table_displays')
+          .select('updated_at')
+          .eq('device_id', deviceId)
+          .eq('venue_id', existing.venue_id)
+          .maybeSingle();
+        if (freshErr) console.warn('[displays/config] CAS readback failed:', freshErr.message || freshErr);
+        return sendConcurrentModification(res, freshRow?.updated_at || null);
+      }
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Display Not Found' }

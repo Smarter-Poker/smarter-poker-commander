@@ -212,8 +212,13 @@ export function summarizeCompLiabilityAging(
   expiringSoonMembers.sort((a, b) =>
     (a.days_until_expiry ?? 9999) - (b.days_until_expiry ?? 9999)
     || b.comp_balance - a.comp_balance
+    || String(a.id).localeCompare(String(b.id))
   );
-  eligibleMembers.sort((a, b) => b.comp_balance - a.comp_balance || b.inactive_days - a.inactive_days);
+  eligibleMembers.sort((a, b) =>
+    b.comp_balance - a.comp_balance
+    || b.inactive_days - a.inactive_days
+    || String(a.id).localeCompare(String(b.id))
+  );
 
   return {
     policy: {
