@@ -2029,3 +2029,25 @@ test('a queue move requires a reason and confirms the reviewed order', async ({ 
     game_type: 'NLH', stakes: '1/2', request_id: expect.any(String) }]);
   await expect(game.getByRole('button', { name: /More Actions For/ }).first()).toHaveAccessibleName('More Actions For Jamie West');
 });
+
+test('desk excludes batch markers from player notes, hover text and search', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL, [
+    { ...entry('first', 'Fixture One', games[0], 1), notes: 'commander-test-week-20261210' },
+    { ...entry('second', 'Fixture Two', games[0], 2), notes: '[SOURCE:walk_in] COMMANDER-TEST-WEEK-20310101 Ask for Alex' },
+  ]);
+  await page.goto('/commander/waitlist/desk');
+  const board = page.locator('.wl-games');
+  await expect(board).toContainText('Fixture One');
+  await expect(board).toContainText('Fixture Two');
+  await expect(board).not.toContainText(/commander-test-week/i);
+  await expect(board.locator('[title*="commander-test-week" i]')).toHaveCount(0);
+  await expect(board.getByTitle('Ask for Alex', { exact: true })).toBeVisible();
+  await board.locator('.wl-card').first().screenshot({ path: test.info().outputPath('notes.png') });
+  const search = page.getByPlaceholder('Search All Games By Name Or Phone');
+  await search.fill('Alex');
+  await expect(board).toContainText('Fixture Two');
+  await expect(page.getByText(/Fixture One/)).toHaveCount(0);
+  await search.fill('commander-test-week');
+  await expect(page.getByText(/Fixture Two/)).toHaveCount(0);
+  await expect(page.getByText(/Fixture One/)).toHaveCount(0);
+});
