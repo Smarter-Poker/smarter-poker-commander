@@ -1202,7 +1202,7 @@ export default function MembersPage() {
               {showFilters && (
                 <div id="member-filters" className="cmd-member-filters" role="group" aria-label="Member Filters">
                   <label>Member View
-                    <select value={statusFilter === 'active' ? 'active' : statusFilter ? `status:${statusFilter}` : quickFilter} onChange={(event) => {
+                    <select aria-label="Member View" value={statusFilter === 'active' ? 'active' : statusFilter ? `status:${statusFilter}` : quickFilter} onChange={(event) => {
                       const value = event.target.value;
                       const isStatus = value.startsWith('status:');
                       setStatusFilter(isStatus ? value.slice(7) : '');
@@ -1216,7 +1216,7 @@ export default function MembersPage() {
                     </select>
                   </label>
                   <label>Player Account
-                    <select value={linkedFilter} onChange={(event) => { setLinkedFilter(event.target.value); setPage(1); }}>
+                    <select aria-label="Player Account" value={linkedFilter} onChange={(event) => { setLinkedFilter(event.target.value); setPage(1); }}>
                       {ACCOUNT_OPTIONS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
                     </select>
                   </label>
@@ -1224,20 +1224,20 @@ export default function MembersPage() {
                     <TestDataFilter value={testData} onChange={value => { setTestData(value); setPage(1); }} />
                   </label>
                   <label>Membership Access
-                  <select
-                    aria-label="Filter By Membership Access"
-                    value={tierFilter}
-                    onChange={(e) => { setTierFilter(e.target.value); setPage(1); }}
-                    className="px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm"
-                  >
-                    <option value="">All Access Plans</option>
-                    <option value="standard">No Plan</option>
-                    <option value="daily">Daily</option>
-                    <option value="weekly">Weekly</option>
-                    <option value="monthly">Monthly</option>
-                    <option value="yearly">Yearly</option>
-                    <option value="vip">Legacy VIP Access</option>
-                  </select>
+                    <select
+                      aria-label="Filter By Membership Access"
+                      value={tierFilter}
+                      onChange={(e) => { setTierFilter(e.target.value); setPage(1); }}
+                      className="px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm"
+                    >
+                      <option value="">All Access Plans</option>
+                      <option value="standard">No Plan</option>
+                      <option value="daily">Daily</option>
+                      <option value="weekly">Weekly</option>
+                      <option value="monthly">Monthly</option>
+                      <option value="yearly">Yearly</option>
+                      <option value="vip">Legacy VIP Access</option>
+                    </select>
                   </label>
                   {filterCount > 0 && (
                     <SatinButton
