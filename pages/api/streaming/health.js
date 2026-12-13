@@ -19,7 +19,9 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { standardFor } from '../../../src/lib/commander/tvSchedule';
+import { isTvDevice, standardFor } from '../../../src/lib/commander/tvSchedule';
+import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
+import { nextUpdatedAt } from '../../../src/lib/commander/optimisticConcurrency';
 
 export const STREAM_HEALTH_TIMEOUT_MS = 4000;
 const UUID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -59,9 +61,14 @@ function isPrivateOrBlockedHost(hostname) {
     if (a === 100 && b >= 64 && b <= 127) return true;
     if (a >= 224) return true;
   }
-  // IPv6 private/link-local prefixes (fc00::/7, fe80::/10)
+  // IPv6 literal checks: unconditionally block loopback, unspecified, IPv4-mapped
+  // (including hex-canonicalized ::ffff:a9fe:a9fe), NAT64, ULA, link-local,
+  // multicast, 6to4, Teredo, documentation, and any non-global-unicast literal.
   if (host.includes(':')) {
-    if (/^(fc|fd|fe[89ab]|::ffff:127\.|::ffff:10\.|::ffff:192\.168\.|::ffff:169\.254\.)/i.test(host)) {
+    if (/^(::1|::|::ffff:|0*:|64:ff9b:|fc|fd|fe[89ab]|ff|100:|2001:db8:|2001:0?:|2001::|2002:)/i.test(host)) {
+      return true;
+    }
+    if (!/^[23][0-9a-f]{3}:/i.test(host)) {
       return true;
     }
   }
@@ -518,7 +525,7 @@ export default async function handler(req, res) {
 
     const { data: display, error: dispErr } = await supabase
       .from('commander_table_displays')
-      .select('id, device_id, device_name, venue_id, display_mode, rotation_screens, rotation_interval, clock_tournament_id, config')
+      .select('id, device_id, device_name, device_type, venue_id, display_mode, rotation_screens, rotation_interval, clock_tournament_id, config, updated_at')
       .eq('device_id', deviceId)
       .eq('venue_id', venueId)
       .maybeSingle();
@@ -530,10 +537,16 @@ export default async function handler(req, res) {
         error: { code: 'SERVER_ERROR', message: 'Failed To Load Lobby TV' },
       });
     }
-    if (!display) {
+    if (!display || isInternalPairingRow(display)) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Lobby TV Display Not Found' },
+      });
+    }
+    if (!isTvDevice(display)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Target Device Must Be A Room TV Display' },
       });
     }
     if (denyCrossVenue(res, _staff, display, 'Lobby TV')) return;
@@ -555,9 +568,36 @@ export default async function handler(req, res) {
           clock_tournament_id: display.clock_tournament_id || null,
         };
       }
-      const cleanTournamentId = typeof body.tournament_id === 'string' && UUID_RE.test(body.tournament_id.trim())
-        ? body.tournament_id.trim()
-        : null;
+      let cleanTournamentId = null;
+      if (body.tournament_id !== undefined && body.tournament_id !== null && String(body.tournament_id).trim() !== '') {
+        const rawTid = typeof body.tournament_id === 'string' ? body.tournament_id.trim() : '';
+        if (!UUID_RE.test(rawTid)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Invalid Tournament ID' },
+          });
+        }
+        const { data: ev, error: evErr } = await supabase
+          .from('commander_tournaments')
+          .select('id')
+          .eq('id', rawTid)
+          .eq('venue_id', venueId)
+          .maybeSingle();
+        if (evErr) {
+          console.warn('[streaming/health] tournament lookup error:', evErr.message || evErr);
+          return res.status(500).json({
+            success: false,
+            error: { code: 'SERVER_ERROR', message: 'Failed To Verify Tournament' },
+          });
+        }
+        if (!ev) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Unavailable In This Venue' },
+          });
+        }
+        cleanTournamentId = rawTid;
+      }
       const tableNum = body.table_number != null && Number.isFinite(Number(body.table_number))
         ? Math.round(Number(body.table_number))
         : null;
@@ -577,6 +617,7 @@ export default async function handler(req, res) {
         display_mode: 'stream_overlay',
         ...(cleanTournamentId ? { clock_tournament_id: cleanTournamentId } : {}),
         config: nextCfg,
+        updated_at: nextUpdatedAt(display.updated_at),
       };
       syncedAction = 'assigned_overlay';
     } else {
@@ -585,15 +626,20 @@ export default async function handler(req, res) {
         ? nextCfg.pre_stream_restore
         : null;
       delete nextCfg.pre_stream_restore;
+      delete nextCfg.stream_overlay;
       const fallback = standardFor(display);
+      const restoredTournamentId = savedRestore && Object.prototype.hasOwnProperty.call(savedRestore, 'clock_tournament_id')
+        ? (savedRestore.clock_tournament_id ?? null)
+        : (display.clock_tournament_id ?? null);
       updates = {
         display_mode: savedRestore?.display_mode || fallback.display_mode || 'rotation',
         rotation_screens: Array.isArray(savedRestore?.rotation_screens)
           ? savedRestore.rotation_screens
           : fallback.rotation_screens,
         rotation_interval: Number(savedRestore?.rotation_interval) || fallback.rotation_interval || 30,
-        clock_tournament_id: savedRestore?.clock_tournament_id ?? display.clock_tournament_id ?? null,
+        clock_tournament_id: restoredTournamentId,
         config: nextCfg,
+        updated_at: nextUpdatedAt(display.updated_at),
       };
       syncedAction = 'restored_board';
     }

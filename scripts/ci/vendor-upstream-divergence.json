@@ -6,11 +6,6 @@
       "reason": "upstream carries the #ClubButtons surface the hub uses; vendor does not ship club-buttons/. Vendor-only since 2026-11-28: the global header art is a <picture> with WebP sources (public/images/global-header/*.webp exist only in Commander; the hub has no WebP copy, so upstream keeps the plain PNG). The dashboard-only Club Page reminder (2026-12-06) is in both copies (upstream #106). Direction: reconcile by vendoring club-buttons, then UPSTREAM -> vendor, keeping the WebP <picture>.",
       "since": "2026-09-04"
     },
-    "lib/gates/premiumFeatureGate.js": {
-      "kind": "differs",
-      "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
-      "since": "2026-09-04"
-    },
     "lib/supabaseKeys.js": {
       "kind": "vendor-only",
       "reason": "vendor-only: publishable-key resolver (2026-08-19). Direction: VENDOR -> upstream.",

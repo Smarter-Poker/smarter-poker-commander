@@ -115,7 +115,7 @@ export default function DealerRotationDisplay() {
   const wakeLockRef = useRef(null);
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'dealers' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
-  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
+  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual || router.query.lang);
   const tr = bilingual.tr;
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
   const lastPushDueRef = useRef(null);
@@ -242,7 +242,7 @@ export default function DealerRotationDisplay() {
       return;
     }
     if (isDue && !lastPushDueRef.current) {
-      triggerTvAudioAlert('dealer_push', {}, deviceConfig);
+      triggerTvAudioAlert('dealer_push', {}, deviceConfig, { timeZone: deviceConfig?.time_zone });
     }
     lastPushDueRef.current = isDue;
   }, [minutesUntilNextPush, deviceConfig]);
@@ -487,7 +487,7 @@ export default function DealerRotationDisplay() {
       <TvStaleNote label={tr(staleLabel)} />
       <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
       <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} />
+      <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} deviceConfig={deviceConfig} />
     </>
   );
 

@@ -78,6 +78,7 @@ export default function DownloadsPage() {
   const [release, setRelease] = useState(null);
   const [stale, setStale] = useState(false);
   const [desktopRuntime, setDesktopRuntime] = useState(null);
+  const [localBridge, setLocalBridge] = useState(null);
   const [copyFeedback, setCopyFeedback] = useState(null);
   const copiedId = copyFeedback?.copied ? copyFeedback.id : '';
 
@@ -91,6 +92,17 @@ export default function DownloadsPage() {
     const appMatch = ua.match(/ClubCommander\/([\d.]+)/i);
     if (appMatch) setDesktopRuntime({ version: appMatch[1] });
     else if (/Electron\//i.test(ua)) setDesktopRuntime({ version: '' });
+
+    let cancelled = false;
+    import('../../src/lib/commander/escposPrinter')
+      .then((mod) => mod.probeLocalPrintBridge?.())
+      .then((info) => {
+        if (!cancelled && info?.available) {
+          setLocalBridge(info);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
   }, []);
 
   const load = useCallback(async (opts) => {
@@ -212,6 +224,16 @@ export default function DownloadsPage() {
                         ? `Update Available: You Have ${desktopRuntime.version}`
                         : `Up To Date (${desktopRuntime.version})`}
                   </span>
+                )}
+                {localBridge?.available && (
+                  <Link
+                    href="/commander/print-station"
+                    className={`${styles.chip} ${styles.chipLive}`}
+                    data-testid="downloads-print-bridge-badge"
+                  >
+                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    Print Bridge Connected{localBridge.version ? ` (v${localBridge.version})` : ''}
+                  </Link>
                 )}
                 {HIGHLIGHTS.map((h) => <span key={h} className={styles.chip}>{h}</span>)}
               </div>

@@ -49,6 +49,8 @@ export default function CashierSeatAndTournamentModal({
   businessDate = '',
   selectedPlayer = null,
   onSelectPlayer,
+  onClearPlayer,
+  onMirrorDisplay,
   onRequestScan,
   onNotify,
   onClose,
@@ -60,6 +62,8 @@ export default function CashierSeatAndTournamentModal({
   const [successMsg, setSuccessMsg] = useState('');
   const [autoSwitchNote, setAutoSwitchNote] = useState('');
   const [autoPrintSeatCard, setAutoPrintSeatCard] = useState(true);
+  const [rapidReg, setRapidReg] = useState(false);
+  const [rapidRegCount, setRapidRegCount] = useState(0);
   const manualModePickedRef = useRef(false);
 
   // Inline QR scan input fallback if no player is selected yet
@@ -329,19 +333,53 @@ export default function CashierSeatAndTournamentModal({
   const maybePrintSeatReceipt = async (tournament, entryData, actionLabel) => {
     if (!autoPrintSeatCard) return;
     try {
-      const { autoPrintReceipt, buildBuyinReceiptHtml } = await import('../../../lib/commander/receiptTemplates');
+      const {
+        autoPrintReceipt,
+        buildBuyinReceiptHtml,
+        buildBuyinThermalPayload,
+      } = await import('../../../lib/commander/receiptTemplates');
+      let staffMeta = {};
+      let venueMeta = {};
+      try { staffMeta = JSON.parse(localStorage.getItem('commander_staff') || '{}') || {}; } catch { /* ignore */ }
+      try { venueMeta = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; } catch { /* ignore */ }
       const seatAssign = entryData?.seat_assignment || entryData?.entry || entryData || {};
-      const html = buildBuyinReceiptHtml({
+      const entryRow = entryData?.entry || {};
+      const copyLabel = actionLabel === 'Tournament Re-Entry' ? 'RE-ENTRY COPY' : 'PLAYER COPY';
+      const receiptData = {
+        venueName: staffMeta.venue_name || venueMeta.name || '',
+        venueLogoUrl: venueMeta.logo_url || staffMeta.venue_logo_url || '',
+        venueCity: staffMeta.venue_city || venueMeta.city || '',
+        venueState: staffMeta.venue_state || venueMeta.state || '',
         tournamentName: tournament.name || 'Tournament',
+        flightName: tournament.flight_label || tournament.flight_name || '',
+        scheduledStart: tournament.scheduled_start || null,
+        startingChips: Number(tournament.starting_chips) || 0,
         playerName: playerDisplayName,
         playerId: selectedPlayer?.member_number || selectedPlayer?.id || '',
         tableNumber: seatAssign.table_number || entryData?.table_number || '',
         seatNumber: seatAssign.seat_number || entryData?.seat_number || '',
+        isAlternate: Boolean(entryData?.is_alternate),
+        alternateNumber: entryRow.queue_position ?? entryData?.alternate_number ?? '',
+        entryNumber: entryRow.entry_number || (entryRow.id ? String(entryRow.id).slice(-5).toUpperCase() : ''),
         buyinAmount: Number(tournament.buyin_amount) || 0,
         buyinFee: Number(tournament.buyin_fee) || 0,
-      }, actionLabel === 'Tournament Re-Entry' ? 'RE-ENTRY COPY' : 'PLAYER COPY');
+        dealerAddon: Number(tournament.dealer_addon || tournament.staff_bonus) || 0,
+        buyinMethod: String(payMethod || 'CASH').toUpperCase(),
+        staffName: staffMeta.name || staffMeta.display_name || '',
+        timestamp: new Date().toISOString(),
+      };
+      const html = buildBuyinReceiptHtml(receiptData, copyLabel);
+      const thermalReceipts = [buildBuyinThermalPayload(receiptData, copyLabel)];
       if (html) {
-        autoPrintReceipt({ html, title: `${actionLabel} - ${playerDisplayName}` });
+        autoPrintReceipt({
+          html,
+          thermalReceipts,
+          title: `${actionLabel} - ${playerDisplayName}`,
+          role: 'cage',
+          receiptKind: 'buyin',
+          playerName: playerDisplayName,
+          dedupeKey: entryRow.id ? `cage-buyin:${entryRow.id}` : '',
+        });
       }
     } catch {
       // printing is best-effort
@@ -449,6 +487,23 @@ export default function CashierSeatAndTournamentModal({
         memberId: selectedPlayer.id || null,
         metadata: { tournament_id: tournament.id, payment_method: payMethod },
       });
+      const totalBuyin = Number(tournament.buyin_amount || 0) + Number(tournament.buyin_fee || 0);
+      onMirrorDisplay?.({
+        title: reentryOf ? 'Tournament Re-Entry Confirmed' : 'Tournament Registration Confirmed',
+        playerName: playerDisplayName,
+        total: totalBuyin > 0 ? totalBuyin : undefined,
+        compBalance: selectedPlayer.comp_balance || 0,
+        timeRemainingMinutes: selectedPlayer.time_balance_minutes ?? null,
+        items: [
+          {
+            label: assignedTable && assignedSeat
+              ? `${tName} (Table ${assignedTable} Seat ${assignedSeat})`
+              : tName,
+            amount: totalBuyin > 0 ? totalBuyin : undefined,
+          },
+        ],
+        status: 'completed',
+      });
       setSuccessMsg(text);
       onNotify?.({ type: 'success', text });
       broadcastChange('tournaments');
@@ -480,6 +535,12 @@ export default function CashierSeatAndTournamentModal({
         }
       } else {
         await maybePrintSeatReceipt(tournament, d, reentryOf ? 'Tournament Re-Entry' : 'Tournament Registration');
+      }
+      if (rapidReg) {
+        setRapidRegCount((c) => c + 1);
+        if (typeof onClearPlayer === 'function') onClearPlayer();
+        else onSelectPlayer?.(null);
+      } else if (!hasAssignedSeat) {
         setTimeout(() => onClose?.(), 1000);
       }
     } catch {
@@ -820,15 +881,26 @@ export default function CashierSeatAndTournamentModal({
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="block text-xs font-semibold text-[#BDD0E2]">Payment Method</label>
-            <SatinChip
-              selected={autoPrintSeatCard}
-              onClick={() => setAutoPrintSeatCard((prev) => !prev)}
-            >
-              <Printer className="w-3 h-3 mr-1 inline" />
-              {autoPrintSeatCard ? 'Auto-Print Seat Card: On' : 'Auto-Print Seat Card: Off'}
-            </SatinChip>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <SatinChip
+                selected={rapidReg}
+                onClick={() => setRapidReg((prev) => !prev)}
+                data-testid="cashier-rapid-reg-toggle"
+              >
+                {rapidReg
+                  ? `Rapid Reg: On${rapidRegCount > 0 ? ` (${rapidRegCount})` : ''}`
+                  : 'Rapid Reg (Keep Open)'}
+              </SatinChip>
+              <SatinChip
+                selected={autoPrintSeatCard}
+                onClick={() => setAutoPrintSeatCard((prev) => !prev)}
+              >
+                <Printer className="w-3 h-3 mr-1 inline" />
+                {autoPrintSeatCard ? 'Auto-Print Seat Card: On' : 'Auto-Print Seat Card: Off'}
+              </SatinChip>
+            </div>
           </div>
           <div className="flex flex-wrap gap-1.5">
             {CASH_TX_PAYMENT_METHOD_OPTIONS.map((pm) => (

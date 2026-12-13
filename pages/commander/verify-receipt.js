@@ -23,6 +23,11 @@ import {
 } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../../src/components/commander/shared/Satin';
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
+import {
+  extractReceiptVerifyToken,
+  HARDWARE_SCAN_EVENT,
+  isReceiptVerifyScan,
+} from '../../src/lib/commander/hardwareWedge';
 import { formatClientDateTime } from '../../src/hooks/useClientNow';
 
 const KIND_LABELS = {
@@ -68,7 +73,7 @@ export default function VerifyReceiptPage() {
   const [result, setResult] = useState(null);
 
   const verifyToken = useCallback(async (rawToken, signal) => {
-    const clean = String(rawToken || '').trim();
+    const clean = extractReceiptVerifyToken(rawToken) || String(rawToken || '').trim();
     if (!clean) {
       setResult(null);
       setErrorMsg('');
@@ -113,9 +118,28 @@ export default function VerifyReceiptPage() {
     return () => controller.abort();
   }, [router.isReady, router.query.t, verifyToken]);
 
+  useEffect(() => {
+    const onHardwareScan = (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isReceiptVerifyScan(parsed)) return;
+      event.preventDefault();
+      const clean = parsed.token;
+      setTokenInput(clean);
+      router.replace(
+        { pathname: '/commander/verify-receipt', query: { t: clean } },
+        undefined,
+        { shallow: true }
+      );
+      verifyToken(clean);
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [router, verifyToken]);
+
   const handleSubmit = (e) => {
     e.preventDefault();
-    const clean = tokenInput.trim();
+    const clean = extractReceiptVerifyToken(tokenInput) || tokenInput.trim();
     if (!clean) {
       setErrorMsg('Enter A Receipt Verification Token');
       setResult(null);

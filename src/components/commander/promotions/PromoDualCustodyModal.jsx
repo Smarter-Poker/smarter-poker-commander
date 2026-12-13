@@ -3,8 +3,9 @@
  * payouts meeting or exceeding the venue dual-custody threshold.
  */
 import { useEffect, useState } from 'react';
-import { ShieldCheck, X, Loader2, AlertTriangle } from 'lucide-react';
+import { ShieldCheck, X, Loader2, AlertTriangle, QrCode } from 'lucide-react';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
+import { HARDWARE_SCAN_EVENT, isStaffBadgeScan } from '../../../lib/commander/hardwareWedge';
 
 export default function PromoDualCustodyModal({
   open,
@@ -22,6 +23,22 @@ export default function PromoDualCustodyModal({
   useEffect(() => {
     if (open) setPin('');
   }, [open]);
+
+  // Allow Supervisor Badge QR (STAFF-...) scan to approve dual custody without typing PIN
+  useEffect(() => {
+    if (!open || busy) return undefined;
+    const onHardwareScan = (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isStaffBadgeScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      onSubmitPin?.(code);
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [open, busy, onSubmitPin]);
 
   if (!open) return null;
 
@@ -78,7 +95,11 @@ export default function PromoDualCustodyModal({
           </p>
         )}
         <p className="text-xs text-[#BDD0E2]">
-          A Second Distinct Authorized Staff Member (Owner, Manager, Admin, Cashier, Or Dual-Rate) Must Enter Their PIN To Approve This Payout.
+          A Second Distinct Authorized Staff Member (Owner, Manager, Admin, Cashier, Or Dual-Rate) Must Enter Their PIN Or Scan Their Supervisor Badge QR To Approve This Payout.
+        </p>
+        <p className="text-[11px] font-semibold text-[#9FB3C8] flex items-center gap-1.5">
+          <QrCode className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+          Socket S740 Ready - Scan Supervisor Badge QR Anytime
         </p>
       </SatinPanel>
 

@@ -37,7 +37,12 @@ import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverla
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
-import { deviceCredentialHeaders, getDeviceCredential } from '../../../src/lib/commander/deviceCredentialClient';
+import {
+  DEVICE_CREDENTIAL_HEADER,
+  deviceCredentialHeaders,
+  getDeviceCredential,
+  getTvCredential,
+} from '../../../src/lib/commander/deviceCredentialClient';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import useClientNow from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
@@ -48,6 +53,7 @@ import { groupWaitMinutes, normalizeWaitStakes } from '../../../src/lib/commande
 import { resolveWaitlistThemeColors, resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
+import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 
 const TvTakeoverOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
@@ -129,7 +135,19 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const router = useRouter();
   const isPreview = router.query.preview === '1';
   const isLargeScale = router.query.scale === 'large';
-  const pairedRead = Boolean(router.query.device_id && getDeviceCredential(venueId, null));
+  const rawQueryDeviceId = typeof router.query.device_id === 'string' ? router.query.device_id.trim() : '';
+  const activeTvCred = getTvCredential(rawQueryDeviceId || null);
+  const hasMatchingTvCred = Boolean(
+    activeTvCred?.token && (!activeTvCred.venue_id || !venueId || String(activeTvCred.venue_id) === String(venueId))
+  );
+  const pairedRead = Boolean(hasMatchingTvCred || (rawQueryDeviceId && getDeviceCredential(venueId, null)));
+  const getPairedHeaders = useCallback(() => {
+    const tvCred = getTvCredential(rawQueryDeviceId || null);
+    if (tvCred?.token && (!tvCred.venue_id || !venueId || String(tvCred.venue_id) === String(venueId))) {
+      return { [DEVICE_CREDENTIAL_HEADER]: tvCred.token };
+    }
+    return deviceCredentialHeaders(venueId, null);
+  }, [rawQueryDeviceId, venueId]);
 
   const [tables, setTables] = useState([]);
   const [waitlists, setWaitlists] = useState([]);
@@ -151,14 +169,32 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   useWakeLock();
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'waitlist' });
   const { loaded: boardLoaded, markGood } = useTvScreen();
+  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual || router.query.lang);
+  const tr = bilingual.tr;
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
   const isPortrait = orientation === 'portrait';
   const lastHighHandIdRef = useRef(undefined);
+  const prevCalledIdsRef = useRef(null);
   const deviceConfigRef = useRef(deviceConfig);
   deviceConfigRef.current = deviceConfig;
 
-  // Subtle 2px OLED/LED burn-in prevention shift every 5 minutes
+  // Subtle 2px OLED/LED burn-in prevention shift every 5 minutes.
+  // Yields whenever TvViewportFitController's GPU orbit (data-tv-burn-in-orbit="1")
+  // or prefers-reduced-motion is active so the board never double-shifts past safeInsetPx.
   useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const shouldYield = () => {
+      try {
+        if (document.documentElement?.dataset?.tvBurnInOrbit === '1') return true;
+        if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          return true;
+        }
+      } catch { /* ignore */ }
+      return false;
+    };
+    if (shouldYield()) {
+      setPixelShift({ x: 0, y: 0 });
+    }
     const offsets = [
       { x: 0, y: 0 },
       { x: 2, y: 0 },
@@ -167,22 +203,68 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     ];
     let idx = 0;
     const t = setInterval(() => {
+      if (shouldYield()) {
+        setPixelShift((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }));
+        return;
+      }
       idx = (idx + 1) % offsets.length;
       setPixelShift(offsets[idx]);
     }, 5 * 60 * 1000);
-    return () => clearInterval(t);
+    let observer = null;
+    if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+      observer = new MutationObserver(() => {
+        if (shouldYield()) {
+          setPixelShift((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }));
+        }
+      });
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-tv-burn-in-orbit'],
+      });
+    }
+    return () => {
+      clearInterval(t);
+      if (observer) observer.disconnect();
+    };
   }, []);
 
   const publicBrand = useVenueDisplayBrand(pairedRead ? null : venueId);
   const [showNames, setShowNames] = useState(false);
+  const showNamesRef = useRef(false);
+  showNamesRef.current = showNames;
   const [refreshMs, setRefreshMs] = useState(30000);
+
+  const notifyWaitlistSeatCalls = useCallback((entries) => {
+    const list = Array.isArray(entries) ? entries : [];
+    const nextCalledIds = new Set(
+      list.filter((w) => w && w.status === 'called' && w.id != null).map((w) => String(w.id))
+    );
+    if (prevCalledIdsRef.current !== null) {
+      const newlyCalled = list.find(
+        (w) => w && w.status === 'called' && w.id != null && !prevCalledIdsRef.current.has(String(w.id))
+      );
+      if (newlyCalled) {
+        triggerTvAudioAlert(
+          'waitlist_call',
+          {
+            playerName: displayPlayerName(newlyCalled.player_name, showNamesRef.current),
+            gameLabel: gameLabel(newlyCalled.game_type, newlyCalled.stakes),
+            tableNumber: newlyCalled.called_table_number,
+          },
+          deviceConfigRef.current,
+          { timeZone: deviceConfigRef.current?.time_zone }
+        );
+      }
+    }
+    prevCalledIdsRef.current = nextCalledIds;
+  }, []);
 
   // Fetch customization settings
   const fetchSettings = useCallback(async (signal) => {
     if (!venueId) return;
     const request = ++latestSettingsRequest.current;
     try {
-      const opts = { ...(signal ? { signal } : {}), ...(pairedRead ? { headers: deviceCredentialHeaders(venueId, null) } : {}) };
+      const opts = { ...(signal ? { signal } : {}), ...(pairedRead ? { headers: getPairedHeaders() } : {}) };
       const json = await commanderFetchJSON(pairedRead
         ? `/api/commander/displays/room-board?venue_id=${encodeURIComponent(venueId)}&section=waitlist-settings`
         : '/api/commander/settings', opts);
@@ -204,7 +286,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         setShowNames(false);
       }
     }
-  }, [venueId, pairedRead]);
+  }, [venueId, pairedRead, getPairedHeaders]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -229,10 +311,19 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     const opts = signal ? { signal } : {};
     try {
       if (pairedRead) {
-        const response = await commanderFetch(`/api/commander/displays/room-board?venue_id=${encodeURIComponent(vid)}&section=waitlist`, {
-          ...opts, headers: deviceCredentialHeaders(vid, null),
-        });
-        const json = await response.json().catch(() => null);
+        const authHdrs = getPairedHeaders();
+        const [response, suppRes] = await Promise.all([
+          commanderFetch(`/api/commander/displays/room-board?venue_id=${encodeURIComponent(vid)}&section=waitlist`, {
+            ...opts, headers: authHdrs,
+          }),
+          commanderFetch(`/api/commander/displays/room-board?venue_id=${encodeURIComponent(vid)}&section=supplement`, {
+            ...opts, headers: authHdrs,
+          }).catch(() => null),
+        ]);
+        const [json, suppJson] = await Promise.all([
+          response.json().catch(() => null),
+          suppRes?.ok ? suppRes.json().catch(() => null) : Promise.resolve(null),
+        ]);
         if (!isCurrent()) return;
         if ([401, 403].includes(response.status)) {
           setWaitlists([]); setTables([]); setShowNames(false); setPublicProfile(null);
@@ -246,9 +337,41 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         }
         if (String(payload.settings?.venue_profile?.id) !== String(vid)) throw new Error('Paired TV Venue Mismatch');
         if (payload.settings?.show_player_names_on_display !== true) setShowNames(false);
+        notifyWaitlistSeatCalls(payload.waitlist);
         setWaitlists(payload.waitlist); setTables(payload.tables);
         setCashExcludedKeys(asArray(payload.excluded_game_keys));
         setAnnouncements(asArray(payload.announcements)); setPromotions(asArray(payload.promotions));
+        if (suppJson?.success) {
+          const sd = apiData(suppJson);
+          const leader = sd?.high_hand_leader && typeof sd.high_hand_leader === 'object' ? sd.high_hand_leader : null;
+          const nextHhId = leader
+            ? String(leader.id || `${leader.hand_label || leader.hand_rank || ''}:${leader.prize_amount || ''}:${leader.table_number || ''}`)
+            : null;
+          if (lastHighHandIdRef.current === undefined) {
+            lastHighHandIdRef.current = nextHhId;
+          } else if (nextHhId && nextHhId !== lastHighHandIdRef.current) {
+            lastHighHandIdRef.current = nextHhId;
+            triggerTvAudioAlert('high_hand', {
+              hand: leader.hand_label || leader.hand_rank || 'High Hand',
+              tableNumber: leader.table_number,
+              prizeAmount: leader.prize_amount,
+            }, deviceConfigRef.current, { timeZone: deviceConfigRef.current?.time_zone });
+          }
+          setHighHand(leader ? {
+            id: nextHhId,
+            hand_description: leader.hand_label || leader.hand_rank || '',
+            hand_rank: leader.hand_rank || '',
+            prize_amount: leader.prize_amount,
+            table_number: leader.table_number,
+          } : null);
+          const jackpots = asArray(sd?.jackpots);
+          const activeJp = jackpots.find((j) => j && Number(j.current_amount) > 0) || jackpots[0] || null;
+          setBadBeatJackpot(activeJp ? {
+            name: activeJp.name || 'Bad Beat Jackpot',
+            prize_value: Number(activeJp.current_amount ?? activeJp.seed_amount ?? 0),
+            prize_description: activeJp.qualifying_hand || '',
+          } : null);
+        }
         setLastSuccessAt(new Date()); setFetchError(''); markGood();
         return;
       }
@@ -292,6 +415,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
             : asArray(d.entries).length > 0
               ? asArray(d.entries)
               : asArray(wlJson.data);
+          notifyWaitlistSeatCalls(entries);
           setWaitlists(entries);
           waitlistOk = true;
         }
@@ -311,7 +435,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
               hand: stripPaidTag(nextHh.hand_description || nextHh.notes || '') || nextHh.hand_rank,
               tableNumber: nextHh.table_number,
               prizeAmount: nextHh.prize_amount,
-            }, deviceConfigRef.current);
+            }, deviceConfigRef.current, { timeZone: deviceConfigRef.current?.time_zone });
           }
           setHighHand(nextHh);
         }
@@ -358,7 +482,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [venueId, markGood, pairedRead]);
+  }, [venueId, markGood, pairedRead, getPairedHeaders, notifyWaitlistSeatCalls]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -571,14 +695,19 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
               name={publicProfile?.name || publicBrand.name || staffRoomName || 'Club Commander'} className={styles.logo} />
             <span>{publicProfile?.name || publicBrand.name || staffRoomName || 'Club Commander'}</span>
           </div>
-          <h1>Waiting List</h1>
+          <h1>{tr('Waiting List')}</h1>
           {isPreview && <button onClick={handleBack} aria-label="Back"><ArrowLeft size={18} /></button>}
           <div className={styles.promos}>
-            {highHand && <div><Trophy size={18} aria-hidden="true" /><span><small>Live High Hand</small>
+            {bilingual.badgeLabel && (
+              <span data-tv-bilingual-badge={bilingual.mode} className="text-sm font-extrabold px-2.5 py-0.5 rounded-full bg-[#040D18]/60 border border-[#445E77] text-[#F2F7FF]">
+                {bilingual.badgeLabel}
+              </span>
+            )}
+            {highHand && <div><Trophy size={18} aria-hidden="true" /><span><small>{tr('Live High Hand')}</small>
               {stripPaidTag(highHand.hand_description || highHand.notes || '') || highHand.hand_rank}
               {Number(highHand.prize_amount) > 0 && ' · $' + Number(highHand.prize_amount).toLocaleString()}
             </span></div>}
-            {badBeatJackpot && <div><span><small>{badBeatJackpot.name || 'Bad Beat Jackpot'}</small>
+            {badBeatJackpot && <div><span><small>{badBeatJackpot.name ? tr(badBeatJackpot.name) : tr('Bad Beat Jackpot')}</small>
               {Number(badBeatJackpot.prize_value) > 0 ? '$' + Number(badBeatJackpot.prize_value).toLocaleString() : badBeatJackpot.prize_description || 'Active'}
             </span></div>}
           </div>
@@ -588,16 +717,16 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         <section className={styles.status}>
           <div role="status" aria-label="Seat Calls" className={call ? styles.call : undefined}>
             {call ? <>
-              <strong>Now Calling</strong>
+              <strong>{tr('Now Calling')}</strong>
               <span>{titleCase(displayPlayerName(call.player_name, showNames))} · {gameLabel(call.game_type, call.stakes)}
-                {call.called_table_number != null && ` · Table ${call.called_table_number}`}
+                {call.called_table_number != null && ` · ${tr(`Table ${call.called_table_number}`)}`}
               </span>
-            </> : <span>{totalWaiting} Waiting · {gameEntries.length} {gameEntries.length === 1 ? 'game' : 'games'}</span>}
+            </> : <span>{tr(`${totalWaiting} Waiting`)} · {gameEntries.length} {gameEntries.length === 1 ? 'game' : 'games'}</span>}
           </div>
           <div className={styles.navigation}>
             {totalPages > 1 && <>
               <button aria-label="Previous Page" onClick={e => { e.stopPropagation(); setCurrentPage((page - 1 + totalPages) % totalPages); }}><ArrowLeft size={16} /></button>
-              <span>Page {page + 1}/{totalPages}</span>
+              <span>{tr(`Page ${page + 1}/${totalPages}`)}</span>
               <button aria-label="Next Page" onClick={e => { e.stopPropagation(); setCurrentPage((page + 1) % totalPages); }}><ArrowRight size={16} /></button>
             </>}
             {isPreview && <button onClick={e => { e.stopPropagation(); goFullscreen(); }} aria-label="Fullscreen"><Maximize2 size={17} /></button>}
@@ -611,7 +740,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         </div>}
         <section className={styles.grid} aria-label="Game Queues" ref={boardRef} style={{ '--columns': Math.max(1, visibleGames.length) }}>
           {gameEntries.length === 0 && <div className={styles.empty}><Users size={36} />
-            <p>{fetchError && !boardLoaded ? 'Waiting For Live Connection' : 'No Games Currently Running'}</p>
+            <p>{fetchError && !boardLoaded ? 'Waiting For Live Connection' : tr('No Games Currently Running')}</p>
           </div>}
           {visibleGames.map(([label, entries]) => {
             const waiting = entries.filter(e => e.status === 'waiting');
@@ -620,12 +749,12 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
             const firstRow = Math.min(offset, Math.max(0, (Math.ceil(entries.length / capacity.rows) - 1) * capacity.rows));
             const visible = entries.slice(firstRow, firstRow + capacity.rows);
             return <article key={label} aria-label={label} className={styles.card}>
-              <div className={styles.cardHeader}><h2>{label}</h2><span>{waiting.length} Waiting</span></div>
+              <div className={styles.cardHeader}><h2>{label}</h2><span>{tr(`${waiting.length} Waiting`)}</span></div>
               <div className={styles.tableLine}>
-                <span>{tableNums.length ? tableNums.map(n => 'T' + n).join(' · ') : 'Interest List'}</span>
+                <span>{tableNums.length ? tableNums.map(n => 'T' + n).join(' · ') : tr('Interest List')}</span>
                 {estWaitMin > 0 && <span>Est. {estWaitMin} Min</span>}
               </div>
-              <div className={styles.columnLabels}><span>#</span><span>Player</span></div>
+              <div className={styles.columnLabels}><span>#</span><span>{tr('Player')}</span></div>
               <ol className={styles.players}>
                 {visible.map((entry, rowIndex) => {
                   const isCalled = entry.status === 'called';
@@ -639,7 +768,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
                     : null;
                   const rowNumber = entry.place_in_line ?? (firstRow + rowIndex + 1 - (entries.length - waiting.length));
                   const source = { call_in: 'Call-in', phone: 'Phone', web: 'Web' }[entrySource(entry)] || 'Remote';
-                  const hold = isWeb && (entry.checked_in_at ? 'Checked In' : webMinutesLeft === 0 ? 'Hold Expired'
+                  const hold = isWeb && (entry.checked_in_at ? tr('Checked In') : webMinutesLeft === 0 ? 'Hold Expired'
                     : source + (webMinutesLeft !== null ? ' · ' + webMinutesLeft + 'm' : ''));
                   return <li key={entry.id} className={isCalled ? styles.calledRow : undefined}>
                     <span className={styles.number}>{isCalled ? '•' : rowNumber}</span>
@@ -647,7 +776,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
                       <span>{titleCase(displayPlayerName(entry.player_name, showNames))}</span>
                       {hold && <small>{hold}</small>}
                     </div>
-                    {isCalled && <small className={styles.called}>Called{calledMinutesLeft !== null ? ' · ' + calledMinutesLeft + 'm' : ''}</small>}
+                    {isCalled && <small className={styles.called}>{tr('Called')}{calledMinutesLeft !== null ? ' · ' + calledMinutesLeft + 'm' : ''}</small>}
                   </li>;
                 })}
               </ol>
@@ -658,15 +787,15 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
           <FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} showPoweredBy={true}
             footerNote={slides.length > 0 ? <p aria-label="Room Announcement">{slides[slideIndex]}</p> : null}>
           {joinQrTarget ? <a href={joinQrTarget} className={styles.join} onClick={event => event.stopPropagation()}>
-            <span>{publicMode === 'join' ? 'Scan To Join' : 'Scan To View'}</span><WaitlistQr target={joinQrTarget} />
-          </a> : <span className={styles.join}>Join At The Desk</span>}
+            <span>{publicMode === 'join' ? tr('Scan To Join') : tr('Scan To View')}</span><WaitlistQr target={joinQrTarget} />
+          </a> : <span className={styles.join}>{tr('Join At The Desk')}</span>}
           </FloorStatusStrip>
         </footer>
       </main>
       </TvOrientationFrame>
       <TvDimOverlay config={deviceConfig} venueName={publicProfile?.name || staffRoomName || ''} />
       <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} venueName={publicProfile?.name || staffRoomName || ''} />
+      <TvEmergencyOverlay venueId={venueId} venueName={publicProfile?.name || staffRoomName || ''} deviceConfig={deviceConfig} />
     </>
   );
 }

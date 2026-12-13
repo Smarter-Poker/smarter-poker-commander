@@ -1401,6 +1401,7 @@ test('three cash queues fill the chrome board with centered headers and one QR f
   expect(powered.x+powered.width).toBeLessThanOrEqual(join.x);
   expect(join.x-powered.x-powered.width).toBeLessThan(24);
   const qr=page.getByRole('link',{name:'Scan To Join',exact:true}).locator('svg');
+  expect((await bounds(qr)).width, 'Low-DPR TV QR retains at least two pixels per module').toBeGreaterThanOrEqual(80);
   await expect(qr.locator('path')).toHaveAttribute('d',/M/);
   const codes=await readBarcodes(await qr.screenshot(),{formats:['QRCode']});
   expect(codes.map(code=>code.text)).toContain('https://smarter.poker/hub/commander/waitlist/'+venueId);

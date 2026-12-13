@@ -69,7 +69,7 @@
 .footer :global(.cmd-tv-powered-by) { grid-column: 2; grid-row: 1; align-self: center; font-size: clamp(15px, calc(var(--tv-stage-w, 100vw) * .021), 32px); color: var(--ink); letter-spacing: 0; }
 .footer p { margin: 0; overflow-wrap: anywhere; font-size: clamp(16px, calc(var(--tv-stage-w, 100vw) * 0.019), 30px); line-height: 1.25; font-weight: 650; }
 .join { border-left: 1px solid #b9c8d8; padding-left: 10px; grid-column: 3; grid-row: 1; justify-self: end; align-self: center; display: flex; align-items: center; gap: 12px; font-weight: 800; font-size: clamp(17px, calc(var(--tv-stage-w, 100vw) * 0.022), 36px); color: var(--ink); }
-.join svg { display: block; width: clamp(104px, calc(var(--tv-stage-h, 100vh) * 0.105), 128px); height: auto; aspect-ratio: 1; background: white; }
+.join svg { display: block; width: clamp(164px, calc(var(--tv-stage-h, 100vh) * 0.152), 192px); height: auto; aspect-ratio: 1; background: white; }
 @media (max-width: 559px) {
   .header { padding: 8px 12px; gap: 6px 12px; }
   .logo { height: 30px; }

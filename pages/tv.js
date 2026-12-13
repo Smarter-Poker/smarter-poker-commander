@@ -16,10 +16,13 @@ import { Tv, CheckCircle2, RefreshCw, Smartphone } from 'lucide-react';
 import SEOHead from '../src/components/seo/SEOHead';
 import { useQrImage } from '../src/lib/commander/useQrImage';
 import {
+  DEVICE_CREDENTIAL_HEADER,
   clearAllTvCredentials,
   deviceCredentialHeaders,
+  getDeviceCredential,
   getTvCredential,
   getTvCredentialHeaders,
+  setTvCredential,
   storeDeviceCredential,
 } from '../src/lib/commander/deviceCredentialClient';
 import { detectTvBrandFromUA } from '../src/lib/commander/tvPairing';
@@ -95,11 +98,24 @@ export default function TvPairingPage() {
         const raw = localStorage.getItem(PAIRED_TV_STORAGE_KEY);
         const saved = raw ? JSON.parse(raw) : null;
         const tvCred = getTvCredential(null);
-        const resumeDeviceId = saved?.device_id || tvCred?.device_id || '';
-        const resumeVenueId = saved?.venue_id || tvCred?.venue_id || '';
-        const resumeHeaders = saved?.venue_id
-          ? deviceCredentialHeaders(saved.venue_id, null)
-          : (tvCred?.device_id ? getTvCredentialHeaders(tvCred.device_id) : {});
+        if (!tvCred && saved?.device_id && saved?.venue_id) {
+          const legacyToken = getDeviceCredential(saved.venue_id, null);
+          if (legacyToken) {
+            setTvCredential({
+              token: legacyToken,
+              device_id: saved.device_id,
+              venue_id: saved.venue_id,
+              device_name: saved.device_name || '',
+            });
+          }
+        }
+        const resumeDeviceId = tvCred?.device_id || saved?.device_id || '';
+        const resumeVenueId = tvCred?.venue_id || saved?.venue_id || '';
+        const resumeHeaders = tvCred?.token
+          ? { [DEVICE_CREDENTIAL_HEADER]: tvCred.token }
+          : (saved?.venue_id
+            ? deviceCredentialHeaders(saved.venue_id, null)
+            : (tvCred?.device_id ? getTvCredentialHeaders(tvCred.device_id) : {}));
         if (resumeDeviceId && resumeVenueId) {
           setStatus('resuming');
           const res = await fetch(
@@ -166,6 +182,13 @@ export default function TvPairingPage() {
         const data = apiData(json);
         if (data?.paired && data.device_credential && data.venue_id && data.device_id) {
           launchedRef.current = true;
+          setTvCredential({
+            token: data.device_credential,
+            device_id: data.device_id,
+            venue_id: data.venue_id,
+            device_name: data.device_name || '',
+            expires_at: data.expires_at || null,
+          });
           storeDeviceCredential(data.venue_id, data.device_credential, data.expires_at || null, null);
           try {
             localStorage.setItem(PAIRED_TV_STORAGE_KEY, JSON.stringify({

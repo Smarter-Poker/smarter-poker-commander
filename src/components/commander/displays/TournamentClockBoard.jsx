@@ -13,10 +13,14 @@ export function clockThemeStyle(theme = {}) {
     '--clock-header': theme.headerBg || DEFAULT_CLOCK_THEME.headerBg };
 }
 
-export function ClockDisplayHeader({ venueName, title, logo, fallbackLogo }) {
+export function ClockDisplayHeader({ venueName, title, logo, fallbackLogo, tr = (s) => s, bilingualBadge = '', bilingualMode = 'off' }) {
   return <header className={styles.header}>
     <div className={styles.identity}><VenueBrandMark logo={logo} fallbackLogo={fallbackLogo} name={venueName || 'Club Commander'} /><span>{venueName || 'Club Commander'}</span></div>
-    <div role="heading" aria-level={2} className={styles.eventTitle}>{title || 'Tournament'}</div><span className={styles.screenLabel}>Tournament Clock</span>
+    <div role="heading" aria-level={2} className={styles.eventTitle}>{title || tr('Tournament')}</div>
+    <span className={styles.screenLabel}>
+      {tr('Tournament Clock')}
+      {bilingualBadge ? <strong data-tv-bilingual-badge={bilingualMode} style={{ marginLeft: 10, padding: '2px 8px', borderRadius: 999, border: '1px solid #445E77', fontSize: '0.8em' }}>{bilingualBadge}</strong> : null}
+    </span>
   </header>;
 }
 
@@ -32,44 +36,44 @@ function ordinal(value) {
 export default function TournamentClockBoard({ countdown, level, status, totalEntries, playersRemaining,
   averageStack, totalChips, blinds, ante, nextRound, registration, progress = 0,
   prizePool, payouts = [], nextBreak, colorUp, leaders = [], qr, onTimerClick,
-  showPrizePool = true, showPayouts = true, denominations, payoutPage = 0 }) {
+  showPrizePool = true, showPayouts = true, denominations, payoutPage = 0, tr = (s) => s }) {
   const top10 = leaders.slice(0, 10);
-  const anteLabel = typeof ante === 'string' ? (/^BBA\s+/.test(ante) ? <><span>Big Blind Ante</span> {ante.replace(/^BBA\s+/, '')}</> : ante) : ante;
+  const anteLabel = typeof ante === 'string' ? (/^BBA\s+/.test(ante) ? <><span>{tr('Big Blind Ante')}</span> {ante.replace(/^BBA\s+/, '')}</> : ante) : ante;
   return <>
     <div className={styles.main} data-clock-board="premium">
       <aside className={styles.stats} aria-label="Tournament Statistics">
         {[['Total Entries', chips(totalEntries)], ['Players Remaining', chips(playersRemaining)], ['Average Stack', chips(averageStack)], ['Chips In Play', chips(totalChips)]].map(([label, value]) =>
-          <div className={styles.stat} key={label}><span>{label}</span><strong style={value.length > 9 ? { fontSize: `${32 / value.length}cqw` } : undefined}>{value}</strong></div>)}
+          <div className={styles.stat} key={label}><span>{tr(label)}</span><strong style={value.length > 9 ? { fontSize: `${32 / value.length}cqw` } : undefined}>{value}</strong></div>)}
       </aside>
       <section className={styles.center} aria-label="Clock And Current Blinds">
         <div className={styles.timeFrame} data-clock-section="timer">
-          <div className={styles.level}>Level {level}</div>
+          <div className={styles.level}>{tr(`Level ${level}`)}</div>
           {status && <div className={styles.status}>{status}</div>}
           <div role="timer" aria-label="Tournament Countdown" className={styles.timer} style={String(countdown).length >= 5 ? { fontSize: `${87.5 / String(countdown).length}cqw` } : undefined} onClick={onTimerClick}>{countdown}</div>
           {registration && <div className={styles.registration}>{registration}</div>}
           <div className={styles.progress} aria-label="Level Progress"><span style={{ width: `${Math.max(0, Math.min(100, progress))}%` }} /></div>
         </div>
         <div className={styles.blindsFrame} data-clock-section="blinds">
-          <h2>Current Blinds</h2><strong className={styles.blinds} style={String(blinds).length > 11 ? { fontSize: `${68 / String(blinds).length}cqw` } : undefined}>{blinds}</strong>
+          <h2>{tr('Current Blinds')}</h2><strong className={styles.blinds} style={String(blinds).length > 11 ? { fontSize: `${68 / String(blinds).length}cqw` } : undefined}>{blinds}</strong>
           {anteLabel && <div className={styles.ante}>{anteLabel}</div>}
           {nextRound && <div className={styles.nextRound}>{nextRound}</div>}
           {denominations}
         </div>
       </section>
       <aside className={styles.right} aria-label="Tournament Payouts And Break">
-        {showPrizePool && <div className={styles.compact}><span>Prize Pool</span><strong>{money(prizePool)}</strong></div>}
-        {showPayouts && <section className={styles.payouts} aria-label="Remaining Payouts"><h2>Payouts</h2>
+        {showPrizePool && <div className={styles.compact}><span>{tr('Prize Pool')}</span><strong>{money(prizePool)}</strong></div>}
+        {showPayouts && <section className={styles.payouts} aria-label="Remaining Payouts"><h2>{tr('Payouts')}</h2>
           <ContinuousClockTicker axis="y" count={payouts.length} manual={payoutPage} viewportClass={styles.payoutViewport} label="Payout List">
             {payouts.length ? payouts.map((p, index) => <div className={styles.payoutRow} key={p.place || index}>
               <span>{ordinal(p.place || index + 1)}</span><strong>{money(p.amount)}</strong>
             </div>) : <p className={styles.pending}>Payouts TBD</p>}
           </ContinuousClockTicker>
         </section>}
-        <div className={styles.compact}><span>Next Break</span><strong>{nextBreak || '--:--'}</strong>{colorUp && <small>{colorUp}</small>}</div>
+        <div className={styles.compact}><span>{tr('Next Break')}</span><strong>{nextBreak || '--:--'}</strong>{colorUp && <small>{colorUp}</small>}</div>
       </aside>
     </div>
     <div className={styles.bottom}>
-      <section className={styles.leaders} aria-label="Top 10 Chip Leaders"><h2>Chip Leaders <small>· Top 10</small></h2>
+      <section className={styles.leaders} aria-label="Top 10 Chip Leaders"><h2>{tr('Chip Leaders')} <small>· Top 10</small></h2>
         <ContinuousClockTicker axis="x" count={top10.length} viewportClass={styles.leaderViewport} label="Chip Leader List">
           {top10.length ? top10.map((p, i) => <span className={styles.leader} key={i}>
             <span>{i + 1}</span><strong>{p.name || 'Player'}</strong><b>{chips(p.chips)}</b>

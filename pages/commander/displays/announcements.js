@@ -160,7 +160,7 @@ export default function AnnouncementsDisplay() {
   const [toast, setToast] = useState(null);
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'announcements' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
-  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
+  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual || router.query.lang);
   const tr = bilingual.tr;
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
   const deviceConfigRef = useRef(deviceConfig);
@@ -216,7 +216,8 @@ export default function AnnouncementsDisplay() {
               triggerTvAudioAlert(
                 'announcement',
                 { headline: newest.title || newest.message, message: newest.message },
-                deviceConfigRef.current
+                deviceConfigRef.current,
+                { timeZone: deviceConfigRef.current?.time_zone }
               );
             } else if (chimeEnabled) {
               playUrgentChime();
@@ -859,7 +860,7 @@ export default function AnnouncementsDisplay() {
       <TvStaleNote label={tr(staleLabel)} />
       <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
       <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} />
+      <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} deviceConfig={deviceConfig} />
 
       {/* CREATE / EDIT MODAL */}
       {showForm && (
