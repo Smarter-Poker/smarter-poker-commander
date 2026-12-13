@@ -1,0 +1,1 @@
+The Waitlist Desk centers the editable game title and wait figures together. Close and Add Player use the same 32 by 36 pixel dark controls. Browser checks measure spacing, size and color at five widths.
