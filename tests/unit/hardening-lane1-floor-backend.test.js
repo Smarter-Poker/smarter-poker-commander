@@ -1226,7 +1226,7 @@ describe('Lane 1.7: resolveAuditActor, broadcastTableSync parity & push-string T
       issued_at: Date.now(),
       kind: 'tablet',
     };
-    const revResult = isDeviceCredentialRevoked(cred, {
+    const revResult = dc.isDeviceCredentialRevoked(cred, {
       version: 1,
       revoked_table_versions: {},
       revoked_device_ids: {},
