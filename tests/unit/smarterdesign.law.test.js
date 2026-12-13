@@ -89,7 +89,7 @@ describe('#SMARTERDESIGN image headers', () => {
     }
     expect(PAGE_HEADERS['/commander/table-assignments'].toolSeal).toBe('table-assignments');
     expect(PAGE_HEADERS['/commander/displays'].toolSealByTitle['Tournament Clocks']).toBe('displays-filter-clock');
-    expect(PAGE_HEADERS['/commander/leagues'].toolSealByTitle['Free Rolls']).toBe('leagues-tab-freerolls');
+    expect(PAGE_HEADERS['/commander/freerolls'].toolSeal).toBe('leagues-tab-freerolls');
     for (const route of ['members', 'cashier']) expect(PAGE_HEADERS['/commander/' + route].toolSeal).toBeUndefined();
   });
 

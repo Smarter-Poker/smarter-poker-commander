@@ -60,7 +60,7 @@ describe('Wave 5A - Dashboard (D-P0-1, D-P0-2, D-P0-3, D-P1)', () => {
     const unique = new Set(hrefs);
     expect(hrefs.length).toBe(unique.size);
     expect(hrefs).toContain('/commander/leagues');
-    expect(hrefs).toContain('/commander/leagues?tab=freerolls');
+    expect(hrefs).toContain('/commander/freerolls');
     expect(hrefs).toContain('/commander/displays');
     expect(hrefs).toContain('/commander/displays?filter=clock');
   });

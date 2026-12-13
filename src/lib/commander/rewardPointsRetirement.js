@@ -1,12 +1,29 @@
-// Owner direction 2026-10-12: points score leaderboards only, never benefits.
-export const FREEROLL_QUALIFICATION_TYPES = ['cash_hours', 'custom', 'open'];
+// Updated 2026-12-13 per explicit owner direction:
+// Free Rolls support full live poker room qualification methods including
+// Cash Game Hours, Points Systems & Leaderboards, Hybrid Hours+Points,
+// High-Hand/Splash, VIP Tier, New Player Welcome, Custom, and Open Entry.
+// Active player analytics/export projections (PLAYER_STATS_COLUMNS) remain
+// explicit and unchanged.
+export const FREEROLL_QUALIFICATION_TYPES = [
+  'cash_hours',
+  'tournament_points',
+  'hybrid',
+  'high_hand',
+  'vip_tier',
+  'new_player',
+  'custom',
+  'open',
+];
+
 export const POINTS_REWARDS_RETIRED = {
   code: 'POINTS_REWARDS_RETIRED',
   message: 'Points Cannot Qualify Players For Rewards',
 };
 
-export function usesRetiredRewardPoints(type, points) {
-  return type === 'tournament_points' || (points !== undefined && Number(points) !== 0);
+// Retained as a safe no-op helper for legacy callers; freerolls now support
+// tournament/club points per owner direction 2026-12-13.
+export function usesRetiredRewardPoints() {
+  return false;
 }
 
 // Explicit projection keeps archived loyalty columns out of active analytics/export.
@@ -20,5 +37,23 @@ export const PLAYER_STATS_COLUMNS = [
   'players_referred', 'referral_bonus_earned', 'is_vip', 'notes', 'updated_at',
 ].join(',');
 
-
-export const QUALIFICATION_COLUMNS = 'id,freeroll_id,player_id,player_name,hours_logged,custom_value,is_qualified,qualified_at,manually_added,notes,created_at,updated_at';
+export const QUALIFICATION_COLUMNS = [
+  'id',
+  'freeroll_id',
+  'player_id',
+  'player_name',
+  'hours_logged',
+  'points_earned',
+  'custom_value',
+  'tier_label',
+  'starting_chips',
+  'bonus_chips',
+  'is_alternate',
+  'seat_priority',
+  'is_qualified',
+  'qualified_at',
+  'manually_added',
+  'notes',
+  'created_at',
+  'updated_at',
+].join(',');
