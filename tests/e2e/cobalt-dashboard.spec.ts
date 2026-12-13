@@ -2241,6 +2241,7 @@ test('cashier membership retries the same receipt intent after a lost response a
     await page.getByRole('button', { name: new RegExp(plan.name) }).click();
     await page.getByRole('button', { name: /Collect.*Fixture Week Pass/ }).click();
     for (const digit of ['1', '2', '3', '4']) await page.getByRole('button', { name: digit, exact: true }).click();
+    await page.getByRole('button', { name: 'Confirm PIN', exact: true }).click();
   }
 
   await dashboard.open();

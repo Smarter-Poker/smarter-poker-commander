@@ -175,9 +175,88 @@ export function buildCardTimeThermalPayload(receipt, member, venueName, venueLog
   };
 }
 
+function waitForIframeImages(frameDoc, timeoutMs = 1500) {
+  try {
+    const imgs = typeof frameDoc?.querySelectorAll === 'function'
+      ? Array.from(frameDoc.querySelectorAll('img'))
+      : [];
+    const pending = imgs.filter((img) => img && (!img.complete || (typeof img.decode === 'function' && img.naturalWidth === 0)));
+    if (pending.length === 0) return Promise.resolve();
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let timer = null;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        resolve();
+      };
+      timer = setTimeout(done, timeoutMs);
+      if (timer && typeof timer.unref === 'function') timer.unref();
+
+      const waitOne = (img) => new Promise((resImg) => {
+        let finished = false;
+        const finish = () => {
+          if (finished) return;
+          finished = true;
+          resImg();
+        };
+        if (typeof img.addEventListener === 'function') {
+          img.addEventListener('load', finish, { once: true });
+          img.addEventListener('error', finish, { once: true });
+        }
+        if (typeof img.decode === 'function') {
+          Promise.resolve(img.decode()).then(finish, finish);
+        } else if (typeof img.addEventListener !== 'function') {
+          finish();
+        }
+      });
+
+      Promise.allSettled(pending.map(waitOne)).then(done);
+    });
+  } catch {
+    return Promise.resolve();
+  }
+}
+
 function printHtmlViaHiddenIframe(html, delayMs = 120) {
-  if (typeof document === 'undefined' || !document.body || !html) return false;
+  if (typeof document === 'undefined' || !document.body || !html) {
+    return Promise.resolve({ printed: false, method: 'none' });
+  }
   let iframe = null;
+  let cleaned = false;
+  let delayTimer = null;
+  let cleanupTimer = null;
+  let frameWin = null;
+
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (delayTimer) {
+      clearTimeout(delayTimer);
+      delayTimer = null;
+    }
+    if (cleanupTimer) {
+      clearTimeout(cleanupTimer);
+      cleanupTimer = null;
+    }
+    try {
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('pagehide', cleanup);
+      }
+    } catch { /* ignore listener cleanup error */ }
+    try {
+      if (frameWin && typeof frameWin.removeEventListener === 'function') {
+        frameWin.removeEventListener('afterprint', cleanup);
+      }
+    } catch { /* ignore listener cleanup error */ }
+    try { iframe?.remove(); } catch { /* ignore cleanup error */ }
+  };
+
   try {
     iframe = document.createElement('iframe');
     iframe.setAttribute('aria-hidden', 'true');
@@ -192,44 +271,67 @@ function printHtmlViaHiddenIframe(html, delayMs = 120) {
     iframe.style.pointerEvents = 'none';
     document.body.appendChild(iframe);
 
-    const frameWin = iframe.contentWindow;
+    frameWin = iframe.contentWindow;
     const frameDoc = iframe.contentDocument || frameWin?.document;
-    if (!frameWin || !frameDoc) {
-      iframe.remove();
-      return false;
+    if (!frameWin || !frameDoc || typeof frameWin.print !== 'function') {
+      cleanup();
+      return Promise.resolve({ printed: false, method: 'iframe' });
     }
 
     frameDoc.open();
     frameDoc.write(html);
     frameDoc.close();
 
-    let cleaned = false;
-    const cleanup = () => {
-      if (cleaned) return;
-      cleaned = true;
-      try { iframe?.remove(); } catch { /* ignore cleanup error */ }
-    };
-
     try {
-      frameWin.addEventListener('afterprint', cleanup, { once: true });
+      if (typeof frameWin.addEventListener === 'function') {
+        frameWin.addEventListener('afterprint', cleanup, { once: true });
+      }
     } catch { /* ignore listener error */ }
 
-    setTimeout(() => {
-      if (cleaned || iframe.isConnected === false) return;
-      try {
-        frameWin.focus();
-        frameWin.print();
-      } catch (err) {
-        console.warn('[cardTimeSlip] hidden iframe print failed:', err?.message || err);
+    try {
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('pagehide', cleanup, { once: true });
       }
-      setTimeout(cleanup, 60000);
-    }, delayMs);
+    } catch { /* ignore listener error */ }
 
-    return true;
+    return new Promise((resolve) => {
+      delayTimer = setTimeout(async () => {
+        delayTimer = null;
+        if (cleaned || iframe.isConnected === false) {
+          cleanup();
+          resolve({ printed: false, method: 'iframe' });
+          return;
+        }
+
+        await waitForIframeImages(frameDoc, 1500);
+
+        if (cleaned || iframe.isConnected === false || typeof frameWin.print !== 'function') {
+          cleanup();
+          resolve({ printed: false, method: 'iframe' });
+          return;
+        }
+
+        try {
+          if (typeof frameWin.focus === 'function') frameWin.focus();
+          frameWin.print();
+        } catch (err) {
+          console.warn('[cardTimeSlip] hidden iframe print failed:', err?.message || err);
+          cleanup();
+          resolve({ printed: false, method: 'iframe' });
+          return;
+        }
+
+        if (!cleaned) {
+          cleanupTimer = setTimeout(cleanup, 60000);
+          if (cleanupTimer && typeof cleanupTimer.unref === 'function') cleanupTimer.unref();
+        }
+        resolve({ printed: true, method: 'iframe' });
+      }, delayMs);
+    });
   } catch (err) {
     console.warn('[cardTimeSlip] hidden iframe setup failed:', err?.message || err);
-    try { iframe?.remove(); } catch { /* ignore cleanup error */ }
-    return false;
+    cleanup();
+    return Promise.resolve({ printed: false, method: 'iframe' });
   }
 }
 
@@ -246,7 +348,17 @@ export async function printCardTimeSlip(receipt, member, venueName, venueLogoUrl
       const escpos = await import('./escposPrinter');
       const info = typeof escpos.getConnectedPrinterInfo === 'function' ? escpos.getConnectedPrinterInfo() : null;
       const silentEnabled = typeof escpos.isSilentAutoPrintEnabled === 'function' ? escpos.isSilentAutoPrintEnabled() : false;
-      if ((info?.connected || silentEnabled) && typeof escpos.printReceiptsDirect === 'function') {
+      const savedLan = typeof escpos.getSavedLanPrinter === 'function' ? escpos.getSavedLanPrinter() : null;
+      let savedPrinterInfo = null;
+      if (typeof window !== 'undefined' && escpos.PRINTER_INFO_KEY) {
+        try {
+          savedPrinterInfo = window.localStorage?.getItem(escpos.PRINTER_INFO_KEY) || null;
+        } catch {
+          savedPrinterInfo = null;
+        }
+      }
+      const hasPairedPrinter = Boolean(info?.name || savedLan?.host || savedPrinterInfo);
+      if ((info?.connected || silentEnabled || hasPairedPrinter) && typeof escpos.printReceiptsDirect === 'function') {
         const direct = await escpos.printReceiptsDirect([thermal]);
         if (direct?.printed) {
           return { printed: true, method: 'direct', printer: direct.printer || info || null };
@@ -268,6 +380,5 @@ export async function printCardTimeSlip(receipt, member, venueName, venueLogoUrl
     }
   }
 
-  const ok = printHtmlViaHiddenIframe(html);
-  return { printed: ok, method: ok ? 'iframe' : 'none' };
+  return printHtmlViaHiddenIframe(html);
 }

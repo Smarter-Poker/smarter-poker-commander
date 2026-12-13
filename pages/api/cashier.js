@@ -23,6 +23,7 @@ import {
   DEFAULT_DUAL_CUSTODY_THRESHOLD,
   refuseWithoutDualCustody as sharedRefuseWithoutDualCustody,
 } from '../../src/lib/commander/dualCustody';
+import { broadcastTableSync } from '../../src/lib/commander/tableTabletAuth';
 
 const { guardStaff, guardCageSecondFactor } = commanderAuth;
 
@@ -548,7 +549,7 @@ export async function handlePost(req, res, staff, operation) {
         p_actor: actorStaff.id, p_actor_name: actorStaff.display_name || 'Staff', p_operation: operation_id,
         p_day: businessDateKey(new Date(), timeZone, rolloverHour),
       });
-      return respondPrepaid(req,res,result,actorStaff,'cashier_time_purchase');
+      return respondPrepaid(req,res,result,actorStaff,'cashier_time_purchase',member_id);
     }
     let insertResult = await getSupabase()
       .from('commander_cash_transactions')
@@ -693,7 +694,7 @@ function refuseWithoutDualCustody(res, args) {
   return sharedRefuseWithoutDualCustody(getSupabase(), res, args);
 }
 
-async function respondPrepaid(req,res,{data,error},actor,action) {
+async function respondPrepaid(req,res,{data,error},actor,action,fallbackMemberId = null) {
   if (error) {
     if (['22023','P0002','23505'].includes(error.code)) {
       return res.status(409).json({ success:false, error:error.code === '22023' ? error.message : 'Prepaid Card Operation Could Not Be Confirmed' });
@@ -702,13 +703,63 @@ async function respondPrepaid(req,res,{data,error},actor,action) {
     return res.status(500).json({ success:false,error:'Prepaid Card Operation Unconfirmed' });
   }
   const saved = normalizeRow(data.transaction);
-  if (!data.replayed) await logAction({action,category:'cashier'},{
-    venueId:saved.venue_id,staffId:actor.id,targetId:saved.id,targetType:'commander_cash_transactions',
-    targetName:saved.player_name,metadata:{amount:saved.amount,method:saved.payment_method},req,
-  });
+  const prepaidMemberId = data.member_id || fallbackMemberId || null;
+  if (!data.replayed) {
+    await logAction({action,category:'cashier'},{
+      venueId:saved.venue_id,staffId:actor.id,targetId:saved.id,targetType:'commander_cash_transactions',
+      targetName:saved.player_name,metadata:{amount:saved.amount,method:saved.payment_method},req,
+    });
+    if (prepaidMemberId) {
+      try {
+        const { data: activeSessions, error: sessErr } = await getSupabase()
+          .from('commander_table_sessions')
+          .select('table_number')
+          .eq('venue_id', saved.venue_id)
+          .eq('member_id', prepaidMemberId)
+          .in('status', ['active', 'paused', 'meal_break'])
+          .limit(3);
+        if (sessErr) {
+          console.warn('[cashier] active table session lookup warning:', sessErr.message || sessErr);
+        } else if (Array.isArray(activeSessions) && activeSessions.length > 0) {
+          const notifiedTables = new Set();
+          const broadcastPromises = [];
+          for (const s of activeSessions) {
+            if (s?.table_number !== null && s?.table_number !== undefined && !notifiedTables.has(String(s.table_number))) {
+              notifiedTables.add(String(s.table_number));
+              broadcastPromises.push(
+                Promise.resolve(
+                  broadcastTableSync({
+                    venueId: saved.venue_id,
+                    tableNumber: s.table_number,
+                    reason: 'member_card_time_updated',
+                  }),
+                ),
+              );
+            }
+          }
+          if (broadcastPromises.length > 0) {
+            let syncTimer;
+            try {
+              await Promise.race([
+                Promise.allSettled(broadcastPromises),
+                new Promise((resolve) => {
+                  syncTimer = setTimeout(resolve, 800);
+                  if (syncTimer && typeof syncTimer.unref === 'function') syncTimer.unref();
+                }),
+              ]);
+            } finally {
+              if (syncTimer) clearTimeout(syncTimer);
+            }
+          }
+        }
+      } catch (syncErr) {
+        console.warn('[cashier] table sync notification warning:', syncErr?.message || syncErr);
+      }
+    }
+  }
   return res.status(action === 'cashier_time_purchase' && !data.replayed ? 201 : 200).json({
     success:true,data:saved,prepaid_settled:true,prepaid_balance:data.balance,
-    prepaid_member_id:data.member_id,replayed:data.replayed,
+    prepaid_member_id:prepaidMemberId,replayed:data.replayed,
   });
 }
 

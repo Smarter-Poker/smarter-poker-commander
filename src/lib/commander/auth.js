@@ -720,6 +720,9 @@ export async function verifyStaffSession(req) {
             linked_user_id: sessionData.user_id,
             venue_id: sub.venue_id,
             role: 'owner',
+            display_name: (typeof sessionData.display_name === 'string' && sessionData.display_name.trim())
+              ? sessionData.display_name.trim()
+              : 'Owner',
             is_active: true,
           },
         };
