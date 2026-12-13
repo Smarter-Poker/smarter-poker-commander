@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { useRouter } from 'next/router';
 import { approvedHeaderAssets, approvedHeaderAssetVars, HEADER_DEFAULT_AVATAR } from './approvedHeaderSkin';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const HUB = 'https://smarter.poker';
 
@@ -20,12 +22,18 @@ export default function ApprovedWorldHubHeader({
   const router = useRouter();
   const [isVip, setIsVip] = useState(false);
 
-  useEffect(() => {
-    if (publicScreen) return undefined;
-    let alive = true;
+  // Hydrate cached VIP entitlement synchronously before browser paint so VIP
+  // users never see the 4->5 action button grid shift after first paint.
+  useIsomorphicLayoutEffect(() => {
+    if (publicScreen) return;
     try {
       if (localStorage.getItem('sp-profile-vip') === 'true') setIsVip(true);
     } catch { /* storage unavailable */ }
+  }, [publicScreen]);
+
+  useEffect(() => {
+    if (publicScreen) return undefined;
+    let alive = true;
 
     (async () => {
       try {

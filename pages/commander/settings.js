@@ -902,11 +902,24 @@ export default function CommanderSettingsPage() {
     }
   }
 
-  if (!staff || loading) {
+  if (!staff || loading || (!settingsLoaded && !loadError)) {
     return (
       <CommanderLayout title={`Settings | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=reports">
         <div className="cmd-page flex items-center justify-center">
           <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
+        </div>
+      </CommanderLayout>
+    );
+  }
+
+  if (loadError && !settingsLoaded) {
+    return (
+      <CommanderLayout title={`Settings | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=reports">
+        <SEOHead title="Commander - Settings" description="Club Commander Poker Room Management Tool." noindex={true} />
+        <div className="cmd-page">
+          <main className={s.shell}>
+            <LoadError message={loadError} onRetry={() => { setLoadError(''); fetchSettings(); }} />
+          </main>
         </div>
       </CommanderLayout>
     );
