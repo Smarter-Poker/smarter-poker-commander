@@ -121,7 +121,10 @@ export default async function handler(req, res) {
         : {};
       if (wallZone) baseCfg.wall_zone = wallZone;
       else delete baseCfg.wall_zone;
-      if (staggerIndex !== undefined) baseCfg.stagger_index = staggerIndex;
+      if (staggerIndex !== undefined) {
+        baseCfg.stagger_index = staggerIndex;
+        delete baseCfg.stagger_pre_rotated;
+      }
 
       if (JSON.stringify(baseCfg).length > 4000) {
         return res.status(400).json({ success: false, error: 'Display Config Size Limit Exceeded' });
@@ -186,6 +189,7 @@ export default async function handler(req, res) {
           ...baseCfg,
           wall_zone: baseCfg.wall_zone || wallZone,
           stagger_index: item.stagger_index,
+          stagger_pre_rotated: true,
           zone_preset: preset.id,
         };
         if (JSON.stringify(nextCfg).length > 4000) {
@@ -259,7 +263,7 @@ export default async function handler(req, res) {
         const baseCfg = cur?.config && typeof cur.config === 'object' && !Array.isArray(cur.config)
           ? { ...cur.config }
           : {};
-        const nextCfg = { ...baseCfg, stagger_index: item.stagger_index };
+        const nextCfg = { ...baseCfg, stagger_index: item.stagger_index, stagger_pre_rotated: true };
         if (JSON.stringify(nextCfg).length > 4000) {
           return res.status(400).json({ success: false, error: 'Display Config Size Limit Exceeded' });
         }

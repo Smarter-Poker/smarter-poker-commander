@@ -11,11 +11,11 @@
  *     bounded (<1.4 KB) PII-free DOM snapshot to POST /api/commander/displays/proof.
  */
 import { useEffect, useRef, useState } from 'react';
-import { useTvRealtime } from '../../../lib/commander/tvRealtime';
+import { useTvRealtime, matchesIdentifyTarget } from '../../../lib/commander/tvRealtime';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { deviceCredentialHeaders } from '../../../lib/commander/deviceCredentialClient';
+import { getStaffSession } from '../../../lib/commander/clientAuth';
+import { DEVICE_CREDENTIAL_HEADER, deviceCredentialHeaders } from '../../../lib/commander/deviceCredentialClient';
 import { collectClientLiveProof } from '../../../lib/commander/tvLiveProof';
-import { matchesIdentifyTarget } from './TvDisplayShell';
 
 const DEFAULT_GRID_MS = 90000;
 
@@ -24,6 +24,7 @@ export default function TvCommissioningOverlay({
   deviceId = '',
   deviceConfig = null,
   screenName = '',
+  isPreview = false,
 }) {
   const [gridUntilMs, setGridUntilMs] = useState(0);
   const [nowTick, setNowTick] = useState(0);
@@ -54,7 +55,11 @@ export default function TvCommissioningOverlay({
   }, [showGrid, gridUntilMs, nowTick]);
 
   const submitProofSnapshot = async () => {
-    if (!resolvedDeviceId || !venueId || proofBusyRef.current) return;
+    if (isPreview || !resolvedDeviceId || !venueId || proofBusyRef.current) return;
+    const credHeaders = deviceCredentialHeaders(venueId, null);
+    const hasDeviceCred = Boolean(credHeaders[DEVICE_CREDENTIAL_HEADER]);
+    const hasStaff = Boolean(getStaffSession());
+    if (!hasDeviceCred && !hasStaff) return;
     proofBusyRef.current = true;
     try {
       const proof = collectClientLiveProof({
@@ -62,8 +67,8 @@ export default function TvCommissioningOverlay({
         sha: deviceConfig?.config?.telemetry?.build_sha || '',
       });
       if (!proof) return;
-      const credHeaders = deviceCredentialHeaders(venueId, null);
-      await commanderFetch('/api/commander/displays/proof', {
+      const sendReq = hasDeviceCred && !hasStaff ? fetch : commanderFetch;
+      await sendReq('/api/commander/displays/proof', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...credHeaders },
         body: JSON.stringify({

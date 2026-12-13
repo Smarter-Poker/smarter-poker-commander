@@ -133,7 +133,10 @@ export default function CombinedDisplay() {
   const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
   const boardLoadedRef = useRef(false);
   boardLoadedRef.current = boardLoaded;
-  const customSlides = useVenueDisplaySlides(venueId, deviceConfig);
+  const customSlides = useVenueDisplaySlides(venueId, deviceConfig, {
+    isTournamentBreak: Boolean(clockData?.current_level?.is_break || clockData?.tournament?.is_break),
+    isIdle: !loading && promotions.length === 0,
+  });
   const lastHighHandIdRef = useRef(undefined);
   const deviceConfigRef = useRef(deviceConfig);
   deviceConfigRef.current = deviceConfig;
@@ -485,7 +488,7 @@ export default function CombinedDisplay() {
                 case 'tables':
                   return <TablesPanel key="tables" tables={tables} tr={tr} />;
                 case 'promotions':
-                  return <PromotionsPanel key="promotions" promotions={promotions} customSlides={customSlides} tr={tr} />;
+                  return <PromotionsPanel key="promotions" promotions={promotions} customSlides={customSlides} venueId={venueId} isPreview={isPreview} tr={tr} />;
                 case 'high_hand':
                   return <HighHandPanel key="high_hand" highHand={highHand} recent={recentHighHands} tr={tr} />;
                 default:
@@ -757,7 +760,7 @@ function TablesPanel({ tables, tr = (s) => s }) {
   );
 }
 
-function PromotionsPanel({ promotions, customSlides = [], tr = (s) => s }) {
+function PromotionsPanel({ promotions, customSlides = [], venueId = null, isPreview = false, tr = (s) => s }) {
   const deck = useMemo(() => {
     const items = asArray(promotions).map((promo, i) => ({
       kind: 'promo',
@@ -794,7 +797,7 @@ function PromotionsPanel({ promotions, customSlides = [], tr = (s) => s }) {
   if (activeItem?.kind === 'custom_slide') {
     return (
       <div className="cmd-tv-panel p-4 flex flex-col items-center justify-center overflow-hidden text-center">
-        <TvSlideRotation slide={activeItem.slide} compact />
+        <TvSlideRotation slide={activeItem.slide} compact venueId={venueId} isPreview={isPreview} />
       </div>
     );
   }

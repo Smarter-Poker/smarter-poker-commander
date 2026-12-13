@@ -40,6 +40,15 @@ export function tvVenueChannelName(venueId) {
   return id ? `commander-tv-venue-${id}` : '';
 }
 
+/** True when a device-targeted Realtime payload (identify, commissioning_grid, capture_proof) targets this display. */
+export function matchesIdentifyTarget(payload, deviceId) {
+  if (!payload || typeof payload !== 'object') return false;
+  if (payload.all === true) return true;
+  const target = String(payload.device_id || '').trim();
+  if (!target) return true;
+  return Boolean(deviceId) && target === String(deviceId).trim();
+}
+
 /**
  * Pure debounced trigger for coalescing rapid Realtime bursts into a single
  * board refresh. Always call cancel() on unmount to release pending timers.

@@ -74,7 +74,8 @@ export default async function handler(req, res) {
         error: { code: 'WRONG_VENUE', message: 'Display Belongs To A Different Venue' },
       });
     }
-    // A table tablet credential is bound to one table and cannot overwrite another device's proof.
+    // A table tablet or paired wall TV credential is bound to itself only and
+    // cannot overwrite another device's live proof snapshot.
     if (
       caller.kind === 'device'
       && caller.device?.kind === 'tablet'
@@ -83,6 +84,18 @@ export default async function handler(req, res) {
       return res.status(403).json({
         success: false,
         error: { code: 'WRONG_DEVICE', message: 'This Device Can Only Report Itself' },
+      });
+    }
+    if (
+      caller.kind === 'device'
+      && caller.device?.kind === 'kiosk'
+      && typeof caller.device.pairing_id === 'string'
+      && caller.device.pairing_id.startsWith('tv-')
+      && deviceId !== caller.device.pairing_id
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'WRONG_DEVICE', message: 'This Wall TV Can Only Report Itself' },
       });
     }
 

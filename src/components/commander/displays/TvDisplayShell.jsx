@@ -38,7 +38,7 @@ import {
   isTvSecondaryAudioMuted,
   triggerTvAudioAlert,
 } from '../../../lib/commander/tvAudio';
-import { useTvRealtime } from '../../../lib/commander/tvRealtime';
+import { useTvRealtime, matchesIdentifyTarget } from '../../../lib/commander/tvRealtime';
 import { applyTvStageFitToElements } from '../../../lib/commander/tvViewportFit';
 import { displayPlayerName } from '../../../lib/commander/displayPrivacy';
 import { resolveTvAmbientMode } from '../../../lib/commander/tvAmbientTheme';
@@ -79,14 +79,8 @@ export function resolveRemoteDisplayPrefs(deviceConfig, localPrefs = null) {
   };
 }
 
-/** True when an Identify TV Realtime payload targets this display. */
-export function matchesIdentifyTarget(payload, deviceId) {
-  if (!payload || typeof payload !== 'object') return false;
-  if (payload.all === true) return true;
-  const target = String(payload.device_id || '').trim();
-  if (!target) return true;
-  return Boolean(deviceId) && target === String(deviceId).trim();
-}
+/** Re-export device target matcher from tvRealtime (breaks circular import with TvCommissioningOverlay). */
+export { matchesIdentifyTarget };
 
 /**
  * Format a cross-wall Seat Ready or Must-Move interrupt banner payload.
@@ -672,7 +666,7 @@ export default function TvDisplayShell({
           <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
           {venueId && <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />}
           {venueId && <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />}
-          {venueId && <TvCommissioningOverlay venueId={venueId} deviceId={resolvedDeviceId} deviceConfig={deviceConfig} screenName={screenName} />}
+          {venueId && <TvCommissioningOverlay venueId={venueId} deviceId={resolvedDeviceId} deviceConfig={deviceConfig} screenName={screenName} isPreview={isPreview} />}
         </>
       )}
 

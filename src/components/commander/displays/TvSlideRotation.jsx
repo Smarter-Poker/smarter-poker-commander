@@ -15,7 +15,8 @@ import {
 import { subscribeTvTakeoverStore } from '../../../lib/commander/tvTakeoverStore';
 import { asArray } from '../../../lib/commander/apiShape';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { deviceCredentialHeaders } from '../../../lib/commander/deviceCredentialClient';
+import { getStaffSession } from '../../../lib/commander/clientAuth';
+import { DEVICE_CREDENTIAL_HEADER, deviceCredentialHeaders } from '../../../lib/commander/deviceCredentialClient';
 import WaitlistQr from './WaitlistQr';
 
 const CATEGORY_ICONS = {
@@ -26,7 +27,22 @@ const CATEGORY_ICONS = {
 };
 
 const IMPRESSION_COOLDOWN_MS = 60_000;
+const MAX_IMPRESSION_ENTRIES = 200;
 const recentImpressionMap = new Map();
+
+function recordImpressionKey(key, nowMs) {
+  if (recentImpressionMap.size >= MAX_IMPRESSION_ENTRIES) {
+    for (const [k, ts] of recentImpressionMap.entries()) {
+      if (nowMs - ts >= IMPRESSION_COOLDOWN_MS) recentImpressionMap.delete(k);
+    }
+    while (recentImpressionMap.size >= MAX_IMPRESSION_ENTRIES) {
+      const oldest = recentImpressionMap.keys().next().value;
+      if (oldest === undefined) break;
+      recentImpressionMap.delete(oldest);
+    }
+  }
+  recentImpressionMap.set(key, nowMs);
+}
 
 /**
  * Subscribe to the venue's active eligible custom/sponsor slides via the shared
@@ -72,17 +88,21 @@ export default function TvSlideRotation({
 }) {
   const slideId = slide?.id || '';
 
-  // Debounced lightweight impression beacon for live non-preview TVs
+  // Debounced lightweight impression beacon for authenticated/paired non-preview TVs
   useEffect(() => {
     if (isPreview || !venueId || !slideId || typeof window === 'undefined') return undefined;
+    const credHeaders = deviceCredentialHeaders(venueId, null);
+    const hasDeviceCred = Boolean(credHeaders[DEVICE_CREDENTIAL_HEADER]);
+    const hasStaff = Boolean(getStaffSession());
+    if (!hasDeviceCred && !hasStaff) return undefined;
     const key = `${venueId}:${slideId}`;
     const lastMs = recentImpressionMap.get(key) || 0;
     const nowMs = Date.now();
     if (nowMs - lastMs < IMPRESSION_COOLDOWN_MS) return undefined;
     const timer = setTimeout(() => {
-      recentImpressionMap.set(key, Date.now());
-      const credHeaders = deviceCredentialHeaders(venueId, null);
-      commanderFetch('/api/commander/displays/impressions', {
+      recordImpressionKey(key, Date.now());
+      const sendReq = hasDeviceCred && !hasStaff ? fetch : commanderFetch;
+      sendReq('/api/commander/displays/impressions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...credHeaders },
         body: JSON.stringify({ venue_id: venueId, slide_id: slideId, count: 1 }),

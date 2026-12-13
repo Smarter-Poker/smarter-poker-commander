@@ -227,10 +227,22 @@ test('Smart QR appends ?src=<device_id> when paired and preserves exact canonica
   await page.goto(screenUrl('/commander/displays/waitlist') + '&device_id=room-tv', { waitUntil: 'domcontentloaded', timeout: 90_000 });
   await expect(wlLink).toHaveAttribute('href', `https://smarter.poker/hub/commander/waitlist/${TV_VENUE_ID}?src=room-tv`, { timeout: 20_000 });
 
-  // Paired Promotions -> appends ?src=room-tv while preserving label
-  await page.goto(screenUrl('/commander/displays/promotions') + '&device_id=room-tv', { waitUntil: 'domcontentloaded', timeout: 90_000 });
+  // Paired Promotions -> appends ?src=promo-tv while preserving label (promo-tv pinned to promotions so heartbeat does not redirect to waitlist)
+  await context.route('**/api/commander/displays/promo-tv/config*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        success: true,
+        data: {
+          display: { device_id: 'promo-tv', device_type: 'tv', venue_id: TV_VENUE_ID, display_mode: 'promotions', rotation_screens: [] },
+        },
+      }),
+    });
+  });
+  await page.goto(screenUrl('/commander/displays/promotions') + '&device_id=promo-tv', { waitUntil: 'domcontentloaded', timeout: 90_000 });
   const promoLink = page.getByLabel('Promotions Display Footer').getByRole('link', { name: 'Scan For Promotions', exact: true });
-  await expect(promoLink).toHaveAttribute('href', `https://smarter.poker/hub/venues/${TV_VENUE_ID}?src=room-tv`, { timeout: 20_000 });
+  await expect(promoLink).toHaveAttribute('href', `https://smarter.poker/hub/venues/${TV_VENUE_ID}?src=promo-tv`, { timeout: 20_000 });
 });
 
 test('Ambient day/night switching, zero external font requests, and tabular-nums on Waitlist & Tournament Clock', async ({ page, context, baseURL }) => {

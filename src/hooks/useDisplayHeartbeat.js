@@ -156,12 +156,49 @@ export function nextRotationScreen(playlist, currentScreen) {
   return next === current ? null : next;
 }
 
+const MAX_CLAIMED_STAGGER_KEYS = 64;
+const claimedStaggerKeys = new Set();
+
 /** Resolve staggered starting slot index for multi-TV wall zones. */
 export function staggeredRotationIndex(playlist, staggerIndex = 0) {
   const screens = String(playlist || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
   if (screens.length === 0) return 0;
   const n = Math.max(0, Math.floor(Number(staggerIndex) || 0));
   return n % screens.length;
+}
+
+/**
+ * Determine whether a rotating TV should jump ONCE to its staggered initial
+ * screen. Prevents both double-staggering (when `/api/displays/zones` already
+ * pre-rotated `rotation_screens`) and infinite screen-skipping across Next.js
+ * page remounts by tracking claimed `(deviceId, playlist, staggerIndex)` keys
+ * at module scope rather than per-page component refs.
+ */
+export function shouldApplyInitialStagger({
+  deviceId = '',
+  playlist = '',
+  staggerIndex = 0,
+  staggerPreRotated = false,
+  currentScreen = '',
+  claimedKeys = claimedStaggerKeys,
+} = {}) {
+  if (staggerPreRotated) return { apply: false, targetScreen: null };
+  const idx = Math.max(0, Math.floor(Number(staggerIndex) || 0));
+  if (idx <= 0 || !deviceId || !playlist) return { apply: false, targetScreen: null };
+  const screens = String(playlist).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (screens.length <= 1) return { apply: false, targetScreen: null };
+
+  const key = `${deviceId}|${screens.join(',')}|${idx}`;
+  if (claimedKeys.has(key)) return { apply: false, targetScreen: null };
+  if (claimedKeys.size >= MAX_CLAIMED_STAGGER_KEYS) {
+    claimedKeys.clear();
+  }
+  claimedKeys.add(key);
+
+  const target = screens[staggeredRotationIndex(playlist, idx)];
+  const current = String(currentScreen || '').trim().toLowerCase();
+  if (!target || target === current) return { apply: false, targetScreen: null };
+  return { apply: true, targetScreen: target };
 }
 
 function parseLocalScreenUrl(url) {
@@ -503,24 +540,31 @@ export default function useDisplayHeartbeat({
     : null;
   const rotationStreamOverlayKey = rotationStreamOverlay ? JSON.stringify(rotationStreamOverlay) : '';
   const staggerIndex = Math.max(0, Math.floor(Number(deviceConfig?.config?.stagger_index) || 0));
-  const staggerAppliedRef = useRef(false);
+  const staggerPreRotated = Boolean(deviceConfig?.config?.stagger_pre_rotated);
 
   // Identical config readbacks must not restart the countdown every 45 seconds.
   // 5 seconds prior to rotation, prefetch the next board's primary read-only JSON
   // endpoints (bounded, abort-safe) so rotation renders with 0ms data delay on cycle 1.
   useEffect(() => {
     if (disabled || isPreview || !deviceId || rotationMode !== 'rotation') return undefined;
-    const screens = playlist ? playlist.split(',') : [];
-    const staggerScreen = !staggerAppliedRef.current && staggerIndex > 0 && screens.length > 1
-      ? screens[staggeredRotationIndex(playlist, staggerIndex)]
-      : null;
-    if (staggerScreen && staggerScreen !== String(currentScreen || '').toLowerCase()) {
-      staggerAppliedRef.current = true;
-      const target = buildScreenUrl(staggerScreen, deviceId, rotationVenue, rotationTournament, rotationStreamOverlayKey ? JSON.parse(rotationStreamOverlayKey) : null);
+    const staggerDecision = shouldApplyInitialStagger({
+      deviceId,
+      playlist,
+      staggerIndex,
+      staggerPreRotated,
+      currentScreen,
+    });
+    if (staggerDecision.apply && staggerDecision.targetScreen) {
+      const target = buildScreenUrl(
+        staggerDecision.targetScreen,
+        deviceId,
+        rotationVenue,
+        rotationTournament,
+        rotationStreamOverlayKey ? JSON.parse(rotationStreamOverlayKey) : null
+      );
       if (target) router.replace(target).catch(() => {});
       return undefined;
     }
-    staggerAppliedRef.current = true;
     const nextScreen = nextRotationScreen(playlist, currentScreen);
     if (!nextScreen) return undefined;
     const streamOverlayExtra = rotationStreamOverlayKey ? JSON.parse(rotationStreamOverlayKey) : null;
@@ -553,7 +597,7 @@ export default function useDisplayHeartbeat({
       clearTimeout(timer);
       prefetchController.abort();
     };
-  }, [disabled, isPreview, deviceId, rotationMode, playlist, intervalSec, staggerIndex, currentScreen, rotationVenue, rotationTournament, rotationStreamOverlayKey, router]);
+  }, [disabled, isPreview, deviceId, rotationMode, playlist, intervalSec, staggerIndex, staggerPreRotated, currentScreen, rotationVenue, rotationTournament, rotationStreamOverlayKey, router]);
 
   return { deviceId, deviceConfig };
 }

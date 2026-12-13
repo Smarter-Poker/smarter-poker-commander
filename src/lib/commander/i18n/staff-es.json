@@ -14327,5 +14327,18 @@
   "{{1}} Verified Active": "{{1}} Verificado Activo",
   "{{1}} Seated & Verified At S{{2}}": "{{1}} Sentado Y Verificado En A{{2}}",
   "Pending Verify": "Verificación Pendiente",
-  "Verify {{1}} Active": "Verificar {{1}} Activo"
+  "Verify {{1}} Active": "Verificar {{1}} Activo",
+  "Paired! Run The 30-Second Calibration Grid & Audio Check Now": "¡Vinculado! Ejecuta Ahora La Cuadrícula De Calibración Y Prueba De Audio De 30 Segundos",
+  "Smart TV Kiosk Wrappers · Fire TV · Android TV · Samsung Tizen · LG webOS · Roku": "Aplicaciones Quiosco Para Smart TV · Fire TV · Android TV · Samsung Tizen · LG webOS · Roku",
+  "Zero-Dependency Native Kiosk Shells Under": "Carcasas Quiosco Nativas Sin Dependencias En",
+  "Auto-Launch": "Inicio Automático",
+  "Samsung Tizen WGT": "Paquete Samsung Tizen WGT",
+  "Samsung Tizen Build Command Copied": "Comando De Compilación Samsung Tizen Copiado",
+  "Copy Tizen Command": "Copiar Comando Tizen",
+  "LG webOS IPK": "Paquete LG webOS IPK",
+  "Copy webOS Command": "Copiar Comando webOS",
+  "Roku & Hisense Roku TV": "Roku Y Hisense Roku TV",
+  "BrightScript Health Companion Channel Plus Direct Picture Mode Guide": "Canal Complementario BrightScript Con Salud De Red Y Guía Directa De Modo De Imagen",
+  "Roku Companion Package Command Copied": "Comando De Empaquetado Roku Copiado",
+  "Copy Roku Command": "Copiar Comando Roku"
 }

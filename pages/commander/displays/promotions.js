@@ -86,7 +86,9 @@ export default function PromotionsDisplay() {
   const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
   const boardLoadedRef = useRef(false);
   boardLoadedRef.current = boardLoaded;
-  const customSlides = useVenueDisplaySlides(venueId, deviceConfig);
+  const customSlides = useVenueDisplaySlides(venueId, deviceConfig, {
+    isIdle: !loading && promotions.length === 0 && !highHand,
+  });
   const lastHighHandIdRef = useRef(undefined);
   const deviceConfigRef = useRef(deviceConfig);
   deviceConfigRef.current = deviceConfig;
@@ -668,7 +670,7 @@ export default function PromotionsDisplay() {
               )}
             </div>
           ) : currentSlide?.kind === 'custom_slide' && currentSlide?.slide ? (
-            <TvSlideRotation key={currentSlide.id} slide={currentSlide.slide} />
+            <TvSlideRotation key={currentSlide.id} slide={currentSlide.slide} venueId={venueId} isPreview={isPreview} />
           ) : null}
         </div>
 

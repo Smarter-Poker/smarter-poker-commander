@@ -63,7 +63,7 @@ import { DISPLAY_SCREENS } from '../../src/lib/commander/displayRegistration';
 import { DISPLAY_MODE_OPTIONS, ROTATION_SCREEN_OPTIONS } from '../../src/lib/commander/displayHubOptions';
 import { TV_REALTIME_EVENTS } from '../../src/lib/commander/tvRealtime';
 import { TV_VIEWPORT_ROUTES, isTvViewportRoute } from '../../src/lib/commander/tvViewportFit';
-import { buildScreenUrl, staggeredRotationIndex } from '../../src/hooks/useDisplayHeartbeat';
+import { buildScreenUrl, staggeredRotationIndex, shouldApplyInitialStagger } from '../../src/hooks/useDisplayHeartbeat';
 import { signDeviceCredential, DEVICE_CREDENTIAL_HEADER } from '../../src/lib/commander/deviceCredential';
 
 const { default: zonesHandler } = await import('../../pages/api/displays/zones.js');
@@ -597,5 +597,113 @@ describe('8 & 9. Floor TV Remote & 30-Second Wall Commissioning Wizard', () => {
     const shellSrc = read('src/components/commander/displays/TvDisplayShell.jsx');
     expect(shellSrc).toContain("import('./TvCommissioningOverlay')");
     expect(shellSrc).toContain('<TvCommissioningOverlay');
+    expect(shellSrc).toMatch(/<TvCommissioningOverlay[^>]*isPreview=\{isPreview\}/);
+  });
+});
+
+describe('10. Deep Audit Anti-Regression Hardening Guards', () => {
+  it('prevents staggered TVs from double-staggering or infinitely skipping screens across Next.js page remounts', async () => {
+    const claimed = new Set();
+    // Case 1: Server already pre-rotated rotation_screens (apply_zone_preset / stagger_zone) -> never double-stagger
+    expect(shouldApplyInitialStagger({
+      deviceId: 'tv-zone-2',
+      playlist: 'high_hand,promotions,waitlist',
+      staggerIndex: 1,
+      staggerPreRotated: true,
+      currentScreen: 'high_hand',
+      claimedKeys: claimed,
+    })).toEqual({ apply: false, targetScreen: null });
+
+    // Case 2: Manual stagger_index without pre-rotation -> jump ONCE on initial boot, then NEVER skip waitlist on remount
+    expect(shouldApplyInitialStagger({
+      deviceId: 'tv-manual-2',
+      playlist: 'waitlist,high_hand,promotions',
+      staggerIndex: 1,
+      staggerPreRotated: false,
+      currentScreen: 'waitlist',
+      claimedKeys: claimed,
+    })).toEqual({ apply: true, targetScreen: 'high_hand' });
+
+    // Cycle 2 remounts waitlist.js fresh -> same module-level claimedKeys prevents skipping waitlist!
+    expect(shouldApplyInitialStagger({
+      deviceId: 'tv-manual-2',
+      playlist: 'waitlist,high_hand,promotions',
+      staggerIndex: 1,
+      staggerPreRotated: false,
+      currentScreen: 'waitlist',
+      claimedKeys: claimed,
+    })).toEqual({ apply: false, targetScreen: null });
+
+    // Changing staggerIndex resets key and applies cleanly once
+    expect(shouldApplyInitialStagger({
+      deviceId: 'tv-manual-2',
+      playlist: 'waitlist,high_hand,promotions',
+      staggerIndex: 2,
+      staggerPreRotated: false,
+      currentScreen: 'waitlist',
+      claimedKeys: claimed,
+    })).toEqual({ apply: true, targetScreen: 'promotions' });
+  });
+
+  it('enforces per-TV device_id binding on POST /api/displays/proof and guards action=request via guardStaff', async () => {
+    resetCmdg({
+      commander_staff: [OWNER],
+      commander_venue_settings: [{ id: 'vs-21', venue_id: 21, desk_customization: { tc_config: { device_credential_version: 0 } } }],
+      commander_table_displays: [
+        { id: 'd1', venue_id: 21, device_id: 'tv-bound-a', device_name: 'TV A', device_type: 'tv', display_mode: 'waitlist', config: {} },
+        { id: 'd2', venue_id: 21, device_id: 'tv-bound-b', device_name: 'TV B', device_type: 'tv', display_mode: 'waitlist', config: {} },
+      ],
+    });
+
+    const boundTokenA = signDeviceCredential({ kind: 'kiosk', venue_id: 21, version: 0, pairing_id: 'tv-bound-a' });
+    // TV A cannot overwrite TV B's live proof in the same venue
+    const spoofed = await call(proofHandler, {
+      method: 'POST',
+      headers: { [DEVICE_CREDENTIAL_HEADER]: boundTokenA },
+      body: { device_id: 'tv-bound-b', venue_id: 21, proof: { screen: 'waitlist', title: 'Spoofed' } },
+    });
+    expect(spoofed.statusCode).toBe(403);
+    expect(spoofed.body.error?.code).toBe('WRONG_DEVICE');
+
+    // Paired TV credential cannot call staff-only action='request'
+    const reqByDevice = await call(proofHandler, {
+      method: 'POST',
+      headers: { [DEVICE_CREDENTIAL_HEADER]: boundTokenA },
+      body: { action: 'request', device_id: 'tv-bound-a', venue_id: 21 },
+    });
+    expect(reqByDevice.statusCode).toBe(401);
+
+    // TV A can report its own live proof cleanly
+    const ownOk = await call(proofHandler, {
+      method: 'POST',
+      headers: { [DEVICE_CREDENTIAL_HEADER]: boundTokenA },
+      body: { device_id: 'tv-bound-a', venue_id: 21, proof: { screen: 'waitlist', title: 'Valid Own Proof' } },
+    });
+    expect(ownOk.statusCode).toBe(200);
+  });
+
+  it('wires sponsor impression props, bounded Map, optimistic concurrency, and zero circular imports across TV overlays', () => {
+    const promosSrc = read('pages/commander/displays/promotions.js');
+    expect(promosSrc).toMatch(/<TvSlideRotation[^>]*venueId=\{venueId\}[^>]*isPreview=\{isPreview\}/);
+    expect(promosSrc).toMatch(/useVenueDisplaySlides\(venueId,\s*deviceConfig,\s*\{/);
+
+    const combinedSrc = read('pages/commander/displays/combined.js');
+    expect(combinedSrc).toMatch(/<TvSlideRotation[^>]*venueId=\{venueId\}[^>]*isPreview=\{isPreview\}/);
+    expect(combinedSrc).toMatch(/useVenueDisplaySlides\(venueId,\s*deviceConfig,\s*\{[\s\S]*?isTournamentBreak:/);
+
+    const slideRotSrc = read('src/components/commander/displays/TvSlideRotation.jsx');
+    expect(slideRotSrc).toContain('MAX_IMPRESSION_ENTRIES');
+    expect(slideRotSrc).toContain('if (!hasDeviceCred && !hasStaff) return undefined;');
+
+    const commOverlaySrc = read('src/components/commander/displays/TvCommissioningOverlay.jsx');
+    expect(commOverlaySrc).not.toMatch(/from\s+['"]\.\/TvDisplayShell['"]/);
+    expect(commOverlaySrc).toContain('if (isPreview || !resolvedDeviceId || !venueId || proofBusyRef.current) return;');
+
+    const impApiSrc = read('pages/api/displays/impressions.js');
+    expect(impApiSrc).toContain('patchDeskKeyIfUnchanged');
+    expect(impApiSrc).toContain('guardStaff');
+
+    const tplApiSrc = read('pages/api/displays/templates.js');
+    expect(tplApiSrc).toContain('patchDeskKeyIfUnchanged');
   });
 });
