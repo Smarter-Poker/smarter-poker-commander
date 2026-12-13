@@ -119,14 +119,6 @@ export default function MustMoveManager() {
 
   // Wave 2: Notify + Grace Countdown, Feeder Priority, Room-Wide Table-Change Queue, Online Auto-Reconcile
   const [activeView, setActiveView] = useState('all'); // 'all' | 'chains' | 'table_changes'
-  useEffect(() => {
-    const qTab = typeof router.query?.tab === 'string' ? router.query.tab.trim().toLowerCase() : '';
-    if (qTab === 'changes' || qTab === 'table_changes') {
-      setActiveView('table_changes');
-    } else if (qTab === 'chains') {
-      setActiveView('chains');
-    }
-  }, [router.query?.tab]);
   const [settingsByGame, setSettingsByGame] = useState({});
   const [graceMinutesByGame, setGraceMinutesByGame] = useState({});
   const [sendSmsByGame, setSendSmsByGame] = useState({});
@@ -143,6 +135,30 @@ export default function MustMoveManager() {
     stakes: '1/3',
     notes: '',
   });
+  useEffect(() => {
+    if (!router.isReady) return;
+    const qTab = typeof router.query?.tab === 'string' ? router.query.tab.trim().toLowerCase() : '';
+    const qFrom = typeof router.query?.from_table === 'string'
+      ? router.query.from_table.trim()
+      : (typeof router.query?.fromTable === 'string' ? router.query.fromTable.trim() : '');
+    const qTo = typeof router.query?.to_table === 'string'
+      ? router.query.to_table.trim()
+      : (typeof router.query?.toTable === 'string' ? router.query.toTable.trim() : '');
+    if (qTab === 'changes' || qTab === 'table_changes') {
+      setActiveView('table_changes');
+    } else if (qTab === 'chains') {
+      setActiveView('chains');
+    } else if (qFrom || qTo) {
+      setActiveView('table_changes');
+    }
+    if (qFrom || qTo) {
+      setTcForm((prev) => ({
+        ...prev,
+        ...(qFrom ? { from_table: qFrom } : {}),
+        ...(qTo ? { to_table: qTo } : {}),
+      }));
+    }
+  }, [router.isReady, router.query?.tab, router.query?.from_table, router.query?.fromTable, router.query?.to_table, router.query?.toTable]);
   const [tcSubmitting, setTcSubmitting] = useState(false);
   const [tcActionId, setTcActionId] = useState(null);
   const [transferModalRequest, setTransferModalRequest] = useState(null);
@@ -1268,7 +1284,7 @@ export default function MustMoveManager() {
                                             display: 'flex', alignItems: 'center', justifyContent: 'center',
                                             fontSize: 11, fontWeight: 800, flexShrink: 0,
                                             background: isLongest ? '#1054AE' : '#2A4560',
-                                            color: isLongest ? '#040D18' : '#BDD0E2'
+                                            color: isLongest ? '#FFFFFF' : '#BDD0E2'
                                           }}>
                                             {idx + 1}
                                           </div>
@@ -1329,7 +1345,7 @@ export default function MustMoveManager() {
                                               key={sn}
                                               type="button"
                                               onClick={() => setTargetSeatByGame(prev => ({ ...prev, [game.id]: sn }))}
-                                              style={{ padding: '4px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer', color: active ? '#040D18' : '#BDD0E2', border: `1px solid ${active ? '#1054AE' : '#2A4560'}` }}
+                                              style={{ padding: '4px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer', color: active ? '#FFFFFF' : '#BDD0E2', border: `1px solid ${active ? '#1054AE' : '#2A4560'}` }}
                                             >
                                               Seat {sn}
                                             </SatinButton>

@@ -607,7 +607,7 @@
     .bg-\[\#040D18\], [class*="bg-[#040D18]/"], .bg-\[\#050A10\], .bg-\[\#06101B\], .bg-\[\#061016\],
     .bg-\[\#070D1A\], .bg-\[\#071420\], .bg-\[\#08111E\], .bg-\[\#081726\], .bg-\[\#091A2A\], .bg-\[\#091828\], .bg-\[\#0A1628\], .bg-\[\#0F1D32\], [class*="bg-[#0F1D32]/"],
     .bg-\[\#0B1726\], .bg-\[\#0E1D30\], .bg-\[\#101820\], .bg-\[\#111318\], .bg-\[\#16181D\], .bg-\[\#1C1D1E\], .bg-\[\#1C1D1F\], .bg-slate-950, .bg-slate-900
-  ):not(:where(.cmd-sd-header *, header.approved-global-header *, .bg-\[\#0C55C0\] *, .ca-seat-box, .ca-seat-box *, [data-dark-surface], [data-dark-surface] *, [data-player-kiosk], [data-player-kiosk] *, [data-camera-scanner], [data-camera-scanner] *)) {
+  ):not(:where(.cmd-sd-header *, header.approved-global-header *, .bg-\[\#0C55C0\] *, .ca-seat-box, .ca-seat-box *, [data-dark-surface], [data-dark-surface] *, [data-floor-table-face], [data-floor-table-face] *, [data-player-kiosk], [data-player-kiosk] *, [data-camera-scanner], [data-camera-scanner] *)) {
     background-color: #eaf1f8;
   }
   html[data-sd-theme="light"] .cmd-sd :is(
@@ -615,7 +615,7 @@
     .bg-\[\#0D1E31\], .bg-\[\#0D2136\], .bg-\[\#0E2236\], .bg-\[\#0F2236\], .bg-\[\#0F2A3E\], .bg-\[\#101F30\], .bg-\[\#102238\], .bg-\[\#10223A\], .bg-\[\#10263A\], .bg-\[\#122338\], .bg-\[\#132240\],
     .bg-\[\#132A42\], [class*="bg-[#132A42]/"], .bg-\[\#163550\], .bg-\[\#193554\], .bg-\[\#1B3654\], .bg-\[\#1B3753\], .bg-\[\#1C3D5E\], .bg-\[\#1E293B\], .bg-\[\#1E3A5F\], .bg-\[\#1F242D\],
     .bg-\[\#22558D\], .bg-\[\#285681\], .bg-\[\#2A4560\], .bg-\[\#445E77\]
-  ):not(:where(.cmd-sd-header *, header.approved-global-header *, .bg-\[\#0C55C0\] *, .ca-seat-box, .ca-seat-box *, [data-dark-surface], [data-dark-surface] *, [data-player-kiosk], [data-player-kiosk] *, [data-camera-scanner], [data-camera-scanner] *, button[aria-pressed="true"], button[aria-selected="true"])) {
+  ):not(:where(.cmd-sd-header *, header.approved-global-header *, .bg-\[\#0C55C0\] *, .ca-seat-box, .ca-seat-box *, [data-dark-surface], [data-dark-surface] *, [data-floor-table-face], [data-floor-table-face] *, [data-player-kiosk], [data-player-kiosk] *, [data-camera-scanner], [data-camera-scanner] *, button[aria-pressed="true"], button[aria-selected="true"])) {
     background-color: #f6fafe;
   }
   /* Dark maroon alert/error & kill-switch boxes -> high-contrast soft rose tint on frost */
@@ -644,7 +644,7 @@
     [style*="background:#071420" i], [style*="background: #071420" i],
     [style*="background:#0A1628" i], [style*="background: #0A1628" i],
     [style*="background: rgb(10, 22, 40)"], [style*="background-color: rgb(10, 22, 40)"]
-  ):not(:where(.cmd-sd-header, .cmd-sd-header *, header.approved-global-header, header.approved-global-header *, [data-dark-surface], [data-dark-surface] *, [data-player-kiosk], [data-player-kiosk] *, [data-camera-scanner], [data-camera-scanner] *)) {
+  ):not(:where(.cmd-sd-header, .cmd-sd-header *, header.approved-global-header, header.approved-global-header *, [data-dark-surface], [data-dark-surface] *, [data-floor-table-face], [data-floor-table-face] *, .ca-seat-box, .ca-seat-box *, [data-player-kiosk], [data-player-kiosk] *, [data-camera-scanner], [data-camera-scanner] *)) {
     background: var(--sd-ink) !important;
   }
   html[data-sd-theme="light"] .cmd-sd :is(div, section, article, main, form, aside, header, footer, nav, ul, li, span, p, td, th, details, summary):is(
@@ -671,7 +671,7 @@
     [style*="background:#2A4560" i], [style*="background: #2A4560" i],
     [style*="background-color:#2A4560" i], [style*="background-color: #2A4560" i],
     [style*="background: rgb(42, 69, 96)"], [style*="background-color: rgb(42, 69, 96)"]
-  ):not(:where(.cmd-sd-header, .cmd-sd-header *, header.approved-global-header, header.approved-global-header *, .ca-seat-box, .ca-seat-box *, [data-dark-surface], [data-dark-surface] *, [data-player-kiosk], [data-player-kiosk] *, [data-camera-scanner], [data-camera-scanner] *)) {
+  ):not(:where(.cmd-sd-header, .cmd-sd-header *, header.approved-global-header, header.approved-global-header *, .ca-seat-box, .ca-seat-box *, [data-dark-surface], [data-dark-surface] *, [data-floor-table-face], [data-floor-table-face] *, [data-player-kiosk], [data-player-kiosk] *, [data-camera-scanner], [data-camera-scanner] *)) {
     background: var(--sd-navy) !important;
     border-color: var(--sd-border) !important;
   }
@@ -702,6 +702,8 @@
     header.approved-global-header, header.approved-global-header *,
     .ca-seat-box, .ca-seat-box *,
     [data-dark-surface], [data-dark-surface] *,
+    [data-floor-table-face], [data-floor-table-face] *,
+    .ca-seat-box, .ca-seat-box *,
     [data-player-kiosk], [data-player-kiosk] *,
     [data-camera-scanner], [data-camera-scanner] *,
     .bg-\[\#1054AE\], .bg-\[\#1054AE\] *,
@@ -749,6 +751,8 @@
     header.approved-global-header, header.approved-global-header *,
     .ca-seat-box, .ca-seat-box *,
     [data-dark-surface], [data-dark-surface] *,
+    [data-floor-table-face], [data-floor-table-face] *,
+    .ca-seat-box, .ca-seat-box *,
     [data-player-kiosk], [data-player-kiosk] *,
     .bg-\[\#1054AE\], .bg-\[\#1054AE\] *,
     .bg-\[\#0C55C0\], .bg-\[\#0C55C0\] *,
@@ -804,6 +808,8 @@
     header.approved-global-header, header.approved-global-header *,
     .ca-seat-box, .ca-seat-box *,
     [data-dark-surface], [data-dark-surface] *,
+    [data-floor-table-face], [data-floor-table-face] *,
+    .ca-seat-box, .ca-seat-box *,
     [data-player-kiosk], [data-player-kiosk] *,
     [data-camera-scanner], [data-camera-scanner] *,
     .bg-\[\#1054AE\], .bg-\[\#1054AE\] *,
@@ -855,6 +861,8 @@
     header.approved-global-header, header.approved-global-header *,
     .ca-seat-box, .ca-seat-box *,
     [data-dark-surface], [data-dark-surface] *,
+    [data-floor-table-face], [data-floor-table-face] *,
+    .ca-seat-box, .ca-seat-box *,
     [data-player-kiosk], [data-player-kiosk] *,
     .bg-\[\#1054AE\], .bg-\[\#1054AE\] *,
     .bg-\[\#0C55C0\], .bg-\[\#0C55C0\] *,

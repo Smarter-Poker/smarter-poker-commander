@@ -13,7 +13,7 @@
  *    Pit Boss Wallboard / Audit Log / Pit Sheet / Quick Jump triggers, and background
  *    offline Pit Sheet snapshot persistence (keeping /commander/tables first-load JS lean!).
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import {
@@ -348,6 +348,11 @@ export function TablesWave3OpsDeck({
     });
   }, [venueId, venueName, tables, games, sessions, dealerMap, floorCallMap, waitlist, onToast]);
 
+  const printPitSheetRef = useRef(handlePrintPitSheet);
+  printPitSheetRef.current = handlePrintPitSheet;
+  const handledAuditRef = useRef(false);
+  const handledPitSheetRef = useRef(false);
+
   useEffect(() => {
     if (!pitSheetRef) return undefined;
     pitSheetRef.current = handlePrintPitSheet;
@@ -356,9 +361,23 @@ export function TablesWave3OpsDeck({
 
   useEffect(() => {
     if (!router.isReady) return;
-    if (router.query?.audit === '1') setShowAuditPanel(true);
-    if (router.query?.pitSheet === '1' && venueId) handlePrintPitSheet();
-  }, [router.isReady, router.query?.audit, router.query?.pitSheet, venueId, handlePrintPitSheet]);
+    if (router.query?.audit === '1') {
+      if (!handledAuditRef.current) {
+        handledAuditRef.current = true;
+        setShowAuditPanel(true);
+      }
+    } else {
+      handledAuditRef.current = false;
+    }
+    if (router.query?.pitSheet === '1' && venueId) {
+      if (!handledPitSheetRef.current) {
+        handledPitSheetRef.current = true;
+        printPitSheetRef.current?.();
+      }
+    } else if (router.query?.pitSheet !== '1') {
+      handledPitSheetRef.current = false;
+    }
+  }, [router.isReady, router.query?.audit, router.query?.pitSheet, venueId]);
 
   const demandSuggestions = useMemo(
     () => openTableSuggestions({ waitlist, games }),

@@ -410,26 +410,25 @@ describe('4. Paired Table Tablet Auth & 1-Tap Transfer Enforcement on POST /api/
           state.payload = payload;
           if (tableName === 'commander_table_sessions') {
             updatedSessions.push(payload);
-            return {
-              eq: () => ({
-                eq: () => ({
-                  select: () => ({
-                    maybeSingle: async () => ({
-                      data: {
-                        id: 'sess-existing-1',
-                        player_name: 'Devon Cross',
-                        member_id: 'mem-devon-1',
-                        table_number: payload.table_number,
-                        seat_number: payload.seat_number,
-                        time_allocated_minutes: 90,
-                        started_at: '2026-12-13T01:00:00Z',
-                      },
-                      error: null,
-                    }),
-                  }),
+            const moveChain = {
+              eq: () => moveChain,
+              in: () => moveChain,
+              select: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    id: 'sess-existing-1',
+                    player_name: 'Devon Cross',
+                    member_id: 'mem-devon-1',
+                    table_number: payload.table_number,
+                    seat_number: payload.seat_number,
+                    time_allocated_minutes: 90,
+                    started_at: '2026-12-13T01:00:00Z',
+                  },
+                  error: null,
                 }),
               }),
             };
+            return moveChain;
           }
           if (tableName === 'commander_table_seats') {
             releasedTableSeats.push(payload);

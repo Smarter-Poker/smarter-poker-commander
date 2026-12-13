@@ -1039,13 +1039,18 @@ export default function FloorCalls() {
   });
 
   const followedCall = useRef(null);
+  const followedTable = useRef(null);
   useEffect(() => {
     if (!router.isReady) return;
     const requestedTab = String(router.query.tab || '').trim().toLowerCase();
     if (requestedTab === 'runner' || requestedTab === 'active' || requestedTab === 'history') {
       setTab(requestedTab);
     }
-  }, [router.isReady, router.query.tab]);
+    const tableParam = typeof router.query.table === 'string' ? router.query.table.trim() : '';
+    if (tableParam && !newTable) {
+      setNewTable(tableParam);
+    }
+  }, [router.isReady, router.query.tab, router.query.table]);
 
   useEffect(() => {
     const id = router.query.callId;
@@ -1068,6 +1073,32 @@ export default function FloorCalls() {
     const target = document.getElementById(`floor-call-${id}`);
     if (target) { target.focus(); followedCall.current = key; }
   }, [router.isReady, router.query.callId, router.query.tab, venueId, calls, resolved, tab, loading, loadError, historyError]);
+
+  useEffect(() => {
+    const tableParam = typeof router.query.table === 'string' ? router.query.table.trim() : '';
+    if (!router.isReady || !tableParam || router.query.callId || !venueId || loading) return;
+    const key = `${venueId}:table:${tableParam}`;
+    if (followedTable.current === key) return;
+    const requestedTab = String(router.query.tab || '').trim().toLowerCase();
+    const activeMatch = calls.find(c => String(c.table_number) === tableParam);
+    const runnerMatch = calls.find(c => String(c.table_number) === tableParam && (RUNNER_REASONS.has(c.reason) || Boolean(c.fill_status)));
+    const historyMatch = resolved.find(c => String(c.table_number) === tableParam);
+    const matched = (requestedTab === 'runner' && runnerMatch) ? runnerMatch : (activeMatch || historyMatch);
+    if (!matched) {
+      if (loadError || historyError) return;
+      followedTable.current = key;
+      return;
+    }
+    const targetTab = (requestedTab === 'runner' && runnerMatch) ? 'runner'
+      : activeMatch ? 'active' : 'history';
+    if (tab !== targetTab) { setTab(targetTab); return; }
+    const el = document.getElementById(`floor-call-${matched.id}`);
+    if (el) {
+      el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      el.focus();
+      followedTable.current = key;
+    }
+  }, [router.isReady, router.query.table, router.query.callId, router.query.tab, venueId, calls, resolved, tab, loading, loadError, historyError]);
 
   const runnerCalls = calls.filter(c => RUNNER_REASONS.has(c.reason) || Boolean(c.fill_status));
 
@@ -1334,11 +1365,11 @@ export default function FloorCalls() {
                 { key: 'normal', label: 'Normal', color: 'var(--sd-text, #F2F7FF)' },
                 { key: 'low', label: 'Low', color: 'var(--sd-muted, #9FB3C8)' },
               ].map(p => (
-                <SatinButton variant="secondary"
+                <SatinButton variant={priorityFilter === p.key ? 'primary' : 'secondary'}
                   type="button"
                   key={p.key}
                   onClick={() => setPriorityFilter(p.key)}
-                  style={{ minHeight: 44, padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 700, color: priorityFilter === p.key ? (p.key === 'high' ? '#040D18' : '#fff') : '#BDD0E2', border: `1px solid ${priorityFilter === p.key ? p.color : '#2A4560'}`, cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
+                  style={{ minHeight: 44, padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 700, color: priorityFilter === p.key ? '#FFFFFF' : '#BDD0E2', border: `1px solid ${priorityFilter === p.key ? p.color : '#2A4560'}`, cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
                 >
                   {p.label}
                 </SatinButton>

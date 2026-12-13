@@ -1,7 +1,10 @@
 /**
- * End Player Session API
+ * End Player Session API - Staff-only endpoint
  * POST /api/commander/dealer/sessions/[id]/end
- * 
+ *
+ * Staff-session / PIN-gated ONLY (`allowDevice: false`; financial/destructive
+ * operation that closes an active session, refunds unused time, and awards comps).
+ *
  * Ends an active table session. Returns unused time back to member's balance.
  * Updates seat status to empty.
  */
@@ -20,7 +23,6 @@ import {
 } from '../../../../../src/lib/commander/compRateEarning';
 import {
   resolveTableTabletCaller,
-  denyWrongDeviceTable,
   isTournamentTableRow,
   broadcastTableSync,
 } from '../../../../../src/lib/commander/tableTabletAuth';
@@ -46,6 +48,7 @@ export default async function handler(req, res) {
     }
 
     if (req.method !== 'POST') {
+      res.setHeader('Allow', ['POST']);
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
@@ -81,7 +84,6 @@ export default async function handler(req, res) {
       // 2026-12-08 (F3.10): this compared only when BOTH sides had a venue, so
       // a session row with no venue was open to every room's staff.
       if (denyCrossVenue(res, { venue_id: caller.venueId }, session, 'Table Session')) return;
-      if (denyWrongDeviceTable(res, caller, session.table_number)) return;
 
       const now = new Date();
       const totalAllocatedSeconds = ((session.time_allocated_minutes || 0) + (session.time_added_minutes || 0)) * 60;

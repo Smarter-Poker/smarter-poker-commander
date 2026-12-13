@@ -13,7 +13,7 @@
  *  8. Close-Day Promo & Jackpot Tie-Out + Balanced Double-Entry Accounting Export
  *  9. Role Matrix (admin allowed on drawing.draw / drawing.pay / award.pay, floor refused on leaderboard.entries & money actions)
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 import { resetWithExtras } from './helpers/cmdbHarness';
 import { installDeskPatch } from './helpers/cmdRpcHarness';
@@ -143,6 +143,10 @@ function seed(extra = {}) {
 
 beforeEach(() => {
   mockSendWebPush.mockClear();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 // ============================================================================
@@ -770,6 +774,8 @@ describe('7. Promo Fund Solvency & Backup BBJ Auto-Seed', () => {
 // ============================================================================
 describe('8. Close-Day Promo & Jackpot Tie-Out', () => {
   it('computes business-day promo awards, high hands, jackpot drops/payouts, and comp totals in close-day and balances double-entry GL', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-12T18:00:00Z'));
     const now = new Date().toISOString();
     seed({
       commander_promotion_awards: [
@@ -794,7 +800,7 @@ describe('8. Close-Day Promo & Jackpot Tie-Out', () => {
 
     const startIso = new Date(Date.now() - 3600000).toISOString();
     const endIso = new Date(Date.now() + 3600000).toISOString();
-    const todayKey = businessDateKey(new Date(), { timeZone: 'America/Chicago', rolloverHour: 0 });
+    const todayKey = businessDateKey(new Date(), 'America/Chicago', 0);
 
     const tieOut = await computeDayPromotionsTieOut(harness.client(), VENUE, todayKey, {
       timeZone: 'America/Chicago',

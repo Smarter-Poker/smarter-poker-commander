@@ -7,7 +7,7 @@
  *
  * Supports:
  * - Member QR cards & check-in URLs (CMD-, MBR-, SP-, /check-in/..., ?code=...)
- * - Staff / Dealer QR badges (STAFF-...)
+ * - Staff / Dealer QR badges (STAFF-..., DLR-..., EMP-...)
  * - Multi-line AAMVA PDF417 Driver's Licenses scanned by 2D imagers like Socket S740
  * - AAMVA & payment MagStripe tracks
  * - Bluetooth HID inter-keystroke jitter, Shift/CapsLock bridges, Caps-Lock / prefix
@@ -45,6 +45,7 @@ const STRUCTURED_SCAN_KINDS = new Set([
 ]);
 
 const MODIFIER_BRIDGE_KEYS = new Set(['Shift', 'CapsLock', 'Dead']);
+const STAFF_BADGE_PREFIX_RE = /^(?:STAFF|DLR|EMP)-[A-Za-z0-9-]{2,}$/i;
 
 /**
  * True when a parsed hardware scan represents a member card / QR / RFID code.
@@ -58,13 +59,14 @@ export function isMemberCardScan(parsed) {
 
 /**
  * True when a parsed hardware scan represents a staff / dealer badge QR code.
+ * Recognizes STAFF-, DLR-, and EMP- prefixes.
  * @param {object} parsed
  */
 export function isStaffBadgeScan(parsed) {
   if (!parsed) return false;
   if (parsed.kind === 'staff_badge') return true;
   const code = String(parsed.code || parsed.raw || '').trim();
-  return /^STAFF-[A-Za-z0-9-]{2,}$/i.test(code);
+  return STAFF_BADGE_PREFIX_RE.test(code);
 }
 
 /**
@@ -172,7 +174,7 @@ export function normalizeHardwareToken(raw) {
   let value = String(raw || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/g, '').trim();
   if (!value) return '';
   // Strip stray leading '?' or ']' prefix some scanners inject before structured tokens
-  const strippedNoise = value.replace(/^[?\]~]+(?=(?:https?:\/\/|CMDV2\.|CMD-|STAFF-|MBR-|SP-|SAT-|BAG-|v1\.))/i, '');
+  const strippedNoise = value.replace(/^[?\]~]+(?=(?:https?:\/\/|CMDV2\.|CMD-|STAFF-|DLR-|EMP-|MBR-|SP-|SAT-|BAG-|v1\.))/i, '');
   if (strippedNoise !== value) {
     value = strippedNoise.replace(/[?~]+$/, '').trim();
   }
@@ -182,7 +184,7 @@ export function normalizeHardwareToken(raw) {
   }
   // Normalize known structured prefix casing (e.g. "cmd-1996-abc" -> "CMD-1996-abc")
   // while preserving the suffix case so lowercase hex QR codes stay exact.
-  const prefixMatch = value.match(/^(cmd|staff|mbr|sp|sat|bag)-([A-Za-z0-9-]{2,})$/i);
+  const prefixMatch = value.match(/^(cmd|staff|dlr|emp|mbr|sp|sat|bag)-([A-Za-z0-9-]{2,})$/i);
   if (prefixMatch) {
     value = `${prefixMatch[1].toUpperCase()}-${prefixMatch[2]}`;
   }
@@ -294,7 +296,7 @@ export function classifyHardwareScan(raw) {
     try { extracted = decodeURIComponent(extracted).trim(); } catch { /* keep raw */ }
     extracted = normalizeHardwareToken(extracted);
     if (extracted) {
-      const kind = /^STAFF-[A-Za-z0-9-]{2,}$/i.test(extracted) ? 'staff_badge' : 'member_card';
+      const kind = STAFF_BADGE_PREFIX_RE.test(extracted) ? 'staff_badge' : 'member_card';
       return { kind, raw: value, code: extracted, lookupQuery: extracted };
     }
   }
@@ -304,7 +306,7 @@ export function classifyHardwareScan(raw) {
       const qCode = u.searchParams.get('code') || u.searchParams.get('qr_code') || u.searchParams.get('member_number');
       if (qCode && qCode.trim()) {
         const extracted = normalizeHardwareToken(qCode.trim());
-        const kind = /^STAFF-[A-Za-z0-9-]{2,}$/i.test(extracted) ? 'staff_badge' : 'member_card';
+        const kind = STAFF_BADGE_PREFIX_RE.test(extracted) ? 'staff_badge' : 'member_card';
         return { kind, raw: value, code: extracted, lookupQuery: extracted };
       }
     } catch { /* fall through */ }
@@ -333,8 +335,8 @@ export function classifyHardwareScan(raw) {
     return { kind: 'bag_tag', raw: value, code: value, lookupQuery: value };
   }
 
-  // Staff / dealer QR badges (classified strictly as 'staff_badge', never 'member_card')
-  if (/^STAFF-[A-Za-z0-9-]{2,}$/i.test(value)) {
+  // Staff / dealer QR badges (STAFF-, DLR-, EMP-) preserve original suffix case (classified strictly as 'staff_badge', never 'member_card')
+  if (STAFF_BADGE_PREFIX_RE.test(value)) {
     return { kind: 'staff_badge', raw: value, code: value, lookupQuery: value };
   }
 

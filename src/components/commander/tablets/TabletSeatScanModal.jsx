@@ -174,6 +174,7 @@ export default function TabletSeatScanModal({
   const scanTimerRef = useRef(null);
   const rapidTimerRef = useRef(null);
   const wakeLockRef = useRef(null);
+  const wakeLockReqIdRef = useRef(0);
   const decoderRef = useRef(null);
   const stopNfcRef = useRef(null);
   const busyRef = useRef(false);
@@ -470,17 +471,18 @@ export default function TabletSeatScanModal({
           return;
         }
         const d = apiData(json);
+        const dealerName = d.dealer_name || d.dealer?.name || 'Dealer';
         playScanTone('success');
         setSeatedBanner({
           isDealer: true,
-          playerName: d.dealer_name || 'Dealer',
+          playerName: dealerName,
           seatNumber: null,
           subtitle: `Dealer Scanned Into Table ${d.table_number || tableNumber}`,
         });
         setManualCode('');
         broadcastChange('dealers');
         broadcastChange('tables');
-        onSeated?.(d);
+        onSeated?.({ ...d, is_dealer: true, dealer_name: dealerName });
         return;
       }
 
@@ -613,6 +615,7 @@ export default function TabletSeatScanModal({
           seatNumber: seatNum,
           mode: d.mode || mode || 'cash',
           action: d.action || null,
+          alreadyRegistered: d.already_registered,
           currentChips: d.current_chips ?? null,
           timeMinutes: d.time_allocated_minutes ?? d.time_minutes ?? null,
           waitlistCleared: Boolean(d.waitlist_cleared),
@@ -746,15 +749,31 @@ export default function TabletSeatScanModal({
   }, [scanning, scheduleDetect]);
 
   // Screen Wake Lock + visibilitychange safe camera reclaim for iOS/Android tablets
+  // Uses a monotonic request token so rapid close/unmount never leaks an acquired sentinel.
   // Isolated on [open] so Wake Lock is never torn down/re-acquired per scan or camera flip.
   useEffect(() => {
     if (!open || typeof document === 'undefined') return undefined;
     let active = true;
+    const releaseWakeLock = () => {
+      const existing = wakeLockRef.current;
+      wakeLockRef.current = null;
+      if (existing) {
+        try {
+          existing.release?.().catch?.(() => {});
+        } catch { /* ignore */ }
+      }
+    };
     const acquireWakeLock = async () => {
+      if (!active || !navigator?.wakeLock?.request) return;
+      const reqToken = ++wakeLockReqIdRef.current;
       try {
-        if (navigator?.wakeLock?.request && active) {
-          wakeLockRef.current = await navigator.wakeLock.request('screen');
+        const sentinel = await navigator.wakeLock.request('screen');
+        if (!active || wakeLockReqIdRef.current !== reqToken) {
+          try { sentinel?.release?.().catch?.(() => {}); } catch { /* ignore */ }
+          return;
         }
+        releaseWakeLock();
+        wakeLockRef.current = sentinel;
       } catch {
         // unsupported or denied
       }
@@ -782,9 +801,9 @@ export default function TabletSeatScanModal({
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       active = false;
+      wakeLockReqIdRef.current += 1;
       document.removeEventListener('visibilitychange', onVisibility);
-      wakeLockRef.current?.release?.().catch?.(() => {});
-      wakeLockRef.current = null;
+      releaseWakeLock();
     };
   }, [open, stopCamera]);
 
@@ -930,7 +949,7 @@ export default function TabletSeatScanModal({
             onClose?.();
           }}
           aria-label="Close Sit Player Scanner"
-          className="p-1.5"
+          style={{ minWidth: 44, minHeight: 44, padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
         >
           <X className="w-4 h-4" />
         </SatinButton>
@@ -946,6 +965,7 @@ export default function TabletSeatScanModal({
           selected={rapidSeat}
           onClick={toggleRapidSeat}
           aria-label="Toggle Rapid Seat Auto-Next Seat"
+          style={{ minWidth: 44, minHeight: 44 }}
           className="px-3 py-1 text-xs font-extrabold shrink-0"
         >
           {rapidSeat ? 'On' : 'Off'}
@@ -963,6 +983,7 @@ export default function TabletSeatScanModal({
                 variant={Number(selectedSeat) === Number(seatNum) ? 'primary' : 'secondary'}
                 size="sm"
                 onClick={() => setSelectedSeat(seatNum)}
+                style={{ minWidth: 44, minHeight: 44 }}
                 className="px-3 py-1 text-xs font-bold"
               >
                 Seat {seatNum}
@@ -989,6 +1010,7 @@ export default function TabletSeatScanModal({
                 onClose?.();
                 onRequestPair();
               }}
+              style={{ minHeight: 44 }}
               className="w-full inline-flex items-center justify-center gap-1.5 text-xs"
             >
               <Lock className="w-3.5 h-3.5" aria-hidden="true" /> Pair This Tablet Now
@@ -1050,6 +1072,7 @@ export default function TabletSeatScanModal({
               stopNfc();
               onClose?.();
             }}
+            style={{ minHeight: 44 }}
             className="w-full text-xs font-bold"
           >
             Done
@@ -1091,6 +1114,7 @@ export default function TabletSeatScanModal({
                 variant="primary"
                 size="sm"
                 onClick={() => handleSeatedQuickAction('move')}
+                style={{ minHeight: 44 }}
                 className="w-full py-2.5 inline-flex items-center justify-center gap-1.5 text-xs font-bold"
               >
                 <ArrowRightLeft className="w-3.5 h-3.5" />
@@ -1105,6 +1129,7 @@ export default function TabletSeatScanModal({
                   variant="secondary"
                   size="sm"
                   onClick={() => handleSeatedQuickAction('add_time')}
+                  style={{ minHeight: 44 }}
                   className="inline-flex items-center justify-center gap-1.5 text-xs"
                 >
                   <Clock className="w-3.5 h-3.5" /> Add 60m
@@ -1113,6 +1138,7 @@ export default function TabletSeatScanModal({
                   variant="danger"
                   size="sm"
                   onClick={() => handleSeatedQuickAction('unseat')}
+                  style={{ minHeight: 44 }}
                   className="inline-flex items-center justify-center gap-1.5 text-xs"
                 >
                   <LogOut className="w-3.5 h-3.5" /> Cash Out / Unseat
@@ -1123,6 +1149,7 @@ export default function TabletSeatScanModal({
               variant="secondary"
               size="sm"
               onClick={() => startCamera()}
+              style={{ minHeight: 44 }}
               className="w-full text-xs"
             >
               Scan Another Card
@@ -1224,9 +1251,11 @@ export default function TabletSeatScanModal({
           <div>
             <p className="text-base font-bold text-[#F2F7FF]">
               {seatedBanner.isDealer
-                ? `${seatedBanner.playerName} Signed In`
+                ? `Dealer Push-In: ${seatedBanner.playerName}`
                 : seatedBanner.mode === 'tournament'
-                  ? `${seatedBanner.playerName} Registered & Verified`
+                  ? (seatedBanner.alreadyRegistered === false || seatedBanner.action === 'registered_and_seated')
+                    ? `${seatedBanner.playerName} Registered & Verified`
+                    : `${seatedBanner.playerName} Verified Active`
                   : `${seatedBanner.playerName} Seated`}
             </p>
             <p className="text-xs text-[#BDD0E2]">
@@ -1258,6 +1287,7 @@ export default function TabletSeatScanModal({
                 setSelectedSeat(remaining[0] || null);
                 startCamera();
               }}
+              style={{ minHeight: 44 }}
               className="text-xs font-bold"
             >
               Sit Another Player
@@ -1271,6 +1301,7 @@ export default function TabletSeatScanModal({
                 stopNfc();
                 onClose?.();
               }}
+              style={{ minHeight: 44 }}
               className="text-xs font-bold"
             >
               Done
@@ -1283,7 +1314,7 @@ export default function TabletSeatScanModal({
         <div className="space-y-3">
           {scanning ? (
             <div className="space-y-2.5">
-              <div className="relative rounded-xl overflow-hidden bg-black border border-[#445E77]">
+              <div data-camera-scanner="true" className="relative rounded-xl overflow-hidden bg-black border border-[#445E77]">
                 <video ref={videoRef} autoPlay playsInline muted className="w-full aspect-[4/3] object-cover" />
                 {cameraPaused && (
                   <div
@@ -1324,6 +1355,7 @@ export default function TabletSeatScanModal({
                     setPreferredTabletCameraFacing(next);
                     startCamera(next);
                   }}
+                  style={{ minHeight: 44 }}
                   className="inline-flex items-center justify-center gap-1.5 text-xs"
                 >
                   <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" /> Flip Camera
@@ -1333,6 +1365,7 @@ export default function TabletSeatScanModal({
                     variant={torchOn ? 'primary' : 'secondary'}
                     size="sm"
                     onClick={handleToggleTorch}
+                    style={{ minHeight: 44 }}
                     className="inline-flex items-center justify-center gap-1.5 text-xs"
                   >
                     <Flashlight className="w-3.5 h-3.5" aria-hidden="true" /> {torchOn ? 'Light On' : 'Light'}
@@ -1342,6 +1375,7 @@ export default function TabletSeatScanModal({
                   variant="secondary"
                   size="sm"
                   onClick={stopCamera}
+                  style={{ minHeight: 44 }}
                   className="text-xs"
                 >
                   Stop Camera
@@ -1352,6 +1386,7 @@ export default function TabletSeatScanModal({
             <SatinButton
               variant="primary"
               onClick={() => startCamera()}
+              style={{ minHeight: 44 }}
               className="w-full py-6 flex flex-col items-center justify-center gap-2"
             >
               <Camera className="w-8 h-8" aria-hidden="true" />
@@ -1365,6 +1400,7 @@ export default function TabletSeatScanModal({
               variant={nfcListening ? 'primary' : 'secondary'}
               size="md"
               onClick={nfcListening ? stopNfc : startNfcTap}
+              style={{ minHeight: 44 }}
               className="w-full py-3 inline-flex items-center justify-center gap-2 text-xs font-bold"
             >
               <Nfc className="w-4 h-4" aria-hidden="true" />
@@ -1393,6 +1429,7 @@ export default function TabletSeatScanModal({
                 size="sm"
                 onClick={() => seatByCode(manualCode)}
                 disabled={!manualCode.trim()}
+                style={{ minHeight: 44, minWidth: 44 }}
                 className="px-4 text-xs font-bold"
               >
                 Sit

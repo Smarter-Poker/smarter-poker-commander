@@ -34,6 +34,8 @@ import {
   isFloorRequestId,
   invalidRequestId,
 } from '../../../src/lib/commander/floorOperationServer';
+import { resolveAuditActor } from '../../../src/lib/commander/auditActor';
+import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -482,12 +484,13 @@ export default async function handler(req, res) {
       certWarnings,
     });
 
-    // 5. Record immutable audit entry
+    // 5. Record immutable audit entry (FK-safe for owner-only Path-2 accounts)
+    const { staffId, userId, actorType } = await resolveAuditActor(supabase, staff);
     const { error: auditErr } = await supabase.from('commander_audit_logs').insert({
       venue_id: venueId,
-      staff_id: staff.id || null,
-      user_id: staff.user_id || staff.linked_user_id || null,
-      actor_type: 'staff',
+      staff_id: staffId,
+      user_id: userId,
+      actor_type: actorType,
       actor_name: staff.display_name || staff.name || 'Floor Staff',
       action: 'dealer_swap',
       action_category: 'staff',
@@ -515,6 +518,21 @@ export default async function handler(req, res) {
     if (auditErr) {
       console.warn('[dealers/swap] Audit insert warning:', auditErr.message || auditErr);
     }
+
+    broadcastTableSync({
+      venueId,
+      tableNumber: tblA.table_number,
+      toTable: tblB.table_number,
+      reason: 'dealer_swap',
+      event_type: 'dealer_swap',
+    });
+    broadcastTableSync({
+      venueId,
+      tableNumber: tblB.table_number,
+      toTable: tblA.table_number,
+      reason: 'dealer_swap',
+      event_type: 'dealer_swap',
+    });
 
     return res.status(200).json({
       success: true,

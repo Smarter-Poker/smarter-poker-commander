@@ -123,25 +123,71 @@ export function buildWallboardModel({
     if (s?.table_number != null) stringByTableNum.set(String(s.table_number), s);
   }
 
-  // Extract open floor calls from attention feed
-  const rawCalls = asArray(attention?.feeds?.calls?.rows);
+  // Extract open floor calls from attention feed (supports both raw DB call columns
+  // and enriched Needs Attention call rows from floorAttention.js).
+  const rawCalls = asArray(attention?.feeds?.calls?.rows || attention?.data?.feeds?.calls?.rows);
   const callsByTableNum = new Map();
   const activeCalls = rawCalls.map((c, idx) => {
-    const tNum = c.table_number ?? null;
-    const priorityRaw = String(c.priority || (c.urgent ? 'urgent' : 'normal')).toLowerCase();
+    const hrefCallId = typeof c.href === 'string'
+      ? (c.href.match(/[?&]callId=([^&]+)/)?.[1] || null)
+      : null;
+    let decodedHrefCallId = null;
+    if (hrefCallId) {
+      try { decodedHrefCallId = decodeURIComponent(hrefCallId); } catch { decodedHrefCallId = hrefCallId; }
+    }
+    const callId = c.id || c.call_id || c.callId || c.inlineAction?.callId || decodedHrefCallId || `call-${idx}`;
+
+    const labelTableMatch = typeof c.label === 'string' ? c.label.match(/\bTable\s+(\d+)\b/i) : null;
+    const rawTableNum = c.table_number ?? c.tableNumber ?? c.inlineAction?.tableNumber ?? (labelTableMatch ? Number(labelTableMatch[1]) : null);
+    const tNum = rawTableNum !== null && rawTableNum !== undefined && rawTableNum !== ''
+      ? (Number.isFinite(Number(rawTableNum)) ? Number(rawTableNum) : rawTableNum)
+      : null;
+
+    const labelUrgencyMatch = typeof c.label === 'string' ? c.label.match(/·\s*(urgent|high|normal|low)\b/i) : null;
+    const priorityRaw = String(
+      c.priority
+      || c.inlineAction?.priority
+      || (c.urgent === true || c.rank === 0 ? 'urgent' : '')
+      || labelUrgencyMatch?.[1]
+      || 'normal'
+    ).trim().toLowerCase();
     const urgency = priorityRaw === 'urgent' ? 'Urgent' : priorityRaw === 'high' ? 'High' : 'Normal';
-    const createdMs = c.created_at ? new Date(c.created_at).getTime() : NaN;
+
+    const sinceMs = Number(c.since);
+    const createdAtIso = c.created_at
+      || (Number.isFinite(sinceMs) && sinceMs > 0 ? new Date(sinceMs).toISOString() : null);
+    const createdMs = createdAtIso ? new Date(createdAtIso).getTime() : NaN;
     const waitMin = nowMs > 0 && Number.isFinite(createdMs)
       ? Math.max(0, Math.floor((nowMs - createdMs) / 60000))
       : null;
+
+    let rawReason = c.reason || '';
+    if (!rawReason && typeof c.label === 'string') {
+      const cleaned = c.label
+        .replace(/^Table\s+\d+\s*·\s*/i, '')
+        .replace(/^(?:Urgent|High|Normal|Low)\s+/i, '')
+        .trim();
+      rawReason = cleaned || c.label;
+    }
+
+    let claimedBy = c.responded_by_name || c.claimed_by || null;
+    if (!claimedBy && typeof c.detail === 'string' && !c.created_at && Number.isFinite(sinceMs) && sinceMs > 0) {
+      const detailMatch = c.detail.match(/^([^·]+?)(?:\s*·\s*\d+\s*Min)?$/i);
+      const candidate = detailMatch ? detailMatch[1].trim() : '';
+      if (candidate && candidate.toLowerCase() !== 'unclaimed') {
+        claimedBy = candidate;
+      }
+    }
+
     const call = {
-      id: c.id || `call-${idx}`,
+      id: callId,
       table_number: tNum,
-      reason: titleWords(c.reason || c.label || 'Floor Call'),
+      reason: titleWords(rawReason || 'Floor Call'),
       urgency,
-      status: titleWords(c.status || 'pending'),
-      claimed_by: c.responded_by_name || null,
+      status: titleWords(c.status || (claimedBy ? 'acknowledged' : 'pending')),
+      claimed_by: claimedBy,
       wait_minutes: waitMin,
+      created_at: createdAtIso,
       detail: c.detail || c.description || '',
     };
     if (tNum != null) {

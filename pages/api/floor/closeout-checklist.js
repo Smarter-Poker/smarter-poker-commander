@@ -20,9 +20,17 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { OPEN_TABLE_STATUSES, LIVE_SESSION_STATUSES, LIVE_WAITLIST_STATUSES } from '../../../src/lib/commander/roomClear';
 import { buildCloseoutChecklist, LIVE_GAME_STATUSES, OPEN_CALL_STATUSES } from '../../../src/lib/commander/floorRecords';
-import { readDeviceCredentialVersion, DEVICE_CREDENTIAL_TTL_MS } from '../../../src/lib/commander/deviceCredential';
+import {
+  readDeviceRevocationState,
+  isDeviceCredentialRevoked,
+  parseHeartbeatDeviceId,
+  DEVICE_CREDENTIAL_TTL_MS,
+} from '../../../src/lib/commander/deviceCredential';
+import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 
-const PAIRED_TABLET_RE = /^paired-\d+-table-\d+-v(\d+)-(\d+)$/;
+// Legacy Wave 1 paired heartbeat format (pre-pairingId): paired-<venue>-table-<n>-v<r>-<issuedAt>
+const LEGACY_PAIRED_TABLET_RE = /^paired-[^-]+-table-(\d+)-v(\d+)-(\d+)$/;
+const TABLET_HEARTBEAT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
 let _supabase = null;
 function getSupabase() {
@@ -87,25 +95,63 @@ export default async function handler(req, res) {
         .select('id, table_number, reason, status')
         .eq('venue_id', venueId).in('status', OPEN_CALL_STATUSES).limit(READ_LIMIT)),
       read('tablets_online', unavailable, () => sb.from('commander_table_displays')
-        .select('device_id, device_name, last_heartbeat')
+        .select('device_id, device_name, last_heartbeat, config')
         .eq('venue_id', venueId).eq('device_type', 'tablet').limit(READ_LIMIT)),
-      readDeviceCredentialVersion(sb, venueId).catch(() => ({ version: null, error: null })),
+      readDeviceRevocationState(sb, venueId, now).catch(() => ({ error: new Error('unavailable') })),
     ]);
 
     if (unavailable.includes('open_tables') && !unavailable.includes('held_seats')) {
       unavailable.push('held_seats');
     }
 
-    // Revoked or expired paired tablets (after Unpair All or credential expiry)
-    // are no longer paired and must not show as "Paired Tablets Online".
-    const activeVersion = credVersion?.error ? null : credVersion?.version;
+    // Revoked, pending, or expired paired tablets (room-wide version bump, per-table revoke,
+    // single-device revoke, unredeemed pairing sheet, credential expiry, or >14d stale heartbeat)
+    // must never show as "Paired Tablets Online".
+    const hasRevocationState = Boolean(credVersion && !credVersion.error);
     const tablets = rawTablets.filter((d) => {
-      const m = PAIRED_TABLET_RE.exec(String(d?.device_id || ''));
-      if (!m) return true;
-      const version = Number(m[1]);
-      const issuedAt = Number(m[2]);
-      if (activeVersion != null && version !== Number(activeVersion)) return false;
-      return issuedAt > 0 && now - issuedAt < DEVICE_CREDENTIAL_TTL_MS;
+      if (isInternalPairingRow(d)) return false;
+      if (d?.last_heartbeat) {
+        const hbMs = Date.parse(d.last_heartbeat);
+        if (!Number.isFinite(hbMs) || now - hbMs > TABLET_HEARTBEAT_TTL_MS) return false;
+      } else {
+        return false;
+      }
+      const hb = parseHeartbeatDeviceId(d?.device_id);
+      if (hb) {
+        if (hb.issued_at <= 0 || now - hb.issued_at >= DEVICE_CREDENTIAL_TTL_MS) return false;
+        if (hasRevocationState) {
+          const credLike = {
+            kind: 'tablet',
+            venue_id: String(venueId),
+            table_number: hb.table_number,
+            version: hb.version,
+            issued_at: hb.issued_at,
+            pairing_id: hb.pairing_id,
+          };
+          if (isDeviceCredentialRevoked(credLike, credVersion, now).revoked) return false;
+        }
+        return true;
+      }
+      const legacy = LEGACY_PAIRED_TABLET_RE.exec(String(d?.device_id || ''));
+      if (legacy) {
+        const tableNum = Number(legacy[1]);
+        const version = Number(legacy[2]);
+        const issuedAt = Number(legacy[3]);
+        if (issuedAt <= 0 || now - issuedAt >= DEVICE_CREDENTIAL_TTL_MS) return false;
+        if (hasRevocationState) {
+          const credLike = {
+            kind: 'tablet',
+            venue_id: String(venueId),
+            table_number: tableNum,
+            version,
+            issued_at: issuedAt,
+            pairing_id: null,
+          };
+          if (isDeviceCredentialRevoked(credLike, credVersion, now).revoked) return false;
+        }
+        return true;
+      }
+      return true;
     });
 
     // The same rule as roomClear: an inactive table is not an open table.

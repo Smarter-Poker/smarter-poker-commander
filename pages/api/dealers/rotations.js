@@ -15,6 +15,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDayStartISO } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -167,9 +168,17 @@ async function getRotations(req, res) {
       }
     }
 
+    const sanitizedRotations = staff.isTvDevice
+      ? rotations.map((r) => {
+          if (!r?.commander_dealers || typeof r.commander_dealers !== 'object') return r;
+          const { employee_id: _stripEmpId, ...safeDealer } = r.commander_dealers;
+          return { ...r, commander_dealers: safeDealer };
+        })
+      : rotations;
+
     return res.status(200).json({
       success: true,
-      data: { rotations },
+      data: { rotations: sanitizedRotations },
     });
   } catch (error) {
     console.warn('Get rotations error:', error);
@@ -234,9 +243,35 @@ async function createRotation(req, res) {
     for (const field of ['expected_rotation', 'expected_status', 'expected_target_rotation']) {
       if (Object.hasOwn(body, field)) change[field] = body[field];
     }
-    return await floorTransaction(res, body.request_id, p_key => getSupabase().rpc('commander_floor_dealer', {
-      p_key, p_venue: effectiveVenueId, p_change: change,
-    }), table_id && ['assign', 'push'].includes(change.action) ? 201 : 200);
+    let committed = false;
+    let syncedTableNumber = null;
+    const result = await floorTransaction(
+      res,
+      body.request_id,
+      async (p_key) => {
+        const rpcRes = await getSupabase().rpc('commander_floor_dealer', {
+          p_key,
+          p_venue: effectiveVenueId,
+          p_change: change,
+        });
+        if (!rpcRes?.error) {
+          committed = true;
+          const tNum = rpcRes?.data?.table_number ?? rpcRes?.data?.rotation?.table_number ?? null;
+          syncedTableNumber = Number.isInteger(Number(tNum)) && Number(tNum) > 0 ? Number(tNum) : null;
+        }
+        return rpcRes;
+      },
+      table_id && ['assign', 'push'].includes(change.action) ? 201 : 200
+    );
+    if (committed) {
+      broadcastTableSync({
+        venueId: effectiveVenueId,
+        tableNumber: syncedTableNumber,
+        reason: `dealer_rotation_${change.action}`,
+        event_type: 'dealer_rotation',
+      });
+    }
+    return result;
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Create rotation error:', error);

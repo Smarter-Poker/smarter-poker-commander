@@ -64,7 +64,7 @@ import { useTabletKioskGuard } from '../../../src/lib/commander/tabletKioskGuard
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 import RoomAnnouncementBanner from '../../../src/components/commander/shared/RoomAnnouncementBanner';
-import { clearDeviceCredential, getDeviceCredential } from '../../../src/lib/commander/deviceCredentialClient';
+import { clearDeviceCredential, getDeviceCredential, pairDevice, storeDeviceCredential } from '../../../src/lib/commander/deviceCredentialClient';
 import {
   useTabletBatteryTelemetry,
   useTabletPingAlert,
@@ -75,6 +75,11 @@ import {
   buildBatteryHeaders,
   createGuardedTabletFetch,
 } from '../../../src/lib/commander/tabletDeviceHooks';
+import {
+  appendTelemetryQueryParams,
+  buildTelemetryHeaders,
+  collectTabletTelemetry,
+} from '../../../src/lib/commander/tabletTelemetry';
 
 const TabletBatchVerifyModal = dynamic(
   () => import('../../../src/components/commander/tablets/TabletWave3Overlays').then((m) => m.TabletBatchVerifyModal),
@@ -82,6 +87,10 @@ const TabletBatchVerifyModal = dynamic(
 );
 const DealerChipCountModal = dynamic(
   () => import('../../../src/components/commander/tablets/TabletWave3Overlays').then((m) => m.DealerChipCountModal),
+  { ssr: false }
+);
+const TabletAuditDrawer = dynamic(
+  () => import('../../../src/components/commander/tablets/TabletWave3Overlays').then((m) => m.TabletAuditDrawer),
   { ssr: false }
 );
 
@@ -208,9 +217,20 @@ export default function DealerTablet() {
   const [currentDealer, setCurrentDealer] = useState(null); // { name, started_at, rotation_id }
   const [dealerPushMenu, setDealerPushMenu] = useState(false);
   const [screenLocked, setScreenLocked] = useState(false);
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [dealerPinPurpose, setDealerPinPurpose] = useState('unlock'); // 'unlock' | 'pair' | 'audit' | 'staff_action'
+  const [dealerPinActionLabel, setDealerPinActionLabel] = useState('');
   const [unlockPin, setUnlockPin] = useState('');
   const [unlockPinError, setUnlockPinError] = useState('');
   const [unlockPinBusy, setUnlockPinBusy] = useState(false);
+  const [auditDrawerOpen, setAuditDrawerOpen] = useState(false);
+  const [auditStaffSession, setAuditStaffSession] = useState(null);
+  const [dealerHandoffBanner, setDealerHandoffBanner] = useState(null);
+  const floorRequestTimerRef = useRef(null);
+  const mountedRef = useRef(true);
+  const cameraGenRef = useRef(0);
+  const scannerOpenRef = useRef(false);
+  scannerOpenRef.current = scannerOpen;
   const [dealerScanMode, setDealerScanMode] = useState(false); // true when scanning for dealer (not player)
   const [tournamentPlayerScanMode, setTournamentPlayerScanMode] = useState(false);
   const [verifyingEntryId, setVerifyingEntryId] = useState('');
@@ -244,6 +264,9 @@ export default function DealerTablet() {
   const [tabletOps, setTabletOps] = useState(null);
   const [nextTournament, setNextTournament] = useState(null);
   const [syncStatus, setSyncStatus] = useState('polling');
+  const syncStatusRef = useRef('polling');
+  syncStatusRef.current = syncStatus;
+  const telemetryRef = useRef(null);
   const [lastSyncedAtMs, setLastSyncedAtMs] = useState(0);
   const [queuedActionsCount, setQueuedActionsCount] = useState(0);
   const [pendingSyncEntryIds, setPendingSyncEntryIds] = useState(() => new Set());
@@ -252,9 +275,14 @@ export default function DealerTablet() {
   const [powerModeCommand, setPowerModeCommand] = useState(null);
 
   // Staff session token for write operations (x-staff-session header)
-
+  // Preserve ONLY non-PII venue_id across revocation wipes so on-device PIN recovery works without ?venue=.
   const [venueId] = useState(() => getVenueId());
-  const effectiveVenueId = table?.venue_id || queryVenue || venueId || '';
+  const lastKnownVenueIdRef = useRef('');
+  const rawEffectiveVenueId = table?.venue_id || queryVenue || venueId || '';
+  if (rawEffectiveVenueId) lastKnownVenueIdRef.current = String(rawEffectiveVenueId);
+  const effectiveVenueId = rawEffectiveVenueId || lastKnownVenueIdRef.current || '';
+  const effectiveVenueIdRef = useRef(effectiveVenueId);
+  effectiveVenueIdRef.current = effectiveVenueId;
 
   // Wave 3: Tablet battery telemetry, ping alert, revocation guard, wake lock & offline sync strip
   const { batteryPct, isCharging } = useTabletBatteryTelemetry();
@@ -268,16 +296,31 @@ export default function DealerTablet() {
   } = useTabletRevocationGuard({ tableNumber, venueId: effectiveVenueId });
   const inspectRevocationRef = useRef(inspectRevocation);
   inspectRevocationRef.current = inspectRevocation;
+  const revokedStateRef = useRef(revokedState);
+  revokedStateRef.current = revokedState;
+  const revokedSyncRef = useRef(false);
+  const resetRevokedState = useCallback(() => {
+    revokedSyncRef.current = false;
+    clearRevokedState();
+  }, [clearRevokedState]);
+
+  const wipeLocalDealerStateRef = useRef(null);
 
   const createDealerFetch = useCallback((vidOverride) => {
-    const vid = vidOverride || table?.venue_id || queryVenue || venueId || '';
+    const vid = vidOverride || table?.venue_id || queryVenue || venueId || lastKnownVenueIdRef.current || '';
     const hasCred = !isPreview && Boolean(getDeviceCredential(vid, tableNumber));
     if (!hasCred) return commanderFetch;
     const hasStaff = Boolean(getStaffSession());
     return createGuardedTabletFetch({
       venueId: vid,
       tableNumber,
-      onRevoked: (status, json, sentToken) => inspectRevocationRef.current(status, json, sentToken),
+      onRevoked: (status, json, sentToken) => {
+        const handled = Boolean(inspectRevocationRef.current(status, json, sentToken));
+        if (handled) {
+          revokedSyncRef.current = true;
+          wipeLocalDealerStateRef.current?.();
+        }
+      },
       fetchImpl: hasStaff ? commanderFetch : (u, init) => fetch(u, init),
     });
   }, [table?.venue_id, queryVenue, venueId, isPreview, tableNumber]);
@@ -288,11 +331,15 @@ export default function DealerTablet() {
   const fetchSeqRef = useRef(0);
   const fetchTable = useCallback(async (signal) => {
     if (!router.isReady || !tableNumber) return;
+    const initialVid = queryVenue || venueId || lastKnownVenueIdRef.current || '';
+    if (!isPreview && (revokedSyncRef.current || revokedStateRef.current?.revoked) && !getDeviceCredential(initialVid, tableNumber) && !getStaffSession()) {
+      setLoading(false);
+      return;
+    }
     const seq = ++fetchSeqRef.current;
     const isStale = () => seq !== fetchSeqRef.current;
     try {
       const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
-      const initialVid = queryVenue || venueId || '';
       const dFetch = createDealerFetch(initialVid);
       // Fetch table by number (works on PIN-only terminals via guardStaff AND paired tablets via x-device-credential)
       const tableRes = await dFetch(`/api/commander/tables/by-number?tableNumber=${tableNumber}${initialVid ? `&venue_id=${encodeURIComponent(initialVid)}` : ''}`, fetchOpts);
@@ -445,43 +492,164 @@ export default function DealerTablet() {
   }, [router.isReady, tableNumber, fetchTable]);
 
   const { pingActive, dismissPing } = useTabletPingAlert(isPreview ? null : tabletPingAt);
-  useScreenWakeLock(!isPreview);
+  const { isActive: wakeLockActive } = useScreenWakeLock(!isPreview);
+
+  // Shared zero-PII local wipe when this dealer tablet is revoked remotely or via 401/403.
+  // Retains ONLY non-PII lastKnownVenueIdRef so on-device Staff PIN recovery works without ?venue=.
+  const wipeLocalDealerState = useCallback(({
+    reason = '',
+    reassignedToTable = null,
+    triggerRevokedGuard = false,
+  } = {}) => {
+    revokedSyncRef.current = true;
+    const activeVid = effectiveVenueIdRef.current || queryVenue || venueId || lastKnownVenueIdRef.current || '';
+    clearDeviceCredential(activeVid, tableNumber);
+    if (activeVid && tableNumber) clearTabletOfflineQueue(activeVid, tableNumber);
+    clearTabletOfflineQueue();
+    import('../../../src/lib/commander/offlineQueue')
+      .then((m) => m.clearOfflineQueue?.())
+      .catch(() => {});
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem('commander_staff');
+        window.localStorage.removeItem('commander_staff_override');
+        window.localStorage.removeItem('commander_device_token');
+        window.sessionStorage.removeItem('commander_kiosk_pin_handoff');
+        window.sessionStorage.removeItem('commander_staff_override');
+        const keysToRemove = [];
+        for (let i = 0; i < window.localStorage.length; i += 1) {
+          const k = window.localStorage.key(i);
+          if (k && (
+            k.startsWith('commander_device_credential')
+            || k.startsWith('commander_seat_timers_')
+            || k.startsWith('commander_pending_actions_v1')
+          )) {
+            keysToRemove.push(k);
+          }
+        }
+        for (const k of keysToRemove) {
+          window.localStorage.removeItem(k);
+        }
+      } catch { /* ignore unavailable storage */ }
+    }
+    setTable(null);
+    setSeatedPlayers([]);
+    setDisplayPlayers([]);
+    setCurrentDealer(null);
+    setTournamentMode(null);
+    setSeatTimers({});
+    setActiveDirectives([]);
+    setOutgoingMoveOrders([]);
+    setIncomingHolds([]);
+    setRunnerRequests([]);
+    setRequestBoard({ scope: '', calls: [] });
+    setQueuedActionsCount(0);
+    setPendingSyncEntryIds(new Set());
+    setLastBusted(null);
+    setScannerOpen(false);
+    setTargetSeat(null);
+    setScannedMember(null);
+    setAddTimePlayer(null);
+    setCashMoveSeatFor(null);
+    setHighHandModal(false);
+    setTournamentActionPlayer(null);
+    setBountyPickerActive(false);
+    setChipEntryPlayer(null);
+    setMovePlayerFor(null);
+    setEmptySeatAction(null);
+    setSeatMovePicker(null);
+    setTdNotice(null);
+    setRestoreConfirm(null);
+    setConfirmRemoveAll(false);
+    setDealerPushMenu(false);
+    setBatchVerifyOpen(false);
+    setChipCountModalOpen(false);
+    setAuditDrawerOpen(false);
+    setAuditStaffSession(null);
+    setDealerHandoffBanner(null);
+    setPinModalOpen(false);
+    setScreenLocked(false);
+    setUnlockPin('');
+    if (triggerRevokedGuard) {
+      revokedSyncRef.current = true;
+      inspectRevocationRef.current(401, {
+        revoked: true,
+        code: 'device_revoked',
+        message: reason || 'Tablet Unpaired - Scan Or Enter Manager PIN',
+        reassigned_to_table: reassignedToTable ?? null,
+      });
+    }
+  }, [queryVenue, venueId, tableNumber]);
+  wipeLocalDealerStateRef.current = wipeLocalDealerState;
 
   const fetchTabletSync = useCallback(async (signal) => {
     if (!router.isReady || !tableNumber) return;
+    const vid = table?.venue_id || queryVenue || venueId || lastKnownVenueIdRef.current || '';
+    const hasDeviceCred = !isPreview && Boolean(getDeviceCredential(vid, tableNumber));
+    if (!isPreview && (revokedSyncRef.current || revokedStateRef.current?.revoked) && !hasDeviceCred && !getStaffSession()) {
+      return;
+    }
     try {
       const sequence = ++syncSequence.current;
-      const vid = table?.venue_id || queryVenue || venueId || '';
       const baseUrl = `/api/commander/dealer/tablet-data?table=${encodeURIComponent(tableNumber)}${vid ? `&venue_id=${encodeURIComponent(vid)}` : ''}${isPreview ? '&preview=1' : ''}`;
       const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
-      const hasDeviceCred = !isPreview && Boolean(getDeviceCredential(vid, tableNumber));
+      const liveTelemetry = !isPreview && telemetryRef.current
+        ? {
+          ...telemetryRef.current,
+          battery_pct: batteryRef.current.batteryPct ?? telemetryRef.current.battery_pct,
+          battery_charging: batteryRef.current.isCharging ?? telemetryRef.current.battery_charging,
+        }
+        : null;
+      const syncUrl = isPreview
+        ? baseUrl
+        : liveTelemetry
+          ? appendTelemetryQueryParams(baseUrl, liveTelemetry)
+          : appendBatteryQueryParams(baseUrl, batteryRef.current);
+      const telemetryHeaders = isPreview
+        ? {}
+        : {
+          ...buildBatteryHeaders(batteryRef.current),
+          ...(liveTelemetry ? buildTelemetryHeaders(liveTelemetry) : {}),
+        };
 
       let res;
       if (hasDeviceCred) {
-        const url = appendBatteryQueryParams(baseUrl, batteryRef.current);
-        const batteryHeaders = buildBatteryHeaders(batteryRef.current);
         const guardedFetch = createGuardedTabletFetch({
           venueId: vid,
           tableNumber,
-          onRevoked: (status, json, sentToken) => inspectRevocationRef.current(status, json, sentToken),
+          onRevoked: (status, json, sentToken) => {
+            const handled = Boolean(inspectRevocationRef.current(status, json, sentToken));
+            if (handled) {
+              revokedSyncRef.current = true;
+              wipeLocalDealerStateRef.current?.();
+            }
+          },
         });
-        res = await guardedFetch(url, { ...fetchOpts, headers: batteryHeaders });
+        res = await guardedFetch(syncUrl, { ...fetchOpts, headers: telemetryHeaders });
       } else {
-        const url = isPreview ? baseUrl : appendBatteryQueryParams(baseUrl, batteryRef.current);
-        const batteryHeaders = isPreview ? {} : buildBatteryHeaders(batteryRef.current);
-        res = await commanderFetch(url, { ...fetchOpts, headers: batteryHeaders });
+        res = await commanderFetch(syncUrl, { ...fetchOpts, headers: telemetryHeaders });
       }
 
       const json = await readJson(res);
       if (sequence !== syncSequence.current || fetchOpts.signal?.aborted) return;
       if (!res.ok || !json?.success) {
         if (!isPreview && !hasDeviceCred && (res.status === 401 || res.status === 403)) {
-          inspectRevocationRef.current(res.status, json, null);
+          const handled = Boolean(inspectRevocationRef.current(res.status, json, null));
+          if (handled) {
+            revokedSyncRef.current = true;
+            wipeLocalDealerStateRef.current?.();
+          }
         }
         return;
       }
       const d = apiData(json);
-      clearRevokedState();
+      if (!isPreview && (revokedSyncRef.current || revokedStateRef.current?.revoked) && d.access === 'public') {
+        return;
+      }
+      if (d.access === 'device' || d.access === 'staff') {
+        resetRevokedState();
+      }
+      if (d.table?.venue_id) lastKnownVenueIdRef.current = String(d.table.venue_id);
       setRequestBoard({ scope: requestScope, calls: Array.isArray(d.dealer_requests) ? d.dealer_requests : [] });
       if (d.venue_type) setVenueType(d.venue_type);
       if (d.table?.house_rules && typeof d.table.house_rules === 'object' && !Array.isArray(d.table.house_rules)) {
@@ -504,14 +672,18 @@ export default function DealerTablet() {
           return prev.map((existing) => {
             const match = bySeat.get(Number(existing.seat_number));
             if (!match) return existing;
+            const nextVerified = match.verified !== undefined ? Boolean(match.verified) : existing.verified;
+            const nextPending = (match.pending_verification !== undefined || match.verified !== undefined)
+              ? isTournamentSeatPending(match)
+              : existing.pending_verification;
             return {
               ...existing,
               entry_id: existing.entry_id || match.entry_id || match.id,
               tournament_id: existing.tournament_id || match.tournament_id || d.table?.tournament_id || null,
-              verified: existing.verified !== undefined ? existing.verified : match.verified,
-              verified_at: existing.verified_at || match.verified_at || null,
-              verified_by: existing.verified_by || match.verified_by || null,
-              pending_verification: existing.pending_verification !== undefined ? existing.pending_verification : isTournamentSeatPending(match),
+              verified: nextVerified,
+              verified_at: nextVerified === false ? null : (match.verified_at || existing.verified_at || null),
+              verified_by: nextVerified === false ? null : (match.verified_by || existing.verified_by || null),
+              pending_verification: nextPending,
               incoming_move: match.incoming_move !== undefined ? Boolean(match.incoming_move) : Boolean(existing.incoming_move),
               incoming_move_from: match.incoming_move_from || existing.incoming_move_from || null,
               absent_marked: match.absent_marked !== undefined ? Boolean(match.absent_marked) : Boolean(existing.absent_marked),
@@ -524,7 +696,7 @@ export default function DealerTablet() {
       setIncomingHolds(asArray(d.incoming_holds));
       setRunnerRequests(asArray(d.runner_requests));
       setHighHandTicker(d.high_hand_ticker || d.high_hand || null);
-      if (d.tablet_ops && typeof d.tablet_ops === 'object') setTabletOps(d.tablet_ops);
+      setTabletOps(d.tablet_ops && typeof d.tablet_ops === 'object' ? d.tablet_ops : {});
       setNextTournament(d.next_tournament || null);
       setLastSyncedAtMs(Date.now());
       setTabletPingAt(d.ping_requested_at || null);
@@ -534,7 +706,12 @@ export default function DealerTablet() {
         console.warn('[dealer/[tableNumber]] tablet sync warning:', err?.message || err);
       }
     }
-  }, [router.isReady, tableNumber, table?.venue_id, queryVenue, venueId, isPreview, clearRevokedState, requestScope]);
+  }, [router.isReady, tableNumber, table?.venue_id, queryVenue, venueId, isPreview, resetRevokedState, requestScope]);
+
+  const fetchTableRef = useRef(fetchTable);
+  fetchTableRef.current = fetchTable;
+  const fetchTabletSyncRef = useRef(fetchTabletSync);
+  fetchTabletSyncRef.current = fetchTabletSync;
 
   useEffect(() => {
     if (!router.isReady || !tableNumber) return undefined;
@@ -568,12 +745,21 @@ export default function DealerTablet() {
     }
   }, [isPreview, tableNumber, effectiveVenueId, createDealerFetch, refreshOfflineQueueState, fetchTable, fetchTabletSync]);
 
+  // Wait for first tablet-data payload before locking in venue default_tablet_language
   useEffect(() => {
-    if (!langInitRef.current) {
+    if (langInitRef.current || typeof window === 'undefined') return;
+    try {
+      const stored = window.localStorage.getItem('commander_tablet_lang');
+      if (stored) {
+        langInitRef.current = true;
+        setTabletLang(String(stored).toLowerCase().startsWith('es') ? 'es' : 'en');
+        return;
+      }
+      if (tabletOps === null) return;
       langInitRef.current = true;
       setTabletLang(readStoredTabletLang(tabletOps?.default_tablet_language || 'en'));
-    }
-  }, [tabletOps?.default_tablet_language]);
+    } catch { /* ignore */ }
+  }, [tabletOps]);
 
   useEffect(() => {
     if (!tableNumber) return undefined;
@@ -591,6 +777,7 @@ export default function DealerTablet() {
     dimmed: kioskDimmed,
     wake: wakeKioskDim,
     driftOffset: dimDriftOffset,
+    bootVersion,
     kioskRootStyle,
   } = useTabletKioskGuard({
     tableStatus: table?.status || '',
@@ -613,6 +800,163 @@ export default function DealerTablet() {
     },
   });
 
+  // Collect live device telemetry safely for periodic heartbeats
+  useEffect(() => {
+    if (isPreview) return undefined;
+    let cancelled = false;
+    const refreshTelemetry = () => {
+      collectTabletTelemetry({
+        wakeLockActive,
+        syncMode: isOnline ? syncStatusRef.current : 'offline',
+        appVersion: bootVersion,
+      }).then((snap) => {
+        if (!cancelled && snap) telemetryRef.current = snap;
+      }).catch(() => {});
+    };
+    refreshTelemetry();
+    const id = setInterval(refreshTelemetry, 30000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [isPreview, wakeLockActive, isOnline, syncStatus, bootVersion]);
+
+  // Ephemeral in-memory audit PIN session: clear on 15m TTL, tab hide, or unmount
+  useEffect(() => {
+    if (!auditStaffSession) return undefined;
+    const expiryTimer = setTimeout(() => {
+      setAuditStaffSession(null);
+      setAuditDrawerOpen(false);
+    }, 15 * 60 * 1000);
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        setAuditStaffSession(null);
+        setAuditDrawerOpen(false);
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    return () => {
+      clearTimeout(expiryTimer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
+  }, [auditStaffSession]);
+
+  // Auto-dismiss Dealer Handoff Banner after 5 seconds
+  useEffect(() => {
+    if (!dealerHandoffBanner) return undefined;
+    const t = setTimeout(() => setDealerHandoffBanner(null), 5000);
+    return () => clearTimeout(t);
+  }, [dealerHandoffBanner]);
+
+  // Track mount status & clean up any pending timers/camera tracks on unmount
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cameraGenRef.current += 1;
+      if (floorRequestTimerRef.current) {
+        clearTimeout(floorRequestTimerRef.current);
+        floorRequestTimerRef.current = null;
+      }
+      if (dealerLongPressRef.current && dealerLongPressRef.current !== 'fired') {
+        clearTimeout(dealerLongPressRef.current);
+        dealerLongPressRef.current = null;
+      }
+      if (longPressRef.current && longPressRef.current !== 'fired') {
+        clearTimeout(longPressRef.current);
+        longPressRef.current = null;
+      }
+      if (animFrameRef.current) {
+        clearTimeout(animFrameRef.current);
+        animFrameRef.current = null;
+      }
+      if (streamRef.current) {
+        try { streamRef.current.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
+        streamRef.current = null;
+      }
+      setAuditStaffSession(null);
+    };
+  }, []);
+
+  // Wave 4 Security: Redeem short-lived ?pair= code on mount and strip immediately from URL
+  const pairAttemptedRef = useRef('');
+  const rawPairCode = typeof router.query.pair === 'string' ? router.query.pair.trim() : '';
+  useEffect(() => {
+    if (!router.isReady || isPreview || !tableNumber || !rawPairCode) return;
+    const attemptKey = `${tableNumber}:${rawPairCode}`;
+    if (pairAttemptedRef.current === attemptKey) return;
+    pairAttemptedRef.current = attemptKey;
+
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      try {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('pair');
+        window.history.replaceState(window.history.state, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+      } catch { /* ignore history API errors */ }
+    }
+
+    let resolvedVenueForUrl = queryVenue || '';
+    (async () => {
+      try {
+        const res = await fetch('/api/commander/dealer/device-token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'redeem_pairing_code',
+            pairing_code: rawPairCode,
+            table_number: Number(tableNumber),
+            ...(queryVenue ? { venue_id: queryVenue } : {}),
+          }),
+        });
+        const json = await readJson(res);
+        if (!mountedRef.current) return;
+        const payload = apiData(json);
+        const mintedToken = String(payload?.device_token || payload?.token || payload?.credential || '').trim();
+        const targetVenue = payload?.venue_id || queryVenue || effectiveVenueIdRef.current || venueId || '';
+        const targetTable = payload?.table_number ?? Number(tableNumber);
+        if (targetVenue && !resolvedVenueForUrl) {
+          resolvedVenueForUrl = String(targetVenue);
+        }
+        if (res.ok && json?.success && mintedToken && targetVenue) {
+          const stored = storeDeviceCredential(targetVenue, mintedToken, payload?.expires_at || null, targetTable);
+          if (stored) {
+            lastKnownVenueIdRef.current = String(targetVenue);
+            effectiveVenueIdRef.current = String(targetVenue);
+            resetRevokedState();
+            setToast({ type: 'success', text: 'Tablet Paired With This Table' });
+            fetchTableRef.current?.();
+            fetchTabletSyncRef.current?.();
+          } else {
+            setToast({ type: 'error', text: 'Pairing Code Expired Or Invalid - Regenerate Sheet' });
+          }
+        } else {
+          setToast({
+            type: 'error',
+            text: apiMessage(json, 'Pairing Code Expired Or Invalid - Regenerate Sheet'),
+          });
+        }
+      } catch {
+        if (mountedRef.current) {
+          setToast({ type: 'error', text: 'Pairing Code Expired Or Invalid - Regenerate Sheet' });
+        }
+      } finally {
+        if (mountedRef.current) {
+          const nextQuery = { tableNumber: String(tableNumber) };
+          if (resolvedVenueForUrl) nextQuery.venue = String(resolvedVenueForUrl);
+          router.replace(
+            { pathname: '/commander/dealer/[tableNumber]', query: nextQuery },
+            undefined,
+            { shallow: true }
+          ).catch(() => {});
+        }
+      }
+    })();
+  }, [router, router.isReady, isPreview, tableNumber, rawPairCode, queryVenue, venueId, resetRevokedState]);
+
   const acknowledgeDirective = useCallback(async (directive) => {
     if (isPreview || !directive?.id || ackingDirectiveId === directive.id) return;
     const parsedTable = parseInt(tableNumber, 10);
@@ -621,13 +965,19 @@ export default function DealerTablet() {
     setAckingDirectiveId(dirId);
     setAckedDirectiveIds((prev) => ({ ...prev, [dirId]: true }));
     try {
-      const vid = table?.venue_id || venueId || '';
+      const vid = table?.venue_id || venueId || lastKnownVenueIdRef.current || '';
       const hasDeviceCred = Boolean(getDeviceCredential(vid, tableNumber));
       const fetcher = hasDeviceCred
         ? createGuardedTabletFetch({
           venueId: vid,
           tableNumber,
-          onRevoked: (status, json, sentToken) => inspectRevocationRef.current(status, json, sentToken),
+          onRevoked: (status, json, sentToken) => {
+            const handled = Boolean(inspectRevocationRef.current(status, json, sentToken));
+            if (handled) {
+              revokedSyncRef.current = true;
+              wipeLocalDealerStateRef.current?.();
+            }
+          },
         })
         : commanderFetch;
       const res = await fetcher('/api/commander/floor/directives', {
@@ -642,6 +992,13 @@ export default function DealerTablet() {
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
+        if (!hasDeviceCred && (res.status === 401 || res.status === 403)) {
+          const handled = Boolean(inspectRevocationRef.current(res.status, json, null));
+          if (handled) {
+            revokedSyncRef.current = true;
+            wipeLocalDealerStateRef.current?.();
+          }
+        }
         setAckedDirectiveIds((prev) => {
           const next = { ...prev };
           delete next[dirId];
@@ -748,65 +1105,10 @@ export default function DealerTablet() {
           if (isPreview) return;
           const localDeviceId = extractLocalDeviceId(getDeviceCredential(effectiveVenueId, tableNumber));
           if (!matchesDeviceRevokePayload(payload, { tableNumber, localDeviceId })) return;
-          clearDeviceCredential(effectiveVenueId, tableNumber);
-          clearTabletOfflineQueue(effectiveVenueId, tableNumber);
-          clearTabletOfflineQueue();
-          if (typeof window !== 'undefined') {
-            try {
-              window.localStorage.removeItem('commander_staff');
-              window.localStorage.removeItem('commander_staff_override');
-              window.localStorage.removeItem('commander_device_token');
-              window.sessionStorage.removeItem('commander_kiosk_pin_handoff');
-              window.sessionStorage.removeItem('commander_staff_override');
-              const keysToRemove = [];
-              for (let i = 0; i < window.localStorage.length; i += 1) {
-                const k = window.localStorage.key(i);
-                if (k && (k.startsWith('commander_device_credential') || k.startsWith('commander_seat_timers_'))) {
-                  keysToRemove.push(k);
-                }
-              }
-              for (const k of keysToRemove) {
-                window.localStorage.removeItem(k);
-              }
-            } catch { /* ignore unavailable storage */ }
-          }
-          setTable(null);
-          setSeatedPlayers([]);
-          setDisplayPlayers([]);
-          setCurrentDealer(null);
-          setTournamentMode(null);
-          setSeatTimers({});
-          setActiveDirectives([]);
-          setOutgoingMoveOrders([]);
-          setIncomingHolds([]);
-          setRunnerRequests([]);
-          setQueuedActionsCount(0);
-          setPendingSyncEntryIds(new Set());
-          setLastBusted(null);
-          setScannerOpen(false);
-          setTargetSeat(null);
-          setScannedMember(null);
-          setAddTimePlayer(null);
-          setCashMoveSeatFor(null);
-          setHighHandModal(false);
-          setTournamentActionPlayer(null);
-          setBountyPickerActive(false);
-          setChipEntryPlayer(null);
-          setMovePlayerFor(null);
-          setEmptySeatAction(null);
-          setSeatMovePicker(null);
-          setTdNotice(null);
-          setRestoreConfirm(null);
-          setConfirmRemoveAll(false);
-          setDealerPushMenu(false);
-          setBatchVerifyOpen(false);
-          setChipCountModalOpen(false);
-          setScreenLocked(false);
-          inspectRevocationRef.current(401, {
-            revoked: true,
-            code: 'device_revoked',
-            message: payload?.reason || 'Tablet Unpaired - Scan Or Enter Manager PIN',
-            reassigned_to_table: payload?.reassigned_to_table ?? null,
+          wipeLocalDealerStateRef.current?.({
+            reason: payload?.reason || 'Tablet Unpaired - Scan Or Enter Manager PIN',
+            reassignedToTable: payload?.reassigned_to_table ?? null,
+            triggerRevokedGuard: true,
           });
           return;
         }
@@ -833,7 +1135,9 @@ export default function DealerTablet() {
 
   // Escape closes the topmost dialog (QA wave 2 A18).
   useEscapeToClose([
+    [pinModalOpen, () => setPinModalOpen(false)],
     [pingActive, dismissPing],
+    [auditDrawerOpen, () => { setAuditDrawerOpen(false); setAuditStaffSession(null); }],
     [batchVerifyOpen, () => setBatchVerifyOpen(false)],
     [chipCountModalOpen, () => setChipCountModalOpen(false)],
     [dealerPushMenu, () => setDealerPushMenu(false)],
@@ -1051,8 +1355,9 @@ export default function DealerTablet() {
 
   const startCamera = async (preferredFacing) => {
     const targetFacing = preferredFacing || cameraFacingMode;
-    const sessionId = ++dealerCameraSessionRef.current;
     stopCamera();
+    const sessionId = ++dealerCameraSessionRef.current;
+    const gen = ++cameraGenRef.current;
     setScanError(''); setScannedMember(null);
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       setScanError('Camera Access Is Unavailable On This Device. Enter Member Code Or QR Below.');
@@ -1069,16 +1374,18 @@ export default function DealerTablet() {
           video: { width: { ideal: 640 }, height: { ideal: 480 } }
         });
       }
-      if (!dealerMountedRef.current || dealerCameraSessionRef.current !== sessionId) {
-        stream.getTracks().forEach((t) => t.stop());
+      if (!mountedRef.current || !dealerMountedRef.current || !scannerOpenRef.current || cameraGenRef.current !== gen || dealerCameraSessionRef.current !== sessionId) {
+        try { stream.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
         return;
       }
+      streamRef.current = stream;
       const [{ ensureQrFallbackInstalled }, { decodeQrFromSource }] = await Promise.all([
         import('../../../src/lib/commander/registerQrFallback'),
         import('../../../src/lib/commander/qrDecode'),
       ]);
-      if (!dealerMountedRef.current || dealerCameraSessionRef.current !== sessionId) {
-        stream.getTracks().forEach((t) => t.stop());
+      if (!mountedRef.current || !dealerMountedRef.current || !scannerOpenRef.current || cameraGenRef.current !== gen || dealerCameraSessionRef.current !== sessionId) {
+        try { stream.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
+        if (streamRef.current === stream) streamRef.current = null;
         return;
       }
       ensureQrFallbackInstalled();
@@ -1086,13 +1393,14 @@ export default function DealerTablet() {
       streamRef.current = stream;
       setScanning(true);
     } catch {
-      if (dealerCameraSessionRef.current === sessionId) {
+      if (mountedRef.current && dealerMountedRef.current && cameraGenRef.current === gen && dealerCameraSessionRef.current === sessionId) {
         setScanError('Camera Access Denied. Use Manual Entry Below.');
       }
     }
   };
 
   const stopCamera = () => {
+    cameraGenRef.current += 1;
     dealerCameraSessionRef.current += 1;
     if (animFrameRef.current) { clearTimeout(animFrameRef.current); animFrameRef.current = null; }
     if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
@@ -1213,6 +1521,102 @@ export default function DealerTablet() {
     };
   }, [scannerOpen]);
 
+  // Wave 4 Parity: Zero-click background Dealer Badge push-in (STAFF- / DLR- / EMP-), strictly modal-guarded
+  const bgDealerScanBusyRef = useRef(false);
+  const handleBackgroundDealerBadge = useCallback(async (rawCode) => {
+    if (isPreview || !tableNumber || bgDealerScanBusyRef.current) return;
+    const code = String(rawCode || '').trim();
+    if (!code) return;
+    bgDealerScanBusyRef.current = true;
+    try {
+      const vid = effectiveVenueIdRef.current || '';
+      const res = await createDealerFetch(vid)('/api/commander/tables/dealer-scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          qr_code: code,
+          table_number: parseInt(tableNumber, 10),
+          ...(vid ? { venue_id: vid } : {}),
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: apiError(json, 'Dealer Badge Scan Failed') });
+        return;
+      }
+      const d = apiData(json);
+      const summary = d.handoff_summary || {};
+      const dealerName = d.dealer_name || d.dealer?.name || 'Dealer';
+      breakDealerIdRef.current = null;
+      setBreakTimer(null);
+      setBreakSeconds(0);
+      if (d.dealer) setCurrentDealer(d.dealer);
+      setDealerHandoffBanner({
+        dealerName,
+        downNumber: summary.down_number ?? d.down_number ?? 1,
+        mealBreaks: Number(summary.meal_breaks || 0),
+        pendingVerifyCount: Number(summary.pending_verify_count || 0),
+        openFloorCalls: Number(summary.open_floor_calls || 0),
+        incomingHolds: Number(summary.incoming_holds || 0),
+      });
+      setToast({ type: 'success', text: `Dealer Push-In: ${dealerName}` });
+      broadcastChange('dealers');
+      broadcastChange('tables');
+      fetchTableRef.current?.();
+      fetchTabletSyncRef.current?.();
+    } catch {
+      setToast({ type: 'error', text: 'Connection Error - Dealer Badge Scan Failed' });
+    } finally {
+      bgDealerScanBusyRef.current = false;
+    }
+  }, [isPreview, tableNumber, createDealerFetch]);
+
+  const anyDealerModalOpen = Boolean(
+    scannerOpen
+    || pinModalOpen
+    || screenLocked
+    || addTimePlayer
+    || cashMoveSeatFor
+    || highHandModal
+    || tournamentActionPlayer
+    || chipEntryPlayer
+    || movePlayerFor
+    || emptySeatAction
+    || seatMovePicker
+    || tdNotice
+    || restoreConfirm
+    || confirmRemoveAll
+    || dealerPushMenu
+    || batchVerifyOpen
+    || chipCountModalOpen
+    || auditDrawerOpen
+    || pingActive
+    || revokedState.revoked
+  );
+  const anyDealerModalOpenRef = useRef(false);
+  anyDealerModalOpenRef.current = anyDealerModalOpen;
+
+  useEffect(() => {
+    if (isPreview || typeof window === 'undefined' || !router.isReady || !tableNumber) return undefined;
+    const handleBadgeScan = (parsed) => {
+      if (anyDealerModalOpenRef.current) return false;
+      if (!isStaffBadgeScan(parsed)) return false;
+      const code = parsed.code || parsed.raw;
+      if (!code) return false;
+      handleBackgroundDealerBadge(code);
+      return true;
+    };
+    const onHardwareEvent = (event) => {
+      if (handleBadgeScan(event?.detail)) event.preventDefault();
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareEvent);
+    const detachWedge = attachWindowHardwareWedge({ onScan: handleBadgeScan });
+    return () => {
+      window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareEvent);
+      detachWedge();
+    };
+  }, [isPreview, router.isReady, tableNumber, handleBackgroundDealerBadge]);
+
   // Dealer scan-in handler
   const dealerScanIn = async (qrCode) => {
     if (isPreview) return;
@@ -1289,12 +1693,16 @@ export default function DealerTablet() {
       const d = apiData(wr.data);
       const name = d.player_name || d.entry?.player_name || 'Player';
       const seatedAt = d.seat_number || d.entry?.seat_number || seatNum;
+      const isNewlyRegistered = d.already_registered === false || d.action === 'registered_and_seated';
+      const scanToastText = isNewlyRegistered
+        ? `${name} Registered & Verified At Seat ${seatedAt}`
+        : d.action === 'seated_and_verified'
+          ? `${name} Seated & Verified At Seat ${seatedAt}`
+          : `${name} Verified Active At Seat ${seatedAt}`;
       closeScanner();
       setToast({
         type: 'success',
-        text: d.already_registered
-          ? `${name} Verified Active At Seat ${seatedAt}`
-          : `${name} Registered & Verified At Seat ${seatedAt}`,
+        text: scanToastText,
       });
       await fetchTable();
       broadcastChange('tables');
@@ -1576,6 +1984,28 @@ export default function DealerTablet() {
     finally { setScanLoading(false); }
   };
 
+  const openDealerPinModal = useCallback((purpose = 'unlock', actionLabel = '') => {
+    setDealerPinPurpose(purpose);
+    setDealerPinActionLabel(actionLabel);
+    setUnlockPin('');
+    setUnlockPinError('');
+    if (purpose === 'unlock') {
+      setScreenLocked(true);
+    } else {
+      setPinModalOpen(true);
+    }
+  }, []);
+
+  const maybePromptStaffPinOnAuthError = useCallback((res, json, actionLabel) => {
+    if (!res || (res.status !== 401 && res.status !== 403)) return false;
+    if (revokedSyncRef.current || revokedStateRef.current?.revoked) return false;
+    if (json?.revoked || json?.code === 'device_revoked' || json?.error?.code === 'device_revoked') return false;
+    if (getStaffSession()) return false;
+    setToast({ type: 'error', text: `Staff PIN Required For ${actionLabel}` });
+    openDealerPinModal('staff_action', actionLabel);
+    return true;
+  }, [openDealerPinModal]);
+
   const removePlayer = async (sessionId) => {
     if (isPreview) return;
     setRemovingPlayer(true);
@@ -1595,6 +2025,7 @@ export default function DealerTablet() {
         });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
+        if (maybePromptStaffPinOnAuthError(res, json, 'Remove Player')) return;
         setToast({ type: 'error', text: apiMessage(json, 'Failed To Remove Player.') });
         return;
       }
@@ -1629,6 +2060,7 @@ export default function DealerTablet() {
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
+        if (maybePromptStaffPinOnAuthError(res, json, 'Add Time')) return;
         setToast({ type: 'error', text: apiMessage(json, 'Failed To Add Time.') });
         return;
       }
@@ -1711,6 +2143,7 @@ export default function DealerTablet() {
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
+        if (maybePromptStaffPinOnAuthError(res, json, 'Eliminate Player')) return;
         setToast({ type: 'error', text: apiMessage(json, 'Bust Out Failed.') });
         return;
       }
@@ -1767,6 +2200,7 @@ export default function DealerTablet() {
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
+        if (maybePromptStaffPinOnAuthError(res, json, 'Process Rebuy')) return;
         setToast({ type: 'error', text: apiMessage(json, 'Rebuy Failed.') });
         return;
       }
@@ -1797,6 +2231,7 @@ export default function DealerTablet() {
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
+        if (maybePromptStaffPinOnAuthError(res, json, 'Process Add-On')) return;
         setToast({ type: 'error', text: apiMessage(json, 'Add-On Failed.') });
         return;
       }
@@ -1858,6 +2293,7 @@ export default function DealerTablet() {
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
+        if (maybePromptStaffPinOnAuthError(res, json, 'Seat Alternate')) return;
         setToast({ type: 'error', text: apiMessage(json, 'Could Not Seat Alternate.') });
         return;
       }
@@ -1891,6 +2327,7 @@ export default function DealerTablet() {
         return;
       }
       if (!res.ok || json?.success === false) {
+        if (maybePromptStaffPinOnAuthError(res, json, 'Undo Bust')) return;
         setToast({ type: 'error', text: apiMessage(json, 'Undo Bust Failed.') });
         return;
       }
@@ -1956,15 +2393,24 @@ export default function DealerTablet() {
                 method: 'POST',
               });
             const json = await readJson(res);
-            return { ok: Boolean(res?.ok) && json?.success !== false, error: apiMessage(json, '') };
+            return {
+              ok: Boolean(res?.ok) && json?.success !== false,
+              status: res?.status || 0,
+              json,
+              error: apiMessage(json, ''),
+            };
           } catch {
-            return { ok: false, error: '' };
+            return { ok: false, status: 0, json: null, error: '' };
           }
         })
       );
       const succeeded = results.filter((r) => r.ok).length;
       const failed = results.length - succeeded;
       if (succeeded === 0) {
+        const authFailure = results.find((r) => r.status === 401 || r.status === 403);
+        if (authFailure && maybePromptStaffPinOnAuthError({ status: authFailure.status }, authFailure.json, 'Remove All Players')) {
+          return;
+        }
         const firstErr = results.find((r) => r.error)?.error;
         setToast({ type: 'error', text: firstErr || 'Failed To Remove Players. Please Try Again.' });
         return;
@@ -2048,6 +2494,7 @@ export default function DealerTablet() {
         clearKioskPinHandoff();
         router.push('/commander/poker-room');
       } else {
+        if (maybePromptStaffPinOnAuthError(res, json, 'Close Table')) return;
         setToast({ type: 'error', text: apiMessage(json, 'Close Table Failed.') });
       }
     } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' }); }
@@ -2058,6 +2505,7 @@ export default function DealerTablet() {
     if (table?.venue_id) return table.venue_id;
     if (queryVenue) return queryVenue;
     if (venueId) return venueId;
+    if (lastKnownVenueIdRef.current) return lastKnownVenueIdRef.current;
     try { return JSON.parse(getStaffSession() || '{}').venue_id || ''; } catch { return ''; }
   };
 
@@ -2105,23 +2553,69 @@ export default function DealerTablet() {
       const payload = apiData(json);
       const verifiedStaff = payload?.staff || payload?.session || null;
       if (res.ok && json?.success && verifiedStaff) {
+        const pairVid = verifiedStaff.venue_id || vid;
+        if (pairVid) lastKnownVenueIdRef.current = String(pairVid);
+        const verifiedSession = {
+          ...verifiedStaff,
+          auth_type: verifiedStaff.auth_type || 'pin',
+          pin_verified: true,
+          ...(payload?.permissions ? { permissions: payload.permissions } : {}),
+        };
+        if (dealerPinPurpose === 'pair') {
+          const paired = await pairDevice({
+            venueId: pairVid,
+            tableNumber: Number(tableNumber),
+            staffSession: verifiedStaff,
+          });
+          setPinModalOpen(false);
+          setUnlockPin('');
+          setUnlockPinError('');
+          if (paired) {
+            resetRevokedState();
+            setToast({ type: 'success', text: 'Tablet Paired With This Table' });
+            fetchTableRef.current?.();
+            fetchTabletSyncRef.current?.();
+          } else {
+            setToast({ type: 'error', text: 'Could Not Pair This Tablet - Try Again' });
+          }
+          return;
+        }
+        if (dealerPinPurpose === 'audit') {
+          // Keep audit PIN session strictly in ephemeral React state (never localStorage)
+          setPinModalOpen(false);
+          setUnlockPin('');
+          setUnlockPinError('');
+          setAuditStaffSession(verifiedSession);
+          setAuditDrawerOpen(true);
+          return;
+        }
+        if (!getDeviceCredential(pairVid, tableNumber) && pairVid && tableNumber) {
+          const paired = await pairDevice({
+            venueId: pairVid,
+            tableNumber: Number(tableNumber),
+            staffSession: verifiedStaff,
+          });
+          if (paired) resetRevokedState();
+        }
         if (typeof window !== 'undefined') {
           try {
             if (window.sessionStorage.getItem('commander_kiosk_pin_handoff') === '1' || !window.localStorage.getItem('commander_staff')) {
-              const persistedStaff = {
-                ...verifiedStaff,
-                auth_type: verifiedStaff.auth_type || 'pin',
-                pin_verified: true,
-                ...(payload?.permissions ? { permissions: payload.permissions } : {}),
-              };
-              window.localStorage.setItem('commander_staff', JSON.stringify(persistedStaff));
+              window.localStorage.setItem('commander_staff', JSON.stringify(verifiedSession));
               window.sessionStorage.setItem('commander_kiosk_pin_handoff', '1');
             }
           } catch { /* ignore unavailable storage */ }
         }
+        const wasStaffAction = dealerPinPurpose === 'staff_action';
+        const actionLabel = dealerPinActionLabel;
         setScreenLocked(false);
+        setPinModalOpen(false);
+        setDealerPinPurpose('unlock');
+        setDealerPinActionLabel('');
         setUnlockPin('');
         setUnlockPinError('');
+        if (wasStaffAction) {
+          setToast({ type: 'success', text: `Staff PIN Verified - Retry ${actionLabel || 'Action'}` });
+        }
       } else {
         setUnlockPin('');
         setUnlockPinError(apiMessage(json, 'Invalid Staff PIN'));
@@ -2465,8 +2959,13 @@ export default function DealerTablet() {
           nowMs={timerNowMs}
           highHandTicker={highHandTicker}
           isTournamentTable={Boolean(tournamentMode)}
+          dealerHandoffBanner={dealerHandoffBanner}
+          onDismissDealerHandoff={() => setDealerHandoffBanner(null)}
           lang={tabletLang}
-          onChangeLang={(nextLang) => setTabletLang(writeStoredTabletLang(nextLang))}
+          onChangeLang={(nextLang) => {
+            langInitRef.current = true;
+            setTabletLang(writeStoredTabletLang(nextLang));
+          }}
           compact
         />
         {/* Header */}
@@ -2501,6 +3000,26 @@ export default function DealerTablet() {
               <Hash className="w-4 h-4 text-[#BDD0E2]" />
               <span className="text-sm font-mono font-bold text-white">{handCount}</span>
             </div>
+            {!isPreview && (
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  if (auditStaffSession) {
+                    setAuditDrawerOpen(true);
+                  } else {
+                    openDealerPinModal('audit');
+                  }
+                }}
+                aria-label="Table Audit Log"
+                data-testid="dealer-audit-log-btn"
+                style={{ minHeight: 44, minWidth: 44 }}
+                className="px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <Shield className="w-4 h-4" aria-hidden="true" />
+                Audit
+              </SatinButton>
+            )}
             <button onClick={() => fetchTable()} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]" aria-label="Refresh"><RefreshCw className="w-5 h-5 text-[#BDD0E2]" /></button>
             <PageHelp
               title={`Table ${tableNumber}`}
@@ -2554,6 +3073,7 @@ export default function DealerTablet() {
                       size="sm"
                       disabled={printingMoveId === orderKey}
                       onClick={() => handlePrintMoveSlip(order)}
+                      style={{ minHeight: 44 }}
                       className="px-2.5 py-1.5 text-xs font-bold inline-flex items-center gap-1"
                     >
                       <Printer className="w-3.5 h-3.5" aria-hidden="true" /> Print Move Slip
@@ -2563,6 +3083,7 @@ export default function DealerTablet() {
                       size="sm"
                       onClick={() => setDismissedMoveIds((prev) => ({ ...prev, [orderKey]: true }))}
                       aria-label="Dismiss Move Order"
+                      style={{ minHeight: 44, minWidth: 44 }}
                       className="p-1.5"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -2634,8 +3155,31 @@ export default function DealerTablet() {
           </div>
         )}
 
-        {screenLocked && (
-          <div role="dialog" aria-modal="true" aria-label="Screen Locked - Enter Staff PIN" className="fixed inset-0 z-[60] bg-black/90 flex items-center justify-center p-5"
+        {(screenLocked || pinModalOpen) && (() => {
+          const effectivePurpose = screenLocked ? 'unlock' : dealerPinPurpose;
+          const pinHeading = effectivePurpose === 'pair'
+            ? 'Pair This Tablet'
+            : effectivePurpose === 'audit'
+              ? 'Verify Staff PIN For Table Audit'
+              : effectivePurpose === 'staff_action'
+                ? 'Staff PIN Required'
+                : 'Screen Locked';
+          const pinSub = effectivePurpose === 'pair'
+            ? 'Enter Staff 4-Digit PIN To Pair With This Table'
+            : effectivePurpose === 'audit'
+              ? 'Enter Staff 4-Digit PIN To View Table Audit Log'
+              : effectivePurpose === 'staff_action'
+                ? `Enter Staff 4-Digit PIN For ${dealerPinActionLabel || 'Staff Action'}`
+                : 'Enter Staff 4-Digit PIN To Unlock';
+          const pinSubmitLabel = effectivePurpose === 'pair'
+            ? 'Verify PIN & Pair Tablet'
+            : effectivePurpose === 'audit'
+              ? 'Verify PIN & Open Audit'
+              : effectivePurpose === 'staff_action'
+                ? 'Verify Staff PIN'
+                : 'Unlock Screen';
+          return (
+          <div role="dialog" aria-modal="true" aria-label={`${pinHeading} - Enter Staff PIN`} data-testid="dealer-pin-modal" style={{ zIndex: 100010 }} className="fixed inset-0 z-[100010] bg-black/90 flex items-center justify-center p-5"
             onKeyDown={(e) => {
               if (/^[0-9]$/.test(e.key) && unlockPin.length < 4 && !unlockPinBusy) {
                 setUnlockPin((v) => v + e.key);
@@ -2651,8 +3195,8 @@ export default function DealerTablet() {
             <div className="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-xs w-full space-y-4">
               <div className="text-center">
                 <Lock className="w-10 h-10 text-[#F2F7FF] mx-auto mb-2" aria-hidden="true" />
-                <h2 className="text-xl font-bold text-white">Screen Locked</h2>
-                <p className="text-xs text-[#BDD0E2] mt-1">Enter Staff 4-Digit PIN To Unlock</p>
+                <h2 className="text-xl font-bold text-white">{pinHeading}</h2>
+                <p className="text-xs text-[#BDD0E2] mt-1">{pinSub}</p>
               </div>
 
               <div className="flex justify-center gap-2.5" aria-label="PIN Progress">
@@ -2680,6 +3224,7 @@ export default function DealerTablet() {
                     type="button"
                     disabled={unlockPinBusy}
                     onClick={() => { if (unlockPin.length < 4) { setUnlockPin((v) => v + d); setUnlockPinError(''); } }}
+                    style={{ minHeight: 48 }}
                     className="py-3 rounded-xl border border-[#445E77] text-white text-xl font-bold"
                   >
                     {d}
@@ -2690,6 +3235,7 @@ export default function DealerTablet() {
                   type="button"
                   disabled={unlockPinBusy}
                   onClick={() => { setUnlockPin(''); setUnlockPinError(''); }}
+                  style={{ minHeight: 48 }}
                   className="py-3 rounded-xl border border-[#445E77] text-[#EF4444] text-xs font-bold"
                 >
                   Clear
@@ -2699,6 +3245,7 @@ export default function DealerTablet() {
                   type="button"
                   disabled={unlockPinBusy}
                   onClick={() => { if (unlockPin.length < 4) { setUnlockPin((v) => v + '0'); setUnlockPinError(''); } }}
+                  style={{ minHeight: 48 }}
                   className="py-3 rounded-xl border border-[#445E77] text-white text-xl font-bold"
                 >
                   0
@@ -2709,25 +3256,46 @@ export default function DealerTablet() {
                   aria-label="Backspace"
                   disabled={unlockPinBusy}
                   onClick={() => { setUnlockPin((v) => v.slice(0, -1)); setUnlockPinError(''); }}
+                  style={{ minHeight: 48 }}
                   className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] flex items-center justify-center"
                 >
                   <Delete className="w-5 h-5" />
                 </SatinButton>
               </div>
 
-              <SatinButton
-                variant="primary"
-                type="button"
-                onClick={verifyUnlockPin}
-                disabled={unlockPinBusy || unlockPin.length !== 4}
-                className="w-full py-3 rounded-xl text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-1.5"
-              >
-                {unlockPinBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Unlock className="w-4 h-4" />}
-                Unlock Screen
-              </SatinButton>
+              <div className="flex gap-2">
+                {!screenLocked && (
+                  <SatinButton
+                    variant="secondary"
+                    type="button"
+                    disabled={unlockPinBusy}
+                    onClick={() => {
+                      setPinModalOpen(false);
+                      setUnlockPin('');
+                      setUnlockPinError('');
+                    }}
+                    style={{ minHeight: 48 }}
+                    className="flex-1 py-3 rounded-xl text-[#BDD0E2] text-sm font-bold"
+                  >
+                    Cancel
+                  </SatinButton>
+                )}
+                <SatinButton
+                  variant="primary"
+                  type="button"
+                  onClick={verifyUnlockPin}
+                  disabled={unlockPinBusy || unlockPin.length !== 4}
+                  style={{ minHeight: 48 }}
+                  className={`${!screenLocked ? 'flex-1' : 'w-full'} py-3 rounded-xl text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-1.5`}
+                >
+                  {unlockPinBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Unlock className="w-4 h-4" />}
+                  {pinSubmitLabel}
+                </SatinButton>
+              </div>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* Low Time Alert Banner */}
         {lowTimePlayers.length > 0 && (
@@ -2809,7 +3377,8 @@ export default function DealerTablet() {
                     disabled={isPreview}
                     onClick={() => setBatchVerifyOpen(true)}
                     data-testid="dealer-verify-roster-btn"
-                    className="px-2.5 py-1 text-[11px] font-extrabold"
+                    style={{ minHeight: 44 }}
+                    className="px-3 py-1 text-[11px] font-extrabold"
                   >
                     {copy.verifyRoster} ({batchVerifiableCount})
                   </SatinButton>
@@ -2820,7 +3389,8 @@ export default function DealerTablet() {
                   disabled={isPreview || displayPlayers.length === 0}
                   onClick={() => setChipCountModalOpen(true)}
                   data-testid="dealer-break-chip-count-btn"
-                  className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  style={{ minHeight: 44 }}
+                  className="px-3 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
                 >
                   <Coins className="w-3.5 h-3.5" aria-hidden="true" /> {copy.breakChipCount}
                 </SatinButton>
@@ -2954,6 +3524,7 @@ export default function DealerTablet() {
                   dealerLongPressRef.current = null;
                 }}
                 onContextMenu={e => e.preventDefault()}
+                style={{ minHeight: 44 }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 select-none ${currentDealer
                   ? 'border border-[#1054AE]/40 text-[#F2F7FF]'
                   : 'border border-[#1054AE]/40 text-[#F2F7FF] animate-pulse'
@@ -2964,12 +3535,11 @@ export default function DealerTablet() {
               {/* Lock Screen Button - in dealer position */}
               <SatinButton variant={screenLocked ? 'danger' : 'secondary'} onClick={() => {
                 if (!screenLocked) {
-                  setUnlockPin('');
-                  setUnlockPinError('');
-                  setScreenLocked(true);
+                  openDealerPinModal('unlock');
                 }
               }}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 select-none ${screenLocked ? 'border border-[#EF4444]/40 text-[#EF4444]' : 'border border-[#5A7590]/40 text-[#9FB3C8]'}`}>
+                style={{ minHeight: 44, minWidth: 44 }}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 select-none ${screenLocked ? 'border border-[#EF4444]/40 text-[#EF4444]' : 'border border-[#5A7590]/40 text-[#9FB3C8]'}`}>
                 {screenLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
                 {screenLocked ? 'Locked' : 'Lock'}
               </SatinButton>
@@ -3184,8 +3754,8 @@ export default function DealerTablet() {
                             verifyTournamentPlayer(player);
                           }}
                           aria-label={`Verify ${player.player_name || 'Player'} At Seat ${pos.seat}`}
-                          className="px-2 py-0.5 rounded-md text-[10px] font-extrabold"
-                          style={{ minHeight: 22 }}
+                          className="px-2.5 py-1 rounded-md text-[10px] font-extrabold"
+                          style={{ minHeight: 44, minWidth: 44 }}
                         >
                           {verifyingEntryId === seatEntryId ? '...' : copy.verify}
                         </SatinButton>
@@ -3297,7 +3867,8 @@ export default function DealerTablet() {
                                     e.stopPropagation();
                                     verifyTournamentPlayer(player);
                                   }}
-                                  className="px-2.5 py-1 rounded-lg text-xs font-bold"
+                                  style={{ minHeight: 44, minWidth: 44 }}
+                                  className="px-3 py-1 rounded-lg text-xs font-bold"
                                 >
                                   {verifyingEntryId === rowEntryId ? '...' : copy.verify}
                                 </SatinButton>
@@ -3309,6 +3880,7 @@ export default function DealerTablet() {
                           )}
                           <button onClick={(e) => { e.stopPropagation(); setBountyPickerActive(false); setTournamentActionPlayer(player); }}
                             disabled={isPreview || isBusting}
+                            style={{ minHeight: 44, minWidth: 44 }}
                             data-tone="danger" className="cmd-device-key px-3 py-1.5 rounded-lg text-white text-xs font-bold disabled:opacity-50 flex items-center gap-1">
                             {isBusting ? <Loader2 className="w-3 h-3 animate-spin" /> : <UserX className="w-3 h-3" />}
                             BUST
@@ -3575,7 +4147,7 @@ export default function DealerTablet() {
                         : 'Scan Member QR Code'}
                   </p>
                 </div>
-                <button onClick={closeScanner} className="p-2 rounded-lg active:bg-[#132A42]"><X className="w-5 h-5 text-[#BDD0E2]" /></button>
+                <button onClick={closeScanner} aria-label="Close Scanner" style={{ minWidth: 44, minHeight: 44 }} className="p-2 rounded-lg flex items-center justify-center active:bg-[#132A42]"><X className="w-5 h-5 text-[#BDD0E2]" /></button>
               </div>
               <div className="p-4 space-y-4">
                 {scanError && <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl flex items-center gap-2"><AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" /><p className="text-sm text-[#EF4444]">{scanError}</p></div>}
@@ -3635,14 +4207,14 @@ export default function DealerTablet() {
                         </SatinButton>
                       </>
                     )}
-                    <button onClick={() => { setScannedMember(null); startCamera(); }} className="w-full py-2 text-[#F2F7FF] text-sm font-medium">Scan Different Player</button>
+                    <button onClick={() => { setScannedMember(null); startCamera(); }} style={{ minHeight: 44 }} className="w-full py-2 text-[#F2F7FF] text-sm font-medium">Scan Different Player</button>
                   </div>
                 )}
                 {!scannedMember && !scanLoading && (
                   <>
                     {scanning ? (
                       <div className="space-y-3">
-                        <div className="relative rounded-xl overflow-hidden bg-black">
+                        <div className="relative rounded-xl overflow-hidden bg-black" data-camera-scanner="true">
                           <video ref={videoRef} autoPlay playsInline muted className="w-full aspect-[4/3]" />
                           <div className="absolute inset-0 flex items-center justify-center pointer-events-none"><div className="w-48 h-48 border-2 border-[#1054AE] rounded-xl animate-pulse" /></div>
                         </div>
@@ -3730,7 +4302,7 @@ export default function DealerTablet() {
                       {(addTimePlayer.missed_blinds || 0) > 0 ? <span className="ml-2 text-xs font-bold text-[#EF4444]">MB {addTimePlayer.missed_blinds}</span> : null}
                     </p>
                   </div>
-                  <SatinButton variant="secondary" onClick={() => setAddTimePlayer(null)} aria-label="Close" className="p-2 rounded-lg text-[#BDD0E2]">
+                  <SatinButton variant="secondary" onClick={() => setAddTimePlayer(null)} aria-label="Close" style={{ minWidth: 44, minHeight: 44 }} className="p-2 rounded-lg text-[#BDD0E2]">
                     <X className="w-5 h-5" />
                   </SatinButton>
                 </div>
@@ -3889,7 +4461,7 @@ export default function DealerTablet() {
                 <h3 className="text-lg font-bold text-white flex items-center gap-2">
                   <Trophy className="w-5 h-5 text-[#F2F7FF]" /> High Hand Alert
                 </h3>
-                <SatinButton variant="secondary" onClick={() => setHighHandModal(false)} aria-label="Close" className="p-1.5 rounded-lg text-[#BDD0E2]">
+                <SatinButton variant="secondary" onClick={() => setHighHandModal(false)} aria-label="Close" style={{ minWidth: 44, minHeight: 44 }} className="p-1.5 rounded-lg text-[#BDD0E2]">
                   <X className="w-4 h-4" />
                 </SatinButton>
               </div>
@@ -4323,7 +4895,7 @@ export default function DealerTablet() {
             tournamentName={tournamentMode.name}
             tableNumber={tableNumber}
             venueId={effectiveVenueId}
-            players={displayPlayers}
+            players={seatedPlayers}
             fetchFn={createDealerFetch(effectiveVenueId)}
             preview={isPreview}
             onVerified={(summary) => {
@@ -4350,7 +4922,7 @@ export default function DealerTablet() {
             onClose={() => setChipCountModalOpen(false)}
             tournamentId={tournamentMode.tournament_id}
             tableNumber={tableNumber}
-            players={displayPlayers}
+            players={seatedPlayers}
             averageStack={tournamentMode.average_stack || 0}
             totalChipsInPlay={tournamentMode.total_chips_in_play || 0}
             fetchFn={createDealerFetch(effectiveVenueId)}
@@ -4363,6 +4935,26 @@ export default function DealerTablet() {
           />
         )}
 
+        {/* LAZY WAVE 4: MANAGER-PIN-GATED TABLE AUDIT DRAWER */}
+        {auditDrawerOpen && !isPreview && (
+          <TabletAuditDrawer
+            open={auditDrawerOpen}
+            onClose={() => {
+              setAuditDrawerOpen(false);
+              setAuditStaffSession(null);
+            }}
+            tableNumber={tableNumber}
+            venueId={effectiveVenueId}
+            staffSession={auditStaffSession}
+            fetchFn={createDealerFetch(effectiveVenueId)}
+            onRequirePin={() => {
+              setAuditDrawerOpen(false);
+              setAuditStaffSession(null);
+              openDealerPinModal('audit');
+            }}
+          />
+        )}
+
         {/* OVERNIGHT DIM / BURN-IN OVERLAY */}
         {!isPreview && kioskDimmed && !revokedState.revoked && (
           <div
@@ -4370,10 +4962,11 @@ export default function DealerTablet() {
             tabIndex={0}
             aria-label="Wake Dimmed Dealer Tablet"
             data-testid="dealer-kiosk-dim-overlay"
+            data-dark-surface="true"
             onClick={wakeKioskDim}
             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') wakeKioskDim(); }}
             style={{
-              position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 55,
+              position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 55,
               background: 'rgba(4,13,24,0.96)',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               cursor: 'pointer',
@@ -4403,73 +4996,87 @@ export default function DealerTablet() {
 
         {/* FLASHING PING IDENTIFY MODAL */}
         {pingActive && !isPreview && (
-          <SatinDialog
-            id="dealer-tablet-ping"
-            open
-            onDismiss={dismissPing}
-            label={`Identify This Tablet - Table ${tableNumber}`}
-            tone="info"
-            sheetClassName="w-full max-w-md rounded-2xl border-4 border-[#1054AE] p-7 text-center space-y-4"
-            style={{ background: '#0A1829', animation: 'ping-flash 0.9s ease-in-out infinite' }}
-          >
-            <div data-testid="dealer-ping-modal" className="space-y-4">
-              <Radio className="w-14 h-14 text-[#F2F7FF] mx-auto" aria-hidden="true" />
-              <h2 className="text-2xl font-black text-[#F2F7FF]">
-                Identify This Tablet - Table {tableNumber}
-              </h2>
-              <p className="text-sm font-semibold text-[#BDD0E2]">
-                Floor Staff Pinged This Device From Table Tablets.
-              </p>
-              <SatinButton
-                variant="primary"
-                size="lg"
-                onClick={dismissPing}
-                style={{ minHeight: 52, width: '100%' }}
-              >
-                Dismiss Ping
-              </SatinButton>
-            </div>
-          </SatinDialog>
+          <div data-dark-surface="true">
+            <SatinDialog
+              id="dealer-tablet-ping"
+              open
+              onDismiss={dismissPing}
+              label={`Identify This Tablet - Table ${tableNumber}`}
+              tone="info"
+              sheetClassName="w-full max-w-md rounded-2xl border-4 border-[#1054AE] p-7 text-center space-y-4"
+              style={{ background: '#0A1829', animation: 'ping-flash 0.9s ease-in-out infinite' }}
+            >
+              <div data-testid="dealer-ping-modal" className="space-y-4">
+                <Radio className="w-14 h-14 text-[#F2F7FF] mx-auto" aria-hidden="true" />
+                <h2 className="text-2xl font-black text-[#F2F7FF]">
+                  Identify This Tablet - Table {tableNumber}
+                </h2>
+                <p className="text-sm font-semibold text-[#BDD0E2]">
+                  Floor Staff Pinged This Device From Table Tablets.
+                </p>
+                <SatinButton
+                  variant="primary"
+                  size="lg"
+                  onClick={dismissPing}
+                  style={{ minHeight: 52, width: '100%' }}
+                >
+                  Dismiss Ping
+                </SatinButton>
+              </div>
+            </SatinDialog>
+          </div>
         )}
 
-        {/* REVOKED / REASSIGNED RECOVERY SCREEN */}
-        {revokedState.revoked && !isPreview && (
-          <SatinDialog
-            id="dealer-tablet-revoked"
-            open
-            label="This Tablet Was Revoked Or Reassigned"
-            tone="danger"
-            sheetClassName="w-full max-w-md rounded-2xl border-2 border-[#EF4444] p-7 text-center space-y-4"
-            style={{ background: '#0A1829' }}
-          >
-            <div data-testid="dealer-revoked-screen" className="space-y-4">
-              <ShieldOff className="w-12 h-12 text-[#FCA5A5] mx-auto" aria-hidden="true" />
-              <h2 className="text-xl font-black text-[#F2F7FF]">
-                This Tablet Was Revoked Or Reassigned
-              </h2>
-              <p className="text-sm text-[#BDD0E2] leading-relaxed">
-                {revokedState.reason || 'This Tablet Credential Is No Longer Valid For This Table.'}
-              </p>
-              {revokedState.reassignedToTable && (
-                <div className="inline-block px-3.5 py-1.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE] text-[#F2F7FF] text-xs font-extrabold">
-                  Reassigned To Table {revokedState.reassignedToTable}
+        {/* REVOKED / REASSIGNED RECOVERY SCREEN — yields cleanly while Staff PIN recovery dialog is open */}
+        {revokedState.revoked && !isPreview && !pinModalOpen && (
+          <div data-dark-surface="true">
+            <SatinDialog
+              id="dealer-tablet-revoked"
+              open
+              label="This Tablet Was Revoked Or Reassigned"
+              tone="danger"
+              sheetClassName="w-full max-w-md rounded-2xl border-2 border-[#EF4444] p-7 text-center space-y-4"
+              style={{ background: '#0A1829' }}
+            >
+              <div data-testid="dealer-revoked-screen" className="space-y-4">
+                <ShieldOff className="w-12 h-12 text-[#FCA5A5] mx-auto" aria-hidden="true" />
+                <h2 className="text-xl font-black text-[#F2F7FF]">
+                  This Tablet Was Revoked Or Reassigned
+                </h2>
+                <p className="text-sm text-[#BDD0E2] leading-relaxed">
+                  {revokedState.reason || 'This Tablet Credential Is No Longer Valid For This Table.'}
+                </p>
+                {revokedState.reassignedToTable && (
+                  <div className="inline-block px-3.5 py-1.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE] text-[#F2F7FF] text-xs font-extrabold">
+                    Reassigned To Table {revokedState.reassignedToTable}
+                  </div>
+                )}
+                <div className="flex gap-2.5 flex-wrap">
+                  <SatinButton
+                    variant="primary"
+                    size="lg"
+                    onClick={() => {
+                      clearDeviceCredential(effectiveVenueId, tableNumber);
+                      resetRevokedState();
+                      clearKioskPinHandoff();
+                      router.push('/commander/table-tablets').catch(() => {});
+                    }}
+                    style={{ minHeight: 48, flex: 1 }}
+                  >
+                    Re-Pair Tablet
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="lg"
+                    onClick={() => openDealerPinModal('pair')}
+                    style={{ minHeight: 48, flex: 1 }}
+                  >
+                    Enter Staff PIN
+                  </SatinButton>
                 </div>
-              )}
-              <SatinButton
-                variant="primary"
-                size="lg"
-                onClick={() => {
-                  clearDeviceCredential(effectiveVenueId, tableNumber);
-                  clearRevokedState();
-                  clearKioskPinHandoff();
-                  router.push('/commander/table-tablets').catch(() => {});
-                }}
-                style={{ minHeight: 48, width: '100%' }}
-              >
-                Re-Pair Tablet
-              </SatinButton>
-            </div>
-          </SatinDialog>
+              </div>
+            </SatinDialog>
+          </div>
         )}
       </div>
     
@@ -4485,9 +5092,10 @@ export default function DealerTablet() {
           maxWidth: 360,
         }}>
           <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} style={{
+          <button onClick={() => setToast(null)} aria-label="Dismiss Notification" style={{
             background: 'none', border: 'none', color: '#fff',
             cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
+            minWidth: 44, minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
           }}>×</button>
         </div>
       )}

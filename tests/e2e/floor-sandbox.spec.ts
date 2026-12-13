@@ -123,6 +123,25 @@ function requestApi(request: APIRequestContext, sessionHeaders: Record<string, s
     return { status: res.status(), body: parsed };
   };
 }
+function publicRequestApi(request: APIRequestContext) {
+  return async (
+    method: string,
+    path: string,
+    body?: Record<string, unknown>,
+    extra?: { headers?: Record<string, string> },
+  ) => {
+    const headers: Record<string, string> = { ...(extra?.headers || {}) };
+    const options: Parameters<APIRequestContext['fetch']>[1] = { method, headers };
+    if (method !== 'GET' && body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      options.data = body;
+    }
+    const res = await request.fetch(path, options);
+    let parsed = null;
+    try { parsed = await res.json(); } catch { parsed = null; }
+    return { status: res.status(), body: parsed };
+  };
+}
 /** Staff routes called from inside the signed-in page, exactly as the screens call them. */
 function pageApi(page: Page): Api {
   return (method, path, body) => page.evaluate(async ({ method, path, body }) => {
@@ -134,7 +153,7 @@ function pageApi(page: Page): Api {
     let parsed = null;
     try { parsed = await res.json(); } catch { parsed = null; }
     return { status: res.status, body: parsed };
-  }, { method, path, body: method === 'GET' ? undefined : (body ?? {}) });
+  }, { method, path, body: method === 'GET' || body === undefined ? undefined : body });
 }
 
 async function shot(page: Page, name: string) {
@@ -186,6 +205,7 @@ test('the floor workflow runs end to end in the sandbox and leaves it at its bas
   const sessionVenueId = await signInToSandbox(page);
   const room = FAKE ? createSandboxRoom({ venueId: FAKE_VENUE }) : null;
   const api: Api = room ? room.api : pageApi(page);
+  const publicApi = room ? null : publicRequestApi(request);
   const teardownApi: Api = room ? room.api : requestApi(request, await captureSessionHeaders(page));
   const guardInput = { configuredVenueId: CONFIGURED_VENUE, sessionVenueId };
   // The guard. A refusal throws here, before a single write.
@@ -194,7 +214,7 @@ test('the floor workflow runs end to end in the sandbox and leaves it at its bas
   let failure: unknown = null;
   try {
     const result = await runFloorSandbox({
-      api, venueId: Number(CONFIGURED_VENUE), runTag: RUN_TAG,
+      api, publicApi, venueId: Number(CONFIGURED_VENUE), runTag: RUN_TAG,
       step: (name, fn) => test.step(name, async () => {
         const started = Date.now();
         const value = await fn();
