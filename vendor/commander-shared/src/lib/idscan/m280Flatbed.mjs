@@ -620,7 +620,7 @@ export function createM280FlatbedScanner({
         usb.addEventListener('disconnect', handleHardwareDisconnect);
     }
 
-    const openDevice = async (device) => {
+    const openDevice = async (device, { silent = false } = {}) => {
         const info = describeFlatbedDevice(device);
         await disconnect();
         emitState({
@@ -682,7 +682,7 @@ export function createM280FlatbedScanner({
                 cameraReady: false,
             });
             const classified = classifyFlatbedError(err);
-            if (!classified.cancelled && typeof onError === 'function') {
+            if (!silent && !classified.cancelled && typeof onError === 'function') {
                 onError(classified.message);
             }
             return { ok: false, cancelled: classified.cancelled, error: classified.message };
@@ -700,7 +700,7 @@ export function createM280FlatbedScanner({
             return await openDevice(chosen);
         } catch (err) {
             const classified = classifyFlatbedError(err);
-            if (!classified.cancelled && typeof onError === 'function') {
+            if (!silent && !classified.cancelled && typeof onError === 'function') {
                 onError(classified.message);
             }
             return { ok: false, cancelled: classified.cancelled, error: classified.message };
@@ -708,6 +708,9 @@ export function createM280FlatbedScanner({
     };
 
     const reconnectAuthorized = async () => {
+        if (activeDevice && (state.status === 'connected' || state.status === 'scanning')) {
+            return { ok: true, alreadyConnected: true, state: { ...state }, imageInfo: { ...imageInfo } };
+        }
         if (!usb || typeof usb.getDevices !== 'function') return { ok: false, none: true };
         try {
             const devices = await usb.getDevices();
@@ -715,7 +718,7 @@ export function createM280FlatbedScanner({
                 ? devices.find((d) => d && d.vendorId === M280_USB_VENDOR_ID && M280_USB_PRODUCT_IDS.includes(d.productId))
                 : null;
             if (!chosen) return { ok: false, none: true };
-            return await openDevice(chosen);
+            return await openDevice(chosen, { silent: true });
         } catch (_err) {
             return { ok: false, none: true };
         }

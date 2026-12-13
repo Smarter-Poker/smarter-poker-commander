@@ -76,15 +76,15 @@ export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = 
       data-size={tv ? 'tv' : 'compact'}
       className={showPoweredBy
         ? (tv
-          ? 'cmd-tv-floor-strip cmd-tv-floor-strip--inline flex flex-wrap items-center font-semibold text-[#F2F7FF]'
-          : 'flex flex-wrap items-center gap-x-6 gap-y-1 text-sm font-semibold text-[#F2F7FF]')
+          ? 'cmd-tv-floor-strip cmd-tv-floor-strip--inline flex flex-nowrap items-center min-w-0 overflow-hidden font-semibold text-[#F2F7FF]'
+          : 'flex flex-nowrap items-center gap-x-6 min-w-0 overflow-hidden text-sm font-semibold text-[#F2F7FF]')
         : (tv
           ? 'cmd-tv-floor-strip shrink-0 border-t border-[#445E77] bg-[#0A1829] flex flex-wrap items-center font-semibold text-[#F2F7FF]'
           : 'shrink-0 border-t border-[#445E77] bg-[#0A1829] px-4 py-2 flex flex-wrap items-center gap-x-6 gap-y-1 text-sm font-semibold text-[#F2F7FF]')}
     >
-      {!status.data && <span className="text-[#BDD0E2]">Floor Status Unavailable</span>}
-      {rotations.length > 0 && <span className="inline-flex items-center gap-2"><Repeat2 size={iconSize} className="shrink-0 text-[#F2F7FF]" aria-hidden="true" /> Dealer Rotation · {rotations.map(n => `T${n}`).join(', ')}</span>}
-      {breaks.length > 0 && <span className="inline-flex items-center gap-2"><Coffee size={iconSize} className="shrink-0 text-[#F2F7FF]" aria-hidden="true" /> Table Break · {breaks.map(n => `T${n}`).join(', ')}</span>}
+      {!status.data && <span className="text-[#BDD0E2] truncate">Floor Status Unavailable</span>}
+      {rotations.length > 0 && <span className="inline-flex items-center gap-2 min-w-0 truncate"><Repeat2 size={iconSize} className="shrink-0 text-[#F2F7FF]" aria-hidden="true" /><span className="truncate">Dealer Rotation · {rotations.map(n => `T${n}`).join(', ')}</span></span>}
+      {breaks.length > 0 && <span className="inline-flex items-center gap-2 shrink-0"><Coffee size={iconSize} className="shrink-0 text-[#F2F7FF]" aria-hidden="true" /> Table Break · {breaks.map(n => `T${n}`).join(', ')}</span>}
     </aside>
   ) : null;
 
@@ -93,7 +93,7 @@ export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = 
   return (
     <div
       data-tv-bottom-bar="1"
-      className="cmd-tv-bottom-bar shrink-0 border-t border-[#445E77] bg-[#0A1829] flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-[#F2F7FF]"
+      className="cmd-tv-bottom-bar shrink-0 border-t border-[#445E77] bg-[#0A1829] flex flex-nowrap items-center justify-between gap-x-6 text-[#F2F7FF] overflow-hidden"
     >
       {floorItems}
       <span

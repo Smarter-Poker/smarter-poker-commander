@@ -1,0 +1,127 @@
+/**
+ * Auto-Following Live Tournament Clock Resolver API
+ *
+ * GET /api/commander/displays/live-clock?venue_id=<id>
+ *
+ * Returns the venue's currently active tournament (priority: final_table >
+ * running > break > registering) plus upcoming scheduled events so a wall TV
+ * set to "Live Tournament Clock (Auto-Follow)" automatically displays whatever
+ * tournament is live without staff ever changing a TV URL.
+ */
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { resolveFloorCaller } from '../../../src/lib/commander/deviceCredential';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+
+export const LIVE_CLOCK_ACTIVE_STATUSES = Object.freeze([
+  'final_table',
+  'running',
+  'paused',
+  'registration',
+]);
+const STATUS_PRIORITY = {
+  final_table: 0,
+  running: 1,
+  paused: 2,
+  registration: 3,
+  scheduled: 4,
+};
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = requireServiceRoleKey('displays/live-clock');
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+export function pickActiveLiveTournament(rows = []) {
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+  const active = rows.filter((t) => LIVE_CLOCK_ACTIVE_STATUSES.includes(String(t?.status || '').toLowerCase()));
+  if (active.length === 0) return null;
+  return [...active].sort((a, b) => {
+    const pa = STATUS_PRIORITY[String(a?.status || '').toLowerCase()] ?? 99;
+    const pb = STATUS_PRIORITY[String(b?.status || '').toLowerCase()] ?? 99;
+    if (pa !== pb) return pa - pb;
+    const ta = Date.parse(a?.scheduled_start || '') || 0;
+    const tb = Date.parse(b?.scheduled_start || '') || 0;
+    return ta - tb;
+  })[0];
+}
+
+// Auth: PUBLIC_READ - non-sensitive public tournament schedule for room wall TVs
+export default async function handler(req, res) {
+  try {
+    res.setHeader('Cache-Control', 'public, max-age=5, stale-while-revalidate=10');
+
+    if (req.method !== 'GET') {
+      return res.status(405).json({
+        success: false,
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' },
+      });
+    }
+    if (!applyRateLimit(req, res, LIMITS.read)) return;
+
+    let venueId = req.query.venue_id || req.query.venue || '';
+    if (!venueId) {
+      const caller = await resolveFloorCaller(req, getSupabase());
+      if (caller.kind === 'staff' || caller.kind === 'device') {
+        venueId = caller.venue_id;
+      }
+    }
+    venueId = String(venueId || '').trim();
+    if (!venueId) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'MISSING_VENUE', message: 'Venue ID Is Required' },
+      });
+    }
+
+    const [{ data: tournaments, error: tErr }, { data: venue, error: venueErr }] = await Promise.all([
+      getSupabase()
+        .from('commander_tournaments')
+        .select('id, venue_id, name, status, tournament_type, buyin_amount, buyin_fee, starting_chips, guaranteed_pool, scheduled_start, current_level')
+        .eq('venue_id', venueId)
+        .in('status', ['running', 'final_table', 'paused', 'registration', 'scheduled'])
+        .order('scheduled_start', { ascending: true })
+        .limit(20),
+      getSupabase()
+        .from('poker_venues')
+        .select('id, name')
+        .eq('id', venueId)
+        .maybeSingle(),
+    ]);
+
+    if (tErr) throw tErr;
+    if (venueErr) console.warn('[displays/live-clock] Venue lookup warning:', venueErr.message || venueErr);
+
+    const list = Array.isArray(tournaments) ? tournaments : [];
+    const activeTournament = pickActiveLiveTournament(list);
+    const upcomingTournaments = list
+      .filter((t) => t.id !== activeTournament?.id)
+      .slice(0, 6);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        venue_id: venueId,
+        venue_name: venue?.name || '',
+        active_tournament: activeTournament,
+        upcoming_tournaments: upcomingTournaments,
+        server_now_ms: Date.now(),
+      },
+    });
+  } catch (err) {
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('[displays/live-clock] Error:', err);
+    if (!res.headersSent) {
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Failed To Resolve Live Tournament Clock' },
+      });
+    }
+  }
+}
