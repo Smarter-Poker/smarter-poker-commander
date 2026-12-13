@@ -1274,6 +1274,18 @@ export default function AddMemberModal({
           venueName: resolvedVenue,
           queueFn: eligibleQueueFn,
         });
+        if (printOutcome?.qrStickerPrinted && createdMember?.id) {
+          commanderFetch(`/api/commander/members/${encodeURIComponent(createdMember.id)}/card-actions`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'record_print',
+              copies: 1,
+              format: printOutcome.format || '80mm',
+              method: printOutcome.method || 'enroll',
+            }),
+          }).catch(() => {});
+        }
       } catch (printErr) {
         console.warn('[AddMemberModal] Auto-print warning:', printErr?.message || printErr);
       }
