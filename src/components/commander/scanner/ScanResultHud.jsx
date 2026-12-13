@@ -30,7 +30,7 @@ function initialsFor(member, title) {
   return String(title || 'QR').trim().slice(0, 2).toUpperCase();
 }
 
-export default function ScanResultHud({ hud, onDismiss, onAction }) {
+export default function ScanResultHud({ hud, onDismiss, onAction, onSecondaryAction }) {
   const [soundOn, setSoundOn] = useState(() => isScanSoundEnabled());
   if (!hud) return null;
 
@@ -138,16 +138,28 @@ export default function ScanResultHud({ hud, onDismiss, onAction }) {
             </div>
           )}
 
-          {hud.actionLabel && typeof onAction === 'function' && (
-            <div className="mt-2.5">
-              <SatinButton
-                type="button"
-                variant="primary"
-                size="sm"
-                onClick={() => onAction(hud)}
-              >
-                {hud.actionLabel}
-              </SatinButton>
+          {(hud.actionLabel || hud.secondaryActionLabel) && (
+            <div className="mt-2.5 flex flex-wrap gap-2">
+              {hud.actionLabel && typeof onAction === 'function' && (
+                <SatinButton
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={() => onAction(hud)}
+                >
+                  {hud.actionLabel}
+                </SatinButton>
+              )}
+              {hud.secondaryActionLabel && typeof onSecondaryAction === 'function' && (
+                <SatinButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => onSecondaryAction(hud)}
+                >
+                  {hud.secondaryActionLabel}
+                </SatinButton>
+              )}
             </div>
           )}
         </div>

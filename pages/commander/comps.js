@@ -27,7 +27,7 @@ import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/ap
 import { autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import { playSuccess } from '../../src/lib/commander/soundEngine';
-import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan, isStaffBadgeScan } from '../../src/lib/commander/hardwareWedge';
 import { canDo } from '../../src/lib/commander/promotionRoles';
 import { enqueuePendingAction, isNetworkWriteError } from '../../src/lib/commander/offlineActionQueue';
 import {
@@ -664,18 +664,23 @@ export default function CompSystem() {
     } catch { setToast({ type: 'error', text: 'Failed To Delete Rate. Check Your Connection.' }); }
   };
 
-  const handlePinAuthorize = async () => {
+  const handlePinAuthorize = async (badgeQrCode = null) => {
+    const cleanBadge = typeof badgeQrCode === 'string' ? badgeQrCode.trim() : '';
     if (!pinContext || verifyingRef.current) return;
-    if (!pinCode || pinCode.length !== 4) { setPinError('Enter Your 4-Digit Staff PIN'); return; }
+    if (!cleanBadge && (!pinCode || pinCode.length !== 4)) { setPinError('Enter Your 4-Digit Staff PIN Or Scan Supervisor Badge QR'); return; }
     verifyingRef.current = true; setVerifying(true); setPinError('');
     try {
       const pinRes = await commanderFetch('/api/commander/staff/verify-pin', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: getVenueId(), pin_code: pinCode }),
+        body: JSON.stringify(
+          cleanBadge
+            ? { venue_id: getVenueId(), qr_code: cleanBadge, purpose: 'override' }
+            : { venue_id: getVenueId(), pin_code: pinCode }
+        ),
       });
       const pinJson = await readJson(pinRes);
       const pinData = apiData(pinJson);
-      if (!pinRes.ok || !pinJson?.success || !pinData.valid) { setPinError(extractError(pinJson, 'Invalid PIN. Please Try Again.')); return; }
+      if (!pinRes.ok || !pinJson?.success || !pinData.valid) { setPinError(extractError(pinJson, cleanBadge ? 'Invalid Supervisor Badge QR. Please Try Again.' : 'Invalid PIN. Please Try Again.')); return; }
       const authorizer = pinData.staff;
       const authorizerName = authorizer?.display_name || 'Staff';
       if (['award', 'void', 'rate_save', 'rate_toggle', 'rate_delete'].includes(pinContext.mode)) {
@@ -696,6 +701,24 @@ export default function CompSystem() {
       setPinError('Network Error. Please Try Again.');
     } finally { verifyingRef.current = false; setVerifying(false); }
   };
+
+  // Supervisor Badge QR scan approves open Comp PIN modal directly
+  const handlePinAuthorizeRef = useRef(handlePinAuthorize);
+  handlePinAuthorizeRef.current = handlePinAuthorize;
+  useEffect(() => {
+    if (!pinContext) return undefined;
+    const onBadgeScan = (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isStaffBadgeScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      handlePinAuthorizeRef.current?.(code);
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onBadgeScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onBadgeScan);
+  }, [pinContext]);
 
   const handleSaveExpiryPolicy = async () => {
     const venueId = getVenueId();

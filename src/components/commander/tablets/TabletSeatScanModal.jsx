@@ -37,6 +37,13 @@ import {
   setPreferredTabletCameraFacing,
 } from '../../../lib/commander/scanFeedback';
 import { parseCardPayload } from '../../../lib/commander/nfcReader';
+import {
+  enqueuePendingAction,
+  isNetworkWriteError,
+  listPendingActions,
+  removePendingAction,
+  retryPendingAction,
+} from '../../../lib/commander/offlineActionQueue';
 
 function extractErr(json, fallback) {
   if (!json || typeof json !== 'object') return fallback;
@@ -63,6 +70,24 @@ export default function TabletSeatScanModal({
   const [rapidMode, setRapidMode] = useState(false);
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
+  const [wrongTableAlert, setWrongTableAlert] = useState(null);
+  const [queuedScans, setQueuedScans] = useState([]);
+  const [retryingQueue, setRetryingQueue] = useState(false);
+
+  const refreshQueuedScans = useCallback(() => {
+    if (!venueId) {
+      setQueuedScans([]);
+      return;
+    }
+    const items = listPendingActions(venueId).filter(
+      (it) => it?.url === '/api/commander/dealer/player-scan-in' && Number(it?.body?.table_number) === Number(tableNumber)
+    );
+    setQueuedScans(items);
+  }, [venueId, tableNumber]);
+
+  useEffect(() => {
+    if (open) refreshQueuedScans();
+  }, [open, refreshQueuedScans]);
   const [scanning, setScanning] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [manualCode, setManualCode] = useState('');
@@ -239,22 +264,42 @@ export default function TabletSeatScanModal({
         return;
       }
 
+      const idemKey = `scanin_${tableNumber}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const scanPayload = {
+        qr_code: normalized,
+        table_number: parseInt(tableNumber, 10),
+        ...(selectedSeat ? { seat_number: parseInt(selectedSeat, 10) } : {}),
+        ...(venueId ? { venue_id: venueId } : {}),
+        ...(moveExisting ? { move_existing: true } : {}),
+      };
+      setWrongTableAlert(null);
       const res = await fetchImpl('/api/commander/dealer/player-scan-in', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          qr_code: normalized,
-          table_number: parseInt(tableNumber, 10),
-          ...(selectedSeat ? { seat_number: parseInt(selectedSeat, 10) } : {}),
-          ...(venueId ? { venue_id: venueId } : {}),
-          ...(moveExisting ? { move_existing: true } : {}),
-        }),
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idemKey,
+        },
+        body: JSON.stringify(scanPayload),
       });
       const json = await readJson(res);
       if (res.status === 401 || json?.error?.code === 'AUTH_REQUIRED') {
         playScanTone('error');
         setNeedsPair(true);
         setErrorMsg('Pair This Tablet With A Staff PIN To Sit Players By QR Code.');
+        return;
+      }
+
+      // Tournament Wrong-Table Scan (409 ALREADY_SEATED_OTHER_TABLE)
+      if (res.status === 409 && json?.error?.code === 'ALREADY_SEATED_OTHER_TABLE') {
+        playScanTone('error');
+        setWrongTableAlert({
+          playerName: json.member_name || 'Player',
+          photoUrl: json.photo_url || null,
+          tournamentName: json.tournament_name || 'Tournament',
+          assignedTable: json.current_table_number || null,
+          assignedSeat: json.current_seat_number || null,
+          message: extractErr(json, 'Player Is Assigned To Another Tournament Table.'),
+        });
         return;
       }
 
@@ -319,15 +364,60 @@ export default function TabletSeatScanModal({
           }, 1400);
         }
       }
-    } catch {
+    } catch (err) {
       playScanTone('error');
-      setErrorMsg('Network Error Seating Player. Please Try Again.');
+      if (venueId && isNetworkWriteError(err)) {
+        const queuedKey = `scanin_offline_${tableNumber}_${normalized}_${selectedSeat || 'auto'}`;
+        enqueuePendingAction(venueId, {
+          url: '/api/commander/dealer/player-scan-in',
+          method: 'POST',
+          body: {
+            qr_code: normalized,
+            table_number: parseInt(tableNumber, 10),
+            ...(selectedSeat ? { seat_number: parseInt(selectedSeat, 10) } : {}),
+            venue_id: venueId,
+            ...(moveExisting ? { move_existing: true } : {}),
+          },
+          idempotencyKey: queuedKey,
+          label: `Seat ${normalized.slice(0, 18)} At Table ${tableNumber}${selectedSeat ? ` Seat ${selectedSeat}` : ''}`,
+        });
+        refreshQueuedScans();
+        setErrorMsg('Wi-Fi Offline - Scan Queued Safely. Tap Retry Queued Scans Once Back Online.');
+      } else {
+        setErrorMsg('Network Error Seating Player. Please Try Again.');
+      }
     } finally {
       setSubmitting(false);
       busyRef.current = false;
     }
-  }, [venueId, tableNumber, selectedSeat, stopCamera, getFetchImpl, onSeated, startCamera]);
+  }, [venueId, tableNumber, selectedSeat, stopCamera, getFetchImpl, onSeated, startCamera, refreshQueuedScans]);
   seatByCodeRef.current = seatByCode;
+
+  const handleRetryQueuedScans = async () => {
+    if (!venueId || retryingQueue || queuedScans.length === 0) return;
+    setRetryingQueue(true);
+    setErrorMsg('');
+    const fetchImpl = getFetchImpl();
+    try {
+      let succeeded = 0;
+      for (const item of queuedScans) {
+        const res = await retryPendingAction(venueId, item.id, fetchImpl);
+        if (res.ok) {
+          succeeded += 1;
+          onSeated?.(apiData(res.json));
+        }
+      }
+      refreshQueuedScans();
+      if (succeeded > 0) {
+        playScanTone('success');
+        broadcastChange('tables');
+        broadcastChange('tournaments');
+        broadcastChange('members');
+      }
+    } finally {
+      setRetryingQueue(false);
+    }
+  };
 
   const handleSeatedQuickAction = async (kind) => {
     if (!transferPrompt || submitting) return;
@@ -648,6 +738,85 @@ export default function TabletSeatScanModal({
             >
               Scan Another Card
             </SatinButton>
+          </div>
+        </div>
+      )}
+
+      {wrongTableAlert && !submitting && (
+        <div
+          role="alert"
+          data-testid="tablet-wrong-tournament-table-alert"
+          className="mb-4 p-4 rounded-xl bg-[#EF4444]/15 border-2 border-[#EF4444] text-center space-y-2.5"
+        >
+          {wrongTableAlert.photoUrl ? (
+            <img
+              src={wrongTableAlert.photoUrl}
+              alt={wrongTableAlert.playerName}
+              className="w-14 h-14 rounded-2xl object-cover border-2 border-[#EF4444] mx-auto"
+            />
+          ) : (
+            <AlertTriangle className="w-9 h-9 text-[#EF4444] mx-auto" aria-hidden="true" />
+          )}
+          <div>
+            <p className="text-base font-extrabold text-[#F2F7FF]">
+              Wrong Tournament Table
+            </p>
+            <p className="text-sm font-bold text-[#F2F7FF] mt-0.5">
+              {wrongTableAlert.playerName} Is Assigned To Table {wrongTableAlert.assignedTable || '?'}{wrongTableAlert.assignedSeat ? ` · Seat ${wrongTableAlert.assignedSeat}` : ''}
+            </p>
+            <p className="text-xs text-[#BDD0E2] mt-0.5">
+              {wrongTableAlert.tournamentName} - Direct Player To Their Assigned Table Or Use TD Move Player.
+            </p>
+          </div>
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setWrongTableAlert(null);
+              startCamera();
+            }}
+            className="w-full text-xs"
+          >
+            Scan Next Player
+          </SatinButton>
+        </div>
+      )}
+
+      {queuedScans.length > 0 && (
+        <div
+          data-testid="tablet-offline-scan-queue"
+          className="mb-4 p-3 rounded-xl bg-[#0A1829] border border-[#1054AE] space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-[#F2F7FF]">
+              Queued Offline Scans ({queuedScans.length})
+            </span>
+            <SatinButton
+              variant="primary"
+              size="sm"
+              disabled={retryingQueue}
+              onClick={handleRetryQueuedScans}
+              className="text-xs px-2.5 py-1"
+            >
+              {retryingQueue ? 'Syncing...' : 'Retry Queued Scans'}
+            </SatinButton>
+          </div>
+          <div className="space-y-1">
+            {queuedScans.map((item) => (
+              <div key={item.id} className="flex items-center justify-between gap-2 text-[11px] text-[#BDD0E2] bg-[#040D18] rounded-lg px-2.5 py-1.5 border border-[#2A4560]">
+                <span className="truncate">{item.label}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    removePendingAction(venueId, item.id);
+                    refreshQueuedScans();
+                  }}
+                  className="text-[#EF4444] font-semibold shrink-0"
+                >
+                  Discard
+                </button>
+              </div>
+            ))}
           </div>
         </div>
       )}

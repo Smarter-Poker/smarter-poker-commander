@@ -319,6 +319,9 @@ export default function CompsModals({ ctx }) {
                 autoFocus
                 className="w-full px-4 py-4 bg-[#040D18] border border-[#5A7590] rounded-xl text-white text-center text-2xl tracking-[0.5em] placeholder:text-[#93A9C0] placeholder:tracking-normal placeholder:text-base focus:outline-none focus:border-[#1054AE]"
               />
+              <p className="text-xs text-[#9FB3C8] text-center">
+                Or Scan Supervisor Badge QR (Socket S740 Ready)
+              </p>
               {pinError && (
                 <p className="text-sm text-[#EF4444] text-center">{pinError}</p>
               )}

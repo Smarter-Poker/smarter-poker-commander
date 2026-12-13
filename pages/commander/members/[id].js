@@ -23,7 +23,7 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import {
   Clock, DollarSign, Users, Calendar, Loader2, Plus, Ban, Check,
   ShieldAlert, ShieldCheck, Printer, Lock, AlertTriangle, Save, X, ArrowLeft,
-  CreditCard, Award, FileText, Eye, EyeOff, ScanLine, QrCode, ExternalLink,
+  CreditCard, Award, FileText, Eye, EyeOff, ScanLine, QrCode, ExternalLink, RefreshCw,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
@@ -836,6 +836,51 @@ export default function MemberProfile() {
     }
   };
 
+  const handleReplaceLostCard = async () => {
+    if (!member || printingCard) return;
+    const confirmed = await requestConfirm({
+      title: 'Replace Lost Member Card?',
+      message: `Revoke ${member.qr_code || 'Current Card'} Immediately And Issue A Brand-New QR Card For ${memberName}? Any Future Scan Of The Old Card Will Flash A Revoked Alert.`,
+      confirmLabel: 'Revoke & Issue New Card',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    setPrintingCard(true);
+    try {
+      const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(member.id)}/rotate-qr`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'Lost Card Replaced From Member Profile' }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: apiError(res, json, 'Could Not Replace Lost Card') });
+        return;
+      }
+      const rotated = apiData(json);
+      const updatedMember = rotated.member || { ...member, qr_code: rotated.new_qr };
+      setMember(updatedMember);
+      broadcastChange('members');
+      const { autoPrintMemberCard, getMemberCardPrintPrefs } = await import('../../../src/lib/commander/memberCardPrint');
+      const prefs = getMemberCardPrintPrefs();
+      const printRes = await autoPrintMemberCard(updatedMember, {
+        venueName: venueName || 'Club Commander',
+        format: prefs.format,
+        mode: prefs.mode,
+      });
+      setToast({
+        type: 'success',
+        text: printRes?.printed
+          ? `Old Card Revoked & New Card (${rotated.new_qr}) Sent To Printer`
+          : `Old Card Revoked & New Card Issued (${rotated.new_qr})`,
+      });
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Replacing Lost Card' });
+    } finally {
+      setPrintingCard(false);
+    }
+  };
+
   // Zero-popup, "Set Once" auto-print card handler (direct Star TSP100III -> Print Station -> hidden iframe)
   const handlePrintCard = async () => {
     if (!member || printingCard) return;
@@ -1134,6 +1179,14 @@ export default function MemberProfile() {
                   className="py-3 px-4 rounded-xl hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-1.5"
                 >
                   <ExternalLink className="w-4 h-4" /> Mobile Pass Link
+                </SatinButton>
+                <SatinButton variant="secondary"
+                  type="button"
+                  disabled={printingCard}
+                  onClick={handleReplaceLostCard}
+                  className="py-3 px-4 rounded-xl hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <RefreshCw className="w-4 h-4" /> Replace Lost Card
                 </SatinButton>
               </div>
 

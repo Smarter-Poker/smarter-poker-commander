@@ -1152,7 +1152,7 @@ export default function MembershipKiosk() {
     if (submitting) return;
     setScanQR(code);
     if (mode === 'account_scan') handleAccountCard(code);
-    else if (mode === 'scan_join') { stopCamera(); handleScanJoinWaitlist(code); }
+    else if (mode === 'scan_join' || mode === 'join_name') { stopCamera(); handleScanJoinWaitlist(code); }
     else if (['checkin_scan', 'checkin_pick', 'home'].includes(mode)) {
       stopCamera(); setMode('checkin_scan'); handleScanCheckIn(code);
     }

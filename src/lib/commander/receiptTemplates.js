@@ -21,6 +21,8 @@
  * caller can requeue instead of silently losing the cards.
  */
 
+import { qrSymbol } from './qrSymbol';
+
 /* ── Escaping ─────────────────────────────────────────────────── */
 
 /**
@@ -754,6 +756,19 @@ function bagTagFragment(r, copyLabel) {
       : `End Of Day ${day}`)
     : 'End Of Day';
   const hasSeat = receipt.table_number !== null && receipt.table_number !== undefined && receipt.table_number !== '';
+  let bagQrBlock = '';
+  if (receipt.qr_payload) {
+    try {
+      const sym = qrSymbol(String(receipt.qr_payload), { quietZone: 1 });
+      bagQrBlock = `<div style="text-align:center;margin:3mm 0;">
+        <svg width="112" height="112" viewBox="${-sym.quietZone} ${-sym.quietZone} ${sym.width} ${sym.width}" shape-rendering="crispEdges">
+          <rect x="${-sym.quietZone}" y="${-sym.quietZone}" width="${sym.width}" height="${sym.width}" fill="#ffffff" />
+          <path d="${sym.path}" fill="#000000" />
+        </svg>
+        <div style="font-size:10px;font-family:monospace;color:#333;">${escapeHtml(String(receipt.qr_payload).slice(0, 40))}</div>
+      </div>`;
+    } catch { /* non-fatal: print bag tag without QR */ }
+  }
 
   return `<div class="tag">
   ${logo ? `<div class="logo-wrap"><img src="${logo}" alt="${escapeHtml(receipt.venue_name || 'Club')}" loading="lazy" /></div>` : ''}
@@ -771,6 +786,7 @@ function bagTagFragment(r, copyLabel) {
   <div class="divider"></div>
   <div class="info-row"><span>Counted At:</span><span><b>${hasSeat ? `Table ${escapeHtml(receipt.table_number)}, Seat ${escapeHtml(receipt.seat_number)}` : 'No Seat Recorded'}</b></span></div>
   ${receipt.resume_time ? `<div class="info-row"><span>Returns:</span><span><b>${escapeHtml(fmtDate(receipt.resume_time))} ${escapeHtml(fmtTime(receipt.resume_time))}</b></span></div>` : ''}
+  ${bagQrBlock}
   <div class="sign-label">Player Signature</div>
   <div class="sign-line"></div>
   <div class="sign-label">Floor Signature</div>

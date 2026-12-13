@@ -33,6 +33,7 @@
  */
 import crypto from 'node:crypto';
 import { verifyPin } from './auth';
+import { assertCardMatchesVenue, escapeIlikeExact, parseScanPayload } from './memberQrLookup';
 import { openPinGate, sendPinRefusal } from './pinGuessBudget';
 import { canDo } from './promotionRoles';
 import { evaluateMemberExclusionRecord, exclusionAppliesToVenue, getExcludedPlayerIdsForVenue } from './selfExclusionGuard';
@@ -624,9 +625,11 @@ export async function enforcePromoDualCustody(supabase, req, res, {
   }
 
   const rawPin = req?.body?.approver_pin
+    ?? req?.body?.approver_qr
     ?? req?.body?.second_staff_pin
     ?? req?.body?.dual_custody_pin
     ?? req?.headers?.['x-approver-pin']
+    ?? req?.headers?.['x-approver-qr']
     ?? '';
   const pin = String(rawPin || '').trim();
 
@@ -647,7 +650,22 @@ export async function enforcePromoDualCustody(supabase, req, res, {
     return { ok: false, responded: true };
   }
 
-  const approver = await verifyPinFn(venueId, pin);
+  let approver = null;
+  const parsedBadge = parseScanPayload(pin);
+  if (/^STAFF-[A-Za-z0-9-]{2,}$/i.test(parsedBadge)) {
+    if (!assertCardMatchesVenue(parsedBadge, venueId) && supabase && typeof supabase.from === 'function') {
+      const { data: badgeStaff, error: badgeErr } = await supabase
+        .from('commander_staff')
+        .select('id, venue_id, role, is_active, display_name')
+        .eq('venue_id', venueId)
+        .ilike('qr_code', escapeIlikeExact(parsedBadge))
+        .eq('is_active', true)
+        .maybeSingle();
+      if (!badgeErr && badgeStaff) approver = badgeStaff;
+    }
+  } else {
+    approver = await verifyPinFn(venueId, pin);
+  }
   if (!approver || approver.is_active === false) {
     const locked = await pinGate.fail();
     if (locked) {

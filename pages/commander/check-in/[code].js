@@ -18,7 +18,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/router';
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { Shield, Timer, Loader2, CheckCircle2, XCircle, RefreshCw, Users, DollarSign, Pause, UtensilsCrossed, Clock, ChevronRight, Sparkles } from 'lucide-react';
+import { Shield, Timer, Loader2, CheckCircle2, XCircle, RefreshCw, Users, DollarSign, Pause, UtensilsCrossed, Clock, ChevronRight, Sparkles, QrCode, Download } from 'lucide-react';
+import { qrSymbol } from '../../../src/lib/commander/qrSymbol';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { getToken, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
@@ -79,6 +80,7 @@ export default function PlayerCheckIn() {
   const [timeBalance, setTimeBalance] = useState(0);
   const [compBalance, setCompBalance] = useState(0);
   const [playRewards, setPlayRewards] = useState(null);
+  const [mobilePassQr, setMobilePassQr] = useState(null);
   const [activeSession, setActiveSession] = useState(null);
   const [venue, setVenue] = useState(null);
   const [activeGames, setActiveGames] = useState([]);
@@ -135,6 +137,7 @@ export default function PlayerCheckIn() {
       setTimeBalance(Number(d.time_balance_minutes) || 0);
       setCompBalance(Number(d.comp_balance) || 0);
       setPlayRewards(d.play_rewards && typeof d.play_rewards === 'object' ? d.play_rewards : null);
+      setMobilePassQr(d.mobile_pass_qr && typeof d.mobile_pass_qr === 'object' ? d.mobile_pass_qr : null);
       const seated = d.already_seated || null;
       setActiveSession(seated);
       if (seated && typeof seated.time_remaining === 'number') {
@@ -372,6 +375,112 @@ export default function PlayerCheckIn() {
             </div>
           </div>
         </div>
+
+        {/* Live Rotating Digital Member Pass QR (Anti-Screenshot Protected) */}
+        {(() => {
+          const qrPayload = mobilePassQr?.token || (typeof code === 'string' ? code : '');
+          if (!qrPayload) return null;
+          const sym = qrSymbol(qrPayload, { quietZone: 2 });
+          const isRotating = Boolean(mobilePassQr?.token);
+          const handleDownloadPassPng = () => {
+            try {
+              const canvas = document.createElement('canvas');
+              canvas.width = 640;
+              canvas.height = 400;
+              const ctx = canvas.getContext('2d');
+              if (!ctx) return;
+              ctx.fillStyle = '#040D18';
+              ctx.fillRect(0, 0, 640, 400);
+              ctx.strokeStyle = '#1054AE';
+              ctx.lineWidth = 4;
+              ctx.strokeRect(12, 12, 616, 376);
+              ctx.fillStyle = '#F2F7FF';
+              ctx.font = 'bold 26px -apple-system, BlinkMacSystemFont, sans-serif';
+              ctx.fillText(String(venue?.name || 'Club Commander').slice(0, 32), 36, 62);
+              ctx.fillStyle = '#BDD0E2';
+              ctx.font = '600 18px -apple-system, BlinkMacSystemFont, sans-serif';
+              ctx.fillText(String(member?.first_name || 'Club Member').slice(0, 32), 36, 98);
+              ctx.fillStyle = '#9FB3C8';
+              ctx.font = '500 14px monospace';
+              ctx.fillText(`Tier: ${String(member?.membership_tier || 'Standard').toUpperCase()}`, 36, 128);
+              ctx.fillText('Show At Front Desk, Cage, Or Table Tablet', 36, 355);
+              // Draw static card QR for saved offline photo pass so saved image remains usable
+              const staticCode = typeof code === 'string' && code ? code : qrPayload;
+              const staticSym = qrSymbol(staticCode, { quietZone: 2 });
+              const svgMarkup = `<svg xmlns="http://www.w3.org/2000/svg" width="220" height="220" viewBox="${-staticSym.quietZone} ${-staticSym.quietZone} ${staticSym.width} ${staticSym.width}" shape-rendering="crispEdges"><rect x="${-staticSym.quietZone}" y="${-staticSym.quietZone}" width="${staticSym.width}" height="${staticSym.width}" fill="#ffffff"/><path d="${staticSym.path}" fill="#000000"/></svg>`;
+              const img = new Image();
+              img.onload = () => {
+                ctx.fillStyle = '#FFFFFF';
+                ctx.fillRect(380, 72, 224, 224);
+                ctx.drawImage(img, 382, 74, 220, 220);
+                const link = document.createElement('a');
+                link.download = `club-member-pass-${String(member?.first_name || 'member').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`;
+                link.href = canvas.toDataURL('image/png');
+                link.click();
+              };
+              img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`;
+            } catch { /* ignore */ }
+          };
+          return (
+            <div
+              data-testid="mobile-pass-qr-card"
+              className="rounded-2xl p-4 mb-3 bg-[#0A1829] border border-[#2A4560] text-center"
+            >
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-1.5 text-left">
+                  <QrCode className="w-4 h-4 text-[#F2F7FF]" />
+                  <span className="text-xs font-bold text-[#F2F7FF]">
+                    {isRotating ? 'Live Digital Member Pass' : 'Digital Member Pass'}
+                  </span>
+                </div>
+                {isRotating && (
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#1054AE]/20 border border-[#1054AE]/40 text-[#F2F7FF]">
+                    Auto-Rotates Every 60s
+                  </span>
+                )}
+              </div>
+              <div className="inline-block bg-white p-3 rounded-xl border-2 border-[#1054AE]/40">
+                <svg
+                  width="172"
+                  height="172"
+                  viewBox={`${-sym.quietZone} ${-sym.quietZone} ${sym.width} ${sym.width}`}
+                  shapeRendering="crispEdges"
+                  role="img"
+                  aria-label="Live Club Member Pass QR Code"
+                >
+                  <rect x={-sym.quietZone} y={-sym.quietZone} width={sym.width} height={sym.width} fill="#FFFFFF" />
+                  <path d={sym.path} fill="#000000" />
+                </svg>
+              </div>
+              <p className="text-[11px] text-[#9FB3C8] mt-2">
+                {isRotating
+                  ? 'Scan At Front Desk, Cashier, Or Table Tablet. Dynamic Signature Blocks Screenshot Sharing.'
+                  : 'Scan At Front Desk, Cashier, Or Table Tablet.'}
+              </p>
+              <div className="mt-3 flex items-center justify-center gap-2">
+                <SatinButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => fetchMember(undefined, true)}
+                  disabled={refreshing}
+                  className="text-xs px-3 py-1.5 inline-flex items-center gap-1.5"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} /> Refresh QR
+                </SatinButton>
+                <SatinButton
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={handleDownloadPassPng}
+                  className="text-xs px-3 py-1.5 inline-flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" /> Save Pass Card
+                </SatinButton>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Time Balance & Comp Balance (only with a signed-in account or at the kiosk) */}
         {limitedView && (

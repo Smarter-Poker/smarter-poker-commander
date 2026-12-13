@@ -48,6 +48,8 @@ export default function CashierSeatAndTournamentModal({
   businessDate = '',
   selectedPlayer = null,
   onSelectPlayer,
+  onClearPlayer,
+  onMirrorDisplay,
   onRequestScan,
   onNotify,
   onClose,
@@ -59,6 +61,8 @@ export default function CashierSeatAndTournamentModal({
   const [successMsg, setSuccessMsg] = useState('');
   const [autoSwitchNote, setAutoSwitchNote] = useState('');
   const [autoPrintSeatCard, setAutoPrintSeatCard] = useState(true);
+  const [rapidReg, setRapidReg] = useState(false);
+  const [rapidRegCount, setRapidRegCount] = useState(0);
   const manualModePickedRef = useRef(false);
 
   // Inline QR scan input fallback if no player is selected yet
@@ -393,12 +397,35 @@ export default function CashierSeatAndTournamentModal({
         metadata: { tournament_id: tournament.id, payment_method: payMethod },
       });
       await maybePrintSeatReceipt(tournament, d, reentryOf ? 'Tournament Re-Entry' : 'Tournament Registration');
+      const totalBuyin = Number(tournament.buyin_amount || 0) + Number(tournament.buyin_fee || 0);
+      onMirrorDisplay?.({
+        title: reentryOf ? 'Tournament Re-Entry Confirmed' : 'Tournament Registration Confirmed',
+        playerName: playerDisplayName,
+        total: totalBuyin > 0 ? totalBuyin : undefined,
+        compBalance: selectedPlayer.comp_balance || 0,
+        timeRemainingMinutes: selectedPlayer.time_balance_minutes ?? null,
+        items: [
+          {
+            label: assignedTable && assignedSeat
+              ? `${tName} (Table ${assignedTable} Seat ${assignedSeat})`
+              : tName,
+            amount: totalBuyin > 0 ? totalBuyin : undefined,
+          },
+        ],
+        status: 'completed',
+      });
       setSuccessMsg(text);
       onNotify?.({ type: 'success', text });
       broadcastChange('tournaments');
       broadcastChange('tables');
       broadcastChange('members');
-      setTimeout(() => onClose?.(), 1000);
+      if (rapidReg) {
+        setRapidRegCount((c) => c + 1);
+        if (typeof onClearPlayer === 'function') onClearPlayer();
+        else onSelectPlayer?.(null);
+      } else {
+        setTimeout(() => onClose?.(), 1000);
+      }
     } catch {
       playScanTone('error');
       setErrorMsg('Network Error Registering Player');
@@ -710,15 +737,26 @@ export default function CashierSeatAndTournamentModal({
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="block text-xs font-semibold text-[#BDD0E2]">Payment Method</label>
-            <SatinChip
-              selected={autoPrintSeatCard}
-              onClick={() => setAutoPrintSeatCard((prev) => !prev)}
-            >
-              <Printer className="w-3 h-3 mr-1 inline" />
-              {autoPrintSeatCard ? 'Auto-Print Seat Card: On' : 'Auto-Print Seat Card: Off'}
-            </SatinChip>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <SatinChip
+                selected={rapidReg}
+                onClick={() => setRapidReg((prev) => !prev)}
+                data-testid="cashier-rapid-reg-toggle"
+              >
+                {rapidReg
+                  ? `Rapid Reg: On${rapidRegCount > 0 ? ` (${rapidRegCount})` : ''}`
+                  : 'Rapid Reg (Keep Open)'}
+              </SatinChip>
+              <SatinChip
+                selected={autoPrintSeatCard}
+                onClick={() => setAutoPrintSeatCard((prev) => !prev)}
+              >
+                <Printer className="w-3 h-3 mr-1 inline" />
+                {autoPrintSeatCard ? 'Auto-Print Seat Card: On' : 'Auto-Print Seat Card: Off'}
+              </SatinChip>
+            </div>
           </div>
           <div className="flex flex-wrap gap-1.5">
             {CASH_TX_PAYMENT_METHOD_OPTIONS.map((pm) => (
