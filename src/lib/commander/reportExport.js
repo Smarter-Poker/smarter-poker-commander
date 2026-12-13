@@ -13,7 +13,7 @@ export function escapeCsvCell(value) {
   if (value === null || value === undefined) return '';
   const raw = String(value);
   let v = raw;
-  if (/^[=+\-@\t\r]/.test(v)) {
+  if (/^[\s]*[=+\-@]|^[\t\r]/.test(v)) {
     v = `'${v}`;
   }
   if (v.includes(',') || v.includes('"') || v.includes('\n') || v.includes('\r') || v !== raw) {
@@ -52,9 +52,9 @@ export function buildCsvString({ headers = [], rows = [], sections = null } = {}
   return lines.join('\n');
 }
 
-export function downloadCsv({ filename = 'report.csv', headers = [], rows = [], sections = null } = {}) {
+export function downloadCsv({ filename = 'report.csv', headers = [], rows = [], sections = null, csv: prebuiltCsv = null } = {}) {
   if (typeof window === 'undefined' || typeof document === 'undefined') return '';
-  const csv = buildCsvString({ headers, rows, sections });
+  const csv = typeof prebuiltCsv === 'string' ? prebuiltCsv : buildCsvString({ headers, rows, sections });
   const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
