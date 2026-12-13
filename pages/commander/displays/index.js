@@ -44,6 +44,14 @@ const TvSlidesManager = dynamic(
   () => import('../../../src/components/commander/displays/TvSlidesManager'),
   { ssr: false }
 );
+const PairTvByCodeBar = dynamic(
+  () => import('../../../src/components/commander/displays/FireTvProControls').then((m) => m.PairTvByCodeBar),
+  { ssr: false }
+);
+const FireTvSetupAndQuickStartPanel = dynamic(
+  () => import('../../../src/components/commander/displays/FireTvProControls').then((m) => m.FireTvSetupAndQuickStartPanel),
+  { ssr: false }
+);
 
 const DISPLAY_STEPS = [
   {
@@ -106,7 +114,10 @@ export function withVenueParam(path, venueId) {
 }
 
 export default function DisplayManagement() {
-  const clockOnly = useRouter().query.filter === 'clock';
+  const router = useRouter();
+  const clockOnly = router.query.filter === 'clock';
+  const claimTvCode = typeof router.query.claim_tv === 'string' ? router.query.claim_tv : '';
+  const claimTvDeviceId = typeof router.query.device_id === 'string' ? router.query.device_id : '';
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
   useEffect(() => { busEmit.sessionStart('commander-displays-index'); }, []);
 
@@ -570,7 +581,11 @@ export default function DisplayManagement() {
       } else {
         setToast({ type: 'success', text: successText });
         broadcastChange('displays');
-        broadcastTvSignal(venueId, updates.force_reload ? 'force_reload' : 'config', { device_id: deviceId });
+        broadcastTvSignal(
+          venueId,
+          updates.force_reload ? 'force_reload' : (updates.identify ? 'identify' : 'config'),
+          { device_id: deviceId, ...(updates.identify ? { duration_ms: 10000 } : {}) }
+        );
         await fetchData();
       }
     } catch {
@@ -579,6 +594,14 @@ export default function DisplayManagement() {
       deviceInFlight.current = false;
       setUpdatingDeviceId(null);
     }
+  };
+
+  const handleIdentifyTv = async (dev) => {
+    await handleUpdateDeviceConfig(
+      dev.device_id,
+      { identify: true },
+      `Identify Flash Sent To ${dev.device_name || dev.device_id}`
+    );
   };
 
   // A schedule save answers its own editor (inline result) as well as a toast.
@@ -1172,6 +1195,15 @@ export default function DisplayManagement() {
             </div>
           </div>
 
+          <PairTvByCodeBar
+            venueId={venueId}
+            initialCode={claimTvCode}
+            initialDeviceId={claimTvDeviceId}
+            onPaired={fetchData}
+            onToast={setToast}
+            onCopy={copyUrl}
+          />
+
           {showPairForm && (
             <form onSubmit={handlePairDevice} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 mb-3 space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1320,6 +1352,25 @@ export default function DisplayManagement() {
                                 Update Available
                               </span>
                             )}
+                            {isTv && telemetry?.is_fire_tv === true && (
+                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">
+                                Fire TV
+                              </span>
+                            )}
+                            {isTv && typeof telemetry?.is_fullscreen === 'boolean' && (
+                              <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${
+                                telemetry.is_fullscreen
+                                  ? 'bg-[#1054AE]/15 border-[#1054AE]/45 text-[#F2F7FF]'
+                                  : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                              }`}>
+                                {telemetry.is_fullscreen ? 'Fullscreen' : 'Windowed'}
+                              </span>
+                            )}
+                            {isTv && telemetry?.wake_lock && telemetry.wake_lock !== 'none' && (
+                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#040D18] border border-[#354D66] text-[#BDD0E2]">
+                                Awake: {telemetry.wake_lock}
+                              </span>
+                            )}
                           </div>
                           <p className="text-xs text-[#BDD0E2] flex flex-wrap items-center gap-1.5">
                             {dev.is_online
@@ -1330,7 +1381,9 @@ export default function DisplayManagement() {
                             {telemetry?.viewport && (
                               <>
                                 <span>&middot;</span>
-                                <span className="font-mono text-[#F2F7FF]">{telemetry.viewport}</span>
+                                <span className="font-mono text-[#F2F7FF]">
+                                  {telemetry.viewport}{telemetry.stage_scale ? ` (${Math.round(Number(telemetry.stage_scale) * 100)}%)` : ''}
+                                </span>
                               </>
                             )}
                             {(dev.reported_screen || dev.display_mode) && (
@@ -1343,6 +1396,19 @@ export default function DisplayManagement() {
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
+                        {isTv && (
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
+                            disabled={isBusy}
+                            onClick={() => handleIdentifyTv(dev)}
+                            aria-label={`Identify ${dev.device_name || dev.device_id}`}
+                            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                          >
+                            <Tv className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+                            Identify TV
+                          </SatinButton>
+                        )}
                         {isTv && (
                           <SatinButton
                             variant="secondary"
@@ -1483,6 +1549,56 @@ export default function DisplayManagement() {
                       </div>
                     )}
 
+                    {isTv && (() => {
+                      const tvRot = Number(dev.config?.rotation_deg) === 90 ? 90 : Number(dev.config?.rotation_deg) === 270 ? 270 : 0;
+                      const tvOverscan = Number(dev.config?.overscan_pct) || 0;
+                      return (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#445E77]/40">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs text-[#BDD0E2] mr-1">TV Rotation:</span>
+                            {[
+                              { deg: 0, label: '0° Normal' },
+                              { deg: 90, label: '90° CW' },
+                              { deg: 270, label: '270° CCW' },
+                            ].map((opt) => (
+                              <SatinChip
+                                key={opt.deg}
+                                selected={tvRot === opt.deg}
+                                disabled={isBusy}
+                                onClick={() => handleUpdateDeviceConfig(
+                                  dev.device_id,
+                                  { rotation_deg: opt.deg },
+                                  `${dev.device_name || 'TV'} Rotation Set To ${opt.label}`
+                                )}
+                                aria-label={`Rotate ${dev.device_name || dev.device_id} ${opt.label}`}
+                                className="min-h-[38px] px-2.5 text-xs font-semibold"
+                              >
+                                {opt.label}
+                              </SatinChip>
+                            ))}
+                          </div>
+                          <label className="inline-flex items-center gap-2 text-xs text-[#BDD0E2]">
+                            <span>Overscan Inset:</span>
+                            <select
+                              aria-label={`Overscan Safe Area For ${dev.device_name || dev.device_id}`}
+                              value={tvOverscan}
+                              disabled={isBusy}
+                              onChange={(e) => handleUpdateDeviceConfig(
+                                dev.device_id,
+                                { overscan_pct: Number(e.target.value) },
+                                `${dev.device_name || 'TV'} Overscan Set To ${e.target.value}%`
+                              )}
+                              className="px-2 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-[#FFFFFF]"
+                            >
+                              {[0, 1, 2, 2.5, 3, 4, 5].map((pct) => (
+                                <option key={pct} value={pct}>{pct === 0 ? '0% Default' : `${pct}%`}</option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+                      );
+                    })()}
+
                     {isTv && <TvScheduleEditor device={dev} timeZone={timeZone} disabled={isBusy} onSave={patchDeviceQuiet} />}
                   </div>
                 );
@@ -1490,6 +1606,8 @@ export default function DisplayManagement() {
             </div>
           )}
         </div>
+
+        <FireTvSetupAndQuickStartPanel onCopy={copyUrl} />
 
         {/* Waitlist Display */}
         <div id="display-boards" className="scroll-mt-24 px-4 pb-3" data-tour="dsp-first">
@@ -1556,6 +1674,22 @@ export default function DisplayManagement() {
           <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">
             Tournament Clocks
           </h2>
+
+          <div className="mb-2">
+            <DisplayCard
+              icon={Trophy}
+              title="Live Tournament Clock (Auto-Follow)"
+              description="Automatically Follows Whichever Room Tournament Is Running, On Break, Or Final Table And Shows Next Event Countdown Between Events"
+              url={`${getBaseUrl()}/commander/displays/live-clock`}
+              path="/commander/displays/live-clock"
+              venueId={venueId}
+              {...sendProps('live_clock', 'live_clock', 'Live Tournament Clock (Auto-Follow)')}
+              copied={copied}
+              onCopy={copyUrl}
+              onOpen={openDisplay}
+              color="#1054AE"
+            />
+          </div>
 
           {loading ? (
             <div className="py-8 text-center"><Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin mx-auto" /></div>

@@ -104,6 +104,8 @@ export default function ScanMemberModal({
     const streamRef = useRef(null);
     const scanTimerRef = useRef(null);
     const scanInFlightRef = useRef(false);
+    const lastAutoLookupRef = useRef('');
+    const lookupMemberRef = useRef(null);
 
     const stopScanning = useCallback(() => {
         if (scanTimerRef.current) {
@@ -157,9 +159,14 @@ export default function ScanMemberModal({
             setLoading(false);
         }
     }, [venueId, onMemberFound]);
+    lookupMemberRef.current = lookupMember;
 
     const scheduleScanTick = useCallback(() => {
         if (!streamRef.current) return;
+        if (scanTimerRef.current) {
+            clearTimeout(scanTimerRef.current);
+            scanTimerRef.current = null;
+        }
         scanTimerRef.current = setTimeout(async () => {
             if (!streamRef.current || !videoRef.current) return;
             if (videoRef.current.readyState < 2 || scanInFlightRef.current) {
@@ -173,12 +180,12 @@ export default function ScanMemberModal({
                     const normalized = normalizeScanCode(decoded.value);
                     if (normalized && normalized.length >= 3 && normalized.length <= 128) {
                         stopScanning();
-                        await lookupMember(normalized);
+                        await lookupMemberRef.current?.(normalized);
                         return;
                     }
                 } else if (decoded.reason === 'unsupported') {
                     stopScanning();
-                    setError('Camera QR Scanner Is Unsupported On This Browser. Use USB Scanner Or Manual Entry Below.');
+                    setError('Camera QR Scanner Is Unsupported On This Browser. Use Bluetooth / USB Scanner Or Manual Entry Below.');
                     return;
                 }
             } catch (e) {
@@ -188,7 +195,7 @@ export default function ScanMemberModal({
             }
             if (streamRef.current) scheduleScanTick();
         }, 220);
-    }, [stopScanning, lookupMember]);
+    }, [stopScanning]);
 
     const startScanning = useCallback(async (preferredFacing) => {
         const targetFacing = preferredFacing || facingMode;
@@ -243,10 +250,32 @@ export default function ScanMemberModal({
         return () => clearTimeout(t);
     }, [isOpen, member, loading, scanning]);
 
+    // Auto-lookup when a Bluetooth / USB scanner without Enter suffix types a structured QR payload
+    useEffect(() => {
+        if (!isOpen || member || loading || scanning) return undefined;
+        const trimmed = manualCode.trim();
+        if (!trimmed) {
+            lastAutoLookupRef.current = '';
+            return undefined;
+        }
+        if (trimmed === lastAutoLookupRef.current) return undefined;
+        const isStructured =
+            /^(CMD-|STAFF-|MBR-|SP-)[A-Za-z0-9-]{4,}$/i.test(trimmed) ||
+            /\/check-in\/[^/?#]+/i.test(trimmed) ||
+            /[?&](?:code|qr_code|member_number)=[^&]+/i.test(trimmed);
+        if (!isStructured) return undefined;
+        const t = setTimeout(() => {
+            lastAutoLookupRef.current = trimmed;
+            lookupMemberRef.current?.(trimmed);
+        }, 260);
+        return () => clearTimeout(t);
+    }, [isOpen, member, loading, scanning, manualCode]);
+
     // Capture global Bluetooth / USB hardware-wedge scans while this modal is open
     useEffect(() => {
         if (!isOpen || loading) return undefined;
         const onHardwareScan = (event) => {
+            if (event?.defaultPrevented) return;
             const parsed = event?.detail;
             if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id')) return;
             const code = parsed.code || parsed.raw;
@@ -254,11 +283,11 @@ export default function ScanMemberModal({
             event.preventDefault();
             stopScanning();
             setManualCode(code);
-            lookupMember(code);
+            lookupMemberRef.current?.(code);
         };
         window.addEventListener('commander-hardware-scan', onHardwareScan);
         return () => window.removeEventListener('commander-hardware-scan', onHardwareScan);
-    }, [isOpen, loading, stopScanning, lookupMember]);
+    }, [isOpen, loading, stopScanning]);
 
     useEffect(() => () => stopScanning(), [stopScanning]);
 
@@ -442,7 +471,8 @@ export default function ScanMemberModal({
                                         onKeyDown={e => {
                                             if (e.key === 'Enter') {
                                                 e.preventDefault();
-                                                lookupMember(manualCode.trim());
+                                                const liveValue = (e.currentTarget?.value ?? manualCode).trim();
+                                                lookupMember(liveValue);
                                             }
                                         }}
                                     />

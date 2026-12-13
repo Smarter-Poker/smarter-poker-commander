@@ -26,6 +26,7 @@ const TV_DISPLAY_PAGES = [
   'pages/commander/displays/announcements.js',
   'pages/commander/displays/tables.js',
   'pages/commander/displays/floor-wallboard.js',
+  'pages/commander/displays/live-clock.js',
   'pages/commander/tournaments/[id]/clock-display.js',
 ];
 
