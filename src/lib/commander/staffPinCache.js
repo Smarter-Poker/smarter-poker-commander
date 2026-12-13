@@ -12,6 +12,8 @@
 import { hasRole } from './roleGuard';
 
 export const PIN_CACHE_TTL_MS = 5 * 60 * 1000;
+const PIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const STAFF_OVERRIDE_KEY = 'commander_staff_override';
 
 const STORAGE_PREFIX = 'cmd_verified_pin_';
 const memoryCache = new Map();
@@ -44,43 +46,112 @@ function getLocalStorage() {
   return null;
 }
 
+function readActiveTerminalSession() {
+  const ls = getLocalStorage();
+  const ss = getSessionStorage();
+  if (!ls && !ss) return null;
+
+  let baseStaff = null;
+  if (ls) {
+    try {
+      const raw = ls.getItem('commander_staff');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          baseStaff = parsed;
+        }
+      }
+    } catch {
+      baseStaff = null;
+    }
+  }
+
+  if (ss) {
+    try {
+      const rawOverride = ss.getItem(STAFF_OVERRIDE_KEY);
+      if (rawOverride) {
+        const record = JSON.parse(rawOverride);
+        const sess = record?.session;
+        const exp = Number(record?.expires_at);
+        const overrideLive = Boolean(
+          sess
+          && typeof sess === 'object'
+          && !Array.isArray(sess)
+          && Number.isFinite(exp)
+          && exp > Date.now()
+          && (!baseStaff || String(sess.venue_id ?? '') === String(baseStaff.venue_id ?? '')),
+        );
+        if (overrideLive) {
+          return sess;
+        }
+      }
+    } catch {
+      // Ignore corrupt override record and fall back to base terminal session.
+    }
+  }
+
+  return baseStaff;
+}
+
 function activeTerminalFingerprint() {
   const ls = getLocalStorage();
-  if (!ls) return null;
-  try {
-    const raw = ls.getItem('commander_staff');
-    if (!raw) return '';
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return '';
-    return `${String(parsed.id ?? '')}|${String(parsed.venue_id ?? '')}|${String(parsed.role ?? '').toLowerCase()}`;
-  } catch {
-    return '';
-  }
+  const ss = getSessionStorage();
+  if (!ls && !ss) return null;
+  const active = readActiveTerminalSession();
+  if (!active) return '';
+  return [
+    String(active.id ?? ''),
+    String(active.user_id ?? ''),
+    String(active.venue_id ?? ''),
+    String(active.role ?? '').toLowerCase(),
+    String(active.session_ts ?? ''),
+  ].join('|');
 }
 
 function storageKeyFor(venueKey) {
   return `${STORAGE_PREFIX}${venueKey}`;
 }
 
+function serverExpiryFor(staff) {
+  if (typeof staff?.session_ts !== 'number' || !Number.isFinite(staff.session_ts)) {
+    return null;
+  }
+  return staff.session_ts + PIN_SESSION_TTL_MS;
+}
+
 function isValidCachedStaff(staff, venueKey) {
   if (!staff || typeof staff !== 'object' || Array.isArray(staff)) return false;
   if (typeof staff.sig !== 'string' || staff.sig.trim().length === 0) return false;
+  const hasId = staff.id !== null && staff.id !== undefined && String(staff.id).trim() !== '';
+  const hasUserId = staff.user_id !== null && staff.user_id !== undefined && String(staff.user_id).trim() !== '';
+  if (!hasId && !hasUserId) return false;
   if (staff.venue_id === null || staff.venue_id === undefined) return false;
   return String(staff.venue_id).trim() === venueKey;
 }
 
 /**
- * Cache a server-verified staff session for `venueId` for 5 minutes.
- * Returns true if cached, false if rejected (missing venueId, missing sig, or venue mismatch).
+ * Cache a server-verified staff session for `venueId` for up to 5 minutes,
+ * capped strictly at the signed session's server expiry.
+ * Returns true if cached, false if rejected (missing venueId, missing sig/identity,
+ * already expired on server, or venue mismatch).
  */
 export function cacheVerifiedStaffPin(venueId, staff) {
   const venueKey = normalizeVenueKey(venueId);
   if (!venueKey || !isValidCachedStaff(staff, venueKey)) return false;
 
+  const now = Date.now();
+  const serverExpiry = serverExpiryFor(staff);
+  if (serverExpiry !== null && !(serverExpiry > now)) {
+    return false;
+  }
+  const expiresAt = serverExpiry !== null
+    ? Math.min(now + PIN_CACHE_TTL_MS, serverExpiry)
+    : now + PIN_CACHE_TTL_MS;
+
   const terminalFingerprint = activeTerminalFingerprint();
   const entry = {
     staff: { ...staff },
-    expiresAt: Date.now() + PIN_CACHE_TTL_MS,
+    expiresAt,
     ...(terminalFingerprint !== null ? { terminalFingerprint } : {}),
   };
 
@@ -152,6 +223,12 @@ export function getCachedVerifiedStaffPin(venueId, requiredRoles) {
   }
 
   if (!isValidCachedStaff(entry.staff, venueKey)) {
+    clearCachedVerifiedStaffPin(venueKey);
+    return null;
+  }
+
+  const serverExpiry = serverExpiryFor(entry.staff);
+  if (serverExpiry !== null && !(now < serverExpiry)) {
     clearCachedVerifiedStaffPin(venueKey);
     return null;
   }

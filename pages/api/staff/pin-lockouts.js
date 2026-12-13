@@ -29,6 +29,9 @@ export const PIN_LOCKOUT_ENDPOINTS = Object.freeze([
 
 const IPV4_RE = /\b\d{1,3}(?:\.\d{1,3}){3}\b/;
 const IPV6_RE = /[0-9a-f]{0,4}:[0-9a-f]{0,4}:[0-9a-f]{0,4}/i;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VENUE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const CLEAR_ALL_BATCH_SIZE = 100;
 
 let _supabase = null;
 function getSupabase() {
@@ -61,6 +64,28 @@ export function classifyLockoutScope(identifier, venueId) {
   return { scope: 'terminal', label: 'Terminal Rate Limit' };
 }
 
+export function classifyLockoutTier(endpoint) {
+  switch (String(endpoint || '')) {
+    case 'staff/verify-pin:fail:day':
+    case 'staff/verify-pin:known-fail:day':
+      return '24-Hour Lockout';
+    case 'staff/verify-pin:fail:hour':
+      return '1-Hour Lockout';
+    case 'staff/verify-pin:fail':
+    case 'staff/verify-pin:known-fail':
+      return 'Short Lockout';
+    case 'staff/verify-pin':
+      return 'Rate Limit Lockout';
+    default:
+      return 'PIN Lockout';
+  }
+}
+
+function venueIdentifierOrFilter(vid) {
+  const safeLikeVid = vid.replace(/[%_\\]/g, '\\$&');
+  return `identifier.eq.venue:${vid},identifier.like.%:${safeLikeVid}`;
+}
+
 function sanitizeBlockReason(rawReason) {
   if (typeof rawReason !== 'string') return 'Too Many Failed PIN Attempts';
   const trimmed = rawReason.trim();
@@ -71,6 +96,7 @@ function sanitizeBlockReason(rawReason) {
 }
 
 function sanitizeLockoutRow(row, venueId, nowMs) {
+  if (row?.is_blocked === false) return null;
   const blockedMs = row?.blocked_until ? new Date(row.blocked_until).getTime() : 0;
   if (!Number.isFinite(blockedMs) || blockedMs <= nowMs) return null;
   const { scope, label } = classifyLockoutScope(row.identifier, venueId);
@@ -78,6 +104,7 @@ function sanitizeLockoutRow(row, venueId, nowMs) {
     id: row.id,
     scope,
     label,
+    tier_label: classifyLockoutTier(row.endpoint),
     endpoint: row.endpoint,
     request_count: Number(row.request_count) || 0,
     max_requests: Number(row.max_requests) || 0,
@@ -101,8 +128,11 @@ async function handleGet(req, res, staff, vid) {
   const { data: rows, error } = await getSupabase()
     .from('commander_rate_limits')
     .select('id, identifier, identifier_type, endpoint, request_count, max_requests, is_blocked, blocked_until, block_reason')
+    .eq('is_blocked', true)
     .in('endpoint', PIN_LOCKOUT_ENDPOINTS)
-    .gt('blocked_until', nowIso);
+    .gt('blocked_until', nowIso)
+    .or(venueIdentifierOrFilter(vid))
+    .limit(500);
 
   if (error) {
     console.warn('[staff/pin-lockouts] list error:', error.message || error);
@@ -113,7 +143,7 @@ async function handleGet(req, res, staff, vid) {
   }
 
   const lockouts = (rows || [])
-    .filter((row) => belongsToVenue(row.identifier, vid))
+    .filter((row) => row.is_blocked !== false && belongsToVenue(row.identifier, vid))
     .map((row) => sanitizeLockoutRow(row, vid, nowMs))
     .filter(Boolean)
     .sort((a, b) => b.remaining_seconds - a.remaining_seconds);
@@ -137,13 +167,19 @@ async function handleClear(req, res, staff, vid) {
   }
 
   const rawId = req.query?.id !== undefined && req.query?.id !== '' ? req.query.id : body.id;
+  if (Array.isArray(rawId)) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Invalid Lockout ID' },
+    });
+  }
   const hasTargetId = rawId !== undefined && rawId !== null && String(rawId).trim() !== '';
 
   const db = getSupabase();
 
   if (hasTargetId) {
     const targetId = String(rawId).trim();
-    if (targetId.length > 128) {
+    if (!UUID_RE.test(targetId)) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'Invalid Lockout ID' },
@@ -152,7 +188,7 @@ async function handleClear(req, res, staff, vid) {
 
     const { data: row, error: fetchError } = await db
       .from('commander_rate_limits')
-      .select('id, identifier, endpoint, blocked_until')
+      .select('id, identifier, endpoint, is_blocked, blocked_until')
       .eq('id', targetId)
       .maybeSingle();
 
@@ -164,7 +200,17 @@ async function handleClear(req, res, staff, vid) {
       });
     }
 
-    if (!row || !PIN_LOCKOUT_ENDPOINTS.includes(row.endpoint) || !belongsToVenue(row.identifier, vid)) {
+    const nowMs = Date.now();
+    const blockedMs = row?.blocked_until ? new Date(row.blocked_until).getTime() : 0;
+    const isActiveLockout = Boolean(
+      row
+      && row.is_blocked !== false
+      && Number.isFinite(blockedMs)
+      && blockedMs > nowMs
+      && PIN_LOCKOUT_ENDPOINTS.includes(row.endpoint)
+      && belongsToVenue(row.identifier, vid),
+    );
+    if (!isActiveLockout) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'PIN Lockout Not Found' },
@@ -219,9 +265,12 @@ async function handleClear(req, res, staff, vid) {
 
   const { data: rows, error: listError } = await db
     .from('commander_rate_limits')
-    .select('id, identifier, endpoint, blocked_until')
+    .select('id, identifier, endpoint, is_blocked, blocked_until')
+    .eq('is_blocked', true)
     .in('endpoint', PIN_LOCKOUT_ENDPOINTS)
-    .gt('blocked_until', nowIso);
+    .gt('blocked_until', nowIso)
+    .or(venueIdentifierOrFilter(vid))
+    .limit(500);
 
   if (listError) {
     console.warn('[staff/pin-lockouts] clear-all list error:', listError.message || listError);
@@ -232,18 +281,19 @@ async function handleClear(req, res, staff, vid) {
   }
 
   const ownedRows = (rows || []).filter((row) => {
-    if (!belongsToVenue(row.identifier, vid)) return false;
+    if (row.is_blocked === false || !belongsToVenue(row.identifier, vid)) return false;
     const blockedMs = row.blocked_until ? new Date(row.blocked_until).getTime() : 0;
     return Number.isFinite(blockedMs) && blockedMs > nowMs;
   });
 
   const clearedIds = ownedRows.map((row) => row.id);
 
-  if (clearedIds.length > 0) {
+  for (let i = 0; i < clearedIds.length; i += CLEAR_ALL_BATCH_SIZE) {
+    const chunk = clearedIds.slice(i, i + CLEAR_ALL_BATCH_SIZE);
     const { error: deleteError } = await db
       .from('commander_rate_limits')
       .delete()
-      .in('id', clearedIds);
+      .in('id', chunk);
 
     if (deleteError) {
       console.warn('[staff/pin-lockouts] clear-all delete error:', deleteError.message || deleteError);
@@ -303,7 +353,7 @@ export default async function handler(req, res) {
     if (denyUnlessRole(res, staff, MANAGER_ROLES, 'PIN Lockout Controls')) return;
 
     const vid = String(staff.venue_id ?? '').trim();
-    if (!vid) {
+    if (!vid || !VENUE_ID_RE.test(vid)) {
       return res.status(403).json({
         success: false,
         error: { code: 'FORBIDDEN', message: 'Venue Scope Required' },

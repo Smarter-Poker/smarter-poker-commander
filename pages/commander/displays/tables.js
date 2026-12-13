@@ -28,6 +28,9 @@ import useWakeLock from '../../../src/hooks/useWakeLock';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { MANAGER_ROLES, hasRole } from '../../../src/lib/commander/roleGuard';
+import { STAFF_PIN_ENTRY_MAX } from '../../../src/lib/commander/staffPinRules';
+
+const STAFF_PIN_ENTRY_MIN = 4;
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
@@ -676,27 +679,38 @@ export default function TablesDisplay() {
   };
 
   const handleUnlockAttempt = async () => {
-    if (!pinValue || pinValue.length !== 4) { setPinError('Enter Your 4-Digit PIN'); return; }
+    const cleanPin = String(pinValue || '').replace(/\D/g, '');
+    if (cleanPin.length < STAFF_PIN_ENTRY_MIN || cleanPin.length > STAFF_PIN_ENTRY_MAX) {
+      setPinError('Enter A 4 To 6 Digit Staff PIN');
+      return;
+    }
     setPinLoading(true);
     setPinError('');
     try {
       const res = await commanderFetch('/api/commander/staff/verify-pin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin_code: pinValue, venue_id: venueId }),
+        body: JSON.stringify({ pin_code: cleanPin, venue_id: venueId, purpose: 'override' }),
       });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) {
-        setPinError(extractError(json, `Invalid PIN (${res.status})`));
+      if (res.status >= 500) {
+        setPinError('Server Error Checking PIN. Try Again.');
       } else {
-        const staffObj = apiData(json).staff;
-        if (hasRole(staffObj, MANAGER_ROLES)) {
-          setLockedTableNum(null);
-          setShowPinModal(false);
-          setPinValue('');
-          try { localStorage.removeItem('display_locked_table'); } catch { /* ignore */ }
+        const json = await res.json().catch(() => null);
+        if (!res.ok || !json?.success) {
+          setPinError(extractError(json, 'PIN Verification Failed. Try Again.'));
         } else {
-          setPinError('Owner, Manager, Or Admin PIN Required');
+          const payload = apiData(json);
+          const staffObj = payload.staff;
+          if (!payload.valid || !staffObj?.id) {
+            setPinError('Invalid PIN');
+          } else if (hasRole(staffObj, MANAGER_ROLES)) {
+            setLockedTableNum(null);
+            setShowPinModal(false);
+            setPinValue('');
+            try { localStorage.removeItem('display_locked_table'); } catch { /* ignore */ }
+          } else {
+            setPinError('Owner, Manager, Or Admin PIN Required');
+          }
         }
       }
     } catch {
@@ -1565,7 +1579,7 @@ export default function TablesDisplay() {
                 <div style={{ textAlign: 'center', marginBottom: 20 }}>
                   <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'center' }}><Lock size={40} color="#F2F7FF" aria-hidden="true" /></div>
                   <h3 style={{ fontSize: 18, fontWeight: 700, color: '#F2F7FF', margin: 0 }}>Manager Unlock</h3>
-                  <p style={{ fontSize: 13, color: '#9FB3C8', marginTop: 6 }}>Enter Owner Or Manager PIN</p>
+                  <p style={{ fontSize: 13, color: '#9FB3C8', marginTop: 6 }}>Enter Owner, Manager, Or Admin PIN</p>
                 </div>
                 <div style={{ background: '#040D18', border: '2px solid #2A4560', borderRadius: 14, padding: '16px', textAlign: 'center', marginBottom: 16, fontSize: 32, fontWeight: 700, color: '#F2F7FF', letterSpacing: 12, fontFamily: 'monospace', minHeight: 50 }}>
                   {'*'.repeat(pinValue.length) || <span style={{ color: '#445E77', fontSize: 16, letterSpacing: 1 }}>Enter PIN</span>}
@@ -1584,7 +1598,7 @@ export default function TablesDisplay() {
                         key={i}
                         onClick={() => {
                           if (isDelete) setPinValue(v => v.slice(0, -1));
-                          else if (pinValue.length < 4) setPinValue(v => v + key);
+                          else if (pinValue.length < STAFF_PIN_ENTRY_MAX) setPinValue(v => v + key);
                         }}
                         aria-label={isDelete ? 'Backspace' : `Digit ${key}`}
                         style={{ padding: '14px', borderRadius: 12, fontSize: isDelete ? 14 : 22, fontWeight: 700, cursor: 'pointer', border: '1px solid #445E77', color: '#F2F7FF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
@@ -1594,10 +1608,10 @@ export default function TablesDisplay() {
                     );
                   })}
                 </div>
-                <SatinButton variant={pinValue.length === 4 ? 'primary' : 'secondary'}
+                <SatinButton variant={pinValue.length >= STAFF_PIN_ENTRY_MIN && pinValue.length <= STAFF_PIN_ENTRY_MAX ? 'primary' : 'secondary'}
                   onClick={handleUnlockAttempt}
-                  disabled={pinLoading || pinValue.length !== 4}
-                  style={{ width: '100%', padding: '14px', borderRadius: 12, color: '#fff', border: 'none', fontSize: 16, fontWeight: 700, cursor: pinValue.length === 4 ? 'pointer' : 'default', opacity: pinLoading ? 0.6 : 1 }}
+                  disabled={pinLoading || pinValue.length < STAFF_PIN_ENTRY_MIN || pinValue.length > STAFF_PIN_ENTRY_MAX}
+                  style={{ width: '100%', padding: '14px', borderRadius: 12, color: '#fff', border: 'none', fontSize: 16, fontWeight: 700, cursor: pinValue.length >= STAFF_PIN_ENTRY_MIN && pinValue.length <= STAFF_PIN_ENTRY_MAX ? 'pointer' : 'default', opacity: pinLoading ? 0.6 : 1 }}
                 >
                   {pinLoading ? 'Verifying...' : 'Unlock Display'}
                 </SatinButton>
