@@ -91,13 +91,13 @@ const STATUS_CONFIG = {
 };
 
 const GAME_COLORS = {
-  NLH: '#93C5FD',
-  PLO: '#93C5FD',
-  PLO5: '#93C5FD',
-  MIXED: '#93C5FD',
-  TOURNAMENT: '#93C5FD',
+  NLH: '#F2F7FF',
+  PLO: '#E2EDF8',
+  PLO5: '#E2EDF8',
+  MIXED: '#F2F7FF',
+  TOURNAMENT: '#F2F7FF',
   OMAHA: '#EF4444',
-  NLO: '#93C5FD',
+  NLO: '#E2EDF8',
 };
 
 const TABLE_WIDTH = 166;

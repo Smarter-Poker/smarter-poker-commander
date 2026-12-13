@@ -830,7 +830,7 @@ export default function CommanderTablesPage() {
 
                                     // Fixed P0-11 Timer computation (works for both time-billing and rake venues)
                                     let timerText = null;
-                                    let timerColor = '#93C5FD';
+                                    let timerColor = '#F2F7FF';
                                     if (isOccupied && seat.taken) {
                                       if (sessStatus === 'meal_break') {
                                         timerText = 'MEAL';
@@ -843,13 +843,13 @@ export default function CommanderTablesPage() {
                                         const mins = Math.floor(rem / 60);
                                         const secs = rem % 60;
                                         timerText = rem <= 0 ? 'EXPIRED' : `${mins}:${String(secs).padStart(2, '0')}`;
-                                        timerColor = rem <= 0 ? '#EF4444' : rem <= 300 ? '#EF4444' : rem <= 900 ? '#E2EDF8' : '#93C5FD';
+                                        timerColor = rem <= 0 ? '#EF4444' : rem <= 300 ? '#EF4444' : rem <= 900 ? '#E2EDF8' : '#F2F7FF';
                                       } else if (seat.taken.started_at && nowMs) {
                                         const elapsed = Math.max(0, Math.floor((nowMs - new Date(seat.taken.started_at).getTime()) / 1000));
                                         const hrs = Math.floor(elapsed / 3600);
                                         const mins = Math.floor((elapsed % 3600) / 60);
                                         timerText = `${hrs}:${String(mins).padStart(2, '0')}`;
-                                        timerColor = '#93C5FD';
+                                        timerColor = '#F2F7FF';
                                       }
                                       if (missedCount > 0) {
                                         timerText = timerText ? `${timerText} · MB${missedCount}` : `MB${missedCount}`;

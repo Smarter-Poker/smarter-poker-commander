@@ -632,7 +632,7 @@ export default async function handler(req, res) {
           let vacatedGameSeat = false;
           const restoreReservedSeats = async () => {
             if (vacatedTableSeat && tableSeat) {
-              await supabase
+              const { error: restoreTableErr } = await supabase
                 .from('commander_table_seats')
                 .update({
                   status: 'reserved',
@@ -646,9 +646,12 @@ export default async function handler(req, res) {
                 .eq('table_number', tableNumber)
                 .eq('seat_number', effectiveSeatNumber)
                 .eq('status', 'empty');
+              if (restoreTableErr) {
+                console.warn('[Seat Hold Action] Restore reserved table seat warning:', restoreTableErr.message || restoreTableErr);
+              }
             }
             if (vacatedGameSeat && gameSeat?.id) {
-              await supabase
+              const { error: restoreGameErr } = await supabase
                 .from('commander_seats')
                 .update({
                   status: 'reserved',
@@ -659,6 +662,9 @@ export default async function handler(req, res) {
                 })
                 .eq('id', gameSeat.id)
                 .eq('status', 'empty');
+              if (restoreGameErr) {
+                console.warn('[Seat Hold Action] Restore reserved game seat warning:', restoreGameErr.message || restoreGameErr);
+              }
             }
           };
 

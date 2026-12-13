@@ -261,11 +261,14 @@ export default async function handler(req, res) {
           const compensateClosedRotations = async () => {
               for (const rot of [...closedOutgoingRows, ...closedIncomingRows]) {
                   try {
-                      await sb
+                      const { error: compUpdateErr } = await sb
                           .from('commander_dealer_rotations')
                           .update({ ended_at: null, duration_minutes: null })
                           .eq('id', rot.id)
                           .eq('venue_id', venue_id);
+                      if (compUpdateErr) {
+                          console.warn('[tables/dealer-scan] rotation compensation write warning:', compUpdateErr.message || compUpdateErr);
+                      }
                   } catch (compErr) {
                       console.warn('[tables/dealer-scan] rotation compensation warning:', compErr?.message || compErr);
                   }

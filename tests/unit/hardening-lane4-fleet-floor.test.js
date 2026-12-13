@@ -393,7 +393,7 @@ describe('4. Cage, TD & Settings Tablet Ops Hardening', () => {
     const src = read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx');
     expect(src).toContain('userToggledSeatCardRef');
     expect(src).toContain('const venueAutoPrint = payload?.desk_customization?.tablet_ops?.auto_print_seat_ticket === true;');
-    expect(src).toContain('buildThermalReceiptsForJob');
+    expect(src).toContain('buildBuyinThermalPayload');
     expect(src).toContain('venueName: resolvedVenueName');
     expect(src).not.toContain('tournaments.slice(0, 4)');
   });
@@ -448,12 +448,12 @@ describe('5. Core Floor Consoles, Light Mode CSS & Spanish i18n', () => {
 
     const tablesSrc = read('pages/commander/tables.js');
     expect(tablesSrc).toContain('data-dark-surface=""');
-    expect(tablesSrc).toContain("let timerColor = '#93C5FD';");
+    expect(tablesSrc).toContain("let timerColor = '#F2F7FF';");
 
     const floorSrc = read('pages/commander/floor.js');
     expect(floorSrc).toContain('data-floor-table-face=""');
     expect(floorSrc).toContain('data-dark-surface=""');
-    expect(floorSrc).toContain("NLH: '#93C5FD'");
+    expect(floorSrc).toContain("NLH: '#F2F7FF'");
     expect(floorSrc).toContain("background: '#1054AE', color: '#FFFFFF'");
 
     const lightCss = read('styles/commander-light-mode.css');
