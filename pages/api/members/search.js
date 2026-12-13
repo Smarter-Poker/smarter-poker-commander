@@ -172,7 +172,7 @@ export default async function handler(req, res) {
           success: true,
           data: [],
           ...(mobileLookup.code === 'CARD_OTHER_VENUE' ? { card_other_venue: true } : {}),
-          ...(mobileLookup.code === 'CARD_REVOKED' ? { card_revoked: true } : {}),
+          ...((mobileLookup.code === 'CARD_REVOKED' || mobileLookup.code === 'CARD_REPLACED') ? { card_revoked: true } : {}),
           error_notice: mobileLookup.error,
         });
       }
@@ -401,8 +401,14 @@ export default async function handler(req, res) {
     }
 
     // 3b. Detect lost / revoked / replaced card QR searches (BOTH previous_qr_codes AND [REVOKED_QR:] notes)
-    if (results.length === 0 && /^(?:CMD|MBR|SP)-[A-Za-z0-9-]{3,}$/i.test(searchQuery)) {
-      const variants = [...new Set([searchQuery, searchQuery.toUpperCase(), searchQuery.toLowerCase()])];
+    if (results.length === 0 && /^(?:CMD|STAFF|MBR|SP)-[A-Za-z0-9-]{3,}$/i.test(searchQuery)) {
+      const variantSet = new Set([searchQuery, searchQuery.toUpperCase(), searchQuery.toLowerCase()]);
+      const cmdMatch = /^(CMD-\d+-|STAFF-)([A-Za-z0-9-]+)$/i.exec(searchQuery);
+      if (cmdMatch) {
+        variantSet.add(`${cmdMatch[1].toUpperCase()}${cmdMatch[2].toLowerCase()}`);
+        variantSet.add(`${cmdMatch[1].toUpperCase()}${cmdMatch[2].toUpperCase()}`);
+      }
+      const variants = [...variantSet];
       const prevQuery = getSupabase()
         .from('commander_members')
         .select('id, first_name, last_name, card_version, previous_qr_codes')

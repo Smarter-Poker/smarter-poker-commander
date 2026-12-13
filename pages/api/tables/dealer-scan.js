@@ -121,7 +121,7 @@ export default async function handler(req, res) {
                   rawInput: qr_code,
                   detectOtherClubQr: true,
               });
-              if (!memberLookup.ok && (memberLookup.status === 403 || memberLookup.status === 503)) {
+              if (!memberLookup.ok && (memberLookup.status === 403 || memberLookup.status === 503 || (memberLookup.status === 409 && memberLookup.code === 'CARD_REPLACED'))) {
                   return res.status(memberLookup.status).json({
                       success: false,
                       ...(memberLookup.code ? { code: memberLookup.code } : {}),

@@ -117,6 +117,95 @@ export function isStructuredMemberScanInput(value) {
     );
 }
 
+export async function executeMemberScanLookup({
+    qrCode,
+    venueId,
+    fetchImpl = commanderFetch,
+    onOfflineLookup,
+} = {}) {
+    const normalized = normalizeScanCode(qrCode);
+    if (!normalized) {
+        return { ok: false, error: 'Enter A QR Code', offline: false };
+    }
+
+    const tryOfflineFallback = async (onlineError) => {
+        if (typeof onOfflineLookup !== 'function') {
+            return { ok: false, error: onlineError, offline: false };
+        }
+        try {
+            const offlineResult = await onOfflineLookup(normalized);
+            if (!isPlainObject(offlineResult)) {
+                return { ok: false, error: onlineError, offline: false };
+            }
+            if (offlineResult.ok === true && offlineResult.member) {
+                return {
+                    ok: true,
+                    member: offlineResult.member,
+                    offline: true,
+                    code: offlineResult.code,
+                };
+            }
+            if (offlineResult.ok === false) {
+                const offlineError =
+                    (typeof offlineResult.error === 'string' && offlineResult.error.trim()) ||
+                    onlineError;
+                return {
+                    ok: false,
+                    error: offlineError,
+                    code: offlineResult.code,
+                    offline: true,
+                };
+            }
+            return { ok: false, error: onlineError, offline: false };
+        } catch (offlineErr) {
+            return {
+                ok: false,
+                error: offlineErr?.message || onlineError,
+                offline: true,
+            };
+        }
+    };
+
+    let res;
+    try {
+        // Always perform lookup without recording a visit here; visit count is
+        // incremented once when staff explicitly clicks Check In (either via
+        // parent onCheckIn or the modal's /api/commander/members/checkin call).
+        res = await fetchImpl('/api/commander/members/scan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                qr_code: normalized,
+                venue_id: venueId,
+                record_visit: false,
+            }),
+        });
+    } catch (err) {
+        return tryOfflineFallback(err?.message || 'Member Not Found');
+    }
+
+    const data = await res.json().catch(() => null);
+    if (typeof res.status === 'number' && res.status >= 502) {
+        const gatewayError = extractError(data, `Member Lookup Failed (${res.status})`);
+        return tryOfflineFallback(gatewayError);
+    }
+
+    if (!res.ok || !data?.success) {
+        return {
+            ok: false,
+            error: extractError(data, `Member Lookup Failed (${res.status})`),
+            offline: false,
+        };
+    }
+
+    const found = apiData(data).member;
+    if (!found) {
+        return { ok: false, error: 'Member Not Found', offline: false };
+    }
+
+    return { ok: true, member: found, offline: false };
+}
+
 export default function ScanMemberModal({
     isOpen,
     onClose,
@@ -130,6 +219,7 @@ export default function ScanMemberModal({
     onCashier,
     onAddComp,
     onNavigate,
+    onOfflineLookup,
 }) {
     const router = useRouter();
     const [scanning, setScanning] = useState(false);
@@ -139,6 +229,7 @@ export default function ScanMemberModal({
     const [actionNotice, setActionNotice] = useState('');
     const [error, setError] = useState('');
     const [member, setMember] = useState(null);
+    const [offlineVerified, setOfflineVerified] = useState(false);
     const [manualCode, setManualCode] = useState('');
     const [facingMode, setFacingMode] = useState(readSavedFacingMode);
     const videoRef = useRef(null);
@@ -192,36 +283,32 @@ export default function ScanMemberModal({
         setLoading(true);
         setError('');
         setActionNotice('');
+        setOfflineVerified(false);
         try {
-            // Always perform lookup without recording a visit here; visit count is
-            // incremented once when staff explicitly clicks Check In (either via
-            // parent onCheckIn or the modal's /api/commander/members/checkin call).
-            const res = await commanderFetch('/api/commander/members/scan', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    qr_code: normalized,
-                    venue_id: venueId,
-                    record_visit: false,
-                }),
+            const outcome = await executeMemberScanLookup({
+                qrCode: normalized,
+                venueId,
+                fetchImpl: commanderFetch,
+                onOfflineLookup,
             });
-            const data = await res.json().catch(() => null);
-            if (!res.ok || !data?.success) {
-                throw new Error(extractError(data, `Member Lookup Failed (${res.status})`));
+            if (!mountedRef.current) return;
+            if (!outcome.ok || !outcome.member) {
+                throw new Error(outcome.error || 'Member Not Found');
             }
-            const found = apiData(data).member;
-            if (!found) {
-                throw new Error('Member Not Found');
-            }
-            setMember(found);
+            setMember(outcome.member);
+            setOfflineVerified(Boolean(outcome.offline));
             broadcastChange('members');
-            if (onMemberFound) onMemberFound(found);
+            if (onMemberFound) onMemberFound(outcome.member);
         } catch (err) {
-            setError(err?.message || 'Member Not Found');
+            if (mountedRef.current) {
+                setError(err?.message || 'Member Not Found');
+            }
         } finally {
-            setLoading(false);
+            if (mountedRef.current) {
+                setLoading(false);
+            }
         }
-    }, [venueId, onMemberFound]);
+    }, [venueId, onMemberFound, onOfflineLookup]);
     lookupMemberRef.current = lookupMember;
 
     const scheduleScanTick = useCallback(() => {
@@ -269,6 +356,7 @@ export default function ScanMemberModal({
         setActionNotice('');
         setCameraPaused(false);
         setMember(null);
+        setOfflineVerified(false);
         const supported = await isQrDecodingSupported();
         if (!mountedRef.current || startReqIdRef.current !== reqId) return;
         if (!supported) {
@@ -388,13 +476,17 @@ export default function ScanMemberModal({
     const handleClose = () => {
         stopScanning();
         setMember(null);
+        setOfflineVerified(false);
         setError('');
         setActionNotice('');
         setManualCode('');
         onClose();
     };
 
-    const getMemberFullName = (m) => [m?.first_name, m?.last_name].filter(Boolean).join(' ').trim();
+    const getMemberFullName = (m) => (
+        [m?.first_name, m?.last_name].filter(Boolean).join(' ').trim()
+        || String(m?.name || m?.member_name || m?.player_name || m?.display_name || '').trim()
+    );
 
     const handleCheckIn = async () => {
         if (!member || actionBusy) return;
@@ -495,10 +587,18 @@ export default function ScanMemberModal({
                                     {(member.effective_photo_url || member.photo_url) ? <img src={member.effective_photo_url || member.photo_url} alt="" className="w-14 h-14 rounded-full object-cover" /> : <User className="w-7 h-7 text-[#BDD0E2]" />}
                                 </div>
                                 <div className="flex-1">
-                                    <h3 className="text-lg font-bold text-[#F2F7FF]">{member.first_name} {member.last_name}</h3>
-                                    <div className="flex items-center gap-2">
+                                    <h3 className="text-lg font-bold text-[#F2F7FF]">{getMemberFullName(member) || 'Member'}</h3>
+                                    <div className="flex items-center flex-wrap gap-2">
                                         <span className="text-xs font-mono text-[#F2F7FF]">{member.member_number}</span>
                                         <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: (TIER_COLORS[member.membership_tier] || '#BDD0E2') + '20', color: legibleText(TIER_COLORS[member.membership_tier] || '#BDD0E2') }}>{member.membership_tier?.toUpperCase()}</span>
+                                        {offlineVerified && (
+                                            <span
+                                                data-testid="scan-offline-verified-badge"
+                                                className="text-xs px-2 py-0.5 rounded-full font-medium bg-[#0C55C0]/20 border border-[#1054AE]/40 text-[#F2F7FF]"
+                                            >
+                                                Offline Verified
+                                            </span>
+                                        )}
                                     </div>
                                 </div>
                             </div>
@@ -520,7 +620,7 @@ export default function ScanMemberModal({
                                     Open Cashier
                                 </button>
                             </div>
-                            <button type="button" onClick={() => { setMember(null); setActionNotice(''); startScanning(); }} className="w-full py-2 text-[#F2F7FF] text-sm font-medium">Scan Another Card</button>
+                            <button type="button" onClick={() => { setMember(null); setOfflineVerified(false); setActionNotice(''); startScanning(); }} className="w-full py-2 text-[#F2F7FF] text-sm font-medium">Scan Another Card</button>
                         </div>
                     )}
 
