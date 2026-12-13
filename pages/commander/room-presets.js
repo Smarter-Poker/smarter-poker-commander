@@ -4,7 +4,8 @@
  * One-click day launcher: opens tables (with optional physical table mapping),
  * activates promotions, creates tournaments, and configures Hard Stop & Hourly Comp Rate.
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -18,6 +19,7 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { hasFeature } from '../../src/lib/commander/tierConfig';
+import { SUBSCRIPTION_UPDATED_EVENT } from '../../src/lib/commander/routeGate';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession, getStaffData } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
@@ -183,6 +185,7 @@ export default function DailyPresetsPage() {
   const [staff, setStaff] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [currentTier, setCurrentTier] = useState('home_game');
+  const [tierKnown, setTierKnown] = useState(false);
 
   // Hard Stop state
   const [hardStopEnabled, setHardStopEnabled] = useState(false);
@@ -208,7 +211,23 @@ export default function DailyPresetsPage() {
     day_of_week: [],
   });
 
-  useEffect(() => {
+  const syncTier = useCallback((expectedVenueId) => {
+    try {
+      const sub = JSON.parse(localStorage.getItem('commander_subscription') || '{}') || {};
+      const matches = !expectedVenueId || !sub.venue_id || String(sub.venue_id) === String(expectedVenueId);
+      if (matches && sub.tier) {
+        setCurrentTier(sub.tier);
+        setTierKnown(true);
+      } else {
+        setTierKnown(false);
+      }
+    } catch (e) {
+      console.warn('[room-presets.js]', e);
+      setTierKnown(false);
+    }
+  }, []);
+
+  useIsomorphicLayoutEffect(() => {
     const stored = getStaffSession();
     if (!stored) {
       router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
@@ -220,17 +239,27 @@ export default function DailyPresetsPage() {
         router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
         return undefined;
       }
+      syncTier(s.venue_id);
       setStaff(s);
       setVenueName(s.venue_name || '');
     } catch {
       router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
     }
-    try {
-      const sub = JSON.parse(localStorage.getItem('commander_subscription') || '{}');
-      if (sub.tier) setCurrentTier(sub.tier);
-    } catch (e) { console.warn('[room-presets.js]', e); }
     return undefined;
-  }, [router]);
+  }, [router, syncTier]);
+
+  useEffect(() => {
+    const onSubChange = (e) => {
+      if (e?.type === 'storage' && e.key !== null && e.key !== 'commander_subscription') return;
+      syncTier(staff?.venue_id);
+    };
+    window.addEventListener('storage', onSubChange);
+    window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, onSubChange);
+    return () => {
+      window.removeEventListener('storage', onSubChange);
+      window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, onSubChange);
+    };
+  }, [staff?.venue_id, syncTier]);
 
   // Fetch hard stop & hourly comp settings
   useEffect(() => {
@@ -773,7 +802,7 @@ export default function DailyPresetsPage() {
 
   const canManage = staff?.role === 'owner' || staff?.role === 'manager';
   const canOpenRoom = ['owner', 'manager', 'dualrate', 'floor', 'admin'].includes(String(staff?.role || '').toLowerCase());
-  const canHardStop = hasFeature(currentTier, 'close_day');
+  const canHardStop = !tierKnown || hasFeature(currentTier, 'close_day');
   const availableTablesCount = venueTables.filter((t) => t.status === 'available').length;
   const openTablesCount = venueTables.filter((t) => t.status === 'in_use').length;
 
@@ -958,7 +987,7 @@ export default function DailyPresetsPage() {
             )}
 
             {/* Hourly Comp Rate */}
-            {hasFeature(currentTier, 'comps') && canManage && (
+            {(!tierKnown || hasFeature(currentTier, 'comps')) && canManage && (
               <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
                 <div className="p-4 border-b border-[#445E77] flex items-center justify-between">
                   <div className="flex items-center gap-3">
