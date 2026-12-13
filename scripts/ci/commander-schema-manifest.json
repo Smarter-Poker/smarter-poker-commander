@@ -182,6 +182,7 @@
       "prepaid_receipt_id": "string | null",
       "prepaid_void_receipt_id": "string | null",
       "processed_by": "string | null",
+      "receipt_previous_dealer": "Json | null",
       "seat_number": "number | null",
       "session_id": "string | null",
       "table_number": "number | null",

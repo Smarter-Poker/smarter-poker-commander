@@ -22,7 +22,7 @@
  */
 
 import { solidReceiptLogo } from './receiptInk';
-import { capitalizeReceiptLine, capitalizeReceiptText } from './receiptText';
+import { capitalizeReceiptLine, capitalizeReceiptText, isLiteralReceiptValue } from './receiptText';
 import { configuredReceiptLogo, DEFAULT_RECEIPT_LOGO_URL } from './receiptBrand';
 import { PREPARED_PRINT_COPY } from './printDeliveryReview';
 import { resolveConfiguredReceiptCopies } from './receiptCopyPolicy';
@@ -170,6 +170,7 @@ function htmlDoc(title, css, body) {
   return `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>${escapeHtml(title)}</title>
 <style>
 body { text-transform: capitalize; }
+.literal-receipt-value { text-transform: none; }
 ${css}
 </style></head><body>
 ${body}
@@ -1715,7 +1716,7 @@ function cashierReceiptFragment(receipt) {
       const line = capitalizeReceiptLine(item);
       const label = String(line.label ?? line.key ?? '').trim();
       const value = String(line.value ?? '').trim();
-      return `<div class="rw"><span>${escapeHtml(label ? `${label}:` : '')}</span><span class="rw-val">${escapeHtml(value)}</span></div>`;
+      return `<div class="rw"><span>${escapeHtml(label ? `${label}:` : '')}</span><span class="rw-val${isLiteralReceiptValue(label, value) ? ' literal-receipt-value' : ''}">${escapeHtml(value)}</span></div>`;
     }
     return `<div class="line">${escapeHtml(String(item))}</div>`;
   }).join('\n  ');
@@ -2646,7 +2647,7 @@ body { font-family: Arial, Helvetica, sans-serif; background: #fff; color: #000;
       const line = capitalizeReceiptLine(item);
       const label = String(line.label ?? line.key ?? '').trim();
       const value = String(line.value ?? '').trim();
-      return `<div class="rw"><span>${escapeHtml(label ? `${label}:` : '')}</span><span class="rw-v">${escapeHtml(value)}</span></div>`;
+      return `<div class="rw"><span>${escapeHtml(label ? `${label}:` : '')}</span><span class="rw-v${isLiteralReceiptValue(label, value) ? ' literal-receipt-value' : ''}">${escapeHtml(value)}</span></div>`;
     }
     return `<div class="line">${escapeHtml(capitalizeReceiptText(item))}</div>`;
   }).join('')}` : ''}
