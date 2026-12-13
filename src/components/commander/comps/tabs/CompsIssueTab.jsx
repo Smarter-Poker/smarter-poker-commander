@@ -51,7 +51,6 @@ export default function CompsIssueTab({ ctx }) {
     awarding,
     syncVenueId,
     printRedemptionVoucher,
-    setRedeemedVoucher,
     fetchData,
     setToast,
   } = ctx;
@@ -119,7 +118,6 @@ export default function CompsIssueTab({ ctx }) {
             member={selectedMember}
             onPrintVoucher={(voucher) => printRedemptionVoucher(voucher)}
             onRedeemed={(voucher) => {
-              setRedeemedVoucher?.(voucher);
               setSelectedMember((prev) => prev ? { ...prev, comp_balance: voucher.new_balance ?? prev.comp_balance } : prev);
               fetchData?.();
             }}

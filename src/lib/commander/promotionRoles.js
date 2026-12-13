@@ -47,6 +47,10 @@ export const PROMOTION_ACTIONS = Object.freeze({
   'promotion.edit': { roles: OWNER_MANAGER, reason: 'An Owner Or Manager Edits Promotions' },
   'promotion.delete': { roles: OWNER_MANAGER, reason: 'An Owner Or Manager Deletes Promotions' },
   'promotion.settings': { roles: OWNER_MANAGER, reason: 'An Owner Or Manager Changes Promotion Settings' },
+  'promotion.automation_pause': {
+    roles: OWNER_MANAGER_ADMIN,
+    reason: 'An Owner, Manager, Or Admin Controls Room Automation Pause',
+  },
 
   // Awards.
   'award.record': { roles: OWNER_MANAGER, reason: PAY_REASON },
@@ -100,7 +104,14 @@ export const PROMOTION_ACTIONS = Object.freeze({
   // Jackpot solvency & reserve risk forecasting.
   'promotion.view': { roles: ['owner', 'manager', 'admin', 'dualrate', 'floor', 'cashier'], reason: 'Promotion Solvency Forecasting Is Not Available For Your Role' },
   // IRS W-2G pending-TIN & filing batch queue.
-  'report.tax': { roles: ['owner', 'manager', 'admin', 'cashier'], reason: 'Owner, Manager, Admin, Or Cashier Role Required For W-2G Filing Queue' },
+  'report.tax': {
+    roles: ['owner', 'manager', 'admin', 'gm', 'cashier'],
+    reason: 'Owner, Manager, Admin, GM, Or Cashier Role Required For W-2G Filing Queue',
+  },
+  'report.tax.write': {
+    roles: ['owner', 'manager', 'admin', 'gm'],
+    reason: 'An Owner, Manager, Admin, Or GM Updates W-2G Filing Status',
+  },
 
   // Leaderboards (floor cannot manually adjust entries without manager role).
   'leaderboard.edit': { roles: SUPERVISORS, reason: 'A Floor Supervisor Or Manager Edits Boards' },

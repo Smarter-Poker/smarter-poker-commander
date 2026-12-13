@@ -237,9 +237,18 @@ async function viaRead(read, staff, query) {
 // Real-time high-severity shrinkage & anomaly signals (manager / GM / owner / admin only).
 async function readAnomalyAlerts(sb, venueId, now) {
   const sinceIso = new Date(now - ANOMALY_WINDOW_MS).toISOString();
-  const paged = (buildQuery) => readAllPages(buildQuery, { maxRows: ANOMALY_MAX_ROWS }).then((r) => r.rows);
+  const missingTableCodes = new Set(['42P01', 'PGRST205']);
+  const venueNum = Number(venueId);
+  const venueInt = Number.isInteger(venueNum) && venueNum > 0 ? venueNum : venueId;
+  const paged = (buildQuery, { allowMissingTable = false } = {}) =>
+    readAllPages(buildQuery, { maxRows: ANOMALY_MAX_ROWS })
+      .then((r) => r.rows)
+      .catch((err) => {
+        if (allowMissingTable && err && missingTableCodes.has(String(err.code || ''))) return [];
+        throw err;
+      });
   try {
-    const [cashTx, auditLogs, compLogs, timeSessions] = await Promise.all([
+    const [cashTx, auditLogs, compLogs, timeSessions, promotionAwards, highHands, jackpotLedger] = await Promise.all([
       paged(() => sb
         .from('commander_cash_transactions')
         .select('id, type, amount, player_name, processed_by, voided_by, voided_at, notes, created_at')
@@ -252,7 +261,7 @@ async function readAnomalyAlerts(sb, venueId, now) {
         .gte('created_at', sinceIso)),
       paged(() => sb
         .from('commander_member_comp_log')
-        .select('id, amount, type, authorized_by, processed_by, reason, created_at')
+        .select('id, member_id, amount, type, authorized_by, processed_by, reason, notes, created_at')
         .eq('venue_id', venueId)
         .gte('created_at', sinceIso)),
       paged(() => sb
@@ -260,8 +269,32 @@ async function readAnomalyAlerts(sb, venueId, now) {
         .select('id, table_number, seat_number, player_name, status, started_at, ended_at, ended_by, total_charge, amount_paid, updated_at')
         .eq('venue_id', venueId)
         .or(`started_at.gte.${sinceIso},ended_at.gte.${sinceIso},updated_at.gte.${sinceIso}`)),
+      paged(() => sb
+        .from('commander_promotion_awards')
+        .select('id, player_id, player_name, award_type, prize_value, status, paid_at, created_at, notes, metadata')
+        .eq('venue_id', venueId)
+        .or(`created_at.gte.${sinceIso},paid_at.gte.${sinceIso}`), { allowMissingTable: true }),
+      paged(() => sb
+        .from('commander_high_hands')
+        .select('id, player_id, player_name, table_id, table_number, prize_amount, status, updated_at, created_at, notes')
+        .eq('venue_id', venueId)
+        .or(`created_at.gte.${sinceIso},updated_at.gte.${sinceIso}`), { allowMissingTable: true }),
+      paged(() => sb
+        .from('commander_jackpot_ledger')
+        .select('id, pool_key, entry_type, amount_cents, balance_after_cents, created_by, notes, created_at')
+        .eq('venue_id', venueInt)
+        .gte('created_at', sinceIso), { allowMissingTable: true }),
     ]);
-    const rows = extractHighSeverityAnomalies({ cashTx, auditLogs, compLogs, timeSessions, now });
+    const rows = extractHighSeverityAnomalies({
+      cashTx,
+      auditLogs,
+      compLogs,
+      timeSessions,
+      promotionAwards,
+      highHands,
+      jackpotLedger,
+      now,
+    });
     return { rows };
   } catch {
     return { unavailable: true };

@@ -16,6 +16,8 @@ function RecordTable({ headings, rows, empty }) {
   return <div className="kiosk-records"><table><thead><tr>{headings.map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
     <tbody>{rows.map(({ id, cells }) => <tr key={id}>{cells.map((value, index) => <td key={headings[index]}>{value ?? '–'}</td>)}</tr>)}</tbody></table></div>;
 }
+const money = value => value == null || String(value).trim() === '' || !Number.isFinite(Number(value))
+  ? null : Number(value).toLocaleString(undefined, { style: 'currency', currency: 'USD' });
 const day = value => value ? new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '–';
 const time = value => value ? new Date(value).toLocaleTimeString(undefined, { timeStyle: 'short' }) : '–';
 export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab, setTab, onFinish, onRescan }) {
@@ -23,6 +25,7 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [personalSection, setPersonalSection] = useState('Contact Info');
   const [transactionSection, setTransactionSection] = useState('All Transactions');
   const [historySection, setHistorySection] = useState('Recent Visits');
   const [profile, setProfile] = useState({});
@@ -58,12 +61,31 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab
     finally { if (alive.current) setBusy(false); }
   };
   const member = data?.member;
-  const credits = (data?.points || []).filter(row => {
-    if (transactionSection === 'All Transactions') return true;
-    if (transactionSection === 'Rewards') return ['earn', 'earned', 'bonus'].includes(row.transaction_type);
-    if (transactionSection === 'Redemptions') return row.transaction_type === 'redeem';
-    return !['earn', 'earned', 'bonus', 'redeem'].includes(row.transaction_type);
-  });
+  const transactions = [];
+  if (transactionSection !== 'Payments') {
+    const ledgers = [['Member Credit', data?.points], ['Linked Player Credit', data?.linkedCredits]];
+    for (const [source, entries] of ledgers) {
+      for (const row of entries || []) {
+        const isReward = ['earn', 'earned', 'bonus', 'auto_hourly', 'award'].includes(row.transaction_type);
+        if (transactionSection === 'Rewards' && !isReward) continue;
+        transactions.push({
+          id: source + '-' + row.id,
+          createdAt: row.created_at,
+          cells: [day(row.created_at), source + ' · ' + titleCase(String(row.transaction_type).replace(/_/g, ' ')), money(row.amount), money(row.balance_after)],
+        });
+      }
+    }
+  }
+  if (transactionSection === 'Payments' || transactionSection === 'All Transactions') {
+    for (const row of data?.payments || []) {
+      const minutes = row.minutes_purchased == null ? '' : ' · ' + number(row.minutes_purchased) + ' Min';
+      transactions.push({
+        id: 'payment-' + row.id, createdAt: row.created_at,
+        cells: [day(row.created_at), 'Table Time · Cash At Table' + minutes, null, null],
+      });
+    }
+  }
+  transactions.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   const edit = (key, value) => setProfile(current => ({ ...current, [key]: value }));
   return <div>
     <KioskIcon name="balances" className="kiosk-heading-icon" />
@@ -93,16 +115,26 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab
           {historySection === 'Summary' && <div className="kiosk-readout"><span>Total Visits</span><strong>{number(member.total_visits)}</strong><span>Hours Played</span><strong>{number(data.rewards?.hours ?? member.total_hours_played)}</strong></div>}
         </>}
         {tab === 'Transactions' && <>
-          <div className="kiosk-tabs" aria-label="Reward Credit Transactions">{['All Transactions', 'Rewards', 'Redemptions', 'Adjustments'].map(label => <button type="button" aria-pressed={transactionSection === label} key={label} onClick={() => setTransactionSection(label)}>{label}</button>)}</div>
-          <RecordTable headings={['Date', 'Description', 'Amount', 'Balance']} rows={credits.map(v => ({
-            id: v.id, cells: [day(v.created_at), titleCase(String(v.transaction_type).replace(/_/g, ' ')), v.amount == null ? null : '$' + number(v.amount), v.balance_after == null ? null : '$' + number(v.balance_after)]
-          }))} empty={data.points === null ? 'Credit History Is Unavailable' : 'No Reward Credit Transactions Recorded'} />
+          <div className="kiosk-tabs" aria-label="Transaction Filters">{['All Transactions', 'Rewards', 'Credits', 'Payments'].map(label => <button type="button" aria-pressed={transactionSection === label} key={label} onClick={() => setTransactionSection(label)}>{label}</button>)}</div>
+          <RecordTable headings={['Date', 'Description', 'Amount', 'Balance']} rows={transactions} empty={transactionSection === 'Payments' ? (data.payments == null ? 'Time Payment History Is Unavailable' : 'No Cash-At-Table Time Payments Recorded') : (data.points == null ? 'Credit History Is Unavailable' : 'No Matching Transactions Recorded')} />
         </>}
-        {tab === 'Personal Info' && <form className="kiosk-profile" onSubmit={save}>
-          {['first_name', 'last_name', 'phone', 'email'].map((key, index) => <label key={key}>{['First Name', 'Last Name', 'Mobile Phone', 'Email (Optional)'][index]}<input value={profile[key] || ''} onChange={e => edit(key, e.target.value)} type={key === 'email' ? 'email' : key === 'phone' ? 'tel' : 'text'} required={key !== 'email'} maxLength={key === 'email' ? 200 : 60} autoComplete="off" /></label>)}
+        {tab === 'Personal Info' && <>
+          <div className="kiosk-tabs" aria-label="Personal Info Sections">{['Contact Info', 'Address', 'Preferences', 'Account'].map(label => <button key={label} type="button" aria-pressed={personalSection === label} onClick={() => { setPersonalSection(label); setNotice(''); }}>{label}</button>)}</div>
+          {['Contact Info', 'Address'].includes(personalSection) && <form className="kiosk-profile" onSubmit={save}>
+          {personalSection === 'Contact Info' && ['first_name', 'last_name', 'phone', 'email'].map((key, index) => <label key={key}>{['First Name', 'Last Name', 'Mobile Phone', 'Email (Optional)'][index]}<input value={profile[key] || ''} onChange={e => edit(key, e.target.value)} type={key === 'email' ? 'email' : key === 'phone' ? 'tel' : 'text'} required={key !== 'email'} maxLength={key === 'email' ? 200 : 60} autoComplete="off" /></label>)}
           {['street', 'city', 'state', 'zip'].map((key, index) => <label key={key}>{['Street Address', 'City', 'State', 'ZIP Code'][index]}<input value={profile.address?.[key] || ''} maxLength={key === 'street' ? 200 : key === 'city' ? 100 : key === 'state' ? 32 : 20} onChange={e => edit('address', { ...profile.address, [key]: e.target.value })} autoComplete="off" /></label>)}
           <SatinButton variant="primary" type="submit" disabled={busy} className={busy ? "py-4" : "companion-face face-save py-4"}>{busy ? 'Saving...' : 'Save Personal Info'}</SatinButton>
-        </form>}
+          </form>}
+          {personalSection === 'Preferences' && <RecordTable headings={['Venue Notification', 'Preference']} rows={Object.entries(data.preferences || {}).map(([key, enabled]) => ({
+            id: key, cells: [key === 'sms' ? 'SMS' : titleCase(key.replace(/_/g, ' ')), enabled ? 'On' : 'Off'],
+          }))} empty={data.preferences == null ? 'Venue Notification Preferences Are Unavailable' : 'No Venue Notification Preferences Recorded'} />}
+          {personalSection === 'Account' && <RecordTable headings={['Account Detail', 'Value']} rows={[
+            { id: 'number', cells: ['Member Number', member.member_number] },
+            { id: 'status', cells: ['Membership', member.membership_payment_required ? 'Payment Required' : titleCase(String(member.membership_status || 'Unknown').replace(/_/g, ' '))] },
+            { id: 'since', cells: ['Member Since', day(member.created_at)] },
+            { id: 'expires', cells: ['Expires', day(member.membership_expires)] },
+          ]} />}
+        </>}
       </section>
       {data.unavailable?.length > 0 && <p className="kiosk-message" role="status">Some History Is Unavailable: {data.unavailable.join(', ')}. Please See The Desk For More Details.</p>}
       {notice && <p role="status" className="kiosk-message">{notice}</p>}
