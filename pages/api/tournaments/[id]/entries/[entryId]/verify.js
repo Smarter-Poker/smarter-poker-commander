@@ -38,6 +38,28 @@ const VERIFIABLE_STATUSES = new Set(LIVE_SEAT_STATUSES);
 const ENTRY_SELECT =
   'id, tournament_id, player_id, player_name, table_number, seat_number, current_chips, status, metadata, rebuy_count, addon_taken';
 
+function readIdempotencyKey(req, body) {
+  const fromBody =
+    typeof body?.idempotency_key === 'string' ? body.idempotency_key.trim() : '';
+  const headers = req?.headers && typeof req.headers === 'object' ? req.headers : {};
+  let rawHeader = headers['x-idempotency-key'];
+  if (rawHeader === undefined) {
+    for (const [k, v] of Object.entries(headers)) {
+      if (k.toLowerCase() === 'x-idempotency-key') {
+        rawHeader = v;
+        break;
+      }
+    }
+  }
+  const fromHeader = Array.isArray(rawHeader)
+    ? String(rawHeader[0] || '').trim()
+    : typeof rawHeader === 'string'
+      ? rawHeader.trim()
+      : '';
+  const key = fromBody || fromHeader;
+  return key ? key.slice(0, 160) : null;
+}
+
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -220,12 +242,26 @@ export default async function handler(req, res) {
       }
     }
 
-    // Idempotent fast path: already active and stamped verified_at at this seat.
+    const prevMeta = entry.metadata && typeof entry.metadata === 'object' ? entry.metadata : {};
+    const hasUnverifiedIncomingMove = Boolean(
+      prevMeta.incoming_move &&
+        typeof prevMeta.incoming_move === 'object' &&
+        !prevMeta.incoming_move.verified_at
+    );
+    const hasAbsentFlags = Boolean(
+      prevMeta.absent_marked_at || prevMeta.absent_marked_by || prevMeta.blinded_off
+    );
+    const idempotencyKey = readIdempotencyKey(req, body);
+
+    // Idempotent fast path: already active and stamped verified_at at this seat,
+    // with no pending incoming move or absent/blinded-off flags to clear.
     if (
       entry.status === 'active' &&
-      entry.metadata?.verified_at &&
+      prevMeta.verified_at &&
       Number(entry.table_number) === finalTable &&
-      Number(entry.seat_number) === finalSeat
+      Number(entry.seat_number) === finalSeat &&
+      !hasUnverifiedIncomingMove &&
+      !hasAbsentFlags
     ) {
       return res.status(200).json({
         success: true,
@@ -278,19 +314,28 @@ export default async function handler(req, res) {
       Number(entry.current_chips) > 0
         ? Number(entry.current_chips)
         : Number(tournament.starting_chips || 0);
-    const prevMeta = entry.metadata && typeof entry.metadata === 'object' ? entry.metadata : {};
     const verifiedMethod =
       typeof body.method === 'string' && body.method.trim()
         ? body.method.trim().slice(0, 64)
         : 'dealer_tap';
 
-    const nextMetadata = {
-      ...prevMeta,
-      verified_at: nowIso,
-      verified_by: caller.label,
-      verified_by_staff_id: caller.staffId || null,
-      verified_method: verifiedMethod,
-    };
+    const nextMetadata = { ...prevMeta };
+    delete nextMetadata.absent_marked_at;
+    delete nextMetadata.absent_marked_by;
+    delete nextMetadata.blinded_off;
+
+    nextMetadata.verified_at =
+      entry.status === 'active' && prevMeta.verified_at ? prevMeta.verified_at : nowIso;
+    nextMetadata.verified_by = caller.label;
+    nextMetadata.verified_by_staff_id = caller.staffId || null;
+    nextMetadata.verified_method = verifiedMethod;
+
+    if (hasUnverifiedIncomingMove) {
+      nextMetadata.incoming_move = {
+        ...prevMeta.incoming_move,
+        verified_at: nowIso,
+      };
+    }
 
     const { data: updated, error: updateErr } = await supabase
       .from('commander_tournament_entries')
@@ -345,7 +390,7 @@ export default async function handler(req, res) {
       const { error: auditErr } = await supabase.from('commander_audit_logs').insert({
         venue_id: tournament.venue_id,
         staff_id: caller.staffId || null,
-        actor_type: caller.access === 'device' ? 'device' : 'staff',
+        actor_type: caller.access === 'device' ? 'api' : 'staff',
         actor_name: caller.label,
         action: 'tournament_player_verified',
         action_category: 'tournament',
@@ -357,6 +402,10 @@ export default async function handler(req, res) {
           table_number: finalTable,
           seat_number: finalSeat,
           verified_method: verifiedMethod,
+          actor_access: caller.access,
+          ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+          ...(hasAbsentFlags ? { cleared_absent: true } : {}),
+          ...(hasUnverifiedIncomingMove ? { verified_incoming_move: true } : {}),
         },
       });
       if (auditErr) {
