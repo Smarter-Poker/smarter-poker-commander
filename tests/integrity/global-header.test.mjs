@@ -165,9 +165,9 @@ test('display and TV routes never render the global header while non-display pla
     );
   }
 
+  assert.equal(shouldShow('/commander/kiosk'), false, 'the approved kiosk owns its venue header');
   // Non-display player self-service / phone screens keep the branding-only header.
   for (const route of [
-    '/commander/kiosk',
     '/commander/check-in/[code]',
     '/commander/waitlist/status/[id]',
     '/commander/tournaments/[id]/public',

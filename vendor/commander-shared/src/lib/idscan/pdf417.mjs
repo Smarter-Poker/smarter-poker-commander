@@ -69,18 +69,39 @@ export async function decodePdf417(source) {
     const det = await getDetector();
     if (!det) return decodeWithFallback(source);
 
+    let nativeError = null;
     try {
         const results = await det.detect(source);
-        if (!results || !results.length) return { ok: false, reason: 'not-found' };
-        // Longest wins: a licence barcode is hundreds of bytes, and anything
-        // shorter that happens to decode is not the record we want.
-        const best = results.reduce((a, b) => ((b.rawValue || '').length > (a.rawValue || '').length ? b : a));
-        const value = best.rawValue || '';
-        if (!value) return { ok: false, reason: 'not-found' };
-        return { ok: true, value };
+        if (Array.isArray(results) && results.length) {
+            // Longest wins: a licence barcode is hundreds of bytes, and anything
+            // shorter that happens to decode is not the record we want.
+            const best = results.reduce((a, b) => {
+                const al = (a && typeof a.rawValue === 'string') ? a.rawValue.length : 0;
+                const bl = (b && typeof b.rawValue === 'string') ? b.rawValue.length : 0;
+                return bl > al ? b : a;
+            }, null);
+            const value = (best && typeof best.rawValue === 'string') ? best.rawValue : '';
+            if (value.trim()) return { ok: true, value };
+        }
     } catch (err) {
-        return { ok: false, reason: 'decode-failed', error: String((err && err.message) || err) };
+        nativeError = err;
     }
+
+    // Native BarcodeDetector (e.g. macOS Vision in Chrome) often returns []
+    // or empty values on glossy or low-DPI PDF417 cards that ZXing WASM with
+    // tryHarder decodes cleanly. Try the registered fallback before giving up.
+    if (hasPdf417Fallback()) {
+        const fallback = await decodeWithFallback(source);
+        if (fallback.ok) return fallback;
+        if (!nativeError) {
+            return { ok: false, reason: fallback.reason === 'unsupported' ? 'not-found' : fallback.reason };
+        }
+    }
+
+    if (nativeError) {
+        return { ok: false, reason: 'decode-failed', error: String((nativeError && nativeError.message) || nativeError) };
+    }
+    return { ok: false, reason: 'not-found' };
 }
 
 /**

@@ -50,7 +50,11 @@ import {
 import { decodePdf417FromCandidates } from '../../../lib/idscan/pdf417.mjs';
 import { parseAamva, ageOn, isExpired } from '../../../lib/idscan/aamva.mjs';
 import { readLicenceFace, hasFaceReader } from '../../../lib/idscan/licenceFace.mjs';
-import { encodeEphemeralIdCrop, encodeIdPortraitPhoto } from '../../../lib/idscan/ephemeralIdImage.mjs';
+import {
+    encodeEphemeralIdCrop,
+    encodeEphemeralIdCanvas,
+    encodeIdPortraitPhoto,
+} from '../../../lib/idscan/ephemeralIdImage.mjs';
 
 const LIVE_DETECT_DIM = 384;
 const DETECT_INTERVAL_MS = 120;
@@ -105,6 +109,43 @@ function buildRotated180Canvas(sourceCanvas) {
     ctx.rotate(Math.PI);
     ctx.drawImage(sourceCanvas, 0, 0);
     return rotated;
+}
+
+function encodeFrontCapture(front, rotated180) {
+    if (!front) return { frontImg: null, portraitPhotoUrl: null };
+    if (!rotated180 || typeof document === 'undefined') {
+        return {
+            frontImg: encodeEphemeralIdCrop(front),
+            portraitPhotoUrl: encodeIdPortraitPhoto(front),
+        };
+    }
+    let srcCanvas = null;
+    let rotatedCanvas = null;
+    let rgbaCopy = null;
+    try {
+        srcCanvas = document.createElement('canvas');
+        srcCanvas.width = front.width;
+        srcCanvas.height = front.height;
+        const srcCtx = srcCanvas.getContext('2d');
+        rgbaCopy = new Uint8ClampedArray(front.data);
+        srcCtx.putImageData(new ImageData(rgbaCopy, front.width, front.height), 0, 0);
+        wipe(rgbaCopy);
+        rgbaCopy = null;
+        rotatedCanvas = buildRotated180Canvas(srcCanvas);
+        return {
+            frontImg: encodeEphemeralIdCanvas(rotatedCanvas),
+            portraitPhotoUrl: encodeIdPortraitPhoto(rotatedCanvas),
+        };
+    } catch (_err) {
+        return {
+            frontImg: encodeEphemeralIdCrop(front),
+            portraitPhotoUrl: encodeIdPortraitPhoto(front),
+        };
+    } finally {
+        wipe(rgbaCopy);
+        collapseCanvas(rotatedCanvas);
+        collapseCanvas(srcCanvas);
+    }
 }
 
 function withTimeout(promise, ms) {
@@ -169,6 +210,7 @@ export default function IdCaptureModal({
     // The only places raw pixels live. Both are wiped on every exit path.
     const cropRef = useRef(null);       // { data, width, height } current side
     const frontCropRef = useRef(null);  // front side, kept until finish or cancel
+    const frontOrientationRef = useRef('upright'); // 'upright' | 'rotated180'
 
     if (!clientRef.current && typeof window !== 'undefined' && isOpen) {
         clientRef.current = createScanClient();
@@ -195,6 +237,7 @@ export default function IdCaptureModal({
         // The front is kept only for fallback face OCR and private club DB
         // handoff on finish, and obeys the exact same zero-fill wipe rule.
         if (frontCropRef.current) { wipe(frontCropRef.current.data); frontCropRef.current = null; }
+        frontOrientationRef.current = 'upright';
         smoothQuadRef.current = null;
         lastQuadRef.current = null;
         collapseCanvas(previewRef.current);
@@ -550,14 +593,19 @@ export default function IdCaptureModal({
             const attempt = (async () => {
                 const first = await readLicenceFace(canvas);
                 if (!mountedRef.current || sessionTokenRef.current !== token) return null;
-                if (first && first.ok) return first;
+                if (first && first.ok) return { read: first, orientation: 'upright' };
                 const flipped = await readLicenceFace(rotated);
                 if (!mountedRef.current || sessionTokenRef.current !== token) return null;
-                return flipped;
+                if (flipped && flipped.ok) return { read: flipped, orientation: 'rotated180' };
+                return { read: flipped, orientation: 'upright' };
             })();
 
-            const read = await withTimeout(attempt, FACE_READ_TIMEOUT_MS);
+            const outcome = await withTimeout(attempt, FACE_READ_TIMEOUT_MS);
             if (!mountedRef.current || sessionTokenRef.current !== token) return null;
+            const read = outcome && outcome.read ? outcome.read : null;
+            if (read && read.ok) {
+                frontOrientationRef.current = outcome.orientation === 'rotated180' ? 'rotated180' : 'upright';
+            }
             return read && read.ok ? read : null;
         } catch (_err) {
             // The barcode already failed; this failing too just means the
@@ -737,6 +785,7 @@ export default function IdCaptureModal({
         if (side === 'front' && frontCropRef.current) {
             wipe(frontCropRef.current.data);
             frontCropRef.current = null;
+            frontOrientationRef.current = 'upright';
         }
         collapseCanvas(previewRef.current);
         setParsed(null);
@@ -762,6 +811,7 @@ export default function IdCaptureModal({
             wipe(cropRef.current.data);
             cropRef.current = null;
         }
+        frontOrientationRef.current = 'upright';
         collapseCanvas(previewRef.current);
         setParsed(null);
         setDecodeState(null);
@@ -772,9 +822,11 @@ export default function IdCaptureModal({
 
     const finish = useCallback(() => {
         const front = frontCropRef.current;
-        const frontImg = front ? encodeEphemeralIdCrop(front) : null;
+        const { frontImg, portraitPhotoUrl } = encodeFrontCapture(
+            front,
+            frontOrientationRef.current === 'rotated180',
+        );
         const backImg = cropRef.current ? encodeEphemeralIdCrop(cropRef.current) : null;
-        const portraitPhotoUrl = front ? encodeIdPortraitPhoto(front) : null;
         destroyImages();
         stopCamera();
         const idImages = (frontImg || backImg)

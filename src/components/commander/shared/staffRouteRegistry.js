@@ -158,7 +158,7 @@ export const LEGACY_POPUPS = [
   { id: 'page-displays-announcements', file: 'pages/commander/displays/announcements.js', count: 1 },
   { id: 'page-floor-calls', file: 'pages/commander/floor-calls.js', count: 2 },
   { id: 'page-index', file: 'pages/commander/index.js', count: 1 },
-  { id: 'page-kiosk', file: 'pages/commander/kiosk.js', count: 2 },
+  { id: 'page-kiosk', file: 'pages/commander/kiosk.js', count: 1 },
   { id: 'page-notifications', file: 'pages/commander/notifications.js', count: 2 },
   { id: 'page-player-table-number', file: 'pages/commander/player/[tableNumber].js', count: 3 },
   { id: 'page-poker-room', file: 'pages/commander/poker-room.js', count: 1 },
