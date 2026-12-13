@@ -1,4 +1,13 @@
-export { shouldPreserveTvDocument, markTvUpdatePending } from './versionSkew';
+export { shouldPreserveTvDocument } from './versionSkew';
+
+// TV diagnostics stay in the TV bundle rather than every staff page.
+export function markTvUpdatePending(win) {
+  if (!win) return;
+  const telemetry = win.__commanderTvTelemetry ||= {};
+  telemetry.update_pending = true;
+}
+
+
 
 /** Native UA is available before the injected bridge flag on the first frame. */
 export function isNativeTvKiosk(win) {

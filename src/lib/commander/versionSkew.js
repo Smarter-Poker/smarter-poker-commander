@@ -26,26 +26,17 @@ import {
  */
 function shouldDeferBrowserFullscreenReload(doc, win) {
   if (!doc || !win) return false;
-  const ua = String(win.navigator?.userAgent || '');
+  const ua = win.navigator?.userAgent || '';
   if (win.__COMMANDER_NATIVE_TV_KIOSK__ === true || /CommanderTvKiosk\//i.test(ua)) return false;
   const browserFullscreen = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement || doc.mozFullScreenElement || doc.msFullscreenElement);
   try {
-    if (win.navigator?.standalone || win.matchMedia?.('(display-mode: standalone)')?.matches) return false;
-    if (!browserFullscreen && win.matchMedia?.('(display-mode: fullscreen)')?.matches) return false;
+    const installedMode = '(display-mode: standalone)' + (browserFullscreen ? '' : ', (display-mode: fullscreen)');
+    if (win.navigator?.standalone || win.matchMedia?.(installedMode)?.matches) return false;
   } catch { /* Restricted display-mode API: retain browser checks. */ }
-  return browserFullscreen || Boolean(doc.querySelector?.('[data-tv-stage-viewport]') && /Silk\/|\bAFT[A-Z0-9]+\b|FireTV|Fire TV/i.test(ua));
+  return browserFullscreen || Boolean(doc.querySelector?.('[data-tv-stage-viewport]') && /Silk\/|\bAFT[A-Z0-9]+\b|Fire ?TV/i.test(ua));
 }
 
 export { shouldDeferBrowserFullscreenReload as shouldPreserveTvDocument };
-
-export function markTvUpdatePending(win, version = '') {
-  if (!win) return;
-  win.__commanderTvTelemetry = {
-    ...(win.__commanderTvTelemetry || {}),
-    update_pending: true,
-    ...(version ? { pending_version: version } : {}),
-  };
-}
 
 export {
   VERSION_HEADER,
@@ -69,10 +60,7 @@ export function installVersionSkewRecovery({ currentVersion, pollIntervalMs = 5 
   if (typeof window === 'undefined') return () => {};
 
   const attemptReload = () => {
-    if (shouldDeferBrowserFullscreenReload(document, window)) {
-      markTvUpdatePending(window);
-      return false;
-    }
+    if (shouldDeferBrowserFullscreenReload(document, window)) return false;
     return triggerSafeReload(window.sessionStorage, () => window.location.reload());
   };
 

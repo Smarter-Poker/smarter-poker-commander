@@ -279,7 +279,7 @@ export function useTvAutoReload({ pollMs = TV_VERSION_POLL_MS, healthPath = COMM
       // Preserve Silk's document even after fullscreen loss. Native and
       // standalone kiosks remain eligible for automatic release refresh.
       if (shouldDeferBrowserFullscreenReload(document, window) || shouldPreserveTvDocument(document, window)) {
-        markTvUpdatePending(window, pending);
+        markTvUpdatePending(window);
         return;
       }
       // Never interrupt an active emergency alert, even past the max defer cap.

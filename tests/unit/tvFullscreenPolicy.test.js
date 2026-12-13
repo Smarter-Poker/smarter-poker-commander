@@ -14,13 +14,16 @@ describe('TV document lifetime preserves browser fullscreen', () => {
     expect(shouldPreserveTvDocument(stage,{__COMMANDER_NATIVE_TV_KIOSK__:true})).toBe(false);
     expect(shouldPreserveTvDocument(stage,{navigator:{standalone:true}})).toBe(false);
     expect(shouldPreserveTvDocument(stage,{matchMedia:()=>({matches:true})})).toBe(false);
+    const fullscreenMode = {matchMedia: query => ({matches: query.includes('(display-mode: fullscreen)')})};
+    expect(shouldPreserveTvDocument(stage,fullscreenMode)).toBe(false);
+    expect(shouldPreserveTvDocument({...stage,fullscreenElement:{}},fullscreenMode)).toBe(true);
     expect(shouldPreserveTvDocument(stage,{})).toBe(false);
     expect(shouldPreserveTvDocument({querySelector:()=>null},{navigator:{userAgent:'Silk/112'}})).toBe(false);
   });
   it('records a pending update without losing unrelated telemetry', () => {
     const win={__commanderTvTelemetry:{viewport_w:960,is_fullscreen:true}};
-    markTvUpdatePending(win,'12345678');
-    expect(win.__commanderTvTelemetry).toEqual({viewport_w:960,is_fullscreen:true,update_pending:true,pending_version:'12345678'});
+    markTvUpdatePending(win);
+    expect(win.__commanderTvTelemetry).toEqual({viewport_w:960,is_fullscreen:true,update_pending:true});
   });
 });
 
