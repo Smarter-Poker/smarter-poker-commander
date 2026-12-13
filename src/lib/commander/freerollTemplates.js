@@ -314,14 +314,17 @@ function isPlainObject(v) {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 }
 
+const FORBIDDEN_MERGE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 export function deepMergeSettings(base, patch) {
   if (!isPlainObject(patch)) return base;
   const out = { ...base };
   for (const [k, v] of Object.entries(patch)) {
-    if (v === undefined) continue;
-    if (isPlainObject(v) && isPlainObject(base[k])) {
+    if (FORBIDDEN_MERGE_KEYS.has(k) || v === undefined) continue;
+    const hasOwnBase = Object.prototype.hasOwnProperty.call(base, k);
+    if (hasOwnBase && isPlainObject(v) && isPlainObject(base[k])) {
       out[k] = deepMergeSettings(base[k], v);
-    } else {
+    } else if (hasOwnBase) {
       out[k] = v;
     }
   }

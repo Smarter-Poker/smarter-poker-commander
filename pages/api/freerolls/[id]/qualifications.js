@@ -97,12 +97,14 @@ export default async function handler(req, res) {
   }
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 async function handlePatch(req, res, freerollId, freerollRow) {
   const { qualification_id, action, is_alternate, starting_chips, bonus_chips, tier_label, notes } = req.body || {};
-  if (!qualification_id) {
+  if (!qualification_id || typeof qualification_id !== 'string' || !UUID_RE.test(qualification_id)) {
     return res.status(400).json({
       success: false,
-      error: { code: 'MISSING_FIELDS', message: 'qualification_id Required' },
+      error: { code: 'INVALID_ID', message: 'Valid qualification_id UUID Required' },
     });
   }
 
@@ -264,6 +266,36 @@ async function upsertQualification(req, res, freerollId) {
     }
     if (!Number.isFinite(parsedPoints) || parsedPoints < 0 || parsedPoints > 10000000) {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Points Earned Is Out Of Range' } });
+    }
+    if (starting_chips !== undefined && starting_chips !== null && starting_chips !== '') {
+      const sc = Number(starting_chips);
+      if (!Number.isFinite(sc) || sc < 0 || sc > 10000000) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid Starting Chips' } });
+      }
+    }
+    if (bonus_chips !== undefined && bonus_chips !== null && bonus_chips !== '') {
+      const bc = Number(bonus_chips);
+      if (!Number.isFinite(bc) || bc < 0 || bc > 10000000) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid Bonus Chips' } });
+      }
+    }
+    if (seat_priority !== undefined && seat_priority !== null && seat_priority !== '') {
+      const sp = Number(seat_priority);
+      if (!Number.isFinite(sp) || sp < 1 || sp > 100000) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid Seat Priority' } });
+      }
+    }
+    if (player_name && String(player_name).length > 120) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Player Name Is Too Long' } });
+    }
+    if (custom_value && String(custom_value).length > 200) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Custom Value Is Too Long' } });
+    }
+    if (tier_label && String(tier_label).length > 60) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Tier Label Is Too Long' } });
+    }
+    if (notes && String(notes).length > 500) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Notes Are Too Long' } });
     }
 
     const evaluated = evaluateQualification(freeroll, {

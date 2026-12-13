@@ -27,6 +27,8 @@ import {
   evaluateQualification,
   computePayoutBreakdown,
   computeNextScheduledLocal,
+  deepMergeSettings,
+  buildDefaultFreerollSettings,
 } from '../../src/lib/commander/freerollTemplates';
 import { qualificationReason, rosterStatus, playerStackSummary } from '../../src/lib/commander/freerollRoster';
 import { freerollFieldError } from '../../pages/api/freerolls/index';
@@ -282,10 +284,29 @@ describe('Single Freeroll API & 1-Click Tournament Launch', () => {
     expect(res.statusCode).toBe(201);
     expect(res.body.data.tournament_id).toBe('t-launched-1');
     expect(apiState.inserts[0].table).toBe('commander_tournaments');
+    expect(apiState.inserts[0].v.tournament_type).toBe('freezeout');
     expect(apiState.inserts[0].v.buyin_amount).toBe(0);
     expect(apiState.inserts[0].v.buyin_fee).toBe(0);
     expect(apiState.inserts[0].v.guaranteed_pool).toBe(2500);
     expect(apiState.updates[0].table).toBe('commander_freerolls');
     expect(apiState.updates[0].v.settings.linked_tournament_id).toBe('t-launched-1');
+  });
+
+  it('rejects negative/out-of-bounds financial or chip settings on tournament launch and blocks prototype pollution in deepMergeSettings', async () => {
+    apiState.freeroll = {
+      ...apiState.freeroll,
+      settings: { stack_config: { base_chips: -500 }, tournament_config: { bounty_amount: -10 } },
+    };
+    const badRes = mockRes();
+    await launchTournamentHandler({ method: 'POST', query: { id: 'fr-1' }, body: {} }, badRes);
+    expect(badRes.statusCode).toBe(400);
+    expect(apiState.inserts).toHaveLength(0);
+
+    const pollutedPayload = JSON.parse('{"__proto__":{"polluted":true},"constructor":{"prototype":{"polluted2":true}},"funding_source":"house_budget","unknown_key":"drop"}');
+    const merged = deepMergeSettings(buildDefaultFreerollSettings(), pollutedPayload);
+    expect(({}).polluted).toBeUndefined();
+    expect(merged.polluted).toBeUndefined();
+    expect(merged.unknown_key).toBeUndefined();
+    expect(merged.funding_source).toBe('house_budget');
   });
 });
