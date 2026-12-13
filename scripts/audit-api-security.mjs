@@ -44,6 +44,7 @@ const AUTH_GUARD_PATTERNS = [
   { name: 'guardOwnerStaff', re: /\bguardOwnerStaff\s*\(/ },
   { name: 'guardUser', re: /\bguardUser\s*\(/ },
   { name: 'resolveTableTabletCaller', re: /\bresolveTableTabletCaller\s*\(/ },
+  { name: 'resolveFloorCaller', re: /\bresolveFloorCaller\s*\(/ },
   { name: 'requireAuth', re: /\brequireAuth\s*\(/ },
   { name: 'requireStaff', re: /\brequireStaff\s*\(/ },
   { name: 'requireManager', re: /\brequireManager\s*\(/ },

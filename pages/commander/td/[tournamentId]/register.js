@@ -681,7 +681,12 @@ export default function TDRegisterPlayer() {
                 qrCode: result.qrCode || result.memberNumber || result.entryId || '',
                 registeredAt: result.registeredAt || new Date().toISOString(),
             });
-            const printRes = await autoPrintReceipt(slip);
+            const printRes = await autoPrintReceipt({
+                ...slip,
+                role: 'tournament',
+                receiptKind: 'seat_ticket',
+                playerName: result.playerName || '',
+            });
             if (printRes?.printed) {
                 setLastResult(prev => (prev ? { ...prev, seatTicketPrinted: true } : prev));
                 if (!silent) {
@@ -926,6 +931,8 @@ export default function TDRegisterPlayer() {
                         html,
                         thermalReceipts,
                         title: `Buy-In Receipts (${resData.converted.length})`,
+                        role: 'tournament',
+                        receiptKind: 'buyin',
                     });
                 }
             }

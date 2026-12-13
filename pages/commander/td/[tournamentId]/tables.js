@@ -404,14 +404,28 @@ export default function TDTablesMap() {
     // paired on this terminal; otherwise fall through to the Print Station queue
     // (which auto-prints with zero clicks) without popping up a dialog on floor tablets.
     try {
-      const { isSilentAutoPrintEnabled, printReceiptsDirect } = await import('../../../../src/lib/commander/escposPrinter');
-      if (isSilentAutoPrintEnabled()) {
+      const escposMod = await import('../../../../src/lib/commander/escposPrinter');
+      if (escposMod.isSilentAutoPrintEnabled()) {
         const thermalReceipts = buildThermalReceiptsForJob(
           { job_type: 'seat_change', payload: { receipts } },
           { title }
         );
-        const direct = await printReceiptsDirect(thermalReceipts);
-        if (direct?.printed) return true;
+        const direct = await escposMod.printReceiptsDirect(thermalReceipts, { role: 'floor' });
+        if (direct?.printed) {
+          if (Object.prototype.hasOwnProperty.call(escposMod, 'recordPrintAudit') && typeof escposMod.recordPrintAudit === 'function') {
+            escposMod.recordPrintAudit({
+              kind: 'seat_change',
+              title: title || 'Seat Change Cards',
+              playerName: receipts.length === 1 ? (receipts[0]?.player_name || '') : `${receipts.length} Moves`,
+              printerName: direct.printer?.name || 'Star TSP100III',
+              host: direct.printer?.host || '',
+              transport: direct.transport || 'lan',
+              ok: true,
+              receiptPayload: thermalReceipts[0] || null,
+            });
+          }
+          return true;
+        }
       }
     } catch { /* fall through to Print Station queue */ }
 

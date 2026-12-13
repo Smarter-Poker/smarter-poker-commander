@@ -178,11 +178,14 @@
 }
 .smarterdesign :is(select, option) { color-scheme: dark; }
 @media (prefers-reduced-motion: reduce) {
+  /* Clock tickers have their own motion control. Their responsive text must
+     settle without the design system's shortened default transition. */
+  [data-clock-ticker] { --sd-reduced-motion-transition-duration: 0s; }
   .smarterdesign *, .smarterdesign *::before, .smarterdesign *::after,
   .bankroll-modal *, .bankroll-modal *::before, .bankroll-modal *::after {
     animation-duration: .01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: .01ms !important;
+    transition-duration: var(--sd-reduced-motion-transition-duration, .01ms) !important;
     scroll-behavior: auto !important;
   }
 }
