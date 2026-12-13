@@ -166,6 +166,9 @@ export default async function handler(req, res) {
               lan_ip: body.lan_ip,
               wifi_rssi: body.wifi_rssi,
               native_app_version: body.native_app_version,
+              hdmi_connected: body.hdmi_connected,
+              render_crashes: body.render_crashes,
+              clock_drift_ms: body.clock_drift_ms,
           }, now);
           const impressionDelta = sanitizeSlideImpressions(body.slide_impressions);
 

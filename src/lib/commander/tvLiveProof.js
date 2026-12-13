@@ -9,6 +9,7 @@
  */
 
 export const MAX_PROOF_BYTES = 1400;
+export const MAX_PROOF_THUMBNAIL_CHARS = 32_768;
 export const MAX_PROOF_VISIBLE_ITEMS = 6;
 export const UPTIME_RING_BUCKETS = 48; // 48 x 3.5h buckets = 7 full days (168h)
 export const UPTIME_BUCKET_MS = 3.5 * 60 * 60 * 1000;
@@ -23,6 +24,7 @@ export const DEGRADED_REASONS = Object.freeze({
 
 const VIEWPORT_RE = /^\d{2,5}x\d{2,5}$/;
 const PII_REDACT_RE = /(\S+@\S+\.\S+|\+?\d[\d\s().-]{6,}\d)/g;
+const SAFE_JPEG_DATA_URL_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
 
 function cleanShortText(raw, maxLen = 80) {
   if (typeof raw !== 'string') return '';
@@ -119,6 +121,11 @@ export function sanitizeLiveProofPayload(raw, nowIso = new Date().toISOString())
     if (Number.isFinite(ms)) capturedAt = new Date(ms).toISOString();
   }
 
+  const rawThumb = typeof raw.thumbnail_data_url === 'string' ? raw.thumbnail_data_url.trim() : '';
+  const thumbnailDataUrl = rawThumb && rawThumb.length <= MAX_PROOF_THUMBNAIL_CHARS && SAFE_JPEG_DATA_URL_RE.test(rawThumb)
+    ? rawThumb
+    : '';
+
   const proof = {
     screen: screen || 'unknown',
     title: title || screen || 'Room TV Display',
@@ -135,6 +142,9 @@ export function sanitizeLiveProofPayload(raw, nowIso = new Date().toISOString())
   }
   if (JSON.stringify(proof).length > MAX_PROOF_BYTES) {
     return { ok: false, proof: null, error: 'Live Proof Snapshot Exceeds Size Limit' };
+  }
+  if (thumbnailDataUrl) {
+    proof.thumbnail_data_url = thumbnailDataUrl;
   }
 
   return { ok: true, proof, error: '' };
@@ -261,6 +271,16 @@ export function collectClientLiveProof({
     screen || win.location?.pathname || 'tv',
     64
   );
+  let nativeThumb = '';
+  try {
+    if (win.CommanderNativeKiosk && typeof win.CommanderNativeKiosk.captureThumbnailBase64 === 'function') {
+      const captured = win.CommanderNativeKiosk.captureThumbnailBase64(320, 58);
+      if (typeof captured === 'string' && captured.startsWith('data:image/jpeg;base64,')) {
+        nativeThumb = captured;
+      }
+    }
+  } catch { /* low-RAM stick falls back cleanly to DOM metadata */ }
+
   const sanitized = sanitizeLiveProofPayload({
     screen: resolvedScreen,
     title: resolvedTitle,
@@ -270,6 +290,7 @@ export function collectClientLiveProof({
     visible_items: visibleItems,
     captured_at: new Date().toISOString(),
     degraded_reason: degradedReason,
+    ...(nativeThumb ? { thumbnail_data_url: nativeThumb } : {}),
   });
   return sanitized.ok ? sanitized.proof : null;
 }

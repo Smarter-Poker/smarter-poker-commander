@@ -2,11 +2,15 @@ package poker.smarter.commandertv;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.hardware.display.DisplayManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.Uri;
@@ -17,6 +21,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.util.Base64;
+import android.view.Display;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
@@ -25,6 +31,7 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -32,14 +39,18 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import java.io.ByteArrayOutputStream;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.util.Enumeration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * First-party Smarter.Poker Club Commander Kiosk Activity for Amazon Fire TV
- * Stick and Android TV wall displays.
+ * Stick and Android TV wall displays (v1.3.0).
  *
  * Guarantees:
  *  - Zero browser chrome / zero address bar (true immersive sticky fullscreen)
@@ -47,8 +58,11 @@ import java.util.Enumeration;
  *  - Auto-unlocks audio/PA playback without requiring a remote press
  *  - Injects window.__COMMANDER_NATIVE_TV_KIOSK__ = true so Commander skips
  *    redundant browser-fullscreen prompts and enables low-RAM Fire TV mode
- *  - Persists paired TV credentials across power cycles and auto-recovers
- *    quietly on Wi-Fi drops without ever showing an Android error page
+ *  - Auto-recovers from Chromium WebView renderer OOM crashes (onRenderProcessGone)
+ *    by cleanly recreating and reloading the WebView without ever stalling white
+ *  - Reports live LAN IP, Wi-Fi RSSI, HDMI display power state (hdmi_connected),
+ *    and on-demand scaled JPEG frame captures (captureThumbnailBase64)
+ *  - Persists paired TV credentials and launch URL across power cycles
  *  - Shields accidental Back button clicks (5 quick presses exits for service)
  */
 public class KioskActivity extends Activity {
@@ -56,9 +70,12 @@ public class KioskActivity extends Activity {
     private static final String DEFAULT_START_URL = "https://commander.smarter.poker/tv";
     private static final String PREFS_NAME = "commander_kiosk_prefs";
     private static final String PREF_LAUNCH_URL = "persisted_commander_url";
-    private static final String NATIVE_APP_VERSION = "1.2.1";
+    private static final String NATIVE_APP_VERSION = "1.3.0";
+    private static final String ACTION_HDMI_AUDIO_PLUG = "android.media.action.HDMI_AUDIO_PLUG";
+    private static final String EXTRA_AUDIO_PLUG_STATE = "android.media.extra.AUDIO_PLUG_STATE";
     private static final long INITIAL_RETRY_DELAY_MS = 5000L;
     private static final long MAX_RETRY_DELAY_MS = 30000L;
+    private static final int MAX_THUMBNAIL_BASE64_CHARS = 30000;
     private static final String NATIVE_KIOSK_JS =
             "try{window.__COMMANDER_NATIVE_TV_KIOSK__=true;"
                     + "document.documentElement.dataset.tvFullscreenState='fullscreen';"
@@ -73,14 +90,19 @@ public class KioskActivity extends Activity {
                     + "<p>Waiting for room Wi-Fi connectivity. Your wall display will resume automatically.</p>"
                     + "</div></body></html>";
 
+    private FrameLayout rootContainer;
     private WebView webView;
     private PowerManager.WakeLock wakeLock;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
+    private BroadcastReceiver hdmiReceiver;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private String lastTargetUrl = DEFAULT_START_URL;
     private long retryDelayMs = INITIAL_RETRY_DELAY_MS;
     private boolean showingOfflineRecovery = false;
+    private boolean closedHoursDimmed = false;
+    private volatile Boolean hdmiPlugConnected = null;
+    private volatile int renderCrashCount = 0;
     private int backTapCount = 0;
     private long lastBackTapMs = 0L;
 
@@ -93,7 +115,6 @@ public class KioskActivity extends Activity {
         }
     };
 
-    @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -106,17 +127,47 @@ public class KioskActivity extends Activity {
                         | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
         );
 
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#040D18"));
+        rootContainer = new FrameLayout(this);
+        rootContainer.setBackgroundColor(Color.parseColor("#040D18"));
+        setContentView(rootContainer);
 
-        webView = new WebView(this);
-        webView.setBackgroundColor(Color.parseColor("#040D18"));
-        webView.setVerticalScrollBarEnabled(false);
-        webView.setHorizontalScrollBarEnabled(false);
-        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        webView.setKeepScreenOn(true);
+        createAndAttachWebView();
+        installImmersiveRelockListeners();
+        applyImmersiveMode();
+        registerNetworkRecoveryCallback();
+        registerHdmiReceiver();
 
-        WebSettings settings = webView.getSettings();
+        String launchUrl = resolveAndPersistLaunchUrl(getIntent());
+        if (launchUrl != null) {
+            lastTargetUrl = launchUrl;
+        }
+        if (webView != null) {
+            webView.loadUrl(lastTargetUrl);
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void createAndAttachWebView() {
+        if (rootContainer == null || isFinishing()) return;
+        if (webView != null) {
+            try {
+                rootContainer.removeView(webView);
+                webView.stopLoading();
+                webView.destroy();
+            } catch (Throwable ignored) {
+                // Best-effort cleanup of crashed or old WebView instance.
+            }
+            webView = null;
+        }
+
+        WebView view = new WebView(this);
+        view.setBackgroundColor(Color.parseColor("#040D18"));
+        view.setVerticalScrollBarEnabled(false);
+        view.setHorizontalScrollBarEnabled(false);
+        view.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        view.setKeepScreenOn(!closedHoursDimmed);
+
+        WebSettings settings = view.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
@@ -130,53 +181,53 @@ public class KioskActivity extends Activity {
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setUserAgentString(settings.getUserAgentString() + " CommanderTvKiosk/" + NATIVE_APP_VERSION);
-        webView.addJavascriptInterface(new NativeKioskBridge(), "CommanderNativeKiosk");
+        view.addJavascriptInterface(new NativeKioskBridge(), "CommanderNativeKiosk");
 
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            cookies.setAcceptThirdPartyCookies(webView, false);
+            cookies.setAcceptThirdPartyCookies(view, false);
         }
 
-        webView.setWebChromeClient(new WebChromeClient());
-        webView.setWebViewClient(new WebViewClient() {
+        view.setWebChromeClient(new WebChromeClient());
+        view.setWebViewClient(new WebViewClient() {
             @Override
-            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
                 Uri uri = request != null ? request.getUrl() : null;
                 return !isAllowedHost(uri);
             }
 
             @SuppressWarnings("deprecation")
             @Override
-            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+            public boolean shouldOverrideUrlLoading(WebView v, String url) {
                 return !isAllowedHost(url != null ? Uri.parse(url) : null);
             }
 
             @Override
-            public void onPageStarted(WebView view, String url, Bitmap favicon) {
-                super.onPageStarted(view, url, favicon);
+            public void onPageStarted(WebView v, String url, Bitmap favicon) {
+                super.onPageStarted(v, url, favicon);
                 if (url != null && url.startsWith("https://")) {
                     lastTargetUrl = url;
                 }
-                injectKioskFlag(view);
+                injectKioskFlag(v);
             }
 
             @Override
-            public void onPageFinished(WebView view, String url) {
-                super.onPageFinished(view, url);
+            public void onPageFinished(WebView v, String url) {
+                super.onPageFinished(v, url);
                 if (url != null && url.startsWith("https://")) {
                     showingOfflineRecovery = false;
                     retryDelayMs = INITIAL_RETRY_DELAY_MS;
                     mainHandler.removeCallbacks(retryLoadRunnable);
                 }
-                injectKioskFlag(view);
+                injectKioskFlag(v);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                     CookieManager.getInstance().flush();
                 }
             }
 
             @Override
-            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+            public void onReceivedError(WebView v, WebResourceRequest request, WebResourceError error) {
                 if (request != null && request.isForMainFrame()) {
                     showOfflineRecoveryAndRetry();
                 }
@@ -184,32 +235,42 @@ public class KioskActivity extends Activity {
 
             @SuppressWarnings("deprecation")
             @Override
-            public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+            public void onReceivedError(WebView v, int errorCode, String description, String failingUrl) {
                 // On API 22 (Fire OS 5), the 4-arg callback fires for subresources too;
                 // only enter offline recovery when the main page URL itself failed.
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-                    String currentUrl = view != null ? view.getUrl() : null;
+                    String currentUrl = v != null ? v.getUrl() : null;
                     if (failingUrl != null && (failingUrl.equals(currentUrl) || failingUrl.equals(lastTargetUrl))) {
                         showOfflineRecoveryAndRetry();
                     }
                 }
             }
+
+            @Override
+            public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
+                // Auto-recover from Chromium renderer OOM crashes on 24/7 low-RAM Fire TV Sticks
+                // instead of leaving a permanently blank white screen on the wall.
+                renderCrashCount = Math.min(999, renderCrashCount + 1);
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing()) return;
+                        createAndAttachWebView();
+                        applyImmersiveMode();
+                        if (webView != null) {
+                            webView.loadUrl(lastTargetUrl);
+                        }
+                    }
+                });
+                return true;
+            }
         });
 
-        root.addView(webView, new FrameLayout.LayoutParams(
+        webView = view;
+        rootContainer.addView(webView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
         ));
-        setContentView(root);
-        installImmersiveRelockListeners();
-        applyImmersiveMode();
-        registerNetworkRecoveryCallback();
-
-        String launchUrl = resolveAndPersistLaunchUrl(getIntent());
-        if (launchUrl != null) {
-            lastTargetUrl = launchUrl;
-        }
-        webView.loadUrl(lastTargetUrl);
     }
 
     @Override
@@ -248,6 +309,70 @@ public class KioskActivity extends Activity {
         return lower.equals("commander.smarter.poker")
                 || lower.equals("smarter.poker")
                 || lower.endsWith(".smarter.poker");
+    }
+
+    private void registerHdmiReceiver() {
+        try {
+            hdmiReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (intent == null) return;
+                    if (ACTION_HDMI_AUDIO_PLUG.equals(intent.getAction())) {
+                        int state = intent.getIntExtra(EXTRA_AUDIO_PLUG_STATE, -1);
+                        if (state == 0 || state == 1) {
+                            hdmiPlugConnected = (state == 1);
+                        }
+                    }
+                }
+            };
+            IntentFilter filter = new IntentFilter(ACTION_HDMI_AUDIO_PLUG);
+            Intent sticky;
+            if (Build.VERSION.SDK_INT >= 33) {
+                sticky = registerReceiver(hdmiReceiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                sticky = registerReceiver(hdmiReceiver, filter);
+            }
+            if (sticky != null) {
+                int state = sticky.getIntExtra(EXTRA_AUDIO_PLUG_STATE, -1);
+                if (state == 0 || state == 1) {
+                    hdmiPlugConnected = (state == 1);
+                }
+            }
+        } catch (Throwable ignored) {
+            // Non-fatal on emulators or non-HDMI Android tablets.
+        }
+    }
+
+    private void unregisterHdmiReceiver() {
+        if (hdmiReceiver != null) {
+            try {
+                unregisterReceiver(hdmiReceiver);
+            } catch (Throwable ignored) {
+                // ignore
+            }
+            hdmiReceiver = null;
+        }
+    }
+
+    private boolean isHdmiDisplayConnected() {
+        if (hdmiPlugConnected != null) {
+            return hdmiPlugConnected;
+        }
+        try {
+            DisplayManager dm = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+            if (dm != null) {
+                Display display = dm.getDisplay(Display.DEFAULT_DISPLAY);
+                if (display != null) {
+                    int state = display.getState();
+                    if (state == Display.STATE_OFF) {
+                        return false;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // Default true when display manager state is unavailable.
+        }
+        return true;
     }
 
     private void injectKioskFlag(WebView view) {
@@ -315,8 +440,59 @@ public class KioskActivity extends Activity {
         String ip = escapeJsonString(getLocalIpv4Address());
         Integer rssi = getWifiRssi();
         String model = escapeJsonString(Build.MODEL != null ? Build.MODEL : "FireTV");
+        boolean hdmi = isHdmiDisplayConnected();
         return "{\"lan_ip\":\"" + ip + "\",\"wifi_rssi\":" + (rssi != null ? rssi : "null")
-                + ",\"app_version\":\"" + NATIVE_APP_VERSION + "\",\"model\":\"" + model + "\"}";
+                + ",\"app_version\":\"" + NATIVE_APP_VERSION + "\",\"model\":\"" + model
+                + "\",\"hdmi_connected\":" + (hdmi ? "true" : "false")
+                + ",\"render_crashes\":" + renderCrashCount + "}";
+    }
+
+    private String captureScaledThumbnailDataUrl(final int requestedWidth, final int requestedQuality) {
+        final int targetW = Math.max(160, Math.min(360, requestedWidth > 0 ? requestedWidth : 320));
+        final int quality = Math.max(30, Math.min(75, requestedQuality > 0 ? requestedQuality : 58));
+        final AtomicReference<String> resultRef = new AtomicReference<>("");
+        final CountDownLatch latch = new CountDownLatch(1);
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                Bitmap full = null;
+                Bitmap scaled = null;
+                try {
+                    if (webView == null || isFinishing()) return;
+                    int vw = webView.getWidth();
+                    int vh = webView.getHeight();
+                    if (vw <= 0 || vh <= 0) return;
+                    int targetH = Math.max(90, Math.round((float) vh * targetW / (float) vw));
+                    full = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565);
+                    Canvas canvas = new Canvas(full);
+                    float scaleX = (float) targetW / (float) vw;
+                    float scaleY = (float) targetH / (float) vh;
+                    canvas.scale(scaleX, scaleY);
+                    webView.draw(canvas);
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    full.compress(Bitmap.CompressFormat.JPEG, quality, out);
+                    byte[] jpegBytes = out.toByteArray();
+                    if (jpegBytes != null && jpegBytes.length > 0) {
+                        String dataUrl = "data:image/jpeg;base64," + Base64.encodeToString(jpegBytes, Base64.NO_WRAP);
+                        if (dataUrl.length() <= MAX_THUMBNAIL_BASE64_CHARS) {
+                            resultRef.set(dataUrl);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                    // Low-RAM sticks fall back gracefully to DOM live proof metadata.
+                } finally {
+                    if (scaled != null && !scaled.isRecycled()) scaled.recycle();
+                    if (full != null && !full.isRecycled()) full.recycle();
+                    latch.countDown();
+                }
+            }
+        });
+        try {
+            latch.await(1500L, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+        return resultRef.get();
     }
 
     private final class NativeKioskBridge {
@@ -326,7 +502,13 @@ public class KioskActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String captureThumbnailBase64(int maxWidth, int quality) {
+            return captureScaledThumbnailDataUrl(maxWidth, quality);
+        }
+
+        @JavascriptInterface
         public void setClosedHoursWakeLock(final boolean dimmed) {
+            closedHoursDimmed = dimmed;
             mainHandler.post(new Runnable() {
                 @Override
                 public void run() {
@@ -510,6 +692,7 @@ public class KioskActivity extends Activity {
     protected void onDestroy() {
         mainHandler.removeCallbacksAndMessages(null);
         unregisterNetworkRecoveryCallback();
+        unregisterHdmiReceiver();
         releaseWakeLock();
         if (webView != null) {
             webView.stopLoading();

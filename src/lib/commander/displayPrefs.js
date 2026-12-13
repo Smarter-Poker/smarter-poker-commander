@@ -22,6 +22,8 @@ export const TV_FORCE_RELOAD_STORAGE_PREFIX = 'commander_tv_force_reload_nonce:'
 export const TV_HARD_REPAIR_STORAGE_PREFIX = 'commander_tv_hard_repair_nonce:';
 export const TV_DEGRADED_FEED_AGE_SEC = 120;
 export const TV_RECENT_ERROR_WINDOW_MS = 5 * 60 * 1000;
+export const PUBLISHED_FIRETV_APK_VERSION = '1.2.1';
+export const SOURCE_FIRETV_APK_VERSION = '1.3.0';
 export const TV_ORIENTATIONS = Object.freeze(['landscape', 'portrait']);
 export const TV_BILINGUAL_MODES = Object.freeze(['off', 'rotate', 'dual']);
 export const CHIME_PROFILE_EVENTS = Object.freeze(['high_hand', 'bbj', 'table_break', 'emergency']);
@@ -220,6 +222,19 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
     : null;
   const rawNativeVer = typeof raw.native_app_version === 'string' ? raw.native_app_version.trim() : '';
   const nativeAppVersion = NATIVE_VER_RE.test(rawNativeVer) ? rawNativeVer : '';
+  const hasHdmiConnected = typeof raw.hdmi_connected === 'boolean';
+  const crashesNum = raw.render_crashes !== undefined && raw.render_crashes !== null && raw.render_crashes !== ''
+    ? Number(raw.render_crashes)
+    : NaN;
+  const renderCrashes = Number.isFinite(crashesNum) && crashesNum >= 0
+    ? Math.min(999, Math.floor(crashesNum))
+    : null;
+  const driftNum = raw.clock_drift_ms !== undefined && raw.clock_drift_ms !== null && raw.clock_drift_ms !== ''
+    ? Number(raw.clock_drift_ms)
+    : NaN;
+  const clockDriftMs = Number.isFinite(driftNum) && Math.abs(driftNum) <= 86_400_000
+    ? Math.round(driftNum)
+    : null;
 
   const fpsNum = raw.fps !== undefined && raw.fps !== null && raw.fps !== '' ? Number(raw.fps) : NaN;
   const fps = Number.isFinite(fpsNum) && fpsNum >= 0 && fpsNum <= 240 ? Number(fpsNum.toFixed(1)) : null;
@@ -260,7 +275,10 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
     !lastErrorAt &&
     !lanIp &&
     wifiRssi === null &&
-    !nativeAppVersion
+    !nativeAppVersion &&
+    !hasHdmiConnected &&
+    renderCrashes === null &&
+    clockDriftMs === null
   ) {
     return null;
   }
@@ -293,8 +311,32 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
     ...(lanIp ? { lan_ip: lanIp } : {}),
     ...(wifiRssi !== null ? { wifi_rssi: wifiRssi } : {}),
     ...(nativeAppVersion ? { native_app_version: nativeAppVersion } : {}),
+    ...(hasHdmiConnected ? { hdmi_connected: raw.hdmi_connected } : {}),
+    ...(renderCrashes !== null ? { render_crashes: renderCrashes } : {}),
+    ...(clockDriftMs !== null ? { clock_drift_ms: clockDriftMs } : {}),
     reported_at: nowIso,
   };
+}
+
+/** Compare simple numeric dotted semver strings (returns -1, 0, or 1). */
+export function compareSemver(a, b) {
+  const pa = String(a || '').replace(/^v/i, '').split('.').map((n) => Math.max(0, parseInt(n, 10) || 0));
+  const pb = String(b || '').replace(/^v/i, '').split('.').map((n) => Math.max(0, parseInt(n, 10) || 0));
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i += 1) {
+    const va = pa[i] || 0;
+    const vb = pb[i] || 0;
+    if (va < vb) return -1;
+    if (va > vb) return 1;
+  }
+  return 0;
+}
+
+/** True when a Fire TV Kiosk stick reports an older native APK version than published. */
+export function isFireTvApkOutdated(reportedVersion, targetVersion = PUBLISHED_FIRETV_APK_VERSION) {
+  const clean = typeof reportedVersion === 'string' ? reportedVersion.trim() : '';
+  if (!clean || !/^\d+(?:\.\d+){1,2}/.test(clean)) return false;
+  return compareSemver(clean, targetVersion) < 0;
 }
 
 /**
@@ -333,6 +375,13 @@ export function classifyTvHealth(device, nowMs = Date.now()) {
   if (tele.wake_lock === 'none' || tele.wake_lock === 'failed') {
     degraded = true;
     warnings.push('Wake Lock Off');
+  }
+  if (tele.hdmi_connected === false) {
+    degraded = true;
+    warnings.push('HDMI Disconnected / TV Off');
+  }
+  if (Number(tele.render_crashes) > 0) {
+    warnings.push(`WebView Recovered (${Math.floor(Number(tele.render_crashes))}x)`);
   }
 
   return {
