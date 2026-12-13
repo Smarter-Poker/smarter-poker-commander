@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { weekFor, published, eventsForDay, eventCover, clubSchedule, shareLinks, shareCaption } from '../../src/lib/commander/calendarEvents';
+import { scheduledRegistrationClose, weekFor, published, eventsForDay, eventCover, clubSchedule, shareLinks, shareCaption } from '../../src/lib/commander/calendarEvents';
 import handler from '../../pages/api/calendar-social';
 
 const fixture = vi.hoisted(() => ({ db:null, staff:null }));
@@ -22,6 +22,17 @@ describe('venue-local calendar', () => {
   it('keeps a complete Sunday week through the year boundary', () => {
     expect(weekFor('2027-01-01')).toEqual(['2026-12-27','2026-12-28','2026-12-29','2026-12-30','2026-12-31','2027-01-01','2027-01-02']);
     expect(weekFor(null)).toEqual([]);
+  });
+  it('projects venue cutoffs through breaks only when the scheduled structure is complete', () => {
+    const t = { ...event, late_registration_levels: 2, blind_structure: [
+      {duration: 30}, {is_break: true, duration: 10}, {duration_minutes: 20}, {duration: 15}
+    ] };
+    expect(scheduledRegistrationClose(t)).toBe('2099-12-14T03:00:00.000Z');
+    expect(scheduledRegistrationClose({...t, late_registration_levels: 0})).toBe(t.scheduled_start);
+    expect(scheduledRegistrationClose({...t, late_registration_levels: 4})).toBeNull();
+    expect(scheduledRegistrationClose({...t, blind_structure:[{}, {duration: 10}]})).toBeNull();
+    expect(scheduledRegistrationClose({...t, status:'running'})).toBeNull();
+    expect(scheduledRegistrationClose({...t, late_reg_open:false})).toBeNull();
   });
   it('only publishes eligible events on their local day', () => {
     const rows = [event,{...event,broadcast_to_smarter:false},{...event,settings:{test_batch:'internal'}},{...event,status:'cancelled'}];
