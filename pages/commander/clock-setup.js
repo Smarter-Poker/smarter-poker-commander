@@ -314,9 +314,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
             }
             const updated = normalizeClockPreset(apiData(json));
             if (!updated?.id) throw new Error('Missing Saved Preset');
-            if (formDisplay.announcer_voice !== editing.display_options.announcer_voice) {
-                setSelectedAnnouncerVoice(formDisplay.announcer_voice);
-            }
+            preloadAnnouncerVoice(formDisplay.announcer_voice).catch(() => {});
             setSaved(true);
             setChoice(updated.id);
             loadDraft(updated);
