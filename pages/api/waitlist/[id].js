@@ -20,6 +20,7 @@ import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/c
 import { HOLD_EXPIRED_NOTE, expireRemoteHolds, isRemoteHoldOverdue, loadRemoteHoldMinutes, remoteHoldExpiresAt } from '../../../src/lib/commander/remoteHold';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { publicAlias } from '../../../src/lib/commander/publicAlias';
+import { resolveAnonKey, SUPABASE_URL_FALLBACK } from '../../../src/lib/supabaseKeys';
 
 let _supabase = null;
 function getSupabase() {
@@ -269,8 +270,8 @@ export default async function handler(req, res) {
             try { const p = JSON.parse(token); if (p.access_token) accessToken = p.access_token; } catch { /* raw JWT */ }
 
             const supabaseAnon = createClient(
-              process.env.NEXT_PUBLIC_SUPABASE_URL,
-              process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+              process.env.NEXT_PUBLIC_SUPABASE_URL || SUPABASE_URL_FALLBACK,
+              resolveAnonKey(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY).key
             );
             const { data: authData } = await supabaseAnon.auth.getUser(accessToken);
             const user = authData?.user;

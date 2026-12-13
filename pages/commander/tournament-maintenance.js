@@ -199,10 +199,10 @@ export default function TournamentMaintenance() {
                     return;
                 }
                 items.push(...asArray(batch).filter(t => t?.id && t.scheduled_start));
-                if (batch.length < 250) break;
-                const after = batch[batch.length - 1]?.id;
-                if (!after || after <= (params.get('calendar_after') || '')) throw new Error('Unexpected Page Order');
-                params.set('calendar_after', after);
+                const after = apiData(json).next_cursor;
+                if (!after) break;
+                if (typeof after !== 'string' || after <= (params.get('after') || '')) throw new Error('Unexpected Page Order');
+                params.set('after', after);
             }
             setLoadError(null);
             setTournaments(items);
@@ -222,8 +222,7 @@ export default function TournamentMaintenance() {
         const params = new URLSearchParams({
             venue_id: String(venueId),
             from_date: addDaysToKey(firstKey, -1) || firstKey,
-            to_date: addDaysToKey(lastKey, 1) || lastKey, calendar: '1',
-            limit: '250',
+            to_date: addDaysToKey(lastKey, 1) || lastKey, view: 'manager', history: '1',
         });
         const scope = { params, request: null };
         calendarScope.current = scope;

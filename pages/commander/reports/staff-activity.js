@@ -981,7 +981,7 @@ export default function StaffActivity() {
                             const acc = asNumber(row.cage_accuracy_pct, 0);
                             const accColor = !hasAcc ? '#9FB3C8' : acc >= 98 ? '#1054AE' : acc >= 90 ? '#1054AE' : '#EF4444';
                             return (
-                              <tr key={row.staff_id} className="hover:bg-[#132240]/60">
+                              <tr key={row.staff_id} className="hover:bg-[#132A42]/60">
                                 <td className="p-3 font-semibold text-white">{row.display_name}</td>
                                 <td className="p-3 text-[#F2F7FF] capitalize">{row.role}</td>
                                 <td className="p-3 text-right font-mono text-[#F2F7FF]">
