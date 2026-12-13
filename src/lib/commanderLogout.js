@@ -12,6 +12,8 @@
  * tests/integrity/sign-out-contract.test.mjs fails if the two drift.
  */
 
+import { clearCachedVerifiedStaffPin } from './commander/staffPinCache';
+
 /** localStorage keys that must not survive a sign-out. */
 export const LOGOUT_LOCAL_KEYS = [
   // The platform session itself (and its recovery backup).
@@ -87,6 +89,8 @@ export const LOGOUT_SESSION_KEYS = [
 /** Dynamic sessionStorage prefixes holding PIN unlocks, cage bank, or purchase keys. */
 export const SENSITIVE_SESSION_PREFIXES = [
   'pin_unlock_',
+  'cmd_verified_pin_',
+  'commander.card_adj.',
   'commander.prepaid.',
   'commander.membership.',
   'cmd_cage_bank_',
@@ -236,6 +240,7 @@ export function purgeSensitiveOperatorStorageSync({
   } catch (e) {
     console.warn('[commanderLogout] switch sessionStorage purge:', e?.message || e);
   }
+  clearCachedVerifiedStaffPin();
 }
 
 /**
@@ -268,6 +273,7 @@ export function clearCommanderSessionStorage() {
     // and bounces straight back to the dashboard — the "nothing happened" bug.
     sessionStorage.setItem(EXPLICIT_LOGOUT_KEY, '1');
   } catch (e) { console.warn('[commanderLogout] sessionStorage:', e?.message || e); }
+  clearCachedVerifiedStaffPin();
 }
 
 /** Kill the HttpOnly PIN cookie. Best effort — the local clear still runs. */
