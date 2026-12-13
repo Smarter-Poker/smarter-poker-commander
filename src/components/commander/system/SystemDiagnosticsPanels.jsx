@@ -22,6 +22,12 @@ import {
   HARDWARE_CHECKUP_STEPS,
   evaluateHardwareCheckup,
 } from '../../../lib/commander/hardwareCheckup';
+import {
+  THEME_CHANGE_EVENT,
+  clearStoredThemeOverride,
+  getThemeDiagnosticsSnapshot,
+  syncCurrentDocumentTheme,
+} from '@smarter-poker/commander-shared/lib/commander/themeMode';
 
 const HEALTH_LABELS = { api: 'API', database: 'Database', displays: 'Displays', print_queue: 'Print Queue' };
 
@@ -86,9 +92,17 @@ export default function SystemDiagnosticsPanels({
 }) {
   const [reloadingFleet, setReloadingFleet] = useState(false);
   const [fleetNotice, setFleetNotice] = useState(null);
+  const [themeDiag, setThemeDiag] = useState(null);
   const reloadingFleetRef = useRef(false);
   const checkupAbortRef = useRef(null);
   const mountedRef = useRef(true);
+
+  useEffect(() => {
+    const refreshDiag = () => setThemeDiag(getThemeDiagnosticsSnapshot('/commander/system-info'));
+    refreshDiag();
+    window.addEventListener(THEME_CHANGE_EVENT, refreshDiag);
+    return () => window.removeEventListener(THEME_CHANGE_EVENT, refreshDiag);
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -649,6 +663,56 @@ export default function SystemDiagnosticsPanels({
           </div>
         )}
       </section>
+
+      {themeDiag && (
+        <section className="cmd-panel overflow-hidden" data-theme-diagnostics="">
+          <div className="p-4 border-b border-[#445E77] flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Monitor className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
+              <h2 className="font-semibold text-white">Appearance &amp; Theme Diagnostics</h2>
+            </div>
+            {themeDiag.hasExplicitOverride && (
+              <SatinButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  clearStoredThemeOverride();
+                  syncCurrentDocumentTheme();
+                  setThemeDiag(getThemeDiagnosticsSnapshot('/commander/system-info'));
+                }}
+                className="min-h-[38px] px-3 text-xs font-semibold"
+              >
+                Reset Device To Room Default
+              </SatinButton>
+            )}
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-[#445E77]">
+            <div className="bg-[#0A1829] p-3.5 text-center">
+              <p className="text-sm font-bold text-[#F2F7FF] uppercase">{themeDiag.effectiveTheme}</p>
+              <p className="text-xs text-[#BDD0E2] mt-1">Active Surface</p>
+            </div>
+            <div className="bg-[#0A1829] p-3.5 text-center">
+              <p className="text-sm font-bold text-[#F2F7FF] uppercase">{themeDiag.storedOverride || 'Room Default'}</p>
+              <p className="text-xs text-[#BDD0E2] mt-1">Device Override</p>
+            </div>
+            <div className="bg-[#0A1829] p-3.5 text-center">
+              <p className="text-sm font-bold text-[#F2F7FF]">
+                {themeDiag.highContrast ? 'High Contrast' : themeDiag.nightDim ? 'Night Shift Dim' : 'Standard'}
+              </p>
+              <p className="text-xs text-[#BDD0E2] mt-1">Comfort Profile</p>
+            </div>
+            <div className="bg-[#0A1829] p-3.5 text-center">
+              <p className="text-sm font-bold text-[#F2F7FF] truncate">
+                {themeDiag.autoScheduleEnabled
+                  ? (themeDiag.timeZone ? `Auto Schedule (${themeDiag.timeZone})` : 'Auto Schedule')
+                  : `Room ${themeDiag.venueDefault}`}
+              </p>
+              <p className="text-xs text-[#BDD0E2] mt-1">Venue Policy</p>
+            </div>
+          </div>
+        </section>
+      )}
     </>
   );
 }

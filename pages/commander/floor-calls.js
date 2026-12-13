@@ -88,32 +88,32 @@ const ServiceRequestsDispatchPanel = dynamic(
 /* ─── Constants ──────────────────────────────────────────────── */
 
 const PRIORITY_CONFIG = {
-  urgent: { color: '#EF4444', label: 'Urgent', bg: 'rgba(239,68,68,0.14)', border: 'rgba(239,68,68,0.45)' },
-  high: { color: '#F2F7FF', label: 'High', bg: 'rgba(16, 84, 174,0.12)', border: 'rgba(16, 84, 174,0.35)' },
-  normal: { color: '#F2F7FF', label: 'Normal', bg: 'rgba(16, 84, 174,0.10)', border: 'rgba(16, 84, 174,0.28)' },
-  low: { color: '#9FB3C8', label: 'Low', bg: 'rgba(159,179,200,0.08)', border: 'rgba(159,179,200,0.24)' },
+  urgent: { color: 'var(--sd-danger-ink, #EF4444)', label: 'Urgent', bg: 'rgba(239,68,68,0.14)', border: 'rgba(239,68,68,0.45)' },
+  high: { color: 'var(--sd-text, #F2F7FF)', label: 'High', bg: 'rgba(16, 84, 174,0.12)', border: 'rgba(16, 84, 174,0.35)' },
+  normal: { color: 'var(--sd-text, #F2F7FF)', label: 'Normal', bg: 'rgba(16, 84, 174,0.10)', border: 'rgba(16, 84, 174,0.28)' },
+  low: { color: 'var(--sd-muted, #9FB3C8)', label: 'Low', bg: 'rgba(159,179,200,0.08)', border: 'rgba(159,179,200,0.24)' },
 };
 
 const STATUS_CONFIG = {
-  pending: { color: '#EF4444', label: 'Pending', icon: Bell },
-  acknowledged: { color: '#F2F7FF', label: 'Claimed', icon: Check },
-  en_route: { color: '#F2F7FF', label: 'En Route', icon: ArrowRight },
-  resolved: { color: '#F2F7FF', label: 'Resolved', icon: CheckCircle2 },
-  cancelled: { color: '#9FB3C8', label: 'Cancelled', icon: X },
+  pending: { color: 'var(--sd-danger-ink, #EF4444)', label: 'Pending', icon: Bell },
+  acknowledged: { color: 'var(--sd-text, #F2F7FF)', label: 'Claimed', icon: Check },
+  en_route: { color: 'var(--sd-text, #F2F7FF)', label: 'En Route', icon: ArrowRight },
+  resolved: { color: 'var(--sd-text, #F2F7FF)', label: 'Resolved', icon: CheckCircle2 },
+  cancelled: { color: 'var(--sd-muted, #9FB3C8)', label: 'Cancelled', icon: X },
 };
 
 const REASON_CONFIG = {
-  dispute: { icon: Gavel, label: 'Dispute', color: '#EF4444' },
-  chip_fill: { icon: DollarSign, label: 'Chip Fill', color: '#F2F7FF' },
-  buyin: { icon: DollarSign, label: 'Buy-In / Cash', color: '#F2F7FF' },
-  player_issue: { icon: Users, label: 'Player Issue', color: '#F2F7FF' },
-  security: { icon: Shield, label: 'Security', color: '#EF4444' },
-  food_beverage: { icon: Utensils, label: 'Food & Drink', color: '#F2F7FF' },
-  table_change: { icon: ArrowLeftRight, label: 'Table Change', color: '#F2F7FF' },
-  dealer_relief: { icon: Coffee, label: 'Dealer Relief', color: '#F2F7FF' },
-  floor_assistance: { icon: Bell, label: 'Floor Assist', color: '#F2F7FF' },
-  maintenance: { icon: Wrench, label: 'Maintenance', color: '#9FB3C8' },
-  other: { icon: HelpCircle, label: 'Other', color: '#BDD0E2' },
+  dispute: { icon: Gavel, label: 'Dispute', color: 'var(--sd-danger-ink, #EF4444)' },
+  chip_fill: { icon: DollarSign, label: 'Chip Fill', color: 'var(--sd-text, #F2F7FF)' },
+  buyin: { icon: DollarSign, label: 'Buy-In / Cash', color: 'var(--sd-text, #F2F7FF)' },
+  player_issue: { icon: Users, label: 'Player Issue', color: 'var(--sd-text, #F2F7FF)' },
+  security: { icon: Shield, label: 'Security', color: 'var(--sd-danger-ink, #EF4444)' },
+  food_beverage: { icon: Utensils, label: 'Food & Drink', color: 'var(--sd-text, #F2F7FF)' },
+  table_change: { icon: ArrowLeftRight, label: 'Table Change', color: 'var(--sd-text, #F2F7FF)' },
+  dealer_relief: { icon: Coffee, label: 'Dealer Relief', color: 'var(--sd-text, #F2F7FF)' },
+  floor_assistance: { icon: Bell, label: 'Floor Assist', color: 'var(--sd-text, #F2F7FF)' },
+  maintenance: { icon: Wrench, label: 'Maintenance', color: 'var(--sd-muted, #9FB3C8)' },
+  other: { icon: HelpCircle, label: 'Other', color: 'var(--sd-silver, #BDD0E2)' },
 };
 
 // A call filed under a category the room added itself is stored with that
@@ -1252,11 +1252,11 @@ export default function FloorCalls() {
         )}
 
         {/* ── Tabs ─────────────────────────────────────── */}
-        <div style={{ display: 'flex', background: '#040D18', borderBottom: '1px solid #2A4560' }}>
+        <div style={{ display: 'flex', background: 'var(--sd-surface-base, #040D18)', borderBottom: '1px solid var(--sd-border, #2A4560)' }}>
           {[
-            { key: 'active', label: loading || loadError ? 'Live Queue' : `Live Queue (${calls.length})`, color: '#EF4444' },
-            { key: 'runner', label: loading || loadError ? 'Runner Queue' : `Runner Queue (${runnerCalls.length})`, color: '#F2F7FF' },
-            { key: 'history', label: loading || historyError ? 'History' : `History (${resolved.length})`, color: '#F2F7FF' },
+            { key: 'active', label: loading || loadError ? 'Live Queue' : `Live Queue (${calls.length})`, color: 'var(--sd-danger-ink, #EF4444)' },
+            { key: 'runner', label: loading || loadError ? 'Runner Queue' : `Runner Queue (${runnerCalls.length})`, color: 'var(--sd-text, #F2F7FF)' },
+            { key: 'history', label: loading || historyError ? 'History' : `History (${resolved.length})`, color: 'var(--sd-text, #F2F7FF)' },
           ].map(t => (
             <button
               type="button"
@@ -1265,7 +1265,7 @@ export default function FloorCalls() {
               style={{
                 flex: 1, padding: '12px 0', fontSize: 13, fontWeight: 700, textAlign: 'center',
                 background: 'transparent', border: 'none', cursor: 'pointer',
-                color: tab === t.key ? t.color : '#9FB3C8',
+                color: tab === t.key ? t.color : 'var(--sd-muted, #9FB3C8)',
                 borderBottom: tab === t.key ? `2px solid ${t.color}` : '2px solid transparent',
                 marginBottom: -1,
               }}
@@ -1277,17 +1277,17 @@ export default function FloorCalls() {
 
         {/* ── Filters (active tab only) ────────────────── */}
         {tab === 'active' && (
-          <details style={{ padding: '10px 16px', background: '#102438', borderBottom: '1px solid #344e65' }}>
-            <summary style={{ cursor: 'pointer', fontWeight: 650, minHeight: 44, display: 'flex', alignItems: 'center' }}>Filter Calls{priorityFilter !== 'all' || reasonFilter !== 'all' ? ' (Active)' : ''}</summary>
+          <details style={{ padding: '10px 16px', background: 'var(--sd-surface-subtle, #102438)', borderBottom: '1px solid var(--sd-border, #344e65)' }}>
+            <summary style={{ cursor: 'pointer', fontWeight: 650, minHeight: 44, display: 'flex', alignItems: 'center', color: 'var(--sd-text, #F2F7FF)' }}>Filter Calls{priorityFilter !== 'all' || reasonFilter !== 'all' ? ' (Active)' : ''}</summary>
           <div style={{ padding: '10px 16px 6px', display: 'flex', flexDirection: 'column', gap: 8 }}>
             {/* Priority filter pills */}
             <div style={{ display: 'flex', gap: 6, overflowX: 'auto', flexWrap: 'nowrap' }}>
               {[
-                { key: 'all', label: 'All Priorities', color: '#F2F7FF' },
-                { key: 'urgent', label: 'Urgent', color: '#EF4444' },
-                { key: 'high', label: 'High', color: '#F2F7FF' },
-                { key: 'normal', label: 'Normal', color: '#F2F7FF' },
-                { key: 'low', label: 'Low', color: '#9FB3C8' },
+                { key: 'all', label: 'All Priorities', color: 'var(--sd-text, #F2F7FF)' },
+                { key: 'urgent', label: 'Urgent', color: 'var(--sd-danger-ink, #EF4444)' },
+                { key: 'high', label: 'High', color: 'var(--sd-text, #F2F7FF)' },
+                { key: 'normal', label: 'Normal', color: 'var(--sd-text, #F2F7FF)' },
+                { key: 'low', label: 'Low', color: 'var(--sd-muted, #9FB3C8)' },
               ].map(p => (
                 <SatinButton variant="secondary"
                   type="button"

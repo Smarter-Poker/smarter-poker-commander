@@ -1163,4 +1163,130 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
     expect(contrastFailures, 'Light Mode contrast failures').toEqual([]);
     expect(pageErrors, 'Light Mode uncaught page errors').toEqual([]);
   });
+
+  test('Wave 2 theme ergonomics, layout geometry (zero overflow/overlap), per-TV overrides, 404 recovery, and shortcuts', async ({ page }) => {
+    test.setTimeout(90_000);
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await seedMockStaffAndApis(page);
+
+    // 1. Seed Light Mode once (without addInitScript so subsequent dark/reset steps are not overwritten)
+    await page.goto('/commander/dashboard', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    await page.evaluate(() => {
+      window.localStorage.setItem('smarter-poker-theme', 'light');
+      document.cookie = 'sp_theme=light; Path=/; SameSite=Lax';
+    });
+
+    const geometryRoutes = [
+      '/commander/dashboard',
+      '/commander/members',
+      '/commander/waitlist/desk',
+      '/commander/settings',
+      '/commander/floor-calls',
+      '/commander/dealer-rotation',
+      '/commander/docs/troubleshooting',
+      '/commander/system-info',
+    ];
+
+    for (const route of geometryRoutes) {
+      await page.goto(route, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      await page.waitForTimeout(300);
+      const geo = await page.evaluate(() => {
+        const overflowPx = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+        const overlaps: Array<{ a: string; b: string }> = [];
+        // Check visible direct sibling interactive controls inside pulse/toolbars for accidental bounding-box overlap
+        const containers = document.querySelectorAll('.wl-toolbar, [data-cobalt-page-header], [data-theme-toggle]');
+        for (const container of containers) {
+          const kids = [...container.querySelectorAll(':scope > button, :scope > input, :scope > select, :scope > a')]
+            .filter((el) => {
+              const st = getComputedStyle(el);
+              const r = el.getBoundingClientRect();
+              return st.display !== 'none' && st.visibility !== 'hidden' && r.width > 4 && r.height > 4;
+            });
+          for (let i = 0; i < kids.length; i += 1) {
+            const r1 = kids[i].getBoundingClientRect();
+            for (let j = i + 1; j < kids.length; j += 1) {
+              const r2 = kids[j].getBoundingClientRect();
+              const ix = Math.min(r1.right, r2.right) - Math.max(r1.left, r2.left);
+              const iy = Math.min(r1.bottom, r2.bottom) - Math.max(r1.top, r2.top);
+              if (ix > 4 && iy > 4) {
+                overlaps.push({
+                  a: (kids[i].textContent || kids[i].getAttribute('aria-label') || kids[i].tagName).trim().slice(0, 24),
+                  b: (kids[j].textContent || kids[j].getAttribute('aria-label') || kids[j].tagName).trim().slice(0, 24),
+                });
+              }
+            }
+          }
+        }
+        return { overflowPx, overlaps };
+      });
+      expect(geo.overflowPx, `${route} horizontal overflow`).toBeLessThanOrEqual(4);
+      expect(geo.overlaps, `${route} sibling toolbar overlap`).toEqual([]);
+    }
+
+    // 2. Dashboard Quick-Jump (/) switches themes + Alt+Shift+T flips theme outside inputs + Use Room Default resets override
+    await page.goto('/commander/dashboard', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(350);
+    expect(await page.evaluate(() => document.documentElement.dataset.sdTheme)).toBe('light');
+
+    // Alt+Shift+T flips Light -> Dark outside editable inputs (works on macOS + Windows via e.code === 'KeyT')
+    await page.keyboard.press('Alt+Shift+KeyT');
+    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.sdTheme)).toBe('dark');
+
+    // Dashboard Quick-Jump search bar switches back to Light Mode
+    const quickJump = page.locator('input[placeholder*="Quick-Jump"]').first();
+    await expect(quickJump).toBeVisible({ timeout: 5_000 });
+    await quickJump.fill('Switch To Light Mode');
+    await page.waitForTimeout(150);
+    await quickJump.press('Enter');
+    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.sdTheme)).toBe('light');
+
+    // Open hamburger menu -> verify "Use Room Default" button clears override cleanly
+    const wave2MenuBtn = page.locator('header.approved-global-header button[aria-label*="Menu" i]').first();
+    await expect(wave2MenuBtn).toBeVisible({ timeout: 5_000 });
+    await wave2MenuBtn.click();
+    const resetBtn = page.locator('[data-theme-reset]').first();
+    await expect(resetBtn).toBeVisible({ timeout: 5_000 });
+    await resetBtn.click();
+    await expect.poll(() => page.evaluate(() => window.localStorage.getItem('smarter-poker-theme'))).toBeNull();
+    await page.keyboard.press('Escape');
+
+    // 3. ?theme=reset clears any explicit override and strips query param
+    await page.evaluate(() => {
+      window.localStorage.setItem('smarter-poker-theme', 'light');
+      document.cookie = 'sp_theme=light; Path=/; SameSite=Lax';
+    });
+    await page.goto('/commander/dashboard?theme=reset&keep=1', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => window.localStorage.getItem('smarter-poker-theme'))).toBeNull();
+    expect(await page.evaluate(() => window.location.search)).not.toContain('theme=reset');
+
+    // 4. First-party theme diagnostics helper & Settings Live Schedule Preview + Night Dim
+    const diag = await page.evaluate(() => (typeof (window as any).__SP_THEME_DIAGNOSTICS__ === 'function' ? (window as any).__SP_THEME_DIAGNOSTICS__() : null));
+    expect(diag).not.toBeNull();
+    expect(diag.routeKind).toBe('staff');
+
+    await page.evaluate(() => {
+      window.localStorage.setItem('cmd_night_dim', '1');
+      window.localStorage.setItem('smarter-poker-theme', 'dark');
+      document.cookie = 'sp_theme=dark; Path=/; SameSite=Lax';
+    });
+    await page.goto('/commander/dashboard', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(250);
+    expect(await page.evaluate(() => document.documentElement.dataset.sdNightDim)).toBe('true');
+
+    // 5. Branded 404 page renders cleanly in Light Mode
+    await page.evaluate(() => {
+      window.localStorage.removeItem('cmd_night_dim');
+      window.localStorage.setItem('smarter-poker-theme', 'light');
+      document.cookie = 'sp_theme=light; Path=/; SameSite=Lax';
+    });
+    await page.goto('/commander/this-route-does-not-exist-404-check', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(300);
+    await expect(page.locator('[data-commander-error-page="404"]')).toBeVisible({ timeout: 5_000 });
+    expect(await page.evaluate(() => document.documentElement.dataset.sdTheme)).toBe('light');
+
+    expect(pageErrors, 'Wave 2 uncaught page errors').toEqual([]);
+  });
 });
