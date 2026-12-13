@@ -1710,8 +1710,10 @@ test('members, CSV, tournaments and live tables honor the test data selector', a
     return route.fulfill({ json: { success: true, data: { total: only ? 501 : 1, members } } });
   });
   await page.goto('/commander/members');
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
   await page.getByLabel('Filter Test Data').selectOption('only');
   await expect(page.getByText('Fixture Player 1', { exact: true }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'More Tools' }).click();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV' }).click();
   expect((await download).suggestedFilename()).toMatch(/members-export-.*\.csv/);
