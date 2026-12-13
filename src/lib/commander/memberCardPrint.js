@@ -304,6 +304,7 @@ export async function autoPrintMemberCard(member, options = {}) {
     html,
     thermalReceipts: thermalPayload ? [thermalPayload] : null,
     title: 'Member Club Card',
+    forceDirect: options.forceDirect === true,
   });
   return { ...res, format };
 }

@@ -49,6 +49,7 @@ import {
   getSavedSystemPrinter,
   setSavedSystemPrinter,
   listDesktopSystemPrinters,
+  probeLocalPrintBridge,
   disconnectThermalPrinter,
   tryReconnectThermalPrinter,
   getConnectedPrinterInfo,
@@ -419,6 +420,22 @@ export default function PrintStation() {
       listDesktopSystemPrinters().then((res) => {
         if (mountedRef.current && Array.isArray(res?.printers)) {
           setSystemPrinters(res.printers);
+        }
+      }).catch(() => {});
+    } else {
+      // In a regular web browser, detect Club Commander Desktop's localhost companion bridge (127.0.0.1:18100).
+      probeLocalPrintBridge().then((probeRes) => {
+        if (!mountedRef.current || !probeRes?.available) return;
+        setDirectPrintSupported(true);
+        setDesktopLanSupported(true);
+        const silentNow = isDesktopSilentPrintAvailable();
+        setDesktopSilentSupported(silentNow);
+        if (silentNow) {
+          listDesktopSystemPrinters().then((res) => {
+            if (mountedRef.current && Array.isArray(res?.printers)) {
+              setSystemPrinters(res.printers);
+            }
+          }).catch(() => {});
         }
       }).catch(() => {});
     }
@@ -907,8 +924,33 @@ export default function PrintStation() {
     setSelectedSystemPrinter(next);
     setToast({
       type: 'success',
-      text: next ? `Silent Desktop Printer Set To ${next}.` : 'Silent Desktop Printer Set To Auto (Star Or Default).',
+      text: next ? `Silent Desktop Printer Set To ${next}.` : 'Silent Desktop Printer Set To Auto (Star TSP100III Only).',
     });
+  };
+
+  const handleRetryLocalBridge = async () => {
+    setLanScanning(true);
+    try {
+      const probeRes = await probeLocalPrintBridge({ force: true, timeoutMs: 1200 });
+      if (!mountedRef.current) return;
+      if (probeRes?.available) {
+        setDirectPrintSupported(true);
+        setDesktopLanSupported(true);
+        const silentNow = isDesktopSilentPrintAvailable();
+        setDesktopSilentSupported(silentNow);
+        if (silentNow) {
+          const listed = await listDesktopSystemPrinters();
+          if (mountedRef.current && Array.isArray(listed?.printers)) {
+            setSystemPrinters(listed.printers);
+          }
+        }
+        setToast({ type: 'success', text: 'Local Print Bridge Connected. Ready To Scan Router For Star TSP100III.' });
+      } else {
+        setToast({ type: 'error', text: 'Club Commander Desktop Print Bridge Not Detected. Open Club Commander Desktop App v1.1.5+ And Retry.' });
+      }
+    } finally {
+      if (mountedRef.current) setLanScanning(false);
+    }
   };
 
   const handleConnectLanPrinter = async (target) => {
@@ -1624,7 +1666,7 @@ export default function PrintStation() {
                           onChange={(e) => handleSelectSystemPrinter(e.target.value)}
                           className="min-h-[40px] rounded-xl bg-[#0A1829] border border-[#445E77] px-3 text-xs text-white max-w-full"
                         >
-                          <option value="">Auto (Star TSP100III Or System Default)</option>
+                          <option value="">Auto (Star TSP100III Only)</option>
                           {systemPrinters.map((sp) => (
                             <option key={sp.name} value={sp.name}>
                               {sp.displayName || sp.name}{sp.isDefault ? ' (Default)' : ''}
@@ -1639,15 +1681,29 @@ export default function PrintStation() {
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <Wifi className="w-4 h-4 text-[#F2F7FF] shrink-0" />
                       <p className="text-xs text-[#BDD0E2]">
-                        Router-Connected Star TSP100III (Port 9100): Open Club Commander Desktop To Auto-Discover And Print Directly Over Your Router.
+                        Router-Connected Star TSP100III (Port 9100): Keep Club Commander Desktop Running To Scan Your Router And Print Directly From This Browser.
                       </p>
                     </div>
-                    <Link
-                      href="/commander/downloads"
-                      className="min-h-[40px] px-3 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF] inline-flex items-center justify-center shrink-0"
-                    >
-                      Get Desktop App
-                    </Link>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <SatinButton
+                        variant="primary"
+                        size="sm"
+                        type="button"
+                        data-testid="retry-local-bridge-btn"
+                        onClick={handleRetryLocalBridge}
+                        disabled={lanScanning || thermalBusy}
+                        className="min-h-[40px] px-3 text-xs font-bold flex items-center justify-center gap-1.5"
+                      >
+                        {lanScanning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wifi className="w-3.5 h-3.5" />}
+                        {lanScanning ? 'Checking Bridge...' : 'Connect Local Bridge'}
+                      </SatinButton>
+                      <Link
+                        href="/commander/downloads"
+                        className="min-h-[40px] px-3 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF] inline-flex items-center justify-center shrink-0"
+                      >
+                        Get Desktop App
+                      </Link>
+                    </div>
                   </div>
                 )}
               </div>

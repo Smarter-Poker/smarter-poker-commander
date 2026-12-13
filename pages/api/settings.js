@@ -32,16 +32,21 @@ import { DESK_CONFLICT_BODY, setDeskKey, patchDeskKeyIfUnchanged } from '../../s
 import { hasPublicWaitlist } from '../../src/lib/commander/publicWaitlistAccess';
 import { restrictSettingsRoomOpening } from '../../src/lib/commander/roomOpening';
 import {
+  HARD_STOP_CHARITY_ONLY_ERROR,
+  maskHardStopFields,
+  resolveVenueHardStopEligibility,
+} from '../../src/lib/commander/hardStopAccess';
+import {
   FLOOR_PERMISSION_KEYS as CANONICAL_FLOOR_PERMISSION_KEYS,
   DEFAULT_FLOOR_PERMISSIONS,
   sanitizeFloorRoleOverrides,
 } from '../../src/lib/commander/floorPermissions';
 
 export { ALLOWED_VENUE_PROFILE_FIELDS };
-export const VENUE_PROFILE_SELECT = EDITABLE_PROFILE_SELECT + ', is_active, is_suppressed, canonical_venue_id';
+export const VENUE_PROFILE_SELECT = EDITABLE_PROFILE_SELECT + ', is_active, is_suppressed, canonical_venue_id, commander_tier';
 
 function venueProfileForDesk(row, venueId) {
-  const { is_active, is_suppressed, canonical_venue_id, ...profile } = row || {};
+  const { is_active, is_suppressed, canonical_venue_id, commander_tier: _commanderTier, ...profile } = row || {};
   return {
     ...formatVenueProfile(row ? profile : null, venueId),
     // Only the listed room owns this public waiting list. A retired alias
@@ -701,14 +706,17 @@ export default async function handler(req, res) {
           return res.status(500).json({ success: false, error: 'Failed To Load Settings' });
         }
 
-        const hydrated = hydrateExtendedSettings(
+        const hydratedBase = hydrateExtendedSettings(
           settings || { venue_id: staff.venue_id, room_open: false }
         );
+        const { allowed: hardStopAllowed } = await resolveVenueHardStopEligibility(supabase, staff.venue_id, venueRow);
+        const hydrated = hardStopAllowed ? hydratedBase : maskHardStopFields(hydratedBase);
 
         return res.status(200).json({
           success: true,
           data: settingsForRole({
             ...hydrated,
+            hard_stop_available: hardStopAllowed,
             venue_profile: venueProfileForDesk(venueRow, staff.venue_id),
           }, staff),
         });
@@ -777,9 +785,20 @@ export default async function handler(req, res) {
           return res.status(400).json({ success: false, error: validationError });
         }
 
+        const { allowed: hardStopAllowed } = await resolveVenueHardStopEligibility(supabase, staff.venue_id);
+        if (!hardStopAllowed && updates.hard_stop_enabled === true) {
+          return res.status(403).json({
+            success: false,
+            error: HARD_STOP_CHARITY_ONLY_ERROR,
+          });
+        }
+
         const filtered = {};
         for (const key of ALLOWED_FIELDS) {
           if (updates[key] !== undefined) {
+            if (!hardStopAllowed && (key === 'hard_stop_enabled' || key === 'hard_stop_time' || key === 'last_hard_stop_date')) {
+              continue;
+            }
             if (NUMERIC_BOUNDS[key]) {
               filtered[key] = coerceBoundedNumber(key, updates[key]);
             } else {
@@ -953,10 +972,14 @@ export default async function handler(req, res) {
         );
         if (existingRow && !venueProfileRequested && changedSettingsKeys(existingRow, filtered).length === 0) {
           markNoVenueChange(res);
+          const hydratedExisting = hydrateExtendedSettings(existingRow);
           return res.status(200).json({
             success: true,
             unchanged: true,
-            data: settingsForRole(hydrateExtendedSettings(existingRow), staff),
+            data: settingsForRole({
+              ...(hardStopAllowed ? hydratedExisting : maskHardStopFields(hydratedExisting)),
+              hard_stop_available: hardStopAllowed,
+            }, staff),
           });
         }
 
@@ -1059,10 +1082,12 @@ export default async function handler(req, res) {
           console.warn('[settings] audit log warning:', auditErr?.message || auditErr);
         }
 
+        const hydratedSaved = hydrateExtendedSettings(data);
         return res.status(200).json({
           success: true,
           data: settingsForRole({
-            ...hydrateExtendedSettings(data),
+            ...(hardStopAllowed ? hydratedSaved : maskHardStopFields(hydratedSaved)),
+            hard_stop_available: hardStopAllowed,
             ...(updatedVenue ? { venue_profile: updatedVenue } : {}),
           }, staff),
         });

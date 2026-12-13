@@ -140,6 +140,10 @@ export const SATIN_DIALOG_IDS = {
   'schedule-broadcast': 'pages/commander/schedule.js',
   'cashier-seat-and-tournament': 'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx',
   'tablet-seat-scan-modal': 'src/components/commander/tablets/TabletSeatScanModal.jsx',
+  'print-queue-alert-drawer': 'src/components/commander/shared/PrintQueueAlertDrawer.jsx',
+  'comps-pin-authorize': 'src/components/commander/comps/tabs/CompsModals.jsx',
+  'comps-rate-editor': 'src/components/commander/comps/tabs/CompsModals.jsx',
+  'high-hands-record-modal': 'src/components/commander/high-hands/HighHandsPayoutModal.jsx',
 };
 
 /**
@@ -153,7 +157,7 @@ export const LEGACY_POPUPS = [
   { id: 'page-displays-announcements', file: 'pages/commander/displays/announcements.js', count: 1 },
   { id: 'page-floor-calls', file: 'pages/commander/floor-calls.js', count: 2 },
   { id: 'page-index', file: 'pages/commander/index.js', count: 1 },
-  { id: 'page-kiosk', file: 'pages/commander/kiosk.js', count: 2 },
+  { id: 'page-kiosk', file: 'pages/commander/kiosk.js', count: 1 },
   { id: 'page-notifications', file: 'pages/commander/notifications.js', count: 2 },
   { id: 'page-player-table-number', file: 'pages/commander/player/[tableNumber].js', count: 3 },
   { id: 'page-poker-room', file: 'pages/commander/poker-room.js', count: 1 },

@@ -523,3 +523,96 @@ test('Print Station in Desktop app auto-discovers router Star TSP100III (TSP143I
   await silentSelect.selectOption('Star_TSP143III');
   await expect(silentSelect).toHaveValue('Star_TSP143III');
 });
+
+test('Regular web browser Print Station connects to localhost Companion Print Bridge (127.0.0.1:18100), shows Scan Router button, and ignores E-Seek M280v2 ID scanner', async ({ page, context, baseURL }) => {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
+  await installStaffSession(context, { withMockStarPrinter: false, withMockLanStarPrinter: false });
+
+  // Inject a paired E-Seek M280v2 WebUSB scanner (VID 0x28A6) to prove Print Station never claims it
+  await context.addInitScript(() => {
+    const fakeM280 = {
+      vendorId: 0x28a6,
+      productId: 0x0282,
+      manufacturerName: 'E-Seek',
+      productName: 'M280V2',
+      opened: false,
+      configurations: [{ configurationValue: 1, interfaces: [{ interfaceNumber: 0, alternates: [{ alternateSetting: 0, interfaceClass: 0xff, endpoints: [{ direction: 'in', type: 'bulk', endpointNumber: 6 }] }] }] }],
+      async open() { throw new Error('M280V2 scanner must never be opened by receipt printer bridge'); },
+    };
+    Object.defineProperty(navigator, 'usb', {
+      configurable: true,
+      value: {
+        async getDevices() { return [fakeM280]; },
+        addEventListener() {},
+        removeEventListener() {},
+      },
+    });
+  });
+
+  const bridgeRawCalls: Array<{ host: string; port: number; bytesBase64: string }> = [];
+  await context.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+
+    // Simulate Club Commander Desktop v1.1.5 localhost companion print bridge on 127.0.0.1:18100
+    if (url.origin === 'http://127.0.0.1:18100') {
+      if (url.pathname === '/health') {
+        return route.fulfill({ headers, json: { ok: true, service: 'club-commander-print-bridge', version: '1.1.5', capabilities: { lanDiscovery: true, rawTcp9100: true, silentOsPrint: true } } });
+      }
+      if (url.pathname === '/discover') {
+        return route.fulfill({
+          headers,
+          json: {
+            ok: true,
+            printers: [
+              { host: '192.168.0.210', port: 9100, name: 'Brother QL-820NWB', manufacturer: 'Brother', model: 'Office / Label Printer', protocol: 'escpos', isStarTsp100: false, isThermalReceiptPrinter: false },
+              { host: '192.168.0.88', port: 9100, name: 'Star TSP100III (TSP143IIILAN)', manufacturer: 'Star Micronics', model: 'TSP143IIILAN', protocol: 'star-graphic', isStarTsp100: true, isThermalReceiptPrinter: true },
+            ],
+            scannedSubnets: ['192.168.0.0/24'],
+          },
+        });
+      }
+      if (url.pathname === '/system-printers') {
+        return route.fulfill({
+          headers,
+          json: {
+            ok: true,
+            printers: [
+              { name: 'Brother_QL_820NWB', displayName: 'Brother QL-820NWB', isDefault: true, isStarTsp100: false, isThermalReceiptPrinter: false },
+            ],
+          },
+        });
+      }
+      if (url.pathname === '/print-raw') {
+        const body = route.request().postDataJSON() || {};
+        bridgeRawCalls.push({ host: body.host, port: body.port, bytesBase64: body.bytesBase64 });
+        return route.fulfill({ headers, json: { ok: true, printed: true, bytesSent: 3000, host: body.host, port: body.port } });
+      }
+      return route.fulfill({ status: 404, headers, json: { ok: false } });
+    }
+
+    if (url.pathname.startsWith('/api/')) {
+      const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+      if (path === '/print-jobs') return route.fulfill({ headers, json: { success: true, data: { jobs: [] } } });
+      return route.fulfill({ headers, json: { success: true, data: {} } });
+    }
+    if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
+    if (url.origin !== origin) return route.abort('blockedbyclient');
+    return route.continue();
+  });
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/commander/print-station');
+
+  // Even in a regular web browser (zero Electron preload), Scan Router For Star TSP100III appears and connects Star TSP100III (never M280V2, never Brother)!
+  await expect(page.getByTestId('scan-lan-printers-btn')).toBeVisible();
+  await expect(page.getByTestId('thermal-printer-status')).toContainText('Star TSP100III (TSP143IIILAN) Connected (LAN 192.168.0.88:9100, Star Graphic)');
+  await expect(page.getByTestId('thermal-printer-status')).not.toContainText('M280V2');
+
+  // Clicking Print Test Receipt sends Star Graphic Mode bytes over the browser localhost bridge
+  await page.getByRole('button', { name: /Print Test Receipt/i }).click();
+  await expect.poll(() => bridgeRawCalls.length).toBe(1);
+  expect(bridgeRawCalls[0].host).toBe('192.168.0.88');
+  expect(bridgeRawCalls[0].port).toBe(9100);
+});

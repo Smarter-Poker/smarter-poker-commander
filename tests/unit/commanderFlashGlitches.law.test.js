@@ -180,7 +180,7 @@ describe('6, 7, 8 & 9. Pre-paint hydration, display loading guards, tier sync, a
   it('room-presets and shift-handoff hydrate tier pre-paint and watch subscription updates', () => {
     const presets = read('pages/commander/room-presets.js');
     expect(presets).toContain('useIsomorphicLayoutEffect');
-    expect(presets).toMatch(/const canHardStop = !tierKnown \|\| hasFeature\(currentTier, 'close_day'\);/);
+    expect(presets).toMatch(/const canHardStop = tierKnown && hasFeature\(currentTier, 'hard_stop'\);/);
     expect(presets).toContain('SUBSCRIPTION_UPDATED_EVENT');
 
     const handoff = read('pages/commander/shift-handoff.js');
