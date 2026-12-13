@@ -35,6 +35,7 @@ import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverla
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
+import { deviceCredentialHeaders, getDeviceCredential } from '../../../src/lib/commander/deviceCredentialClient';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import useClientNow from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
@@ -126,6 +127,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const router = useRouter();
   const isPreview = router.query.preview === '1';
   const isLargeScale = router.query.scale === 'large';
+  const pairedRead = Boolean(router.query.device_id && getDeviceCredential(venueId, null));
 
   const [tables, setTables] = useState([]);
   const [waitlists, setWaitlists] = useState([]);
@@ -176,8 +178,10 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     if (!venueId) return;
     const request = ++latestSettingsRequest.current;
     try {
-      const opts = signal ? { signal } : {};
-      const json = await commanderFetchJSON('/api/commander/settings', opts);
+      const opts = { ...(signal ? { signal } : {}), ...(pairedRead ? { headers: deviceCredentialHeaders(venueId, null) } : {}) };
+      const json = await commanderFetchJSON(pairedRead
+        ? `/api/commander/displays/room-board?venue_id=${encodeURIComponent(venueId)}&section=waitlist-settings`
+        : '/api/commander/settings', opts);
       if (signal?.aborted || request !== latestSettingsRequest.current) return;
       const settings = apiData(json);
       const profile = settings.venue_profile;
@@ -196,7 +200,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         setShowNames(false);
       }
     }
-  }, [venueId]);
+  }, [venueId, pairedRead]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -220,6 +224,29 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     const isCurrent = () => !signal?.aborted && request === latestBoardRequest.current;
     const opts = signal ? { signal } : {};
     try {
+      if (pairedRead) {
+        const response = await commanderFetch(`/api/commander/displays/room-board?venue_id=${encodeURIComponent(vid)}&section=waitlist`, {
+          ...opts, headers: deviceCredentialHeaders(vid, null),
+        });
+        const json = await response.json().catch(() => null);
+        if (!isCurrent()) return;
+        if ([401, 403].includes(response.status)) {
+          setWaitlists([]); setTables([]); setShowNames(false); setPublicProfile(null);
+          setAnnouncements([]); setPromotions([]); setHighHand(null); setBadBeatJackpot(null);
+          setLastSuccessAt(null); setFetchError(ACCESS_LOST);
+          return;
+        }
+        const payload = apiData(json);
+        if (!response.ok || !json?.success || !Array.isArray(payload.waitlist) || !Array.isArray(payload.tables)) {
+          throw new Error('Paired TV Waitlist Read Failed');
+        }
+        if (String(payload.settings?.venue_profile?.id) !== String(vid)) throw new Error('Paired TV Venue Mismatch');
+        if (payload.settings?.show_player_names_on_display !== true) setShowNames(false);
+        setWaitlists(payload.waitlist); setTables(payload.tables);
+        setAnnouncements(asArray(payload.announcements)); setPromotions(asArray(payload.promotions));
+        setLastSuccessAt(new Date()); setFetchError(''); markGood();
+        return;
+      }
       const [tabRes, wlRes, hhRes, promoRes, bbjRes, announcementRes] = await Promise.all([
         commanderFetch(`/api/commander/tables?venue_id=${vid}`, opts).catch(() => null),
         commanderFetch(`/api/commander/waitlist?venue_id=${vid}&include_call_tables=1&include_all_active=1`, opts).catch(() => null),
@@ -326,7 +353,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [venueId, markGood]);
+  }, [venueId, markGood, pairedRead]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -415,8 +442,15 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       const columns = isPortrait
         ? (board.clientWidth < 720 ? 1 : 2)
         : (board.clientWidth < 560 ? 1 : board.clientWidth < 1080 ? 2 : 4);
-      const boardTop = board.getBoundingClientRect().top;
-      const headerSpace = Math.max(108, ...Array.from(board.querySelectorAll('ol')).map(list => list.getBoundingClientRect().top - boardTop));
+      // offsetHeight stays in CSS layout units when the TV stage is scaled or
+      // rotated. Bounding rectangles would mix screen pixels with clientHeight.
+      const headerSpace = Math.max(108, ...Array.from(board.querySelectorAll('ol')).map(list => {
+        let height = 0;
+        for (let header = list.previousElementSibling; header; header = header.previousElementSibling) {
+          height += header.offsetHeight;
+        }
+        return height;
+      }));
       const available = Math.max(36, board.clientHeight - headerSpace - 10);
       // Standard TV boards prioritize ten names; large-type and small screens
       // keep readable rows and rotate remaining players through existing pages.
@@ -428,8 +462,16 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(board);
+    // Observe the fixed header blocks, not player rows whose height we set.
+    // Font loading and wrapped live labels can change them without resizing
+    // the grid; page/data changes attach observation to the current cards.
+    board.querySelectorAll('ol').forEach(list => {
+      for (let header = list.previousElementSibling; header; header = header.previousElementSibling) {
+        observer.observe(header);
+      }
+    });
     return () => observer.disconnect();
-  }, [loading, preferredPlayerFont, isLargeScale, isPortrait]);
+  }, [loading, preferredPlayerFont, isLargeScale, isPortrait, currentPage, capacity.columns, waitlistByGame]);
 
   const pages = [];
   for (let i = 0; i < gameEntries.length; i += capacity.columns) {

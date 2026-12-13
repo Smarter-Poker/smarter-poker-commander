@@ -31,6 +31,7 @@ import {
   TV_REMOTE_FONT_SCALES,
   classifyTvRemoteKey,
   computeTvViewportFit,
+  measureTvVisibleViewport,
   isFullscreenActive,
   isPreviewQuery,
   isTvBrowserUserAgent,
@@ -47,6 +48,8 @@ import {
   resolveKeepAwakeMediaUrls,
 } from '../../../lib/commander/tvKeepAwake';
 
+import { shouldPreserveTvDocument } from '../../../lib/commander/tvFullscreenPolicy';
+
 const PROMPT_AUTO_HIDE_MS = 12000;
 const BLOCKED_NOTICE_HIDE_MS = 8000;
 const OVERNIGHT_REFRESH_STORAGE_KEY = 'commander_tv_overnight_refresh_date';
@@ -54,23 +57,12 @@ const REMOTE_SCALE_STORAGE_KEY = 'commander_tv_remote_scale';
 
 function readLiveViewportSize(viewportEl) {
   if (typeof window === 'undefined') return { width: 0, height: 0 };
-  const rect = viewportEl?.getBoundingClientRect?.();
-  const vv = window.visualViewport;
-  const width = Math.round(
-    (rect && rect.width > 0 ? rect.width : 0) ||
-    (vv && vv.width > 0 ? vv.width : 0) ||
-    window.innerWidth ||
-    document.documentElement?.clientWidth ||
-    0
-  );
-  const height = Math.round(
-    (rect && rect.height > 0 ? rect.height : 0) ||
-    (vv && vv.height > 0 ? vv.height : 0) ||
-    window.innerHeight ||
-    document.documentElement?.clientHeight ||
-    0
-  );
-  return { width, height };
+  return measureTvVisibleViewport(viewportEl?.getBoundingClientRect?.(), {
+    width: window.visualViewport?.width || window.innerWidth || document.documentElement?.clientWidth,
+    height: window.visualViewport?.height || window.innerHeight || document.documentElement?.clientHeight,
+    offsetLeft: window.visualViewport?.offsetLeft || 0,
+    offsetTop: window.visualViewport?.offsetTop || 0,
+  });
 }
 
 function readOrientation(canvasEl, queryOrientation) {
@@ -220,7 +212,7 @@ export default function TvViewportFitController({ query = {} }) {
       return;
     }
 
-    const { width, height } = readLiveViewportSize(viewportEl);
+    const { width, height, offsetX, offsetY } = readLiveViewportSize(viewportEl);
     if (width <= 0 || height <= 0) return;
 
     const orientation = readOrientation(canvasEl, queryOrientation);
@@ -229,7 +221,9 @@ export default function TvViewportFitController({ query = {} }) {
     const overscanPct = queryOverscan ? normalizeOverscanPct(queryOverscan) : meta.overscanPct;
     const isBelowHeader = viewportEl.dataset.tvStageViewport === 'below-header';
 
-    const fit = isBelowHeader && width >= 1920 && rotDeg === 0 && overscanPct === 0
+    const responsivePortrait = height > width && rotDeg === 0 && orientation !== 'portrait';
+    const safeInsetPx = isPreview || responsivePortrait ? 0 : 4 * Math.max(1, width / 1920, height / 1080);
+    const fit = isBelowHeader && safeInsetPx === 0 && width >= 1920 && rotDeg === 0 && overscanPct === 0
       ? {
           mode: 'native',
           scale: 1,
@@ -246,6 +240,7 @@ export default function TvViewportFitController({ query = {} }) {
           orientation,
           rotationDeg: rotDeg,
           overscanPct,
+          safeInsetPx,
           enabled: true,
         });
 
@@ -267,7 +262,7 @@ export default function TvViewportFitController({ query = {} }) {
       canvasEl.style.setProperty('--commander-public-viewport', `${fit.stageHeight}px`);
       canvasEl.style.width = `${fit.stageWidth}px`;
       canvasEl.style.height = `${fit.stageHeight}px`;
-      canvasEl.style.transform = fit.transform || `scale(${fit.scale})`;
+      canvasEl.style.transform = `translate(${offsetX}px, ${offsetY}px) ${fit.transform || `scale(${fit.scale})`}`;
       canvasEl.style.transformOrigin = '0 0';
     } else {
       canvasEl.style.removeProperty('--commander-public-viewport');
@@ -309,7 +304,7 @@ export default function TvViewportFitController({ query = {} }) {
       viewport_w: width,
       viewport_h: height,
     });
-  }, [queryOrientation, queryRotation, queryOverscan, publishTelemetry]);
+  }, [queryOrientation, queryRotation, queryOverscan, publishTelemetry, isPreview]);
 
   const performAudioUnlock = useCallback(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -333,8 +328,8 @@ export default function TvViewportFitController({ query = {} }) {
       publishTelemetry({ is_fullscreen: true });
       return true;
     }
-    const ok = await requestElementFullscreen(document.documentElement);
-    const nowFull = ok || isFullscreenActive(document, window);
+    await requestElementFullscreen(document.documentElement);
+    const nowFull = isFullscreenActive(document, window);
     if (nowFull) {
       setIsFullscreen(true);
       setShowPrompt(false);
@@ -406,7 +401,7 @@ export default function TvViewportFitController({ query = {} }) {
           isQuiet: !hasTakeover,
           dimmed: nextMeta.dimmed,
         });
-        if (check.shouldRefresh && check.dateKey) {
+        if (check.shouldRefresh && check.dateKey && !shouldPreserveTvDocument(document, window)) {
           try { localStorage.setItem(OVERNIGHT_REFRESH_STORAGE_KEY, check.dateKey); } catch { /* ignore */ }
           window.location.reload();
         }
@@ -515,6 +510,7 @@ export default function TvViewportFitController({ query = {} }) {
     window.addEventListener('beforeprint', onBeforePrint);
     window.addEventListener('afterprint', onAfterPrint);
     window.visualViewport?.addEventListener?.('resize', applyImmediatelyAndSchedule);
+    window.visualViewport?.addEventListener?.('scroll', applyImmediatelyAndSchedule);
     document.addEventListener('fullscreenchange', scheduleFit);
     document.addEventListener('webkitfullscreenchange', scheduleFit);
 
@@ -527,6 +523,7 @@ export default function TvViewportFitController({ query = {} }) {
       window.removeEventListener('beforeprint', onBeforePrint);
       window.removeEventListener('afterprint', onAfterPrint);
       window.visualViewport?.removeEventListener?.('resize', applyImmediatelyAndSchedule);
+      window.visualViewport?.removeEventListener?.('scroll', applyImmediatelyAndSchedule);
       document.removeEventListener('fullscreenchange', scheduleFit);
       document.removeEventListener('webkitfullscreenchange', scheduleFit);
       delete html.dataset.tvDisplayActive;
@@ -562,9 +559,12 @@ export default function TvViewportFitController({ query = {} }) {
 
     const syncFullscreenState = () => {
       const full = isFullscreenActive(document, window);
+      publishTelemetry({ fullscreen_recovery_required: !full && html.dataset.tvWasFullscreen === '1' });
       setIsFullscreen(full);
       html.dataset.tvFullscreenState = full ? 'fullscreen' : 'windowed';
+      if (!full && html.dataset.tvWasFullscreen === '1') setShowPrompt(true);
       if (full) {
+        html.dataset.tvWasFullscreen = '1';
         setShowPrompt(false);
         setBlockedHint(false);
         clearPromptTimers();
@@ -577,11 +577,17 @@ export default function TvViewportFitController({ query = {} }) {
     const initiallyFull = syncFullscreenState();
     document.addEventListener('fullscreenchange', syncFullscreenState);
     document.addEventListener('webkitfullscreenchange', syncFullscreenState);
+    window.addEventListener('pageshow', syncFullscreenState);
+    window.addEventListener('focus', syncFullscreenState);
+    document.addEventListener('visibilitychange', syncFullscreenState);
 
     if (isPreview) {
       return () => {
         document.removeEventListener('fullscreenchange', syncFullscreenState);
         document.removeEventListener('webkitfullscreenchange', syncFullscreenState);
+      window.removeEventListener('pageshow', syncFullscreenState);
+      window.removeEventListener('focus', syncFullscreenState);
+      document.removeEventListener('visibilitychange', syncFullscreenState);
       };
     }
 
@@ -664,6 +670,9 @@ export default function TvViewportFitController({ query = {} }) {
       clearPromptTimers();
       document.removeEventListener('fullscreenchange', syncFullscreenState);
       document.removeEventListener('webkitfullscreenchange', syncFullscreenState);
+      window.removeEventListener('pageshow', syncFullscreenState);
+      window.removeEventListener('focus', syncFullscreenState);
+      document.removeEventListener('visibilitychange', syncFullscreenState);
       document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('click', onClick, true);
     };

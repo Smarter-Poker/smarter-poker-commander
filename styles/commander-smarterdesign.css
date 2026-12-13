@@ -853,8 +853,8 @@ html[data-tv-display-active="1"] body {
   94% { translate: 0px -4px; }
   100% { translate: 0px 0px; }
 }
-html[data-tv-display-active="1"][data-tv-burn-in-orbit="1"] [data-tv-stage-canvas] > [data-tv-orientation],
-html[data-tv-display-active="1"][data-tv-burn-in-orbit="1"] [data-tv-stage-canvas] > .h-screen {
+html[data-tv-display-active="1"][data-tv-burn-in-orbit="1"] [data-tv-stage-canvas="scaled"] > [data-tv-orientation],
+html[data-tv-display-active="1"][data-tv-burn-in-orbit="1"] [data-tv-stage-canvas="scaled"] > .h-screen {
   animation: cmd-tv-burnin-orbit 720s ease-in-out infinite;
 }
 

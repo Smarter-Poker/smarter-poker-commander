@@ -308,6 +308,14 @@ for (const size of [{width:1920,height:1080},{width:1280,height:720}]) {
 
 test('Displays colors persist through the existing preset API and are used by the clock', async ({page,context,baseURL}) => {
   const {state,writes}=await screens(context,baseURL);
+  const openClocks = await Promise.all([context.newPage(), context.newPage()]);
+  for (const [index, clock] of openClocks.entries()) {
+    await clock.clock.install();
+    await clock.goto('/commander/tournaments/'+a+'/clock-display'+(index ? '?preset=navy' : ''));
+    await expect(clock.locator('[data-clock-board="premium"]')).toBeVisible();
+    // Stop polling timers so only the real cross-tab notification can update these clocks.
+    await clock.clock.pauseAt(new Date(Date.now()+1000));
+  }
   await page.goto('/commander/displays?filter=clock');
   const editor=page.getByRole('region',{name:'Clock Colors'});
   await expect(editor.getByLabel('Saved Clock Theme')).toHaveValue('navy');
@@ -318,6 +326,10 @@ test('Displays colors persist through the existing preset API and are used by th
   expect(state.presetTheme.background).toBe('#2A0A0A');
   expect(state.presetTheme.accent).toBe('#EF4444');
   expect(writes.filter(p=>p==='/clock-presets')).toHaveLength(1);
+  for (const clock of openClocks) {
+    await expect.poll(()=>clock.locator('[data-clock-section="timer"]').evaluate(el=>getComputedStyle(el).getPropertyValue('--clock-bg').trim()),{timeout:2000}).toBe('#2A0A0A');
+    await clock.close();
+  }
   await page.reload();
   await expect(editor.getByRole('button',{name:'Background: Deep Red',exact:true})).toHaveAttribute('aria-pressed','true');
   await page.goto('/commander/tournaments/'+a+'/clock-display');

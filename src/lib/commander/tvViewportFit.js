@@ -1,3 +1,6 @@
+import { isFullscreenActive } from './tvFullscreenPolicy';
+export { isFullscreenActive } from './tvFullscreenPolicy';
+
 /**
  * Real-Time TV Display Viewport Fitter, Rotation, Overscan, Audio Unlock,
  * Burn-In Orbit, Remote Key Map & Fullscreen Utilities
@@ -145,6 +148,7 @@ export function computeTvViewportFit({
   orientation = 'landscape',
   rotationDeg = 0,
   overscanPct = 0,
+  safeInsetPx = 0,
   enabled = true,
 } = {}) {
   const vw = Number(viewportWidth) || 0;
@@ -172,8 +176,10 @@ export function computeTvViewportFit({
   }
 
   // Apply symmetric overscan bezel safe-area inset when calibrated (> 0%).
-  const insetX = overscan > 0 ? Number(((vw * overscan) / 100).toFixed(2)) : 0;
-  const insetY = overscan > 0 ? Number(((vh * overscan) / 100).toFixed(2)) : 0;
+  // Reserve actual room for the 4px burn-in orbit instead of moving edges outside the screen.
+  const safeInset = Math.min(Math.max(0, Number(safeInsetPx) || 0), Math.max(0, Math.min(vw, vh) / 2 - 1));
+  const insetX = Math.max(safeInset, Number(((vw * overscan) / 100).toFixed(2)));
+  const insetY = Math.max(safeInset, Number(((vh * overscan) / 100).toFixed(2)));
   const effW = Math.max(1, vw - insetX * 2);
   const effH = Math.max(1, vh - insetY * 2);
 
@@ -203,7 +209,7 @@ export function computeTvViewportFit({
   }
 
   const explicitPortrait = normalizedOrientation === 'portrait';
-  if (!explicitPortrait && vh > vw && overscan === 0) {
+  if (!explicitPortrait && vh > vw && overscan === 0 && safeInset === 0) {
     // Portrait phone/tablet preview (e.g. 390x844 or 768x1024): keep native responsive layout.
     return {
       mode: 'native',
@@ -238,7 +244,7 @@ export function computeTvViewportFit({
 
   // Exact 1:1 native viewport with 0% overscan (e.g. 1920x1080 landscape or
   // 1080x1920 portrait): avoid CSS transform so browser compositing stays native.
-  if (overscan === 0 && Math.abs(rawScale - 1) < 0.005) {
+  if (overscan === 0 && safeInset === 0 && Math.abs(rawScale - 1) < 0.005) {
     return {
       mode: 'native',
       scale: 1,
@@ -256,7 +262,7 @@ export function computeTvViewportFit({
   const scale = Number(rawScale.toFixed(6));
   const stageWidth = Number((effW / rawScale).toFixed(2));
   const stageHeight = Number((effH / rawScale).toFixed(2));
-  const transform = overscan > 0
+  const transform = insetX > 0 || insetY > 0
     ? `translate(${insetX}px, ${insetY}px) scale(${scale})`
     : `scale(${scale})`;
 
@@ -271,6 +277,23 @@ export function computeTvViewportFit({
     offsetX: insetX,
     offsetY: insetY,
     transform,
+  };
+}
+
+/** Intersect the stage with the visible browser area, including Silk toolbar transitions. */
+export function measureTvVisibleViewport(rect, viewport = {}) {
+  const valid = (value, fallback) => Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : fallback;
+  const left = Number(rect?.left) || 0;
+  const top = Number(rect?.top) || 0;
+  const visibleLeft = Math.max(left, Number(viewport.offsetLeft) || 0);
+  const visibleTop = Math.max(top, Number(viewport.offsetTop) || 0);
+  const right = Math.min(left + valid(rect?.width, Infinity), (Number(viewport.offsetLeft) || 0) + valid(viewport.width, Infinity));
+  const bottom = Math.min(top + valid(rect?.height, Infinity), (Number(viewport.offsetTop) || 0) + valid(viewport.height, Infinity));
+  return {
+    width: Number.isFinite(right) ? Math.max(0, Math.floor(right - visibleLeft)) : 0,
+    height: Number.isFinite(bottom) ? Math.max(0, Math.floor(bottom - visibleTop)) : 0,
+    offsetX: Math.max(0, visibleLeft - left),
+    offsetY: Math.max(0, visibleTop - top),
   };
 }
 
@@ -400,33 +423,6 @@ export function isTvBrowserUserAgent(ua = '') {
   const s = String(ua || '');
   if (!s) return false;
   return /Silk\/|\bAFT[A-Z0-9]+\b|FireTV|Fire TV|SmartTV|SMART-TV|Tizen|Web0S|Android TV|GoogleTV|BRAVIA|CrKey|Roku|Viera|NetCast|CommanderTvKiosk/i.test(s);
-}
-
-/**
- * True when the browser is currently running fullscreen or standalone kiosk PWA.
- */
-export function isFullscreenActive(doc, win) {
-  if (doc) {
-    if (
-      doc.fullscreenElement ||
-      doc.webkitFullscreenElement ||
-      doc.mozFullScreenElement ||
-      doc.msFullscreenElement
-    ) {
-      return true;
-    }
-  }
-  if (win) {
-    try {
-      if (win.matchMedia?.('(display-mode: fullscreen)')?.matches) return true;
-      if (win.matchMedia?.('(display-mode: standalone)')?.matches) return true;
-      if (win.navigator?.standalone) return true;
-      if (win.__COMMANDER_NATIVE_TV_KIOSK__ === true) return true;
-    } catch {
-      // ignore matchMedia errors on restricted environments
-    }
-  }
-  return false;
 }
 
 /**

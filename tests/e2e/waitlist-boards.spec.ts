@@ -344,6 +344,9 @@ test('a long queue reaches its final player and missing settings keep player nam
   await context.route('**/api/commander/settings*', route => route.fulfill({ status: 503, json: { success: false } }));
   await page.goto('/commander/displays/waitlist?venue_id=' + venueId + '&preview=1&scale=large');
   await expect(page.getByRole('article', { name: games[0] })).toContainText('Guest1 S.');
+  // Large-type pagination is measured after the first board render. Wait for
+  // its readable row size before capturing the page count, not a fixed delay.
+  await expect.poll(() => page.getByRole('article', { name: games[0] }).locator('li').first().evaluate(row => (row as HTMLElement).offsetHeight)).toBeGreaterThanOrEqual(56);
   const found = new Set<string>();
   const counter = page.getByText(/^Page \d+\/\d+$/i);
   const count = Number((await counter.innerText()).split('/')[1]);
@@ -1356,3 +1359,89 @@ for (const size of [{width:1920,height:1080},{width:1280,height:720}]) {
     await page.screenshot({path:'test-results/premium-waitlist-'+size.width+'.png'});
   });
 }
+
+
+for (const rotation of [0, 90]) {
+  test(`Fire TV ten-name queues refit wrapped headers after a page change at rotation ${rotation}`, async ({ page, context, baseURL }) => {
+    await page.setViewportSize({ width: 960, height: 484 });
+    const labels = [...games.slice(0, 4), ...['NLH', 'PLO', 'BIG-O', 'MIXED'].map(type => type + ' 200/400(400)/800(800)/1600(1600)/3200(3200)/6400(6400)')];
+    const entries = labels.flatMap((label, game) => Array.from({ length: 10 }, (_, index) => entry(`wrapped-${game}-${index}`, `Guest${index + 1} Surname`, label, index + 1)));
+    const state = await room(page, context, baseURL, entries);
+    await page.route('**/api/commander/settings*', route => route.fulfill({ json: { success: true, data: {
+      venue_profile: { id: venueId, name: 'Fixture Poker Room', public_waitlist_available: true },
+      show_player_names_on_display: false, desk_customization: { gameTypes: labels },
+    } } }));
+    await page.route('**/api/commander/tables?*', route => route.fulfill({ json: { success: true, data: { tables: [] } } }));
+    await page.goto('/commander/displays/waitlist?venue_id=' + venueId + (rotation ? '&rotation=90&orientation=portrait' : ''));
+    await expect(page.getByRole('heading', { name: 'Waiting List', exact: true })).toBeVisible();
+    const wrapped = page.getByRole('article', { name: labels[4], exact: true });
+    for (let pageIndex = 0; pageIndex < 4 && !await wrapped.count(); pageIndex++) {
+      await page.getByRole('button', { name: 'Next Page', exact: true }).click();
+    }
+    await expect(wrapped).toBeVisible();
+    await expect(wrapped.locator('li')).toHaveCount(10);
+    await expect.poll(() => wrapped.evaluate(card => {
+      const list = card.querySelector('ol')!;
+      let headerHeight = 0;
+      for (let header = list.previousElementSibling; header; header = header.previousElementSibling) {
+        headerHeight += (header as HTMLElement).offsetHeight;
+      }
+      return headerHeight + list.scrollHeight - card.clientHeight;
+    })).toBeLessThanOrEqual(1);
+    const header = await wrapped.locator('h2').evaluate(heading => ({
+      height: (heading.parentElement as HTMLElement).offsetHeight,
+      lineHeight: parseFloat(getComputedStyle(heading).lineHeight),
+    }));
+    expect(header.height, 'fixture has a genuinely wrapped game header').toBeGreaterThan(header.lineHeight + 20);
+    const cardBox = await bounds(wrapped);
+    const last = await bounds(wrapped.locator('li').last());
+    expect(last.x).toBeGreaterThanOrEqual(cardBox.x - 1);
+    expect(last.y).toBeGreaterThanOrEqual(cardBox.y - 1);
+    expect(last.x + last.width).toBeLessThanOrEqual(cardBox.x + cardBox.width + 1);
+    expect(last.y + last.height).toBeLessThanOrEqual(cardBox.y + cardBox.height + 1);
+    expect(state.errors).toEqual([]);
+  });
+}
+
+
+test('paired native waitlist reads its scoped display feed without staff APIs and clears a revoked device', async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 960, height: 540 });
+  await room(page, context, baseURL);
+  await context.addInitScript(({ venueId }) => {
+    localStorage.removeItem('commander_staff');
+    localStorage.setItem('commander_device_credentials_v1', JSON.stringify({ [venueId + ':room']: { token: 'synthetic-local-device', expires_at: new Date(Date.now() + 864e5).toISOString() } }));
+    (window as unknown as Record<string, unknown>).__COMMANDER_NATIVE_TV_KIOSK__ = true;
+  }, { venueId });
+  await page.clock.install();
+  let revoked = false;
+  const staffReads: string[] = [];
+  const settings = { venue_profile: { id: venueId, name: 'Fixture Poker Room', public_waitlist_available: true }, show_player_names_on_display: false, desk_customization: { gameTypes: [games[0]] } };
+  await page.route('**/api/commander/**', async route => {
+    const url = new URL(route.request().url());
+    const path = url.pathname.replace('/api/commander', '');
+    if (['/settings', '/tables', '/waitlist', '/high-hands', '/promotions', '/announcements'].includes(path)) {
+      staffReads.push(path);
+      return route.fulfill({ status: 401, json: { success: false } });
+    }
+    if (path === '/displays/room-board') {
+      expect(route.request().headers()['x-device-credential']).toBe('synthetic-local-device');
+      if (revoked) return route.fulfill({ status: 401, json: { success: false, error: { code: 'DEVICE_CREDENTIAL_REVOKED' } } });
+      const section = url.searchParams.get('section');
+      const data = section === 'waitlist-settings' ? settings : section === 'floor' ? { dealer_rotation_tables: [1, 3], table_breaks: [] } : section === 'supplement' ? {} : {
+        settings, tables: [tables[0]], waitlist: Array.from({ length: 10 }, (_, index) => entry('native-' + index, 'Sophia Z.', games[0], index + 1)), promotions: [], announcements: [],
+      };
+      return route.fulfill({ json: { success: true, data } });
+    }
+    return route.fallback();
+  });
+  await page.goto('/commander/displays/waitlist?venue_id=' + venueId + '&device_id=native-wall-tv');
+  await expect(page.getByRole('heading', { name: 'Waiting List', exact: true })).toBeVisible();
+  await expect(page.getByRole('article', { name: games[0], exact: true }).locator('li')).toHaveCount(10);
+  await expect(page.getByText('Dealer Rotation · T1, T3', { exact: true })).toBeVisible();
+  expect(staffReads).toEqual([]);
+  await expect(page.getByText('Sophia Zebra', { exact: true })).toHaveCount(0);
+  revoked = true;
+  await page.clock.fastForward(31_000);
+  await expect(page.getByRole('alert').filter({hasText:'Waitlist Access Unavailable'})).toBeVisible();
+  await expect(page.getByText('Sophia Z.', { exact: true })).toHaveCount(0);
+});

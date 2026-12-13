@@ -160,9 +160,9 @@ test('Tournament Clock fits 100% inside Fire TV 960x540 and 960x484 (with Silk b
         h: r?.height || 0,
       };
     });
-    expect(canvasState.w, `${label}: canvas width covers stage viewport`).toBeGreaterThanOrEqual(canvasState.vpW - 2);
+    expect(canvasState.w, `${label}: canvas width reserves the 4px orbit safe area`).toBeGreaterThanOrEqual(canvasState.vpW - 8.1);
     expect(canvasState.w, `${label}: canvas width does not exceed viewport`).toBeLessThanOrEqual(vw + 2);
-    expect(canvasState.h, `${label}: canvas height covers stage viewport`).toBeGreaterThanOrEqual(canvasState.vpH - 2);
+    expect(canvasState.h, `${label}: canvas height reserves the 4px orbit safe area`).toBeGreaterThanOrEqual(canvasState.vpH - 8.1);
     expect(canvasState.h, `${label}: canvas height does not exceed viewport`).toBeLessThanOrEqual(vh + 2);
 
     // Every single section that was clipped in the Firestick screenshot must sit 100% inside [0, vw] x [0, vh]
@@ -208,7 +208,7 @@ test('Tournament Clock fits 100% inside Fire TV 960x540 and 960x484 (with Silk b
   const nativeMode = await page.evaluate(
     () => (document.querySelector('[data-tv-stage-canvas]') as HTMLElement | null)?.dataset.tvStageCanvas
   );
-  expect(nativeMode).toBe('native');
+  expect(nativeMode).toBe('scaled'); // The visible board retains a 4px orbit safe area at native TV resolution.
 });
 
 test('Fire TV Silk UA shows auto-focused fullscreen prompt and pressing Enter invokes requestFullscreen({ navigationUI: hide })', async ({ browser, baseURL }) => {
@@ -223,6 +223,7 @@ test('Fire TV Silk UA shows auto-focused fullscreen prompt and pressing Enter in
       const calls: Array<{ args: unknown[]; gesture: boolean }> = [];
       let fsEl: Element | null = null;
       (window as unknown as Record<string, unknown>).__fsCalls = calls;
+      window.addEventListener('fixture-exit-fullscreen',()=>{fsEl=null;document.dispatchEvent(new Event('fullscreenchange'));});
       Object.defineProperty(document, 'fullscreenElement', {
         configurable: true,
         get: () => fsEl,
@@ -255,6 +256,12 @@ test('Fire TV Silk UA shows auto-focused fullscreen prompt and pressing Enter in
     }));
     expect(result.state).toBe('fullscreen');
     expect(result.calls.some((c) => c.gesture && JSON.stringify(c.args).includes('hide'))).toBe(true);
+    await page.evaluate(()=>window.dispatchEvent(new Event('fixture-exit-fullscreen')));
+    await expect(promptBtn).toBeVisible();
+    await page.waitForTimeout(500);
+    await page.keyboard.press('Enter');
+    await expect(promptBtn).toBeHidden();
+    expect(await page.evaluate(()=>document.documentElement.dataset.tvFullscreenState)).toBe('fullscreen');
   } finally {
     await context.close();
   }
@@ -288,7 +295,7 @@ test('All major wall TV displays fit cleanly inside Fire TV 960x540 with zero sc
       const vp = document.querySelector('[data-tv-stage-viewport]') as HTMLElement | null;
       const c = document.querySelector('[data-tv-stage-canvas]') as HTMLElement | null;
       const vr = vp?.getBoundingClientRect();
-      const expectedScale = vr ? Math.min(vr.width / 1920, vr.height / 1080) : 0.5;
+      const expectedScale = vr ? Math.min((vr.width - 8) / 1920, (vr.height - 8) / 1080) : 0.5;
       return { mode: c?.dataset.tvStageCanvas, scale: Number(c?.dataset.tvStageScale || 0), expectedScale };
     });
     expect(stage.mode, `${route}: scaled on 960x540 Fire TV`).toBe('scaled');
@@ -486,5 +493,39 @@ test('Never-sleep dual-layer keep-awake engine activates on live TV displays wit
     expect(errors, 'zero page errors during keep-awake lifecycle').toEqual([]);
   } finally {
     await context.close();
+  }
+});
+
+test('Silk visual viewport changes and every burn-in extreme keep all four board edges visible', async ({page,context,baseURL}) => {
+  await installTournamentClockRoom(context,baseURL);
+  await page.setViewportSize({width:960,height:540});
+  await page.addInitScript(() => {
+    const viewport=Object.assign(new EventTarget(),{width:960,height:484,offsetLeft:0,offsetTop:0,scale:1});
+    Object.defineProperty(window,'visualViewport',{configurable:true,value:viewport});
+  });
+  await page.goto('/commander/displays/waitlist?venue_id='+TV_VENUE_ID);
+  await expect(page.getByRole('heading',{name:'Waiting List',exact:true})).toBeVisible();
+  for(const [height,offsetTop] of [[540,0],[484,0],[484,56],[484,0],[540,0]]) {
+    await page.evaluate(({height,offsetTop})=>{
+      Object.assign(window.visualViewport!,{height,offsetTop});
+      window.visualViewport!.dispatchEvent(new Event('resize'));
+    },{height,offsetTop});
+    await expect.poll(()=>page.evaluate(()=>(window as unknown as {__commanderTvTelemetry?:Record<string,unknown>}).__commanderTvTelemetry?.viewport_h)).toBe(height);
+    // Freeze each real CSS keyframe at its extreme; fresh-load screenshots miss the drift.
+    for(const milliseconds of [0,180000,266400,360000,446400,540000,626400,676800]) {
+      const box=await page.evaluate((milliseconds)=>{
+        for(const animation of document.getAnimations()) {
+          if((animation as CSSAnimation).animationName==='cmd-tv-burnin-orbit') {
+            animation.pause();animation.currentTime=milliseconds;
+          }
+        }
+        const rect=document.querySelector('[data-tv-stage-canvas] > [data-tv-orientation]')!.getBoundingClientRect();
+        return {left:rect.left,top:rect.top,right:rect.right,bottom:rect.bottom};
+      },milliseconds);
+      expect(box.left).toBeGreaterThanOrEqual(-.1);
+      expect(box.top).toBeGreaterThanOrEqual(offsetTop-.1);
+      expect(box.right).toBeLessThanOrEqual(960.1);
+      expect(box.bottom).toBeLessThanOrEqual(height+offsetTop+.1);
+    }
   }
 });

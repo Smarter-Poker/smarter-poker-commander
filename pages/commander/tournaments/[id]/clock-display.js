@@ -783,7 +783,12 @@ export default function ClockDisplay() {
     };
   }, [router.isReady, id, rehearsalScene, venueId, loadError, fetchData]);
 
-  useCommanderSync(rehearsalScene ? null : venueId, () => { if (!rehearsalScene) fetchData(); }, {
+  useCommanderSync(rehearsalScene ? null : venueId, (entity) => {
+    if (rehearsalScene) return;
+    fetchData();
+    // An explicit preview preset keeps its identity, but still receives saved colors.
+    if (entity === 'tournaments' && presetQueryParam) fetchPreset(presetQueryParam);
+  }, {
     entities: ['tournaments'],
     poll: { fastMs: CLOCK_SYNC_FAST_MS, slowMs: 15000 }
   });

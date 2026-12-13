@@ -152,3 +152,27 @@ test('a scheduled dim veils the board, a takeover still shows over it, and the n
   await expect(veil).toHaveCount(0);
   await expect(page.getByText('Ava Stone', { exact: true })).toBeVisible();
 });
+
+test('Silk keeps its document and fullscreen permission when a new release appears', async ({browser,baseURL})=>{
+  const context=await browser.newContext({userAgent:'Mozilla/5.0 (Linux; Android 9; AFTMA08C15) AppleWebKit/537.36 Silk/112.1',viewport:{width:960,height:540},serviceWorkers:'block'});
+  try {
+    const state=await installTvRoom(context,baseURL,{version:'build-a'});
+    await context.addInitScript(()=>Object.defineProperty(navigator,'webdriver',{configurable:true,get:()=>false}));
+    const page=await context.newPage();
+    await page.clock.install();
+    let loads=0;page.on('load',()=>loads++);
+    await page.goto(screenUrl('/commander/displays/waitlist'));
+    await expect(page.getByRole('heading',{name:'Waiting List',exact:true})).toBeVisible();
+    await page.clock.fastForward(5*60_000);
+    state.version='build-b';
+    await page.clock.fastForward(5*60_000);
+    await expect.poll(()=>page.evaluate(()=>(window as unknown as {__commanderTvTelemetry?:Record<string,unknown>}).__commanderTvTelemetry?.update_pending)).toBe(true);
+    await page.clock.fastForward(30*60_000);
+    expect(loads).toBe(1);
+    expect(await page.evaluate(()=>sessionStorage.getItem('commander_tv_reloaded_for_version'))).toBeNull();
+    await page.evaluate(()=>window.dispatchEvent(new CustomEvent('commander-tv-config',{detail:{dimmed:true,config:{tv_schedule:{}}}})));
+    await page.clock.fastForward(1_000);
+    expect(loads).toBe(1);
+    expect(await page.evaluate(()=>localStorage.getItem('commander_tv_overnight_refresh_date'))).toBeNull();
+  } finally {await context.close();}
+});

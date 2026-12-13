@@ -41,7 +41,7 @@ export default function ClockDisplayThemes({ venueId, canEdit }) {
       if (!updated?.id) throw new Error('Saved Theme Could Not Be Verified.');
       setPresets(rows => rows.map(p => p.id === updated.id ? updated : p));
       setTheme({ ...DEFAULT_CLOCK_THEME, ...updated.theme }); setSaved(true);
-      broadcastChange(venueId, 'tournaments', 'update');
+      broadcastChange('tournaments');
     } catch (err) { setError(err.message || 'Clock Theme Could Not Be Saved.'); }
     finally { setBusy(false); }
   };

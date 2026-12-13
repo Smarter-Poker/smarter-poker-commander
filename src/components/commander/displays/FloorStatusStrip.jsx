@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Coffee, Repeat2 } from 'lucide-react';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { deviceCredentialHeaders } from '../../../lib/commander/deviceCredentialClient';
 import { useCommanderSync } from '../../../lib/commander/useCommanderSync';
 import { useTvRealtime } from '../../../lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../lib/commander/tvAudio';
@@ -31,7 +32,7 @@ export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = 
       const request = new AbortController();
       controller = request;
       try {
-        const res = await commanderFetch(`/api/commander/displays/room-board?venue_id=${encodeURIComponent(venueId)}&section=floor`, { signal: request.signal });
+        const res = await commanderFetch(`/api/commander/displays/room-board?venue_id=${encodeURIComponent(venueId)}&section=floor`, { signal: request.signal, headers: deviceCredentialHeaders(venueId, null) });
         const json = await res.json();
         if (!request.signal.aborted) {
           if (res.ok && json?.success) {
@@ -47,7 +48,8 @@ export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = 
                 triggerTvAudioAlert('table_break', { tableNumber: newlyBreaking }, deviceConfigRef.current);
               }
             }
-          } else keepLastGood();
+          } else if ([401, 403].includes(res.status)) setStatus({ venueId, data: null });
+          else keepLastGood();
         }
       } catch {
         if (!request.signal.aborted) keepLastGood();

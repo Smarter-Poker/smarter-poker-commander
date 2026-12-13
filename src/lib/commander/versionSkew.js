@@ -1,3 +1,4 @@
+import { shouldPreserveTvDocument, markTvUpdatePending } from './tvFullscreenPolicy';
 /**
  * Client-side version-skew & stale-chunk recovery for Club Commander floor
  * tablets, kiosks, and TV displays (2026-12-02).
@@ -40,8 +41,13 @@ export {
 export function installVersionSkewRecovery({ currentVersion, pollIntervalMs = 5 * 60 * 1000 } = {}) {
   if (typeof window === 'undefined') return () => {};
 
-  const attemptReload = () =>
-    triggerSafeReload(window.sessionStorage, () => window.location.reload());
+  const attemptReload = () => {
+    if (shouldPreserveTvDocument(document, window)) {
+      markTvUpdatePending(window);
+      return false;
+    }
+    return triggerSafeReload(window.sessionStorage, () => window.location.reload());
+  };
 
   const onError = (event) => {
     if (isChunkLoadError(event?.error || event?.message)) {

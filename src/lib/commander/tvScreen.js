@@ -12,6 +12,7 @@
  *    animation running), at most once per version per browser tab.
  */
 import { useCallback, useEffect, useState } from 'react';
+import { shouldPreserveTvDocument, markTvUpdatePending } from './tvFullscreenPolicy';
 import {
   COMMANDER_HEALTH_PATH,
   extractVerifiedHealthVersion,
@@ -274,6 +275,12 @@ export function useTvAutoReload({ pollMs = TV_VERSION_POLL_MS, healthPath = COMM
     const tryReload = () => {
       retry = null;
       if (!pending) return;
+      // Stay on the working board in Silk. Reload requires the existing intentional
+      // remote/HUD action; automatic retries cannot restore browser user activation.
+      if (shouldPreserveTvDocument(document, window)) {
+        markTvUpdatePending(window, pending);
+        return;
+      }
       // Never interrupt an active emergency alert, even past the max defer cap.
       let emergencyActive = false;
       try { emergencyActive = Boolean(document.querySelector('[data-tv-emergency]')); } catch { emergencyActive = false; }

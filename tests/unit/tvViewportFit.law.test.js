@@ -427,3 +427,20 @@ describe('createTvKeepAwake — dual-layer Fire TV never-sleep engine', () => {
     engine.destroy();
   });
 });
+
+describe('TV orbit has physical room inside every screen', () => {
+  for (const [width, height] of [[960,484],[960,540],[1280,720],[1920,1080],[3840,2160]]) {
+    for (const rotationDeg of [0,90,270]) {
+      it(`keeps the entire orbit within ${width}x${height}, rotation ${rotationDeg}`, () => {
+        const margin = 4 * Math.max(1,width/1920,height/1080);
+        const fit = computeTvViewportFit({viewportWidth:width,viewportHeight:height,rotationDeg,safeInsetPx:margin});
+        const horizontal = (rotationDeg ? fit.stageHeight : fit.stageWidth) * fit.scale;
+        const vertical = (rotationDeg ? fit.stageWidth : fit.stageHeight) * fit.scale;
+        expect(fit.offsetX - 4 * fit.scale).toBeGreaterThanOrEqual(-.01);
+        expect(fit.offsetY - 4 * fit.scale).toBeGreaterThanOrEqual(-.01);
+        expect(fit.offsetX + horizontal + 4 * fit.scale).toBeLessThanOrEqual(width+.01);
+        expect(fit.offsetY + vertical + 4 * fit.scale).toBeLessThanOrEqual(height+.01);
+      });
+    }
+  }
+});
