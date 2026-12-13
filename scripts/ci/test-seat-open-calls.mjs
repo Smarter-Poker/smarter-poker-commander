@@ -24,8 +24,13 @@ try {
   execFileSync(join(bin,'initdb'),['-D',pgdata,'-U','postgres','-A','trust','--no-locale','--no-sync','--encoding=UTF8'],{stdio:'pipe'});
   execFileSync(join(bin,'pg_ctl'),['-D',pgdata,'-l',join(dir,'server.log'),'-o',`-c listen_addresses=127.0.0.1 -c port=${port} -c unix_socket_directories=''`,'-w','start']);started=true;
   await file('tests/fixtures/seat-open-call-schema.sql');
+  await sql('ALTER DEFAULT PRIVILEGES GRANT ALL ON TABLES TO service_role');
   await file('supabase/migrations/20261213043000_commander_seat_open_calls.sql');
   await file('supabase/migrations/20261213044000_commander_automatic_seat_call_sms_opt_in.sql');
+  assert.equal(await sql("select has_table_privilege('service_role','commander_seat_open_calls','DELETE')"),'t','fixture reproduces inherited broad service grants before forward correction');
+  await file('supabase/migrations/20261213053000_commander_seat_open_call_privileges.sql');
+  assert.equal(await sql("select string_agg(privilege_type,',' order by privilege_type) from information_schema.role_table_grants where table_name='commander_seat_open_calls' and grantee='service_role'"),'INSERT,SELECT,UPDATE','effective service role has exactly the required operations');
+  for(const role of ['anon','authenticated']) assert.equal(await sql("select count(*) from information_schema.role_table_grants where table_name='commander_seat_open_calls' and grantee='"+role+"'"),'0');
   await reset();
   const raced=await Promise.all([call(1,'a'),call(1,'a')]);
   assert.equal(raced.filter(x=>x.claimed).length,1,'same vacancy has one claimant');
@@ -118,7 +123,7 @@ try {
   assert.equal(await sql('select count(*) from commander_seat_open_calls'),'0');
   await reset();await sql("insert into commander_venue_settings(venue_id,sms_notifications_enabled) values(7,true)");
   assert.equal((await call(1,'a')).entry.player_name,'First','explicit enabled flags preserve FIFO');
-  for(const migration of ['20261213043000_commander_seat_open_calls.sql','20261213044000_commander_automatic_seat_call_sms_opt_in.sql']) {
+  for(const migration of ['20261213043000_commander_seat_open_calls.sql','20261213044000_commander_automatic_seat_call_sms_opt_in.sql','20261213053000_commander_seat_open_call_privileges.sql']) {
     const liveProof=readFileSync('supabase/migrations/'+migration,'utf8').split('\n')[0].replace('-- @live-proof: ','');
     assert.equal(await sql('select '+liveProof),'t','the maintained canonical migration proof passes: '+migration);
   }

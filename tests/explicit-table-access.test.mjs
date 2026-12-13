@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { auditMigration } from '../scripts/ci/check-explicit-table-access.mjs';
+import { auditMigration, auditMigrationBundle } from '../scripts/ci/check-explicit-table-access.mjs';
 const boundary = `REVOKE ALL ON TABLE public.example FROM PUBLIC, anon, authenticated, service_role;
 ALTER TABLE public.example ENABLE ROW LEVEL SECURITY;`;
 test('implicit grants fail even when an RLS policy exists', () => {
@@ -47,4 +47,14 @@ test('views and materialized views declare explicit access without table RLS', (
 });
 test('temporary views and non-public relations do not need API exposure declarations', () => {
   assert.deepEqual(auditMigration('CREATE TEMP VIEW example AS SELECT 1; CREATE VIEW private.example AS SELECT 1;'), []);
+});
+
+test('forward release boundary preserves immutable creation and every named role requirement', () => {
+  const creation = { path: '001.sql', sql: 'CREATE TABLE example(id int); ALTER TABLE example ENABLE ROW LEVEL SECURITY; REVOKE ALL ON example FROM PUBLIC,anon,authenticated;' };
+  assert.equal(auditMigration(creation.sql).length, 1, 'single migration remains strict');
+  const correction = { path: '002.sql', sql: 'REVOKE ALL ON example FROM service_role; GRANT SELECT,INSERT,UPDATE ON example TO service_role;' };
+  assert.deepEqual(auditMigrationBundle([correction,creation]), []);
+  for (const sql of ['', '-- REVOKE ALL ON example FROM service_role;', 'REVOKE ALL ON other FROM service_role;', 'CREATE FUNCTION never_called() RETURNS void LANGUAGE sql AS $$ REVOKE ALL ON example FROM service_role; $$;']) {
+    assert.equal(auditMigrationBundle([creation,{path:'002.sql',sql}]).length, 1, 'missing, unrelated or inert correction cannot pass');
+  }
 });
