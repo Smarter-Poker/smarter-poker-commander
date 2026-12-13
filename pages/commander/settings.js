@@ -40,6 +40,10 @@ const SettingsMorePanel = dynamic(
   () => import('../../src/components/commander/settings/SettingsMorePanel'),
   { ssr: false }
 );
+const SettingsTabletOpsPanel = dynamic(
+  () => import('../../src/components/commander/settings/SettingsTabletOpsPanel'),
+  { ssr: false }
+);
 import { apiData, apiFailed, apiError, asArray, isPlainObject, readJson } from '../../src/lib/commander/apiShape';
 import s from '../../src/components/commander/settings/SettingsPage.module.css';
 import { FLOOR_ALERT_SWITCHES, floorAlertSwitches } from '../../src/lib/commander/floorAttention';
@@ -79,7 +83,7 @@ export const SETTINGS_TABS = [
 /** Links written before the tabs existed (#branding, #waitlist ...) still land. */
 export const SETTINGS_HASH_TO_TAB = {
   branding: 'room', 'room-profile': 'room', 'business-day': 'schedule', notifications: 'alerts',
-  waitlist: 'floor', display: 'floor', 'kiosk-floor': 'floor', 'time-billing': 'billing', 'time-packages': 'billing',
+  waitlist: 'floor', display: 'floor', 'kiosk-floor': 'floor', 'tablet-ops': 'floor', 'time-billing': 'billing', 'time-packages': 'billing',
 };
 
 export const GAME_TYPE_CHOICES = [
@@ -354,6 +358,7 @@ export default function CommanderSettingsPage() {
 
   // Settings & Venue profile state
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [tabletOps, setTabletOps] = useState(null);
   const [venueProfile, setVenueProfile] = useState(DEFAULT_PROFILE);
   const [savedSnapshot, setSavedSnapshot] = useState({ settings: DEFAULT_SETTINGS, profile: DEFAULT_PROFILE });
 
@@ -464,6 +469,7 @@ export default function CommanderSettingsPage() {
     };
 
     setSettings(nextSettings);
+    setTabletOps(isPlainObject(d.desk_customization?.tablet_ops) ? d.desk_customization.tablet_ops : {});
     setVenueProfile(nextProfile);
     setHasKioskPin(d.has_kiosk_exit_pin === true);
     setCustomStakes(false);
@@ -1896,6 +1902,20 @@ export default function CommanderSettingsPage() {
                 />
               </div>
             </section>
+
+            {/* Table Tablet Operations (lazy-loaded to keep Settings first-load JS flat) */}
+            {currentTab.id === 'floor' && (
+              <SettingsTabletOpsPanel
+                initialTabletOps={tabletOps}
+                controlsDisabled={controlsDisabled}
+                canManageSettings={canManageSettings}
+                settingsLoaded={settingsLoaded}
+                onSaved={(nextOps) => {
+                  setTabletOps(nextOps);
+                  broadcastChange('settings');
+                }}
+              />
+            )}
 
             {/* Floor Role Permissions matrix */}
             <section id="floor-role-permissions" className="cmd-panel scroll-mt-40">
