@@ -894,7 +894,7 @@ function MemberProfileView({ id, staffSession }) {
             effective_photo_url: rotated.member?.effective_photo_url || member.effective_photo_url || member.photo_url || null,
           };
           setMember(updatedMember);
-          setNotesDraft(updatedMember.notes || '');
+          setNotesEdit(null);
           broadcastChange('members');
           const { autoPrintMemberCard, getMemberCardPrintPrefs } = await import('../../../src/lib/commander/memberCardPrint');
           const prefs = getMemberCardPrintPrefs();
