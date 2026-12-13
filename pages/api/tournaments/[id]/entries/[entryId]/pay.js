@@ -64,6 +64,7 @@
  *
  * Auth: STAFF, venue-scoped.
  */
+import { readLiveTournamentPayouts } from '../../../../../../src/lib/commander/tournamentPayoutReceipt.server';
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
@@ -163,13 +164,14 @@ export default async function handler(req, res) {
     }
 
     const action = String(req.body?.action || 'pay').toLowerCase();
+    if (action === 'receipt') return readPaidReceipt(res, loaded);
     if (action === 'void') {
       return voidPayment(req, res, loaded, staff);
     }
     if (action !== 'pay') {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: "action Must Be 'pay' Or 'void'" }
+        error: { code: 'VALIDATION_ERROR', message: "action Must Be 'pay', 'void', Or 'receipt'" }
       });
     }
     return payEntry(req, res, loaded, staff);
@@ -316,6 +318,32 @@ async function approveCashRowVoid(req, res, staff, tournament, row, what) {
 /** The one live (non-voided) payout row, if there is one. */
 function liveRow(rows) {
   return (rows || []).find(r => !r.voided_at && r.type === 'cash_out') || null;
+}
+
+async function readPaidReceipt(res, { tournament, entry }) {
+  const { data: payments, error } = await readLiveTournamentPayouts(getSupabase(), {
+    venue_id: tournament.venue_id, tournament_id: tournament.id,
+  }, entry.id);
+  if (error) throw error;
+  if (payments.length !== 1 || !(money(payments[0].amount) > 0)) {
+    return res.status(409).json({
+      success: false,
+      error: { code: 'PAID_RECEIPT_UNAVAILABLE', message: 'No Verified Current Payment Receipt Was Found.' },
+    });
+  }
+  const payment = payments[0];
+  return res.status(200).json({
+    success: true,
+    data: {
+      tournament_name: tournament.name || 'Tournament',
+      player_name: payment.player_name || entryName(entry),
+      position: entry.payout_position || entry.finish_position || null,
+      amount: money(payment.amount),
+      payment_method: payment.payment_method || null,
+      transaction_id: payment.id,
+      paid_at: payment.created_at,
+    },
+  });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

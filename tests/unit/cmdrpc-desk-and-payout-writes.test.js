@@ -54,6 +54,7 @@ const route = (rel) => (process.env.CMDRPC_PRE ? `${process.env.CMDRPC_PRE}/${re
 const { default: takeover } = await import(route('pages/api/displays/takeover.js'));
 const { default: houseRules } = await import(route('pages/api/tables/house-rules.js'));
 const { default: payout } = await import(route('pages/api/tournaments/[id]/payout.js'));
+const { default: printJob } = await import(route('pages/api/print-jobs/[id].js'));
 const { default: eliminate } = await import(route('pages/api/tournaments/[id]/eliminate.js'));
 const { raiseDeviceCredentialVersion } = await import(route('src/lib/commander/deviceCredential.js'));
 
@@ -285,7 +286,10 @@ function installClaim(db) {
     const e = live.find((x) => x.id === a.p_entry_id);
     if (!e) return { data: [], error: null };
     const place = live.length;
-    Object.assign(e, { status: 'eliminated', finish_position: place, eliminated_by: a.p_eliminated_by });
+    Object.assign(e, {
+      status: 'eliminated', finish_position: place, eliminated_by: a.p_eliminated_by,
+      eliminated_at: new Date().toISOString(),
+    });
     return { data: [{ finish_position: place, remaining_after: live.length - 1, entry: { ...e } }], error: null };
   };
 }
@@ -317,6 +321,10 @@ describe('a bust records its payout under the same lock', () => {
   beforeEach(() => {
     const db = seedTournament();
     installClaim(db);
+    db.tables.commander_print_jobs = [];
+    db.tables.poker_venues = [{ id: 12, name: 'Fixture Club' }];
+    db.tables.commander_venue_settings = [{ venue_id: 12, club_logo_url: '/fixture.png' }];
+    db.uniqueKeys = { ...db.uniqueKeys, commander_print_jobs: ['id'] };
     // Heads up: two players left, eight already out of the money (ten
     // entries pay two places).
     db.tables.commander_tournament_entries.forEach((e, i) => { if (i >= 2) { e.status = 'eliminated'; e.finish_position = 10 - (i - 2); } });
@@ -339,6 +347,59 @@ describe('a bust records its payout under the same lock', () => {
     expect(harness.db.tables.commander_tournaments[0].status).toBe('completed');
   });
 
+  it('queues branded payout-due slips once for the recorded bust and winner', async () => {
+    const res = await bust('e-2');
+    const { payout_receipt, winner_payout_receipt } = res.body.data;
+    const jobs = harness.db.tables.commander_print_jobs;
+    expect(jobs).toHaveLength(2);
+    expect(jobs.map(({ id }) => id)).toEqual([payout_receipt.id, winner_payout_receipt.id]);
+    expect(jobs[0]).toMatchObject({
+      job_type: 'payout', status: 'queued', source: 'tournament_bust_payout', venue_id: 12,
+      payload: {
+        tournament_bust_payout: { entry_id: 'e-2', position: 2, amount: entry('e-2').payout_amount },
+        receipts: [{ title: 'TOURNAMENT PAYOUT DUE', venue_name: 'Fixture Club', venue_logo_url: '/fixture.png' }],
+      },
+    });
+    const retry = await call(eliminate, {
+      method: 'POST', query: { id: 't-1' }, headers: await staffHeader(FLOOR),
+      body: { entry_id: 'e-2', retry_payout_receipt: true },
+    });
+    expect(retry.statusCode).toBe(200);
+    expect(retry.body.data.payout_receipt.id).toBe(payout_receipt.id);
+    expect(jobs).toHaveLength(2);
+  });
+
+  it('blocks an already restored slip from claim and later reprint', async () => {
+    const res = await bust('e-2');
+    const { payout_receipt } = res.body.data;
+    const job = harness.db.tables.commander_print_jobs.find(row => row.id === payout_receipt.id);
+    Object.assign(entry('e-2'), { status: 'active', eliminated_at: null, finish_position: null, payout_amount: null });
+    const beforePrint = await call(printJob, {
+      method: 'POST', query: { id: job.id }, headers: await staffHeader(FLOOR), body: { action: 'claim' },
+    });
+    expect(beforePrint.statusCode).toBe(409);
+    expect(job.status).toBe('voided');
+    const reprint = await call(printJob, {
+      method: 'POST', query: { id: job.id }, headers: await staffHeader(FLOOR), body: { action: 'reprint' },
+    });
+    expect(reprint.statusCode).toBe(409);
+    expect(harness.db.tables.commander_print_jobs).toHaveLength(2);
+  });
+
+  it('checks the live ledger before claiming even if the payout status update was interrupted', async () => {
+    const res = await bust('e-2');
+    const { payout_receipt } = res.body.data;
+    harness.db.tables.commander_cash_transactions = [{
+      id: 'live-payment', venue_id: 12, tournament_id: 't-1', type: 'cash_out',
+      amount: entry('e-2').payout_amount, idempotency_key: 'tournament-payout:e-2', voided_at: null,
+    }];
+    const claim = await call(printJob, {
+      method: 'POST', query: { id: payout_receipt.id }, headers: await staffHeader(FLOOR), body: { action: 'claim' },
+    });
+    expect(claim.statusCode).toBe(409);
+    expect(harness.db.tables.commander_print_jobs.find(row => row.id === payout_receipt.id).status).toBe('voided');
+  });
+
   it('restricted: a bust payout that would take the recorded total over the pool is not written, and the bust stands', async () => {
     // Another save records 1,990 on a finished entry between the bust's pool
     // read and its write.
@@ -348,6 +409,7 @@ describe('a bust records its payout under the same lock', () => {
     expect(entry('e-2').status).toBe('eliminated');
     expect(res.body.data.payoutWriteFailure.code).toBe('PAYOUTS_EXCEED_PRIZE_POOL');
     expect(entry('e-2').payout_amount).toBeNull();
+    expect(harness.db.tables.commander_print_jobs).toHaveLength(0);
     // The winner cannot be paid over the pool either, so the event is left
     // running with a warning rather than completed.
     expect(res.body.data.winner_warning).toMatch(/Winner Could Not Be Recorded/);

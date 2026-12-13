@@ -23,6 +23,8 @@ import { isUniqueViolation, conflictError, conflictMessage } from '../../../../s
 // winner's payout here always matches position 1 there).
 import { applyTournamentToLeagues } from '../../../../src/lib/commander/leagueStandings';
 import { releaseEventTables } from '../../../../src/lib/commander/releaseEventTables';
+import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { enqueueRecordedBustPayout } from '../../../../src/lib/commander/tournamentPayoutReceipt.server';
 import { buildPayoutTable, collectedPrizePool, effectivePrizePool as poolFor, recordPayoutsLocked, awardTournamentPoints } from './payout';
 import { applyKnockoutBounty, hasBounties } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
@@ -108,6 +110,7 @@ export default async function handler(req, res) {
         eliminated_by_id,
         eliminated_by_entry_id,
         eliminated_by_seat,
+        retry_payout_receipt,
         expected_seat,
       } = req.body || {};
 
@@ -153,6 +156,19 @@ export default async function handler(req, res) {
 
       if (entryError || !entry) {
         return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Entry Not Found' } });
+      }
+
+      if (retry_payout_receipt === true) {
+        if (denyUnlessRole(res, _g, CASHIER_VIEW_ROLES, 'Retrying A Payout Due Receipt')) return;
+        const printed = await enqueueRecordedBustPayout(getSupabase(), { tournament, entry, staffId: _g.id });
+        if (!printed.job) {
+          return res.status(printed.error ? 503 : 409).json({
+            success: false,
+            error: { code: 'PAYOUT_RECEIPT_UNAVAILABLE', message: printed.error || 'No Current Unpaid Cash Payout To Print.' }
+          });
+        }
+        const response = { success: true, data: { payout_receipt: printed.job } };
+        return res.status(200).json(response);
       }
 
       if (entry.status === 'eliminated') {
@@ -463,6 +479,11 @@ export default async function handler(req, res) {
         console.warn('[eliminate.js] payout write matched no row after a successful claim', { entry_id, tournamentId });
       }
 
+      const payoutReceipt = payoutWriteFailure ? null : await enqueueRecordedBustPayout(getSupabase(), {
+        tournament, entry: eliminated, staffId: _g.id,
+      });
+      let winnerPayoutReceipt = null;
+
       // Handle bounty if applicable. Runs AFTER the race-guarded elimination
       // update so the losing side of a double-tap can never award a second
       // bounty. Scoped to this tournament so a stray entry id from another
@@ -644,6 +665,8 @@ export default async function handler(req, res) {
           // locked function as every other payout write; the metadata after it.
           let winnerError = null;
           let winnerRefusal = null;
+          let recordedWinner = null;
+          const wonAt = new Date().toISOString();
           try {
             const winnerPayout = await recordPayoutsLocked(getSupabase(), tournamentId, [{
               entry_id: String(winner.id),
@@ -657,12 +680,12 @@ export default async function handler(req, res) {
             winnerError = rpcErr;
           }
           if (!winnerError && !winnerRefusal) {
-            ({ error: winnerError } = await getSupabase()
+            ({ data: recordedWinner, error: winnerError } = await getSupabase()
               .from('commander_tournament_entries')
               .update({
                 metadata: {
                   ...(winner.metadata || {}),
-                  won_at: new Date().toISOString(),
+                  won_at: wonAt,
                   prize_amount: winnerAmount,
                   // Satellite: 1st place wins a seat, not a cash first prize.
                   ...(winnerDealRow == null && seatForPosition(1)
@@ -670,7 +693,13 @@ export default async function handler(req, res) {
                     : {})
                 }
               })
-              .eq('id', winner.id));
+              .eq('id', winner.id)
+              .select('*').maybeSingle());
+            if (!winnerError && recordedWinner) {
+              winnerPayoutReceipt = await enqueueRecordedBustPayout(getSupabase(), {
+                tournament, entry: recordedWinner, staffId: _g.id,
+              });
+            }
           }
           if (winnerRefusal) {
             winnerWriteFailure = `The Winner Could Not Be Recorded: ${winnerRefusal.message || 'Payout Refused'}`;
@@ -860,6 +889,9 @@ export default async function handler(req, res) {
           // Set when the payout could not be recorded under the prize pool
           // lock (the bust itself is recorded). Null otherwise.
           payoutWriteFailure,
+          payout_receipt: payoutReceipt?.job || null,
+          payout_receipt_warning: payoutReceipt?.error || winnerPayoutReceipt?.error || null,
+          winner_payout_receipt: winnerPayoutReceipt?.job || null,
           inTheMoney: payoutAmount > 0,
           // Satellite: this finish won a seat worth payoutAmount.
           wonSeat,
