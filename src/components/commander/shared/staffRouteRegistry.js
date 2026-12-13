@@ -136,6 +136,10 @@ export const SATIN_DIALOG_IDS = {
   'schedule-broadcast': 'pages/commander/schedule.js',
   'cashier-seat-and-tournament': 'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx',
   'tablet-seat-scan-modal': 'src/components/commander/tablets/TabletSeatScanModal.jsx',
+  'print-queue-alert-drawer': 'src/components/commander/shared/PrintQueueAlertDrawer.jsx',
+  'comps-pin-authorize': 'src/components/commander/comps/tabs/CompsModals.jsx',
+  'comps-rate-editor': 'src/components/commander/comps/tabs/CompsModals.jsx',
+  'high-hands-record-modal': 'src/components/commander/high-hands/HighHandsPayoutModal.jsx',
 };
 
 /**

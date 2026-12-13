@@ -685,7 +685,11 @@ describe('R5-2 — Close Day P0/P1 closure & adjusting entry reconciliation acro
   });
 
   it('Close Day UI renders #variance-reason-input in Blind Mode too, clears periodLock on reopen, and scrolls/focuses Adjust form', () => {
-    const src = readSrc('pages/commander/close-day.js');
+    const src = [
+      'pages/commander/close-day.js',
+      'src/components/commander/close-day/CloseDayStep2ZReport.jsx',
+      'src/components/commander/close-day/CloseDayHistoryModal.jsx',
+    ].map(readSrc).join('\n');
     expect(src).toContain('(!blindMode || blindSubmitted)');
     expect(src).toContain('id="variance-reason-input"');
     expect(src).toContain('setPeriodLock(null)');

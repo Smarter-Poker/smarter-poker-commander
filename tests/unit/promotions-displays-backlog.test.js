@@ -305,7 +305,11 @@ describe('9. Comp rate weekday and happy hour multipliers', () => {
       || Object.values(manifest).find((v) => v && typeof v === 'object' && v.commander_comp_rates)?.commander_comp_rates;
     expect(cols).toHaveProperty('weekday_multiplier');
     expect(cols).toHaveProperty('happy_hour_multiplier');
-    const page = read('pages/commander/comps.js');
+    const page = [
+      'pages/commander/comps.js',
+      'src/components/commander/comps/tabs/CompsModals.jsx',
+      'src/components/commander/comps/tabs/CompsRatesTab.jsx',
+    ].map(read).join('\n');
     expect(page).toContain('Weekday Multiplier');
     expect(page).toContain('Happy Hour Multiplier');
     expect(page).toContain('onChange={e => setRateForm(f => ({ ...f, weekday_multiplier: e.target.value }))}');
@@ -380,7 +384,11 @@ describe('10. Void Hand: a verified hand that is not paid', () => {
   });
 
   it('the High Hands page offers Void Hand to owner and manager, behind a confirm', () => {
-    const src = read('pages/commander/high-hands.js');
+    const src = [
+      'pages/commander/high-hands.js',
+      'src/components/commander/high-hands/HighHandsLiveBoard.jsx',
+      'src/components/commander/high-hands/HighHandsHistoryPanel.jsx',
+    ].map(read).join('\n');
     expect(src).toContain("body: JSON.stringify({ action: 'void' })");
     expect(src).toContain("confirmLabel: 'Void Hand'");
     expect(src).toContain('{h.verified_at && !h.is_paid && (');
