@@ -480,6 +480,25 @@ export default function CommanderDashboard() {
   useCommanderSync(staff?.venue_id || null, () => fetchHardStop(), { entities: ['settings'] });
 
   const handleFeatureClick = useCallback((feat) => {
+    if (feat?.themeCommand) {
+      import('@smarter-poker/commander-shared/lib/commander/themeMode')
+        .then((m) => {
+          m.triggerThemeTransition();
+          if (feat.themeCommand === 'reset') {
+            m.clearStoredThemeOverride();
+          } else if (feat.themeCommand === 'high_contrast') {
+            m.writeHighContrast(!m.readHighContrast());
+          } else if (feat.themeCommand === 'night_dim') {
+            m.writeNightDim(!m.readNightDim());
+          } else {
+            m.writeStoredThemeMode(feat.themeCommand);
+          }
+          m.syncCurrentDocumentTheme();
+          setSearchQuery('');
+        })
+        .catch(() => {});
+      return;
+    }
     const baseHref = stripQuery(feat.href);
     const allowed = !tierKnown || canAccessRoute(currentTier, baseHref);
     if (allowed) {
@@ -511,8 +530,21 @@ export default function CommanderDashboard() {
   }, [staffRole, normalizedQuery]);
 
   const flatMatches = useMemo(() => {
-    return filteredCards.flatMap((c) => c.features);
-  }, [filteredCards]);
+    const base = filteredCards.flatMap((c) => c.features);
+    if (!normalizedQuery) return base;
+    const themeQuickItems = [
+      { label: 'Switch To Light Mode', href: '/commander/settings#floor', themeCommand: 'light', keywords: 'light mode theme appearance bright day silver' },
+      { label: 'Switch To Dark Mode', href: '/commander/settings#floor', themeCommand: 'dark', keywords: 'dark mode theme appearance night navy' },
+      { label: 'Use Auto Theme Schedule', href: '/commander/settings#floor', themeCommand: 'auto', keywords: 'auto theme appearance schedule system' },
+      { label: 'Use Room Default Theme', href: '/commander/settings#floor', themeCommand: 'reset', keywords: 'reset room default theme appearance' },
+      { label: 'Toggle Daylight High Contrast', href: '/commander/settings#floor', themeCommand: 'high_contrast', keywords: 'high contrast glare daylight accessibility' },
+      { label: 'Toggle Overnight Night Shift Dim', href: '/commander/settings#floor', themeCommand: 'night_dim', keywords: 'night shift dim glare overnight dark' },
+    ].filter((item) => {
+      const hay = `${item.label} ${item.keywords}`.toLowerCase();
+      return normalizedQuery.split(/\s+/).every((tok) => hay.includes(tok));
+    });
+    return [...themeQuickItems, ...base];
+  }, [filteredCards, normalizedQuery]);
 
   const handleQuickJump = useCallback(() => {
     if (flatMatches.length > 0) {
@@ -529,10 +561,10 @@ export default function CommanderDashboard() {
   }, [activeCard, staffRole]);
   const featureIsLocked = feature => tierKnown && !canAccessRoute(currentTier, stripQuery(feature.href));
   const renderFeature = (feature, extraClass = '') => {
-    const locked = featureIsLocked(feature);
-    const count = tileBadges[stripQuery(feature.href)] || 0;
+    const locked = !feature.themeCommand && featureIsLocked(feature);
+    const count = feature.themeCommand ? 0 : (tileBadges[stripQuery(feature.href)] || 0);
     return (
-      <button key={feature.href} type="button" className={`${styles.feature} ${extraClass}`} onClick={() => handleFeatureClick(feature)} aria-label={locked ? `${feature.label} (Upgrade Required)` : feature.label}>
+      <button key={feature.themeCommand ? `theme-${feature.themeCommand}` : feature.href} type="button" className={`${styles.feature} ${extraClass}`} onClick={() => handleFeatureClick(feature)} aria-label={locked ? `${feature.label} (Upgrade Required)` : feature.label}>
         <PokerToolArtwork feature={feature} className={styles.featureArtwork} /><span className={styles.featureLabel}>{feature.label}</span>
         {locked ? <Lock size={14} aria-hidden="true" /> : count > 0 ? <span className={styles.badge} aria-label={`${count} Active`}>{count > 99 ? '99+' : count}</span> : <ChevronRight size={16} aria-hidden="true" />}
       </button>

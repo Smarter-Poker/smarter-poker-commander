@@ -15,7 +15,7 @@ import Link from 'next/link';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
   ChevronDown, AlertTriangle, Wifi, Smartphone, Server, Bell, Shield,
-  Clock, Search, CheckCircle, XCircle, Activity, Loader2,
+  Clock, Search, CheckCircle, XCircle, Activity, Loader2, Sun,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { busEmit } from '../../../src/engine/EventBus';
@@ -233,6 +233,44 @@ const TROUBLESHOOTING_SECTIONS = [
       },
     ],
   },
+  {
+    id: 'appearance',
+    title: 'Appearance, Light Mode & Wall TVs',
+    icon: Sun,
+    issues: [
+      {
+        title: 'Shared Tablet Stuck In Light Or Dark Mode (Ignoring Room Schedule)',
+        severity: 'low',
+        symptoms: ['Tablet Stays Light At Night', 'Room Auto Day/Night Schedule Does Not Switch This Device'],
+        causes: ['Local Manual Override Saved On This Tablet', 'Room Timezone Mismatch In Settings'],
+        solutions: [
+          { step: 'Tap Use Room Default', details: 'Open The Hamburger Menu And Tap "Use Room Default" Under The Dark / Light / Auto Switcher.' },
+          { step: 'Or Open With ?theme=reset', details: 'Append ?theme=reset To Any Club Commander URL To Clear The Local Device Override Immediately.' },
+          { step: 'Confirm Room Time Zone', details: 'Open /commander/settings > Hours & Business Day And Verify Your Room IANA Time Zone Matches Local Time.' },
+        ],
+      },
+      {
+        title: 'Wall TV Stays Dark While Staff Tablets Are In Light Mode',
+        severity: 'low',
+        symptoms: ['Floor Tablets Are Light Mode But Wall TVs Stay Dark', 'One Bright-Window TV Needs Light Mode'],
+        causes: ['Wall TVs Default Dark To Prevent Felt Glare', 'Per-TV Screen Theme Set To Dark Or Room Default'],
+        solutions: [
+          { step: 'Change Room-Wide TV Policy', details: 'Open /commander/settings > Waitlist & Floor > Room TV Displays To Choose Dark, Light, Or Follow.' },
+          { step: 'Override An Individual TV', details: 'Open /commander/displays And Set Screen Theme (Room Default / Dark / Light) On That Specific Paired TV.' },
+          { step: 'Quick Preview Or Shortcut', details: 'Add ?theme=light Or ?theme=dark To A Display URL, Or Press Alt+Shift+T On Staff Computers To Flip Modes.' },
+        ],
+      },
+      {
+        title: 'Player Check-In Kiosk Stays Dark In Light Mode',
+        severity: 'low',
+        symptoms: ['Check-In Kiosk Keeps Dark Metallic Cards When Room Is Light'],
+        causes: ['Approved Dark Obsidian Kiosk Artwork Lock'],
+        solutions: [
+          { step: 'Expected Behavior', details: 'The Approved Player Kiosk Flow Board Uses High-Contrast Dark Obsidian Artwork So Lobby Players Always See Crisp Buttons And QR Codes.' },
+        ],
+      },
+    ],
+  },
 ];
 
 export default function TroubleshootingPage() {
@@ -334,7 +372,7 @@ export default function TroubleshootingPage() {
   const getSeverityColor = (severity) => {
     switch (severity) {
       case 'high':
-        return 'bg-[#EF4444]/15 text-[#FCA5A5] border-[#EF4444]/40';
+        return 'bg-[#EF4444]/15 text-[#EF4444] border-[#EF4444]/40';
       case 'medium':
         return 'bg-[#1054AE]/15 text-[#F2F7FF] border-[#1054AE]/40';
       case 'low':

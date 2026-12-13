@@ -99,7 +99,7 @@ export default function PendingSyncBanner({ venueId, onSynced, onNotify }) {
                   Queued {item.createdAt ? new Date(item.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}
                 </p>
                 {item.lastError && (
-                  <p className="text-xs text-[#FCA5A5] mt-0.5">{item.lastError}</p>
+                  <p className="text-xs text-[#EF4444] mt-0.5">{item.lastError}</p>
                 )}
               </div>
               <div className="flex items-center gap-2 shrink-0">

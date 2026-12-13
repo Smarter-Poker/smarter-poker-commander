@@ -9,6 +9,8 @@ import {
   THEME_STORAGE_KEY,
   THEME_COOKIE_NAME,
   VENUE_THEME_CACHE_KEY,
+  TV_THEME_OVERRIDE_KEY,
+  NIGHT_DIM_STORAGE_KEY,
   THEME_CHANGE_EVENT,
   THEME_META_COLORS,
   normalizeThemeMode,
@@ -16,11 +18,18 @@ import {
   normalizeTimeZone,
   normalizeVenueThemeConfig,
   isWithinLightSchedule,
+  describeAutoScheduleStatus,
   classifyThemeRoute,
   resolveEffectiveTheme,
   buildThemeBootScript,
 } from '../../vendor/commander-shared/src/lib/commander/themeMode.js';
-import { validateThemeConfig } from '../../pages/api/settings.js';
+import {
+  validateThemeConfig,
+  validateMyThemePreference,
+  themePrefSelfOnlyUpdate,
+  settingsForRole,
+} from '../../pages/api/settings.js';
+import { buildDisplayEmbedUrl, buildDisplayEmbedSnippet } from '../../src/lib/commander/displayPrefs.js';
 import { buildInitialVenueThemeConfig, registrationFieldError } from '../../pages/api/create-subscription.js';
 import { onboardingFieldError } from '../../pages/api/onboarding/request.js';
 
@@ -231,5 +240,129 @@ describe('Wiring, zero-FOUC boot, print isolation, and dual-drawer parity', () =
     expect(lightCss).toContain('.bg-\\[\\#2A0A0A\\]');
     expect(lightCss).toContain('.commander-public-screen .bg-black');
     expect(lightCss).toContain('[style*="--sd-cobalt"]');
+  });
+
+  it('validates Wave 2 API contracts: night_dim, per-staff my_theme_preference, role scoping, and light embeds', () => {
+    expect(validateThemeConfig({ default_theme: 'dark', night_dim: true })).toBeNull();
+    expect(validateThemeConfig({ default_theme: 'dark', night_dim: 'yes' })).toBeTruthy();
+
+    expect(validateMyThemePreference('light')).toBeNull();
+    expect(validateMyThemePreference('dark')).toBeNull();
+    expect(validateMyThemePreference('auto')).toBeNull();
+    expect(validateMyThemePreference(null)).toBeNull();
+    expect(validateMyThemePreference('sepia')).toBeTruthy();
+    expect(validateMyThemePreference(['light'])).toBeTruthy();
+
+    expect(themePrefSelfOnlyUpdate({ my_theme_preference: 'light' })).toEqual({ preference: 'light' });
+    expect(themePrefSelfOnlyUpdate({ my_theme_preference: 'light', room_open: true })).toBeNull();
+
+    const scopedStaff = settingsForRole(
+      {
+        theme_config: { default_theme: 'dark' },
+        staff_theme_prefs: { 'staff-1': 'light', 'staff-2': 'dark' },
+        desk_customization: { staff_theme_prefs: { 'staff-1': 'light' }, gameTypes: ['NLH'] },
+      },
+      { id: 'staff-1', role: 'floor' }
+    );
+    expect(scopedStaff.my_theme_preference).toBe('light');
+    expect(scopedStaff.staff_theme_prefs).toBeUndefined();
+    expect(scopedStaff.desk_customization.staff_theme_prefs).toBeUndefined();
+
+    const scopedTv = settingsForRole(
+      {
+        theme_config: { default_theme: 'dark' },
+        staff_theme_prefs: { 'staff-1': 'light' },
+      },
+      { id: 'staff-1', role: 'display', isTvDevice: true }
+    );
+    expect(scopedTv.my_theme_preference).toBeUndefined();
+
+    expect(buildDisplayEmbedUrl('https://commander.smarter.poker', 42, { theme: 'light' }))
+      .toBe('https://commander.smarter.poker/commander/displays/embed?venue=42&theme=light');
+    expect(buildDisplayEmbedSnippet('https://commander.smarter.poker', 42, { theme: 'light' }))
+      .toContain('background:#F3F6FB');
+
+    const schedStatus = describeAutoScheduleStatus(
+      { auto_schedule: { enabled: true, light_start: '07:00', dark_start: '18:00' } },
+      new Date('2026-06-15T17:00:00Z'),
+      'America/Chicago'
+    );
+    expect(schedStatus.effectiveNow).toBe('light');
+    expect(schedStatus.nextSwitchTheme).toBe('dark');
+  });
+
+  it('enforces Wave 2 wiring, static hex-drift prevention on migrated surfaces, and print/recovery parity', () => {
+    const bridge = read('src/components/commander/shared/ThemeSyncBridge.jsx');
+    expect(bridge).toContain("new BroadcastChannel(SYNC_CHANNEL)");
+    expect(bridge).toContain('commander-tv-config');
+    expect(bridge).toContain('visibilitychange');
+    expect(bridge).toContain('smarter-poker:set-theme');
+    expect(bridge).toContain('__SP_THEME_DIAGNOSTICS__');
+    expect(bridge).toContain('my_theme_preference');
+
+    const branding = read('src/lib/commander/useClubBranding.js');
+    expect(branding).toContain("new BroadcastChannel('commander-sync')");
+
+    const dispConfigApi = read('pages/api/displays/[deviceId]/config.js');
+    expect(dispConfigApi).toContain('body.theme_override');
+
+    const dispUi = read('pages/commander/displays/index.js');
+    expect(dispUi).toContain('data-tv-theme-override');
+    expect(dispUi).toContain('theme_override');
+
+    const panel = read('src/components/commander/settings/AppearanceThemePanel.jsx');
+    expect(panel).toContain('data-theme-schedule-preview');
+    expect(panel).toContain('data-settings-high-contrast');
+    expect(panel).toContain('data-settings-night-dim');
+
+    const dash = read('pages/commander/dashboard.js');
+    expect(dash).toContain('Switch To Light Mode');
+    expect(dash).toContain('Use Room Default Theme');
+
+    const docs = read('pages/commander/docs/troubleshooting.js');
+    expect(docs).toContain('?theme=reset');
+    expect(docs).toContain('Appearance, Light Mode & Wall TVs');
+
+    const sysDiag = read('src/components/commander/system/SystemDiagnosticsPanels.jsx');
+    expect(sysDiag).toContain('data-theme-diagnostics');
+
+    const printCss = read('styles/commander-print.css');
+    expect(printCss).toContain('[data-public-theme-toggle]');
+    expect(printCss).toContain('[data-theme-toggle-wrap]');
+
+    // Branded 404 & 500 recovery pages exist and use theme-safe Satin surfaces
+    expect(existsSync(join(ROOT, 'pages/404.js'))).toBe(true);
+    expect(existsSync(join(ROOT, 'pages/500.js'))).toBe(true);
+
+    // Static hex-drift guards on migrated files: prevent re-introduction of broken dark-only literals
+    const layout = read('vendor/commander-shared/src/components/commander/shared/CommanderLayout.jsx');
+    expect(layout).not.toMatch(/\.cmd-pin-gate-btn\s*\{[^}]*color:\s*#000\b/);
+    expect(layout).toContain('data-offline-banner');
+
+    const pill = read('vendor/commander-shared/src/components/commander/shared/ConnectionPill.jsx');
+    expect(pill).toContain('cmd-connection-pill');
+    expect(pill).toContain('var(--sd-text');
+
+    const chart = read('src/components/commander/tournaments/ChipPlaybackChart.jsx');
+    expect(chart).toContain('var(--sd-chart-grid');
+    expect(chart).not.toContain('stroke="#2A4560"');
+
+    const floorJump = read('src/components/commander/floor/FloorQuickJumpBar.jsx');
+    expect(floorJump).not.toContain("style={{ background: '#0A1829' }}");
+    expect(floorJump).toContain("action: 'toggle_theme'");
+
+    const desk = read('pages/commander/waitlist/desk.js');
+    expect(desk).not.toContain('outline:2px solid #f2f7ff');
+    expect(desk).toContain('var(--sd-focus-ring');
+
+    const dr = read('pages/commander/dealer-rotation.js');
+    expect(dr).toContain('background: var(--sd-surface-base');
+    expect(dr).not.toContain('.dr-page { min-height: 100vh; background: #040D18;');
+
+    // Static boot script covers per-TV override and night_dim pre-paint
+    const staticBoot = read('public/scripts/theme-boot.js').trim();
+    expect(staticBoot).toContain(TV_THEME_OVERRIDE_KEY);
+    expect(staticBoot).toContain(NIGHT_DIM_STORAGE_KEY);
+    expect(staticBoot).toContain('reset');
   });
 });

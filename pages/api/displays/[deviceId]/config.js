@@ -333,6 +333,22 @@ async function handlePatch(req, res, deviceId, staff) {
       }
       nextConfig = { ...(nextConfig || baseConfig), overscan_pct: normalizeOverscanPct(rawOver) };
     }
+    if (body.theme_override !== undefined) {
+      if (body.theme_override === null) {
+        nextConfig = { ...(nextConfig || baseConfig) };
+        delete nextConfig.theme_override;
+      } else if (typeof body.theme_override === 'string') {
+        const cleanTheme = body.theme_override.trim().toLowerCase();
+        if (!['follow', 'dark', 'light'].includes(cleanTheme)) {
+          return bad('Theme Override Must Be Follow, Dark, Or Light');
+        }
+        nextConfig = { ...(nextConfig || baseConfig) };
+        if (cleanTheme === 'follow') delete nextConfig.theme_override;
+        else nextConfig.theme_override = cleanTheme;
+      } else {
+        return bad('Theme Override Must Be Follow, Dark, Or Light');
+      }
+    }
     if (body.identify === true || body.action === 'identify') {
       nextConfig = { ...(nextConfig || baseConfig), identify_until: Date.now() + 10000 };
     }

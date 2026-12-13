@@ -309,7 +309,8 @@ export function shouldTriggerForceReload({
 export function buildDisplayEmbedUrl(origin, venueId, { theme = 'dark' } = {}) {
   const base = String(origin || 'https://commander.smarter.poker').replace(/\/+$/, '');
   const vid = String(venueId ?? '').trim();
-  const cleanTheme = String(theme || 'dark').toLowerCase() === 'compact' ? 'compact' : 'dark';
+  const rawTheme = String(theme || 'dark').trim().toLowerCase();
+  const cleanTheme = rawTheme === 'compact' ? 'compact' : (rawTheme === 'light' ? 'light' : 'dark');
   if (!vid) return `${base}/commander/displays/embed?theme=${cleanTheme}`;
   return `${base}/commander/displays/embed?venue=${encodeURIComponent(vid)}&theme=${cleanTheme}`;
 }
@@ -318,7 +319,8 @@ export function buildDisplayEmbedUrl(origin, venueId, { theme = 'dark' } = {}) {
 export function buildDisplayEmbedSnippet(origin, venueId, { theme = 'dark', height = 680 } = {}) {
   const url = buildDisplayEmbedUrl(origin, venueId, { theme });
   const h = Math.max(320, Math.min(1400, Math.round(Number(height) || 680)));
-  return `<iframe src="${url}" title="Live Poker Room Board" width="100%" height="${h}" style="border:0;border-radius:16px;overflow:hidden;background:#040D18;" loading="lazy"></iframe>`;
+  const bg = String(theme || '').trim().toLowerCase() === 'light' ? '#F3F6FB' : '#040D18';
+  return `<iframe src="${url}" title="Live Poker Room Board" width="100%" height="${h}" style="border:0;border-radius:16px;overflow:hidden;background:${bg};" loading="lazy"></iframe>`;
 }
 
 /** Build a public promo / live board link for sharing on venue websites & socials. */
