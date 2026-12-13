@@ -119,7 +119,7 @@ describe('popup registry', () => {
   // Never add a new file or raise an existing count.
   const LEGACY_UNREGISTERED_MODAL_BACKDROPS = {
     'pages/commander/leaderboard-builder.js': 1,
-    'pages/commander/members/[id].js': 2,
+    'pages/commander/members/[id].js': 1,
     'pages/commander/td/[tournamentId]/clock.js': 2,
     'pages/commander/td/[tournamentId]/color-up.js': 1,
     'pages/commander/td/[tournamentId]/dealers.js': 1,

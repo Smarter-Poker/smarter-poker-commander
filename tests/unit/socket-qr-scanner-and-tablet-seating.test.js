@@ -596,148 +596,286 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
     expect(parsedPass.code).toBe('CMDV2.1996.mem-99.29952500.0123456789abcdef');
   });
 
-  it('POST /api/commander/members/[id]/rotate-qr revokes old QR and lookupVenueMemberByScan rejects revoked card with 403 CARD_REVOKED', async () => {
-    const updatedPayloads = [];
-    const activityInserts = [];
-    const oldQr = 'CMD-1996-OLD12345';
-
-    const makeChain = (tableName) => {
-      const state = { filters: {}, op: 'select', payload: null };
-      const chain = {
-        select: () => chain,
-        eq: (col, val) => { state.filters[col] = val; return chain; },
-        ilike: (col, val) => { state.filters[`ilike_${col}`] = val; return chain; },
-        neq: () => chain,
-        limit: () => {
-          if (tableName === 'commander_members' && String(state.filters.ilike_notes || '').includes('REVOKED_QR')) {
-            return Promise.resolve({
-              data: [{ id: 'mem-rot-1', first_name: 'Marcus', last_name: 'Vance' }],
-              error: null,
-            });
-          }
-          return Promise.resolve({ data: [], error: null });
-        },
-        maybeSingle: async () => {
-          if (tableName === 'commander_members' && state.filters.id === 'mem-rot-1') {
-            return {
-              data: {
-                id: 'mem-rot-1',
-                venue_id: 1996,
-                first_name: 'Marcus',
-                last_name: 'Vance',
-                qr_code: oldQr,
-                notes: 'VIP Regular',
-              },
-              error: null,
-            };
-          }
-          return { data: null, error: null };
-        },
-        update: (payload) => {
-          updatedPayloads.push(payload);
-          return {
-            eq: () => ({
-              eq: () => ({
-                select: () => ({
-                  maybeSingle: async () => ({
-                    data: {
-                      id: 'mem-rot-1',
-                      venue_id: 1996,
-                      first_name: 'Marcus',
-                      last_name: 'Vance',
-                      qr_code: payload.qr_code,
-                      notes: payload.notes,
-                    },
-                    error: null,
-                  }),
-                }),
-              }),
-            }),
-          };
-        },
-        insert: async (payload) => {
-          if (tableName === 'commander_activity_log') activityInserts.push(payload);
-          return { data: payload, error: null };
-        },
+  it('POST /api/commander/members/[id]/rotate-qr revokes old QR, invalidates in-flight CMDV2 passes, validates UUID, and lookupVenueMemberByScan rejects both with 403 CARD_REVOKED', async () => {
+    const prevSecret = process.env.COMMANDER_STAFF_SESSION_SECRET;
+    process.env.COMMANDER_STAFF_SESSION_SECRET = 'wave4-test-secret-for-rotate-cmdv2';
+    try {
+      const updatedPayloads = [];
+      const activityInserts = [];
+      const memberUuid = '11111111-2222-4333-8444-555555555555';
+      const oldQr = 'CMD-1996-OLD12345';
+      let liveMember = {
+        id: memberUuid,
+        venue_id: 1996,
+        first_name: 'Marcus',
+        last_name: 'Vance',
+        membership_status: 'active',
+        qr_code: oldQr,
+        notes: 'VIP Regular',
       };
-      return chain;
-    };
 
-    vi.doMock('../../src/lib/commander/serviceRoleKey', () => ({
-      requireServiceRoleKey: () => 'test-service-role-key',
-    }));
-    vi.doMock('../../src/lib/supabaseServerClient', () => ({
-      createClient: () => ({ from: makeChain }),
-    }));
-    vi.doMock('../../src/lib/commander/auth', () => ({
-      guardStaff: vi.fn(async () => ({ id: 'staff-1', venue_id: 1996, role: 'cashier', display_name: 'Alex' })),
-    }));
+      const makeChain = (tableName) => {
+        const state = { filters: {} };
+        const chain = {
+          select: () => chain,
+          eq: (col, val) => { state.filters[col] = val; return chain; },
+          is: (col, val) => { state.filters[`is_${col}`] = val; return chain; },
+          in: (col, val) => { state.filters[`in_${col}`] = val; return chain; },
+          ilike: (col, val) => { state.filters[`ilike_${col}`] = val; return chain; },
+          neq: () => chain,
+          limit: () => {
+            if (tableName === 'commander_self_exclusions') {
+              return Promise.resolve({ data: [], error: null });
+            }
+            if (tableName === 'commander_members') {
+              if (state.filters.ilike_qr_code && String(liveMember.qr_code).toLowerCase() === String(state.filters.ilike_qr_code).replace(/\\/g, '').toLowerCase()) {
+                return Promise.resolve({ data: [liveMember], error: null });
+              }
+              if (state.filters.ilike_notes) {
+                const needle = String(state.filters.ilike_notes).replace(/^%|%$/g, '').replace(/\\/g, '').toLowerCase();
+                if (String(liveMember.notes || '').toLowerCase().includes(needle)) {
+                  return Promise.resolve({ data: [{ id: liveMember.id, first_name: liveMember.first_name, last_name: liveMember.last_name }], error: null });
+                }
+              }
+            }
+            return Promise.resolve({ data: [], error: null });
+          },
+          maybeSingle: async () => {
+            if (tableName === 'commander_members' && state.filters.id === memberUuid) {
+              return { data: { ...liveMember }, error: null };
+            }
+            return { data: null, error: null };
+          },
+          update: (payload) => {
+            updatedPayloads.push(payload);
+            const uFilters = {};
+            const uChain = {
+              eq: (col, val) => { uFilters[col] = val; return uChain; },
+              is: (col, val) => { uFilters[col] = val; return uChain; },
+              select: () => ({
+                maybeSingle: async () => {
+                  // Enforce optimistic lock on qr_code
+                  if (uFilters.qr_code !== undefined && uFilters.qr_code !== liveMember.qr_code) {
+                    return { data: null, error: null };
+                  }
+                  liveMember = { ...liveMember, qr_code: payload.qr_code, notes: payload.notes };
+                  return { data: { ...liveMember }, error: null };
+                },
+              }),
+            };
+            return uChain;
+          },
+          insert: async (payload) => {
+            if (tableName === 'commander_activity_log') activityInserts.push(payload);
+            return { data: payload, error: null };
+          },
+        };
+        return chain;
+      };
 
-    const { default: rotateHandler } = await import('../../pages/api/members/[id]/rotate-qr.js');
-    const res = {
-      statusCode: 200,
-      headers: {},
-      body: null,
-      setHeader(k, v) { this.headers[k] = v; },
-      status(code) { this.statusCode = code; return this; },
-      json(payload) { this.body = payload; return this; },
-    };
-    await rotateHandler(
-      {
-        method: 'POST',
-        query: { id: 'mem-rot-1' },
-        headers: { 'x-staff-session': 'valid' },
-        body: { reason: 'Lost Card' },
-        socket: { remoteAddress: '127.0.0.1' },
-      },
-      res
-    );
+      vi.doMock('../../src/lib/commander/serviceRoleKey', () => ({
+        requireServiceRoleKey: () => 'test-service-role-key',
+      }));
+      vi.doMock('../../src/lib/supabaseServerClient', () => ({
+        createClient: () => ({ from: makeChain }),
+      }));
+      vi.doMock('../../src/lib/commander/auth', async (importOriginal) => {
+        const actual = await importOriginal();
+        return {
+          ...actual,
+          guardStaff: vi.fn(async () => ({ id: 'staff-1', venue_id: 1996, role: 'cashier', display_name: 'Alex' })),
+        };
+      });
 
-    expect(res.statusCode).toBe(200);
-    expect(res.body?.success).toBe(true);
-    expect(res.body?.data?.revoked_qr).toBe(oldQr);
-    expect(res.body?.data?.new_qr).toMatch(/^CMD-1996-[a-f0-9]{8}$/);
-    expect(updatedPayloads[0]?.notes).toContain(`[REVOKED_QR:${oldQr}]`);
-    expect(activityInserts[0]?.event_type).toBe('qr_card_revoked');
+      const { mintMobilePassToken } = await import('../../src/lib/commander/mobilePassToken.js');
+      const { lookupVenueMemberByScan } = await import('../../src/lib/commander/memberQrLookup.js');
+      const { default: rotateHandler } = await import('../../pages/api/members/[id]/rotate-qr.js');
 
-    const { lookupVenueMemberByScan } = await import('../../src/lib/commander/memberQrLookup.js');
-    const lookupRes = await lookupVenueMemberByScan({ from: makeChain }, { venueId: 1996, rawInput: oldQr });
-    expect(lookupRes.ok).toBe(false);
-    expect(lookupRes.status).toBe(403);
-    expect(lookupRes.code).toBe('CARD_REVOKED');
+      // Mint an in-flight CMDV2 mobile pass bound to oldQr BEFORE rotation
+      const inFlightMobilePass = mintMobilePassToken({
+        venueId: 1996,
+        memberId: memberUuid,
+        cardQrCode: oldQr,
+      });
+      const beforeRotate = await lookupVenueMemberByScan({ from: makeChain }, { venueId: 1996, rawInput: inFlightMobilePass.token });
+      expect(beforeRotate.ok).toBe(true);
+
+      // Invalid non-UUID member id returns 400 (never 500)
+      const badRes = { statusCode: 200, headers: {}, body: null, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.statusCode = c; return this; }, json(p) { this.body = p; return this; } };
+      await rotateHandler(
+        { method: 'POST', query: { id: 'not-a-uuid' }, headers: { 'x-staff-session': 'valid' }, body: {}, socket: { remoteAddress: '127.0.0.1' } },
+        badRes
+      );
+      expect(badRes.statusCode).toBe(400);
+
+      // Rotate card for valid UUID
+      const res = {
+        statusCode: 200,
+        headers: {},
+        body: null,
+        setHeader(k, v) { this.headers[k] = v; },
+        status(code) { this.statusCode = code; return this; },
+        json(payload) { this.body = payload; return this; },
+      };
+      await rotateHandler(
+        {
+          method: 'POST',
+          query: { id: memberUuid },
+          headers: { 'x-staff-session': 'valid' },
+          body: { reason: 'Lost Card' },
+          socket: { remoteAddress: '127.0.0.1' },
+        },
+        res
+      );
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body?.success).toBe(true);
+      expect(res.body?.data?.revoked_qr).toBe(oldQr);
+      expect(res.body?.data?.new_qr).toMatch(/^CMD-1996-[a-f0-9]{8}$/);
+      expect(updatedPayloads[0]?.notes).toContain(`[REVOKED_QR:${oldQr}]`);
+      expect(activityInserts[0]?.event_type).toBe('qr_card_revoked');
+
+      // 1. Old static QR is immediately rejected with 403 CARD_REVOKED
+      const staticLookupRes = await lookupVenueMemberByScan({ from: makeChain }, { venueId: 1996, rawInput: oldQr });
+      expect(staticLookupRes.ok).toBe(false);
+      expect(staticLookupRes.status).toBe(403);
+      expect(staticLookupRes.code).toBe('CARD_REVOKED');
+
+      // 2. Previously minted in-flight CMDV2 mobile pass is ALSO immediately rejected with 403 CARD_REVOKED
+      const mobileLookupRes = await lookupVenueMemberByScan({ from: makeChain }, { venueId: 1996, rawInput: inFlightMobilePass.token });
+      expect(mobileLookupRes.ok).toBe(false);
+      expect(mobileLookupRes.status).toBe(403);
+      expect(mobileLookupRes.code).toBe('CARD_REVOKED');
+
+      // 3. Newly minted CMDV2 mobile pass bound to the NEW card succeeds
+      const newMobilePass = mintMobilePassToken({
+        venueId: 1996,
+        memberId: memberUuid,
+        cardQrCode: res.body.data.new_qr,
+      });
+      const newMobileLookupRes = await lookupVenueMemberByScan({ from: makeChain }, { venueId: 1996, rawInput: newMobilePass.token });
+      expect(newMobileLookupRes.ok).toBe(true);
+    } finally {
+      if (prevSecret === undefined) delete process.env.COMMANDER_STAFF_SESSION_SECRET;
+      else process.env.COMMANDER_STAFF_SESSION_SECRET = prevSecret;
+    }
   });
 
-  it('embeds inline SVG QR code into buildBagTagsHtml when qr_payload is provided', async () => {
-    const { buildBagTagsHtml } = await import('../../src/lib/commander/receiptTemplates.js');
-    const html = buildBagTagsHtml([
-      {
-        receipt_kind: 'bag_tag',
-        venue_name: 'Club JAQK',
-        tournament_name: 'Main Event',
-        day: 1,
-        total_days: 2,
-        player_name: 'Elena Vance',
-        table_number: 4,
-        seat_number: 7,
-        chips: 145000,
-        qr_payload: 'BAG-T1-E99',
-        timestamp: '2026-12-13T05:00:00Z',
-      },
-    ]);
+  it('embeds inline SVG QR code into buildBagTagsHtml AND qrCode into buildThermalReceiptsForJob', async () => {
+    const { buildBagTagsHtml, buildThermalReceiptsForJob } = await import('../../src/lib/commander/receiptTemplates.js');
+    const bagPayload = {
+      receipt_kind: 'bag_tag',
+      venue_name: 'Club JAQK',
+      tournament_name: 'Main Event',
+      day: 1,
+      total_days: 2,
+      player_name: 'Elena Vance',
+      table_number: 4,
+      seat_number: 7,
+      chips: 145000,
+      qr_payload: 'BAG-T1-E99',
+      timestamp: '2026-12-13T05:00:00Z',
+    };
+    const html = buildBagTagsHtml([bagPayload]);
     expect(html).toContain('<svg ');
     expect(html).toContain('BAG-T1-E99');
     expect(html).toContain('Elena Vance');
+
+    const thermal = buildThermalReceiptsForJob({ job_type: 'custom', payload: { receipts: [bagPayload] } });
+    expect(thermal.length).toBeGreaterThan(0);
+    expect(thermal[0].qrCode).toBe('BAG-T1-E99');
   });
 
-  it('wires all Wave 4 enterprise QR surfaces cleanly without breaking budgets or offline laws', () => {
+  it('forensic regression locks: disjoint STAFF/BAG classification, focused PIN badge capture, credential stripping, and URL/CMDV2 parsing', async () => {
+    const wedge = await import('../../src/lib/commander/hardwareWedge.js');
+    const nfc = await import('../../src/lib/commander/nfcReader.js');
+    const queue = await import('../../src/lib/commander/offlineActionQueue.js');
+
+    // 1. STAFF- badges MUST NEVER classify as member_card (prevents Comps/HighHands/PowerHost steal)
+    const staffParsed = wedge.classifyHardwareScan('STAFF-1996-a1b2c3d4');
+    expect(staffParsed.kind).toBe('staff_badge');
+    expect(wedge.isStaffBadgeScan(staffParsed)).toBe(true);
+    expect(wedge.isMemberCardScan(staffParsed)).toBe(false);
+
+    // 2. BAG- tags MUST classify as bag_tag (scannable on Day 2 chip count screen)
+    const bagParsed = wedge.classifyHardwareScan('BAG-11111111-2222-4333-8444-555555555555-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee');
+    expect(bagParsed.kind).toBe('bag_tag');
+    expect(wedge.isBagTagScan(bagParsed)).toBe(true);
+    expect(wedge.isMemberCardScan(bagParsed)).toBe(false);
+
+    // 3. nfcReader parseCardPayload extracts ?code=CMDV2... and ?qr_code=STAFF-...
+    expect(nfc.parseCardPayload('https://commander.smarter.poker/commander/check-in?code=CMDV2.1996.mem-99.29952500.0123456789abcdef'))
+      .toBe('CMDV2.1996.mem-99.29952500.0123456789abcdef');
+    expect(nfc.parseCardPayload('https://commander.smarter.poker/commander/check-in?qr_code=STAFF-1996-abc123'))
+      .toBe('STAFF-1996-abc123');
+
+    // 4. offlineActionQueue strips approver_qr, second_staff_pin, dual_custody_pin, x-approver-qr
+    expect(queue.SENSITIVE_BODY_KEYS).toContain('approver_qr');
+    expect(queue.SENSITIVE_BODY_KEYS).toContain('second_staff_pin');
+    expect(queue.SENSITIVE_BODY_KEYS).toContain('dual_custody_pin');
+    expect(queue.SENSITIVE_HEADER_KEYS).toContain('x-approver-qr');
+    expect(queue.SENSITIVE_HEADER_KEYS).toContain('x-approver-pin');
+  });
+
+  it('forensic regression locks: Dual-Custody self-approval block via user_id on badge QR + wrong-venue refusal', async () => {
+    const { enforcePromoDualCustody } = await import('../../src/lib/commander/promotionCompliance.js');
+    const makeDb = (badgeStaffRow) => ({
+      from: (table) => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => {
+              if (table === 'commander_venue_settings') return { data: { desk_customization: { dual_custody_promo_threshold: 600 } }, error: null };
+              return { data: null, error: null };
+            },
+            ilike: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: badgeStaffRow, error: null }),
+              }),
+            }),
+          }),
+        }),
+      }),
+      rpc: async () => ({ data: 0, error: null }),
+    });
+
+    // 1. Same user scanning their own STAFF- badge (matching via user_id even when staff.id differs) MUST be refused
+    const resSelf = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(p) { this.body = p; return this; } };
+    const selfCheck = await enforcePromoDualCustody(
+      makeDb({ id: 'staff-row-2', venue_id: 1996, user_id: 'owner-auth-uuid', role: 'owner', is_active: true, display_name: 'Dan' }),
+      { body: { approver_qr: 'STAFF-1996-dan0001' }, headers: {} },
+      resSelf,
+      { venueId: 1996, amount: 1000, actorStaff: { id: 'owner-auth-uuid', user_id: 'owner-auth-uuid', role: 'owner', venue_id: 1996 } }
+    );
+    expect(selfCheck.ok).toBe(false);
+    expect(resSelf.statusCode).toBe(403);
+    expect(resSelf.body?.code).toBe('DUAL_CUSTODY_SAME_STAFF');
+
+    // 2. Cross-club STAFF- badge returns 403 DUAL_CUSTODY_WRONG_VENUE (not INVALID_APPROVER_PIN)
+    const resOther = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(p) { this.body = p; return this; } };
+    const otherCheck = await enforcePromoDualCustody(
+      makeDb(null),
+      { body: { approver_qr: 'STAFF-9999-other01' }, headers: {} },
+      resOther,
+      { venueId: 1996, amount: 1000, actorStaff: { id: 'staff-1', role: 'manager', venue_id: 1996 } }
+    );
+    expect(otherCheck.ok).toBe(false);
+    expect(resOther.statusCode).toBe(403);
+    expect(resOther.body?.code).toBe('DUAL_CUSTODY_WRONG_VENUE');
+  });
+
+  it('wires all Wave 4 + forensic-hardened QR surfaces cleanly without breaking budgets or offline laws', () => {
     expect(read('pages/api/members/[id].js')).toContain('REVOKED_QR');
     expect(read('pages/commander/members/[id].js')).toContain('/rotate-qr');
     expect(read('pages/commander/members/[id].js')).toContain('Replace Lost Card');
     expect(read('pages/api/checkin/self.js')).toContain('mintMobilePassToken');
+    expect(read('pages/api/checkin/self.js')).toContain('checkMemberScanEligibility');
     expect(read('pages/commander/check-in/[code].js')).toContain('mobile-pass-qr-card');
+    expect(read('pages/commander/check-in/[code].js')).toContain('visibilitychange');
     expect(read('pages/commander/verify-receipt.js')).toContain('extractReceiptVerifyToken');
-    expect(read('src/components/commander/shared/CommanderPowerHost.jsx')).toContain('isReceiptVerifyScan');
+    expect(read('pages/commander/verify-receipt.js')).toContain('attachWindowHardwareWedge');
     const powerHostSrc = read('src/components/commander/shared/CommanderPowerHost.jsx');
+    expect(powerHostSrc).toContain('isReceiptVerifyScan');
+    expect(powerHostSrc).toContain('isStaffBadgeScan');
     expect(powerHostSrc).toContain('commander-scanner-armed-pill');
     expect(powerHostSrc).toContain('bottom-3 right-3');
     expect(powerHostSrc).toContain('pointer-events-none');
@@ -747,22 +885,33 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
     expect(read('src/components/commander/system/SystemHealthOpsPanel.jsx')).toContain('ScannerHardwarePanel');
     expect(read('pages/commander/cashier.js')).toContain('onMirrorDisplay={emitCustomerDisplay}');
     expect(read('pages/commander/cashier.js')).toContain('if (!member)');
+    expect(read('pages/commander/cashier.js')).toContain('user_id: member.user_id || null');
     expect(read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx')).toContain('cashier-rapid-reg-toggle');
+    expect(read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx')).toContain('entry?.entry_id || entry?.id');
     expect(read('src/components/commander/td/TdQrActionBar.jsx')).toContain('td-rapid-reg-toggle');
+    expect(read('src/components/commander/td/TdQrActionBar.jsx')).toContain('entry?.entry_id || entry?.id');
     expect(read('pages/api/dealer/player-scan-in.js')).toContain('ALREADY_SEATED_OTHER_TABLE');
-    expect(read('pages/api/dealer/player-scan-in.js')).toContain('tournament_name: tournament.name');
+    expect(read('pages/api/dealer/player-scan-in.js')).toContain('beginPromoIdempotency');
+    expect(read('pages/commander/tablet/[tableNumber].js')).toContain('commander_pending_actions_v1:');
     expect(read('src/components/commander/tablets/TabletSeatScanModal.jsx')).toContain('tablet-wrong-tournament-table-alert');
     expect(read('src/components/commander/tablets/TabletSeatScanModal.jsx')).toContain('tablet-offline-scan-queue');
     expect(read('pages/commander/td/[tournamentId]/chips.js')).toContain('chips-print-bag-tags-btn');
-    expect(read('pages/api/time-clock.js')).toContain('assertCardMatchesVenue');
-    expect(read('pages/commander/time-clock.js')).toContain('HARDWARE_SCAN_EVENT');
-    expect(read('pages/commander/dealers.js')).toContain('HARDWARE_SCAN_EVENT');
+    expect(read('pages/commander/td/[tournamentId]/chips.js')).toContain('isBagTagScan');
+    expect(read('pages/api/time-clock.js')).toContain('lookupVenueMemberByScan');
+    expect(read('pages/commander/time-clock.js')).toContain('isHardwareWedgeBurstActive');
+    expect(read('pages/commander/dealers.js')).toContain('enrichedDealersRef');
     expect(read('pages/api/staff/verify-pin.js')).toContain('STAFF_SESSION_REQUIRED');
+    expect(read('src/components/commander/comps/tabs/CompsModals.jsx')).toContain('data-wedge-allow-badge="true"');
+    expect(read('src/components/commander/promotions/PromoDualCustodyModal.jsx')).toContain('data-wedge-allow-badge="true"');
     expect(read('pages/commander/comps.js')).toContain('isStaffBadgeScan');
-    expect(read('src/components/commander/promotions/PromoDualCustodyModal.jsx')).toContain('isStaffBadgeScan');
-    expect(read('src/lib/commander/promotionCompliance.js')).toContain('approver_qr');
-    expect(read('pages/commander/incidents.js')).toContain('HARDWARE_SCAN_EVENT');
-    expect(read('pages/commander/responsible-gaming.js')).toContain('HARDWARE_SCAN_EVENT');
-    expect(read('pages/commander/floor-calls.js')).toContain('floor-calls-qr-action-bar');
+    expect(read('src/lib/commander/promotionCompliance.js')).toContain('user_id, linked_user_id');
+    expect(read('pages/commander/incidents.js')).toContain('scannedPlayer={scannedIncidentSeed}');
+    expect(read('pages/commander/responsible-gaming.js')).toContain('skipNextDebounceRef');
+    expect(read('pages/api/responsible-gaming/check/[playerId].js')).toContain("in('member_id', candidateIds)");
+    expect(read('pages/commander/floor-calls.js')).toContain('active_table_number');
+    expect(read('pages/commander/floor-calls.js')).not.toContain('/api/commander/dealer/sessions?venue_id=');
+    expect(read('pages/commander/time-billing.js')).toContain("['ended', 'completed'].includes(session.status)");
+    expect(read('pages/api/kiosk/account.js')).toContain('lookupVenueMemberByScan');
+    expect(read('pages/commander/kiosk.js')).toContain('kiosk-join-name-scan-error');
   });
 });

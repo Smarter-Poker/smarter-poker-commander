@@ -6,6 +6,7 @@
  * Does NOT post to cashier - payment collection handles cashier recording once.
  */
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
+import * as commanderAuth from '../../../../../src/lib/commander/auth';
 import { guardWriteStaff } from '../../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
@@ -38,14 +39,35 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    const staff = await guardWriteStaff(req, res);
-    if (!staff) return;
+    const terminalStaff = await guardWriteStaff(req, res);
+    if (!terminalStaff) return;
 
     res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method !== 'POST') {
       res.setHeader('Allow', ['POST']);
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
+
+    // Honor manager/cashier PIN or badge QR override on lower-role terminals (e.g. floor desk)
+    let staff = terminalStaff;
+    const rawOverride = req.headers?.['x-staff-override'] || req.body?.override_staff_session;
+    if (rawOverride && typeof commanderAuth.verifyStaffSession === 'function') {
+      const serialized = typeof rawOverride === 'string' ? rawOverride : JSON.stringify(rawOverride);
+      const verified = await commanderAuth.verifyStaffSession({ headers: { 'x-staff-session': serialized } });
+      if (!verified?.staff) {
+        return res.status(403).json({ success: false, error: 'Invalid Or Expired Staff Override Session' });
+      }
+      if (
+        terminalStaff &&
+        terminalStaff !== true &&
+        terminalStaff.venue_id !== undefined &&
+        terminalStaff.venue_id !== null &&
+        String(verified.staff.venue_id) !== String(terminalStaff.venue_id)
+      ) {
+        return res.status(403).json({ success: false, error: 'Override Staff Is Not Authorized For This Venue' });
+      }
+      staff = verified.staff;
     }
 
     // 2026-12-10 (lane CMD-C): stopping a session fixes its charge and awards

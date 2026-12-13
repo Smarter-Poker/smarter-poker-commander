@@ -27,6 +27,7 @@ import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote'
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../src/lib/commander/tvOfflineCache';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
@@ -168,6 +169,20 @@ export default function LeaderboardDisplay() {
   }, [router.query.venue_id, router.query.venue, router.query.period, router.query.mode, router.query.formula]);
 
 
+  // Hydrate immediately from reboot-resilient offline snapshot during brief Wi-Fi drops.
+  useEffect(() => {
+    if (!venueId) return;
+    const snapKey = displayMode === 'poy' ? 'leaderboard_poy' : 'leaderboard';
+    const cached = loadTvBoardSnapshot(snapKey, venueId);
+    if (cached?.payload && Array.isArray(cached.payload.boards) && cached.payload.boards.length > 0) {
+      setBoards((prev) => (prev.length > 0 ? prev : cached.payload.boards));
+      if (Number.isFinite(Number(cached.payload.totalMembers))) {
+        setTotalMembers((prev) => (prev > 0 ? prev : Number(cached.payload.totalMembers)));
+      }
+      setLoading(false);
+    }
+  }, [venueId, displayMode]);
+
   // Fetch full-field member roster (paginated beyond 200 so veteran regulars/VIPs are never dropped)
   const fetchFullRoster = async (vid, fetchOpts) => {
     const PAGE_SIZE = 500;
@@ -239,6 +254,10 @@ export default function LeaderboardDisplay() {
         setBoards([poyBoard]);
         setActiveIdx(0);
         markGood();
+        saveTvBoardSnapshot('leaderboard_poy', venueId, {
+          boards: [poyBoard],
+          totalMembers: Number(poyData.total_players || standings.length) || standings.length,
+        });
         return;
       }
 
@@ -249,6 +268,7 @@ export default function LeaderboardDisplay() {
       let customOk = false;
       let leaguesOk = false;
       let hoursOk = false;
+      let nextTotalMembers = null;
       const rosterOk = Boolean(roster.ok);
 
       const customBuilt = [];
@@ -485,7 +505,8 @@ export default function LeaderboardDisplay() {
           });
         }
         lastGoodSectionsRef.current.roster = rosterBuilt;
-        setTotalMembers(total || members.length);
+        nextTotalMembers = total || members.length;
+        setTotalMembers(nextTotalMembers);
       }
 
       const anySectionOk = customOk || leaguesOk || hoursOk || rosterOk;
@@ -514,7 +535,13 @@ export default function LeaderboardDisplay() {
         return;
       }
       setBoards(built);
-      if (allSectionsOk) markGood();
+      if (allSectionsOk) {
+        markGood();
+        saveTvBoardSnapshot('leaderboard', venueId, {
+          boards: built,
+          totalMembers: nextTotalMembers !== null ? nextTotalMembers : built.length,
+        });
+      }
     } catch (err) {
       if (err?.name !== 'AbortError') console.warn('[LeaderboardDisplay]', err);
     } finally {

@@ -419,7 +419,7 @@ describe('2. Hardware Wedge & Server QR Payload Normalization', () => {
     expect(cmdScan.code).toBe('CMD-101-a1b2c3d4');
 
     const staffScan = classifyHardwareScan('STAFF-MM7LKZLF');
-    expect(staffScan.kind).toBe('member_card');
+    expect(staffScan.kind).toBe('staff_badge');
     expect(staffScan.code).toBe('STAFF-MM7LKZLF');
 
     const urlScan = classifyHardwareScan('https://commander.smarter.poker/check-in/CMD-101-a1b2c3d4?src=card');

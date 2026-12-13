@@ -88,3 +88,47 @@ assert.equal(await sql(`SELECT player_name FROM commander_table_seats WHERE venu
 assert.equal(await sql(`SELECT count(*) FROM commander_floor_operation_receipts WHERE request_id = '${tcKey}'`), '0');
 
 console.log('Wave 3 PG17 races passed: concurrent swap idempotency/stale-guard and competing table-change destination rollback.');
+
+// Two dealers closing the last matching tables must release both tables and
+// retire their single shared queue once. Hold the first commit so the second
+// transaction demonstrably reaches the shared game lock.
+const closeVenue = 979;
+const closeStaff = randomUUID();
+const endingTables = [randomUUID(), randomUUID()];
+const endingGames = [randomUUID(), randomUUID()];
+await sql(`INSERT INTO commander_staff(id,venue_id,display_name,role,is_active) VALUES ('${closeStaff}',${closeVenue},'Race Dealer','dealer',true)`);
+for (const [index, table] of endingTables.entries()) {
+  await sql(`
+    INSERT INTO commander_tables(id,venue_id,table_number,status,mode,current_game_id,game_type,stakes)
+      VALUES ('${table}',${closeVenue},${index+1},'in_use','cash','${endingGames[index]}','nlh','1/2');
+    INSERT INTO commander_games(id,venue_id,table_id,status,current_players,game_type,stakes)
+      VALUES ('${endingGames[index]}',${closeVenue},'${table}','running',0,'nlh','1/2');
+  `);
+}
+await sql(`INSERT INTO commander_waitlist(venue_id,game_type,stakes,status,position,player_name)
+  VALUES (${closeVenue},'nlh','1/2','waiting',1,'Fixture Waiter')`);
+const closeQuery = index => `SELECT commander_tablet_end_cash_game(${closeVenue},'${endingTables[index]}',${index+1},'${endingGames[index]}','${closeStaff}','${randomUUID()}')`;
+const firstClose = spawn('psql',['-XAtq','-v','ON_ERROR_STOP=1'],{stdio:['pipe','pipe','inherit']});
+const firstDone = new Promise((resolve,reject) => firstClose.once('close',code => code === 0 ? resolve() : reject(new Error('First tablet close failed'))));
+const resultLines = createInterface({input:firstClose.stdout})[Symbol.asyncIterator]();
+firstClose.stdin.write(`BEGIN; ${closeQuery(0)};\n`);
+const secondName = `tablet-end-${randomUUID()}`;
+let secondClose;
+try {
+  assert.equal(JSON.parse((await resultLines.next()).value).kept_running,true);
+  secondClose = exec('psql',['-XAtq','-v','ON_ERROR_STOP=1','-c',closeQuery(1)],{env:{...process.env,PGAPPNAME:secondName}});
+  let locked = false;
+  for (let i=0; i<80 && !locked; i++) {
+    locked = await sql(`SELECT EXISTS(SELECT FROM pg_stat_activity WHERE application_name='${secondName}' AND wait_event_type='Lock')`) === 't';
+  }
+  assert.ok(locked,'second tablet waited for first close');
+} finally {
+  firstClose.stdin.end('COMMIT;\n');
+  await firstDone;
+}
+const secondResult = JSON.parse((await secondClose).stdout);
+assert.equal(secondResult.removed_count,1);
+assert.equal(await sql(`SELECT count(*) FROM commander_games WHERE venue_id=${closeVenue} AND status='closed'`),'2');
+assert.equal(await sql(`SELECT count(*) FROM commander_tables WHERE venue_id=${closeVenue} AND mode='inactive'`),'2');
+assert.equal(await sql(`SELECT status FROM commander_waitlist WHERE venue_id=${closeVenue}`),'removed');
+console.log('Concurrent tablet End Game passed: both tables closed and the final queue retired exactly once.');

@@ -800,6 +800,7 @@ export default function MembersPage() {
     }
     const upper = raw.toUpperCase();
     const looksLikeScan =
+      upper.startsWith('CMDV2.') ||
       upper.startsWith('CMD-') ||
       upper.startsWith('STAFF-') ||
       upper.startsWith('MBR-') ||

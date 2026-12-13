@@ -211,7 +211,9 @@ describe('pages/commander/members/[id].js UI contract for optional reason and PI
     expect(src).not.toContain('Enter A Reason For The Card Adjustment');
     expect(src).toContain('Reason (Optional)');
     expect(src).toContain('Reason For Reversal (Optional)');
-    expect(src).toContain('!hasRole(verifiedStaff, CASHIER_VIEW_ROLES)');
+    expect(src).toContain('<StaffPinModal');
+    expect(src).toContain('getCachedVerifiedStaffPin(venueId, roles)');
+    expect(src).toContain('requiredRoles={pinModal?.requiredRoles || CASHIER_VIEW_ROLES}');
     expect(src).not.toMatch(/disabled=\{!cardReason\.trim\(\)/);
   });
 });
