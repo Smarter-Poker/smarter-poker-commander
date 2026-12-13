@@ -43,11 +43,16 @@ function HighHandCard({ highHand, onVerify, onPay, onPreviewPhoto, busy = false,
                 variant="secondary"
                 size="sm"
                 onClick={() => printPromoPayoutSlip({
+                  venueId: highHand.venue_id,
                   title: 'High Hand Payout Slip',
                   playerName: highHand.profiles?.display_name || highHand.player_name || 'Player',
                   amount: highHand.prize_amount,
                   tableNumber: highHand.table_number,
                   prizeDescription: description,
+                  referenceId: highHand.id ? `HH-${highHand.id}` : '',
+                  paidAt: highHand.paid_at,
+                  paidBy: highHand.metadata?.receipt_paid_by_name,
+                  approverMethod: highHand.metadata?.dual_custody?.authorization_method,
                   verificationToken: highHand.verification_token || highHand.metadata?.verification_token || '',
                   verificationUrl: highHand.verification_url || highHand.metadata?.verification_url || '',
                   verificationQrDataUrl: highHand.verification_qr_data_url || '',

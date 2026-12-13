@@ -7,6 +7,7 @@
  * `commander_venue_settings.desk_customization.tc_config.chip_fills` and logs
  * immutable custody events to `commander_audit_logs`.
  */
+import { readPreviousCreditDealer } from '../../../src/lib/commander/cashierReceiptDetails.server';
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardCageSecondFactor, guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
@@ -465,6 +466,9 @@ export default async function handler(req, res) {
       savedTicket = cleanRunner
         ? { ...advanced.ticket, runner_name: cleanRunner }
         : advanced.ticket;
+      if (targetStatus === 'verified_signed') {
+        savedTicket.authorized_by = coSignActor || actor;
+      }
       nextTickets[idx] = savedTicket;
       auditAction = `chip_fill_${targetStatus}`;
     } else {
@@ -493,11 +497,21 @@ export default async function handler(req, res) {
       const cleanPlayer = typeof player_name === 'string' ? player_name.trim().slice(0, 120) : '';
       const cleanBreakdown = sanitizeBreakdown(chips_breakdown);
 
+      const previousDealer = cleanType === 'table_credit'
+        ? await readPreviousCreditDealer(supabase, venue_id, parsedTable, new Date(nowIso)) : null;
+      if (cleanType === 'table_credit' && !previousDealer) {
+        return res.status(409).json({
+          success: false, code: 'PREVIOUS_DEALER_UNCONFIRMED',
+          error: 'Record The Previous Dealer Rotation For This Table Before Creating A Table Credit',
+        });
+      }
+
       savedTicket = {
         id: crypto.randomUUID(),
         ticket_number: buildTicketNumber(cleanType),
         venue_id,
         ticket_type: cleanType,
+        ...(previousDealer ? { receipt_previous_dealer: previousDealer } : {}),
         table_number: parsedTable,
         seat_number: Number.isFinite(parsedSeat) && parsedSeat > 0 ? parsedSeat : null,
         player_name: cleanPlayer || null,

@@ -11,6 +11,7 @@
  * reprint -> creates a NEW queued job copying this one's receipts
  */
 import { createHash } from 'node:crypto';
+import { canPrintRecordedBustPayout } from '../../../src/lib/commander/tournamentPayoutReceipt.server';
 import { buildThermalReceiptsForJob } from '../../../src/lib/commander/receiptTemplates';
 import { getPrintJobRole, getRecoverablePrintCopy, isExpiredPrintClaim, makePrintDeliveryReview } from '../../../src/lib/commander/printDeliveryReview';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
@@ -99,7 +100,7 @@ export default async function handler(req, res) {
     }
 
     const action = req.body?.action;
-    const VALID = ['claim', 'printed', 'void', 'review', 'recover_copy', 'requeue', 'reprint'];
+    const VALID = ['claim', 'printed', 'void', 'void_stale_payout', 'review', 'recover_copy', 'requeue', 'reprint'];
     if (!VALID.includes(action)) {
       return res.status(400).json({
         success: false,
@@ -134,10 +135,26 @@ export default async function handler(req, res) {
       });
     }
 
+    if (['claim', 'reprint'].includes(action)) {
+      const mayPrint = await canPrintRecordedBustPayout(getSupabase(), job);
+      if (!mayPrint) {
+        if (action === 'claim' && job.status === 'queued') {
+          const { error: voidError } = await getSupabase().from('commander_print_jobs')
+            .update({ status: 'voided', error: 'This Payout Due Slip Is No Longer Current.' })
+            .eq('id', job.id).eq('status', 'queued');
+          if (voidError) throw voidError;
+        }
+        return res.status(409).json({ success: false, error: 'This Payout Due Slip Is No Longer Current.' });
+      }
+    }
+
     const review = job.payload?.print_delivery_review;
     if (action === 'recover_copy') {
       const index = req.body?.copy_index;
       const found = req.body?.copy_found === true && review?.copies?.[index]?.state === 'unknown';
+      if (!found && !await canPrintRecordedBustPayout(getSupabase(), job)) {
+        return res.status(409).json({ success: false, error: 'This Payout Due Slip Is No Longer Current.' });
+      }
       const receipt = getRecoverablePrintCopy(review, index, found || req.body?.confirmed_missing);
       if (!receipt || job.status !== 'printing') {
         return res.status(409).json({ success: false, error: 'This Copy Cannot Be Recovered.' });
@@ -156,7 +173,13 @@ export default async function handler(req, res) {
         source: 'print_recovery',
         title: `Recovery Copy, ${job.title || 'Receipt'}`.slice(0, 150),
         receipt_count: 1,
-        payload: { receipts: [receipt], print_role: review.role, recovery_copy_index: index, copy_found: found },
+        payload: {
+          receipts: [receipt],
+          print_role: review.role,
+          recovery_copy_index: index,
+          copy_found: found,
+          ...(job.payload?.tournament_bust_payout ? { tournament_bust_payout: job.payload.tournament_bust_payout } : {}),
+        },
         created_by: staff.id || null,
         reprint_of: job.id,
       });
@@ -179,6 +202,13 @@ export default async function handler(req, res) {
         (action === 'requeue' && (!claimMatches || review || job.error ||
           isExpiredPrintClaim(job) || req.body?.no_copies_sent !== true))) {
       return res.status(409).json({ success: false, error: 'Check The Current Print Claim And Review Any Missing Copies.' });
+    }
+
+    if (action === 'void_stale_payout' && (
+      !review || !claimMatches || !job.payload?.tournament_bust_payout ||
+      await canPrintRecordedBustPayout(getSupabase(), job)
+    )) {
+      return res.status(409).json({ success: false, error: 'This Payout Due Slip Is Still Current Or Its Review Has Changed.' });
     }
 
     if (action === 'reprint') {
@@ -239,6 +269,9 @@ export default async function handler(req, res) {
     } else if (action === 'printed') {
       updates = { status: 'printed', printed_at: new Date().toISOString(), printed_by: staff.id || null };
       expectedStatuses = ['queued', 'printing'];
+    } else if (action === 'void_stale_payout') {
+      updates = { status: 'voided', error: 'This Payout Due Slip Is No Longer Current.' };
+      expectedStatuses = ['printing'];
     } else if (action === 'void') {
       updates = { status: 'voided' };
       expectedStatuses = ['queued', 'printing'];
@@ -299,6 +332,17 @@ export default async function handler(req, res) {
           message: `Job Is Already ${String(job.status).replace(/^./, c => c.toUpperCase())} And Cannot Be Changed By This Action`
         }
       });
+    }
+
+    // Restore or pay may have changed the entry during the queue claim.
+    // The station can send the slip only after receiving a successful claim.
+    if (action === 'claim' && updated.payload?.tournament_bust_payout &&
+        !await canPrintRecordedBustPayout(getSupabase(), updated)) {
+      const { error: voidError } = await getSupabase().from('commander_print_jobs')
+        .update({ status: 'voided', error: 'This Payout Due Slip Is No Longer Current.' })
+        .eq('id', updated.id).eq('status', 'printing').eq('claimed_at', updated.claimed_at);
+      if (voidError) throw voidError;
+      return res.status(409).json({ success: false, error: 'This Payout Due Slip Is No Longer Current.' });
     }
 
     return res.status(200).json({ success: true, data: { job: updated } });

@@ -1730,10 +1730,11 @@ test('members, CSV, tournaments and live tables honor the test data selector', a
     const mode = new URL(route.request().url()).searchParams.get('test_data');
     return route.fulfill({ json: { success: true, data: { tournaments: [{
       id: 't1', name: mode === 'only' ? 'Fixture Tournament' : 'Regular Tournament', status: 'scheduled',
-      scheduled_start: '2026-12-10T23:00:00Z',
+      scheduled_start: '2099-12-10T23:00:00Z',
     }] } } });
   });
   await page.goto('/commander/tournaments');
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
   await page.getByLabel('Filter Test Data').selectOption('only');
   await expect(page.getByText('Fixture Tournament', { exact: true }).first()).toBeVisible();
   await page.getByLabel('Filter Test Data').selectOption('hide');

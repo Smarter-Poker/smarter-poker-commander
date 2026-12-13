@@ -94,6 +94,7 @@ export function routeForPageFile(file) {
  * The id is the SatinDialog `id` prop, rendered as data-satin-dialog.
  */
 export const SATIN_DIALOG_IDS = {
+  'tournament-manager-details': 'pages/commander/tournaments/index.js',
   'confirm-action': 'src/components/commander/shared/ConfirmSheet.jsx',
   'staff-pin-verify': 'src/components/commander/shared/StaffPinModal.jsx',
   'accounting-account-map': 'src/components/commander/exports/AccountingConnections.jsx',
@@ -150,6 +151,7 @@ export const SATIN_DIALOG_IDS = {
   'schedule-copy-week': 'pages/commander/schedule.js',
   'schedule-shift-form': 'pages/commander/schedule.js',
   'schedule-broadcast': 'pages/commander/schedule.js',
+  'cashier-void-reason': 'pages/commander/cashier.js',
   'cashier-seat-and-tournament': 'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx',
   'tablet-seat-scan-modal': 'src/components/commander/tablets/TabletSeatScanModal.jsx',
   'tv-distance-simulator': 'src/components/commander/displays/TvDistanceSimulatorModal.jsx',

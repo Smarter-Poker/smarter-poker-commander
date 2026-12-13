@@ -54,7 +54,7 @@ async function room(context: BrowserContext, baseURL?: string, initialStatus = '
         if (loseFirstReply && submissions.length === 1) return route.abort('connectionreset');
         if (duplicate) return route.fulfill({status:409,headers,json:{success:false,error:{code:'TICKET_ALREADY_SUBMITTED',message:'Review The Player Roster And Cage Payment'}}});
         data = {entry:{id}};
-      } else if (u.pathname.endsWith('/tournaments')) data = {tournaments:[{...event,status:initialStatus}]};
+      } else if (u.pathname.endsWith('/tournaments')) data = {tournaments:[{...event,status:initialStatus,ended_at:initialStatus === 'completed' ? new Date(Date.now()-60000).toISOString() : null}]};
       else if (u.pathname.endsWith('/settings')) data = {security_gate_enabled:false};
       return route.fulfill({headers,json:{success:true,data}});
     }
@@ -121,11 +121,12 @@ test('the event, archive filter and search survive a Director round trip', async
   await page.goto('/commander/tournaments');
   await expect(page.getByRole('heading',{name:'No Active Or Upcoming Tournaments'})).toBeVisible();
   await page.getByRole('button',{name:'View Completed'}).click();
-  const search = page.getByPlaceholder(/Search Tournaments By Name/);
+  const search = page.getByRole('searchbox',{name:/Search tournaments by name/i});
   await search.fill('unmatched');
   await page.getByRole('button',{name:'Clear Filters'}).click();
-  await page.getByRole('button',{name:'Completed',exact:true}).click();
+  await page.locator('button.cmd-metric-card').filter({hasText:'Completed'}).click();
   await search.fill('Rehearsal');
+  await page.locator('[data-tournament-card]').filter({hasText:'Floor Rehearsal'}).click();
   await page.getByRole('button',{name:'Open Floor Rehearsal In Director',exact:true}).click();
   await expect(page).toHaveURL(new RegExp(base + '$'));
   await page.getByRole('button',{name:'Go Back',exact:true}).first().click();

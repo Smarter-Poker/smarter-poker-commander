@@ -92,7 +92,7 @@ describe('comp ledger PIN flag', () => {
   });
 
   it('allowed: a verified override session records the PIN check and its own name', async () => {
-    const override = JSON.stringify(signStaffSession({ id: OWNER.id, venue_id: 12, role: 'owner' }));
+    const override = JSON.stringify(signStaffSession({ id: OWNER.id, venue_id: 12, role: 'owner', receipt_auth: 'pin_override' }));
     await award({ amount: 50, authorized_pin: true }, { 'x-staff-override': override });
     expect(awarded[0].p_authorized_pin).toBe(true);
     expect(awarded[0].p_authorized_by).toBe('Olivia Owner');

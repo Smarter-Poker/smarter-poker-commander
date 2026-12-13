@@ -26,7 +26,8 @@ import {
   FileText, CreditCard, Armchair, TestTube2, Usb, Monitor, Wifi
 } from 'lucide-react';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
-import { getPrintJobRole, isExpiredPrintClaim, PREPARED_PRINT_COPY } from '../../src/lib/commander/printDeliveryReview';
+import { readActiveReceiptVenueBrand } from '../../src/lib/commander/receiptVenueBrand';
+import { getPrintJobRole, isManualCashSeatJob, isExpiredPrintClaim, PREPARED_PRINT_COPY } from '../../src/lib/commander/printDeliveryReview';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -130,6 +131,7 @@ export function buildTestReceiptHtml(options = {}) {
   const stationName = options.stationName || 'Primary Print Station';
   const stamp = options.timestamp ? new Date(options.timestamp) : new Date();
   const body = `<div class="slip">
+    ${receiptLogoHtml(options.venueLogoUrl || options.venue_logo_url)}
     <div class="venue">${escapeHtml(venueName)}</div>
     <div class="title">80mm Thermal Printer Test Slip</div>
     <div class="row"><span>Station:</span><span class="b">${escapeHtml(stationName)}</span></div>
@@ -250,11 +252,13 @@ export function buildW2GReceiptHtml(data = {}) {
   const taxYear = data.tax_year || (eventDate ? String(eventDate).slice(0, 4) : '');
   const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
 
-  const body = `<div class="slip">
+  const body = ['CLUB / CASINO COPY', 'PLAYER COPY'].map(copyLabel => `<div class="slip">
     ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url)}
     <div class="venue">${escapeHtml(payerName)}</div>
-    <div class="title">IRS Form W-2G Tax Receipt${taxYear ? ` (${escapeHtml(taxYear)})` : ''}</div>
+    <div class="title">W-2G Payment Summary${taxYear ? ` (${escapeHtml(taxYear)})` : ''}</div>
     <div class="row"><span>Winner:</span><span class="b">${escapeHtml(winnerName)}</span></div>
+    ${data.event_name ? `<div class="row"><span>Event:</span><span class="b">${escapeHtml(data.event_name)}</span></div>` : ''}
+    ${data.id ? `<div class="row"><span>Tax Event Reference:</span><span class="b">${escapeHtml(data.id)}</span></div>` : ''}
     <div class="row"><span>Box 2 Date Won:</span><span class="b">${escapeHtml(eventDate || '--')}</span></div>
     <div class="row"><span>Box 3 Wager Type:</span><span class="b">${escapeHtml(wagerType)}</span></div>
     <div class="divider"></div>
@@ -269,8 +273,10 @@ export function buildW2GReceiptHtml(data = {}) {
     <div class="sig-lbl">Cage / Manager Signature</div>
     <div class="sig-line"></div>
     <div class="foot">Printed ${escapeHtml(stamp.toLocaleDateString('en-US'))} ${escapeHtml(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</div>
-    <div class="foot">Retain For Tax Reporting · IRS Form W-2G</div>
-  </div>`;
+    ${data.employee_name ? `<div class="foot">Employee: ${escapeHtml(data.employee_name)}</div>` : ''}
+    <div class="foot">Payment Summary Only - Use Tax Compliance For Official Filing</div>
+    <div class="foot b">${copyLabel}</div>
+  </div>`).join('');
 
   return wrapThermalDoc('IRS Form W-2G Receipt', body);
 }
@@ -380,7 +386,10 @@ function buildHtmlForAnyJob(job) {
   if (firstKind === 'member_card') return buildMemberCardBatchHtml(receipts);
   if (firstKind === 'w2g') return buildW2GReceiptHtml(receipts[0]);
   if (firstKind === 'test_slip') return buildTestReceiptHtml(receipts[0]);
-  if (firstKind === 'cashier_receipt') return buildCashierReceiptHtml(receipts, { title: titleFor(job) });
+  if (firstKind === 'cashier_receipt') {
+    const copies = job.source === 'reprint' ? receipts.map((receipt) => ({ ...receipt, isReprint: true })) : receipts;
+    return buildCashierReceiptHtml(copies, { title: titleFor(job) });
+  }
   return buildJobHtml(job);
 }
 
@@ -785,32 +794,37 @@ export default function PrintStation() {
   useEffect(() => {
     if (!venueId) return undefined;
     let current = true;
-    commanderFetch('/api/commander/settings', {})
-      .then((res) => res.ok ? res.json() : null)
-      .then((json) => {
-        if (current && json?.success) {
-          const settings = apiData(json);
-          setReceiptBrand({ venueId, logoUrl: settings?.club_logo_url || '' });
-          if (settings?.venue_profile?.name) setVenueName(settings.venue_profile.name);
-        }
-      })
-      .catch(() => {});
+    readActiveReceiptVenueBrand(venueId).then((brand) => {
+      if (current && (brand.venueLogoUrl || brand.venueName)) {
+        setReceiptBrand({ venueId, logoUrl: brand.venueLogoUrl || '' });
+        if (brand.venueName) setVenueName(brand.venueName);
+      }
+    });
     return () => { current = false; };
   }, [venueId]);
 
   const printJob = useCallback(async (jobArg, { silent = false, isReprint = false } = {}) => {
     const loaded = await withReceipts(jobArg);
+    if (silent && isManualCashSeatJob(loaded)) return 'manual';
     const loadedReceipts = loaded?.payload?.receipts;
-    const stationLogo = receiptBrand?.venueId === venueId &&
-      String(loaded?.venue_id) === String(venueId) ? receiptBrand.logoUrl : '';
+    const isStationVenue = String(loaded?.venue_id) === String(venueId);
+    let stationLogo = isStationVenue && receiptBrand?.venueId === venueId ? receiptBrand?.logoUrl : '';
+    let stationVenueName = venueName;
+    if (isStationVenue && receiptBrand?.venueId !== venueId && Array.isArray(loadedReceipts) &&
+        loadedReceipts.some((receipt) => !receipt.venueLogoUrl && !receipt.venue_logo_url)) {
+      const brand = await readActiveReceiptVenueBrand(loaded.venue_id);
+      stationLogo = brand.venueLogoUrl || '';
+      stationVenueName = brand.venueName || venueName;
+    }
     const job = Array.isArray(loadedReceipts) ? {
       ...loaded,
       payload: {
         ...loaded.payload,
         receipts: loadedReceipts.map((receipt) => ({
           ...receipt,
-          venue_name: receipt.venue_name || receipt.venueName || venueName,
+          venue_name: receipt.venue_name || receipt.venueName || stationVenueName,
           venue_logo_url: receipt.venue_logo_url || receipt.venueLogoUrl || stationLogo,
+          venueLogoUrl: receipt.venueLogoUrl || receipt.venue_logo_url || stationLogo,
         })),
       },
     } : loaded;
@@ -842,6 +856,7 @@ export default function PrintStation() {
     const firstKind = firstReceipt?.receipt_kind || job?.job_type || 'receipt';
     const prepared = firstKind === PREPARED_PRINT_COPY;
     const effectiveReprint = isReprint || job?.source === 'reprint';
+    const payoutDue = Boolean(job.payload?.tournament_bust_payout);
     const role = getPrintJobRole(job);
     const receiptKind = firstKind === 'cashier_receipt'
       ? 'cashier'
@@ -869,7 +884,7 @@ export default function PrintStation() {
       isReprint: effectiveReprint,
       isRemoteQueue: true,
       deferCopyReview: true,
-      openDrawer: firstKind === 'w2g' || prepared ? false : undefined,
+      openDrawer: payoutDue || firstKind === 'w2g' || prepared ? false : undefined,
       disableDualCopy: true,
       dedupeKey: !isReprint && job?.id ? `job:${job.id}` : '',
       ...(isMemberCardJob
@@ -930,6 +945,7 @@ export default function PrintStation() {
         if (attemptedRef.current.has(job.id)) continue;
         attemptedRef.current.add(job.id);
         const ok = await printJob(job, { silent: true });
+        if (ok === 'manual') continue;
         if (!ok) break;
         await new Promise(resolve => setTimeout(resolve, 900));
       }
@@ -1029,7 +1045,7 @@ export default function PrintStation() {
       }
       const result = await act(job.id, action, { claimed_at: job.claimed_at ?? null });
       if (result.ok) {
-        if (action === 'printed' || action === 'void') {
+        if (['printed', 'void', 'void_stale_payout'].includes(action)) {
           setReviewJob((previous) => previous?.id === job.id ? null : previous);
           setOpenReviews((previous) => previous.filter((item) => item.id !== job.id));
         }
@@ -1046,6 +1062,7 @@ export default function PrintStation() {
         const msg = {
           printed: 'Marked As Printed.',
           void: 'Job Voided.',
+          void_stale_payout: 'Outdated Payout Slip Closed.',
           reprint: 'Reprint Queued.',
           requeue: 'Job Put Back In The Queue.',
         }[action] || 'Done.';
@@ -1464,7 +1481,15 @@ export default function PrintStation() {
 
   const handlePrintW2G = async (ev) => {
     const data = {
-      ...ev,
+      id: ev.id,
+      event_name: ev.event_name,
+      event_date: ev.event_date || ev.box2_date_won,
+      wager: ev.wager ?? ev.buy_in,
+      gross_proceeds: ev.gross_proceeds ?? ev.gross_amount,
+      net_amount: ev.net_amount ?? ev.box1_reportable_winnings,
+      withholding_amount: ev.withholding_amount ?? ev.box4_federal_withheld,
+      event_type: ev.event_type || ev.box3_wager_type,
+      tax_year: ev.tax_year,
       payer_name: venueName || 'Poker Room',
       venue_logo_url: receiptBrand?.venueId === venueId ? receiptBrand.logoUrl : '',
       winner_name: ev.player_name || 'Player',
@@ -1477,7 +1502,7 @@ export default function PrintStation() {
     const res = await autoPrintReceipt({
       html,
       thermalReceipts,
-      title: 'IRS Form W-2G Receipt',
+      title: 'W-2G Payment Summary',
       role: 'cage',
       receiptKind: 'w2g',
       openDrawer: false,
@@ -1705,6 +1730,11 @@ export default function PrintStation() {
               {reviewComplete && (
                 <SatinButton type="button" variant="primary" onClick={() => runAction(reviewJob, 'printed')}>
                   Mark Printed
+                </SatinButton>
+              )}
+              {reviewJob.payload?.tournament_bust_payout && (
+                <SatinButton type="button" variant="secondary" onClick={() => runAction(reviewJob, 'void_stale_payout')}>
+                  Close If Payout Changed
                 </SatinButton>
               )}
               <SatinButton variant="ghost" onClick={() => setReviewJob(null)}>Close</SatinButton>

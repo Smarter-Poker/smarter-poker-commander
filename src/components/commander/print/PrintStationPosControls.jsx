@@ -635,6 +635,31 @@ export default function PrintStationPosControls({
     }
   };
 
+  const handlePrintCompleteSamplePack = async () => {
+    setSampleBusyId('complete');
+    try {
+      const { buildCompleteReceiptSamples } = await import('../../../lib/commander/receiptSamples');
+      const thermalReceipts = buildCompleteReceiptSamples({ venueName, venueLogoUrl });
+      const result = await autoPrintReceipt({
+        html: buildThermalPayloadFallbackHtml(thermalReceipts, { title: 'Complete Receipt Sample Pack' }),
+        thermalReceipts,
+        title: 'Complete Receipt Sample Pack',
+        disableDualCopy: true,
+        forceDirect: true,
+        openDrawer: false,
+      });
+      onToast?.(result.printed
+        ? { type: 'success', text: 'Complete Receipt Sample Pack Sent To Printer.' }
+        : { type: 'error', text: result.error || 'Complete Receipt Sample Pack Could Not Be Sent.' });
+    } catch {
+      onToast?.({ type: 'error', text: 'Complete Receipt Sample Pack Could Not Be Sent.' });
+    } finally {
+      setSampleBusyId('');
+      setPrintHistory(getPrintHistory());
+      setFailedQueue(getFailedPrintQueue());
+    }
+  };
+
   const handleCheckHealth = useCallback(async () => {
     setHealthBusy(true);
     try {
@@ -962,6 +987,9 @@ export default function PrintStationPosControls({
             </SatinButton>
             <SatinButton type="button" variant="secondary" size="sm" disabled={Boolean(sampleBusyId)} onClick={handlePrintAcceptancePack}>
               Print Club-Branded Samples
+            </SatinButton>
+            <SatinButton type="button" variant="secondary" size="sm" disabled={Boolean(sampleBusyId)} onClick={handlePrintCompleteSamplePack}>
+              {sampleBusyId === 'complete' ? 'Printing Complete Sample Pack...' : 'Print Complete Receipt Sample Pack'}
             </SatinButton>
             <SatinButton
               type="button"

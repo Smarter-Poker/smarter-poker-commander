@@ -16,6 +16,7 @@
  *
  * UI: dark theme, Inter, 44px+ targets, mobile first at 375px.
  */
+import { buildTournamentPaidReceipt } from '../../../lib/commander/tournamentPayoutReceipts';
 import useClubBranding from '../../../lib/commander/useClubBranding';
 import { useState, useEffect } from 'react';
 import { Loader2, X, DollarSign, AlertTriangle, Undo2, CheckCircle2 } from 'lucide-react';
@@ -27,10 +28,12 @@ import {
   payoutMoney
 } from '../../../lib/commander/payoutPayments';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { getVenueId, getStaffData } from '../../../lib/commander/clientAuth';
+import { getVenueId } from '../../../lib/commander/clientAuth';
 import {
   buildActionReceiptsHtml,
   buildThermalReceiptsForJob,
+  buildVoidReceiptHtml,
+  buildVoidThermalPayload,
   autoPrintReceipt,
 } from '../../../lib/commander/receiptTemplates';
 
@@ -62,6 +65,7 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
   const [method, setMethod] = useState(DEFAULT_PAYOUT_PAYMENT_METHOD);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [reprinting, setReprinting] = useState(false);
   const [error, setError] = useState(null);
   const [needsForce, setNeedsForce] = useState(false);
   const [confirmVoid, setConfirmVoid] = useState(false);
@@ -88,6 +92,44 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
   const variance = payoutMoney(entered - owed);
   const isPaid = !!row.paid;
 
+  const printPaidReceipt = async (payment, { reprint = false, receiptNote } = {}) => {
+    const payoutReceipt = buildTournamentPaidReceipt({
+      venueName: receiptClubName, venueLogoUrl: receiptClubLogo, payment,
+      fallbackTournamentName: row.tournament_name, fallbackPlayerName: row.player_name,
+      fallbackPosition: row.position, reprint, receiptNote,
+    });
+    const title = reprint ? 'Tournament Payout Reprint' : 'Tournament Payout Receipt';
+    const html = buildActionReceiptsHtml([payoutReceipt], { title });
+    const thermalReceipts = buildThermalReceiptsForJob({
+      job_type: 'payout', payload: { receipts: [payoutReceipt] },
+    });
+    return autoPrintReceipt({ html, thermalReceipts, title, isReprint: reprint, openDrawer: reprint ? false : undefined });
+  };
+
+  const runReprint = async () => {
+    if (reprinting) return;
+    setError(null);
+    setReprinting(true);
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${row.entry_id}/pay`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'receipt' }),
+      });
+      const payload = await res.json();
+      if (!res.ok || !payload?.success) {
+        setError(payload?.error?.message || 'Could Not Load The Recorded Payment Receipt.');
+        return;
+      }
+      const sent = await printPaidReceipt(payload.data, { reprint: true });
+      if (!sent?.printed) setError(sent?.error || 'The Reprint Could Not Be Sent.');
+    } catch {
+      setError('The Reprint Could Not Be Sent.');
+    } finally {
+      setReprinting(false);
+    }
+  };
+
   const runPay = async (force, overrideSession) => {
     setBusy(true);
     setError(null);
@@ -103,29 +145,11 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
     setBusy(false);
 
     if (result.ok) {
-      let staff = {};
-      try { staff = getStaffData() || {}; } catch { /* ignore */ }
-      const payoutReceipt = {
-        venue_name: receiptClubName,
-        venue_logo_url: receiptClubLogo,
-        tournament_name: row.tournament_name || 'Tournament',
-        action_type: 'Tournament Payout',
-        player_name: row.player_name || 'Player',
-        amount: entered,
-        timestamp: new Date().toISOString(),
-        lines: [
-          ...(row.position ? [{ label: 'Finish', value: `#${row.position}` }] : []),
-          { label: 'Method', value: String(method || 'cash').toUpperCase() },
-          ...(note.trim() ? [{ label: 'Note', value: note.trim() }] : []),
-          ...(staff.display_name || staff.name ? [{ label: 'Paid By', value: staff.display_name || staff.name }] : []),
-        ],
-      };
-      const html = buildActionReceiptsHtml([payoutReceipt], { title: 'Tournament Payout Receipt' });
-      const thermalReceipts = buildThermalReceiptsForJob({
-        job_type: 'payout',
-        payload: { receipts: [payoutReceipt] },
-      });
-      autoPrintReceipt({ html, thermalReceipts, title: 'Tournament Payout Receipt' }).catch(() => {});
+      if (!result.data?.replayed) {
+        printPaidReceipt(result.data || {}, {
+          receiptNote: note.trim(),
+        }).catch(() => {});
+      }
 
       if (setToast) {
         setToast({ type: 'success', text: result.data?.message || `${row.player_name} Paid ${formatMoney(entered)}.` });
@@ -152,6 +176,21 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
     setBusy(false);
 
     if (result.ok) {
+      const { voided_transaction: reversal, player_name, reason, voided_at, staff_name, voided_by_name } = result.data || {};
+      if (reversal?.id) {
+        const receipt = {
+          venueName: receiptClubName, venueLogoUrl: receiptClubLogo,
+          originalReceiptNumber: reversal.id, transactionNumber: reversal.id,
+          transactionType: 'Tournament Payout', playerName: player_name,
+          amount: reversal.amount, reason, timestamp: voided_at,
+          staffName: staff_name, authorizerName: voided_by_name,
+        };
+        autoPrintReceipt({
+          html: buildVoidReceiptHtml(receipt),
+          thermalReceipts: [buildVoidThermalPayload(receipt)],
+          title: 'Voided Tournament Payout', openDrawer: false,
+        }).catch(() => {});
+      }
       if (setToast) {
         setToast({ type: 'success', text: result.data?.message || `Payment To ${row.player_name} Voided.` });
       }
@@ -265,24 +304,11 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
                 </p>
                 <button
                   type="button"
-                  onClick={() => {
-                    const payoutReceipt = {
-                      action_type: 'payout',
-                      tournament_name: row.tournament_name || 'Tournament',
-                      player_name: row.player_name || 'Player',
-                      position: row.position || null,
-                      amount: owed,
-                      payment_method: method,
-                      reprint: true,
-                      timestamp: row.paid_at || new Date().toISOString(),
-                    };
-                    const html = buildActionReceiptsHtml([payoutReceipt]);
-                    const thermal = buildThermalReceiptsForJob({ job_type: 'payout', payload: { receipts: [payoutReceipt] } });
-                    autoPrintReceipt({ html, thermalReceipts: thermal, title: `Payout Reprint - ${payoutReceipt.player_name}` }).catch(() => {});
-                  }}
+                  onClick={runReprint}
+                  disabled={reprinting}
                   className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF]"
                 >
-                  Reprint Payout Receipt
+                  {reprinting ? 'Reprinting Payout Receipt…' : 'Reprint Payout Receipt'}
                 </button>
               </div>
 

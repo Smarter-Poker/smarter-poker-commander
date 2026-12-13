@@ -642,7 +642,10 @@ describe('3. P1-4 Jackpot Pool Payout Receipt QR End-to-End Verification', () =>
     resetWithExtras({
       poker_venues: [{ id: VENUE_A, name: 'Club Twelve' }],
       commander_staff: [OWNER, MANAGER],
-      commander_venue_settings: [{ venue_id: VENUE_A, desk_customization: {} }],
+      commander_venue_settings: [
+        { venue_id: VENUE_B, club_logo_url: '/foreign-club.webp' },
+        { venue_id: VENUE_A, club_logo_url: '/club-twelve.webp', desk_customization: {} },
+      ],
       commander_jackpot_ledger: [
         {
           id: 'jl-seed-1',
@@ -701,6 +704,7 @@ describe('3. P1-4 Jackpot Pool Payout Receipt QR End-to-End Verification', () =>
       receipt_label: 'Primary Bad Beat Jackpot Payout',
       recipient_masked: 'Elena V.',
       venue_name: 'Club Twelve',
+      venue_logo_url: '/club-twelve.webp',
     });
 
     // Non-payout ledger row ('drop') must NOT verify as an authentic payout receipt

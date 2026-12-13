@@ -798,6 +798,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
                             <button
                               type="button"
                               onClick={() => printPromoPayoutSlip({
+                                venueId: venueId,
                                 title: 'Jackpot Payout Slip',
                                 promotionName: POOL_LABEL_MAP[row.pool] || row.pool || 'Jackpot Pool',
                                 playerName: row.player_name || row.actor || 'Winner',
@@ -805,6 +806,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
                                 description: row.note || 'Jackpot Reserve Payout',
                                 referenceId: row.id || '',
                                 paidAt: row.at || undefined,
+                                paidBy: row.actor,
                                 verificationToken: row.verification_token || null,
                                 verificationUrl: row.verification_url || null,
                                 verificationQrDataUrl: row.verification_qr_data_url || null,

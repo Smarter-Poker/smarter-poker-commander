@@ -35,7 +35,7 @@ async function resolveVerifiedActor(req, terminalStaff) {
       && String(verified.staff.venue_id) !== String(terminalStaff.venue_id)) {
     return { error: { status: 403, message: 'Override Staff Is Not Authorized For This Venue' } };
   }
-  return { staff: verified.staff, overrideUsed: true };
+  return { staff: verified.staff, overrideUsed: true, receiptAuthorization: verified.receiptAuthorization };
 }
 
 let _supabase = null;
@@ -140,6 +140,9 @@ export default async function handler(req, res) {
       }
       const actorId = actorStaff && actorStaff !== true ? actorStaff.id : null;
       const actorName = (actorStaff && actorStaff !== true ? actorStaff.display_name : null) || 'Staff';
+      const employeeName = staff && staff !== true ? staff.display_name : null;
+      const authorizedBy = ['pin_override', 'badge_override'].includes(resolvedActor.receiptAuthorization) ? actorName : null;
+
 
       // Legacy replay: a payment posted before the 2026-12-10 claim carries its
       // key only in its notes. A retry of one of those answers from it.
@@ -480,6 +483,10 @@ export default async function handler(req, res) {
           replayed: false,
           payment_method: method,
           cashier_transaction_id: cashierTransactionId,
+          receipt_attribution: {
+            employee_name: employeeName || actorName,
+            authorized_by: authorizedBy,
+          },
         });
       } catch (thrown) {
         let rollbackFailed = false;
