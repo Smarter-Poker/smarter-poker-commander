@@ -26,6 +26,7 @@ import DirectorSeatingRecovery from '../../../../src/components/commander/tourna
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../../src/lib/commander/apiShape';
 import { calculateOverlayRadar, pickNextAlternateToSeat } from '../../../../src/lib/commander/tournamentMath';
+import { floorOperationKey, finishFloorOperation } from '../../../../src/lib/commander/floorOperationKey';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 const FlightMergeModal = dynamic(
@@ -73,6 +74,16 @@ function isPlayerPendingVerify(player) {
   return (player.status === 'seated' || (player.status === 'registered' && player.table_number != null))
     && !player.verified_at
     && !player.metadata?.verified_at;
+}
+
+function isPlayerIncomingMove(player) {
+  if (!player) return false;
+  return Boolean(player.incoming_move || player.metadata?.incoming_move);
+}
+
+function isPlayerBlindedOff(player) {
+  if (!player) return false;
+  return Boolean(player.absent_marked || player.is_absent || player.blinded_off || player.metadata?.absent_marked);
 }
 
 function getSeatPositions(maxSeats) {
@@ -126,6 +137,7 @@ export default function TDTablesMap() {
   const [flightModalOpen, setFlightModalOpen] = useState(false);
   const [floorFetchedAtMs, setFloorFetchedAtMs] = useState(0);
   const [seatingAlternate, setSeatingAlternate] = useState(false);
+  const [verifyingTableNum, setVerifyingTableNum] = useState(null);
 
   // ── Toast notification state ──
   const [toast, setToast] = useState(null);
@@ -188,6 +200,71 @@ export default function TDTablesMap() {
     fetchFloor(controller.signal);
     return () => { controller.abort(); };
   }, [fetchFloor]);
+
+  // Keep open Table Detail Modal synchronized with refreshed floor data
+  useEffect(() => {
+    if (!selectedTable || !floor?.tables) return;
+    const fresh = floor.tables.find((t) => Number(t.table_number) === Number(selectedTable.table_number));
+    if (fresh && fresh !== selectedTable) {
+      setSelectedTable(fresh);
+    }
+  }, [floor, selectedTable]);
+
+  const handleVerifyTableBatch = async (table) => {
+    if (!table || !tournamentId || verifyingTableNum !== null) return;
+    const tableNumber = Number(table.table_number);
+    const pendingEntryIds = (table.players || [])
+      .filter(isPlayerPendingVerify)
+      .map((p) => p.entry_id)
+      .filter(Boolean);
+    if (pendingEntryIds.length === 0) {
+      setToast({ type: 'success', text: `All Players At Table ${tableNumber} Are Already Verified.` });
+      return;
+    }
+    setVerifyingTableNum(tableNumber);
+    const venueScope = floor?.tournament?.venue_id || tournamentId;
+    const opName = `td-verify-table-${tournamentId}-${tableNumber}`;
+    const opKey = floorOperationKey(venueScope, opName, pendingEntryIds);
+    try {
+      const res = await safety.write(
+        `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/tables/${encodeURIComponent(tableNumber)}/verify-batch`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Idempotency-Key': opKey,
+          },
+          body: JSON.stringify({
+            verify_entry_ids: pendingEntryIds,
+            absent_entry_ids: [],
+          }),
+        }
+      );
+      const json = await readJson(res);
+      if (res.ok && json?.success) {
+        finishFloorOperation(venueScope, opName);
+        const d = apiData(json);
+        const count = Number(d.verified_count ?? asArray(d.verified).length ?? pendingEntryIds.length);
+        setToast({
+          type: 'success',
+          text: `Verified ${count} Player${count === 1 ? '' : 's'} At Table ${tableNumber}.`,
+        });
+        await fetchFloor();
+        broadcastChange('tournaments');
+        broadcastChange('tables');
+      } else {
+        setToast({
+          type: 'error',
+          text: extractErrorMessage(json?.error, `Could Not Verify Table ${tableNumber}.`),
+        });
+      }
+    } catch (err) {
+      console.warn(err);
+      setToast({ type: 'error', text: `Could Not Verify Table ${tableNumber}.` });
+    } finally {
+      setVerifyingTableNum(null);
+    }
+  };
 
   // ── Seat Change Cards ──
   // Rendered by the shared template module so all four TD screens and the floor
@@ -1197,6 +1274,8 @@ export default function TDTablesMap() {
               const occupiedSeats = table.players.map(p => p.seat_number);
               const pendingPlayers = (table.players || []).filter(isPlayerPendingVerify);
               const pendingVerifyCount = pendingPlayers.length;
+              const incomingMoveCount = (table.players || []).filter(isPlayerIncomingMove).length;
+              const blindedOffCount = (table.players || []).filter(isPlayerBlindedOff).length;
               const pendingSeatNumbers = new Set(pendingPlayers.map(p => p.seat_number));
               const hasConflict = conflictTableNumbers.has(table.table_number);
               const breakRank = breakOrder.indexOf(table.table_number) + 1;
@@ -1227,13 +1306,33 @@ export default function TDTablesMap() {
                       <span className={`text-sm font-semibold ${colors.text}`}>
                         {table.player_count}/{maxSeats}
                       </span>
-                      {pendingVerifyCount > 0 && (
-                        <span
-                          className="mt-1 px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#FCA5A5] text-[10px] font-bold whitespace-nowrap"
-                          title={`${pendingVerifyCount} Awaiting Dealer Verification`}
-                        >
-                          {pendingVerifyCount} Pending Verify
-                        </span>
+                      {(pendingVerifyCount > 0 || incomingMoveCount > 0 || blindedOffCount > 0) && (
+                        <div className="mt-1 flex flex-wrap items-center justify-center gap-1 max-w-[85%]">
+                          {pendingVerifyCount > 0 && (
+                            <span
+                              className="px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#FCA5A5] text-[10px] font-bold whitespace-nowrap"
+                              title={`${pendingVerifyCount} Awaiting Dealer Verification`}
+                            >
+                              {pendingVerifyCount} Pending Verify
+                            </span>
+                          )}
+                          {incomingMoveCount > 0 && (
+                            <span
+                              className="px-2 py-0.5 rounded-full bg-[#1054AE]/25 border border-[#1054AE] text-[#F2F7FF] text-[10px] font-bold whitespace-nowrap"
+                              title={`${incomingMoveCount} Incoming Move`}
+                            >
+                              {incomingMoveCount} Incoming Move
+                            </span>
+                          )}
+                          {blindedOffCount > 0 && (
+                            <span
+                              className="px-2 py-0.5 rounded-full bg-[#EF4444]/20 border border-[#EF4444]/60 text-[#FCA5A5] text-[10px] font-bold whitespace-nowrap"
+                              title={`${blindedOffCount} Blinded Off`}
+                            >
+                              {blindedOffCount} Blinded Off
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
 
@@ -1359,6 +1458,8 @@ export default function TDTablesMap() {
                   <h3 className="text-lg font-bold text-white">Table {selectedTable.table_number}</h3>
                   {(() => {
                     const pendingOnTable = (selectedTable.players || []).filter(isPlayerPendingVerify).length;
+                    const incomingOnTable = (selectedTable.players || []).filter(isPlayerIncomingMove).length;
+                    const blindedOnTable = (selectedTable.players || []).filter(isPlayerBlindedOff).length;
                     return (
                       <div className="flex items-center gap-2 flex-wrap mt-0.5">
                         <p className="text-xs text-[#BDD0E2]">
@@ -1367,6 +1468,16 @@ export default function TDTablesMap() {
                         {pendingOnTable > 0 && (
                           <span className="px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#FCA5A5] text-[10px] font-bold whitespace-nowrap">
                             {pendingOnTable} Pending Verify
+                          </span>
+                        )}
+                        {incomingOnTable > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#1054AE]/25 border border-[#1054AE] text-[#F2F7FF] text-[10px] font-bold whitespace-nowrap">
+                            {incomingOnTable} Incoming Move
+                          </span>
+                        )}
+                        {blindedOnTable > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#EF4444]/20 border border-[#EF4444]/60 text-[#FCA5A5] text-[10px] font-bold whitespace-nowrap">
+                            {blindedOnTable} Blinded Off
                           </span>
                         )}
                       </div>
@@ -1410,6 +1521,29 @@ export default function TDTablesMap() {
 
               {/* Player list */}
               <div className="flex-1 overflow-y-auto px-5 pb-5">
+                {/* One-Tap Verify Table (Batch Verification) */}
+                {(() => {
+                  const pendingOnTable = (selectedTable.players || []).filter(isPlayerPendingVerify).length;
+                  if (pendingOnTable === 0) return null;
+                  const isVerifying = verifyingTableNum === Number(selectedTable.table_number);
+                  return (
+                    <div className="mb-3">
+                      <SatinButton
+                        variant="primary"
+                        onClick={() => handleVerifyTableBatch(selectedTable)}
+                        disabled={isVerifying}
+                        data-testid="td-verify-table-btn"
+                        className="w-full min-h-[44px] px-3 py-2.5 rounded-xl border border-[#1054AE] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+                      >
+                        {isVerifying
+                          ? <Loader2 className="w-4 h-4 animate-spin" />
+                          : <CheckCircle2 className="w-4 h-4" />}
+                        {isVerifying ? 'Verifying Table...' : `Verify Table (${pendingOnTable} Pending)`}
+                      </SatinButton>
+                    </div>
+                  );
+                })()}
+
                 {/* Break Order Controls */}
                 <div className="flex gap-2 mb-3">
                   <SatinButton variant="primary"
@@ -1445,6 +1579,8 @@ export default function TDTablesMap() {
                     .map(player => {
                       const seatConflicted = conflictSeatKeys.has(`${selectedTable.table_number}:${player.seat_number}`);
                       const pendingVerify = isPlayerPendingVerify(player);
+                      const incomingMove = isPlayerIncomingMove(player);
+                      const blindedOff = isPlayerBlindedOff(player);
                       return (
                       <div key={player.entry_id}
                         className={`flex items-center gap-3 px-3 py-3 rounded-xl ${seatConflicted ? 'bg-[#EF4444]/15 ring-1 ring-[#EF4444]/50' : pendingVerify ? 'bg-[#EF4444]/10 ring-1 ring-[#EF4444]/40' : 'bg-[#132A42]/50'}`}>
@@ -1456,8 +1592,18 @@ export default function TDTablesMap() {
                           </span>
                         )}
                         <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                             <p className="text-sm font-medium text-[#F2F7FF] truncate">{player.player_name}</p>
+                            {incomingMove && (
+                              <span className="flex-shrink-0 px-2 py-0.5 rounded-full bg-[#1054AE]/25 border border-[#1054AE] text-[#F2F7FF] text-[10px] font-bold whitespace-nowrap">
+                                Incoming Move
+                              </span>
+                            )}
+                            {blindedOff && (
+                              <span className="flex-shrink-0 px-2 py-0.5 rounded-full bg-[#EF4444]/20 border border-[#EF4444]/60 text-[#FCA5A5] text-[10px] font-bold whitespace-nowrap">
+                                Blinded Off
+                              </span>
+                            )}
                             {pendingVerify && (
                               <span className="flex-shrink-0 px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#FCA5A5] text-[10px] font-bold whitespace-nowrap">
                                 Pending Verify

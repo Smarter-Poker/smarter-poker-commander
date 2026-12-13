@@ -180,12 +180,12 @@ export default async function handler(req, res) {
         .from('commander_promotion_awards')
         .select('id, player_id, player_name, award_type, prize_value, status, paid_at, created_at, notes, metadata')
         .eq('venue_id', venueId)
-        .gte('created_at', startIso), { allowMissingTable: true }),
+        .or(`created_at.gte.${startIso},paid_at.gte.${startIso}`), { allowMissingTable: true }),
       paged(() => supabase
         .from('commander_high_hands')
         .select('id, player_id, player_name, table_id, table_number, prize_amount, status, updated_at, created_at, notes')
         .eq('venue_id', venueId)
-        .gte('created_at', startIso), { allowMissingTable: true }),
+        .or(`created_at.gte.${startIso},updated_at.gte.${startIso}`), { allowMissingTable: true }),
       paged(() => supabase
         .from('commander_jackpot_ledger')
         .select('id, pool_key, entry_type, amount_cents, balance_after_cents, created_by, notes, created_at')

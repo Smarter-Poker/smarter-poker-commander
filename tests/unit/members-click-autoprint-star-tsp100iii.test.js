@@ -44,8 +44,24 @@ import {
   printEscPosReceipt,
   printReceiptsDirect,
   setPrinterProtocolOverride,
+  getTournamentReceiptTemplate,
+  setTournamentReceiptTemplate,
+  getPosPrintSettings,
+  setPosPrintSettings,
+  getPrintHistory,
+  clearPrintHistory,
+  getFailedPrintQueue,
+  dismissFailedPrint,
+  resetPrintDedupeCache,
+  getLanPrinterStatus,
+  kickLanCashDrawer,
 } from '../../src/lib/commander/escposPrinter.js';
 import {
+  TOURNAMENT_RECEIPT_TEMPLATES,
+  getReceiptLabels,
+  buildBuyinReceiptHtml,
+  buildBuyinThermalPayload,
+  buildSampleTournamentReceipt,
   buildThermalReceiptsForJob,
   printHtml,
   autoPrintReceipt,
@@ -703,5 +719,274 @@ describe('Source contracts: Members framed-box click & Universal Auto-Print Stan
     expect(read('pages/commander/kiosk.js')).toContain('autoPrintReceipt');
     expect(read('pages/commander/kiosk.js')).toContain('forceDirect: true');
     expect(read('src/components/commander/kiosk/KioskCompRedemptionPanel.jsx')).toContain('autoPrintReceipt');
+    expect(read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx')).toContain('buildBuyinThermalPayload');
+    expect(read('src/components/commander/td/TdQrActionBar.jsx')).toContain('buildBuyinThermalPayload');
+    expect(read('pages/commander/print-station.js')).toContain('PrintStationPosControls');
+    expect(read('pages/commander/downloads.js')).toContain('downloads-print-bridge-badge');
+  });
+});
+
+describe('Phase 5: 3 Standard Casino Tournament Templates & Full Casino POS Printing Suite', () => {
+  let prevWindow;
+  let prevNavigator;
+
+  beforeEach(async () => {
+    prevWindow = globalThis.window;
+    prevNavigator = globalThis.navigator;
+    globalThis.window = { localStorage: createStorageMock() };
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      writable: true,
+      value: { userAgent: 'Mozilla/5.0' },
+    });
+    resetLocalPrintBridgeState();
+    resetPrintDedupeCache();
+    await disconnectThermalPrinter({ forgetLan: true });
+  });
+
+  afterEach(async () => {
+    await disconnectThermalPrinter({ forgetLan: true });
+    resetLocalPrintBridgeState();
+    resetPrintDedupeCache();
+    globalThis.window = prevWindow;
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      writable: true,
+      value: prevNavigator,
+    });
+  });
+
+  it('renders all 3 selectable standard casino tournament buy-in templates (HTML + 80mm/58mm Star Graphic Mode) and bilingual ES labels', () => {
+    expect(TOURNAMENT_RECEIPT_TEMPLATES.map((t) => t.id)).toEqual([
+      'classic-casino',
+      'championship-mspt',
+      'modern-high-contrast',
+    ]);
+
+    const potawatomi = {
+      venue_name: 'POTAWATOMI HOTEL & CASINO',
+      venue_city: 'Milwaukee',
+      venue_state: 'WI',
+      tournament_name: 'MSPT $265 Milestone Satellite',
+      scheduled_start: '2026-05-01T20:00:00.000Z',
+      player_name: 'Daniel B (Daniel Bekavac Jr)',
+      member_number: '1039684',
+      buyin_amount: 222,
+      buyin_fee: 33,
+      dealer_addon: 10,
+      table_number: '51',
+      seat_number: '3',
+      staff_name: 'C Everson',
+      receipt_num: '88',
+      starting_chips: 20000,
+    };
+
+    const classicHtml = buildBuyinReceiptHtml(potawatomi, 'CUSTOMER COPY', { templateId: 'classic-casino' });
+    expect(classicHtml).toContain('data-receipt-template="classic-casino"');
+    expect(classicHtml).toContain('POTAWATOMI HOTEL &amp; CASINO');
+    expect(classicHtml).toContain('Dealer Add On:');
+    expect(classicHtml).toContain('$ 10.00');
+    expect(classicHtml).toContain('Total Buy In Amount:');
+    expect(classicHtml).toContain('$ 265.00');
+    expect(classicHtml).toContain('51');
+    expect(classicHtml).toContain('CUSTOMER COPY');
+
+    const firekeepers = {
+      venue_name: 'FIREKEEPERS CASINO HOTEL',
+      venue_city: 'Battle Creek',
+      venue_state: 'MI',
+      tournament_name: '2025 October MSPT Main Event',
+      flight_name: 'Day 1 Flights',
+      scheduled_start: '2025-10-09T17:00:00.000Z',
+      player_name: 'Daniel Bekavac',
+      member_number: '964959',
+      entry_number: '471',
+      buyin_amount: 970,
+      dealer_addon: 40,
+      buyin_fee: 100,
+      buyin_method: 'CHIPS',
+      is_alternate: true,
+      alternate_number: '162',
+      staff_name: '10921',
+    };
+
+    const msptHtml = buildBuyinReceiptHtml(firekeepers, 'CUSTOMER COPY', { templateId: 'championship-mspt' });
+    expect(msptHtml).toContain('data-receipt-template="championship-mspt"');
+    expect(msptHtml).toContain('Day 1 Flights');
+    expect(msptHtml).toContain('Entry Number:');
+    expect(msptHtml).toContain('471');
+    expect(msptHtml).toContain('House Fee:');
+    expect(msptHtml).toContain('Buy In Method:');
+    expect(msptHtml).toContain('CHIPS');
+    expect(msptHtml).toContain('Alternate');
+    expect(msptHtml).toContain('162');
+    expect(msptHtml).toContain('image or likeness');
+    expect(msptHtml).toContain('Floor / Player Initials');
+
+    const proHtml = buildBuyinReceiptHtml(
+      { ...potawatomi, verification_url: '/commander/verify-receipt?t=v1.abc.def' },
+      'CUSTOMER COPY',
+      { templateId: 'modern-high-contrast', isReprint: true }
+    );
+    expect(proHtml).toContain('data-receipt-template="modern-high-contrast"');
+    expect(proHtml).toContain('*** REPRINT ***');
+    expect(proHtml).toContain('20,000');
+    expect(proHtml).toContain('/commander/verify-receipt?t=v1.abc.def');
+
+    // Bilingual Spanish labels & 58mm narrow roll support
+    const esLabels = getReceiptLabels('es');
+    expect(esLabels.receiptTitle).toBe('RECIBO DE INSCRIPCIÓN');
+    const esHtml = buildBuyinReceiptHtml(potawatomi, 'CUSTOMER COPY', {
+      templateId: 'classic-casino',
+      paperWidth: '58mm',
+      lang: 'es',
+    });
+    expect(esHtml).toContain('size: 58mm auto');
+    expect(esHtml).toContain('RECIBO DE INSCRIPCIÓN');
+    expect(esHtml).toContain('COPIA DEL CLIENTE');
+
+    // Star Graphic Mode rasterizer encodes 80mm (72 bytes/row) and 58mm (48 bytes/row) cleanly for all 3 templates
+    for (const tpl of TOURNAMENT_RECEIPT_TEMPLATES) {
+      const sample = buildSampleTournamentReceipt({ venueName: 'Club Commander', templateId: tpl.id });
+      const payload80 = buildBuyinThermalPayload(sample, 'CUSTOMER COPY', { templateId: tpl.id, paperWidth: '80mm' });
+      const bytes80 = buildStarGraphicReceipt(payload80);
+      expect(Array.from(bytes80.slice(0, 4))).toEqual([0x1b, 0x2a, 0x72, 0x52]);
+      expect(Array.from(bytes80.slice(-7))).toEqual([0x1b, 0x0c, 0x04, 0x1b, 0x2a, 0x72, 0x42]);
+      // Raster row command 'b' 72 0 (0x62 0x48 0x00) for 80mm
+      const has72ByteRow = bytes80.some((v, idx) => v === 0x62 && bytes80[idx + 1] === 72 && bytes80[idx + 2] === 0);
+      expect(has72ByteRow).toBe(true);
+
+      const payload58 = buildBuyinThermalPayload(sample, 'CUSTOMER COPY', { templateId: tpl.id, paperWidth: '58mm', density: 'extra-dark' });
+      const bytes58 = buildStarGraphicReceipt(payload58);
+      const has48ByteRow = bytes58.some((v, idx) => v === 0x62 && bytes58[idx + 1] === 48 && bytes58[idx + 2] === 0);
+      expect(has48ByteRow).toBe(true);
+    }
+  });
+
+  it('persists template & POS settings, suppresses 5s duplicates (bypassing on Reprint), routes desk printers, kicks drawer on Cashier only, auto-heals mid-shift DHCP IP, and logs audit history', async () => {
+    setTournamentReceiptTemplate('championship-mspt');
+    expect(getTournamentReceiptTemplate()).toBe('championship-mspt');
+
+    setPosPrintSettings({
+      paperWidth: '80mm',
+      density: 'dark',
+      dualCopyCashier: true,
+      cashDrawerKickCashier: true,
+      rolePrinters: { cage: '192.168.0.81', tournament: '', floor: '' },
+    });
+    expect(getPosPrintSettings().rolePrinters.cage).toBe('192.168.0.81');
+    clearPrintHistory();
+    resetPrintDedupeCache();
+
+    const rawCalls = [];
+    let failFirstPrimaryHost = true;
+    const statusCalls = [];
+    const drawerCalls = [];
+
+    window.clubCommanderLanPrinter = {
+      discover: vi.fn(async (opts) => ({
+        ok: true,
+        fastPath: Boolean(opts?.fastStarOnly),
+        printers: [
+          {
+            host: '192.168.0.95',
+            port: 9100,
+            name: 'Star TSP100III (TSP143IIIW)',
+            manufacturer: 'Star Micronics',
+            model: 'TSP143IIIW',
+            protocol: 'star-graphic',
+            isStarTsp100: true,
+            isThermalReceiptPrinter: true,
+          },
+        ],
+      })),
+      probe: vi.fn(async (host, port = 9100) => ({
+        ok: true,
+        reachable: true,
+        printer: { host, port, name: 'Star TSP100III', protocol: 'star-graphic', isStarTsp100: true },
+      })),
+      status: vi.fn(async (host, port = 9100) => {
+        statusCalls.push({ host, port });
+        return { ok: true, online: true, statusSupported: true, coverOpen: false, paperOut: false, paperLow: true, cutterError: false };
+      }),
+      kickDrawer: vi.fn(async (host, port = 9100) => {
+        drawerCalls.push({ host, port });
+        return { ok: true, kicked: true, host, port };
+      }),
+      printRaw: vi.fn(async (host, port, bytes, opts) => {
+        rawCalls.push({ host, port, len: bytes.length, openDrawer: Boolean(opts?.openDrawer) });
+        if (host === '192.168.0.80' && failFirstPrimaryHost) {
+          failFirstPrimaryHost = false;
+          return { ok: false, printed: false, error: 'ETIMEDOUT' };
+        }
+        return { ok: true, printed: true, bytesWritten: bytes.length, host, port };
+      }),
+    };
+
+    try {
+      // Connect primary Star at old IP 192.168.0.80
+      await connectLanPrinter({ host: '192.168.0.80', port: 9100 });
+
+      // 1. Live Star ASB status check
+      const st = await getLanPrinterStatus();
+      expect(st.online).toBe(true);
+      expect(st.paperLow).toBe(true);
+      expect(statusCalls[0].host).toBe('192.168.0.80');
+
+      // 2. Cashier receipt routes to Cage desk IP (192.168.0.81), expands to 2 copies (dualCopyCashier), and kicks drawer ONLY on final copy!
+      const cageRes = await autoPrintReceipt({
+        thermalReceipts: [{ venueName: 'Club', title: 'CASHIER RECEIPT', lines: ['Buy-In $300'], total: '$300.00' }],
+        title: 'Cashier Buy-In',
+        role: 'cage',
+        receiptKind: 'cashier',
+        dedupeKey: 'cage-tx-1',
+      });
+      expect(cageRes.printed).toBe(true);
+      expect(rawCalls).toHaveLength(2);
+      expect(rawCalls[0]).toMatchObject({ host: '192.168.0.81', openDrawer: false });
+      expect(rawCalls[1]).toMatchObject({ host: '192.168.0.81', openDrawer: true });
+
+      // 3. Duplicate within 5s is suppressed; explicit Reprint bypasses dedupe!
+      const dupRes = await autoPrintReceipt({
+        thermalReceipts: [{ venueName: 'Club', title: 'CASHIER RECEIPT', lines: ['Buy-In $300'] }],
+        title: 'Cashier Buy-In',
+        role: 'cage',
+        dedupeKey: 'cage-tx-1',
+      });
+      expect(dupRes.deduplicated).toBe(true);
+      expect(rawCalls).toHaveLength(2);
+
+      const reprintRes = await autoPrintReceipt({
+        thermalReceipts: [{ venueName: 'Club', title: 'CASHIER RECEIPT', lines: ['Buy-In $300'] }],
+        title: 'Cashier Buy-In',
+        role: 'cage',
+        dedupeKey: 'cage-tx-1',
+        isReprint: true,
+      });
+      expect(reprintRes.printed).toBe(true);
+      expect(rawCalls).toHaveLength(3);
+
+      // 4. Mid-shift DHCP IP auto-heal: tournament print targets primary 192.168.0.80 -> fails once -> fastStarOnly discovers 192.168.0.95 -> succeeds without drawer kick!
+      const tournRes = await autoPrintReceipt({
+        thermalReceipts: [buildBuyinThermalPayload(buildSampleTournamentReceipt(), 'CUSTOMER COPY')],
+        title: 'Tournament Buy-In',
+        role: 'tournament',
+        receiptKind: 'buyin',
+      });
+      expect(tournRes.printed).toBe(true);
+      expect(tournRes.dhcpAutoHealed).toBe(true);
+      expect(getSavedLanPrinter()?.host).toBe('192.168.0.95');
+      expect(rawCalls.at(-1)).toMatchObject({ host: '192.168.0.95', openDrawer: false });
+
+      // 5. Audit history recorded prints cleanly and manual drawer kick works
+      expect(getPrintHistory().length).toBeGreaterThanOrEqual(3);
+      const kick = await kickLanCashDrawer('192.168.0.81', 9100);
+      expect(kick.kicked).toBe(true);
+      expect(drawerCalls[0]).toEqual({ host: '192.168.0.81', port: 9100 });
+      expect(getFailedPrintQueue()).toEqual([]);
+      dismissFailedPrint('none');
+    } finally {
+      delete window.clubCommanderLanPrinter;
+    }
   });
 });

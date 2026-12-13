@@ -58,7 +58,7 @@ export default async function handler(req, res) {
   if (!['read', 'update'].includes(req.body?.action || 'read')) return res.status(400).json({ success: false, error: 'Unknown Account Action' });
   try {
     const sb = db();
-    const found = await sb.from('commander_members').select(MEMBER_FIELDS).eq('venue_id', venueId).ilike('qr_code', escapeIlikeExact(token)).maybeSingle();
+    const found = await sb.from('commander_members').select(MEMBER_FIELDS + ',user_id').eq('venue_id', venueId).ilike('qr_code', escapeIlikeExact(token)).maybeSingle();
     if (found.error) throw found.error;
     let member = found.data;
     if (!member) return res.status(404).json({ success: false, error: 'QR Card Not Recognized At This Venue. Please Scan Your Card Or See The Desk.' });
@@ -71,15 +71,42 @@ export default async function handler(req, res) {
       // Return only the persisted row. History reads cannot turn a committed save into an apparent failed write.
       return res.status(200).json({ success: true, data: { member: publicMember(saved.data) } });
     }
-    const [visits, sessions, points, rewards] = await Promise.all([
+    const [visits, sessions, credits, linkedCredits, rewards, payments, preferences] = await Promise.all([
       sb.from('commander_checkins').select('id,checked_in_at').eq('venue_id', venueId).eq('member_id', member.id).order('checked_in_at', { ascending: false }).limit(50),
       sb.from('commander_table_sessions').select('id,table_number,seat_number,status,started_at,ended_at,duration_minutes,time_allocated_minutes,time_added_minutes,paused_at,total_paused_minutes').eq('venue_id', venueId).eq('member_id', member.id).order('started_at', { ascending: false }).limit(50),
-      sb.from('commander_comp_transactions').select('id,transaction_type,amount,balance_after,created_at').eq('venue_id', venueId).eq('player_id', member.id).order('created_at', { ascending: false }).limit(50),
+      sb.from('commander_member_comp_log').select('id,type,amount,created_at').eq('venue_id', venueId).eq('member_id', member.id).order('created_at', { ascending: false }).limit(50),
+      member.user_id
+        ? sb.from('commander_comp_transactions').select('id,transaction_type,amount,balance_after,created_at').eq('venue_id', venueId).eq('player_id', member.user_id).order('created_at', { ascending: false }).limit(50)
+        : { data: [], error: null },
       sb.rpc('commander_member_play_rewards', { p_venue: venueId, p_member: member.id }),
+      sb.from('commander_time_purchases').select('id,minutes_purchased,created_at').eq('venue_id', venueId).eq('member_id', member.id).eq('payment_method', 'cash_at_table').order('created_at', { ascending: false }).limit(50),
+      member.user_id
+        ? sb.from('commander_player_preferences').select('notification_preferences').eq('venue_id', venueId).eq('player_id', member.user_id).order('updated_at', { ascending: false }).limit(1)
+        : { data: [], error: null },
     ]);
-    // Partial history is explicit, never an invented empty account or fabricated total.
-    const unavailable = [['Visit History', visits], ['Table Sessions', sessions], ['Reward Credit History', points], ['Reward Points', rewards]].filter(([, result]) => result.error).map(([label]) => label);
-    return res.status(200).json({ success: true, data: { member: publicMember(member), rewards: rewards.error ? null : rewards.data, visits: visits.error ? null : visits.data || [], sessions: sessions.error ? null : sessions.data || [], points: points.error ? null : points.data || [], unavailable } });
+    const unavailable = [['Visit History', visits], ['Table Sessions', sessions], ['Member Credit History', credits], ['Linked Player Credit History', linkedCredits], ['Reward Points', rewards], ['Time Payments', payments], ['Preferences', preferences]]
+      .filter(([, result]) => result.error).map(([label]) => label);
+    // Expose only explicitly stored flags. Preference JSON may also contain private contact details.
+    const stored = preferences.data?.[0]?.notification_preferences || {};
+    const flags = {};
+    for (const key of ['promotions', 'big_wins', 'high_hands', 'sms', 'email', 'push']) {
+      const value = typeof stored[key] === 'boolean' ? stored[key] : stored[key + '_enabled'];
+      if (typeof value === 'boolean') flags[key] = value;
+    }
+    return res.status(200).json({ success: true, data: {
+      member: publicMember(member),
+      rewards: rewards.error ? null : rewards.data,
+      visits: visits.error ? null : visits.data || [],
+      sessions: sessions.error ? null : sessions.data || [],
+      // Local member entries record a signed credit amount without a balance-after snapshot.
+      points: credits.error ? null : (credits.data || []).map(row => ({
+        id: row.id, transaction_type: row.type, amount: row.amount, created_at: row.created_at,
+      })),
+      linkedCredits: linkedCredits.error ? null : linkedCredits.data || [],
+      payments: payments.error ? null : payments.data || [],
+      preferences: preferences.error ? null : flags,
+      unavailable,
+    } });
   } catch (err) {
     console.warn('[kiosk/account]', err?.code || 'read-failed');
     return res.status(503).json({ success: false, error: 'Account Service Is Unavailable. Please Try Again Or See The Desk.' });

@@ -11,6 +11,7 @@
  */
 import { buildMemberCardPrintHtml, autoPrintMemberCard, getMemberCardPrintPrefs } from '../../src/lib/commander/memberCardPrint';
 import { useState, useEffect, useCallback, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import Head from 'next/head';
 import Link from 'next/link';
 import { createClient } from '@supabase/supabase-js';
@@ -62,6 +63,11 @@ import PageHelp from '../../src/components/commander/shared/PageHelp';
 import useClientNow from '../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import useEscapeToClose from '../../src/hooks/useEscapeToClose';
+
+const PrintStationPosControls = dynamic(
+  () => import('../../src/components/commander/print/PrintStationPosControls'),
+  { ssr: false }
+);
 
 const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
 const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
@@ -1709,6 +1715,14 @@ export default function PrintStation() {
                 )}
               </div>
             </div>
+
+            {/* Casino Tournament Templates, Live Star Health, POS Calibration & Setup Guide */}
+            <PrintStationPosControls
+              venueName={venueName}
+              printerInfo={printerInfo}
+              desktopLanSupported={desktopLanSupported}
+              onToast={setToast}
+            />
 
             {/* Station Routing */}
             <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4">

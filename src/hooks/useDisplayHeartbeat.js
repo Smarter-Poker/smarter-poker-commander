@@ -144,6 +144,9 @@ export function buildScreenUrl(screen, deviceId, venueId, tournamentId, extra = 
   if (slug === 'stream_overlay') {
     const ov = extra && typeof extra === 'object' ? extra : {};
     if (tournamentId || ov.tournament_id) params.set('tournamentId', String(tournamentId || ov.tournament_id));
+    if (ov.table_number !== undefined && ov.table_number !== null && String(ov.table_number).trim() !== '') {
+      params.set('table', String(ov.table_number).trim());
+    }
     if (venueId) params.set('venueId', String(venueId));
     if (ov.bg === 'chroma' || ov.bg === 'transparent') params.set('bg', ov.bg);
     if (ov.position === 'top' || ov.position === 'bottom') params.set('position', ov.position);
@@ -200,7 +203,7 @@ export function shouldNavigateToTargetScreen({
     }
     if (cur.pathname !== tgt.pathname) return true;
     if (cleanMode === 'stream_overlay') {
-      for (const key of ['tournamentId', 'bg', 'position']) {
+      for (const key of ['tournamentId', 'table', 'bg', 'position']) {
         if ((cur.params.get(key) || '') !== (tgt.params.get(key) || '')) return true;
       }
       const targetVenue = tgt.params.get('venue_id') || '';
@@ -526,7 +529,6 @@ export default function useDisplayHeartbeat({
         } else if (lastSeenRepairNonceRef.current === undefined) {
           lastSeenRepairNonceRef.current = '';
         }
-
         // Check per-TV remote reload_requested_at / force_reload_nonce (single-shot via sessionStorage)
         const remoteToken = parseReloadRequestToken({
           reloadRequestedAt: display?.config?.reload_requested_at,

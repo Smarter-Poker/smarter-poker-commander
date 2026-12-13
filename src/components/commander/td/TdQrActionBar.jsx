@@ -16,7 +16,7 @@ import { getVenueId } from '../../../lib/commander/clientAuth';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
-import { SatinButton } from '../shared/Satin';
+import { SatinButton, SatinChip } from '../shared/Satin';
 
 function makeIdemKey(prefix, id) {
   return `${prefix}_${id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -34,6 +34,8 @@ export default function TdQrActionBar({
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [rapidReg, setRapidReg] = useState(false);
+  const [rapidRegCount, setRapidRegCount] = useState(0);
 
   useEffect(() => {
     if (!tournamentId) return undefined;
@@ -98,7 +100,7 @@ export default function TdQrActionBar({
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
   }, [tournamentId, venueId]);
 
-  if (!scannedMember && !errorMsg && !busy) return null;
+  if (!scannedMember && !errorMsg && !busy && !rapidReg) return null;
 
   const fullName = scannedMember
     ? `${scannedMember.first_name || ''} ${scannedMember.last_name || ''}`.trim() || 'Member'
@@ -161,6 +163,13 @@ export default function TdQrActionBar({
         eliminate: `Eliminated ${fullName}`,
       };
       setStatusMsg(labels[kind] || 'Updated');
+      if (kind === 'register' || kind === 'reentry') {
+        if (rapidReg) {
+          setRapidRegCount((c) => c + 1);
+          setScannedMember(null);
+          setEntry(null);
+        }
+      }
       onRefresh?.();
     } catch {
       playScanTone('error');
@@ -172,17 +181,48 @@ export default function TdQrActionBar({
 
   const handlePrintSeatCard = async () => {
     try {
-      const { autoPrintReceipt, buildBuyinReceiptHtml } = await import('../../../lib/commander/receiptTemplates');
-      const html = buildBuyinReceiptHtml({
+      const {
+        autoPrintReceipt,
+        buildBuyinReceiptHtml,
+        buildBuyinThermalPayload,
+      } = await import('../../../lib/commander/receiptTemplates');
+      let staffMeta = {};
+      let venueMeta = {};
+      try { staffMeta = JSON.parse(localStorage.getItem('commander_staff') || '{}') || {}; } catch { /* ignore */ }
+      try { venueMeta = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; } catch { /* ignore */ }
+      const receiptData = {
+        venueName: staffMeta.venue_name || venueMeta.name || '',
+        venueLogoUrl: venueMeta.logo_url || staffMeta.venue_logo_url || '',
+        venueCity: staffMeta.venue_city || venueMeta.city || '',
+        venueState: staffMeta.venue_state || venueMeta.state || '',
         tournamentName: tournament?.name || 'Tournament',
+        flightName: tournament?.flight_label || tournament?.flight_name || '',
+        scheduledStart: tournament?.scheduled_start || null,
+        startingChips: Number(tournament?.starting_chips) || 0,
         playerName: fullName,
         playerId: scannedMember?.member_number || scannedMember?.id || '',
         tableNumber: entry?.table_number || '',
         seatNumber: entry?.seat_number || '',
         buyinAmount: Number(tournament?.buyin_amount) || 0,
         buyinFee: Number(tournament?.buyin_fee) || 0,
-      }, 'PLAYER COPY');
-      if (html) autoPrintReceipt({ html, title: `Seat Card - ${fullName}` });
+        dealerAddon: Number(tournament?.dealer_addon || tournament?.staff_bonus) || 0,
+        entryNumber: entry?.id ? String(entry.id).slice(-5).toUpperCase() : '',
+        staffName: staffMeta.name || staffMeta.display_name || '',
+        timestamp: new Date().toISOString(),
+      };
+      const html = buildBuyinReceiptHtml(receiptData, 'PLAYER COPY');
+      const thermalReceipts = [buildBuyinThermalPayload(receiptData, 'PLAYER COPY')];
+      if (html) {
+        autoPrintReceipt({
+          html,
+          thermalReceipts,
+          title: `Seat Card - ${fullName}`,
+          role: 'tournament',
+          receiptKind: 'buyin',
+          playerName: fullName,
+          isReprint: true,
+        });
+      }
     } catch {
       // ignore print errors
     }
@@ -205,9 +245,22 @@ export default function TdQrActionBar({
             )}
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-bold text-[#F2F7FF] truncate">
-              {busy && !scannedMember ? 'Looking Up Tournament Player...' : (fullName || 'Scanner Notice')}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm font-bold text-[#F2F7FF] truncate">
+                {busy && !scannedMember
+                  ? 'Looking Up Tournament Player...'
+                  : (fullName || (rapidReg ? 'Rapid Reg Ready - Scan Next Card' : 'Scanner Notice'))}
+              </p>
+              <SatinChip
+                selected={rapidReg}
+                onClick={() => setRapidReg((prev) => !prev)}
+                data-testid="td-rapid-reg-toggle"
+              >
+                {rapidReg
+                  ? `Rapid Reg: On${rapidRegCount > 0 ? ` (${rapidRegCount})` : ''}`
+                  : 'Rapid Reg'}
+              </SatinChip>
+            </div>
             <p className="text-xs text-[#BDD0E2] mt-0.5">
               {isActive
                 ? `Active Entry · ${entry.table_number ? `Table ${entry.table_number} Seat ${entry.seat_number || '-'}` : 'Unassigned Seat'}`

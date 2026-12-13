@@ -31,7 +31,7 @@ import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, asArray, apiError, readJson } from '../../../../src/lib/commander/apiShape';
 
 import { ticketNumber, assignmentLabel, registrationAttempt } from '../../../../src/lib/commander/tournamentTicket';
-import { SatinButton } from '../../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip } from '../../../../src/components/commander/shared/Satin';
 
 const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
   typeof err === 'string' ? err : err?.message || fallback;
@@ -46,6 +46,7 @@ const NAV_ICONS = { control: Trophy, tables: LayoutGrid, players: Users, payouts
 const FILTERS = [
   { key: 'all', label: 'All' },
   { key: 'active', label: 'Active' },
+  { key: 'pending_verify', label: 'Pending Verify' },
   // Multi-day: players who bagged their chips at the end of a day. They are
   // still in the tournament, they just hold no seat until the day resumes.
   { key: 'bagged', label: 'Bagged' },
@@ -73,6 +74,9 @@ function normalizePlayerEntry(e, fallbackTableNumber = null) {
   const pendingVerification = typeof e?.pending_verification === 'boolean'
     ? e.pending_verification
     : ((rawStatus === 'seated' || (rawStatus === 'registered' && tableNumber != null)) && !verifiedAt);
+  const incomingMove = Boolean(e?.incoming_move || e?.metadata?.incoming_move);
+  const absentMarked = Boolean(e?.absent_marked || e?.is_absent || e?.blinded_off || e?.metadata?.absent_marked);
+  const bountiesCollected = Number(e?.bounties_collected ?? e?.knockouts ?? 0) || 0;
   return {
     ...e,
     table_number: tableNumber,
@@ -81,6 +85,9 @@ function normalizePlayerEntry(e, fallbackTableNumber = null) {
     verified,
     verified_at: verifiedAt,
     pending_verification: pendingVerification,
+    incoming_move: incomingMove,
+    absent_marked: absentMarked,
+    bounties_collected: bountiesCollected,
   };
 }
 
@@ -271,6 +278,8 @@ export default function TDPlayers() {
   const filtered = allPlayers.filter(p => {
     if (filter === 'active') {
       if (!isLiveSeatedStatus(p.status)) return false;
+    } else if (filter === 'pending_verify') {
+      if (!p.pending_verification) return false;
     } else if (filter !== 'all' && p.status !== filter) {
       return false;
     }
@@ -570,16 +579,34 @@ export default function TDPlayers() {
         const d = apiData(json);
         const seat = d.seat_assignment;
         const entry = d.entry || {};
+        let staffMeta = {};
+        let venueMeta = {};
+        try { staffMeta = JSON.parse(localStorage.getItem('commander_staff') || '{}') || {}; } catch { /* ignore */ }
+        try { venueMeta = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; } catch { /* ignore */ }
+        const recNum = ticketNumber(entry.id);
         const reentryReceipt = {
           copyLabel: 'PLAYER COPY',
+          venue_name: staffMeta.venue_name || venueMeta.name || '',
+          venue_logo_url: venueMeta.logo_url || staffMeta.venue_logo_url || '',
+          venue_city: staffMeta.venue_city || venueMeta.city || '',
+          venue_state: staffMeta.venue_state || venueMeta.state || '',
           tournament_name: floor?.tournament?.name || 'Tournament',
+          flight_name: floor?.tournament?.flight_label || floor?.tournament?.flight_name || '',
+          scheduled_start: floor?.tournament?.scheduled_start || null,
+          starting_chips: floor?.tournament?.starting_chips || 0,
           player_name: player.player_name || 'Player',
-          player_id: player.user_id || '',
+          player_id: player.member_number || player.user_id || '',
           buyin_amount: floor?.tournament?.buyin_amount || 0,
           buyin_fee: floor?.tournament?.buyin_fee || 0,
+          dealer_addon: floor?.tournament?.dealer_addon || floor?.tournament?.staff_bonus || 0,
+          buyin_method: 'CASH',
           table_number: seat?.table_number ?? entry.table_number ?? '',
           seat_number: seat?.seat_number ?? entry.seat_number ?? '',
-          receipt_num: ticketNumber(entry.id),
+          is_alternate: Boolean(d.is_alternate),
+          alternate_number: entry.queue_position ?? d.alternate_number ?? '',
+          entry_number: recNum,
+          staff_name: staffMeta.name || staffMeta.display_name || '',
+          receipt_num: recNum,
           timestamp: new Date().toISOString()
         };
         const cfg = floor?.tournament?.settings?.receipts || { player: true, dealer: true, cage: true };
@@ -597,7 +624,11 @@ export default function TDPlayers() {
           autoPrintReceipt({
             html,
             thermalReceipts,
-            title: `Re-Entry Receipt, ${player.player_name}`
+            title: `Re-Entry Receipt, ${player.player_name}`,
+            role: 'tournament',
+            receiptKind: 'buyin',
+            playerName: player.player_name || '',
+            dedupeKey: entry.id ? `reentry:${entry.id}` : '',
           }).catch(() => {});
         }
         setToast({
@@ -1071,25 +1102,43 @@ export default function TDPlayers() {
         </div>
 
         {/* Filter Tabs */}
-        <div className="px-4 flex gap-2 pb-3 overflow-x-auto">
+        <div className="px-4 flex gap-2 pb-3 overflow-x-auto items-center">
           {FILTERS.map(f => (
-            <SatinButton variant={filter === f.key ? 'primary' : 'secondary'} key={f.key} onClick={() => setFilter(f.key)}
-              className={`px-4 py-2 rounded-full text-sm font-medium flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 ${filter === f.key
-                ? 'text-white'
-                : 'text-[#BDD0E2] active:bg-[#1B3753]'
-                }`}>
-              {f.label}
-              {f.key === 'alternate' && alternateCount > 0 && (
-                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${filter === f.key ? 'bg-white/25 text-white' : 'bg-[#1054AE]/20 text-[#F2F7FF]'}`}>
-                  {alternateCount}
-                </span>
-              )}
-              {f.key === 'bagged' && baggedCount > 0 && (
-                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${filter === f.key ? 'bg-white/25 text-white' : 'bg-[#1054AE]/20 text-[#F2F7FF]'}`}>
-                  {baggedCount}
-                </span>
-              )}
-            </SatinButton>
+            f.key === 'pending_verify' ? (
+              <SatinChip
+                key={f.key}
+                selected={filter === f.key}
+                tone={pendingVerifyCount > 0 ? 'danger' : 'default'}
+                onClick={() => setFilter(f.key)}
+                data-testid="td-players-pending-verify-chip"
+                className="px-4 py-2 rounded-full text-sm font-medium flex items-center gap-1.5 whitespace-nowrap flex-shrink-0"
+              >
+                {f.label}
+                {pendingVerifyCount > 0 && (
+                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${filter === f.key ? 'bg-white/25 text-white' : 'bg-[#EF4444]/20 text-[#FCA5A5]'}`}>
+                    {pendingVerifyCount}
+                  </span>
+                )}
+              </SatinChip>
+            ) : (
+              <SatinButton variant={filter === f.key ? 'primary' : 'secondary'} key={f.key} onClick={() => setFilter(f.key)}
+                className={`px-4 py-2 rounded-full text-sm font-medium flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 ${filter === f.key
+                  ? 'text-white'
+                  : 'text-[#BDD0E2] active:bg-[#1B3753]'
+                  }`}>
+                {f.label}
+                {f.key === 'alternate' && alternateCount > 0 && (
+                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${filter === f.key ? 'bg-white/25 text-white' : 'bg-[#1054AE]/20 text-[#F2F7FF]'}`}>
+                    {alternateCount}
+                  </span>
+                )}
+                {f.key === 'bagged' && baggedCount > 0 && (
+                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${filter === f.key ? 'bg-white/25 text-white' : 'bg-[#1054AE]/20 text-[#F2F7FF]'}`}>
+                    {baggedCount}
+                  </span>
+                )}
+              </SatinButton>
+            )
           ))}
         </div>
 
@@ -1149,16 +1198,33 @@ export default function TDPlayers() {
                   }
                 </p>
               </div>
-              {player.pending_verification && (
-                <span className="flex-shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#FCA5A5]">
-                  Pending Verify
-                </span>
-              )}
-              {!player.pending_verification && isLiveSeatedStatus(player.status) && player.verified && (
-                <span className="flex-shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap bg-[#1054AE]/25 border border-[#1054AE] text-[#F2F7FF]">
-                  Verified
-                </span>
-              )}
+              <div className="flex items-center gap-1.5 flex-wrap justify-end flex-shrink-0">
+                {player.bounties_collected > 0 && (
+                  <span className="flex-shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap bg-[#1054AE]/20 border border-[#1054AE]/60 text-[#F2F7FF]">
+                    Bounties: {player.bounties_collected}
+                  </span>
+                )}
+                {player.incoming_move && (
+                  <span className="flex-shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap bg-[#1054AE]/25 border border-[#1054AE] text-[#F2F7FF]">
+                    Incoming Move
+                  </span>
+                )}
+                {player.absent_marked && (
+                  <span className="flex-shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap bg-[#EF4444]/20 border border-[#EF4444]/60 text-[#FCA5A5]">
+                    Blinded Off
+                  </span>
+                )}
+                {player.pending_verification && (
+                  <span className="flex-shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#FCA5A5]">
+                    Pending Verify
+                  </span>
+                )}
+                {!player.pending_verification && isLiveSeatedStatus(player.status) && player.verified && (
+                  <span className="flex-shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap bg-[#1054AE]/25 border border-[#1054AE] text-[#F2F7FF]">
+                    Verified
+                  </span>
+                )}
+              </div>
               {player.status === 'alternate' && player.queue_position && (
                 <span className={`flex-shrink-0 px-2 py-1 rounded-full text-[11px] font-bold whitespace-nowrap border ${player.queue_position === 1
                   ? 'bg-[#1054AE]/20 border-[#1054AE]/50 text-[#F2F7FF]'
@@ -1190,6 +1256,21 @@ export default function TDPlayers() {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <h3 className="text-lg font-bold text-white truncate">{selectedPlayer.player_name}</h3>
+                    {selectedPlayer.bounties_collected > 0 && (
+                      <span className="flex-shrink-0 px-2 py-0.5 rounded-full bg-[#1054AE]/20 border border-[#1054AE]/60 text-[#F2F7FF] text-[11px] font-bold whitespace-nowrap">
+                        Bounties: {selectedPlayer.bounties_collected}
+                      </span>
+                    )}
+                    {selectedPlayer.incoming_move && (
+                      <span className="flex-shrink-0 px-2 py-0.5 rounded-full bg-[#1054AE]/25 border border-[#1054AE] text-[#F2F7FF] text-[11px] font-bold whitespace-nowrap">
+                        Incoming Move
+                      </span>
+                    )}
+                    {selectedPlayer.absent_marked && (
+                      <span className="flex-shrink-0 px-2 py-0.5 rounded-full bg-[#EF4444]/20 border border-[#EF4444]/60 text-[#FCA5A5] text-[11px] font-bold whitespace-nowrap">
+                        Blinded Off
+                      </span>
+                    )}
                     {selectedPlayer.pending_verification && (
                       <span className="flex-shrink-0 px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#FCA5A5] text-[11px] font-bold whitespace-nowrap">
                         Pending Verify

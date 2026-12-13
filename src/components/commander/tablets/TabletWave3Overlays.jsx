@@ -203,3 +203,10 @@ export default function TabletWave3Overlays({
 
   return null;
 }
+
+export { default as TabletBatchVerifyModal } from './TabletBatchVerifyModal';
+export { default as TabletAuditDrawer } from './TabletAuditDrawer';
+export { default as DealerChipCountModal } from './DealerChipCountModal';
+export { default as TabletStatusStrip } from './TabletStatusStrip';
+export * as tabletOfflineQueue from '../../../lib/commander/tabletOfflineQueue';
+export * as tabletTelemetry from '../../../lib/commander/tabletTelemetry';

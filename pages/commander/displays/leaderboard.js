@@ -139,7 +139,7 @@ export default function LeaderboardDisplay() {
   useWakeLock();
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'leaderboard' });
   const { staleLabel, markGood } = useTvScreen();
-  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
+  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual || router.query.lang);
   const tr = bilingual.tr;
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
   const lastGoodSectionsRef = useRef({ custom: [], leagues: [], hours: [], roster: [] });
@@ -818,7 +818,7 @@ export default function LeaderboardDisplay() {
       <TvStaleNote label={tr(staleLabel)} />
       <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
       <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />
+      <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} deviceConfig={deviceConfig} />
     </>
   );
 

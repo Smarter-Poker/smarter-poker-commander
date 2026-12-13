@@ -148,6 +148,7 @@ export default function CompsRatesTab({ ctx }) {
                       const { happy_hour_windows: _omitHh, ...restSettings } = (r.settings && typeof r.settings === 'object' ? r.settings : {});
                       setRateForm({
                         id: r.id,
+                        expected_updated_at: r.updated_at || null,
                         name: r.name || '',
                         description: r.description || '',
                         rate_type: r.rate_type || 'hourly',

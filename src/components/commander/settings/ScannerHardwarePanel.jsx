@@ -12,9 +12,11 @@ import { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Activity,
+  AlertTriangle,
   CheckCircle2,
   Printer,
   QrCode,
+  RefreshCw,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -27,8 +29,34 @@ import {
   setScanSoundEnabled,
 } from '../../../lib/commander/scanFeedback';
 import { printHtml } from '../../../lib/commander/receiptTemplates';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { getVenueId } from '../../../lib/commander/clientAuth';
+import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 
 const DIAGNOSTIC_TEST_QR = 'CMD-DIAG-TEST-0001';
+const SCAN_TELEMETRY_EVENT_TYPES = new Set([
+  'qr_scan',
+  'qr_scan_blocked',
+  'qr_card_revoked',
+  'receipt_qr_verify',
+  'cashier_qr_register',
+  'cashier_qr_reentry',
+  'tablet_qr_seat',
+  'tablet_qr_transfer',
+  'high_hand_qr_scan',
+  'id_scan_walkin',
+  'time_clock_qr_punch',
+  'dealer_qr_action',
+  'incident_qr_scan',
+  'rg_qr_scan',
+  'floor_call_qr_scan',
+]);
+const BENCH_TEST_ITEMS = Object.freeze([
+  { id: 's740_test_qr', label: '1. Paired Socket S740 Scans Test QR With < 55ms/Key' },
+  { id: 'pdf417_dl', label: '2. Driver License PDF417 Populates Add Member Fields' },
+  { id: 'tablet_torch', label: '3. Table Tablet Camera Reads QR & Torch Toggles Cleanly' },
+  { id: 'thermal_print', label: '4. Thermal Seat Card / Temp QR Pass Prints Without Popup' },
+]);
 
 // Official Socket Mobile S740 / 700-Series Code 128 Command Barcodes
 export const SOCKET_S740_COMMAND_BARCODES = Object.freeze([
@@ -89,6 +117,51 @@ export default function ScannerHardwarePanel() {
   const [testQrUrl, setTestQrUrl] = useState('');
   const [diagLog, setDiagLog] = useState([]);
   const [liveListening, setLiveListening] = useState(true);
+  const [telemetry, setTelemetry] = useState(null);
+  const [telemetryLoading, setTelemetryLoading] = useState(false);
+  const [benchChecks, setBenchChecks] = useState({});
+
+  const loadTelemetry = async () => {
+    const venueId = getVenueId();
+    if (!venueId) return;
+    setTelemetryLoading(true);
+    try {
+      const res = await commanderFetch(`/api/commander/activity?venue_id=${encodeURIComponent(venueId)}&limit=200`);
+      if (!res.ok) {
+        setTelemetry(null);
+        return;
+      }
+      const json = await readJson(res);
+      const rows = asArray(json?.events).length > 0 ? asArray(json?.events) : asArray(apiData(json));
+      const nowMs = Date.now();
+      const oneHourAgo = nowMs - 3600 * 1000;
+      const scanRows = rows.filter((r) => SCAN_TELEMETRY_EVENT_TYPES.has(String(r?.event_type || '')));
+      const scansLastHour = scanRows.filter((r) => {
+        const ts = Date.parse(r?.created_at || '');
+        return Number.isFinite(ts) && ts >= oneHourAgo;
+      }).length;
+      const blockedCount = scanRows.filter((r) => r.event_type === 'qr_scan_blocked' || r.event_type === 'qr_card_revoked').length;
+      const speeds = scanRows
+        .map((r) => Number(r?.metadata?.avg_interkey_ms))
+        .filter((v) => Number.isFinite(v) && v > 0);
+      const avgInterKeyMs = speeds.length > 0 ? Math.round(speeds.reduce((a, b) => a + b, 0) / speeds.length) : null;
+      setTelemetry({
+        totalRecent: scanRows.length,
+        scansLastHour,
+        blockedCount,
+        avgInterKeyMs,
+        slowHidWarning: avgInterKeyMs !== null && avgInterKeyMs > 55,
+      });
+    } catch {
+      setTelemetry(null);
+    } finally {
+      setTelemetryLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadTelemetry();
+  }, []);
 
   const commandBarcodes = useMemo(
     () =>
@@ -129,6 +202,11 @@ export default function ScannerHardwarePanel() {
         stats: parsed.stats || { charCount: 0, avgInterKeyMs: 0, durationMs: 0, endedWithEnter: false },
       };
       setDiagLog((prev) => [entry, ...prev].slice(0, 5));
+      if (entry.verifiedTest) {
+        setBenchChecks((prev) => ({ ...prev, s740_test_qr: true }));
+      } else if (entry.kind === 'aamva_id') {
+        setBenchChecks((prev) => ({ ...prev, pdf417_dl: true }));
+      }
     };
 
     // Intercept CommanderPowerHost HARDWARE_SCAN_EVENT so test scans never trigger /api/commander/members/scan
@@ -337,6 +415,90 @@ export default function ScannerHardwarePanel() {
           <p className="text-[11px] font-mono text-[#9FB3C8] mt-2">
             {DIAGNOSTIC_TEST_QR}
           </p>
+        </div>
+      </div>
+
+      {/* Live Scanner Health & Activity Telemetry + Bench Test Checklist */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-5">
+        <div
+          data-testid="scanner-health-telemetry"
+          className="rounded-xl border border-[#2A4560] bg-[#040D18] p-4"
+        >
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h3 className="text-sm font-bold text-[#F2F7FF]">
+              Scanner Health &amp; Activity Telemetry
+            </h3>
+            <SatinButton
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={telemetryLoading}
+              onClick={loadTelemetry}
+              className="text-xs px-2.5 py-1 inline-flex items-center gap-1"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${telemetryLoading ? 'animate-spin' : ''}`} />
+              Refresh
+            </SatinButton>
+          </div>
+          {telemetry ? (
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-lg bg-[#0A1829] border border-[#2A4560] p-2.5">
+                  <p className="text-lg font-extrabold text-[#F2F7FF]">{telemetry.scansLastHour}</p>
+                  <p className="text-[11px] text-[#9FB3C8]">Scans / Hour</p>
+                </div>
+                <div className="rounded-lg bg-[#0A1829] border border-[#2A4560] p-2.5">
+                  <p className="text-lg font-extrabold text-[#F2F7FF]">{telemetry.blockedCount}</p>
+                  <p className="text-[11px] text-[#9FB3C8]">Blocked / Revoked</p>
+                </div>
+                <div className="rounded-lg bg-[#0A1829] border border-[#2A4560] p-2.5">
+                  <p className="text-lg font-extrabold text-[#F2F7FF]">
+                    {telemetry.avgInterKeyMs !== null ? `${telemetry.avgInterKeyMs}ms` : '--'}
+                  </p>
+                  <p className="text-[11px] text-[#9FB3C8]">Avg HID Speed</p>
+                </div>
+              </div>
+              {telemetry.slowHidWarning && (
+                <div className="rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/50 px-3 py-2 flex items-center gap-2 text-xs text-[#F2F7FF]">
+                  <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" />
+                  <span>Slow Bluetooth HID Latency ({telemetry.avgInterKeyMs}ms/Key). Check S740 Battery Or Re-Pair Bluetooth.</span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-xs text-[#9FB3C8]">
+              Manager Session Required To View Club-Wide Scan Telemetry, Or No Scans Logged Yet.
+            </p>
+          )}
+        </div>
+
+        <div
+          data-testid="scanner-bench-checklist"
+          className="rounded-xl border border-[#2A4560] bg-[#040D18] p-4"
+        >
+          <h3 className="text-sm font-bold text-[#F2F7FF] mb-2.5">
+            Floor Hardware Bench-Test Checklist
+          </h3>
+          <div className="space-y-1.5">
+            {BENCH_TEST_ITEMS.map((item) => {
+              const checked = Boolean(benchChecks[item.id]);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setBenchChecks((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
+                  className={`w-full text-left px-3 py-2 rounded-lg border text-xs flex items-center gap-2 transition-colors ${
+                    checked
+                      ? 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]'
+                      : 'bg-[#0A1829] border-[#2A4560] text-[#BDD0E2]'
+                  }`}
+                >
+                  <CheckCircle2 className={`w-4 h-4 shrink-0 ${checked ? 'text-[#F2F7FF]' : 'text-[#445E77]'}`} />
+                  <span className="font-medium">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
