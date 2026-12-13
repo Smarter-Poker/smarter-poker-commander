@@ -1,9 +1,11 @@
+import styles from '../../../../styles/Director.module.css';
+import { DirectorNav, PhotoKey } from '../../../../src/components/commander/td/DirectorUI';
 /**
  * Tournament Director - Control Center
  * /commander/td/[tournamentId]
  * Main command screen for the TD holding a tablet on the floor
  * Shows: tournament header, stats, alerts, activity feed
- * Bottom nav bar links to Tables, Players, Clock screens
+ * Shared event navigation keeps each workflow in the current tournament
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets
  */
 import CommanderMetricCard from '../../../../src/components/commander/shared/CommanderMetricCard';
@@ -34,10 +36,10 @@ import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
 import {
   getSelectedAnnouncerVoice,
   hasSavedLocalAnnouncerVoice,
-  setSelectedAnnouncerVoice,
 } from '../../../../src/lib/commander/announcementVoices';
 import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
-import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
+import { SatinPanel, SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
+const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
 const TdQrActionBar = dynamic(() => import('../../../../src/components/commander/td/TdQrActionBar'), { ssr: false });
 
 function computeLateRegRemainingMinutes(structure, currentIndex, remainingSeconds, lateRegLevels) {
@@ -99,6 +101,7 @@ const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.')
   typeof err === 'string' ? err : err?.message || fallback;
 
 function formatClock(seconds) {
+  if (seconds == null) return '--:--';
   const s = Number(seconds);
   if (!Number.isFinite(s) || s < 0) return '--:--';
   const m = Math.floor(s / 60);
@@ -198,14 +201,6 @@ const STATUS_CONFIG = {
   cancelled: { bg: 'bg-[#EF4444]/10', text: 'text-[#EF4444]', border: 'border-[#EF4444]/30', label: 'Cancelled' }
 };
 
-const NAV_ITEMS = [
-  { key: 'control', icon: Trophy, label: 'Control' },
-  { key: 'tables', icon: LayoutGrid, label: 'Tables' },
-  { key: 'players', icon: Users, label: 'Players' },
-  { key: 'payouts', icon: DollarSign, label: 'Payouts' },
-  { key: 'reports', icon: FileText, label: 'Reports' },
-  { key: 'clock', icon: Monitor, label: 'Clock' },
-];
 
 function formatChips(n) {
   if (!n) return '0';
@@ -219,10 +214,27 @@ function formatMoney(n) {
   return '$' + n.toLocaleString();
 }
 
+function AssignTablesDialog({ busy, onClose, children }) {
+  return (
+    <SatinDialog
+      id="td-control-assign-tables"
+      open
+      onDismiss={busy ? undefined : onClose}
+      disableEscape={busy}
+      labelledBy="td-assign-tables-title"
+      sheetClassName="w-full max-w-lg max-h-[90dvh] overflow-y-auto p-5"
+    >
+      <h2 className="sr-only" id="td-assign-tables-title">Assign Tables</h2>
+      {children}
+    </SatinDialog>
+  );
+}
+
 export default function TDControlCenter() {
 
   useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-index'); }, []);
   const router = useRouter();
+  const [task, setTask] = useState(null);
   const { tournamentId } = router.query;
   const [floor, setFloor] = useState(null);
   const [floorConfirmedAt, setFloorConfirmedAt] = useState(null);
@@ -244,9 +256,6 @@ export default function TDControlCenter() {
   // assigned but still empty is invisible to it. Auto-break and the seat draw
   // both read commander_tables, so the setup check has to read that directly.
   const [tableSetup, setTableSetup] = useState(null);
-  const [assignModal, setAssignModal] = useState(false);
-  const [assignCount, setAssignCount] = useState('4');
-  const [assigning, setAssigning] = useState(false);
 
   // ── Lifecycle controls ──
   // Ported 2026-08-20 from the retired /commander/tournaments/[id] screen, which
@@ -280,14 +289,16 @@ export default function TDControlCenter() {
   // ── Toast notification state ──
   const [toast, setToast] = useState(null);
 
-  // ── Toast auto-dismiss ──
+  // ── Toast auto-dismiss (5.5s when an Undo action is attached) ──
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
+    const t = setTimeout(() => setToast(null), toast.undoAction ? 5500 : 4000);
     return () => clearTimeout(t);
   }, [toast]);
 
+  const readVersion = useRef(0);
   const fetchFloor = useCallback(async (signal) => {
+    const version = ++readVersion.current;
     if (!tournamentId) return;
     const fetchOpts = signal ? { signal } : {};
     try {
@@ -297,6 +308,7 @@ export default function TDControlCenter() {
       ]);
       const json = await readJson(res);
       const clockJson = clockRes && clockRes.ok ? await readJson(clockRes) : null;
+      if (signal?.aborted || version !== readVersion.current) return;
       const next = apiFailed(res, json) ? null : normaliseFloor(apiData(json));
 
       if (clockJson?.success) {
@@ -310,7 +322,7 @@ export default function TDControlCenter() {
         });
       }
 
-      if (next) {
+      if (next && String(next.tournament.id) === String(tournamentId)) {
         setFloor(next);
         setFloorConfirmedAt(Date.now());
         setError(null);
@@ -332,9 +344,9 @@ export default function TDControlCenter() {
         setError(apiFailed(res, json) ? apiError(res, json, 'Tournament Data') : 'Tournament Not Found');
       }
     } catch (err) {
-      if (err.name !== 'AbortError') setError('Could Not Load Tournament Data');
+      if (version === readVersion.current && err.name !== 'AbortError') setError('Could Not Load Tournament Data');
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (!signal?.aborted && version === readVersion.current) setLoading(false);
     }
   }, [tournamentId]);
 
@@ -364,7 +376,7 @@ export default function TDControlCenter() {
 
   // Keep the TD Overview clock display live and drift-free while running,
   // and tick elapsed pause duration while paused.
-  const pausedAtIso = floor?.clock?.clock_state?.pausedAt || null;
+  const pausedAtIso = floor?.clock?.clock_state?.pause_started_at || floor?.clock?.clock_state?.pausedAt || null;
   useEffect(() => {
     if (clockTimerRef.current) clearInterval(clockTimerRef.current);
     const status = floor?.clock?.clock_state?.status;
@@ -400,10 +412,8 @@ export default function TDControlCenter() {
         if (cancelled) return;
         const defVoice = json?.data?.default_announcer_voice;
         if (typeof defVoice === 'string' && defVoice.trim()) {
+          // Keep venue default in React state only (never pollute localStorage override)
           setVenueDefaultVoice(defVoice);
-          if (!hasSavedLocalAnnouncerVoice()) {
-            setSelectedAnnouncerVoice(defVoice);
-          }
         }
       })
       .catch(() => {});
@@ -445,36 +455,6 @@ export default function TDControlCenter() {
     return () => clearInterval(interval);
   }, [tournamentId, isH4hActiveNow, fetchHandForHand]);
 
-  const handleAssignTables = async () => {
-    const count = parseInt(assignCount, 10);
-    if (!Number.isInteger(count) || count < 1) {
-      setToast({ type: 'error', text: 'Enter How Many Tables To Assign.' });
-      return;
-    }
-    setAssigning(true);
-    try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/tables`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ count })
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) {
-        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Tables Could Not Be Assigned.') });
-        return;
-      }
-      setToast({ type: 'success', text: apiData(json).message || 'Tables Assigned.' });
-      setAssignModal(false);
-      await fetchTables();
-      await fetchFloor();
-      broadcastChange('tables');
-    } catch (err) {
-      console.warn('Assign tables failed:', err);
-      setToast({ type: 'error', text: 'Tables Could Not Be Assigned.' });
-    } finally {
-      setAssigning(false);
-    }
-  };
 
   // ── Multi-day: close the day / start the next one ──
   // Both endpoints answer with the standard { success, data | error } envelope
@@ -722,6 +702,9 @@ export default function TDControlCenter() {
         });
         return;
       }
+      await fetchFloor();
+      broadcastChange('tournaments');
+      setFloorControlBusy(null);
       if (undoToastTimerRef.current) clearTimeout(undoToastTimerRef.current);
       const isUndoable = !overrideAction && (action === 'pause' || action === 'resume');
       setToast({
@@ -741,8 +724,6 @@ export default function TDControlCenter() {
           setToast((prev) => (prev?.undoAction ? null : prev));
         }, 5500);
       }
-      await fetchFloor();
-      broadcastChange('tournaments');
     } catch (err) {
       console.warn('Clock pause/resume failed:', err);
       setToast({ type: 'error', text: 'Failed To Update Tournament Clock.' });
@@ -798,8 +779,12 @@ export default function TDControlCenter() {
         });
         return;
       }
+      const ftData = apiData(json);
       setConfirmFinalTable(false);
-      setToast({ type: 'success', text: 'Final Table Set.' });
+      setToast({
+        type: 'success',
+        text: ftData?.auto_paused ? 'Final Table Set. Clock Auto-Paused.' : 'Final Table Set.',
+      });
       await fetchFloor();
       broadcastChange('tournaments');
     } catch (err) {
@@ -915,7 +900,8 @@ export default function TDControlCenter() {
     );
   }
 
-  if (error || !floor) {
+  const currentEvent = floor && String(floor.tournament.id) === String(tournamentId);
+  if (error || !currentEvent) {
     return (
       <CommanderLayout title="Commander - Control Center" backHref="/commander/tournament-controls">
         <div className="bg-[#040D18] p-4">
@@ -948,7 +934,10 @@ export default function TDControlCenter() {
   const isClockPaused = !isClockNotStarted && (
     clockStatus === 'paused' || tournament.status === 'paused'
   );
-  const canToggleClock = !['completed', 'cancelled'].includes(tournament.status);
+  const open = !['completed', 'cancelled'].includes(tournament.status);
+  const canToggleClock = open && !['scheduled','registration','registering'].includes(tournament.status);
+  const nextLevel = blindStructure[currentLevelIdx + 1] || clock?.next_blinds;
+  const roomTables = tableSetup?.tournament_id === tournamentId ? tableSetup : null;
   const isBba = Boolean(
     clockMeta?.is_bba ||
     (currentBlindRow && !currentBlindRow.is_break && Number(currentBlindRow.ante || 0) > 0 && Number(currentBlindRow.ante) === Number(currentBlindRow.big_blind))
@@ -1020,14 +1009,12 @@ export default function TDControlCenter() {
         noindex={true}
       />
 
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] pb-20 font-sans">
-
-        {/* ===== TOURNAMENT HEADER ===== */}
-        <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5" data-page-bar="">
-          <div className="flex items-start justify-between gap-2">
+      <div className={styles.root}>
+        <DirectorNav active="control" id={tournamentId} />
+        <SatinPanel className={styles.eventBar} data-page-bar="">
             <h2 className="sr-only">{tournament.name}</h2>
             <div className="flex-1 min-w-0" role="status">
-              <p className="text-sm font-semibold text-white truncate" aria-hidden="true">{tournament.name}</p>
+              <p className="text-xl font-bold text-white break-words" aria-hidden="true">{tournament.name}</p>
               <div className="flex items-center flex-wrap gap-2 mt-1">
                 <span className={`px-2 py-0.5 rounded text-xs font-medium ${statusConf.bg} ${statusConf.text}`}>
                   {statusConf.label}
@@ -1062,17 +1049,7 @@ export default function TDControlCenter() {
                 <ConnectionPill conn={conn} />
               </div>
             </div>
-            <div className="flex items-center gap-1">
-              {/* 2026-08-04 audit fix: the announcement modal and H4H handler existed
-                  but nothing opened/invoked them - surface both controls here */}
-              <SatinButton variant={alerts.hand_for_hand ? 'danger' : 'secondary'} onClick={handleHandForHand} title="Toggle Hand-For-Hand"
-                className={`p-2 rounded-lg hover:bg-[#132A42] active:bg-[#1B3753] ${alerts.hand_for_hand ? '' : ''}`}>
-                <AlertTriangle className={`w-5 h-5 ${alerts.hand_for_hand ? 'text-[#EF4444]' : 'text-[#BDD0E2]'}`} />
-              </SatinButton>
-              <button onClick={() => setPushModal(true)} title="Push Alert To Players"
-                className="p-2 rounded-lg hover:bg-[#132A42] active:bg-[#1B3753]">
-                <Bell className="w-5 h-5 text-[#F2F7FF]" />
-              </button>
+            <div className={styles.icons}>
               <button onClick={() => setMessageModal(true)} title="Broadcast Announcement"
                 className="p-2 rounded-lg hover:bg-[#132A42] active:bg-[#1B3753]">
                 <Volume2 className="w-5 h-5 text-[#BDD0E2]" />
@@ -1095,38 +1072,13 @@ export default function TDControlCenter() {
               </button>
               <PageHelp
                 title="Tournament Director"
-                summary="The Director Console For This Tournament. The Pills Show Status, Event Day, Hand For Hand, Break And Whether The Screen Is Live. The Icons Toggle Hand For Hand, Push An Alert, Broadcast An Announcement, Open The TV Clock In A New Window, Open The Activity Log And Refresh. Below Are The Clock, Floor Stats And Shortcuts To Every Director Tool."
+                summary="The Director Console For This Tournament. The Pills Show Status, Event Day, Hand For Hand, Break And Whether The Screen Is Live. Use Floor Controls For Breaks, Hand-For-Hand, Final Table And Alerts. Review Changes Before Moving Players Or Breaking Tables. Below Are The Clock, Floor Stats And Shortcuts To Every Director Tool."
               />
             </div>
-          </div>
-        </div>
-
-        <details className="mx-4 mt-3 rounded-xl border border-[#445E77] bg-[#0A1829]">
-          <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold">Shift Handoff</summary>
-          <div className="space-y-3 px-4 pb-4">
-            <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-              <div><dt className="text-[#BDD0E2]">Event</dt><dd className="break-words">{tournament.name}</dd></div>
-              <div><dt className="text-[#BDD0E2]">Day And Flight</dt><dd>Day {tournament.current_day || 1}{tournament.flight_label ? ` · ${tournament.flight_label}` : ''}</dd></div>
-              <div><dt className="text-[#BDD0E2]">Level</dt><dd>{clock?.clock_state?.status === 'not_started' ? 'Awaiting Start' : (currentBlindRow?.is_break || alerts.on_break ? 'Break' : `Level ${displayLevel}`)}</dd></div>
-              <div><dt className="text-[#BDD0E2]">Registration</dt><dd>{stats.late_reg_open ? `Open · ${stats.levels_until_late_reg_closes ?? 0} Levels Remaining` : ['registration', 'registering'].includes(tournament.status) ? 'Open' : 'Closed'}</dd></div>
-            </dl>
-            <div>
-              <p className="text-sm font-semibold">Floor Issues</p>
-              <ul className="mt-1 space-y-1 text-sm text-[#BDD0E2]">
-                {alerts.seat_conflicts.length > 0 && <li><button className="min-h-11 underline" onClick={() => navigateTo('tables')}>{alerts.seat_conflicts.length} Seat {alerts.seat_conflicts.length === 1 ? 'conflict' : 'conflicts'}</button></li>}
-                {alerts.imbalanced && <li>Tables Are Imbalanced</li>}
-                {stats.players_alternate > 0 && <li>{stats.players_alternate} Waiting In Alternates</li>}
-                {h4hActive && !h4hAllComplete && <li>Hand-For-Hand Is Waiting For {Math.max(0, h4hTotalTables - h4hCompletedCount)} Tables</li>}
-                {!alerts.seat_conflicts.length && !alerts.imbalanced && !stats.players_alternate && (!h4hActive || h4hAllComplete) && <li>No Active Floor Alerts</li>}
-              </ul>
-            </div>
-            {floorConfirmedAt && <p className="text-xs text-[#BDD0E2]">Last Confirmed <time dateTime={new Date(floorConfirmedAt).toISOString()}>{new Date(floorConfirmedAt).toLocaleTimeString()}</time></p>}
-          </div>
-        </details>
-
+        </SatinPanel>
         {/* ===== ACTIVE FLOOR-WIDE ANNOUNCEMENT BANNER ===== */}
         {clock?.clock_state?.current_message?.text && (
-          <div className="px-4 pt-3">
+          <div className="min-w-0">
             <div className="bg-[#132240] border border-[#1054AE]/40 rounded-xl px-4 py-3 flex items-center gap-3">
               <Megaphone className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
               <div className="flex-1 min-w-0">
@@ -1141,23 +1093,135 @@ export default function TDControlCenter() {
           </div>
         )}
 
-        {/* ===== FLOOR STATUS CONTROLS (PAUSE / BREAK / H4H / FINAL TABLE / PUSH) ===== */}
-        {['running', 'paused', 'final_table', 'hand_for_hand'].includes(tournament.status) && (
-          <div className="px-4 pt-3">
-            <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3">
-              <p className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-2">Floor Controls</p>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                <SatinButton variant={isClockRunning ? 'danger' : 'primary'}
-                  onClick={() => handleClockPauseResume()}
+        <div className={styles.metrics}>
+            <StatCard icon={Users} label="Remaining" value={stats.players_remaining} color="#F2F7FF" />
+            <StatCard icon={Trophy} label="Entries" value={stats.total_entries} color="#F2F7FF" />
+            <StatCard icon={DollarSign} label="Prize Pool" value={formatMoney(stats.prize_pool)} color="#F2F7FF" />
+            <StatCard icon={RefreshCw} label="Rebuys" value={stats.total_rebuys} color="#BDD0E2" />
+            <StatCard icon={Star} label="Add-Ons" value={stats.total_addons} color="#BDD0E2" />
+            <StatCard icon={DollarSign} label="Avg Stack" value={formatChips(stats.average_stack)} color="#BDD0E2" />
+            {/* Bagged players are inside Remaining above. This breaks out how
+                many of them are in a bag rather than in a chair. */}
+            {stats.players_bagged > 0 && (
+              <StatCard icon={Package} label="Bagged" value={stats.players_bagged} color="#F2F7FF" />
+            )}
+        </div>
+
+        <div className={styles.two}>
+          <SatinPanel className={styles.pad}>
+            <SatinButton variant="card" className={styles.clock} onClick={() => navigateTo('clock')}>
+                <div className="min-w-0">
+                  <div className="flex items-center flex-wrap gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
+                      {currentBlindRow?.is_break
+                        ? (currentBlindRow.label || 'Scheduled Break')
+                        : `Level ${displayLevel}`}
+                    </span>
+                    {isBba && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF]">
+                        BBA
+                      </span>
+                    )}
+                    {isClockPaused && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#DC2626]/20 border border-[#EF4444]/50 text-[#F2F7FF]">
+                        {pausedElapsedSeconds > 0 ? `PAUSED ${formatClock(pausedElapsedSeconds)}` : 'PAUSED'}
+                      </span>
+                    )}
+                    {isClockPaused && clock?.clock_state?.pause_reason && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">
+                        {clock.clock_state.pause_reason}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xl font-bold text-white mt-1">
+                    {currentBlindRow && !currentBlindRow.is_break
+                      ? `${Number(currentBlindRow.small_blind || 0).toLocaleString()} / ${Number(currentBlindRow.big_blind || 0).toLocaleString()}${Number(currentBlindRow.ante || 0) > 0 ? ` (${Number(currentBlindRow.ante).toLocaleString()} ${isBba ? 'BBA' : 'Ante'})` : ''}`
+                      : (currentBlindRow?.is_break ? 'Players On Break' : 'Tournament Clock')}
+                  </p>
+                  {nextLevel && <small>Next · {nextLevel.is_break ? (nextLevel.label || 'Break') :
+                    [nextLevel.small_blind, nextLevel.big_blind].map(n => Number(n || 0).toLocaleString()).join(' / ')}</small>}
+                </div>
+                <div className="text-right">
+                  <strong className={styles.time}>{formatClock(liveClockSeconds)}</strong>
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#9FB3C8] mt-1">
+                    {clock?.clock_state?.status === 'running'
+                      ? 'Running'
+                      : clock?.clock_state?.status === 'paused'
+                        ? 'Paused'
+                        : 'Ready'}
+                  </p>
+                </div>
+            </SatinButton>
+            {nextColorUp && (
+              <div className="px-3 py-2 rounded-lg bg-[#132240] border border-[#1054AE]/35 flex items-center gap-2 text-xs">
+                <Layers className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                <span className="font-bold text-[#F2F7FF]">Next Color-Up:</span>
+                <span className="text-[#F2F7FF] font-medium truncate">
+                  {nextColorUp.color_up ? `${nextColorUp.color_up} Chips` : nextColorUp.label}
+                </span>
+                <span className="ml-auto flex-shrink-0 font-bold text-[#F2F7FF]">
+                  {nextColorUp.minutes_until === 0 ? 'Now' : `In ${nextColorUp.minutes_until} Min`}
+                </span>
+              </div>
+            )}
+
+            <div className={styles.clockActions}>
+              {canToggleClock && (
+                <SatinButton
+                  variant={isClockRunning ? 'danger' : 'primary'}
+                  type="button"
                   disabled={!!floorControlBusy}
-                  aria-label={isClockRunning ? 'Pause Clock' : 'Resume Clock'}
-                  className="min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold text-white flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-50"
+                  onClick={() => handleClockPauseResume()}
+                  title={isClockNotStarted ? 'Start Clock' : isClockRunning ? 'Pause Clock' : 'Resume Clock'}
+                  aria-label={isClockRunning ? 'Pause Tournament Clock' : isClockPaused ? 'Resume Tournament Clock' : 'Start Tournament Clock'}
+                  className="min-h-[44px] px-3 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50"
                 >
                   {floorControlBusy === 'clock'
                     ? <Loader2 className="w-4 h-4 animate-spin" />
                     : isClockRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                  {isClockRunning ? 'Pause Clock' : 'Resume Clock'}
+                  {isClockRunning ? 'Pause Clock' : isClockPaused ? 'Resume Clock' : 'Start Clock'}
                 </SatinButton>
+              )}
+              <SatinButton variant="secondary"
+                type="button"
+                onClick={() => navigateTo('clock')}
+                className="min-h-[44px] px-3 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-2 active:opacity-90"
+              >
+                <Monitor className="w-4 h-4" />
+                Open Clock
+              </SatinButton>
+              <SatinButton variant="secondary"
+                type="button"
+                onClick={handleAnnounceBlinds}
+                className="min-h-[44px] px-3 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#1E3A5F]"
+              >
+                <Volume2 className="w-4 h-4" />
+                Announce Blinds
+              </SatinButton>
+            </div>
+          </SatinPanel>
+          <SatinPanel className={styles.pad}>
+            <div className={styles.between}>
+              <h2>Floor Controls</h2>
+              <small>{roomTables?.assigned_count ?? tables.length} Tables · {stats.players_seated ?? 0} Seated</small>
+            </div>
+            <div className={styles.two}>
+              {tournament.status === 'scheduled' && (
+                <SatinButton variant="primary" onClick={openRegistration} disabled={lifecycleBusy}
+                  className="w-full h-12 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
+                  {lifecycleBusy ? <Loader2 className="w-5 h-5 animate-spin" /> : <DoorOpen className="w-5 h-5" />}
+                  Open Registration
+                </SatinButton>
+              )}
+
+              {['registration', 'registering'].includes(tournament.status) && (
+                <SatinButton variant="primary" onClick={startTournament} disabled={lifecycleBusy}
+                  className="w-full h-12 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
+                  {lifecycleBusy ? <Loader2 className="w-5 h-5 animate-spin" /> : <Play className="w-5 h-5" />}
+                  Start Tournament
+                </SatinButton>
+              )}
+              {canToggleClock && <>
                 <SatinButton variant={alerts.on_break ? 'primary' : 'secondary'}
                   onClick={handleBreakToggle}
                   disabled={!!floorControlBusy}
@@ -1180,89 +1244,109 @@ export default function TDControlCenter() {
                   {floorControlBusy === 'h4h' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Hand className="w-4 h-4" />}
                   {alerts.hand_for_hand ? 'End H4H' : 'Hand-For-Hand'}
                 </SatinButton>
-                <SatinButton variant="primary"
+                <SatinButton variant="secondary"
                   onClick={() => setConfirmFinalTable(true)}
-                  disabled={!!floorControlBusy || tournament.status === 'final_table' || (stats.players_remaining || 0) > 10}
-                  className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-40 ${tournament.status === 'final_table'
+                  disabled={!!floorControlBusy || tournament.status === 'final_table' || alerts.final_table || (stats.players_remaining || 0) > 10}
+                  className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-40 ${(tournament.status === 'final_table' || alerts.final_table)
                     ? 'text-white'
                     : 'text-[#F2F7FF] border border-[#1054AE]/40'
                     }`}
                 >
                   {floorControlBusy === 'final_table' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Star className="w-4 h-4" />}
-                  {tournament.status === 'final_table' ? 'Final Table Live' : 'Final Table'}
+                  {(tournament.status === 'final_table' || alerts.final_table) ? 'Final Table Live' : 'Final Table'}
                 </SatinButton>
-                <SatinButton variant="primary"
-                  onClick={() => setPushModal(true)}
-                  disabled={!!floorControlBusy}
-                  className="min-h-[44px] px-3 py-2 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 active:bg-[#0C55C0]/30 disabled:opacity-50"
-                >
-                  <Bell className="w-4 h-4" />
-                  Push Alert
-                </SatinButton>
-              </div>
+              </>}
+              <SatinButton variant="primary" title="Push Alert To Players" onClick={() => setPushModal(true)}>
+                <Bell size={17} />Push Alert
+              </SatinButton>
+              {open && <SatinButton onClick={() => setTask({ mode: 'assign' })}><LayoutGrid size={17}/>Assign Tables</SatinButton>}
+              <SatinButton onClick={() => navigateTo('tables')}><LayoutGrid size={17}/>Seat Draw &amp; Balance</SatinButton>
             </div>
+          </SatinPanel>
+        </div>
+        <div className={styles.quick}>
+          <PhotoKey title="Add Player" detail="Entry & Re-Entry" art="commander-waitlist-desk" onClick={() => navigateTo('register')} />
+          <PhotoKey title="Move Player" detail="Assign A Seat" art="players" disabled={!open} onClick={() => setTask({mode: 'move'})} />
+          <PhotoKey title="Break Table" detail="Review Seat Moves" art="commander-tables" disabled={!open} onClick={() => setTask({mode: 'break'})} />
+          <PhotoKey title="Print Receipt" detail="Find A Ticket" art="cashier" onClick={() => setTask({mode: 'print'})} />
+        </div>
+        {task && tournament && <FloorDesk key={tournamentId} tournament={tournament} task={task} Sheet={task.mode === 'assign' ? AssignTablesDialog : undefined}
+          onClose={() => setTask(null)} onChange={() => Promise.all([fetchFloor(), fetchTables()])} />}
+        {/* ===== ALERT BANNER ===== */}
+        {(alerts.seat_conflicts?.length > 0 || alerts.imbalanced || alerts.can_break_table || stats.late_reg_open) && (
+          <div className="px-4 py-2 space-y-2">
+            {/* Seat conflicts outrank every other alert: two players are sitting
+                in one chair right now and the floor has to move one of them. */}
+            {alerts.seat_conflicts?.length > 0 && (
+              <SatinButton variant="danger" onClick={() => navigateTo('tables')}
+                className="w-full flex items-start gap-3 px-4 py-3 border-2 border-[#EF4444]/50 rounded-xl active:bg-[#EF4444]/25">
+                <AlertTriangle className="w-5 h-5 text-[#EF4444] flex-shrink-0 mt-0.5" />
+                <div className="flex-1 min-w-0 text-left">
+                  {alerts.seat_conflicts.slice(0, 3).map((c, i) => (
+                    <span key={`${c.table_number}-${c.seat_number}-${i}`} className="block text-[#EF4444] text-sm font-bold">
+                      Seat Conflict: Table {c.table_number} Seat {c.seat_number} Has {c.players?.length || 2} Players
+                    </span>
+                  ))}
+                  {alerts.seat_conflicts.length > 3 && (
+                    <span className="block text-[#EF4444] text-xs font-medium mt-0.5">
+                      And {alerts.seat_conflicts.length - 3} More
+                    </span>
+                  )}
+                </div>
+                <ChevronRight className="w-4 h-4 text-[#EF4444] flex-shrink-0 mt-0.5" />
+              </SatinButton>
+            )}
+            {alerts.imbalanced && (
+              <SatinButton variant="danger" onClick={() => navigateTo('tables')}
+                className="w-full flex items-center gap-3 px-4 py-3 border border-[#EF4444]/30 rounded-xl">
+                <AlertTriangle className="w-5 h-5 text-[#EF4444] flex-shrink-0" />
+                <span className="text-[#EF4444] text-sm font-medium flex-1 text-left">Tables Are Imbalanced</span>
+                <ChevronRight className="w-4 h-4 text-[#EF4444]" />
+              </SatinButton>
+            )}
+            {alerts.can_break_table && (
+              <SatinButton variant="primary" onClick={() => navigateTo('tables')}
+                className="w-full flex items-center gap-3 px-4 py-3 border border-[#1054AE]/30 rounded-xl">
+                <LayoutGrid className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
+                <span className="text-[#F2F7FF] text-sm font-medium flex-1 text-left">A Table Can Be Broken</span>
+                <ChevronRight className="w-4 h-4 text-[#F2F7FF]" />
+              </SatinButton>
+            )}
+            {stats.late_reg_open && (
+              <div className="flex items-center gap-3 px-4 py-3 bg-[#0C55C0]/10 border border-[#1054AE]/30 rounded-xl">
+                <UserPlus className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
+                <span className="text-[#F2F7FF] text-sm font-medium">
+                  Late Registration Open, {stats.levels_until_late_reg_closes} Level{stats.levels_until_late_reg_closes !== 1 ? 's' : ''} Remaining
+                </span>
+              </div>
+            )}
           </div>
         )}
 
-        {/* ===== GUARANTEE OVERLAY RADAR STRIP ===== */}
-        {overlayRadar && overlayBadge && (
-          <div className="px-4 pt-3">
-            <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2 min-w-0">
-                  <TrendingUp className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
-                  <span className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">
-                    Guarantee Overlay Radar
-                  </span>
-                </div>
-                <span className={`px-2.5 py-1 rounded-full text-xs font-bold border ${overlayBadge.badgeClass}`}>
-                  {overlayBadge.label}
+        {/* ===== ALTERNATES WAITING ===== */}
+        {stats.players_alternate > 0 && (
+          <div className="min-w-0">
+            <SatinButton variant="primary" onClick={() => router.push(`/commander/td/${tournamentId}/players?tab=alternate`)}
+              className="w-full flex items-center gap-3 px-4 py-3 border border-[#1054AE]/30 rounded-xl active:bg-[#1054AE]/20">
+              <UserPlus className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
+              <div className="flex-1 min-w-0 text-left">
+                <span className="block text-[#F2F7FF] text-sm font-medium">
+                  {stats.players_alternate} Alternate{stats.players_alternate !== 1 ? 's' : ''} Waiting
                 </span>
+                {alternates?.[0] && (
+                  <span className="block text-[#BDD0E2] text-xs truncate">
+                    Next Up: {alternates[0].player_name}
+                  </span>
+                )}
               </div>
-              <div className="w-full h-2 rounded-full bg-[#132A42] overflow-hidden">
-                <div
-                  className="h-full rounded-full transition-all duration-300"
-                  style={{
-                    width: `${Math.min(100, Math.max(0, Number(overlayRadar.coveragePercent) || 0))}%`,
-                    backgroundColor: overlayBadge.barColor
-                  }}
-                />
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                <div className="bg-[#040D18] rounded-lg px-2.5 py-1.5 border border-[#132A42]">
-                  <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Coverage</p>
-                  <p className="font-bold text-[#F2F7FF] tabular-nums">
-                    {Math.round(Number(overlayRadar.coveragePercent) || 0)}% Of {formatMoney(guaranteedPoolAmount)}
-                  </p>
-                </div>
-                <div className="bg-[#040D18] rounded-lg px-2.5 py-1.5 border border-[#132A42]">
-                  <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Current Overlay</p>
-                  <p className={`font-bold tabular-nums ${overlayRadar.overlayAmount > 0 ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
-                    {overlayRadar.overlayAmount > 0 ? formatMoney(overlayRadar.overlayAmount) : 'Covered'}
-                  </p>
-                </div>
-                <div className="bg-[#040D18] rounded-lg px-2.5 py-1.5 border border-[#132A42]">
-                  <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Entries Needed</p>
-                  <p className="font-bold text-[#F2F7FF] tabular-nums">
-                    {overlayRadar.entriesNeededToCover > 0
-                      ? `${Number(overlayRadar.entriesNeededToCover).toLocaleString()} More`
-                      : '0 Needed'}
-                  </p>
-                </div>
-                <div className="bg-[#040D18] rounded-lg px-2.5 py-1.5 border border-[#132A42]">
-                  <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Projected Pool</p>
-                  <p className="font-bold text-[#F2F7FF] tabular-nums">
-                    {formatMoney(Math.round(Number(overlayRadar.projectedFinalPrizePool) || 0))}
-                  </p>
-                </div>
-              </div>
-            </div>
+              <ChevronRight className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+            </SatinButton>
           </div>
         )}
 
         {/* ===== SYNCHRONIZED HAND-FOR-HAND TABLE TRACKER ===== */}
         {h4hActive && (
-          <div className="px-4 pt-3">
+          <div className="min-w-0">
             <div className="bg-[#0A1829] border-2 border-[#1054AE]/50 rounded-xl p-4 space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2">
@@ -1350,305 +1434,39 @@ export default function TDControlCenter() {
           </div>
         )}
 
-        {/* ===== TABLE SETUP BANNER =====
-            Fewer than two commander_tables rows carrying this tournament_id
-            means tournamentAutoBreak.js returns null on every call and the
-            seat draw has to invent table numbers. Neither failure surfaces
-            anywhere, so the room can run all night without a table ever
-            breaking. Say so, and fix it in one tap. */}
-        {tableSetup && tableSetup.assigned_count < 2 && (
-          <div className="px-4 pt-3">
-            <div className="bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl p-4">
-              <div className="flex items-start gap-3">
-                <LayoutGrid className="w-5 h-5 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
-                <div className="flex-1 min-w-0">
-                  <p className="text-[#F2F7FF] text-sm font-bold">
-                    {tableSetup.assigned_count === 0 ? 'No Tables Assigned' : 'Only One Table Assigned'}
-                  </p>
-                  <p className="text-[#BDD0E2] text-xs mt-1">
-                    Assign Tables To Enable The Seat Draw And Automatic Table Breaking.
-                    {tableSetup.available_count > 0
-                      ? ` ${tableSetup.available_count} Table${tableSetup.available_count === 1 ? '' : 's'} Free Right Now.`
-                      : ' No Free Tables In The Room Right Now.'}
-                  </p>
-                </div>
-              </div>
-              <div className="flex gap-2 mt-3">
-                <SatinButton variant="primary"
-                  onClick={() => {
-                    const suggested = tournament.max_entries
-                      ? Math.max(2, Math.ceil(Number(tournament.max_entries) / 9))
-                      : 4;
-                    setAssignCount(String(Math.max(2, suggested - (tableSetup.assigned_count || 0))));
-                    setAssignModal(true);
-                  }}
-                  className="flex-1 h-11 rounded-xl text-white text-sm font-bold active:opacity-90"
-                >
-                  Assign Tables
-                </SatinButton>
-                <SatinButton variant="secondary"
-                  onClick={() => router.push('/commander/table-assignments')}
-                  className="flex-1 h-11 rounded-xl text-[#F2F7FF] text-sm font-bold active:bg-[#1B3753]"
-                >
-                  Table Assignments
-                </SatinButton>
-              </div>
-            </div>
+        {open && roomTables?.assigned_count === 0 && <SatinPanel className={styles.pad}>
+          <div className={styles.between}><b>No Tables Assigned</b>
+            <SatinButton onClick={() => router.push('/commander/table-assignments')}>Table Assignments</SatinButton></div>
+        </SatinPanel>}
+        <SatinPanel className={styles.pad}>
+          <div className={styles.between}>
+            <h2>Table Map</h2>
+            <SatinButton onClick={() => navigateTo('tables')}>Manage Tables <ChevronRight size={16}/></SatinButton>
           </div>
-        )}
-
-        {/* ===== TOURNAMENT LIFECYCLE =====
-            Open the doors, start the event, cancel it. Ported from the retired
-            /commander/tournaments/[id] screen. Only rendered while there is an
-            action to take, so a running event does not carry a dead panel. */}
-        {!['completed', 'cancelled'].includes(tournament.status) && (
-          <div className="px-4 pt-3">
-            <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-3">
-              <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Tournament Status</h3>
-
-              {tournament.status === 'scheduled' && (
-                <SatinButton variant="primary" onClick={openRegistration} disabled={lifecycleBusy}
-                  className="w-full h-12 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
-                  {lifecycleBusy ? <Loader2 className="w-5 h-5 animate-spin" /> : <DoorOpen className="w-5 h-5" />}
-                  Open Registration
-                </SatinButton>
-              )}
-
-              {['registration', 'registering'].includes(tournament.status) && (
-                <SatinButton variant="primary" onClick={startTournament} disabled={lifecycleBusy}
-                  className="w-full h-12 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
-                  {lifecycleBusy ? <Loader2 className="w-5 h-5 animate-spin" /> : <Play className="w-5 h-5" />}
-                  Start Tournament
-                </SatinButton>
-              )}
-
-              {!['completed', 'cancelled'].includes(tournament.status) && (
-                !confirmCancel ? (
-                  <SatinButton variant="secondary" onClick={() => setConfirmCancel(true)} disabled={lifecycleBusy}
-                    className="w-full h-11 rounded-xl text-[#BDD0E2] text-sm font-medium flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
-                    <Ban className="w-4 h-4" /> Cancel Tournament
-                  </SatinButton>
-                ) : (
-                  <div className="space-y-2">
-                    <p className="text-xs text-[#F2F7FF]">
-                      Cancel {tournament.name}? The Event Is Marked Cancelled And Ended. {['scheduled', 'registration', 'registering'].includes(tournament.status) ? 'Every Buy-In Is Voided In The Drawer As A Refund.' : 'Play Has Started, So Buy-Ins Are Not Refunded Automatically.'}
-                    </p>
-                    <div className="flex gap-2">
-                      <SatinButton variant="secondary" onClick={() => setConfirmCancel(false)} disabled={lifecycleBusy}
-                        className="flex-1 h-12 rounded-xl text-[#F2F7FF] text-sm font-bold active:bg-[#1B3753] disabled:opacity-50">
-                        Keep It
-                      </SatinButton>
-                      <SatinButton variant="danger" onClick={cancelTournament} disabled={lifecycleBusy}
-                        className="flex-1 h-12 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
-                        {lifecycleBusy ? <Loader2 className="w-5 h-5 animate-spin" /> : <Ban className="w-5 h-5" />}
-                        Yes, Cancel
-                      </SatinButton>
-                    </div>
-                  </div>
-                )
-              )}
-            </div>
+          <div className={styles.tableStrip}>
+            {tables.map(t => <SatinButton key={t.table_number} variant={t.color === 'red' ? 'danger' : 'secondary'}
+              onClick={() => navigateTo('tables?table=' + t.table_number)}>
+              <span>Table {t.table_number}</span><b>{t.player_count} / {t.max_seats}</b>
+            </SatinButton>)}
+            {roomTables?.assigned_tables?.filter(t => !t.player_count && !tables.some(x => x.table_number === t.table_number))
+              .map(t => <SatinButton key={t.table_number} onClick={() => setTask({ mode: 'move', destination: t.table_number })}>
+                Table {t.table_number}<small>Empty</small>
+              </SatinButton>)}
+            {!tables.length && !roomTables?.assigned_count && <small>No Seated Players</small>}
           </div>
-        )}
-
-        {/* ===== ALERT BANNER ===== */}
-        {(alerts.seat_conflicts?.length > 0 || alerts.imbalanced || alerts.can_break_table || stats.late_reg_open) && (
-          <div className="px-4 py-2 space-y-2">
-            {/* Seat conflicts outrank every other alert: two players are sitting
-                in one chair right now and the floor has to move one of them. */}
-            {alerts.seat_conflicts?.length > 0 && (
-              <SatinButton variant="danger" onClick={() => navigateTo('tables')}
-                className="w-full flex items-start gap-3 px-4 py-3 border-2 border-[#EF4444]/50 rounded-xl active:bg-[#EF4444]/25">
-                <AlertTriangle className="w-5 h-5 text-[#EF4444] flex-shrink-0 mt-0.5" />
-                <div className="flex-1 min-w-0 text-left">
-                  {alerts.seat_conflicts.slice(0, 3).map((c, i) => (
-                    <span key={`${c.table_number}-${c.seat_number}-${i}`} className="block text-[#EF4444] text-sm font-bold">
-                      Seat Conflict: Table {c.table_number} Seat {c.seat_number} Has {c.players?.length || 2} Players
-                    </span>
-                  ))}
-                  {alerts.seat_conflicts.length > 3 && (
-                    <span className="block text-[#EF4444] text-xs font-medium mt-0.5">
-                      And {alerts.seat_conflicts.length - 3} More
-                    </span>
-                  )}
-                </div>
-                <ChevronRight className="w-4 h-4 text-[#EF4444] flex-shrink-0 mt-0.5" />
-              </SatinButton>
-            )}
-            {alerts.imbalanced && (
-              <SatinButton variant="danger" onClick={() => navigateTo('tables')}
-                className="w-full flex items-center gap-3 px-4 py-3 border border-[#EF4444]/30 rounded-xl">
-                <AlertTriangle className="w-5 h-5 text-[#EF4444] flex-shrink-0" />
-                <span className="text-[#EF4444] text-sm font-medium flex-1 text-left">Tables Are Imbalanced</span>
-                <ChevronRight className="w-4 h-4 text-[#EF4444]" />
-              </SatinButton>
-            )}
-            {alerts.can_break_table && (
-              <SatinButton variant="primary" onClick={() => navigateTo('tables')}
-                className="w-full flex items-center gap-3 px-4 py-3 border border-[#1054AE]/30 rounded-xl">
-                <LayoutGrid className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
-                <span className="text-[#F2F7FF] text-sm font-medium flex-1 text-left">A Table Can Be Broken</span>
-                <ChevronRight className="w-4 h-4 text-[#F2F7FF]" />
-              </SatinButton>
-            )}
-            {stats.late_reg_open && (
-              <div className="flex items-center gap-3 px-4 py-3 bg-[#0C55C0]/10 border border-[#1054AE]/30 rounded-xl">
-                <UserPlus className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
-                <span className="text-[#F2F7FF] text-sm font-medium">
-                  Late Registration Open, {stats.levels_until_late_reg_closes} Level{stats.levels_until_late_reg_closes !== 1 ? 's' : ''} Remaining
-                </span>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* ===== ALTERNATES WAITING ===== */}
-        {stats.players_alternate > 0 && (
-          <div className="px-4 py-2">
-            <SatinButton variant="primary" onClick={() => router.push(`/commander/td/${tournamentId}/players?tab=alternate`)}
-              className="w-full flex items-center gap-3 px-4 py-3 border border-[#1054AE]/30 rounded-xl active:bg-[#1054AE]/20">
-              <UserPlus className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
-              <div className="flex-1 min-w-0 text-left">
-                <span className="block text-[#F2F7FF] text-sm font-medium">
-                  {stats.players_alternate} Alternate{stats.players_alternate !== 1 ? 's' : ''} Waiting
-                </span>
-                {alternates?.[0] && (
-                  <span className="block text-[#BDD0E2] text-xs truncate">
-                    Next Up: {alternates[0].player_name}
-                  </span>
-                )}
-              </div>
-              <ChevronRight className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
-            </SatinButton>
-          </div>
-        )}
-
-        {/* ===== LIVE CLOCK BAR, BBA, NEXT COLOR-UP & PA ANNOUNCE ===== */}
-        <div className="px-4 py-3 space-y-2">
-          <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-4 shadow-lg space-y-3">
-            <div className="flex items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => navigateTo('clock')}
-                className="flex-1 min-w-0 text-left flex items-center justify-between gap-3 active:opacity-85"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center flex-wrap gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
-                      {currentBlindRow?.is_break
-                        ? (currentBlindRow.label || 'Scheduled Break')
-                        : `Level ${displayLevel}`}
-                    </span>
-                    {isBba && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF]">
-                        BBA
-                      </span>
-                    )}
-                    {isClockPaused && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#DC2626]/20 border border-[#EF4444]/50 text-[#F2F7FF]">
-                        {pausedElapsedSeconds > 0 ? `PAUSED ${formatClock(pausedElapsedSeconds)}` : 'PAUSED'}
-                      </span>
-                    )}
-                    {isClockPaused && clock?.clock_state?.pause_reason && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">
-                        {clock.clock_state.pause_reason}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-base font-bold text-[#F2F7FF] truncate mt-0.5">
-                    {currentBlindRow && !currentBlindRow.is_break
-                      ? `${Number(currentBlindRow.small_blind || 0).toLocaleString()} / ${Number(currentBlindRow.big_blind || 0).toLocaleString()}${Number(currentBlindRow.ante || 0) > 0 ? ` (${Number(currentBlindRow.ante).toLocaleString()} ${isBba ? 'BBA' : 'Ante'})` : ''}`
-                      : (currentBlindRow?.is_break ? 'Players On Break' : 'Tournament Clock')}
-                  </p>
-                  <p className="text-xs text-[#9FB3C8] mt-0.5">Tap To Open Fullscreen Clock Control</p>
-                </div>
-                <div className="text-right flex-shrink-0">
-                  <p className="text-2xl font-bold font-mono tabular-nums text-[#F2F7FF] leading-none">
-                    {formatClock(liveClockSeconds)}
-                  </p>
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#9FB3C8] mt-1">
-                    {clock?.clock_state?.status === 'running'
-                      ? 'Running'
-                      : clock?.clock_state?.status === 'paused'
-                        ? 'Paused'
-                        : 'Ready'}
-                  </p>
-                </div>
-              </button>
-            </div>
-
-            {nextColorUp && (
-              <div className="px-3 py-2 rounded-lg bg-[#132240] border border-[#1054AE]/35 flex items-center gap-2 text-xs">
-                <Layers className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
-                <span className="font-bold text-[#F2F7FF]">Next Color-Up:</span>
-                <span className="text-[#F2F7FF] font-medium truncate">
-                  {nextColorUp.color_up ? `${nextColorUp.color_up} Chips` : nextColorUp.label}
-                </span>
-                <span className="ml-auto flex-shrink-0 font-bold text-[#F2F7FF]">
-                  {nextColorUp.minutes_until === 0 ? 'Now' : `In ${nextColorUp.minutes_until} Min`}
-                </span>
-              </div>
-            )}
-
-            <div className={`grid gap-2 ${canToggleClock ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2'}`}>
-              {canToggleClock && (
-                <SatinButton
-                  variant={isClockRunning ? 'danger' : 'primary'}
-                  type="button"
-                  disabled={!!floorControlBusy}
-                  onClick={() => handleClockPauseResume()}
-                  aria-label={isClockRunning ? 'Pause Tournament Clock' : isClockPaused ? 'Resume Tournament Clock' : 'Start Tournament Clock'}
-                  className="min-h-[44px] px-3 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50"
-                >
-                  {floorControlBusy === 'clock'
-                    ? <Loader2 className="w-4 h-4 animate-spin" />
-                    : isClockRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                  {isClockRunning ? 'Pause Clock' : isClockPaused ? 'Resume Clock' : 'Start Clock'}
-                </SatinButton>
-              )}
-              <SatinButton variant="primary"
-                type="button"
-                onClick={() => navigateTo('clock')}
-                className="min-h-[44px] px-3 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-2 active:opacity-90"
-              >
-                <Monitor className="w-4 h-4" />
-                Open Clock
-              </SatinButton>
-              <SatinButton variant="primary"
-                type="button"
-                onClick={handleAnnounceBlinds}
-                className="min-h-[44px] px-3 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#1E3A5F]"
-              >
-                <Volume2 className="w-4 h-4" />
-                Announce Blinds
-              </SatinButton>
-            </div>
-          </div>
+        </SatinPanel>
+        <div className={styles.tools}>
+          <SatinButton onClick={() => navigateTo('chips')}><Coins size={18}/>Chip Counts</SatinButton>
+          <SatinButton onClick={() => navigateTo('color-up')}><Layers size={18}/>Color Up</SatinButton>
+          <SatinButton onClick={() => navigateTo('dealers')}><ArrowRightLeft size={18}/>Dealer Rotation</SatinButton>
+          <SatinButton onClick={() => router.push(`/commander/tournaments/${tournamentId}/settings`)}><Settings size={18}/>Event Settings</SatinButton>
         </div>
-
-        {/* ===== ADD PLAYER / REGISTER ===== */}
-        <div className="px-4 pb-1">
-          <SatinButton variant="secondary" onClick={() => navigateTo('register')}
-            className="w-full border border-[#445E77] rounded-xl p-4 flex items-center justify-between active:bg-[#132A42] transition-colors">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-[#0C55C0]/20 flex items-center justify-center">
-                <UserPlus className="w-5 h-5 text-[#F2F7FF]" />
-              </div>
-              <div className="flex flex-col items-start">
-                <span className="text-white font-semibold text-base">Add Player</span>
-                <span className="text-[#BDD0E2] text-xs">Register An Entrant Or Re-Entry</span>
-              </div>
-            </div>
-            <ChevronRight className="w-5 h-5 text-[#BDD0E2]" />
-          </SatinButton>
-        </div>
-
         {/* ===== FINAL RESULTS =====
             Only surfaces once the event is actually near its end. Deliberately
             a button and not a bottom-nav item: a seventh nav entry shrinks
             every target below the 44px minimum at 375px. */}
         {['final_table', 'completed', 'hand_for_hand'].includes(tournament.status) && (
-          <div className="px-4 pt-2">
+          <div className="min-w-0">
             <SatinButton variant="primary" onClick={() => navigateTo('results')}
               className="w-full border border-[#1054AE]/30 rounded-xl p-4 flex items-center justify-between active:bg-[#1054AE]/20 transition-colors">
               <div className="flex items-center gap-3">
@@ -1676,7 +1494,7 @@ export default function TDControlCenter() {
             Resume wins when anything is bagged, because a half-bagged field
             still has to be brought back before it can be closed again. */}
         {tournament.is_multi_day && !['completed', 'cancelled'].includes(tournament.status) && (
-          <div className="px-4 pt-2">
+          <div className="min-w-0">
             {stats.players_bagged > 0 ? (
               <SatinButton variant="primary" onClick={() => setMultiDayAction('resume')}
                 className="w-full border border-[#1054AE]/30 rounded-xl p-4 flex items-center justify-between active:bg-[#1054AE]/20 transition-colors">
@@ -1724,66 +1542,61 @@ export default function TDControlCenter() {
           </div>
         )}
 
-        {/* ===== BREAK TOOLS: CHIP COUNTS + COLOR UP =====
-            Deliberately buttons and not bottom-nav items. The nav already
-            carries six entries and a seventh shrinks every target below the
-            44px minimum at 375px. */}
-        <div className="px-4 pt-2 grid grid-cols-2 gap-2">
-          <SatinButton variant="secondary" onClick={() => navigateTo('chips')}
-            className="border border-[#445E77] rounded-xl p-4 flex flex-col items-start gap-2 active:bg-[#132A42] transition-colors">
-            <div className="w-10 h-10 rounded-full bg-[#1054AE]/20 flex items-center justify-center">
-              <Coins className="w-5 h-5 text-[#F2F7FF]" />
+        {/* ===== GUARANTEE OVERLAY RADAR STRIP ===== */}
+        {overlayRadar && overlayBadge && (
+          <div className="min-w-0">
+            <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 min-w-0">
+                  <TrendingUp className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                  <span className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">
+                    Guarantee Overlay Radar
+                  </span>
+                </div>
+                <span className={`px-2.5 py-1 rounded-full text-xs font-bold border ${overlayBadge.badgeClass}`}>
+                  {overlayBadge.label}
+                </span>
+              </div>
+              <div className="w-full h-2 rounded-full bg-[#132A42] overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${Math.min(100, Math.max(0, Number(overlayRadar.coveragePercent) || 0))}%`,
+                    backgroundColor: overlayBadge.barColor
+                  }}
+                />
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div className="bg-[#040D18] rounded-lg px-2.5 py-1.5 border border-[#132A42]">
+                  <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Coverage</p>
+                  <p className="font-bold text-[#F2F7FF] tabular-nums">
+                    {Math.round(Number(overlayRadar.coveragePercent) || 0)}% Of {formatMoney(guaranteedPoolAmount)}
+                  </p>
+                </div>
+                <div className="bg-[#040D18] rounded-lg px-2.5 py-1.5 border border-[#132A42]">
+                  <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Current Overlay</p>
+                  <p className={`font-bold tabular-nums ${overlayRadar.overlayAmount > 0 ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
+                    {overlayRadar.overlayAmount > 0 ? formatMoney(overlayRadar.overlayAmount) : 'Covered'}
+                  </p>
+                </div>
+                <div className="bg-[#040D18] rounded-lg px-2.5 py-1.5 border border-[#132A42]">
+                  <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Entries Needed</p>
+                  <p className="font-bold text-[#F2F7FF] tabular-nums">
+                    {overlayRadar.entriesNeededToCover > 0
+                      ? `${Number(overlayRadar.entriesNeededToCover).toLocaleString()} More`
+                      : '0 Needed'}
+                  </p>
+                </div>
+                <div className="bg-[#040D18] rounded-lg px-2.5 py-1.5 border border-[#132A42]">
+                  <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Projected Pool</p>
+                  <p className="font-bold text-[#F2F7FF] tabular-nums">
+                    {formatMoney(Math.round(Number(overlayRadar.projectedFinalPrizePool) || 0))}
+                  </p>
+                </div>
+              </div>
             </div>
-            <span className="text-white font-semibold text-sm">Chip Counts</span>
-            <span className="text-[#BDD0E2] text-xs text-left">Enter Stacks At The Break</span>
-          </SatinButton>
-          <SatinButton variant="secondary" onClick={() => navigateTo('color-up')}
-            className="border border-[#445E77] rounded-xl p-4 flex flex-col items-start gap-2 active:bg-[#132A42] transition-colors">
-            <div className="w-10 h-10 rounded-full bg-[#0C55C0]/20 flex items-center justify-center">
-              <Layers className="w-5 h-5 text-[#F2F7FF]" />
-            </div>
-            <span className="text-white font-semibold text-sm">Color Up</span>
-            <span className="text-[#BDD0E2] text-xs text-left">Race Off A Denomination</span>
-          </SatinButton>
-          <SatinButton variant="secondary" onClick={() => navigateTo('dealers')}
-            className="border border-[#445E77] rounded-xl p-4 flex flex-col items-start gap-2 active:bg-[#132A42] transition-colors">
-            <div className="w-10 h-10 rounded-full bg-[#1054AE]/20 flex items-center justify-center">
-              <ArrowRightLeft className="w-5 h-5 text-[#F2F7FF]" />
-            </div>
-            <span className="text-white font-semibold text-sm">Dealer Rotation</span>
-            <span className="text-[#BDD0E2] text-xs text-left">Who Is Down, For How Long, Who Is Next</span>
-          </SatinButton>
-          {/* The structure / configuration / payout editor. It is deliberately
-              NOT part of the td console (it is a long-form desk screen, not a
-              floor tablet screen), but it was only reachable from the retired
-              /commander/tournaments/[id] page and from the selector, so the TD
-              had no way to reach it from the console. */}
-          <SatinButton variant="secondary" onClick={() => router.push(`/commander/tournaments/${tournamentId}/settings`)}
-            className="border border-[#445E77] rounded-xl p-4 flex flex-col items-start gap-2 active:bg-[#132A42] transition-colors">
-            <div className="w-10 h-10 rounded-full bg-[#BDD0E2]/20 flex items-center justify-center">
-              <Settings className="w-5 h-5 text-[#BDD0E2]" />
-            </div>
-            <span className="text-white font-semibold text-sm">Event Settings</span>
-            <span className="text-[#BDD0E2] text-xs text-left">Blind Structure, Prices, Payout Table</span>
-          </SatinButton>
-        </div>
-
-        {/* ===== STATS GRID ===== */}
-        <div className="px-4 py-2">
-          <div className="grid grid-cols-3 gap-2">
-            <StatCard icon={Users} label="Remaining" value={stats.players_remaining} color="#F2F7FF" />
-            <StatCard icon={Trophy} label="Entries" value={stats.total_entries} color="#F2F7FF" />
-            <StatCard icon={DollarSign} label="Prize Pool" value={formatMoney(stats.prize_pool)} color="#F2F7FF" />
-            <StatCard icon={RefreshCw} label="Rebuys" value={stats.total_rebuys} color="#BDD0E2" />
-            <StatCard icon={Star} label="Add-Ons" value={stats.total_addons} color="#BDD0E2" />
-            <StatCard icon={DollarSign} label="Avg Stack" value={formatChips(stats.average_stack)} color="#BDD0E2" />
-            {/* Bagged players are inside Remaining above. This breaks out how
-                many of them are in a bag rather than in a chair. */}
-            {stats.players_bagged > 0 && (
-              <StatCard icon={Package} label="Bagged" value={stats.players_bagged} color="#F2F7FF" />
-            )}
           </div>
-        </div>
+        )}
 
         {/* ===== CHIP LEADER & PAYOUTS ===== */}
         {(chipLeader || tournament.paying_places || tournament.actual_prizepool) && (
@@ -1810,43 +1623,9 @@ export default function TDControlCenter() {
           </div>
         )}
 
-        {/* ===== TABLES OVERVIEW (compact) ===== */}
-        <div className="px-4 py-2">
-          <div className="flex items-center justify-between mb-2">
-            <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider">
-              Tables ({stats.tables_active})
-            </h2>
-            <button onClick={() => navigateTo('tables')}
-              className="text-xs text-[#F2F7FF] font-medium flex items-center gap-1">
-              View All <ChevronRight className="w-3 h-3" />
-            </button>
-          </div>
-          <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-hide">
-            {tables.map(table => (
-              <SatinButton variant={table.color === 'red' ? 'danger' : 'primary'} key={table.table_number}
-                onClick={() => navigateTo('tables')}
-                className={`flex-shrink-0 w-20 h-20 rounded-xl border flex flex-col items-center justify-center ${table.color === 'red' ? 'border-[#EF4444]/30' :
-                  table.color === 'yellow' ? 'border-[#1054AE]/30' :
-                    table.color === 'blue' ? 'border-[#1054AE]/30' :
-                      'border-[#445E77]'
-                  }`}
-              >
-                <span className="text-xs text-[#BDD0E2]">Table</span>
-                <span className="text-lg font-bold text-white">{table.table_number}</span>
-                <span className={`text-xs font-medium ${table.color === 'red' ? 'text-[#EF4444]' :
-                  table.color === 'yellow' ? 'text-[#F2F7FF]' :
-                    'text-[#BDD0E2]'
-                  }`}>
-                  {table.player_count}/{table.max_seats}
-                </span>
-              </SatinButton>
-            ))}
-          </div>
-        </div>
-
         {/* ===== RECENT ELIMINATIONS ===== */}
         {floor.eliminated && floor.eliminated.length > 0 && (
-          <div className="px-4 py-2">
+          <div className="min-w-0">
             <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">
               Recent Eliminations
             </h2>
@@ -1870,6 +1649,59 @@ export default function TDControlCenter() {
           </div>
         )}
 
+        <details className="rounded-xl border border-[#445E77] bg-[#0A1829]">
+          <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold">Shift Handoff</summary>
+          <div className="space-y-3 px-4 pb-4">
+            <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+              <div><dt className="text-[#BDD0E2]">Event</dt><dd className="break-words">{tournament.name}</dd></div>
+              <div><dt className="text-[#BDD0E2]">Day And Flight</dt><dd>Day {tournament.current_day || 1}{tournament.flight_label ? ` · ${tournament.flight_label}` : ''}</dd></div>
+              <div><dt className="text-[#BDD0E2]">Level</dt><dd>{clock?.clock_state?.status === 'not_started' ? 'Awaiting Start' : (currentBlindRow?.is_break || alerts.on_break ? 'Break' : `Level ${displayLevel}`)}</dd></div>
+              <div><dt className="text-[#BDD0E2]">Registration</dt><dd>{stats.late_reg_open ? `Open · ${stats.levels_until_late_reg_closes ?? 0} Levels Remaining` : ['registration', 'registering'].includes(tournament.status) ? 'Open' : 'Closed'}</dd></div>
+            </dl>
+            <div>
+              <p className="text-sm font-semibold">Floor Issues</p>
+              <ul className="mt-1 space-y-1 text-sm text-[#BDD0E2]">
+                {alerts.seat_conflicts.length > 0 && <li><button className="min-h-11 underline" onClick={() => navigateTo('tables')}>{alerts.seat_conflicts.length} Seat {alerts.seat_conflicts.length === 1 ? 'conflict' : 'conflicts'}</button></li>}
+                {alerts.imbalanced && <li>Tables Are Imbalanced</li>}
+                {stats.players_alternate > 0 && <li>{stats.players_alternate} Waiting In Alternates</li>}
+                {h4hActive && !h4hAllComplete && <li>Hand-For-Hand Is Waiting For {Math.max(0, h4hTotalTables - h4hCompletedCount)} Tables</li>}
+                {!alerts.seat_conflicts.length && !alerts.imbalanced && !stats.players_alternate && (!h4hActive || h4hAllComplete) && <li>No Active Floor Alerts</li>}
+              </ul>
+            </div>
+            {floorConfirmedAt && <p className="text-xs text-[#BDD0E2]">Last Confirmed <time dateTime={new Date(floorConfirmedAt).toISOString()}>{new Date(floorConfirmedAt).toLocaleTimeString()}</time></p>}
+          </div>
+        </details>
+
+        {open && <SatinPanel as="details">
+          <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold">Cancel Event</summary>
+          <div className="px-4 pb-4">
+              {!['completed', 'cancelled'].includes(tournament.status) && (
+                !confirmCancel ? (
+                  <SatinButton variant="secondary" onClick={() => setConfirmCancel(true)} disabled={lifecycleBusy}
+                    className="w-full h-11 rounded-xl text-[#BDD0E2] text-sm font-medium flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
+                    <Ban className="w-4 h-4" /> Cancel Tournament
+                  </SatinButton>
+                ) : (
+                  <div className="space-y-2">
+                    <p className="text-xs text-[#F2F7FF]">
+                      Cancel {tournament.name}? The Event Is Marked Cancelled And Ended. {['scheduled', 'registration', 'registering'].includes(tournament.status) ? 'Every Buy-In Is Voided In The Drawer As A Refund.' : 'Play Has Started, So Buy-Ins Are Not Refunded Automatically.'}
+                    </p>
+                    <div className="flex gap-2">
+                      <SatinButton variant="secondary" onClick={() => setConfirmCancel(false)} disabled={lifecycleBusy}
+                        className="flex-1 h-12 rounded-xl text-[#F2F7FF] text-sm font-bold active:bg-[#1B3753] disabled:opacity-50">
+                        Keep It
+                      </SatinButton>
+                      <SatinButton variant="danger" onClick={cancelTournament} disabled={lifecycleBusy}
+                        className="flex-1 h-12 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
+                        {lifecycleBusy ? <Loader2 className="w-5 h-5 animate-spin" /> : <Ban className="w-5 h-5" />}
+                        Yes, Cancel
+                      </SatinButton>
+                    </div>
+                  </div>
+                )
+              )}
+          </div>
+        </SatinPanel>}
         {/* ===== ACTIVITY LOG SHEET =====
             Opened from the header icon row. The floating button that used to
             open it covered the Next Color-Up bar (2026-12-07 QA, B-22). */}
@@ -2004,53 +1836,6 @@ export default function TDControlCenter() {
                   ? <Loader2 className="w-4 h-4 animate-spin" />
                   : (multiDayAction === 'bag' ? <Package className="w-4 h-4" /> : <Play className="w-4 h-4" />)}
                 {multiDayAction === 'bag' ? 'Bag And Tag' : 'Start The Day'}
-              </SatinButton>
-            </div>
-          </SatinDialog>
-        )}
-
-        {/* ===== ASSIGN TABLES MODAL ===== */}
-        {assignModal && (
-          <SatinDialog
-            id="td-control-assign-tables"
-            open
-            onDismiss={() => { if (!assigning) setAssignModal(false); }}
-            disableEscape={assigning}
-            labelledBy="td-assign-tables-title"
-            className="items-end sm:items-center"
-            sheetClassName="w-full max-w-lg p-5 space-y-4"
-          >
-            <h3 id="td-assign-tables-title" className="text-lg font-bold text-white">Assign Tables</h3>
-            <p className="text-[#BDD0E2] text-sm">
-              Reserves Free Tables In Table Number Order For This Tournament.
-              A Table Running A Cash Game Or Another Tournament Is Never Taken.
-            </p>
-            <div>
-              <label htmlFor="td-assign-table-count" className="block text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-2">
-                How Many Tables
-              </label>
-              <input
-                id="td-assign-table-count"
-                type="number"
-                min="1"
-                max="100"
-                value={assignCount}
-                onChange={e => setAssignCount(e.target.value)}
-                className="w-full h-12 bg-[#132A42] border border-[#5A7590] rounded-xl px-4 text-[#F2F7FF] text-base focus:outline-none focus:border-[#1054AE]"
-              />
-              <p className="text-[#BDD0E2] text-xs mt-2">
-                Currently Assigned: {tableSetup?.assigned_count || 0}. Free In The Room: {tableSetup?.available_count || 0}.
-              </p>
-            </div>
-            <div className="flex gap-3">
-              <SatinButton variant="secondary" onClick={() => setAssignModal(false)} disabled={assigning}
-                className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-base font-medium active:bg-[#1B3753] disabled:opacity-50">
-                Cancel
-              </SatinButton>
-              <SatinButton variant="primary" onClick={handleAssignTables} disabled={assigning}
-                className="flex-1 py-3 rounded-xl text-white text-base font-bold active:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2">
-                {assigning ? <Loader2 className="w-4 h-4 animate-spin" /> : <LayoutGrid className="w-4 h-4" />}
-                Assign
               </SatinButton>
             </div>
           </SatinDialog>
@@ -2194,28 +1979,8 @@ export default function TDControlCenter() {
           </SatinDialog>
         )}
 
-        {/* ===== BOTTOM NAV BAR ===== */}
-        <nav className="fixed bottom-0 left-0 right-0 bg-[#0A1829] border-t border-[#445E77] z-40">
-          <div className="flex items-center justify-around h-16 max-w-2xl mx-auto">
-            {NAV_ITEMS.map(item => {
-              const Icon = item.icon;
-              const isActive = item.key === 'control';
-              return (
-                <button
-                  key={item.key}
-                  onClick={() => navigateTo(item.key)}
-                  className={`flex flex-col items-center justify-center gap-0.5 w-16 h-14 rounded-lg ${isActive ? 'text-[#F2F7FF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'
-                    }`}
-                >
-                  <Icon className="w-5 h-5" />
-                  <span className="text-[10px] font-medium">{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </nav>
       </div>
-    
+
       <TdQrActionBar
         tournamentId={tournamentId}
         tournament={floor?.tournament || null}
@@ -2226,19 +1991,20 @@ export default function TDControlCenter() {
       {/* TOAST */}
       {toast && (
         <div style={{
-          position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
+          position: 'fixed', top: 18, right: 16, left: 'auto', width: 'calc(100% - 32px)', zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
           background: toast.type === 'success' ? '#1054AE' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,
-          animation: 'slideUp 0.3s ease',
+
           maxWidth: 360,
         }}>
           <span>{toast.text}</span>
           {toast.undoAction && (
             <button
               type="button"
+              disabled={!!floorControlBusy}
               onClick={() => {
                 const nextAction = toast.undoAction;
                 if (undoToastTimerRef.current) clearTimeout(undoToastTimerRef.current);
@@ -2274,7 +2040,7 @@ function StatCard({ icon: Icon, label, value, color }) {
   return (
     <CommanderMetricCard
       label={label} value={value}
-      className="p-3 text-lg"
+      className={styles.stat}
       header={<Icon className="w-4 h-4 mx-auto mb-1" style={{ color }} />}
     />
   );

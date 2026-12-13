@@ -31,6 +31,7 @@ import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } f
 import { yearOfKey } from '../../../src/lib/commander/businessDate';
 import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
 import { stripW2gInternalTags } from '../../../src/lib/commander/irsEfileExport';
+import { buildRestrictedW2gWorksheet, closeRestrictedWorksheet, normalizeTaxpayerTin, printRestrictedWorksheet } from '../../../src/lib/commander/restrictedW2gWorksheet';
 import { canDo } from '../../../src/lib/commander/promotionRoles';
 
 const W2gFilingQueuePanel = dynamic(
@@ -89,6 +90,14 @@ export default function TaxCompliance() {
   const [generating, setGenerating] = useState(null);
   const [updatingId, setUpdatingId] = useState(null);
   const [notesDraft, setNotesDraft] = useState({});
+  const [restrictedPrint, setRestrictedPrint] = useState(null);
+  const [printingRestricted, setPrintingRestricted] = useState(false);
+  const printPanelRef = useRef(null);
+  const tinInput = useRef(null);
+  const birthInput = useRef(null);
+  const winnerAddressInput = useRef(null);
+  const firstIdentificationInput = useRef(null);
+  const secondIdentificationInput = useRef(null);
   const generatingRef = useRef(false);
   const patchingRef = useRef(false);
   const creatingEventRef = useRef(false);
@@ -265,22 +274,60 @@ export default function TaxCompliance() {
     entities: ['tables', 'waitlist', 'cashier', 'tournaments'],
   });
 
-  const printW2G = async (w2g) => {
+  useEffect(() => { setRestrictedPrint(null); }, [staff?.venue_id]);
+
+  useEffect(() => {
+    if (restrictedPrint) printPanelRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [restrictedPrint]);
+
+  const printW2G = async (event) => {
+    event.preventDefault();
+    if (!restrictedPrint?.w2g || printingRestricted) return;
+    const enteredTin = tinInput.current?.value || '';
+    if (enteredTin && !normalizeTaxpayerTin(enteredTin)) {
+      setToast({ type: 'error', msg: 'Enter A Nine-Digit Taxpayer ID.' });
+      return;
+    }
+    const win = window.open('', '_blank', 'width=820,height=1000');
+    if (!win) {
+      setToast({ type: 'error', msg: 'Allow Pop-Ups For This Site To Print The Restricted Copies.' });
+      return;
+    }
+    const enteredDob = birthInput.current?.value;
+    const winnerAddress = winnerAddressInput.current?.value;
+    const firstIdentification = firstIdentificationInput.current?.value;
+    const secondIdentification = secondIdentificationInput.current?.value;
+    setPrintingRestricted(true);
     try {
-      const { buildW2GPrintHtml } = await import('../../../src/lib/commander/reportExport');
-      const html = buildW2GPrintHtml(w2g);
-      const win = window.open('', '_blank', 'width=820,height=1000');
-      if (!win) return false;
-      win.document.open();
-      win.document.write(html);
-      win.document.close();
-      win.focus();
-      setTimeout(() => {
-        try { win.print(); } catch { /* ignore */ }
-      }, 300);
-      return true;
+      win.opener = null;
+      const res = await commanderFetch('/api/commander/tax/w2g', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'read_print_worksheet', tax_event_id: restrictedPrint.id }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        closeRestrictedWorksheet(win);
+        setRestrictedPrint(null);
+        setToast({ type: 'error', msg: extractErrorMessage(json, 'Could Not Authorize Restricted Printing.') });
+        return;
+      }
+      const html = buildRestrictedW2gWorksheet(apiData(json).w2g, {
+        tin: enteredTin,
+        dateOfBirth: enteredDob,
+        winnerAddress,
+        firstIdentification,
+        secondIdentification,
+        origin: window.location.origin,
+        reprint: restrictedPrint.reprint,
+      });
+      setRestrictedPrint(null);
+      await printRestrictedWorksheet(win, html);
     } catch {
-      return false;
+      closeRestrictedWorksheet(win);
+      setToast({ type: 'error', msg: 'Could Not Print The Restricted Copies.' });
+    } finally {
+      setPrintingRestricted(false);
     }
   };
 
@@ -342,12 +389,8 @@ export default function TaxCompliance() {
         setToast({ type: 'error', msg: extractErrorMessage(json, `Failed To Generate W-2G (${res.status})`) });
         return;
       }
-      // The print window opens after the server answers; a browser that blocks
-      // it used to leave the operator with a success message and no form.
-      const opened = await printW2G(apiData(json).w2g);
-      setToast(opened
-        ? { type: 'success', msg: 'W-2G Generated Successfully' }
-        : { type: 'error', msg: 'W-2G Generated. Allow Pop-Ups For This Site, Then Use Reprint W-2G.' });
+      setRestrictedPrint({ w2g: apiData(json).w2g, reprint: false, id: eventId });
+      setToast({ type: 'success', msg: 'Tax Worksheet Ready For Restricted Printing.' });
       fetchEvents();
     } catch {
       setToast({ type: 'error', msg: 'Could Not Connect To Server' });
@@ -577,27 +620,25 @@ export default function TaxCompliance() {
   };
 
   const reprintW2G = async (evt) => {
-    const gross = asNumber(evt.gross_amount, 0);
-    const wager = asNumber(evt.buy_in, 0);
-    const net = evt.net_amount === null || evt.net_amount === undefined
-      ? gross - wager
-      : asNumber(evt.net_amount, 0);
-    const wagerLabel = EVENT_TYPE_OPTIONS.find((o) => o.value === evt.event_type)?.label || 'Poker Tournament';
-    const opened = await printW2G({
-      box1_gross_winnings: net,
-      box1_reportable_winnings: net,
-      box2_date_won: evt.event_date,
-      box3_wager_type: wagerLabel,
-      box4_federal_withheld: evt.withholding_required ? asNumber(evt.withholding_amount, 0) : 0,
-      box5_transaction: `${wagerLabel} - Proceeds: $${gross.toFixed(2)}, Wager: $${wager.toFixed(2)}`,
-      box7_identical_winnings: 0,
-      payer_name: payerName || staff?.venue_name || 'Venue',
-      payer_ein: payerEin || '',
-      payer_address: payerAddress || '',
-      winner_name: evt.player_name || 'Unknown Player',
-      tax_year: yearOfKey(evt.event_date),
-    });
-    if (!opened) setToast({ type: 'error', msg: 'Allow Pop-Ups For This Site To Print The W-2G' });
+    if (generatingRef.current) return;
+    generatingRef.current = true;
+    try {
+      const res = await commanderFetch('/api/commander/tax/w2g', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'read_print_worksheet', tax_event_id: evt.id }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setToast({ type: 'error', msg: extractErrorMessage(json, 'Could Not Load The Restricted Worksheet.') });
+        return;
+      }
+      setRestrictedPrint({ w2g: apiData(json).w2g, reprint: true, id: evt.id });
+    } catch {
+      setToast({ type: 'error', msg: 'Could Not Load The Restricted Worksheet.' });
+    } finally {
+      generatingRef.current = false;
+    }
   };
 
   const filteredEvents = useMemo(() => {
@@ -917,6 +958,44 @@ export default function TaxCompliance() {
             </SatinButton>
           </div>
         </PageBar>
+
+        {restrictedPrint && (
+          <form key={restrictedPrint.id} ref={printPanelRef} aria-label="Restricted W-2G Printing"
+            onSubmit={printW2G} autoComplete="off"
+            className="mx-4 mt-3 p-4 rounded-xl border border-[#445E77] bg-[#0A1829] space-y-3">
+            <h2 className="text-base font-bold">Restricted W-2G Printing</h2>
+            <p className="text-sm">{restrictedPrint.w2g.winner_name}</p>
+            <p className="text-sm">Use A Private Printer. Only The Club Copy Shows The Full Taxpayer ID And Date Of Birth.</p>
+            <div className="flex flex-wrap gap-3">
+              {restrictedPrint.w2g.tin_status === 'on_file' && (
+                <label className="grid gap-1 text-sm">Optional Taxpayer ID
+                  <input ref={tinInput} type="password" inputMode="numeric" maxLength={11} spellCheck={false}
+                    autoComplete="off" className="p-2 rounded border border-[#445E77] bg-[#040D18]" />
+                </label>
+              )}
+              <label className="grid gap-1 text-sm">Date Of Birth (Optional)
+                <input ref={birthInput} type="date" max={today}
+                  autoComplete="off" className="p-2 rounded border border-[#445E77] bg-[#040D18]" />
+              </label>
+              <label className="grid gap-1 text-sm">Winner Mailing Address
+                <input ref={winnerAddressInput} maxLength={250} spellCheck={false}
+                  className="p-2 rounded border border-[#445E77] bg-[#040D18]" />
+              </label>
+              <label className="grid gap-1 text-sm">First Identification Type And Number
+                <input ref={firstIdentificationInput} type="password" maxLength={100} spellCheck={false}
+                  className="p-2 rounded border border-[#445E77] bg-[#040D18]" />
+              </label>
+              <label className="grid gap-1 text-sm">Second Identification Type And Number
+                <input ref={secondIdentificationInput} type="password" maxLength={100} spellCheck={false}
+                  className="p-2 rounded border border-[#445E77] bg-[#040D18]" />
+              </label>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <SatinButton type="submit" variant="primary" disabled={printingRestricted}>Print Restricted Copies</SatinButton>
+              <SatinButton type="button" variant="secondary" disabled={printingRestricted} onClick={() => setRestrictedPrint(null)}>Cancel</SatinButton>
+            </div>
+          </form>
+        )}
 
         {toast && (
           <div

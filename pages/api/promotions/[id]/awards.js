@@ -309,7 +309,7 @@ async function createAward(req, res, promotionId, staff) {
         paidBy: staff.display_name || staff.name || 'Manager',
         dualCustodyApprover,
         w2gRequired: w2gReportable,
-        referenceId: `AW-${String(insertedAward.id).slice(0, 8)}`,
+        referenceId: `AW-${insertedAward.id}`,
       });
       if (printPayload && signedReceipt) {
         if (Array.isArray(printPayload.receipts) && printPayload.receipts[0]) {
@@ -336,7 +336,7 @@ async function createAward(req, res, promotionId, staff) {
         p_staff_id: staff.id || null,
         p_staff_name: staff.display_name || staff.name || null,
         p_notes: notes || null,
-        p_metadata: Object.keys(metadata).length > 0 ? metadata : null,
+        p_metadata: { ...metadata, receipt_paid_by_name: staff.display_name || staff.name || null },
         p_cage_idempotency_key: shouldRecordCage ? `promo-payout:award:${insertedAward.id}` : null,
         p_tax_event_type: awardTaxType,
         p_tax_event_date: taxCtx.eventDate,

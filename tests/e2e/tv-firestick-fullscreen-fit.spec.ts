@@ -341,11 +341,13 @@ test('Dealer Rotation stays in a locked bottom frame and Waiting List joins sit 
       );
       if (name === 'clock-display') {
         await expect(page.locator('[data-clock-qr-panel] svg')).toHaveAttribute('data-qr-grid-ready', 'true');
-        // QR snapping resizes the panel. The footer receives its final column
-        // width in a subsequent ResizeObserver callback, after SVG readiness.
-        await expect.poll(() => page.locator('[data-clock-qr-panel]').evaluate(panel =>
-          getComputedStyle(panel).getPropertyValue('--clock-qr-width').trim() === getComputedStyle(panel).width
-        )).toBe(true);
+        // QR rasterization and the footer's ResizeObserver finish on different
+        // frames. Measure only after the fitted panel width reaches the footer.
+        // Keep the independent sub-2px centering check below at both resolutions.
+        await expect.poll(() => page.locator('[data-clock-qr-panel]').evaluate(panel => {
+          const style = getComputedStyle(panel);
+          return style.getPropertyValue('--clock-qr-width').trim() === style.width;
+        }), { message: 'Footer column tracks the fitted Live Updates panel' }).toBe(true);
       }
 
       const geom = await page.evaluate(() => {
@@ -619,33 +621,51 @@ test('clock conveyors retain motion across polls and fill short leader lists by 
     return { start:track.getAnimations()[0].startTime, width:track.firstElementChild!.getBoundingClientRect().width, visible:el.getBoundingClientRect().width };
   });
   expect(initial.width).toBeGreaterThanOrEqual(initial.visible - 1);
-  for (const viewport of [leaders, payouts]) {
-    const seam = await viewport.evaluate(el => {
-      const track = el.firstElementChild as HTMLElement;
-      const groups = Array.from(track.children) as HTMLElement[];
-      const end = new DOMMatrix((track.getAnimations()[0].effect!.getKeyframes().at(-1) as Keyframe).transform as string);
-      const axis = (el as HTMLElement).dataset.clockTicker;
-      return { first:groups[0].textContent, second:groups[1].textContent,
-        distance:Math.abs(axis === 'x' ? end.m41 : end.m42),
-        length:parseFloat(getComputedStyle(groups[0])[axis === 'x' ? 'width' : 'height']) };
-    });
-    expect(seam.first).toBe(seam.second);
-    expect(seam.distance).toBeCloseTo(seam.length, 1);
-  }
+  const seam = await leaders.evaluate(el => {
+    const track = el.firstElementChild as HTMLElement;
+    const groups = Array.from(track.children) as HTMLElement[];
+    const end = new DOMMatrix((track.getAnimations()[0].effect!.getKeyframes().at(-1) as Keyframe).transform as string);
+    return { first:groups[0].textContent, second:groups[1].textContent,
+      distance:Math.abs(end.m41), length:parseFloat(getComputedStyle(groups[0]).width) };
+  });
+  expect(seam.first).toBe(seam.second);
+  expect(seam.distance).toBeCloseTo(seam.length, 1);
+  const payoutAnimation = await payouts.evaluateHandle(el => el.firstElementChild!.getAnimations()[0]);
   payload.stats.player_stacks[0].chips = 44000;
   await page.waitForResponse(response => response.url().includes(`/tournaments/${TOURNAMENT_ID}/floor-view`));
   await expect(leaders.locator('[aria-hidden]').first()).toBeAttached();
   await expect(leaders).toContainText('44,000');
   expect(await leaders.evaluate((el, animation) => el.firstElementChild!.getAnimations()[0] === animation, initialAnimation)).toBe(true);
   expect(await leaders.evaluate(el => el.firstElementChild!.getAnimations()[0].startTime)).toBe(initial.start);
+  expect(await payouts.evaluate((el, animation) => el.firstElementChild!.getAnimations()[0] === animation, payoutAnimation)).toBe(true);
   await payouts.focus();
-  const samples = await payouts.evaluate(async el => {
-    const track = el.firstElementChild as HTMLElement;
-    const result:number[]=[];
-    for(let i=0;i<8;i++) { await new Promise(resolve=>setTimeout(resolve,100)); result.push(track.getBoundingClientRect().top); }
-    return result;
+  const loop = await payouts.evaluate(el => {
+    const track = el.firstElementChild!;
+    const rows = track.firstElementChild!.firstElementChild!;
+    const animation = track.getAnimations()[0];
+    animation.pause();
+    const duration = Number(animation.effect!.getTiming().duration);
+    const viewport = el.getBoundingClientRect();
+    const positionAt = (time: number) => {
+      animation.currentTime = time;
+      const first = rows.firstElementChild!.getBoundingClientRect();
+      const last = rows.lastElementChild!.getBoundingClientRect();
+      return { first: first.top, lastTop: last.top, lastBottom: last.bottom };
+    };
+    return {
+      copies: track.children.length, viewportTop: viewport.top, viewportBottom: viewport.bottom,
+      start: positionAt(1000), middle: positionAt(duration / 2), end: positionAt(duration - 1500),
+      held: positionAt(duration - 500), restart: positionAt(duration + 1000),
+    };
   });
-  for(let i=1;i<samples.length;i++) expect(samples[i]).toBeLessThan(samples[i-1]);
+  expect(loop.copies).toBe(1);
+  expect(Math.abs(loop.start.first - loop.viewportTop)).toBeLessThan(1);
+  expect(loop.middle.first).toBeLessThan(loop.start.first);
+  expect(loop.end.first).toBeLessThan(loop.middle.first);
+  expect(loop.end.lastTop).toBeGreaterThanOrEqual(loop.viewportTop);
+  expect(Math.abs(loop.end.lastBottom - loop.viewportBottom)).toBeLessThan(1);
+  expect(loop.held).toEqual(loop.end);
+  expect(loop.restart).toEqual(loop.start);
   const geometry = await payouts.evaluate(el => ({ client:el.clientWidth, scroll:el.scrollWidth, hidden:getComputedStyle(el).overflow }));
   expect(geometry.hidden).toBe('hidden');
   expect(geometry.scroll).toBe(geometry.client);

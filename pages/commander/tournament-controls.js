@@ -4,13 +4,13 @@
  * and one-tap launch into TD Controls, Registration, TV Clock Display, and Settings.
  * Route: /commander/tournament-controls
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-    Trophy, Users, Loader2, Play, Pause, Monitor, Settings, UserPlus,
-    DollarSign, Clock, Plus, RefreshCw
+    LayoutGrid, Search, Users, Loader2, Play, Pause, Monitor, Settings, UserPlus,
+    Clock, Plus, RefreshCw
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -21,7 +21,9 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 import useClientNow from '../../src/hooks/useClientNow';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import styles from '../../styles/Director.module.css';
+import { PhotoKey, Scene, money } from '../../src/components/commander/td/DirectorUI';
+import { SatinPanel, SatinButton } from '../../src/components/commander/shared/Satin';
 
 const LIVE_STATUSES = ['running', 'break', 'final_table', 'hand_for_hand'];
 const CURRENT_STATUSES = ['running', 'paused', 'break', 'final_table', 'hand_for_hand', 'registration', 'registering'];
@@ -132,12 +134,12 @@ const TD_STEPS = [
     },
     {
         title: 'Your Tournaments',
-        body: 'Each Card Shows Live Blinds, Remaining Clock, Entries, Prize Pool And Quick Pause Or Resume.',
+        body: 'Select A Tournament To See Its Blinds, Time Remaining, Entries And Prize Pool.',
         target: '[data-tour="td-list"]',
     },
     {
         title: 'Run The Event',
-        body: 'TD Controls Opens The Director Screen, Register Adds Players, Launch Clock Opens The TV Clock, And Settings Edits The Structure.',
+        body: 'Open Control Center To Run The Floor, Register Players, Move Seats And Print Receipts.',
         target: '[data-tour="td-actions"]',
     },
 ];
@@ -153,6 +155,9 @@ export default function TournamentDirector() {
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(null);
     const [refreshing, setRefreshing] = useState(false);
+    const [query, setQuery] = useState('');
+    const [selectedId, select] = useState(null);
+    const readVersion = useRef(0);
     const [tab, setTab] = useState('current');
     // Fix P0-08: initialize null (SSR-safe) and populate in useEffect after reading staff session
     const [syncVenueId, setSyncVenueId] = useState(null);
@@ -166,6 +171,7 @@ export default function TournamentDirector() {
     }, [toast]);
 
     const fetchTournaments = useCallback(async (signal = undefined, showRefresh = false) => {
+        const version = ++readVersion.current;
         const venueId = syncVenueId || getVenueId();
         if (!venueId) {
             setLoading(false);
@@ -175,11 +181,11 @@ export default function TournamentDirector() {
         try {
             // Fix P0-08: request status=current_future & limit=200 so historical completed events never hide active/upcoming ones
             const res = await commanderFetch(
-                `/api/commander/tournaments?venue_id=${encodeURIComponent(venueId)}&status=current_future&limit=200&sort=desc`,
+                `/api/commander/tournaments?venue_id=${encodeURIComponent(venueId)}&status=current_future&limit=200&sort=asc`,
                 signal ? { signal } : {}
             );
             const json = await readJson(res);
-            if (signal?.aborted) return;
+            if (version !== readVersion.current || signal?.aborted) return;
             if (apiFailed(res, json)) {
                 setLoadError(extractError(json, 'Could Not Load Tournaments'));
                 return;
@@ -189,11 +195,11 @@ export default function TournamentDirector() {
                 .filter(t => !['completed', 'cancelled'].includes(t.status));
             setTournaments(rows);
         } catch (err) {
-            if (err?.name === 'AbortError') return;
+            if (version !== readVersion.current || err?.name === 'AbortError') return;
             console.warn(err);
             setLoadError('Could Not Load Tournaments');
         } finally {
-            if (!signal?.aborted) {
+            if (version === readVersion.current && !signal?.aborted) {
                 setLoading(false);
                 setRefreshing(false);
             }
@@ -245,11 +251,28 @@ export default function TournamentDirector() {
             .sort((a, b) => new Date(a.scheduled_start || 0) - new Date(b.scheduled_start || 0));
     }, [tournaments]);
 
-    const displayList = tab === 'current' ? currentTournaments : upcomingTournaments;
+    const list = tab === 'current' ? currentTournaments : upcomingTournaments;
+    const displayList = list.filter(t => (t.name || 'Tournament').toLowerCase().includes(query.trim().toLowerCase()));
+    const t = displayList.find(event => event.id === selectedId) || displayList[0];
+    const live = t && (LIVE_STATUSES.includes(t.status) || t.status === 'paused');
+    const when = event => {
+        const date = new Date(event.scheduled_start);
+        return event.scheduled_start && Number.isFinite(date.getTime())
+            ? date.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+                ...(venueTz ? { timeZone: venueTz } : {}) }) : 'Time TBD';
+    };
+    // The same pool as Payouts, including rebuys, add-ons and guarantees.
+    // Never replace an unavailable total with an estimate from the buy-in.
+    const pool = event => event.prize_pool != null ? money(event.prize_pool)
+        : Number(event.actual_prizepool) > 0 ? money(event.actual_prizepool) : 'Pending';
+    const status = event => (STATUS_COLORS[event.status] || STATUS_COLORS.scheduled).label;
+    const switchTab = key => { setTab(key); setQuery(''); select(null); };
 
+    const initialized = useRef(false);
     useEffect(() => {
-        if (loading) return;
-        if (currentTournaments.length === 0 && upcomingTournaments.length > 0) setTab('upcoming');
+        if (loading || initialized.current || !(currentTournaments.length || upcomingTournaments.length)) return;
+        initialized.current = true;
+        if (!currentTournaments.length) setTab('upcoming');
     }, [loading, currentTournaments.length, upcomingTournaments.length]);
 
     /* ── Quick Play / Pause Clock from Director Hub (P1-03) ── */
@@ -283,216 +306,101 @@ export default function TournamentDirector() {
     };
 
     const nowMs = now ? now.getTime() : null;
+    const remaining = t && formatClockMMSS(computeRemainingSeconds(t, nowMs));
 
     return (
         <CommanderLayout title="Tournament Director | Commander" backHref="/commander/dashboard?card=tournaments">
             <SEOHead title="Commander - Tournament Director" description="Club Commander Poker Room Management Tool." noindex={true} />
-            <div className="cmd-page">
-                <div className="max-w-2xl mx-auto px-4 py-6 space-y-4">
-                    <PageBar
-                        title="Tournament Director"
-                        summary="Manage Live Tournaments, Controls, Clock Display, And Settings."
-                        steps={TD_STEPS}
-                    >
-                        <div className="flex flex-1 gap-2 items-center" data-tour="td-tabs">
-                            <SatinButton variant={tab === 'current' ? 'primary' : 'secondary'}
-                                onClick={() => setTab('current')}
-                                className={`flex-1 py-2.5 rounded-lg text-sm font-semibold transition-colors ${tab === 'current'
-                                    ? 'text-white'
-                                    : 'text-[#BDD0E2] hover:bg-[#1B3753]'
-                                    }`}
-                            >
-                                Current ({currentTournaments.length})
-                            </SatinButton>
-                            <SatinButton variant={tab === 'upcoming' ? 'primary' : 'secondary'}
-                                onClick={() => setTab('upcoming')}
-                                className={`flex-1 py-2.5 rounded-lg text-sm font-semibold transition-colors ${tab === 'upcoming'
-                                    ? 'text-white'
-                                    : 'text-[#BDD0E2] hover:bg-[#1B3753]'
-                                    }`}
-                            >
-                                Upcoming ({upcomingTournaments.length})
-                            </SatinButton>
-                            <SatinButton variant="secondary"
-                                onClick={() => fetchTournaments(undefined, true)}
-                                disabled={refreshing}
-                                aria-label="Refresh Tournaments"
-                                title="Refresh"
-                                className="min-h-[44px] min-w-[44px] rounded-lg text-[#BDD0E2] hover:bg-[#1B3753] flex items-center justify-center flex-shrink-0"
-                            >
-                                <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-                            </SatinButton>
-                        </div>
-                    </PageBar>
-
-                    {loadError ? (
-                        <LoadError message={loadError} onRetry={() => fetchTournaments(undefined, true)} />
-                    ) : loading ? (
-                        <div className="py-20 text-center">
-                            <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin mx-auto" />
-                        </div>
-                    ) : displayList.length === 0 ? (
-                        <div className="cmd-panel p-8 text-center">
-                            <img alt="" src={`${process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || ''}/images/smarterdesign/headers/commander-td-control-seal.webp`} width="80" height="80" className="rounded-full mx-auto mb-3" />
-                            <p className="text-[#BDD0E2] mb-4">
-                                {tab === 'current' ? 'No Live Tournaments' : 'No Upcoming Tournaments'}
-                            </p>
-                            <div className="flex items-center justify-center gap-3 flex-wrap">
-                                <button
-                                    onClick={() => router.push('/commander/tournaments')}
-                                    className="px-4 py-2.5 cmd-btn cmd-btn-primary rounded-lg text-sm font-medium inline-flex items-center gap-2"
-                                >
-                                    <Plus className="w-4 h-4" /> Tournament Manager
-                                </button>
-                                <SatinButton variant="secondary"
-                                    onClick={() => router.push('/commander/tournament-settings')}
-                                    className="px-4 py-2.5 hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-sm font-medium"
-                                >
-                                    Launch From Template
-                                </SatinButton>
-                            </div>
-                        </div>
+            <div className={styles.root}>
+                <PageBar title="Tournament Director" summary="Manage Live Tournaments, Controls, Clock Display, And Settings." steps={TD_STEPS}>
+                    <div className={styles.searchBar}>
+                        <label className={styles.search}>
+                            <Search size={20} />
+                            <input type="search" aria-label="Search Tournaments" placeholder="Search Tournaments"
+                                value={query} onChange={e => setQuery(e.target.value)} />
+                        </label>
+                        <SatinButton onClick={() => router.push('/commander/tournaments')}><Plus size={18} />Tournament Manager</SatinButton>
+                        <SatinButton onClick={() => fetchTournaments(undefined, true)} disabled={refreshing}
+                            aria-label="Refresh Tournaments" title="Refresh">
+                            <RefreshCw size={18} className={refreshing ? 'animate-spin' : ''} />
+                        </SatinButton>
+                    </div>
+                </PageBar>
+                <div className={styles.two} data-tour="td-tabs">
+                    <PhotoKey title="Current" art="commander-chip-counts" value={currentTournaments.length}
+                        detail="In Play & Registration" pressed={tab === 'current'} onClick={() => switchTab('current')} />
+                    <PhotoKey title="Upcoming" art="tournament-calendar" value={upcomingTournaments.length}
+                        detail="Scheduled Events" pressed={tab === 'upcoming'} onClick={() => switchTab('upcoming')} />
+                </div>
+                {loadError ? <LoadError message={loadError} onRetry={() => fetchTournaments(undefined, true)} />
+                    : loading ? <Loader2 className="w-8 h-8 animate-spin mx-auto" aria-label="Loading Tournaments" />
+                    : !t ? (
+                        <SatinPanel className="p-8 text-center space-y-4">
+                            <p>{query ? 'No Matching Tournaments' : tab === 'current' ? 'No Live Tournaments' : 'No Upcoming Tournaments'}</p>
+                            {query ? <SatinButton onClick={() => setQuery('')}>Clear Search</SatinButton>
+                                : <SatinButton onClick={() => router.push('/commander/tournament-settings')}>Launch From Template</SatinButton>}
+                        </SatinPanel>
                     ) : (
-                        <div className="space-y-4" data-tour="td-list">
-                            {displayList.map(t => {
-                                const sc = STATUS_COLORS[t.status] || STATUS_COLORS.scheduled;
-                                const isLive = LIVE_STATUSES.includes(t.status);
-                                const isPaused = t.status === 'paused';
-                                const remSec = computeRemainingSeconds(t, nowMs);
-                                const clockStr = formatClockMMSS(remSec);
-                                const blinds = blindsText(t);
-                                const prizePool = t.actual_prizepool || (t.current_entries || 0) * (Number(t.buyin_amount) || 0);
-                                const playersLeft = t.players_remaining ?? t.current_entries ?? 0;
-
-                                return (
-                                    <div key={t.id} className={`cmd-panel overflow-hidden ${isLive ? 'border-[#1054AE]/40' : ''}`}>
-                                        {/* Tournament Info Header */}
-                                        <div className="p-4 pb-3">
-                                            <div className="flex items-start gap-3">
-                                                <div className={`w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0 ${isLive ? 'bg-[#0C55C0]/15' : 'bg-[#0A1829]'}`}>
-                                                    <Trophy className={`w-5 h-5 ${isLive ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'}`} />
-                                                </div>
-                                                <div className="flex-1 min-w-0">
-                                                    <p className="font-semibold text-white truncate">{t.name || 'Tournament'}</p>
-                                                    <div className="flex items-center gap-2 mt-1 flex-wrap">
-                                                        <span className={`px-2 py-0.5 rounded text-xs font-medium ${sc.bg} ${sc.text}`}>{sc.label}</span>
-                                                        {t.scheduled_start && (
-                                                            <span className="text-xs text-[#BDD0E2]">
-                                                                {new Date(t.scheduled_start).toLocaleDateString('en-US', {
-                                                                    month: 'short', day: 'numeric',
-                                                                    ...(venueTz ? { timeZone: venueTz } : {})
-                                                                })}
-                                                                {' '}
-                                                                {new Date(t.scheduled_start).toLocaleTimeString('en-US', {
-                                                                    hour: 'numeric', minute: '2-digit',
-                                                                    ...(venueTz ? { timeZone: venueTz } : {})
-                                                                })}
-                                                            </span>
-                                                        )}
-                                                        <span className="text-xs text-[#BDD0E2] flex items-center gap-1">
-                                                            <Users className="w-3 h-3" /> {playersLeft}/{t.current_entries || 0}
-                                                        </span>
-                                                        {prizePool > 0 && (
-                                                            <span className="text-xs text-[#F2F7FF] font-semibold flex items-center gap-0.5">
-                                                                <DollarSign className="w-3 h-3" />{prizePool.toLocaleString()}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                </div>
-
-                                                <div className="flex items-center gap-2 flex-shrink-0">
-                                                    {isLive && (
-                                                        <span className="flex items-center gap-1 text-xs font-medium text-[#F2F7FF]">
-                                                            <span className="w-2 h-2 bg-[#0C55C0] rounded-full animate-pulse" />
-                                                            LIVE
-                                                        </span>
-                                                    )}
-                                                    {(isLive || isPaused) && (
-                                                        <SatinButton variant="primary"
-                                                            onClick={() => toggleQuickClock(t)}
-                                                            disabled={clockBusyId === t.id}
-                                                            title={isPaused ? 'Resume Clock' : 'Pause Clock'}
-                                                            aria-label={isPaused ? 'Resume Clock' : 'Pause Clock'}
-                                                            className={`min-h-[36px] px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${isPaused
-                                                                ? 'text-white'
-                                                                : 'text-[#F2F7FF] border border-[#1054AE]/30 hover:bg-[#1B3753]'
-                                                                }`}
-                                                        >
-                                                            {clockBusyId === t.id ? (
-                                                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                                            ) : isPaused ? (
-                                                                <><Play className="w-3.5 h-3.5" /> Resume</>
-                                                            ) : (
-                                                                <><Pause className="w-3.5 h-3.5" /> Pause</>
-                                                            )}
-                                                        </SatinButton>
-                                                    )}
-                                                </div>
-                                            </div>
-
-                                            {/* Live Mini-Clock Strip (P1-03) */}
-                                            {(isLive || isPaused || clockStr) && (
-                                                <div className="mt-3 px-3 py-2 rounded-lg bg-[#040D18] border border-[#2A4560] flex items-center justify-between gap-3 flex-wrap">
-                                                    <div className="flex items-center gap-3">
-                                                        <span className="text-xs font-bold text-[#F2F7FF]">{levelLabel(t)}</span>
-                                                        {blinds && <span className="text-xs text-[#F2F7FF] font-semibold">Blinds {blinds}</span>}
-                                                    </div>
-                                                    {clockStr && (
-                                                        <span className={`text-sm font-mono font-bold flex items-center gap-1 ${isPaused ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
-                                                            <Clock className="w-3.5 h-3.5" /> {clockStr}
-                                                        </span>
-                                                    )}
-                                                </div>
-                                            )}
+                        <div className={styles.split}>
+                            <SatinPanel className={styles.schedule} data-tour="td-list">
+                                <div className={styles.columns}><span>Tournament</span><span>Players</span><span>Prize Pool</span></div>
+                                <div className={styles.events}>
+                                    {displayList.map(event => (
+                                        <SatinButton className={styles.event} key={event.id}
+                                            pressed={event.id === t.id} onClick={() => select(event.id)}>
+                                            <span><b>{event.name || 'Tournament'}</b><small>{when(event)}</small>
+                                                <span className={styles.badge}>{status(event)}</span></span>
+                                            <span>{event.players_remaining ?? event.current_entries ?? 0} / {event.current_entries ?? 0}</span>
+                                            <strong>{pool(event)}</strong>
+                                        </SatinButton>
+                                    ))}
+                                </div>
+                            </SatinPanel>
+                            <SatinPanel as="section" aria-label="Selected Tournament" className={styles.detail} data-tour="td-actions">
+                                <div className={styles.banner}>
+                                    <Scene art="commander-td-control" />
+                                    <small>{when(t)}</small>
+                                    <h2>{t.name || 'Tournament'}</h2>
+                                    <span className={styles.badge}>{status(t)}</span>
+                                </div>
+                                <div className={styles.pad}>
+                                    {live && (
+                                        <div className={styles.between}>
+                                            <span><b>{levelLabel(t)}</b><small>{blindsText(t)}</small></span>
+                                            <strong className={styles.time}>{remaining ?? '--:--'}</strong>
+                                            <SatinButton onClick={() => toggleQuickClock(t)} disabled={!!clockBusyId}
+                                                aria-label={t.status === 'paused' ? 'Resume Clock' : 'Pause Clock'}>
+                                                {clockBusyId === t.id ? <Loader2 size={16} className="animate-spin" />
+                                                    : t.status === 'paused' ? <><Play size={16} />Resume</> : <><Pause size={16} />Pause</>}
+                                            </SatinButton>
                                         </div>
-
-                                        {/* 2x2 Action Buttons */}
-                                        <div className="border-t border-[#445E77] grid grid-cols-2 divide-x divide-y divide-[#445E77]" data-tour="td-actions">
-                                            <button
-                                                onClick={() => router.push(`/commander/td/${t.id}`)}
-                                                className="min-h-[48px] flex items-center justify-center gap-2 py-3 px-2 hover:bg-[#132A42] transition-colors text-sm"
-                                            >
-                                                <Play className="w-4 h-4 text-[#F2F7FF]" />
-                                                <span className="text-[#F2F7FF] font-medium">Live Controls</span>
-                                            </button>
-                                            <button
-                                                onClick={() => router.push(`/commander/td/${t.id}/register`)}
-                                                className="min-h-[48px] flex items-center justify-center gap-2 py-3 px-2 hover:bg-[#132A42] transition-colors text-sm"
-                                            >
-                                                <UserPlus className="w-4 h-4 text-[#F2F7FF]" />
-                                                <span className="text-[#F2F7FF] font-medium">Entries &amp; Tickets</span>
-                                            </button>
-                                            <button onClick={() => router.push(`/commander/td/${t.id}/players`)} className="min-h-[48px] text-sm text-[#D2E4F4]">Player Corrections</button>
-                                            <button onClick={() => router.push(`/commander/td/${t.id}/tables`)} className="min-h-[48px] text-sm text-[#D2E4F4]">Tables &amp; Seat Moves</button>
-                                            <button
-                                                onClick={() => window.open(`/commander/tournaments/${t.id}/clock-display`, '_blank')}
-                                                className="min-h-[48px] flex items-center justify-center gap-2 py-3 px-2 hover:bg-[#132A42] transition-colors text-sm"
-                                            >
-                                                <Monitor className="w-4 h-4 text-[#F2F7FF]" />
-                                                <span className="text-[#F2F7FF] font-medium">Launch Clock</span>
-                                            </button>
-                                            <button
-                                                onClick={() => router.push(`/commander/tournaments/${t.id}/settings`)}
-                                                className="min-h-[48px] flex items-center justify-center gap-2 py-3 px-2 hover:bg-[#132A42] transition-colors text-sm"
-                                            >
-                                                <Settings className="w-4 h-4 text-[#BDD0E2]" />
-                                                <span className="text-[#F2F7FF] font-medium">Settings</span>
-                                            </button>
-                                        </div>
+                                    )}
+                                    <dl className={styles.facts}>
+                                        <div><dt>Buy-In + Fee</dt><dd>{money(t.buyin_amount)} + {money(t.buyin_fee)}</dd></div>
+                                        <div><dt>Starting Stack</dt><dd>{Number(t.starting_chips || 0).toLocaleString()}</dd></div>
+                                        <div><dt>Prize Pool</dt><dd>{pool(t)}</dd></div>
+                                    </dl>
+                                    <SatinButton variant="primary" size="lg" onClick={() => router.push(`/commander/td/${t.id}`)}>
+                                        <Clock size={19} />Open Control Center
+                                    </SatinButton>
+                                    <div className={styles.two}>
+                                        <SatinButton onClick={() => router.push(`/commander/td/${t.id}/register`)}><UserPlus size={17} />Entries &amp; Tickets</SatinButton>
+                                        <SatinButton onClick={() => router.push(`/commander/td/${t.id}/players`)}><Users size={17} />Players</SatinButton>
+                                        <SatinButton onClick={() => router.push(`/commander/td/${t.id}/tables`)}><LayoutGrid size={17} />Tables &amp; Seats</SatinButton>
+                                        <SatinButton onClick={() => router.push(`/commander/tournaments/${t.id}/settings`)}><Settings size={17} />Settings</SatinButton>
                                     </div>
-                                );
-                            })}
+                                    <button
+                                        onClick={() => window.open(`/commander/tournaments/${t.id}/clock-display`, '_blank')}
+                                        className="min-h-[48px] flex items-center justify-center gap-2 py-3 px-2 hover:bg-[#132A42] transition-colors text-sm"
+                                    >
+                                        <Monitor className="w-4 h-4 text-[#F2F7FF]" />
+                                        <span className="text-[#F2F7FF] font-medium">Launch Clock</span>
+                                    </button>
+                                </div>
+                            </SatinPanel>
                         </div>
                     )}
-                </div>
-
-                {toast && (
-                    <div className="fixed bottom-6 left-4 right-4 z-50 flex justify-center">
-                        <div className={`max-w-md w-full px-4 py-3 rounded-xl text-sm font-semibold text-white shadow-lg ${toast.type === 'error' ? 'bg-[#EF4444]' : 'bg-[#0C55C0]'}`}>
-                            {toast.text}
-                        </div>
-                    </div>
-                )}
+                {toast && <SatinPanel role="status" className={styles.notice}>{toast.text}</SatinPanel>}
             </div>
         </CommanderLayout>
     );

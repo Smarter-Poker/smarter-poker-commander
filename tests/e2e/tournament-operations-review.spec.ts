@@ -37,7 +37,7 @@ test('staff can review handoff and closeout and handle a superseded correction o
   await context.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
-    if (url.origin !== origin) return route.abort();
+    if (url.origin !== origin) return route.fulfill({ status: 204, body: '' });
     if (!url.pathname.startsWith('/api/')) return route.continue();
     let data: unknown = {};
     if (url.pathname.endsWith('/floor-view')) {
@@ -57,6 +57,11 @@ test('staff can review handoff and closeout and handle a superseded correction o
         alerts: { seat_conflicts: [{ table_number: 2, seat_number: 4 }] },
         entries, entries_page, tables: currentTables()
       };
+    } else if (url.pathname.endsWith('/tables')) {
+      data = { tournament_id: event.id, assigned_count: 120, available_tables: [],
+        assigned_tables: currentTables().map(t => ({
+          id: 'table-' + t.table_number, table_number: t.table_number, max_seats: t.max_seats, player_count: t.players.length
+        })) };
     } else if (url.pathname.endsWith('/clock')) {
       if (request.method() === 'POST') {
         expect(request.postDataJSON()).toMatchObject({ action: 'adjust_time', delta_seconds: 60 });
@@ -68,6 +73,7 @@ test('staff can review handoff and closeout and handle a superseded correction o
       seatWrites++;
       const body = request.postDataJSON();
       const player = field.find(row => row.entry_id === body.entry_id)!;
+      expect(body.expected_table_id).toBe('table-2');
       expect(body.expected_seat).toEqual({ table: player.table_number, seat: player.seat_number });
       const move = { from_table: player.table_number, from_seat: player.seat_number, to_table: body.to_table, to_seat: body.to_seat };
       player.table_number = body.to_table;

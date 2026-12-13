@@ -4,7 +4,9 @@
  * (which most cages never touch) stays out of the page's first load.
  */
 
-import { cashierReceiptReference, cashierTenderFields } from '../../../lib/commander/cashierReceiptDetails';
+import { cashierReceiptReference } from '../../../lib/commander/cashierReceiptDetails';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData, readJson } from '../../../lib/commander/apiShape';
 
 export function extractQrCodeValue(raw) {
   const trimmed = String(raw || '').trim();
@@ -81,7 +83,7 @@ export function buildToolbarReceiptLines(latestTx, selectedPlayer, printedAt = n
       ];
 }
 
-export async function runThermalToolbarPrint({ transactions, selectedPlayer, venueName, venueLogoUrl, formatCurrency, setThermalConnected, setMessage }) {
+export async function runThermalToolbarPrint({ transactions, selectedPlayer, venueName, venueLogoUrl, setThermalConnected, setMessage }) {
   try {
     const {
       isThermalPrinterConnected,
@@ -105,23 +107,32 @@ export async function runThermalToolbarPrint({ transactions, selectedPlayer, ven
 
     setThermalConnected(true);
     const latestTx = (transactions || [])[0] || null;
-    const payload = {
-      venueName: venueName || 'Club Commander',
-      venueLogoUrl,
-      title: latestTx ? 'CASHIER RECEIPT COPY' : 'THERMAL PRINTER TEST SLIP',
-      lines: [
-        ...buildToolbarReceiptLines(latestTx, selectedPlayer),
-        ...cashierTenderFields(latestTx).map(({ label, amount }) => ({ label, value: formatCurrency(amount) })),
-      ],
-      total: latestTx ? formatCurrency(latestTx.amount || 0) : '',
-      footer: ['Club Commander Cage Terminal'],
-    };
-    let receipts = [payload];
+    let receipts;
     if (latestTx) {
-      const { resolveCashierReceiptCopies } = await import('./cashierUtils');
-      receipts = resolveCashierReceiptCopies().map((copyLabel) => ({ ...payload, copyLabel, isReprint: true }));
+      const response = await commanderFetch(
+        `/api/commander/cashier/receipt?transaction_id=${encodeURIComponent(latestTx.id)}`,
+        {}
+      );
+      const json = await readJson(response);
+      const receiptData = apiData(json);
+      if (!response.ok || !json?.success || receiptData?.transaction?.id !== latestTx.id) {
+        setMessage({ type: 'warning', text: 'Could Not Verify The Original Receipt For Reprint' });
+        return;
+      }
+      const { buildCashierThermalPayload, resolveCashierReceiptCopies } = await import('./cashierUtils');
+      receipts = resolveCashierReceiptCopies({ isReprint: true }).map(copyLabel => buildCashierThermalPayload(
+        receiptData.transaction, { venueName: receiptData.venue_name, venueLogoUrl, copyLabel, isReprint: true },
+      ));
+    } else {
+      receipts = [{
+        venueName: venueName || 'Club Commander',
+        venueLogoUrl,
+        title: 'THERMAL PRINTER TEST SLIP',
+        lines: buildToolbarReceiptLines(null, selectedPlayer),
+        footer: ['Club Commander Cage Terminal'],
+      }];
     }
-    const res = await printReceiptsDirect(receipts);
+    const res = await printReceiptsDirect(receipts, { isReprint: Boolean(latestTx), openDrawer: false });
 
     if (res.printed) {
       const pName = res.printer?.name || 'Thermal Printer';

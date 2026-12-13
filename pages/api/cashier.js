@@ -15,7 +15,9 @@ import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/comm
 import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 import { denyUnlessRole, CASHIER_ROLES, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 import { readSnapshotRows } from '../../src/lib/commander/cageReport';
-import { readCashierTenderDetails } from '../../src/lib/commander/cashierReceiptDetails.server';
+import {
+  readCashierStaffAttribution, readCashierTenderDetails, readCashierVoidReference, readPreviousCreditDealer,
+} from '../../src/lib/commander/cashierReceiptDetails.server';
 import { PROMO_PAYOUT_PREFIX } from '../../src/lib/commander/cageTags';
 import { refuseIfDayClosed, transactionDayIsClosed, CLOSED_DAY_VOID_MESSAGE } from '../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
@@ -551,6 +553,27 @@ export async function handlePost(req, res, staff, operation) {
       });
       return respondPrepaid(req,res,result,actorStaff,'cashier_time_purchase',member_id);
     }
+    if (type === 'table_credit') {
+      // A retry keeps the original dealer snapshot, even if another push has since occurred.
+      const { data: original, error: lookupError } = await getSupabase().from('commander_cash_transactions')
+        .select('*').eq('venue_id', venue_id).eq('idempotency_key', idempotencyKey).maybeSingle();
+      if (lookupError) throw lookupError;
+      if (original) {
+        return replayIdempotentCashierWrite(res, {
+          idempotencyKey, venue_id, type, amount: baseRow.amount, player_name, actorStaff, original,
+          tableNumber: parsedTableNumber,
+        });
+      }
+      const previousDealer = await readPreviousCreditDealer(getSupabase(), venue_id, parsedTableNumber);
+      if (!previousDealer) {
+        return res.status(409).json({
+          success: false, code: 'PREVIOUS_DEALER_UNCONFIRMED',
+          error: 'Record The Previous Dealer Rotation For This Table Before Posting A Table Credit',
+        });
+      }
+      baseRow.receipt_previous_dealer = previousDealer;
+    }
+
     let insertResult = await getSupabase()
       .from('commander_cash_transactions')
       .insert(baseRow)
@@ -580,7 +603,7 @@ export async function handlePost(req, res, staff, operation) {
         venue_id,
         type,
         amount: roundMoney(parsedAmount),
-        player_name,
+        player_name, actorStaff, tableNumber: baseRow.table_number,
       });
     }
 
@@ -633,7 +656,10 @@ export async function handlePost(req, res, staff, operation) {
       }
     }
 
-    return res.status(201).json({ success: true, data: saved, player_totals: playerTotals });
+    return res.status(201).json({
+      success: true, data: { ...saved, ...await readCashierStaffAttribution(getSupabase(), saved, actorStaff) },
+      player_totals: playerTotals,
+    });
   } catch (err) {
     console.warn('Cashier POST error:', err);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
@@ -646,8 +672,10 @@ export async function handlePost(req, res, staff, operation) {
  * transaction under the same key: refuse. The original cannot be read back:
  * refuse rather than pretend.
  */
-async function replayIdempotentCashierWrite(res, { idempotencyKey, venue_id, type, amount, player_name }) {
-  const { data: original, error } = await getSupabase()
+async function replayIdempotentCashierWrite(res, {
+  idempotencyKey, venue_id, type, amount, player_name, actorStaff, tableNumber, original: preloaded,
+}) {
+  const { data: original, error } = preloaded ? { data: preloaded } : await getSupabase()
     .from('commander_cash_transactions')
     .select('*')
     .eq('idempotency_key', idempotencyKey)
@@ -664,7 +692,8 @@ async function replayIdempotentCashierWrite(res, { idempotencyKey, venue_id, typ
   const saved = normalizeRow(original);
   const sameTransaction = saved.type === type
     && roundMoney(original.amount) === amount
-    && String(original.player_name || '') === String(player_name || '');
+    && String(original.player_name || '') === String(player_name || '')
+    && (type !== 'table_credit' || Number(original.table_number) === Number(tableNumber));
   if (!sameTransaction) {
     return res.status(409).json({
       success: false,
@@ -672,7 +701,10 @@ async function replayIdempotentCashierWrite(res, { idempotencyKey, venue_id, typ
       error: 'Idempotency Key Was Already Used For A Different Transaction',
     });
   }
-  return res.status(200).json({ success: true, data: saved, replayed: true, player_totals: null });
+  return res.status(200).json({
+    success: true, data: { ...saved, ...await readCashierStaffAttribution(getSupabase(), saved, actorStaff) },
+    replayed: true, player_totals: null,
+  });
 }
 
 // PATCH - Mark transaction as voided (atomic conditional update prevents double-void)
@@ -757,8 +789,10 @@ async function respondPrepaid(req,res,{data,error},actor,action,fallbackMemberId
       }
     }
   }
+  const receipt = { ...saved, ...await readCashierStaffAttribution(getSupabase(), saved, actor) };
+  if (action === 'cashier_void') receipt.void_transaction_id = await readSettledVoidReference(saved);
   return res.status(action === 'cashier_time_purchase' && !data.replayed ? 201 : 200).json({
-    success:true,data:saved,prepaid_settled:true,prepaid_balance:data.balance,
+    success:true,data:receipt,prepaid_settled:true,prepaid_balance:data.balance,
     prepaid_member_id:prepaidMemberId,replayed:data.replayed,
   });
 }
@@ -779,11 +813,22 @@ async function respondMembership(req, res, { data, error }, actor, action) {
     venueId: saved.venue_id, staffId: actor.id, targetId: saved.id, targetType: 'commander_cash_transactions',
     targetName: saved.player_name, metadata: { amount: saved.amount, method: saved.payment_method, memberId: data.member_id }, req,
   });
+  const receipt = { ...saved, ...await readCashierStaffAttribution(getSupabase(), saved, actor) };
+  if (action === 'cashier_void') receipt.void_transaction_id = await readSettledVoidReference(saved);
   return res.status(action === 'cashier_membership' && !data.replayed ? 201 : 200).json({
-    success: true, data: saved, membership_settled: true, membership_member_id: data.member_id,
+    success: true, data: receipt, membership_settled: true, membership_member_id: data.member_id,
     membership: data.membership, membership_plan_name: data.plan_name, membership_expires_at: data.expires_at,
     replayed: data.replayed,
   });
+}
+
+async function readSettledVoidReference(saved) {
+  try {
+    return await readCashierVoidReference(getSupabase(), saved);
+  } catch (error) {
+    console.warn('[cashier] settled void reference lookup failed:', error?.code || 'unknown');
+    return null;
+  }
 }
 
 export async function handlePatch(req, res, staff, operation) {
@@ -855,11 +900,15 @@ export async function handlePatch(req, res, staff, operation) {
       venueId: existing.venue_id, amount: existing.amount, actorStaff, what: 'A Void',
     })) return;
 
+    if (!existing.voided_at && !void_reason) {
+      return res.status(400).json({ success: false, code: 'VOID_REASON_REQUIRED', error: 'Enter A Reason For The Void Or Refund' });
+    }
+
     if (membershipSale) {
       const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), existing.venue_id);
       const result = await getSupabase().rpc('commander_void_membership_purchase', {
         p_venue: existing.venue_id, p_sale: existing.id, p_actor: actorStaff.id,
-        p_actor_name: actorStaff.display_name || 'Staff', p_reason: void_reason || 'Voided By Staff',
+        p_actor_name: actorStaff.display_name || 'Staff', p_reason: void_reason,
         p_today: businessDateKey(new Date(), timeZone, rolloverHour),
         p_original_day: businessDateKey(new Date(existing.created_at), timeZone, rolloverHour),
       });
@@ -870,7 +919,7 @@ export async function handlePatch(req, res, staff, operation) {
       const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(),existing.venue_id);
       const result = await getSupabase().rpc('commander_void_card_time_purchase', {
         p_venue:existing.venue_id,p_sale:existing.id,p_actor:actorStaff.id,p_actor_name:actorStaff.display_name || 'Staff',
-        p_reason:void_reason || 'Voided By Staff',p_today:businessDateKey(new Date(), timeZone, rolloverHour),
+        p_reason:void_reason,p_today:businessDateKey(new Date(), timeZone, rolloverHour),
         p_original_day:businessDateKey(new Date(existing.created_at), timeZone, rolloverHour),
       });
       return respondPrepaid(req,res,result,actorStaff,'cashier_void');
@@ -882,7 +931,7 @@ export async function handlePatch(req, res, staff, operation) {
       .update({
         voided_at: new Date().toISOString(),
         voided_by: actorStaff.id,
-        void_reason: void_reason || 'Voided By Staff',
+        void_reason: void_reason,
       })
       .eq('id', transaction_id)
       .eq('venue_id', existing.venue_id)
@@ -900,11 +949,13 @@ export async function handlePatch(req, res, staff, operation) {
       staffId: actorStaff.id,
       targetId: transaction_id,
       targetType: 'commander_cash_transactions',
-      metadata: { reason: void_reason || 'Voided By Staff' },
+      metadata: { reason: void_reason },
       req,
     });
 
-    return res.status(200).json({ success: true, data: normalizeRow(data) });
+    return res.status(200).json({
+      success: true, data: { ...normalizeRow(data), ...await readCashierStaffAttribution(getSupabase(), data, actorStaff) },
+    });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Cashier PATCH error:', err);

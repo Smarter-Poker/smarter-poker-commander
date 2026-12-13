@@ -18,6 +18,7 @@
  *
  * UI: dark theme, Inter, 44px+ targets, mobile first at 375px.
  */
+import { buildTournamentPaidReceipt } from '../../../lib/commander/tournamentPayoutReceipts';
 import useClubBranding from '../../../lib/commander/useClubBranding';
 import { useState, useMemo, useEffect } from 'react';
 import { DollarSign, CheckCircle2, Loader2 } from 'lucide-react';
@@ -112,18 +113,10 @@ export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToas
       });
 
       if (paid.length > 0) {
-        const receipts = paid.map((p) => ({
-          venue_name: receiptClubName,
-          venue_logo_url: receiptClubLogo,
-          tournament_name: p.tournament_name || 'Tournament',
-          action_type: 'Tournament Payout',
-          player_name: p.player_name || 'Player',
-          amount: payoutMoney(p.amount),
-          timestamp: new Date().toISOString(),
-          lines: [
-            ...(p.position ? [{ label: 'Finish', value: `#${p.position}` }] : []),
-            { label: 'Method', value: String(DEFAULT_PAYOUT_PAYMENT_METHOD).toUpperCase() },
-          ],
+        const receipts = paid.map((payment) => buildTournamentPaidReceipt({
+          venueName: receiptClubName,
+          venueLogoUrl: receiptClubLogo,
+          payment,
         }));
         const html = buildActionReceiptsHtml(receipts, { title: 'Tournament Payout Receipts' });
         const thermalReceipts = buildThermalReceiptsForJob({ job_type: 'payout', payload: { receipts } });

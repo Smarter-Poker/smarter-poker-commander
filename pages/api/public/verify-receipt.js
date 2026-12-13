@@ -333,6 +333,20 @@ export default async function handler(req, res) {
 
     const amountMismatch = record.amountCents !== a;
     const authentic = Boolean(record.found && !record.voided && !amountMismatch);
+    // The signed venue ID, rather than the viewer's active club, owns a verified reprint.
+    let venueLogoUrl = null;
+    if (authentic) {
+      const { data: brand, error: brandError } = await supabase
+        .from('commander_venue_settings')
+        .select('club_logo_url')
+        .eq('venue_id', v)
+        .maybeSingle();
+      if (brandError) {
+        console.warn('[public/verify-receipt] venue logo lookup warning:', brandError.message || brandError);
+      } else {
+        venueLogoUrl = brand?.club_logo_url || null;
+      }
+    }
 
     return res.status(200).json({
       success: true,
@@ -347,6 +361,7 @@ export default async function handler(req, res) {
         recipient_masked: record.recipientMasked,
         receipt_label: record.receiptLabel,
         venue_name: venueName,
+        venue_logo_url: venueLogoUrl,
         issued_at: record.issuedAt,
         audit_chain_seq: auditChainSeq,
         audit_chained: Boolean(auditChainSeq !== null || auditHashPrefix),

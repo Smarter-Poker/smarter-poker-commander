@@ -737,6 +737,7 @@ export async function enforcePromoDualCustody(supabase, req, res, {
       display_name: approver.display_name || approver.name || 'Staff',
       role: String(approver.role || '').trim().toLowerCase(),
       approved_at: new Date().toISOString(),
+      authorization_method: isBadgeScan ? 'staff_badge' : 'pin',
     },
   };
 }
@@ -1025,18 +1026,23 @@ export function buildPromoPayoutSlipPayload({
   const lines = [
     { label: 'Payout', value: `$${amt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` },
     { label: 'Type', value: kindLabel },
+    { label: 'Promotion', value: String(promotionName || kindLabel) },
     ...(tableNumber ? [{ label: 'Table', value: `Table ${tableNumber}` }] : []),
-    ...(handDescription ? [{ label: 'Detail', value: String(handDescription).slice(0, 80) }] : []),
-    { label: 'Paid By', value: String(paidBy || 'Staff') },
-    ...(dualCustodyApprover?.display_name ? [{ label: 'Verified By', value: String(dualCustodyApprover.display_name) }] : []),
+    ...(handDescription ? [{ label: 'Reason', value: String(handDescription) }] : []),
+    ...(paidBy ? [{ label: 'Paid By', value: String(paidBy) }] : []),
+    ...(dualCustodyApprover?.display_name ? [{
+      label: dualCustodyApprover.authorization_method === 'pin' ? 'PIN Authorized By' : 'Dual-Custody Approver',
+      value: String(dualCustodyApprover.display_name),
+    }] : []),
     { label: 'W-2G Form', value: w2gRequired ? 'Required - Collect TIN' : 'Not Required' },
-    ...(referenceId ? [{ label: 'Ref', value: String(referenceId).slice(0, 32) }] : []),
+    ...(referenceId ? [{ label: 'Reference', value: String(referenceId) }] : []),
   ];
 
   const receipt = {
     receipt_kind: 'payout_slip',
     slip_type: 'payout_slip',
     actionType: 'payout',
+    receipt_label: kindLabel,
     tournamentName: promotionName || kindLabel,
     playerName: winnerName || 'Winner',
     amount: amt,

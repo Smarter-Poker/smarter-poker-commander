@@ -1,3 +1,5 @@
+import styles from '../../../../styles/Director.module.css';
+import { DirectorNav, Scene, money } from '../../../../src/components/commander/td/DirectorUI';
 import { CLUB_CHANGED, useConfirmationClub } from '../../../../src/lib/commander/clubConfirmation';
 /**
  * Tournament Director - Add Player / Re-Entry
@@ -13,7 +15,7 @@ import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import { Trophy, Search, Users, Loader2, CheckCircle2, AlertTriangle, DollarSign, UserPlus, RotateCcw, X, Printer, ListChecks, Clock, QrCode, Camera, Copy, Check } from 'lucide-react';
 import { HARDWARE_SCAN_EVENT, classifyHardwareScan } from '../../../../src/lib/commander/hardwareWedge';
-import { SatinButton } from '../../../../src/components/commander/shared/Satin';
+import { SatinPanel, SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { busEmit } from '../../../../src/engine/EventBus';
 import useDebounce from '../../../../src/hooks/useDebounce';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
@@ -44,6 +46,7 @@ import { apiData, asArray, apiError, apiFailed, readJson } from '../../../../src
 import { CASH_TX_PAYMENT_METHOD_OPTIONS, DEFAULT_PAYMENT_METHOD } from '../../../../src/lib/commander/paymentMethods';
 
 import { ticketNumber, registrationAttempt } from '../../../../src/lib/commander/tournamentTicket';
+const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
 
 const AUTO_PRINT_STORAGE_KEY = 'commander_td_auto_print_ticket';
 
@@ -78,6 +81,7 @@ function computeLateRegMinutes(blindStructure, currentLevelIdx, remainingSeconds
 export default function TDRegisterPlayer() {
   const club = useConfirmationClub();
     const router = useRouter();
+  const [task, setTask] = useState(null);
     const { tournamentId, reentry, member_id: queryMemberId } = router.query;
     useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-register'); }, []);
 
@@ -1037,18 +1041,27 @@ export default function TDRegisterPlayer() {
         Number(tournament.late_registration_levels) > 0 &&
         !floorStats?.late_reg_open;
 
+    const registrationClosed = isTournamentEnded || isLateRegClosed || !!loadError || !tournament ||
+        !['scheduled','registration','registering','running'].includes(tournament?.status) ||
+        (tournament?.status === 'running' && Number(tournament.late_registration_levels) === 0 && tournament.late_registration_levels != null);
     return (
-        <CommanderLayout title="Commander - Register Player" backHref={`/commander/td/${tournamentId}`}>
+        <CommanderLayout title="Commander - Register Player"  backHref={`/commander/td/${tournamentId}`}>
             <SEOHead title="Commander - Register Player" description="Club Commander Poker Room Management Tool." noindex={true} />
-            <div style={{ minHeight: '100vh', background: '#040D18', color: '#F2F7FF', fontFamily: "var(--font-inter), -apple-system, sans-serif", padding: '16px' }}>
-
+            <div className={styles.root}>
+                <DirectorNav id={tournamentId} active="register" />
                 {/* Header */}
                 <PageBar
                     title={reentryName ? 'Re-Entry' : 'Add Player'}
                     summary="Register A Player Into This Tournament. Search For The Player, Scan A Member Card, Take The Buy In, And The Seat Draw Gives Them A Table And Seat. A Re-Entry Starts From The Player's Earlier Entry."
                     status={tournament?.name || 'Tournament'}
-                    style={{ marginBottom: 12 }}
-                />
+                >
+                    <SatinButton className="ml-auto" disabled={!tournament || registering} onClick={() => setTask({mode:'print'})}>
+                        <Printer size={16}/>Print Receipt
+                    </SatinButton>
+                </PageBar>
+        {task && tournament && <FloorDesk key={tournamentId} tournament={tournament} task={task}
+          onClose={() => setTask(null)} onChange={fetchTournament} />}
+
 
                 <PrinterHealthBanner className="mb-3" />
 
@@ -1241,20 +1254,8 @@ export default function TDRegisterPlayer() {
                     </div>
                 )}
 
-                {/* Tournament summary */}
-                {tournament && (
-                    <div style={{ background: '#0A1829', borderRadius: 12, padding: 16, marginBottom: 12, border: '1px solid #2A4560', display: 'flex', alignItems: 'center', gap: 12 }}>
-                        <Trophy size={20} color="#F2F7FF" />
-                        <div style={{ flex: 1 }}>
-                            <p style={{ fontSize: 13, fontWeight: 700, color: '#fff', margin: 0 }}>{tournament.name || 'Tournament'}</p>
-                            <div style={{ display: 'flex', gap: 12, marginTop: 2 }}>
-                                {tournament.buyin_amount > 0 && <span style={{ fontSize: 11, color: '#F2F7FF' }}><DollarSign size={11} style={{ display: 'inline' }} /> ${tournament.buyin_amount}{tournament.buyin_fee > 0 ? ` + $${tournament.buyin_fee}` : ''}</span>}
-                                {tournament.starting_chips > 0 && <span style={{ fontSize: 11, color: '#BDD0E2' }}>{Number(tournament.starting_chips).toLocaleString()} Chips</span>}
-                            </div>
-                        </div>
-                    </div>
-                )}
-
+                <div className={styles.checkout}>
+                  <div>
                 {/* Step 1: Select Player */}
                 <div style={{ background: '#0A1829', borderRadius: 12, padding: 16, marginBottom: 12, border: '1px solid #1E3A5F' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
@@ -1477,6 +1478,20 @@ export default function TDRegisterPlayer() {
                     )}
                 </div>
 
+                  </div>
+                  <div>
+                    <SatinPanel className={styles.detail}>
+                      <div className={styles.banner}>
+                        <Scene art="commander-chip-counts" />
+                        <small>{reentryOf ? 'Re-Entry' : 'Buy-In + Fee'}</small>
+                        <h2>{money(Number(tournament?.buyin_amount || 0) + Number(tournament?.buyin_fee || 0))}</h2>
+                        <b>{Number(tournament?.starting_chips || 0).toLocaleString()} Starting Chips</b>
+                      </div>
+                      <dl className={styles.facts}>
+                        <div><dt>Buy-In</dt><dd>{money(tournament?.buyin_amount)}</dd></div>
+                        <div><dt>Fee</dt><dd>{money(tournament?.buyin_fee)}</dd></div>
+                      </dl>
+                    </SatinPanel>
                 {/* Payment Method & Thermal Auto-Print Settings */}
                 <div style={{ background: '#0A1829', borderRadius: 12, padding: 16, marginBottom: 12, border: '1px solid #2A4560' }}>
                     <p style={{ fontSize: 12, fontWeight: 700, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: '0.05em', margin: '0 0 8px' }}>
@@ -1512,14 +1527,16 @@ export default function TDRegisterPlayer() {
 
                 <p className="normal-case">{club.name}</p>
                 {/* Register button */}
-                <SatinButton variant={selectedPlayer && !isTournamentEnded ? 'primary' : 'secondary'}
+                <SatinButton variant={selectedPlayer && !registrationClosed ? 'primary' : 'secondary'}
                     onClick={registerPlayer}
-                    disabled={!selectedPlayer || registering || isTournamentEnded}
-                    style={{ width: '100%', padding: '14px 0', borderRadius: 12, border: 'none', cursor: selectedPlayer && !registering && !isTournamentEnded ? 'pointer' : 'not-allowed', color: '#fff', fontSize: 15, fontWeight: 700, opacity: selectedPlayer && !registering && !isTournamentEnded ? 1 : 0.5, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                    disabled={!selectedPlayer || registering || registrationClosed}
+                    style={{ width: '100%', padding: '14px 0', borderRadius: 12, border: 'none', cursor: selectedPlayer && !registering && !registrationClosed ? 'pointer' : 'not-allowed', color: '#fff', fontSize: 15, fontWeight: 700, opacity: selectedPlayer && !registering && !registrationClosed ? 1 : 0.5, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
                 >
                     {registering ? <Loader2 size={18} style={{ animation: 'spin 1s linear infinite' }} /> : (reentryOf ? <RotateCcw size={18} /> : <UserPlus size={18} />)}
-                    {registering ? 'Processing...' : isTournamentEnded ? 'Registration Closed' : (reentryOf ? `Process Re-Entry #${reentryNumber}` : 'Register Player')}
+                    {registering ? 'Processing...' : registrationClosed ? 'Registration Closed' : (reentryOf ? `Process Re-Entry #${reentryNumber}` : 'Register Player')}
                 </SatinButton>
+                  </div>
+                </div>
             </div>
 
             <InlineStyle css={`

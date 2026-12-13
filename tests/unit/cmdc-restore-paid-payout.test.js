@@ -22,6 +22,8 @@ vi.mock('../../src/lib/commander/tournamentSeating', () => ({ claimOpenSeat: vi.
 
 const { default: restore } = await import('../../pages/api/tournaments/[id]/entries/[entryId]/restore.js');
 
+const { default: pay } = await import('../../pages/api/tournaments/[id]/entries/[entryId]/pay.js');
+
 const FLOOR = staffRow('floor-a', 12, 'floor');
 const DEALER = staffRow('dealer-a', 12, 'dealer');
 
@@ -100,5 +102,39 @@ describe('undoing a bust cannot wipe a prize that was already paid', () => {
     expect(res.statusCode).toBe(403);
     expect(entry().status).toBe('eliminated');
     expect(entry().payout_amount).toBe(5000);
+  });
+});
+
+describe('paid tournament receipt readback', () => {
+  const payment = {
+    id: 'tx-paid', venue_id: 12, tournament_id: 't-1', type: 'cash_out',
+    amount: 4999.50, payment_method: 'check', player_name: 'Sam Second',
+    idempotency_key: 'tournament-payout:e-1:2', voided_at: null, created_at: '2026-12-10T20:00:00Z',
+  };
+  const read = async (actor = FLOOR) => call(pay, {
+    method: 'POST', query: { id: 't-1', entryId: 'e-1' },
+    headers: await staffHeader(actor), body: { action: 'receipt' },
+  });
+
+  it('returns the live paid amount, method and reference without touching the ledger or the entry', async () => {
+    seed({ payout_status: 'paid', metadata: { payout_transaction_id: payment.id, payout_total_invested: 325.25 } }, [
+      { ...payment, id: 'old', voided_at: '2026-12-10T19:59:00Z' },
+      { ...payment, id: 'foreign', venue_id: 99 },
+      payment,
+    ]);
+    const before = JSON.stringify(harness.db.tables);
+    const response = await read();
+    expect(response.statusCode).toBe(200);
+    expect(response.body.data).toMatchObject({
+      transaction_id: payment.id, amount: payment.amount, payment_method: payment.payment_method,
+      paid_at: payment.created_at, position: 2, total_invested: 325.25,
+    });
+    expect(JSON.stringify(harness.db.tables)).toBe(before);
+  });
+
+  it('refuses voided or unverified payments and denies a dealer session', async () => {
+    seed({ payout_status: 'voided' }, [{ ...payment, voided_at: '2026-12-10T20:01:00Z' }]);
+    expect((await read()).statusCode).toBe(409);
+    expect((await read(DEALER)).statusCode).toBe(403);
   });
 });
