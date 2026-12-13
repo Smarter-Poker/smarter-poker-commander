@@ -525,6 +525,7 @@ test('a room without saved clocks starts with the original board and can customi
   await expect(original).toContainText('Default');
   await expect(gallery.locator('[data-clock-board="premium"]')).toBeVisible();
   await expect(gallery.getByRole('timer')).toHaveText('15:00');
+  await expect(gallery.getByRole('progressbar',{name:'Level Progress'})).toHaveAttribute('aria-valuenow','25');
   await expect(gallery.getByRole('button',{name:'Delete Preset'})).toHaveCount(0);
   await gallery.getByRole('button',{name:'Break',exact:true}).click();
   await expect(gallery.getByText('BREAK',{exact:true})).toBeVisible();

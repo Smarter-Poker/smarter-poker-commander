@@ -112,7 +112,7 @@ function SampleClock({ scene, theme, displayOptions, venueName, venueLogo, venue
     }
     const image = displayOptions.background_image_url;
     return (
-        <div className={board.preview} aria-label="Clock Theme Preview"
+        <div className={board.preview} role="group" aria-label="Clock Theme Preview"
             style={{ ...clockThemeStyle(theme), ...(image ? { backgroundImage: `url(${image})`, backgroundSize: 'cover' } : {}) }}>
             <ClockDisplayHeader venueName={venueName} title="Tournament Preview" logo={venueLogo} fallbackLogo={venueFallbackLogo} />
             <TournamentClockBoard countdown="7:00" status="BREAK" level={1} totalEntries={128}
