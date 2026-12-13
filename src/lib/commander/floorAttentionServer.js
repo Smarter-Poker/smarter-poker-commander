@@ -24,7 +24,9 @@ import {
   overdueChipFillRows,
   overdueSeatHoldRows,
   readFloorFeed,
+  resolveUnverifiedAlertMinutes,
   tableMaintenanceRows,
+  unverifiedTournamentSeatRows,
 } from './floorAttention';
 import { sanitizeFloorRoleOverrides } from './floorPermissions';
 import { readAllPages } from './pagedRead';
@@ -183,6 +185,37 @@ async function readOverdueSeatHolds(sb, venueId, now, thresholds, getTables = nu
   }
 }
 
+// Unverified tournament seats (status = 'seated', !metadata.verified_at) past
+// desk_customization.tablet_ops.unverified_alert_minutes while tournament is running.
+async function readUnverifiedTournamentSeats(sb, venueId, now, unverifiedAlertMinutes) {
+  try {
+    const tournaments = await rowsOf(
+      sb.from('commander_tournaments')
+        .select('id, venue_id, name, status, actual_start, scheduled_start')
+        .eq('venue_id', venueId)
+        .eq('status', 'running')
+        .limit(50)
+    );
+    if (tournaments.length === 0) return { rows: [] };
+    const tournamentIds = tournaments.map((t) => t.id).filter(Boolean);
+    const entries = await rowsOf(
+      sb.from('commander_tournament_entries')
+        .select('id, tournament_id, player_name, table_number, seat_number, status, registered_at, metadata')
+        .in('tournament_id', tournamentIds)
+        .eq('status', 'seated')
+        .limit(500)
+    );
+    const rows = unverifiedTournamentSeatRows(
+      { tournaments, entries },
+      now,
+      { unverifiedAlertMinutes }
+    );
+    return { rows };
+  } catch {
+    return { unavailable: true };
+  }
+}
+
 function captureRes() {
   const res = {
     statusCode: 200, body: null, headersSent: false,
@@ -316,10 +349,13 @@ export async function buildFloorAttention({ sb, staff, handoff = false, now = Da
   const floorRolePermissions = sanitizeFloorRoleOverrides(deskCustomization);
   const switches = floorAlertSwitches(settings);
   const thresholds = floorAlertThresholds({ ...settings, ...tcConfig });
+  const unverifiedAlertMinutes = resolveUnverifiedAlertMinutes(deskCustomization);
   const feeds = {};
   const canRoleViewTables = canRoleAccessRoute(staff.role, '/commander/tables');
   const canRoleViewCalls = canRoleAccessRoute(staff.role, '/commander/floor-calls');
   const maintenanceSwitchOn = tcConfig.floor_alert_maintenance !== false;
+  const unverifiedSwitchOn = tcConfig.floor_alert_unverified_seats !== false
+    && deskCustomization?.tablet_ops?.floor_alert_unverified_seats !== false;
   const executiveExtras = includeExecutiveAlerts
     ? { anomaly_alerts: anomalyAlerts, system_alerts: systemAlerts }
     : {};
@@ -334,7 +370,9 @@ export async function buildFloorAttention({ sb, staff, handoff = false, now = Da
       ...(canRoleViewTables && maintenanceSwitchOn ? { maintenance_alerts: { unavailable: true } } : {}),
       ...(canRoleViewTables && thresholds.floor_alert_overdue_holds_enabled ? { overdue_hold_alerts: { unavailable: true } } : {}),
       ...(canRoleViewCalls && thresholds.floor_alert_runner_sla_enabled ? { overdue_fill_alerts: { unavailable: true } } : {}),
+      ...(canRoleViewTables && unverifiedSwitchOn ? { unverified_tournament_alerts: { unavailable: true } } : {}),
       alert_thresholds: thresholds,
+      unverified_alert_minutes: unverifiedAlertMinutes,
       floor_role_permissions: floorRolePermissions,
       ...executiveExtras,
       generated_at: new Date(now).toISOString(),
@@ -360,8 +398,9 @@ export async function buildFloorAttention({ sb, staff, handoff = false, now = Da
   const includeMaintenanceAlerts = canRoleViewTables && canAccessRoute(tier, '/commander/tables') && maintenanceSwitchOn;
   const includeOverdueHolds = canRoleViewTables && canAccessRoute(tier, '/commander/tables') && thresholds.floor_alert_overdue_holds_enabled;
   const includeOverdueFills = canRoleViewCalls && canAccessRoute(tier, '/commander/floor-calls') && thresholds.floor_alert_runner_sla_enabled;
+  const includeUnverifiedTournamentSeats = canRoleViewTables && canAccessRoute(tier, '/commander/tables') && unverifiedSwitchOn;
   const rawFillMap = deskCustomization?.floor_call_fills || deskCustomization?.floor_call_fill_statuses || {};
-  const [results, maintenanceAlerts, overdueHoldAlerts] = await Promise.all([
+  const [results, maintenanceAlerts, overdueHoldAlerts, unverifiedTournamentAlerts] = await Promise.all([
     Promise.all(chosen.map(feed => readFloorFeed(feed, load, venueId, handoff, now, switches))),
     includeMaintenanceAlerts
       ? getTables()
@@ -370,6 +409,9 @@ export async function buildFloorAttention({ sb, staff, handoff = false, now = Da
       : Promise.resolve(null),
     includeOverdueHolds
       ? readOverdueSeatHolds(sb, venueId, now, thresholds, getTables)
+      : Promise.resolve(null),
+    includeUnverifiedTournamentSeats
+      ? readUnverifiedTournamentSeats(sb, venueId, now, unverifiedAlertMinutes)
       : Promise.resolve(null),
   ]);
   const overdueFillAlerts = includeOverdueFills
@@ -384,7 +426,9 @@ export async function buildFloorAttention({ sb, staff, handoff = false, now = Da
     ...(includeMaintenanceAlerts ? { maintenance_alerts: maintenanceAlerts } : {}),
     ...(includeOverdueHolds ? { overdue_hold_alerts: overdueHoldAlerts } : {}),
     ...(includeOverdueFills ? { overdue_fill_alerts: overdueFillAlerts } : {}),
+    ...(includeUnverifiedTournamentSeats ? { unverified_tournament_alerts: unverifiedTournamentAlerts } : {}),
     alert_thresholds: thresholds,
+    unverified_alert_minutes: unverifiedAlertMinutes,
     floor_role_permissions: floorRolePermissions,
     ...executiveExtras,
     generated_at: new Date(now).toISOString(),

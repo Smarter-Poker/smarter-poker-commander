@@ -18,10 +18,6 @@ import {
   Printer,
   QrCode,
   Receipt,
-  ShoppingBag,
-  Ticket,
-  Timer,
-  UtensilsCrossed,
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, asNumber } from '../../../lib/commander/apiShape';
@@ -44,13 +40,6 @@ const DEFAULT_MENU = [
 ];
 
 const QUICK_AMOUNTS = [5, 10, 20, 25, 50];
-
-const CATEGORY_ICONS = {
-  food_beverage: UtensilsCrossed,
-  cash_time: Timer,
-  merchandise: ShoppingBag,
-  tournament_credit: Ticket,
-};
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -377,21 +366,12 @@ export default function KioskCompRedemptionPanel({
       {!member ? (
         <form
           onSubmit={(e) => { e.preventDefault(); handleLookup(); }}
-          className="space-y-4"
+          className="kiosk-reward-lookup"
         >
-          <div className="text-center space-y-1">
-            <div className="flex justify-center mx-auto mb-2">
-              <KioskIcon name="checkin" className="kiosk-heading-icon" />
-            </div>
-            <p className="text-base font-semibold text-[#F2F7FF]">Scan Your Member Card</p>
-            <p className="text-sm text-[#BDD0E2]">
-              Hold Your Card QR Code To The Scanner Or Enter Your Member Number
-            </p>
-          </div>
-
-          {onStartCamera && <SatinButton variant="primary" className="w-full py-4" onClick={() => onStartCamera(handleLookup)}>Scan Player Card</SatinButton>}
+          <label htmlFor="reward-member">Member Number</label>
+          {onStartCamera && <SatinButton variant="primary" className="companion-face face-scan-card w-full py-4" onClick={() => onStartCamera(handleLookup)}>Scan Player Card</SatinButton>}
           {cameraActive && <div><video ref={videoRef} playsInline muted className="w-full aspect-[4/3] object-cover rounded-xl" /><SatinButton variant="secondary" className="w-full py-3" onClick={onStopCamera}>Stop Camera</SatinButton></div>}
-          <input
+          <input id="reward-member"
             type="text"
             value={scanInput}
             onChange={(e) => setScanInput(e.target.value)}
@@ -414,7 +394,7 @@ export default function KioskCompRedemptionPanel({
         </form>
       ) : (
         /* ── STEP 2: Live Balance & Redemption Menu ── */
-        <div className="space-y-4">
+        <div className="space-y-4 kiosk-reward-details">
           <SatinPanel depth="inset" className="rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="text-base font-bold text-white truncate">
@@ -447,32 +427,12 @@ export default function KioskCompRedemptionPanel({
             </div>
           ) : (
             <>
-              <div className="space-y-2">
-                <p className="text-xs uppercase tracking-wider text-[#BDD0E2] font-semibold">Select Redemption Option</p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {menu.map((item) => {
-                    const Icon = CATEGORY_ICONS[item.key] || Gift;
-                    const isSelected = selectedCategory === item.key;
-                    const disabled = item.enabled === false;
-                    return (
-                      <SatinButton
-                        key={item.key}
-                        variant="card"
-                        pressed={isSelected}
-                        disabled={disabled}
-                        onClick={() => selectCategory(item.key)}
-                        className="w-full min-h-[64px] p-3.5 text-left flex items-center gap-3 justify-start"
-                      >
-                        <Icon className="w-5 h-5 text-[#F2F7FF] shrink-0" aria-hidden="true" />
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-white truncate">{item.label}</p>
-                          <p className="text-xs text-[#BDD0E2] line-clamp-2">{item.description}</p>
-                        </div>
-                      </SatinButton>
-                    );
-                  })}
-                </div>
-              </div>
+              <label className="kiosk-reward-choice">Select Available Reward
+                <select value={selectedCategory || ''} onChange={event => selectCategory(event.target.value)}>
+                  <option value="" disabled>Choose A Reward</option>
+                  {menu.map(item => <option key={item.key} value={item.key} disabled={item.enabled === false}>{item.label}</option>)}
+                </select>
+              </label>
 
               {selectedCategory && (
                 <div className="space-y-3 pt-1">

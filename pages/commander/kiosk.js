@@ -282,6 +282,8 @@ export default function MembershipKiosk() {
   const printingRef = useRef(false);
   const cameraRequestRef = useRef(0);
   const scanBusyRef = useRef(false);
+  const [accountTab, setAccountTab] = useState('Overview');
+  const retryCamera = useRef(null);
   const [accountCard, setAccountCard] = useState('');
 
   // Toast notification state
@@ -724,6 +726,7 @@ export default function MembershipKiosk() {
 
   // Start optional camera QR scanner for scan modes (native BarcodeDetector + lazy zxing-wasm fallback)
   const startCameraScan = async (onDetected) => {
+    retryCamera.current = onDetected;
     setScanError('');
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       setScanError('Camera QR Scanner Is Unavailable On This Device. Use USB Scanner Or Type Card Number.');
@@ -1157,6 +1160,7 @@ export default function MembershipKiosk() {
 
   const handleAccountCard = (code) => {
     stopCamera();
+    setAccountTab('Overview');
     setAccountCard(normalizeScanToken(code));
     setMode('account');
   };
@@ -1180,6 +1184,7 @@ export default function MembershipKiosk() {
     stopCamera(); stopNfc(); setScanError('');
     if (['checkin_scan', 'checkin_name', 'checkin_phone'].includes(mode)) setMode('checkin_pick');
     else if (mode === 'scan_join' || mode === 'join_game') setMode('join_name');
+    else if (mode === 'account' && accountTab !== 'Overview') setAccountTab('Overview');
     else if (mode === 'account') { setAccountCard(''); setMode('account_scan'); }
     else reset();
   };
@@ -1311,6 +1316,19 @@ export default function MembershipKiosk() {
           </div>
         </div>
 
+        {scanError.startsWith('Camera Access Denied') && <section className="kiosk-flow kiosk-camera-denied">
+          <h2 className="reference-title denied-companion">Camera Access Denied</h2>
+          <div role="alert" className="kiosk-denial-message"><strong>Camera Access Denied</strong><p>Please Allow Camera Access In Your Device Settings To Scan Your Player Card.</p></div>
+          <div className="kiosk-denial-actions">
+            <SatinButton variant="primary" className="companion-face face-retry" onClick={() => startCameraScan(retryCamera.current)}>Retry Camera</SatinButton>
+            <SatinButton variant="secondary" className="companion-face face-manual" onClick={() => {
+              setScanError('');
+              if (mode === 'checkin_scan') setMode('checkin_name');
+              else if (mode === 'scan_join') setMode('join_name');
+              else requestAnimationFrame(() => document.getElementById(mode === 'comps' ? 'reward-member' : 'account-card')?.focus());
+            }}>Enter Player Details</SatinButton>
+          </div>
+        </section>}
         {/* ===== HOME ATTRACT SCREEN ===== */}
         {mode === 'home' && (
           <div className="cmd-kiosk-home">
@@ -1377,7 +1395,7 @@ export default function MembershipKiosk() {
             <KioskSelfSignup venueId={venueId} staffHeader={staffHeader} venueName={displayVenueName} onClose={reset} />
           </section>
         )}
-        {mode === 'account' && <section className="kiosk-flow kiosk-account"><KioskAccountPanel venueId={venueId} staffHeader={staffHeader} cardToken={accountCard} onFinish={reset} onRescan={() => { setAccountCard(''); setMode('account_scan'); }} /></section>}
+        {mode === 'account' && <section className="kiosk-flow kiosk-account"><KioskAccountPanel venueId={venueId} staffHeader={staffHeader} cardToken={accountCard} tab={accountTab} setTab={setAccountTab} onFinish={reset} onRescan={() => { setAccountCard(''); setMode('account_scan'); }} /></section>}
 
         {/* ===== INTERACTIVE MODES ===== */}
         {!['home', 'signup', 'comps', 'account'].includes(mode) && (
@@ -1459,15 +1477,16 @@ export default function MembershipKiosk() {
                   <div className="w-20 h-20 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-3">
                     <KioskIcon name="checkin" className="w-10 h-10 text-[#F2F7FF]" />
                   </div>
-                  <h2 className="reference-title scan-companion">Scan Player Card</h2>
-                  <p className="text-[#BDD0E2] text-sm">Hold Your Card QR Code Up To The Scanner Or Enter Card Number</p>
+                  <h2 className={'reference-title ' + (scanError?.includes('Denied') ? 'denied-companion' : 'scan-companion')}>{scanError?.includes('Denied') ? 'Camera Access Denied' : 'Scan Player Card'}</h2>
+
                 </div>
 
                 {cameraActive ? (
-                  <div className="space-y-2">
+                  <div className="kiosk-live-scanner space-y-2">
                     <div className="rounded-xl overflow-hidden border-2 border-[#1054AE] bg-black">
                       <video ref={videoRef} playsInline muted className="w-full aspect-[4/3] object-cover" />
                     </div>
+                    <span className="kiosk-focus-corners" aria-hidden="true" /><p>Position Your QR Code In The Camera</p>
                     <SatinButton variant="secondary"
                       type="button"
                       onClick={stopCamera}
@@ -1483,7 +1502,7 @@ export default function MembershipKiosk() {
                       onClick={() => startCameraScan((val) => handleScanCheckIn(val))}
                       className="w-full py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
                     >
-                      <Camera className="w-4 h-4" /> Use Front Camera Scanner
+                      {scanError ? 'Retry Camera' : <CardGuide venue={displayVenueName} logo={logoUrl} />}
                     </SatinButton>
                     {nfcSupported && (
                       <SatinButton variant="primary"
@@ -1506,7 +1525,7 @@ export default function MembershipKiosk() {
                   </div>
                 )}
 
-                <input
+                <div className="kiosk-card-lookup"><label htmlFor="checkin-card-code">Member Number</label><input id="checkin-card-code"
                   type="text"
                   value={scanQR}
                   onChange={e => setScanQR(e.target.value)}
@@ -1524,7 +1543,7 @@ export default function MembershipKiosk() {
                 >
                   {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <KioskIcon name="checkin" className="w-6 h-6" />}
                   Check In
-                </SatinButton>
+                </SatinButton></div>
 
                 {scanError && (
                   <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-4 text-center">
@@ -1537,7 +1556,7 @@ export default function MembershipKiosk() {
                   onClick={() => { stopCamera(); stopNfc(); setMode('checkin_pick'); }}
                   className="w-full py-4 rounded-2xl border border-[#445E77] text-[#F2F7FF] text-base font-semibold active:bg-[#132A42]"
                 >
-                  Other Check-In Options
+                  Enter Player Details
                 </SatinButton>
               </div>
             )}
@@ -1550,7 +1569,7 @@ export default function MembershipKiosk() {
                     <Search className="w-10 h-10 text-[#F2F7FF]" />
                   </div>
                   <h2 className={'reference-title ' + (idQuickFillOpen ? 'id-exception' : noMatchPrompt ? 'missing-exception' : 'name-companion')}>{idQuickFillOpen ? 'ID Barcode Quick-Fill' : noMatchPrompt ? 'No Matching Player' : lang === 'en' ? 'Search By Name' : t(lang, 'checkInByName', 'Check In By Name')}</h2>
-                  <p className="text-[#BDD0E2] text-sm">Enter Your First And Last Name</p>
+                  <label htmlFor="kiosk-search-name">Player Name</label>
                 </div>
 
                 {/* Driver's License / ID Quick-Fill (AAMVA) */}
@@ -1558,7 +1577,7 @@ export default function MembershipKiosk() {
                   <SatinButton variant="primary"
                     type="button"
                     onClick={() => { haptic(); setIdRawInput(''); setIdQuickFillOpen(true); }}
-                    className="w-full py-3 rounded-xl border border-[#1054AE]/60 text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
+                    className="companion-face face-scan-id w-full py-3 rounded-xl border border-[#1054AE]/60 text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
                   >
                     <CreditCard className="w-4 h-4" />
                     {t(lang, 'scanDriversLicense', "Scan Driver's License / ID")}
@@ -1616,7 +1635,7 @@ export default function MembershipKiosk() {
 
                 <input
                   type="text"
-                  value={checkinName}
+                  id="kiosk-search-name" value={checkinName}
                   onChange={e => setCheckinName(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter') handleNameCheckIn(); }}
                   placeholder="First And Last Name"
@@ -1634,7 +1653,7 @@ export default function MembershipKiosk() {
                   type="button"
                   onClick={handleNameCheckIn}
                   disabled={checkinName.trim().length < 2 || submitting}
-                  className="w-full py-5 rounded-2xl text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="companion-face face-check-name w-full py-5 rounded-2xl text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <KioskIcon name="checkin" className="w-6 h-6" />}
                   {t(lang, 'checkIn', 'Check In')}
@@ -1670,13 +1689,7 @@ export default function MembershipKiosk() {
                   </div>
                 )}
 
-                <SatinButton variant="secondary"
-                  type="button"
-                  onClick={() => setMode('checkin_pick')}
-                  className="w-full py-4 rounded-2xl border border-[#445E77] text-[#F2F7FF] text-base font-semibold active:bg-[#132A42]"
-                >
-                  Other Check-In Options
-                </SatinButton>
+
               </div>
             )}
 
@@ -1688,13 +1701,13 @@ export default function MembershipKiosk() {
                     <Phone className="w-8 h-8 text-[#F2F7FF]" />
                   </div>
                   <h2 className="reference-title phone-companion">Search By Phone</h2>
-                  <p className="text-[#BDD0E2] text-sm">Enter The Phone Number On Your Account</p>
+                  <label htmlFor="kiosk-search-phone">Telephone Number</label>
                 </div>
 
                 <input
                   type="tel"
                   inputMode="numeric"
-                  value={checkinPhone}
+                  id="kiosk-search-phone" value={checkinPhone}
                   onChange={e => setCheckinPhone(liveFormatPhone(e.target.value))}
                   onKeyDown={e => { if (e.key === 'Enter') handlePhoneCheckIn(); }}
                   placeholder="555-123-4567"
@@ -1707,7 +1720,7 @@ export default function MembershipKiosk() {
                   type="button"
                   onClick={handlePhoneCheckIn}
                   disabled={checkinPhone.replace(/\D/g, '').length < 7 || submitting}
-                  className="w-full py-4 rounded-2xl text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="companion-face face-check-phone w-full py-4 rounded-2xl text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <KioskIcon name="checkin" className="w-6 h-6" />}
                   Check In
@@ -1734,27 +1747,21 @@ export default function MembershipKiosk() {
                   </div>
                 )}
 
-                <SatinButton variant="secondary"
-                  type="button"
-                  onClick={() => setMode('checkin_pick')}
-                  className="w-full py-3.5 rounded-2xl border border-[#445E77] text-[#F2F7FF] text-base font-semibold active:bg-[#132A42]"
-                >
-                  Other Check-In Options
-                </SatinButton>
+
               </div>
             )}
 
             {mode === 'account_scan' && (
-              <div className="space-y-4">
-                <KioskIcon name="balances" className="kiosk-heading-icon" />
+              <div className="kiosk-open-account">
                 <h2 className={'reference-title ' + (scanError?.includes('Denied') ? 'denied-companion' : 'open-companion')}>{scanError?.includes('Denied') ? 'Camera Access Denied' : 'Open My Account'}</h2>
-                <p className="text-center text-[#BDD0E2]">Scan Your Player QR Card To Securely Open Your Account.</p>
-                <SatinButton variant="primary" className="w-full py-5" onClick={() => startCameraScan(handleAccountCard)}><Camera aria-hidden="true" /> Scan Player Card</SatinButton>
-                {cameraActive && <div><video ref={videoRef} playsInline muted className="w-full aspect-[4/3] object-cover rounded-xl" /><SatinButton variant="secondary" className="w-full py-3 mt-2" onClick={stopCamera}>Stop Camera</SatinButton></div>}
-                <label className="block" htmlFor="account-card">Player QR Card Code</label>
-                <input id="account-card" value={scanQR} onChange={e => setScanQR(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && scanQR.trim()) handleAccountCard(scanQR); }} placeholder="Scan Or Enter The Code On Your QR Card" autoComplete="off" />
-                <SatinButton variant="primary" disabled={!scanQR.trim()} className="w-full py-5" onClick={() => handleAccountCard(scanQR)}>Open My Account</SatinButton>
-                {scanError && <p role="alert">{scanError}</p>}
+                {scanError && <div role="alert" className="kiosk-readout">{scanError}</div>}
+                <div className="kiosk-account-access">
+                  <div>{cameraActive ? <><video ref={videoRef} playsInline muted /><SatinButton variant="secondary" onClick={stopCamera}>Stop Camera</SatinButton></> :
+                    <button type="button" aria-label="Scan Player Card" className="kiosk-scan-photo" onClick={() => startCameraScan(handleAccountCard)}><CardGuide venue={displayVenueName} logo={logoUrl} /><span>{scanError ? 'Retry Camera' : 'Scan Your Player QR Code'}</span></button>}</div>
+                  <div><label htmlFor="account-card">Or Enter Player Card Code</label>
+                    <input id="account-card" value={scanQR} onChange={e => setScanQR(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && scanQR.trim()) handleAccountCard(scanQR); }} placeholder="Scan Or Enter The Code On Your QR Card" autoComplete="off" />
+                    <SatinButton variant="primary" disabled={!scanQR.trim()} className="companion-face face-open" onClick={() => handleAccountCard(scanQR)}>Open My Account</SatinButton></div>
+                </div>
               </div>
             )}
 
@@ -1859,7 +1866,7 @@ export default function MembershipKiosk() {
                   <SatinButton variant="primary"
                     type="button"
                     onClick={() => openScanner('scan_join', handleScanJoinWaitlist)}
-                    className="py-3.5 px-3 rounded-2xl border-2 border-[#1054AE] text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
+                    className="companion-face face-wait-scan py-3.5 px-3 rounded-2xl border-2 border-[#1054AE] text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
                   >
                     <KioskIcon name="checkin" className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
                     <span>{t(lang, 'scanPlayerCard', 'Scan Player Card')}</span>
@@ -1867,7 +1874,7 @@ export default function MembershipKiosk() {
                   <SatinButton variant="primary"
                     type="button"
                     onClick={() => { haptic(); setIdRawInput(''); setIdQuickFillOpen(v => !v); }}
-                    className="py-3.5 px-3 rounded-2xl border-2 border-[#1054AE] text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
+                    className="companion-face face-wait-id py-3.5 px-3 rounded-2xl border-2 border-[#1054AE] text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
                   >
                     <CreditCard className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
                     <span>{t(lang, 'scanId', 'Scan ID')}</span>
@@ -1964,7 +1971,7 @@ export default function MembershipKiosk() {
                   type="button"
                   onClick={() => { if (joinName.trim()) { fetchGames(); setMode('join_game'); } }}
                   disabled={!joinName.trim()}
-                  className="w-full py-5 rounded-2xl text-white text-xl font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="companion-face face-next w-full py-5 rounded-2xl text-white text-xl font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   <ChevronRight className="w-6 h-6" />
                   {t(lang, 'nextSelectGame', 'Next - Select Game')}
@@ -2063,40 +2070,12 @@ export default function MembershipKiosk() {
 
                 <h2 className="kiosk-result-name text-2xl font-bold text-white whitespace-pre-line">{successMsg}</h2>
 
-                {/* Waitlist Queue Position + SMS + Status QR */}
-                {successMeta && (
-                  <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 space-y-3">
-                    {(successMeta.position || successMeta.estimatedWait) && (
-                      <div className="flex items-center justify-center gap-6">
-                        {successMeta.position && (
-                          <div>
-                            <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">{t(lang, 'yourPosition', 'Your Position')}</p>
-                            <p className="text-3xl font-bold text-[#F2F7FF]">#{successMeta.position}</p>
-                          </div>
-                        )}
-                        {successMeta.estimatedWait && (
-                          <div>
-                            <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">{t(lang, 'estimatedWait', 'Estimated Wait')}</p>
-                            <p className="text-3xl font-bold text-[#F2F7FF]">{successMeta.estimatedWait} Min</p>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    {successMeta.smsSent && (
-                      <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/30 text-xs font-semibold text-[#F2F7FF]">
-                        <MessageSquare className="w-3.5 h-3.5" /> SMS Seat Alerts Enabled
-                      </div>
-                    )}
-                    {statusQrImg && (
-                      <div className="pt-2">
-                        <div className="bg-white p-2 rounded-xl inline-block">
-                          <img src={statusQrImg} alt="Track Live Waitlist Position QR Code" className="w-28 h-28 block" />
-                        </div>
-                        <p className="text-xs text-[#BDD0E2] mt-2">Scan To Track Your Live Position On Your Phone</p>
-                      </div>
-                    )}
-                  </div>
-                )}
+                {successMeta && <div className="kiosk-queue-result kiosk-readout">
+                  {successMeta.position && <div><span>{t(lang, 'yourPosition', 'Your Position')}</span><strong>#{successMeta.position}</strong></div>}
+                  {statusQrImg && <img src={statusQrImg} alt="Track Live Waitlist Position QR Code" />}
+                  {successMeta.estimatedWait && <div><span>{t(lang, 'estimatedWait', 'Estimated Wait')}</span><strong>{successMeta.estimatedWait} Min</strong></div>}
+                  {successMeta.smsSent && <p>SMS Seat Alerts Enabled</p>}
+                </div>}
 
                 {!checkinIsWaitlisted && (
                   <div className="bg-[#0A1829] border border-[#1054AE]/40 rounded-2xl p-4">
