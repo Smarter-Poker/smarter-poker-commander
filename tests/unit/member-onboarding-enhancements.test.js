@@ -925,6 +925,7 @@ describe('4 & 5. POST /api/members/[id]/resend-invite, POST /api/members/enroll 
       plan_id: PLAN_MONTHLY_ID,
       payment_method: 'cash',
       amount_collected: 25,
+      waiver_accepted: true,
       staff_pin: '4321',
       operation_id: OP_ID,
       ...overrides,

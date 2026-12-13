@@ -29,6 +29,8 @@
  * fields as read or as suggestions.
  */
 
+import { parseMrz, looksLikeMrz } from './mrz.mjs';
+
 /** Two-letter codes, and the state/province/territory names printed across the top of a card. */
 const STATE_NAMES = {
     ALABAMA: 'AL', ALASKA: 'AK', ARIZONA: 'AZ', ARKANSAS: 'AR', CALIFORNIA: 'CA',
@@ -498,6 +500,9 @@ function scoreConfidence(fields) {
  *          apply either without knowing which one read the card.
  */
 export function parseLicenceFace(text) {
+    const mrz = parseMrz(text);
+    if (mrz.ok) return mrz;
+
     const lines = toLines(text);
     if (lines.length === 0) {
         return { ok: false, fields: {}, meta: { source: 'face' }, confidence: 0, reason: 'empty' };
@@ -551,6 +556,7 @@ export function parseLicenceFace(text) {
 
 /** Does this text look like the face of an ID at all? */
 export function looksLikeLicenceFace(text) {
+    if (looksLikeMrz(text)) return true;
     const lines = toLines(text);
     if (lines.length < 2) return false;
     const upper = lines.join('\n').toUpperCase();

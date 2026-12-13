@@ -150,6 +150,7 @@ function validEnrollBody(overrides = {}) {
     id_number: 'D123-4567-8901',
     id_state: 'IL',
     id_expiry: '2029-05-14',
+    waiver_accepted: true,
     photo_url: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
     address: { street: '100 Main St', city: 'Chicago', state: 'IL', zip: '60601' },
     plan_id: PLAN_MONTHLY_ID,
