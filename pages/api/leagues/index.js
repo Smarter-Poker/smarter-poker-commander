@@ -10,6 +10,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import { sanitizeScoringSystemInput } from '../../../src/lib/commander/leagueConfig';
 
 let _supabase = null;
 function getSupabase() {
@@ -95,6 +96,7 @@ async function listLeagues(req, res, staff) {
         id,
         name,
         description,
+        season,
         organizer_id,
         venue_id,
         venues,
@@ -130,9 +132,10 @@ async function listLeagues(req, res, staff) {
     // Defense-in-depth venue membership check
     const leagues = (allLeagues || []).filter(l => leagueBelongsToVenue(l, staffVenueId));
 
-    // Batch exact player counts across all matched leagues using paged reads
-    // (eliminates N+1 per-league queries while never truncating past 1,000 rows).
+    // Batch exact player counts and scored event counts across all matched leagues
+    // using paged reads (eliminates N+1 per-league queries while never truncating past 1,000 rows).
     const countByLeague = new Map();
+    const eventsByLeague = new Map();
     const leagueIds = (leagues || []).map((l) => l.id).filter(Boolean);
     const LEAGUE_ID_CHUNK = 100;
     for (let i = 0; i < leagueIds.length; i += LEAGUE_ID_CHUNK) {
@@ -153,12 +156,29 @@ async function listLeagues(req, res, staff) {
       } catch (countErr) {
         console.error('[leagues] player count error:', countErr?.message || countErr);
       }
+      try {
+        const { rows: eventRows } = await readAllPages(
+          () => getSupabase()
+            .from('commander_league_event_results')
+            .select('id, league_id, tournament_id')
+            .in('league_id', chunk),
+          { maxRows: 100000 }
+        );
+        for (const row of eventRows) {
+          if (!row?.league_id || !row?.tournament_id) continue;
+          const key = String(row.league_id);
+          if (!eventsByLeague.has(key)) eventsByLeague.set(key, new Set());
+          eventsByLeague.get(key).add(String(row.tournament_id));
+        }
+      } catch (eventErr) {
+        console.error('[leagues] event count error:', eventErr?.message || eventErr);
+      }
     }
 
     const enrichedLeagues = (leagues || []).map((league) => ({
       ...league,
       player_count: countByLeague.get(String(league.id)) || 0,
-      events_count: 0,
+      events_count: eventsByLeague.get(String(league.id))?.size || 0,
     }));
 
     return res.status(200).json({
@@ -176,7 +196,7 @@ async function listLeagues(req, res, staff) {
 }
 
 async function createLeague(req, res, staff) {
-  const { name, description, scoring_system, season_start, season_end, prize_pool, venues, status } = req.body || {};
+  const { name, description, season, scoring_system, season_start, season_end, prize_pool, venues, status } = req.body || {};
 
   if (!name || !String(name).trim()) {
     return res.status(400).json({
@@ -229,14 +249,17 @@ async function createLeague(req, res, staff) {
     // Use verified staff user_id when present (works on PIN-only terminals without calling getUser).
     const organizerId = (staff && typeof staff === 'object') ? (staff.user_id || null) : null;
 
+    const cleanScoring = sanitizeScoringSystemInput(scoring_system);
+
     const { data: league, error } = await getSupabase()
       .from('commander_leagues')
       .insert({
         name: String(name).trim(),
         description: description ? String(description).trim() : null,
+        ...(season !== undefined && season !== null && String(season).trim() ? { season: String(season).trim().slice(0, 80) } : {}),
         organizer_id: organizerId,
         venue_id: staffVenueId,
-        scoring_system: scoring_system || 'points',
+        scoring_system: cleanScoring,
         season_start: season_start || null,
         season_end: season_end || null,
         prize_pool: parsedPrizePool,

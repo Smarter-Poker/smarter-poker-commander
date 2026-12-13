@@ -11,10 +11,13 @@
  */
 import {
   buildMemberCardPrintHtml,
+  buildBatchMemberCardsHtml,
   autoPrintMemberCard,
   getMemberCardPrintPrefs,
-  setMemberCardPrintPrefs,
+  hydrateMemberCardPrefsFromSettings,
+  getCardPageSizeMicrons,
   getCardCr80PhotoPref,
+  resolveEffectiveCardTheme,
 } from '../../src/lib/commander/memberCardPrint';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
@@ -64,6 +67,7 @@ import {
   getSavedBrotherQlHost,
   setSavedBrotherQlHost,
   checkBrotherQlRollStatus,
+  printBrotherQlViaDesktop,
   listDesktopSystemPrinters,
   probeLocalPrintBridge,
   getLocalPrintBridgeInfo,
@@ -190,9 +194,12 @@ function safeImageUrl(url) {
 export function buildMemberCardReceiptHtml(data = {}) {
   const venueName = data.venue_name || data.venueName || data.venue?.name || 'Poker Room';
   const format = String(data.card_format || data.format || '80mm').trim().toLowerCase() === 'cr80' ? 'cr80' : '80mm';
-  const theme = data.card_theme || data.cardTheme || getMemberCardPrintPrefs().theme || 'light';
+  const prefs = getMemberCardPrintPrefs();
+  const theme = data.card_theme || data.cardTheme || prefs.theme || 'light';
+  const density = data.card_density || data.density || prefs.density || 'crisp';
+  const copies = Number(data.copies) >= 1 ? Number(data.copies) : 1;
   const includePhoto = data.include_photo !== undefined ? data.include_photo !== false : true;
-  const html = buildMemberCardPrintHtml(data, { venueName, format, theme, includePhoto });
+  const html = buildMemberCardPrintHtml(data, { venueName, format, theme, density, copies, includePhoto });
   if (html) return html;
 
   // Legacy fallback only when an explicit safe data/https qrCodeUrl was provided without qr_code/member_number
@@ -219,25 +226,23 @@ export function buildMemberCardReceiptHtml(data = {}) {
 }
 
 function buildMemberCardBatchHtml(receipts = []) {
-  const docs = receipts
-    .map((r) => buildMemberCardReceiptHtml(r))
-    .filter(Boolean);
-  if (docs.length === 0) return null;
-  if (docs.length === 1) return docs[0];
+  const list = Array.isArray(receipts) ? receipts.filter(Boolean) : [];
+  if (list.length === 0) return null;
+  if (list.length === 1) return buildMemberCardReceiptHtml(list[0]);
 
-  const firstStyleMatch = docs[0].match(/<style[^>]*>([\s\S]*?)<\/style>/i);
-  const sharedCss = firstStyleMatch ? firstStyleMatch[1] : '';
-  const bodies = docs.map((doc) => {
-    const m = doc.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
-    return `<div class="card-batch-page">${m ? m[1] : doc}</div>`;
-  });
-  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>Member Club Cards (${docs.length})</title>
-<style>
-${sharedCss}
-html, body { height: auto !important; overflow: visible !important; }
-.card-batch-page { page-break-after: always; break-after: page; }
-.card-batch-page:last-child { page-break-after: auto; break-after: auto; }
-</style></head><body>${bodies.join('\n')}</body></html>`;
+  const first = list[0];
+  const prefs = getMemberCardPrintPrefs();
+  const format = String(first.card_format || first.format || '80mm').trim().toLowerCase() === 'cr80' ? 'cr80' : '80mm';
+  const theme = first.card_theme || first.cardTheme || prefs.theme || 'light';
+  const density = first.card_density || first.density || prefs.density || 'crisp';
+  const includePhoto = first.include_photo !== undefined ? first.include_photo !== false : true;
+  const venueName = first.venue_name || first.venueName || first.venue?.name || 'Poker Room';
+  const batchHtml = buildBatchMemberCardsHtml(list, { venueName, format, theme, density, includePhoto });
+  if (batchHtml) return batchHtml;
+
+  const docs = list.map((r) => buildMemberCardReceiptHtml(r)).filter(Boolean);
+  if (docs.length === 0) return null;
+  return docs[0];
 }
 
 export function buildW2GReceiptHtml(data = {}) {
@@ -1038,26 +1043,65 @@ export default function PrintStation() {
       ? (String(firstReceipt?.card_format || firstReceipt?.format || '80mm').trim().toLowerCase() === 'cr80' ? 'cr80' : '80mm')
       : null;
 
-    const printRes = await autoPrintReceipt({
-      html,
-      thermalReceipts,
-      title: titleFor(job),
-      role,
-      receiptKind,
-      playerName: firstReceipt.player_name || firstReceipt.playerName || firstReceipt.member_name || '',
-      isReprint: effectiveReprint,
-      isRemoteQueue: true,
-      deferCopyReview: true,
-      openDrawer: payoutDue || firstKind === 'w2g' || prepared ? false : undefined,
-      disableDualCopy: true,
-      dedupeKey: !isReprint && job?.id ? `job:${job.id}` : '',
-      ...(isMemberCardJob
-        ? {
-            preferLabelPrinter: cardFormat !== 'cr80',
-            avoidThermalReceipt: cardFormat === 'cr80',
+    let printRes = null;
+    if (isMemberCardJob && cardFormat !== 'cr80' && silentAutoPrintRef.current) {
+      const brotherHost = getSavedBrotherQlHost();
+      if (brotherHost) {
+        const cardReceipts = (Array.isArray(job?.receipts) ? job.receipts : [firstReceipt]).filter(Boolean);
+        let allPrinted = cardReceipts.length > 0;
+        let lastRes = null;
+        for (const r of cardReceipts) {
+          const qrVal = String(r.qr_code || r.member_number || '').trim();
+          if (!qrVal) continue;
+          const rTheme = resolveEffectiveCardTheme(r, r.card_theme || r.cardTheme || getMemberCardPrintPrefs().theme || 'light');
+          const bRes = await printBrotherQlViaDesktop({
+            host: brotherHost,
+            port: 9100,
+            memberName: r.member_name || `${r.first_name || ''} ${r.last_name || ''}`.trim() || 'Member',
+            clubName: r.venue_name || r.venueName || venueName || 'Club Commander',
+            tier: String(r.membership_tier || 'Member').replace(/_/g, ' ').toUpperCase(),
+            memberNumber: String(r.member_number || qrVal).trim(),
+            qrCode: qrVal,
+            theme: rTheme,
+            density: r.card_density || r.density || getMemberCardPrintPrefs().density || 'crisp',
+            copies: Number(r.copies) >= 1 ? Number(r.copies) : 1,
+          });
+          lastRes = bRes;
+          if (!bRes?.printed) {
+            allPrinted = false;
+            break;
           }
-        : {}),
-    });
+        }
+        if (allPrinted && lastRes?.printed) {
+          printRes = lastRes;
+        }
+      }
+    }
+
+    if (!printRes) {
+      printRes = await autoPrintReceipt({
+        html,
+        thermalReceipts,
+        title: titleFor(job),
+        role,
+        receiptKind,
+        playerName: firstReceipt.player_name || firstReceipt.playerName || firstReceipt.member_name || '',
+        isReprint: effectiveReprint,
+        isRemoteQueue: true,
+        deferCopyReview: true,
+        openDrawer: payoutDue || firstKind === 'w2g' || prepared ? false : undefined,
+        disableDualCopy: true,
+        dedupeKey: !isReprint && job?.id ? `job:${job.id}` : '',
+        ...(isMemberCardJob
+          ? {
+              preferLabelPrinter: cardFormat !== 'cr80',
+              avoidThermalReceipt: cardFormat === 'cr80',
+              pageSizeMicrons: getCardPageSizeMicrons(cardFormat),
+              copies: 1,
+            }
+          : {}),
+      });
+    }
 
     const printed = Boolean(printRes?.printed);
     if (printed && printRes.method === 'direct') {
@@ -1585,19 +1629,15 @@ export default function PrintStation() {
         const d = apiData(json);
         const m = d.member || {};
         const resolvedVenueName = m.venue?.name || venueName || 'Poker Room';
-        let prefs = getMemberCardPrintPrefs();
-        let venueTheme = d.member_card_theme;
-        if (venueTheme !== 'dark' && venueTheme !== 'light') {
+        let prefs = hydrateMemberCardPrefsFromSettings(d);
+        if (!d.member_card_theme) {
           try {
             const sRes = await commanderFetch('/api/commander/settings');
             if (sRes.ok) {
               const sJson = await sRes.json().catch(() => null);
-              venueTheme = sJson?.data?.member_card_theme;
+              if (sJson?.data) prefs = hydrateMemberCardPrefsFromSettings(sJson.data);
             }
           } catch { /* fall back to local prefs */ }
-        }
-        if (venueTheme === 'dark' || venueTheme === 'light') {
-          prefs = setMemberCardPrintPrefs({ theme: venueTheme });
         }
         const includePhoto = getCardCr80PhotoPref();
         const resPrint = await autoPrintMemberCard(
@@ -1607,6 +1647,8 @@ export default function PrintStation() {
             format: prefs.format,
             mode: 'auto',
             theme: prefs.theme,
+            density: prefs.density,
+            copies: prefs.copies,
             includePhoto,
           }
         );
@@ -1614,11 +1656,24 @@ export default function PrintStation() {
           setPopupBlocked(true);
           setToast({ type: 'error', text: resPrint?.error || 'Could Not Print Member Club Card.' });
         } else {
+          if (m?.id) {
+            commanderFetch(`/api/commander/members/${encodeURIComponent(m.id)}/card-actions`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'record_print',
+                copies: resPrint.copies || prefs.copies || 1,
+                theme: resPrint.theme || prefs.theme,
+                format: resPrint.format || prefs.format || '80mm',
+                method: resPrint.method || 'print_station_quick',
+              }),
+            }).catch(() => {});
+          }
           setQuickModal(null);
           setToast({
             type: 'success',
-            text: resPrint.method === 'direct'
-              ? `Member Club Card Auto-Printed On ${resPrint.printer?.name || 'Thermal Printer'}.`
+            text: resPrint.method === 'direct' || resPrint.method === 'brother-ql-raster'
+              ? `Member Club Card Auto-Printed On ${resPrint.printer?.name || 'Sticker Printer'}.`
               : 'Member Club Card Sent To Printer.',
           });
         }
@@ -2319,47 +2374,51 @@ export default function PrintStation() {
                       </div>
                     )}
 
-                    {desktopSilentSupported && systemPrinters.length > 0 && (
+                    {(desktopSilentSupported || desktopLanSupported) && (
                       <div className="pt-2 border-t border-[#445E77]/60 space-y-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <label htmlFor="desktop-silent-printer-select" className="text-xs font-bold text-[#BDD0E2]">
-                            80mm Receipt Printer (Star TSP100III)
-                          </label>
-                          <select
-                            id="desktop-silent-printer-select"
-                            data-testid="desktop-silent-printer-select"
-                            value={selectedSystemPrinter}
-                            onChange={(e) => handleSelectSystemPrinter(e.target.value)}
-                            className="min-h-[40px] rounded-xl bg-[#0A1829] border border-[#445E77] px-3 text-xs text-white max-w-full"
-                          >
-                            <option value="">Auto (Star TSP100III Only)</option>
-                            {systemPrinters.map((sp) => (
-                              <option key={sp.name} value={sp.name}>
-                                {sp.displayName || sp.name}{sp.isDefault ? ' (Default)' : ''}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                        {desktopSilentSupported && systemPrinters.length > 0 && (
+                          <>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <label htmlFor="desktop-silent-printer-select" className="text-xs font-bold text-[#BDD0E2]">
+                                80mm Receipt Printer (Star TSP100III)
+                              </label>
+                              <select
+                                id="desktop-silent-printer-select"
+                                data-testid="desktop-silent-printer-select"
+                                value={selectedSystemPrinter}
+                                onChange={(e) => handleSelectSystemPrinter(e.target.value)}
+                                className="min-h-[40px] rounded-xl bg-[#0A1829] border border-[#445E77] px-3 text-xs text-white max-w-full"
+                              >
+                                <option value="">Auto (Star TSP100III Only)</option>
+                                {systemPrinters.map((sp) => (
+                                  <option key={sp.name} value={sp.name}>
+                                    {sp.displayName || sp.name}{sp.isDefault ? ' (Default)' : ''}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
 
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <label htmlFor="desktop-label-printer-select" className="text-xs font-bold text-[#BDD0E2]">
-                            Member Sticker Printer (Brother QL)
-                          </label>
-                          <select
-                            id="desktop-label-printer-select"
-                            data-testid="desktop-label-printer-select"
-                            value={selectedLabelPrinter}
-                            onChange={(e) => handleSelectLabelPrinter(e.target.value)}
-                            className="min-h-[40px] rounded-xl bg-[#0A1829] border border-[#445E77] px-3 text-xs text-white max-w-full"
-                          >
-                            <option value="">Auto (Brother QL First)</option>
-                            {systemPrinters.map((sp) => (
-                              <option key={`lbl-${sp.name}`} value={sp.name}>
-                                {sp.displayName || sp.name}{sp.isDefault ? ' (Default)' : ''}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <label htmlFor="desktop-label-printer-select" className="text-xs font-bold text-[#BDD0E2]">
+                                Member Sticker Printer (Brother QL)
+                              </label>
+                              <select
+                                id="desktop-label-printer-select"
+                                data-testid="desktop-label-printer-select"
+                                value={selectedLabelPrinter}
+                                onChange={(e) => handleSelectLabelPrinter(e.target.value)}
+                                className="min-h-[40px] rounded-xl bg-[#0A1829] border border-[#445E77] px-3 text-xs text-white max-w-full"
+                              >
+                                <option value="">Auto (Brother QL First)</option>
+                                {systemPrinters.map((sp) => (
+                                  <option key={`lbl-${sp.name}`} value={sp.name}>
+                                    {sp.displayName || sp.name}{sp.isDefault ? ' (Default)' : ''}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </>
+                        )}
 
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                           <div className="flex flex-wrap items-center gap-2">

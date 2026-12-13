@@ -9,6 +9,7 @@
 
 const ALERTABLE_BLOCK_CODES = new Set([
   'CARD_REVOKED',
+  'CARD_REPLACED',
   'MEMBER_BANNED',
   'SELF_EXCLUDED',
 ]);
@@ -18,6 +19,7 @@ const DEDUPE_WINDOW_MS = 60_000;
 function formatReasonLabel(code) {
   switch (code) {
     case 'CARD_REVOKED':
+    case 'CARD_REPLACED':
       return 'Revoked / Lost Card Scan';
     case 'MEMBER_BANNED':
       return 'Banned Member Scan';
@@ -64,7 +66,7 @@ export async function emitBlockedScanSecurityAlert(
 
   // Revoked cards use 'high' (floating Floor pill without waking off-shift SMS);
   // banned / self-excluded scans use 'urgent' for immediate security escalation.
-  const priority = normalizedCode === 'CARD_REVOKED' ? 'high' : 'urgent';
+  const priority = (normalizedCode === 'CARD_REVOKED' || normalizedCode === 'CARD_REPLACED') ? 'high' : 'urgent';
 
   try {
     const sinceIso = new Date(Date.now() - DEDUPE_WINDOW_MS).toISOString();

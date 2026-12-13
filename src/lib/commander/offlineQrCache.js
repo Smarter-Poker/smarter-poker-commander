@@ -10,6 +10,9 @@
  *   - Refuses stale snapshots older than 15 minutes (503 OFFLINE_CACHE_EXPIRED).
  */
 const EMBEDDED_VENUE_RE = /^(?:CMD|STAFF)-(\d{1,10})-/i;
+const MOBILE_PASS_VENUE_RE = /^CMDV2\.(\d{1,10})\./i;
+const MIN_OFFLINE_QR_CACHE_TTL_MS = 60 * 1000;
+const CLOCK_SKEW_TOLERANCE_MS = 5000;
 
 function parseScanPayload(rawInput) {
   if (!rawInput || typeof rawInput !== 'string') return '';
@@ -30,7 +33,8 @@ function parseScanPayload(rawInput) {
 }
 
 function assertCardMatchesVenue(token, venueId) {
-  const match = EMBEDDED_VENUE_RE.exec(String(token || '').trim());
+  const trimmed = String(token || '').trim();
+  const match = EMBEDDED_VENUE_RE.exec(trimmed) || MOBILE_PASS_VENUE_RE.exec(trimmed);
   const cardVenue = match ? match[1] : null;
   if (cardVenue && venueId !== null && venueId !== undefined && cardVenue !== String(venueId)) {
     return {
@@ -58,13 +62,33 @@ export function clearOfflineQrCache(venueId) {
   }
 }
 
+export function clearAllOfflineQrCaches() {
+  memoryCache.clear();
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      const keysToRemove = [];
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        if (k && k.startsWith(STORAGE_PREFIX)) keysToRemove.push(k);
+      }
+      for (const k of keysToRemove) window.localStorage.removeItem(k);
+    } catch { /* ignore */ }
+  }
+}
+
+function clampTtlMs(rawTtl) {
+  const n = Number(rawTtl);
+  if (!Number.isFinite(n) || n <= 0) return OFFLINE_QR_CACHE_TTL_MS;
+  return Math.max(MIN_OFFLINE_QR_CACHE_TTL_MS, Math.min(OFFLINE_QR_CACHE_TTL_MS, n));
+}
+
 export function saveOfflineQrSnapshot(venueId, snapshot) {
   if (!venueId || !snapshot || !Array.isArray(snapshot.entries)) return null;
   const payload = {
     venue_id: String(venueId),
     generated_at: snapshot.generated_at || new Date().toISOString(),
     cached_at_ms: Date.now(),
-    ttl_ms: Math.min(OFFLINE_QR_CACHE_TTL_MS, Number(snapshot.ttl_ms) || OFFLINE_QR_CACHE_TTL_MS),
+    ttl_ms: clampTtlMs(snapshot.ttl_ms),
     entries: snapshot.entries,
   };
   const key = cacheKey(venueId);
@@ -129,6 +153,17 @@ export function lookupOfflineQr(venueId, rawInput, { nowMs = Date.now() } = {}) 
     return { ok: false, ...prefixErr, offline: true };
   }
 
+  // Rotating HMAC mobile passes require server verification (cannot verify HMAC offline)
+  if (/^CMDV2\./i.test(token)) {
+    return {
+      ok: false,
+      status: 503,
+      code: 'OFFLINE_MOBILE_PASS_REQUIRES_NETWORK',
+      error: 'Rotating Mobile Pass Requires Network Connection - Scan Physical Card While Offline',
+      offline: true,
+    };
+  }
+
   const snap = readOfflineQrSnapshot(venueId);
   if (!snap || !Array.isArray(snap.entries)) {
     return {
@@ -141,13 +176,13 @@ export function lookupOfflineQr(venueId, rawInput, { nowMs = Date.now() } = {}) 
   }
 
   const ageMs = nowMs - (Number(snap.cached_at_ms) || Date.parse(snap.generated_at || '') || 0);
-  const maxTtl = Math.min(OFFLINE_QR_CACHE_TTL_MS, Number(snap.ttl_ms) || OFFLINE_QR_CACHE_TTL_MS);
-  if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > maxTtl) {
+  const maxTtl = clampTtlMs(snap.ttl_ms);
+  if (!Number.isFinite(ageMs) || ageMs < -CLOCK_SKEW_TOLERANCE_MS || ageMs > maxTtl) {
     return {
       ok: false,
       status: 503,
       code: 'OFFLINE_CACHE_EXPIRED',
-      error: 'Offline Card Cache Expired (>15m) — Reconnect To Verify Safely',
+      error: 'Offline Card Cache Expired (>15m) - Reconnect To Verify Safely',
       offline: true,
     };
   }
@@ -181,6 +216,9 @@ export function lookupOfflineQr(venueId, rawInput, { nowMs = Date.now() } = {}) 
     return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Member Not Found In Offline Cache', offline: true };
   }
 
+  if (match.is_payment_required) {
+    return { ok: false, status: 403, code: 'MEMBERSHIP_PAYMENT_REQUIRED', error: 'Please Pay For Your Membership At The Desk Before Playing', offline: true, member: match };
+  }
   if (match.is_banned || match.membership_status === 'banned') {
     return { ok: false, status: 403, code: 'MEMBER_BANNED', error: 'Member Is Banned From This Venue', offline: true, member: match };
   }

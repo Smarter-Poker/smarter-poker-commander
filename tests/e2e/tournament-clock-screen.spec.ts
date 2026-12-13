@@ -511,11 +511,41 @@ test('reference clock shows the approved sample with ten readable payout places'
   await page.screenshot({path:(process.env.CLOCK_MATERIAL_SHOTS || 'test-results')+'/clock-reference-sample.png'});
 });
 
+test('a room without saved clocks starts with the original board and can customize a copy', async ({page,context,baseURL}) => {
+  const {writes} = await screens(context,baseURL);
+  await page.route('**/api/commander/clock-presets*', route => {
+    if (route.request().method() !== 'GET') writes.push('/clock-presets');
+    return route.fulfill({ json: { success: true, data: [] } });
+  });
+  await page.goto('/commander/displays?filter=clock');
+  const gallery = page.getByRole('region', {name:'Preset Gallery'});
+  await expect(gallery.getByRole('button',{name:'My Presets'})).toHaveAttribute('aria-pressed','true');
+  const original = gallery.getByRole('button',{name:/Tournament Clock/});
+  await expect(original).toHaveAttribute('aria-pressed','true');
+  await expect(original).toContainText('Default');
+  await expect(gallery.locator('[data-clock-board="premium"]')).toBeVisible();
+  await expect(gallery.getByRole('timer')).toHaveText('15:00');
+  await expect(gallery.getByRole('progressbar',{name:'Level Progress'})).toHaveAttribute('aria-valuenow','25');
+  await expect(gallery.getByRole('button',{name:'Delete Preset'})).toHaveCount(0);
+  await gallery.getByRole('button',{name:'Break',exact:true}).click();
+  await expect(gallery.getByText('BREAK',{exact:true})).toBeVisible();
+  await gallery.getByRole('button',{name:'Customize Preset'}).click();
+  const editor = page.getByRole('region',{name:'Preset Editor'});
+  await expect(editor.getByLabel('Preset Name')).toHaveValue('Tournament Clock (Copy)');
+  await expect(editor.getByLabel('Set As Default Preset')).not.toBeChecked();
+  await editor.getByRole('button',{name:'Gallery',exact:true}).click();
+  await expect(original).toContainText('Default');
+  expect(writes.filter(path => path === '/clock-presets' || path.endsWith('/clock'))).toEqual([]);
+});
+
 test('clock gallery and editor preview both scenes without writing the event or preset', async ({page,context,baseURL}) => {
   const {writes} = await screens(context,baseURL);
   await page.setViewportSize({width:850,height:1100});
   await page.goto('/commander/displays?filter=clock');
   const gallery = page.getByRole('region', {name:'Preset Gallery'});
+  await expect(gallery.getByRole('button',{name:'Screen Theme'})).toHaveAttribute('aria-pressed','true');
+  await expect(gallery.getByRole('button',{name:'Tournament Clock',exact:true})).toHaveAttribute('aria-pressed','false');
+  await gallery.getByRole('button',{name:'Starter Themes'}).click();
   const artwork = gallery.locator('img[src$="/clock-studio.webp"]');
   await expect(artwork).toHaveCount(6);
   await expect(page.locator('[data-header-art="clock-studio"]')).toBeVisible();

@@ -10,6 +10,7 @@ import { DirectorNav, PhotoKey, money } from '../../../../src/components/command
  * - Save As Venue Template / Load / Delete Venue Templates
  */
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { clockPresetOptions } from '../../../../src/lib/commander/clockPresetOptions';
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -382,7 +383,7 @@ export default function TournamentSettings() {
   const [lateRegLevels, setLateRegLevels] = useState(6);
   const [clockColor, setClockColor] = useState('navy');
   const [clockPresetId, setClockPresetId] = useState('');
-  const [clockPresets, setClockPresets] = useState([]);
+  const [clockPresets, setClockPresets] = useState(() => clockPresetOptions());
   const [shotClockEnabled, setShotClockEnabled] = useState(false);
   const [shotClockSeconds, setShotClockSeconds] = useState(30);
   const [shotClockTimeBanks, setShotClockTimeBanks] = useState(6);
@@ -672,7 +673,7 @@ export default function TournamentSettings() {
         if (!cancelled && lbJson?.success) setLeaderboards(asArray(apiData(lbJson).leaderboards));
         if (!cancelled && cpJson?.success) {
           const cpList = Array.isArray(cpJson?.data) ? cpJson.data : asArray(apiData(cpJson).presets);
-          setClockPresets(cpList);
+          setClockPresets(clockPresetOptions(cpList));
         }
       } catch (err) {
         console.warn('Fetch venue lookups error:', err);
@@ -1612,7 +1613,6 @@ export default function TournamentSettings() {
                     <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">TV Clock Preset</label>
                     <select value={clockPresetId} onChange={e => setClockPresetId(e.target.value)}
                       className="w-full h-11 px-3 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none">
-                      <option value="">Default Clock Theme</option>
                       {clockPresets.map(cp => (
                         <option key={cp.id} value={cp.id}>{cp.name}</option>
                       ))}
