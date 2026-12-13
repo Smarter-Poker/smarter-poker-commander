@@ -16,7 +16,7 @@ import FloorStatusStrip from '../../../../src/components/commander/displays/Floo
  * - Supports ?muted=1&preview=1 (for embedded TD Clock preview) and ?preset=<id>
  */
 import { useQrImage } from '../../../../src/lib/commander/useQrImage';
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -337,6 +337,7 @@ export default function ClockDisplay() {
   // Editable ICM/Chop state
   const [editableStacks, setEditableStacks] = useState([]);
   const [chopMode, setChopMode] = useState('icm');
+  const [payoutPage, setPayoutPage] = useState(0);
   const [nowMs] = useClientNow({ asNumber: true, intervalMs: 1000 });
 
   const timerRef = useRef(null);
@@ -641,9 +642,12 @@ export default function ClockDisplay() {
           ? Math.max(0, Math.round(cs.remaining_seconds - drift.oneWaySec))
           : cs.remaining_seconds;
         if (cs.status === 'running') {
+          const syncedServerMs = drift
+            ? Math.floor((reqEndMs + serverOffsetRef.current) / 1000) * 1000
+            : (reqEndMs + serverOffsetRef.current);
           clockAnchorRef.current = {
             remainingSeconds: adjustedSec,
-            syncedServerMs: reqEndMs + serverOffsetRef.current,
+            syncedServerMs,
           };
         } else {
           clockAnchorRef.current = null;
@@ -784,25 +788,92 @@ export default function ClockDisplay() {
     poll: { fastMs: CLOCK_SYNC_FAST_MS, slowMs: 15000 }
   });
 
-  // Drift-corrected countdown tick (anchored to server_now_ms when available so multi-TV boards stay locked to the exact second)
+  // Millisecond lockstep countdown tick aligned to the server's wall-clock second
+  // boundary so multiple wall TVs flip digits simultaneously while waking 1x/sec.
   useEffect(() => {
-    if (timerRef.current) clearInterval(timerRef.current);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    let cancelled = false;
     const status = data?.clock?.clock_state?.status;
     isRunningRef.current = status === 'running';
     if (!loadError && status === 'running') {
-      timerRef.current = setInterval(() => {
-        if (!isRunningRef.current) return;
+      const scheduleNext = () => {
+        if (cancelled || !isRunningRef.current) return;
         const anchor = clockAnchorRef.current;
+        const estServerNowMs = Date.now() + serverOffsetRef.current;
         if (anchor && Number.isFinite(anchor.syncedServerMs)) {
-          const estServerNowMs = Date.now() + serverOffsetRef.current;
           const elapsedSec = Math.max(0, Math.floor((estServerNowMs - anchor.syncedServerMs) / 1000));
           const computed = Math.max(0, anchor.remainingSeconds - elapsedSec);
           setSeconds(prev => (prev !== computed ? computed : prev));
         }
-      }, 250);
+        const mod = ((estServerNowMs % 1000) + 1000) % 1000;
+        const delay = Math.max(40, (1000 - mod) + 20);
+        timerRef.current = setTimeout(scheduleNext, delay);
+      };
+      scheduleNext();
     }
-    return () => { if (timerRef.current) clearInterval(timerRef.current); };
+    return () => {
+      cancelled = true;
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
   }, [data?.clock?.clock_state?.status, loadError]);
+
+  // Keep Fire TV remote navigation. The approved board scrolls payouts by
+  // default; a remote page selection lets the viewer inspect a six-place group.
+  const totalPayoutCount = useMemo(() => {
+    const tObj = asObject(data?.tournament);
+    const sObj = asObject(data?.stats);
+    const list = asArray(tObj.payout_structure).length > 0
+      ? asArray(tObj.payout_structure)
+      : (asArray(tObj.custom_payouts).length > 0 ? asArray(tObj.custom_payouts) : asArray(sObj.payouts));
+    const rem = sObj.players_remaining ?? 0;
+    return rem > 0 ? Math.min(list.length, rem) : list.length;
+  }, [data]);
+  const payoutPageCount = Math.max(1, Math.ceil(totalPayoutCount / 6));
+
+  useEffect(() => {
+    setPayoutPage((prev) => (prev >= payoutPageCount ? 0 : prev));
+  }, [payoutPageCount]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onRemoteNav = (event) => {
+      const dir = event?.detail?.direction;
+      if (dir !== 'next' && dir !== 'prev') return;
+      const list = rotationScreens.length > 0 ? rotationScreens : [SCREENS.CLOCK];
+      if (list.length > 1) {
+        setActiveScreen((curr) => {
+          const idx = list.indexOf(curr);
+          const nextIdx = dir === 'next'
+            ? (idx + 1) % list.length
+            : (idx - 1 + list.length) % list.length;
+          return list[nextIdx];
+        });
+      } else if (payoutPageCount > 1) {
+        setPayoutPage((prev) => (dir === 'next'
+          ? (prev + 1) % payoutPageCount
+          : (prev - 1 + payoutPageCount) % payoutPageCount));
+      }
+    };
+    window.addEventListener('commander-tv-remote-nav', onRemoteNav);
+    return () => window.removeEventListener('commander-tv-remote-nav', onRemoteNav);
+  }, [rotationScreens, payoutPageCount]);
+
+  // Auto-follow return: when launched from /commander/displays/live-clock (?auto_follow=1),
+  // hand back cleanly to live-clock once this tournament completes or is cancelled so
+  // the wall TV automatically picks up the next tournament on the schedule.
+  useEffect(() => {
+    if (previewParam || router.query.auto_follow !== '1') return undefined;
+    const status = String(data?.tournament?.status || '').toLowerCase();
+    if (status !== 'completed' && status !== 'cancelled') return undefined;
+    const timer = setTimeout(() => {
+      const params = new URLSearchParams();
+      if (router.query.device_id) params.set('device_id', String(router.query.device_id));
+      if (resolvedVenueId) params.set('venue_id', String(resolvedVenueId));
+      if (router.query.orientation) params.set('orientation', String(router.query.orientation));
+      router.replace(`/commander/displays/live-clock?${params.toString()}`).catch(() => {});
+    }, 15000);
+    return () => clearTimeout(timer);
+  }, [previewParam, router, data?.tournament?.status, resolvedVenueId]);
 
   // Auto-advance level when timer hits 0 (suppressed in ?preview=1 iframe mode or public read-only TV mode)
   useEffect(() => {
@@ -1368,10 +1439,11 @@ export default function ClockDisplay() {
             prizePool={prizePool} showPrizePool={displayOpts.show_prize_pool !== false} showPayouts={displayOpts.show_payouts !== false}
             payouts={remainingPayouts.map((p, i) => ({ place: p.place || i + 1, amount: resolvePayoutAmount(p, prizePool) }))}
             nextBreak={nextBreakSec ? formatClock(nextBreakSec) : '--:--'} colorUp={nextColorUpLabel}
-            leaders={chipLeaders}
+            leaders={chipLeaders} payoutPage={payoutPage}
             denominations={displayOpts.show_chip_colors && chipDenoms.length > 0 ? <div style={{ display: 'flex', gap: 8, fontSize: '1cqw' }}>{chipDenoms.map((ch, i) => <span key={i}><i style={{ display: 'inline-block', width: '.7em', height: '.7em', borderRadius: '50%', marginRight: 4, background: normalizeSdColor(ch.color, '#1054AE') }} />{ch.label || formatChipCount(ch.value)}</span>)}</div> : null}
             qr={showQr && !previewParam && qrImageUrl ? <><img src={qrImageUrl} alt="Live Tournament Public Page QR Code" /><span>Live Updates</span></> : null}
           />
+
         )}
 
         {/* ===== PAYOUTS SCREEN ===== */}

@@ -117,8 +117,8 @@ describe('computeTvViewportFit — real-time TV scaling across hardware viewport
 });
 
 describe('isTvViewportRoute & TV browser fullscreen helpers', () => {
-  it('matches all 13 full-screen TV display routes and excludes staff/manage/embed/stream routes', () => {
-    expect(TV_VIEWPORT_ROUTES.length).toBe(13);
+  it('matches all 15 full-screen TV display routes and excludes staff/manage/embed/stream routes', () => {
+    expect(TV_VIEWPORT_ROUTES.length).toBe(15);
     for (const route of TV_VIEWPORT_ROUTES) {
       expect(isTvViewportRoute(route)).toBe(true);
     }

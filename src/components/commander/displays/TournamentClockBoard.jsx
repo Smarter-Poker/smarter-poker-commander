@@ -31,7 +31,7 @@ function ordinal(value) {
 export default function TournamentClockBoard({ countdown, level, status, totalEntries, playersRemaining,
   averageStack, totalChips, blinds, ante, nextRound, registration, progress = 0,
   prizePool, payouts = [], nextBreak, colorUp, leaders = [], qr, onTimerClick,
-  showPrizePool = true, showPayouts = true, denominations }) {
+  showPrizePool = true, showPayouts = true, denominations, payoutPage = 0 }) {
   const viewport = useRef(null), content = useRef(null);
   const [scrollPayouts, setScrollPayouts] = useState(false);
   useEffect(() => {
@@ -42,6 +42,11 @@ export default function TournamentClockBoard({ countdown, level, status, totalEn
     if (content.current) observer.observe(content.current);
     return () => observer.disconnect();
   }, [payouts, showPayouts]);
+  useEffect(() => {
+    if (!viewport.current || !content.current) return;
+    const row = content.current.firstElementChild;
+    viewport.current.scrollTop = payoutPage * 6 * (row?.offsetHeight || 0);
+  }, [payoutPage]);
   const top10 = leaders.slice(0, 10);
   const payoutList = duplicate => <div className={styles.payoutList} ref={duplicate ? undefined : content} aria-hidden={duplicate || undefined}>
     {payouts.map((p, index) => <div className={styles.payoutRow} key={index}><span>{ordinal(p.place || index + 1)}</span><strong>{money(p.amount)}</strong></div>)}
@@ -71,9 +76,9 @@ export default function TournamentClockBoard({ countdown, level, status, totalEn
         {showPrizePool && <div className={styles.compact}><span>Prize Pool</span><strong>{money(prizePool)}</strong></div>}
         {showPayouts && <section className={styles.payouts} aria-label="Remaining Payouts"><h2>Payouts</h2>
           <div className={styles.payoutViewport} ref={viewport} tabIndex={0} aria-label="Payout List">
-            <div className={scrollPayouts ? styles.payoutScroll : undefined} data-scrolling={scrollPayouts} style={{ '--payout-duration': `${Math.max(20, payouts.length * 3)}s` }}>
+            <div className={scrollPayouts && !payoutPage ? styles.payoutScroll : undefined} data-scrolling={scrollPayouts && !payoutPage} style={{ '--payout-duration': `${Math.max(20, payouts.length * 3)}s` }}>
               {payouts.length ? payoutList(false) : <p className={styles.pending}>Payouts TBD</p>}
-              {scrollPayouts && payoutList(true)}
+              {scrollPayouts && !payoutPage && payoutList(true)}
             </div>
           </div>
         </section>}

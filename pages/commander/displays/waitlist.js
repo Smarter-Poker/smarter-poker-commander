@@ -448,6 +448,16 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   useEffect(() => {
     if (currentPage >= totalPages) setCurrentPage(0);
   }, [totalPages, currentPage]);
+  useEffect(() => {
+    if (typeof window === 'undefined' || totalPages <= 1) return undefined;
+    const onRemoteNav = (event) => {
+      const dir = event?.detail?.direction;
+      if (dir === 'next') setCurrentPage(prev => (prev + 1) % totalPages);
+      else if (dir === 'prev') setCurrentPage(prev => (prev - 1 + totalPages) % totalPages);
+    };
+    window.addEventListener('commander-tv-remote-nav', onRemoteNav);
+    return () => window.removeEventListener('commander-tv-remote-nav', onRemoteNav);
+  }, [totalPages]);
 
   const goFullscreen = () => {
     requestElementFullscreen(document.documentElement);
@@ -545,7 +555,9 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         </section>
         {/* After the first good board a failed refresh keeps the board and shows the freshness note instead. */}
         {fetchError && (!boardLoaded || fetchError === ACCESS_LOST) && <div role="alert" className={styles.error}><AlertTriangle size={18} />
-          {fetchError} {lastSuccessAt && <span>Last Updated <time dateTime={lastSuccessAt.toISOString()}>{lastSuccessAt.toLocaleTimeString()}</time></span>} {venueId && <button onClick={e => { e.stopPropagation(); fetchData(); }}><RefreshCw size={15} /> Retry</button>}
+          {fetchError} {lastSuccessAt && <span>Last Updated <time dateTime={lastSuccessAt.toISOString()}>{lastSuccessAt.toLocaleTimeString()}</time></span>}
+          {router.query.device_id && !isPreview && <span>· Reconnecting Automatically</span>}
+          {venueId && <button onClick={e => { e.stopPropagation(); fetchData(); }}><RefreshCw size={15} /> Retry</button>}
         </div>}
         <section className={styles.grid} aria-label="Game Queues" ref={boardRef} style={{ '--columns': capacity.columns }}>
           {gameEntries.length === 0 && <div className={styles.empty}><Users size={36} />

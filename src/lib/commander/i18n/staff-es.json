@@ -13926,5 +13926,21 @@
   "Create A Saved Color Theme In": "Crea Un Tema De Color Guardado En",
   "Clock Themes Could Not Be Loaded": "No Se Pudieron Cargar Los Temas Del Reloj",
   "Clock Theme Could Not Be Saved": "No Se Pudo Guardar El Tema Del Reloj",
-  "Saved Theme Could Not Be Verified": "No Se Pudo Verificar El Tema Guardado"
+  "Saved Theme Could Not Be Verified": "No Se Pudo Verificar El Tema Guardado",
+  "Identify Flash Sent To {{1}}": "Señal De Identificación Enviada A {{1}}",
+  "Fire TV": "Televisor Fire TV",
+  "Windowed": "En Ventana",
+  "Awake": "Activo",
+  "Identify TV": "Identificar TV",
+  "Identify {{1}}": "Identificar {{1}}",
+  "TV Rotation": "Rotación De TV",
+  "0° Normal": "0° Estándar",
+  "90° CW": "90° Horario",
+  "270° CCW": "270° Antihorario",
+  "{{1}} Rotation Set To {{2}}": "Rotación De {{1}} Configurada En {{2}}",
+  "Rotate {{1}} {{2}}": "Rotar {{1}} {{2}}",
+  "Overscan Inset": "Margen De Sobreescaneo",
+  "Overscan Safe Area For {{1}}": "Área Segura De Sobreescaneo Para {{1}}",
+  "{{1}} Overscan Set To {{2}}%": "Sobreescaneo De {{1}} Configurado En {{2}}%",
+  "0% Default": "0% Predeterminado"
 }
