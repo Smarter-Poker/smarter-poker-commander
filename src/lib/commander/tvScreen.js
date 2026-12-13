@@ -23,6 +23,155 @@ export const TV_VERSION_POLL_MS = 4 * 60_000;
 export const TV_QUIET_RETRY_MS = 15_000;
 export const TV_MAX_RELOAD_DEFER_MS = 10 * 60_000;
 export const TV_RELOAD_STORAGE_KEY = 'commander_tv_reloaded_for_version';
+export const TV_ORBITER_INTERVAL_MS = 4 * 60_000;
+
+/**
+ * 8-point +-3px OLED / LED burn-in pixel-shift orbit.
+ * Advances once every 4 minutes (full orbit every 32 minutes).
+ */
+export const TV_ORBITER_POINTS = Object.freeze([
+  Object.freeze({ x: 0, y: 0 }),
+  Object.freeze({ x: 3, y: 0 }),
+  Object.freeze({ x: 3, y: 3 }),
+  Object.freeze({ x: 0, y: 3 }),
+  Object.freeze({ x: -3, y: 3 }),
+  Object.freeze({ x: -3, y: 0 }),
+  Object.freeze({ x: -3, y: -3 }),
+  Object.freeze({ x: 0, y: -3 }),
+]);
+
+/** Pure 8-point +-3px pixel-shift orbiter offset for a step index. */
+export function computeOrbiterOffset(step, { enabled = true } = {}) {
+  if (!enabled) return { x: 0, y: 0 };
+  const idx = Math.abs(Math.floor(Number(step) || 0)) % TV_ORBITER_POINTS.length;
+  const pt = TV_ORBITER_POINTS[idx];
+  return { x: pt.x, y: pt.y };
+}
+
+/**
+ * True when the current TV route is an OBS chroma/transparent overlay where
+ * pixel shifting would break capture alignment.
+ */
+export function isObsOverlayUrl(search = '', pathname = '') {
+  const pathStr = String(pathname || '').toLowerCase();
+  if (pathStr.includes('/stream-overlay')) return true;
+  const raw = String(search || '').replace(/^\?/, '');
+  if (!raw) return false;
+  try {
+    const params = new URLSearchParams(raw);
+    const ov = String(params.get('overlay') || '').trim().toLowerCase();
+    if (ov === '1' || ov === 'true') return true;
+    const bg = String(params.get('bg') || '').trim().toLowerCase();
+    if (bg === 'transparent' || bg === 'chroma') return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Gently orbits the root TV stage +-3px across 8 points every 4 minutes to
+ * prevent OLED/LED burn-in. Honors prefers-reduced-motion, skips OBS overlay
+ * URLs (?overlay=1, ?bg=transparent, /stream-overlay), and yields inline
+ * transform when TvViewportFitController's CSS keyframe orbit
+ * (html[data-tv-burn-in-orbit="1"]) already owns burn-in motion on the stage.
+ */
+export function useBurnInOrbiter({
+  enabled = true,
+  intervalMs = TV_ORBITER_INTERVAL_MS,
+  search = null,
+  pathname = null,
+} = {}) {
+  const [step, setStep] = useState(0);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [isObsOverlay, setIsObsOverlay] = useState(false);
+  const [cssOrbitManaged, setCssOrbitManaged] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const curSearch = search !== null ? search : (window.location?.search || '');
+    const curPath = pathname !== null ? pathname : (window.location?.pathname || '');
+    setIsObsOverlay(isObsOverlayUrl(curSearch, curPath));
+
+    let mq = null;
+    try {
+      if (typeof window.matchMedia === 'function') {
+        mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+        setReducedMotion(Boolean(mq.matches));
+      }
+    } catch {
+      mq = null;
+    }
+
+    const onMotionChange = (ev) => setReducedMotion(Boolean(ev?.matches));
+    if (mq && typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onMotionChange);
+    } else if (mq && typeof mq.addListener === 'function') {
+      mq.addListener(onMotionChange);
+    }
+
+    const syncCssOrbit = () => {
+      try {
+        setCssOrbitManaged(
+          typeof document !== 'undefined' && document.documentElement?.dataset?.tvBurnInOrbit === '1'
+        );
+      } catch {
+        setCssOrbitManaged(false);
+      }
+    };
+    syncCssOrbit();
+
+    let cssObserver = null;
+    if (typeof document !== 'undefined' && document.documentElement && typeof MutationObserver !== 'undefined') {
+      cssObserver = new MutationObserver(syncCssOrbit);
+      cssObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-tv-burn-in-orbit'],
+      });
+    }
+
+    return () => {
+      if (cssObserver) cssObserver.disconnect();
+      if (mq && typeof mq.removeEventListener === 'function') {
+        mq.removeEventListener('change', onMotionChange);
+      } else if (mq && typeof mq.removeListener === 'function') {
+        mq.removeListener(onMotionChange);
+      }
+    };
+  }, [search, pathname]);
+
+  const active = Boolean(enabled && !reducedMotion && !isObsOverlay);
+  const jsOrbitActive = Boolean(active && !cssOrbitManaged);
+
+  useEffect(() => {
+    if (!jsOrbitActive) {
+      setStep(0);
+      return undefined;
+    }
+    const safeMs = Math.max(10_000, Number(intervalMs) || TV_ORBITER_INTERVAL_MS);
+    const timer = setInterval(() => {
+      setStep((prev) => (prev + 1) % TV_ORBITER_POINTS.length);
+    }, safeMs);
+    return () => clearInterval(timer);
+  }, [jsOrbitActive, intervalMs]);
+
+  const offset = computeOrbiterOffset(step, { enabled: jsOrbitActive });
+  const style = jsOrbitActive && (offset.x !== 0 || offset.y !== 0)
+    ? {
+        transform: `translate3d(${offset.x}px, ${offset.y}px, 0)`,
+        transition: 'transform 1.2s ease',
+      }
+    : {};
+
+  return {
+    x: offset.x,
+    y: offset.y,
+    step,
+    active,
+    cssOrbitManaged,
+    style,
+  };
+}
 
 const UNVERSIONED = new Set(['', 'local', 'dev', 'unknown']);
 
@@ -93,6 +242,10 @@ export function isTvQuiet(doc) {
     const animations = typeof doc.getAnimations === 'function' ? doc.getAnimations() : [];
     return !animations.some(animation => {
       if (animation.playState !== 'running') return false;
+      const target = animation.effect?.target;
+      if (target && typeof target.hasAttribute === 'function' && target.hasAttribute('data-tv-orbiter')) {
+        return false;
+      }
       const end = animation.effect?.getComputedTiming?.().endTime;
       return Number.isFinite(end);
     });

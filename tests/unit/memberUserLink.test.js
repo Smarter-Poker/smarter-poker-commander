@@ -93,7 +93,9 @@ describe('GET & PUT /api/members/[id] player account linking', () => {
       username: 'lucky_ace',
       display_name: 'Lucky Ace',
       full_name: 'Alice Horse',
+      display_full_name: 'Alice Horse',
       avatar_url: 'https://cdn.example/a.png',
+      birth_month_year: null,
     });
     expect(res.body.data.linked_profile.email).toBeUndefined();
     expect(res.body.data.linked_profile.phone).toBeUndefined();

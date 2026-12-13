@@ -36,7 +36,9 @@ import { startStreamBody } from '../../src/lib/commander/streamSettings';
 import {
   extractApiError,
   buildTournamentStreamOverlayPath,
+  mergeOverlayConfig,
 } from '../../src/components/commander/streaming/streamOverlayUtils';
+import { broadcastTvSignal } from '../../src/lib/commander/tvRealtime';
 
 const StreamOverlayUrlGenerator = dynamic(
   () => import('../../src/components/commander/streaming/StreamOverlayUrlGenerator'),
@@ -52,6 +54,10 @@ const StreamConfigureModal = dynamic(
 );
 const ObsBridgePanel = dynamic(
   () => import('../../src/components/commander/streaming/ObsBridgePanel'),
+  { ssr: false }
+);
+const StreamHealthPanel = dynamic(
+  () => import('../../src/components/commander/streaming/StreamHealthPanel'),
   { ssr: false }
 );
 const StreamRosterPreview = dynamic(
@@ -111,6 +117,7 @@ export default function StreamingPage() {
   const [selectedTableId, setSelectedTableId] = useState(null);
   const [busyTableId, setBusyTableId] = useState(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [healthVersion, setHealthVersion] = useState(0);
   const busyRef = useRef(false);
   const streamsLoadedRef = useRef(false);
 
@@ -257,6 +264,8 @@ export default function StreamingPage() {
         return;
       }
       setToast({ type: 'success', text: `Table ${stream.table_number} Marked Live` });
+      await syncAutoSwitchLobbyTv(stream, 'live');
+      setHealthVersion((v) => v + 1);
       await fetchStreams(null, true);
       broadcastChange('streaming');
     } catch (err) {
@@ -285,6 +294,8 @@ export default function StreamingPage() {
         return;
       }
       setToast({ type: 'success', text: `Table ${stream.table_number} Marked Off Air` });
+      await syncAutoSwitchLobbyTv(stream, 'off_air');
+      setHealthVersion((v) => v + 1);
       await fetchStreams(null, true);
       broadcastChange('streaming');
     } catch (err) {
@@ -322,6 +333,7 @@ export default function StreamingPage() {
       }
       setConfiguring(null);
       setToast({ type: 'success', text: 'Stream Settings Saved' });
+      setHealthVersion((v) => v + 1);
       await fetchStreams(null, true);
       broadcastChange('streaming');
       return null;
@@ -331,6 +343,31 @@ export default function StreamingPage() {
       setToast({ type: 'error', text: msg });
       return msg;
     }
+  }
+
+  async function syncAutoSwitchLobbyTv(stream, mode) {
+    const merged = mergeOverlayConfig(stream?.overlay_config);
+    if (!merged.autoSwitchLobbyTv || !merged.lobbyTvDeviceId || !venueId) return;
+    try {
+      const res = await commanderFetch('/api/commander/streaming/health', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'sync_lobby_tv',
+          device_id: merged.lobbyTvDeviceId,
+          mode,
+          table_number: stream.table_number,
+          tournament_id: overlayTournamentId || undefined,
+          bg: overlayBg,
+          position: overlayPosition,
+        }),
+      });
+      if (res?.ok) {
+        broadcastChange('displays');
+        broadcastTvSignal(venueId, 'config', { device_id: merged.lobbyTvDeviceId });
+      }
+    } catch { /* non-fatal lobby TV sync */ }
   }
 
   function handleCopyObsUrl(url, tableNumber) {
@@ -529,6 +566,7 @@ export default function StreamingPage() {
 
           <ObsBridgePanel
             venueId={venueId}
+            origin={origin}
             streams={streams}
             selectedStream={selectedStream}
             overlayTournamentId={overlayTournamentId}
@@ -537,6 +575,8 @@ export default function StreamingPage() {
             onSaveStreamConfig={handleSaveConfig}
             onNotify={setToast}
           />
+
+          <StreamHealthPanel venueId={venueId} streamsVersion={healthVersion} />
 
           {initialLoading ? (
             <div className="flex justify-center py-12">
