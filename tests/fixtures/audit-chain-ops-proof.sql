@@ -129,10 +129,10 @@ select pg_temp.check((select (out->>'venues')::int = 7 from nightly1), 'every ve
 -- Venue 24's change is found only by a full walk; on a Sunday (UTC) the nightly makes one.
 select pg_temp.check((select (out->>'failed')::int = case when extract(isodow from now() at time zone 'UTC') = 7 then 5 else 4 end from nightly1),
   'broken venues failed: 9, 21, 22, 23 (and 24 on a Sunday)');
--- On Sunday (UTC), commander_audit_chain_nightly() runs the full walk first;
--- for venue 21 (whose tampered seq 2 was rehashed), the full walk catches the
--- broken link at seq 3 ('A Link Does Not Follow The Row Before It'), while
--- Mon-Sat checkpointed walks catch seq 2 ('A Checkpointed Link Was Changed').
+-- On a Sunday (UTC), commander_audit_chain_nightly() runs the full walk first;
+-- for venue 21 (whose link 2 was tampered and rehashed), the full walk breaks
+-- at link 3 ('A Link Does Not Follow The Row Before It') whereas the Mon-Sat
+-- checkpoint walk catches link 2 ('A Checkpointed Link Was Changed').
 select pg_temp.check((select count(*) = 1 from ca_drift_incidents where source = 'commander_audit_chain_nightly'
   and severity = 'critical' and classification = 'unauthorized_adjustment' and layer = 'reporting'
   and dedupe_key = case when extract(isodow from now() at time zone 'UTC') = 7

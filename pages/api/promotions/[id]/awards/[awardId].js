@@ -18,6 +18,7 @@ import {
   refuseIneligiblePromoPlayer,
   enforcePromoDualCustody,
   draftPromoW2gTaxEvent,
+  voidPromoW2gTaxEvents,
   enqueuePromoPayoutSlip,
   sendWinnerDigitalReceipt,
   sendOptedInBigWinRoomAlerts,
@@ -247,13 +248,18 @@ async function updateAward(req, res, promotionId, awardId, staff) {
       ]);
     } else if (action === 'void' && award.status === 'paid') {
       // Voiding a paid award voids its cage payout row too, so the drawer
-      // expects the prize money back (it was not paid after all).
+      // expects the prize money back (it was not paid after all), and cleans
+      // up any matching auto-drafted W-2G tax event.
       noteWrite(await getSupabase()
         .from('commander_cash_transactions')
         .update({ voided_at: nowIso, voided_by: staff.id || null, void_reason: 'Promotion Award Voided' })
         .eq('venue_id', award.venue_id)
         .eq('idempotency_key', `promo-payout:award:${award.id}`)
         .is('voided_at', null), 'awards:void-cage-payout', { venueId: award.venue_id });
+      await voidPromoW2gTaxEvents(getSupabase(), {
+        venueId: award.venue_id,
+        sourceKey: `award:${award.id}`,
+      });
     }
 
     // Counters come from the award rows: the database trigger also adds on
