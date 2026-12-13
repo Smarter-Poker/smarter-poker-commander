@@ -181,17 +181,48 @@ export default function TdQrActionBar({
 
   const handlePrintSeatCard = async () => {
     try {
-      const { autoPrintReceipt, buildBuyinReceiptHtml } = await import('../../../lib/commander/receiptTemplates');
-      const html = buildBuyinReceiptHtml({
+      const {
+        autoPrintReceipt,
+        buildBuyinReceiptHtml,
+        buildBuyinThermalPayload,
+      } = await import('../../../lib/commander/receiptTemplates');
+      let staffMeta = {};
+      let venueMeta = {};
+      try { staffMeta = JSON.parse(localStorage.getItem('commander_staff') || '{}') || {}; } catch { /* ignore */ }
+      try { venueMeta = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; } catch { /* ignore */ }
+      const receiptData = {
+        venueName: staffMeta.venue_name || venueMeta.name || '',
+        venueLogoUrl: venueMeta.logo_url || staffMeta.venue_logo_url || '',
+        venueCity: staffMeta.venue_city || venueMeta.city || '',
+        venueState: staffMeta.venue_state || venueMeta.state || '',
         tournamentName: tournament?.name || 'Tournament',
+        flightName: tournament?.flight_label || tournament?.flight_name || '',
+        scheduledStart: tournament?.scheduled_start || null,
+        startingChips: Number(tournament?.starting_chips) || 0,
         playerName: fullName,
         playerId: scannedMember?.member_number || scannedMember?.id || '',
         tableNumber: entry?.table_number || '',
         seatNumber: entry?.seat_number || '',
         buyinAmount: Number(tournament?.buyin_amount) || 0,
         buyinFee: Number(tournament?.buyin_fee) || 0,
-      }, 'PLAYER COPY');
-      if (html) autoPrintReceipt({ html, title: `Seat Card - ${fullName}` });
+        dealerAddon: Number(tournament?.dealer_addon || tournament?.staff_bonus) || 0,
+        entryNumber: entry?.id ? String(entry.id).slice(-5).toUpperCase() : '',
+        staffName: staffMeta.name || staffMeta.display_name || '',
+        timestamp: new Date().toISOString(),
+      };
+      const html = buildBuyinReceiptHtml(receiptData, 'PLAYER COPY');
+      const thermalReceipts = [buildBuyinThermalPayload(receiptData, 'PLAYER COPY')];
+      if (html) {
+        autoPrintReceipt({
+          html,
+          thermalReceipts,
+          title: `Seat Card - ${fullName}`,
+          role: 'tournament',
+          receiptKind: 'buyin',
+          playerName: fullName,
+          isReprint: true,
+        });
+      }
     } catch {
       // ignore print errors
     }
