@@ -1808,7 +1808,8 @@ describe('7. Forensic Hardening Round 2 (C1, H1-H5, M1-M5, L1-L5, World Hub H1-H
     const okPass = await call(publicMemberPassHandler, { method: 'GET', query: { token: tokActive } });
     expect(okPass.statusCode).toBe(200);
     expect(okPass.body.data.valid).toBe(true);
-    expect(okPass.body.data.qr_code).toBe('CMD-JAQK-1001');
+    expect(okPass.body.data.qr_code).toMatch(new RegExp(`^CMDV2\\.${VENUE_ID}\\.${MEM_1}\\.`));
+    expect(okPass.body.data.rotating).toBe(true);
     expect(okPass.body.data.card_theme).toBe('dark');
 
     // Wallet-pass also uses desk_customization.member_card_theme fallback ('dark')
