@@ -343,7 +343,7 @@ async function listHandoffs(req, res, staff) {
           .select('id, display_name, role')
           .eq('venue_id', effectiveVenueId)
           .eq('is_active', true)
-          .in('role', ['owner', 'manager', 'dualrate', 'floor'])
+          .in('role', SUPERVISOR_ROLES)
           .order('display_name', { ascending: true })
           .limit(100),
       ]);

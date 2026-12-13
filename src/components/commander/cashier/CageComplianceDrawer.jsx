@@ -19,6 +19,10 @@ import { downloadCsv, openPrintReport } from '../../../lib/commander/reportExpor
 import { extractErrorMessage, formatCurrency } from './cashierUtils';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan, isStaffBadgeScan } from '../../../lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
+import { MANAGER_ROLES, hasRole } from '../../../lib/commander/roleGuard';
+import { STAFF_PIN_ENTRY_MAX } from '../../../lib/commander/staffPinRules';
+
+const STAFF_PIN_ENTRY_MIN = 4;
 
 export const CHIP_DENOMINATIONS = [
   { key: 'chip_1', value: 1, label: '$1 Chip' },
@@ -384,8 +388,8 @@ export default function CageComplianceDrawer({
     if (e && typeof e.preventDefault === 'function') e.preventDefault();
     if (managerPinBusy) return;
     const cleanPin = managerPin.replace(/\D/g, '');
-    if (cleanPin.length !== 4) {
-      setManagerPinError('Enter A 4-Digit Manager Or Owner PIN');
+    if (cleanPin.length < STAFF_PIN_ENTRY_MIN || cleanPin.length > STAFF_PIN_ENTRY_MAX) {
+      setManagerPinError('Enter A 4 To 6 Digit Manager Or Owner PIN');
       return;
     }
     setManagerPinBusy(true);
@@ -394,8 +398,12 @@ export default function CageComplianceDrawer({
       const res = await commanderFetch('/api/commander/staff/verify-pin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin_code: cleanPin, venue_id: venueId }),
+        body: JSON.stringify({ pin_code: cleanPin, venue_id: venueId, purpose: 'override' }),
       });
+      if (res.status >= 500) {
+        setManagerPinError('Server Error Checking PIN. Try Again.');
+        return;
+      }
       const json = await readJson(res);
       if (!res.ok) {
         setManagerPinError(extractErrorMessage(json, `Manager PIN Verification Failed (${res.status})`));
@@ -410,8 +418,8 @@ export default function CageComplianceDrawer({
         return;
       }
       const pinRole = String(pinStaff.role || '').toLowerCase();
-      if (!['owner', 'manager'].includes(pinRole)) {
-        setManagerPinError('Owner Or Manager PIN Required For Variance Co-Sign');
+      if (!hasRole(pinStaff, MANAGER_ROLES)) {
+        setManagerPinError('Owner, Manager, Or Admin PIN Required For Variance Co-Sign');
         setManagerPin('');
         return;
       }
@@ -444,11 +452,12 @@ export default function CageComplianceDrawer({
           const res = await commanderFetch('/api/commander/staff/verify-pin', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ venue_id: venueId, qr_code: badgeCode, purpose: 'player_box_custody' }),
+            body: JSON.stringify({ venue_id: venueId, qr_code: badgeCode, purpose: 'override' }),
           });
           const json = await readJson(res);
-          const staffObj = apiData(json).staff || json?.staff || null;
-          if (!res.ok || !json?.success || !staffObj) {
+          const payload = apiData(json);
+          const staffObj = payload.staff || json?.staff || null;
+          if (!res.ok || !json?.success || payload.valid === false || !staffObj) {
             playScanTone('error');
             setNotice({ type: 'error', text: extractErrorMessage(json, 'Staff Badge Not Recognized') });
             return;
@@ -1085,20 +1094,20 @@ export default function CageComplianceDrawer({
                             <input
                               type="password"
                               inputMode="numeric"
-                              maxLength={4}
+                              maxLength={STAFF_PIN_ENTRY_MAX}
                               value={managerPin}
                               onChange={(e) => {
                                 setManagerPinError('');
-                                setManagerPin(e.target.value.replace(/\D/g, '').slice(0, 4));
+                                setManagerPin(e.target.value.replace(/\D/g, '').slice(0, STAFF_PIN_ENTRY_MAX));
                               }}
-                              placeholder="4-Digit Manager PIN"
+                              placeholder="Manager PIN (4 To 6 Digits)"
                               aria-label="Manager Co-Sign PIN"
                               autoComplete="off"
                               className="flex-1 min-w-[160px] bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-xs font-bold tracking-widest text-center text-[#F2F7FF] outline-none focus:border-[#1054AE]"
                             />
                             <button
                               type="submit"
-                              disabled={managerPinBusy || managerPin.length !== 4}
+                              disabled={managerPinBusy || managerPin.length < STAFF_PIN_ENTRY_MIN || managerPin.length > STAFF_PIN_ENTRY_MAX}
                               className="px-4 py-2 rounded-lg bg-[#0C55C0] text-[#F2F7FF] text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                             >
                               {managerPinBusy

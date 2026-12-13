@@ -107,7 +107,7 @@ export default function PokerRoomFunctions() {
     }
   }, [router]);
 
-  const canManageRoom = staffRole === 'owner' || staffRole === 'manager';
+  const canManageRoom = ['owner', 'manager', 'admin'].includes(staffRole);
 
   const fetchData = useCallback(async (signal) => {
     const validSignal = signal instanceof AbortSignal ? signal : undefined;
