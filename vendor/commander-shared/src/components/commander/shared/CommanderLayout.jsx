@@ -399,7 +399,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
         if (cancelled) return;
         if (json?.data?.theme_config) {
           import('../../../lib/commander/themeMode')
-            .then((m) => m.writeCachedVenueTheme(json.data.theme_config))
+            .then((m) => m.writeCachedVenueTheme(json.data.theme_config, json.data?.venue_profile?.timezone || null))
             .catch(() => {});
         }
         const enabled = json?.data?.security_gate_enabled;

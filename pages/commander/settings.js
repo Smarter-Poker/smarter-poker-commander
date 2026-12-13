@@ -67,9 +67,9 @@ const DEFAULT_THEME_CONFIG = {
   auto_schedule: { enabled: false, light_start: '07:00', dark_start: '18:00' },
 };
 
-function cacheVenueThemeAsync(cfg) {
+function cacheVenueThemeAsync(cfg, timeZone = null) {
   import('@smarter-poker/commander-shared/lib/commander/themeMode')
-    .then((m) => m.writeCachedVenueTheme(cfg))
+    .then((m) => m.writeCachedVenueTheme(cfg, timeZone))
     .catch(() => {});
 }
 
@@ -511,8 +511,6 @@ export default function CommanderSettingsPage() {
           }
         : DEFAULT_THEME_CONFIG,
     };
-    cacheVenueThemeAsync(nextSettings.theme_config);
-
     const vp = isPlainObject(d.venue_profile) ? d.venue_profile : {};
     const rawHours = vp.hours ?? vp.hours_weekday ?? vp.hours_of_operation ?? '';
     const nextProfile = {
@@ -528,6 +526,7 @@ export default function CommanderSettingsPage() {
         ? rawHours
         : (rawHours ? JSON.stringify(rawHours) : ''),
     };
+    cacheVenueThemeAsync(nextSettings.theme_config, nextProfile.timezone);
 
     setSettings(nextSettings);
     setVenueProfile(nextProfile);
@@ -796,7 +795,7 @@ export default function CommanderSettingsPage() {
       broadcastChange('settings');
       busEmit.celebration('confetti');
       safeWriteSecurityGate(settings.security_gate_enabled);
-      cacheVenueThemeAsync(settings.theme_config);
+      cacheVenueThemeAsync(settings.theme_config, venueProfile.timezone);
       // The PIN is write-only: once stored, the field empties and the page
       // says a PIN is set, the same as after a reload.
       const savedSettings = settings.kiosk_exit_pin ? { ...settings, kiosk_exit_pin: '' } : settings;
