@@ -169,13 +169,39 @@ export default function MemberProfile() {
   useEffect(() => { busEmit.sessionStart('commander-members-id'); }, []);
   const router = useRouter();
   const { id } = router.query;
-  const { requestConfirm, ConfirmDialog } = useConfirmAction();
-
-  // Auth / Venue
-  const [venueId, setVenueId] = useState(null);
-  const [venueName, setVenueName] = useState('');
   const [staffSession, setStaffSession] = useState(null);
-  const [authReady, setAuthReady] = useState(false);
+  useEffect(() => {
+    const refreshSession = () => {
+      let session = null;
+      try { session = JSON.parse(getStaffSession() || 'null'); } catch { /* Invalid session */ }
+      if (!session?.venue_id) {
+        setStaffSession(null);
+        router.replace('/commander/login').catch(e => console.warn('[MemberProfile] Login redirect:', e.message));
+        return;
+      }
+      setStaffSession(session);
+    };
+    const onStorage = event => {
+      if (!event.key || event.key === 'commander_staff') refreshSession();
+    };
+    refreshSession();
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('commander:staff-session-refreshed', refreshSession);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('commander:staff-session-refreshed', refreshSession);
+    };
+  }, [router]);
+
+  const profileKey = JSON.stringify([staffSession?.venue_id, id, staffSession?.id, staffSession?.user_id, staffSession?.role]);
+  return <MemberProfileView key={profileKey} id={id} staffSession={staffSession} />;
+}
+
+function MemberProfileView({ id, staffSession }) {
+  const router = useRouter();
+  const venueId = staffSession?.venue_id;
+  const venueName = staffSession?.venue_name || '';
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
   // Member & related data
   const [member, setMember] = useState(null);
@@ -209,7 +235,12 @@ export default function MemberProfile() {
   const [includeCr80Photo, setIncludeCr80Photo] = useState(true);
   const [printerConnected, setPrinterConnected] = useState(false);
   const [printerName, setPrinterName] = useState('');
-  const [notesDraft, setNotesDraft] = useState('');
+  const [notesEdit, setNotesEdit] = useState(null);
+  const notesDraft = notesEdit ?? (member?.notes || '');
+  const [historyErrors, setHistoryErrors] = useState({});
+  const loadedProfile = useRef(false);
+  const mounted = useRef(false);
+  const currentRequest = useRef(0);
   const [savingNotes, setSavingNotes] = useState(false);
   const [submittingAction, setSubmittingAction] = useState(false);
 
@@ -276,154 +307,93 @@ export default function MemberProfile() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Auth guard
   useEffect(() => {
-    const toLogin = () => {
-      router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
-    };
-    const stored = getStaffSession();
-    if (!stored) { toLogin(); return; }
-    try {
-      const sd = JSON.parse(stored);
-      if (!sd?.venue_id) { toLogin(); return; }
-      setVenueId(sd.venue_id);
-      setVenueName(sd.venue_name || '');
-      setStaffSession(sd);
-      setAuthReady(true);
-    } catch {
-      toLogin();
-    }
-  }, [router]);
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const fetchMember = useCallback(async (signal) => {
-    if (!id || !venueId) return;
+    if (!mounted.current || !id || !venueId) return;
     const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
-    setLoading(true);
+    const request = ++currentRequest.current;
+    const current = () => mounted.current && request === currentRequest.current && !signal?.aborted;
+    if (!loadedProfile.current) setLoading(true);
     setLoadError(null);
+    const readSection = async url => {
+      try {
+        const res = await commanderFetch(url, fetchOpts);
+        const json = await readJson(res);
+        return { res, json };
+      } catch (err) {
+        if (err?.name === 'AbortError') throw err;
+        return { res: null, json: null };
+      }
+    };
     try {
-      const [memberRes, sessionsRes, tournamentsRes, compsRes] = await Promise.all([
-        commanderFetch(`/api/commander/members/${id}?venue_id=${venueId}&card_time_receipts=1`, fetchOpts),
-        commanderFetch(`/api/commander/time-billing/sessions?venue_id=${venueId}&member_id=${id}`, fetchOpts),
-        commanderFetch(`/api/commander/tournaments/player-results?member_id=${id}&venue_id=${venueId}`, fetchOpts),
-        commanderFetch(`/api/commander/comps/balances?venue_id=${venueId}&history=true&member_id=${id}`, fetchOpts),
+      const [profile, sessionFeed, tournamentFeed, compFeed, cashierFeed] = await Promise.all([
+        readSection(`/api/commander/members/${id}?venue_id=${venueId}&card_time_receipts=1`),
+        readSection(`/api/commander/time-billing/sessions?venue_id=${venueId}&member_id=${id}`),
+        readSection(`/api/commander/tournaments/player-results?member_id=${id}&venue_id=${venueId}`),
+        readSection(`/api/commander/comps/balances?venue_id=${venueId}&history=true&member_id=${id}`),
+        hasRole(staffSession, CASHIER_VIEW_ROLES)
+          ? readSection(`/api/commander/cashier?venue_id=${venueId}&member_id=${id}&limit=50`)
+          : null,
       ]);
-
-      const [memberJson, sessionsJson, tournamentsJson, compsJson] = await Promise.all([
-        readJson(memberRes),
-        readJson(sessionsRes),
-        readJson(tournamentsRes),
-        readJson(compsRes),
-      ]);
-
-      if (memberRes.status === 404) {
+      if (!current()) return;
+      if (profile.res?.status === 404) {
         setMember(null);
-        setLoading(false);
         return;
       }
-
-      if (apiFailed(memberRes, memberJson)) {
-        setLoadError(apiError(memberRes, memberJson, 'Member Profile'));
-        setLoading(false);
+      const loadedMember = apiData(profile.json).member;
+      if (apiFailed(profile.res, profile.json) || !loadedMember || String(loadedMember.id) !== String(id)) {
+        setLoadError(apiError(profile.res, profile.json, 'Member Profile'));
         return;
       }
-
-      const loadedMember = apiData(memberJson).member || null;
+      loadedProfile.current = true;
       setMember(loadedMember);
-      setLinkedProfile(apiData(memberJson).linked_profile || null);
-      setReceipts(asArray(apiData(memberJson).receipts));
-      setNotesDraft(loadedMember?.notes || '');
+      setLinkedProfile(apiData(profile.json).linked_profile || null);
+      setReceipts(asArray(apiData(profile.json).receipts));
 
-      // Sessions
-      const sPayload = sessionsJson?.data;
-      const sessionsArr = Array.isArray(sPayload)
-        ? sPayload
-        : asArray(apiData(sessionsJson).sessions);
-      setSessions(sessionsArr);
-
-      // Tournaments
-      const tPayload = tournamentsJson?.data;
-      const tournamentsArr = Array.isArray(tPayload)
-        ? tPayload
-        : asArray(apiData(tournamentsJson).results);
-      setTournamentResults(tournamentsArr);
-      setTournamentSummary(Array.isArray(tPayload) ? null : (apiData(tournamentsJson).summary || null));
-
-      // Comps history (filtered to this member in case endpoint returns venue-wide log)
-      const compTxs = asArray(apiData(compsJson).transactions)
-        .filter((tx) => !tx.member_id || String(tx.member_id) === String(id));
-      setCompHistory(compTxs);
-
-      // Parallel secondary loads: Cashier transactions & Responsible Gaming exclusion check
-      if (loadedMember) {
-        const fullName = `${loadedMember.first_name || ''} ${loadedMember.last_name || ''}`.trim();
-        const rgPlayerId = loadedMember.user_id || loadedMember.id;
-
-        const [cashierRes, rgRes] = await Promise.all([
-          fullName
-            ? commanderFetch(`/api/commander/cashier?venue_id=${venueId}&player_name=${encodeURIComponent(fullName)}&limit=100`, fetchOpts)
-            : Promise.resolve(null),
-          rgPlayerId
-            ? commanderFetch(`/api/commander/responsible-gaming/check/${encodeURIComponent(rgPlayerId)}?venue_id=${venueId}`, fetchOpts)
-            : Promise.resolve(null),
-        ]);
-
-        if (cashierRes) {
-          const cashierJson = await readJson(cashierRes);
-          if (cashierRes.ok && cashierJson?.success) {
-            const cList = Array.isArray(cashierJson.data)
-              ? cashierJson.data
-              : asArray(apiData(cashierJson).transactions);
-            setTransactions(cList);
-          }
+      const errors = {};
+      const rows = (feed, tabId, field, label) => {
+        const data = feed.json?.data;
+        const list = Array.isArray(data) ? data : data?.[field];
+        if (apiFailed(feed.res, feed.json) || !Array.isArray(list)) {
+          errors[tabId] = apiError(feed.res, feed.json, label);
+          return [];
         }
+        return list;
+      };
+      setSessions(rows(sessionFeed, 'sessions', 'sessions', 'Session History'));
+      setTournamentResults(rows(tournamentFeed, 'tournaments', 'results', 'Tournament History'));
+      setTournamentSummary(errors.tournaments ? null : apiData(tournamentFeed.json).summary || null);
+      setCompHistory(rows(compFeed, 'comps', 'transactions', 'Comp History')
+        .filter(tx => String(tx.member_id) === String(id)));
+      setTransactions(cashierFeed ? rows(cashierFeed, 'transactions', 'transactions', 'Cashier Transactions') : []);
+      setHistoryErrors(errors);
 
-        if (rgRes) {
-          const rgJson = await readJson(rgRes);
-          if (rgRes.ok && rgJson?.success) {
-            setRgStatus(apiData(rgJson));
-            setRgError(false);
-          } else {
-            setRgStatus(null);
-            setRgError(true);
-          }
-        }
-      }
+      const playerId = loadedMember.user_id || loadedMember.id;
+      const rg = await readSection(`/api/commander/responsible-gaming/check/${encodeURIComponent(playerId)}?venue_id=${venueId}`);
+      if (!current()) return;
+      const failed = apiFailed(rg.res, rg.json) || rg.json?.success !== true;
+      setRgStatus(failed ? null : apiData(rg.json));
+      setRgError(failed);
     } catch (err) {
-      if (err?.name !== 'AbortError') {
+      if (current() && err?.name !== 'AbortError') {
         console.warn('[MemberProfile] fetch error:', err);
         setLoadError('Could Not Load Member Profile');
       }
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (current()) setLoading(false);
     }
-  }, [id, venueId]);
-
-  // Clear prior member's profile state immediately when navigating to another member (e.g. consecutive QR scans)
-  useEffect(() => {
-    if (!id) return;
-    setMember(null);
-    setLinkedProfile(null);
-    setSessions([]);
-    setTransactions([]);
-    setCompHistory([]);
-    setTournamentResults([]);
-    setTournamentSummary(null);
-    setRgStatus(null);
-    setRgError(false);
-    setReceipts([]);
-    setShowCardModal(false);
-    setShowAddTime(false);
-    setShowIdImages(false);
-    setShowIdCapture(false);
-    setLoadError(null);
-  }, [id]);
+  }, [id, venueId, staffSession]);
 
   useEffect(() => {
-    if (!router.isReady || !authReady || !id || !venueId) return;
+    if (!router.isReady || !id || !venueId) return;
     const _c = new AbortController();
     fetchMember(_c.signal);
-    return () => _c.abort();
-  }, [router.isReady, authReady, id, venueId, fetchMember]);
+    return () => { currentRequest.current++; _c.abort(); };
+  }, [router.isReady, id, venueId, fetchMember]);
 
   useCommanderSync(venueId, () => fetchMember(), { entities: ['members'] });
 
@@ -750,6 +720,8 @@ export default function MemberProfile() {
           if (!res.ok || !json?.success) {
             throw new Error(extractErrText(json, 'Failed To Save Notes'));
           }
+          setMember(previous => previous && String(previous.id) === String(id) ? { ...previous, notes: notesDraft } : previous);
+          setNotesEdit(edit => edit === notesDraft ? null : edit);
           setToast({ type: 'success', text: 'Staff Notes Saved' });
           await fetchMember();
           broadcastChange('members');
@@ -1348,7 +1320,7 @@ export default function MemberProfile() {
 
               {/* Tabs */}
               <div className="mt-4 border-b border-[#445E77] flex overflow-x-auto px-4">
-                {TABS.map((t) => (
+                {TABS.filter(t => t.id !== 'transactions' || hasRole(staffSession, CASHIER_VIEW_ROLES)).map((t) => (
                   <button
                     key={t.id}
                     type="button"
@@ -1521,7 +1493,9 @@ export default function MemberProfile() {
                 {/* Sessions (member_id filtered) */}
                 {tab === 'sessions' && (
                   <div className="space-y-2">
-                    {sessions.length === 0 ? (
+                    {historyErrors.sessions ? (
+                      <LoadError message={historyErrors.sessions} onRetry={() => fetchMember()} />
+                    ) : sessions.length === 0 ? (
                       <p className="py-6 text-center text-[#BDD0E2]">No Session History</p>
                     ) : (
                       sessions.slice(0, 30).map((s, i) => {
@@ -1550,7 +1524,9 @@ export default function MemberProfile() {
                 {/* Cashier Transactions Tab */}
                 {tab === 'transactions' && (
                   <div className="space-y-2">
-                    {transactions.length === 0 ? (
+                    {historyErrors.transactions ? (
+                      <LoadError message={historyErrors.transactions} onRetry={() => fetchMember()} />
+                    ) : transactions.length === 0 ? (
                       <p className="py-6 text-center text-[#BDD0E2]">No Cashier Transactions Found</p>
                     ) : (
                       transactions.slice(0, 50).map((tx, i) => {
@@ -1602,7 +1578,9 @@ export default function MemberProfile() {
                         <Award className="w-3.5 h-3.5" /> Award Or Redeem Comp
                       </SatinButton>
                     </div>
-                    {compHistory.length === 0 ? (
+                    {historyErrors.comps ? (
+                      <LoadError message={historyErrors.comps} onRetry={() => fetchMember()} />
+                    ) : compHistory.length === 0 ? (
                       <p className="py-6 text-center text-[#BDD0E2]">No Comp History</p>
                     ) : (
                       compHistory.slice(0, 50).map((entry, i) => {
@@ -1653,7 +1631,9 @@ export default function MemberProfile() {
                       </div>
                     )}
 
-                    {tournamentResults.length === 0 ? (
+                    {historyErrors.tournaments ? (
+                      <LoadError message={historyErrors.tournaments} onRetry={() => fetchMember()} />
+                    ) : tournamentResults.length === 0 ? (
                       <p className="py-6 text-center text-[#BDD0E2]">No Tournament Results</p>
                     ) : (
                       <div className="space-y-2">
@@ -1710,7 +1690,7 @@ export default function MemberProfile() {
                       id="member-staff-notes"
                       rows={5}
                       value={notesDraft}
-                      onChange={(e) => setNotesDraft(e.target.value)}
+                      onChange={(e) => setNotesEdit(e.target.value === (m.notes || '') ? null : e.target.value)}
                       placeholder="Enter Internal Staff Notes About This Member..."
                       className="w-full px-3 py-2.5 bg-[#040D18] border border-[#5A7590] rounded-lg text-sm text-[#F2F7FF] focus:outline-none focus:border-[#1054AE] resize-y"
                     />
