@@ -112,16 +112,22 @@ export default async function handler(req, res) {
     // M1: Best-effort cleanup of expired/old consumed pre-fill rows for this venue
     // (and delete the just-consumed row once copied out so transient PII does not accumulate).
     try {
-      await sb
+      const { error: delSelfErr } = await sb
         .from('commander_member_prefills')
         .delete()
         .eq('venue_id', venueId)
         .eq('id', consumed.id);
-      await sb
+      if (delSelfErr) {
+        console.warn('[members/prefill] consumed row delete warning:', delSelfErr.message || delSelfErr);
+      }
+      const { error: delExpErr } = await sb
         .from('commander_member_prefills')
         .delete()
         .eq('venue_id', venueId)
         .lt('expires_at', nowIso);
+      if (delExpErr) {
+        console.warn('[members/prefill] expired rows cleanup warning:', delExpErr.message || delExpErr);
+      }
     } catch (cleanupErr) {
       console.warn('[members/prefill] consumed row cleanup warning:', cleanupErr?.message || cleanupErr);
     }

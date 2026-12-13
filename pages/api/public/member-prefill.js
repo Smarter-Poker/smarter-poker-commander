@@ -78,16 +78,22 @@ async function purgeStalePrefills(sb, venueId, nowMs) {
   try {
     const nowIso = new Date(nowMs).toISOString();
     const consumedCutoffIso = new Date(nowMs - CONSUMED_RETENTION_MS).toISOString();
-    await sb
+    const { error: expDelErr } = await sb
       .from('commander_member_prefills')
       .delete()
       .eq('venue_id', venueId)
       .lt('expires_at', nowIso);
-    await sb
+    if (expDelErr) {
+      console.warn('[public/member-prefill] expired purge warning:', expDelErr.message || expDelErr);
+    }
+    const { error: consDelErr } = await sb
       .from('commander_member_prefills')
       .delete()
       .eq('venue_id', venueId)
       .lt('consumed_at', consumedCutoffIso);
+    if (consDelErr) {
+      console.warn('[public/member-prefill] consumed purge warning:', consDelErr.message || consDelErr);
+    }
   } catch (err) {
     console.warn('[public/member-prefill] stale purge warning:', err?.message || err);
   }

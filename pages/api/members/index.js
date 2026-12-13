@@ -223,12 +223,14 @@ async function handleList(req, res, staff) {
     try {
       const { timeZone: venueTz } = await fetchVenueBusinessContext(sb, venue_id);
       venueTodayDateKey = businessDateKey(new Date(), venueTz, 0);
-      const { data: settingsRow } = await sb
+      const { data: settingsRow, error: settingsErr } = await sb
         .from('commander_venue_settings')
         .select('desk_customization')
         .eq('venue_id', venue_id)
         .maybeSingle();
-      if (settingsRow?.desk_customization?.id_security) {
+      if (settingsErr) {
+        console.warn('[members/index] missing_id settings lookup warning:', settingsErr.message || settingsErr);
+      } else if (settingsRow?.desk_customization?.id_security) {
         idSecurity = normalizeIdSecurityConfig(settingsRow.desk_customization.id_security);
       }
     } catch {
@@ -425,12 +427,14 @@ async function handleCreate(req, res, staff) {
     try {
       const { timeZone: venueTz } = await fetchVenueBusinessContext(sb, venue_id);
       venueTodayDateKey = businessDateKey(new Date(), venueTz, 0);
-      const { data: settingsRow } = await sb
+      const { data: settingsRow, error: settingsErr } = await sb
         .from('commander_venue_settings')
         .select('desk_customization')
         .eq('venue_id', venue_id)
         .maybeSingle();
-      if (settingsRow?.desk_customization?.id_security) {
+      if (settingsErr) {
+        console.warn('[members/index] missing_id settings lookup warning:', settingsErr.message || settingsErr);
+      } else if (settingsRow?.desk_customization?.id_security) {
         idSecurity = normalizeIdSecurityConfig(settingsRow.desk_customization.id_security);
       }
     } catch {

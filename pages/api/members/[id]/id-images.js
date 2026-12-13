@@ -547,7 +547,7 @@ async function handleDelete(req, res, sb, staff, member) {
   let capturedAt = updated.id_images_captured_at || null;
   if ((removeFront || removeBack) && !updated.id_front_storage_path && !updated.id_back_storage_path && capturedAt) {
     // Conditionally clear captured_at only if BOTH front and back remain null in DB.
-    const { data: clearedRow } = await sb
+    const { data: clearedRow, error: clearTsErr } = await sb
       .from('commander_members')
       .update({ id_images_captured_at: null, updated_at: nowIso })
       .eq('id', member.id)
@@ -556,7 +556,9 @@ async function handleDelete(req, res, sb, staff, member) {
       .is('id_back_storage_path', null)
       .select('id_images_captured_at')
       .maybeSingle();
-    if (clearedRow) {
+    if (clearTsErr) {
+      console.warn('[members/[id]/id-images] clear captured_at warning:', clearTsErr.message || clearTsErr);
+    } else if (clearedRow) {
       capturedAt = clearedRow.id_images_captured_at || null;
     }
   }
