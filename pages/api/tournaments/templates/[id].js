@@ -108,7 +108,24 @@ function hydrateTemplate(row) {
         bag_and_tag_level: row.bag_and_tag_level ?? settings.bag_and_tag_level ?? null,
         structure_notes: row.structure_notes ?? settings.structure_notes ?? null,
         tour: row.tour ?? settings.tour ?? null,
+        currency: settings.currency || 'USD',
+        table_max: settings.table_max || 9,
+        redraw_levels: Array.isArray(settings.redraw_levels) ? settings.redraw_levels : [27, 18, 9],
+        payout_preset: settings.payout_preset || null,
+        fee_breakdown: settings.fee_breakdown || null,
+        dealer_bonus: settings.dealer_bonus || null,
+        shot_clock: settings.shot_clock || null,
+        tda_rules: settings.tda_rules || null,
+        is_favorite: Boolean(settings.is_favorite),
+        is_locked: Boolean(settings.is_locked),
+        archived: Boolean(settings.archived),
+        template_version: Number(settings.template_version) || 1,
     };
+}
+
+function isManagerOrOwner(staff) {
+    const role = String(staff?.role || '').toLowerCase();
+    return role === 'owner' || role === 'manager' || role === 'admin';
 }
 
 function isMissingBountyColumnError(err) {
@@ -136,6 +153,14 @@ async function updateTemplate(req, res, id, staff) {
         const template = await loadOwnedTemplate(res, id, staff);
         if (!template) return;
 
+        // Role Lock: locked approved templates can only be modified by Owner/Manager.
+        if (template.settings?.is_locked && !isManagerOrOwner(staff)) {
+            return res.status(403).json({
+                success: false,
+                error: { code: 'TEMPLATE_LOCKED', message: 'This Template Is Locked. Only A Manager Or Owner Can Edit It.' }
+            });
+        }
+
         const allowed = [
             'name', 'tournament_type', 'buyin_amount', 'buyin_fee', 'starting_chips',
             'blind_structure', 'break_schedule', 'payout_structure', 'late_registration_levels',
@@ -146,7 +171,15 @@ async function updateTemplate(req, res, id, staff) {
         const updates = {};
         allowed.forEach(key => { if (req.body && req.body[key] !== undefined) updates[key] = req.body[key]; });
 
-        if (Object.keys(updates).length === 0) {
+        const settingsKeys = [
+            'game_variant', 'variant', 'is_multi_day', 'total_days', 'flight_label',
+            'bag_and_tag_level', 'structure_notes', 'tour', 'currency', 'table_max',
+            'redraw_levels', 'payout_preset', 'fee_breakdown', 'dealer_bonus',
+            'shot_clock', 'tda_rules', 'is_favorite', 'is_locked', 'archived'
+        ];
+        const hasSettingsOnlyPatch = settingsKeys.some((k) => req.body && req.body[k] !== undefined);
+
+        if (Object.keys(updates).length === 0 && !hasSettingsOnlyPatch) {
             return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'No Editable Fields Were Provided' } });
         }
 
@@ -208,6 +241,28 @@ async function updateTemplate(req, res, id, staff) {
         if (body.bag_and_tag_level !== undefined) settingsPatch.bag_and_tag_level = body.bag_and_tag_level ? Number(body.bag_and_tag_level) : null;
         if (body.structure_notes !== undefined) settingsPatch.structure_notes = body.structure_notes ? String(body.structure_notes).trim() : null;
         if (body.tour !== undefined) settingsPatch.tour = body.tour ? String(body.tour).trim() : null;
+        if (body.currency !== undefined) settingsPatch.currency = String(body.currency || 'USD').toUpperCase();
+        if (body.table_max !== undefined) settingsPatch.table_max = Number(body.table_max) || 9;
+        if (Array.isArray(body.redraw_levels)) settingsPatch.redraw_levels = body.redraw_levels.map(Number).filter(Number.isFinite);
+        if (body.payout_preset !== undefined) settingsPatch.payout_preset = body.payout_preset || null;
+        if (body.fee_breakdown && typeof body.fee_breakdown === 'object') settingsPatch.fee_breakdown = body.fee_breakdown;
+        if (body.dealer_bonus && typeof body.dealer_bonus === 'object') settingsPatch.dealer_bonus = body.dealer_bonus;
+        if (body.shot_clock && typeof body.shot_clock === 'object') settingsPatch.shot_clock = body.shot_clock;
+        if (body.tda_rules && typeof body.tda_rules === 'object') settingsPatch.tda_rules = body.tda_rules;
+        if (body.is_favorite !== undefined) settingsPatch.is_favorite = Boolean(body.is_favorite);
+        if (body.is_locked !== undefined) {
+            if (!isManagerOrOwner(staff)) {
+                return res.status(403).json({
+                    success: false,
+                    error: { code: 'FORBIDDEN', message: 'Only A Manager Or Owner Can Lock Or Unlock Templates.' }
+                });
+            }
+            settingsPatch.is_locked = Boolean(body.is_locked);
+        }
+        if (body.archived !== undefined) settingsPatch.archived = Boolean(body.archived);
+
+        const prevVersion = Number(template.settings?.template_version) || 1;
+        settingsPatch.template_version = prevVersion + 1;
 
         if (Object.keys(settingsPatch).length > 0) {
             updates.settings = {
@@ -241,6 +296,13 @@ async function deleteTemplate(req, res, id, staff) {
         res.setHeader('Cache-Control', 'private, no-store');
         const template = await loadOwnedTemplate(res, id, staff);
         if (!template) return;
+
+        if (template.settings?.is_locked && !isManagerOrOwner(staff)) {
+            return res.status(403).json({
+                success: false,
+                error: { code: 'TEMPLATE_LOCKED', message: 'This Template Is Locked. Only A Manager Or Owner Can Delete It.' }
+            });
+        }
 
         const { error } = await getSupabase()
             .from('commander_tournament_templates')

@@ -9,7 +9,7 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
     Trophy, Zap, Crown, Target, RefreshCw, Rocket, Crosshair, ChevronRight,
     Settings, Clock, Loader2, Eye, Copy, Timer, Plus, Edit2, Trash2, Bookmark, X, Play, Layers,
-    Gift, Flame, Award, Search, Shield, Users, Shuffle, Utensils
+    Gift, Flame, Award, Search, Shield, Users, Shuffle, Utensils, Printer, Star, Lock, Unlock
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -39,6 +39,8 @@ import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/a
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { addDaysToKey, businessDateKey, zonedTimeToDate, zonedParts } from '../../src/lib/commander/businessDate';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { openPrintableStructureSheet } from '../../src/lib/commander/printStructureSheet';
+import { formatMinutesReadable } from '../../src/lib/commander/tournamentAnalytics';
 
 const ICON_MAP = {
     Trophy, Zap, Crown, Target, RefreshCw, Rocket, Crosshair,
@@ -260,7 +262,7 @@ export default function TournamentSettingsPage() {
         setTemplatesLoading(true);
         try {
             const res = await commanderFetch(
-                `/api/commander/tournaments/templates?venue_id=${encodeURIComponent(vid)}`,
+                `/api/commander/tournaments/templates?venue_id=${encodeURIComponent(vid)}&include_stats=1`,
                 signal ? { signal } : {}
             );
             const json = await readJson(res);
@@ -659,6 +661,41 @@ export default function TournamentSettingsPage() {
         }
     };
 
+    const handleToggleFavorite = async (tpl) => {
+        if (!tpl?.id || !venue?.id) return;
+        try {
+            const res = await commanderFetch(`/api/commander/tournaments/templates/${tpl.id}`, {
+                method: 'PUT',
+                body: JSON.stringify({ is_favorite: !tpl.is_favorite }),
+            });
+            const json = await readJson(res);
+            if (!apiFailed(res, json)) {
+                await fetchVenueTemplates(venue.id);
+            }
+        } catch (err) {
+            console.warn(err);
+        }
+    };
+
+    const handleToggleLock = async (tpl) => {
+        if (!tpl?.id || !venue?.id) return;
+        try {
+            const res = await commanderFetch(`/api/commander/tournaments/templates/${tpl.id}`, {
+                method: 'PUT',
+                body: JSON.stringify({ is_locked: !tpl.is_locked }),
+            });
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setToast({ type: 'error', text: extractError(json, 'Could Not Update Template Lock') });
+                return;
+            }
+            setToast({ type: 'success', text: tpl.is_locked ? 'Template Unlocked.' : 'Template Locked.' });
+            await fetchVenueTemplates(venue.id);
+        } catch (err) {
+            console.warn(err);
+        }
+    };
+
     const handleDeleteTemplate = (tpl) => {
         requestConfirm(
             `Delete Venue Template "${tpl.name}"? Existing Tournaments Will Not Be Affected.`,
@@ -770,12 +807,53 @@ export default function TournamentSettingsPage() {
                                             <div className="p-4">
                                                 <div className="flex items-start justify-between gap-2">
                                                     <div className="min-w-0">
-                                                        <h3 className="text-base font-semibold text-white truncate">{tpl.name}</h3>
+                                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                                            <h3 className="text-base font-semibold text-white truncate">{tpl.name}</h3>
+                                                            {tpl.template_version > 1 && (
+                                                                <span className="px-1.5 py-0.5 rounded bg-[#132240] text-[10px] font-mono text-[#9FB3C8]">
+                                                                    V{tpl.template_version}
+                                                                </span>
+                                                            )}
+                                                            {tpl.is_locked && (
+                                                                <span className="px-1.5 py-0.5 rounded bg-[#1054AE]/25 text-[10px] font-semibold text-[#F2F7FF]">
+                                                                    Locked
+                                                                </span>
+                                                            )}
+                                                        </div>
                                                         <p className="text-xs text-[#F2F7FF] capitalize mt-0.5">
-                                                            {tpl.tournament_type || 'Freezeout'} · {levelCount} Levels
+                                                            {tpl.tournament_type || 'Freezeout'} · {getGameVariantLabel(tpl.game_variant || tpl.variant)} · {levelCount} Levels
                                                         </p>
+                                                        {tpl.calibration_stats && tpl.calibration_stats.run_count > 0 && (
+                                                            <p className="text-[11px] text-[#9FB3C8] mt-0.5">
+                                                                Room Avg: {formatMinutesReadable(tpl.calibration_stats.avg_duration_minutes)} (L{tpl.calibration_stats.avg_finish_level} Across {tpl.calibration_stats.run_count} {tpl.calibration_stats.run_count === 1 ? 'Run' : 'Runs'})
+                                                            </p>
+                                                        )}
                                                     </div>
                                                     <div className="flex items-center gap-1 flex-shrink-0">
+                                                        <SatinButton variant="secondary"
+                                                            onClick={() => handleToggleFavorite(tpl)}
+                                                            title={tpl.is_favorite ? 'Unpin Favorite' : 'Pin Favorite'}
+                                                            aria-label={tpl.is_favorite ? 'Unpin Favorite' : 'Pin Favorite'}
+                                                            className={`p-2 rounded-lg hover:bg-[#132240] ${tpl.is_favorite ? 'text-[#F2F7FF] bg-[#1054AE]/25' : 'text-[#9FB3C8]'}`}
+                                                        >
+                                                            <Star className="w-3.5 h-3.5" />
+                                                        </SatinButton>
+                                                        <SatinButton variant="secondary"
+                                                            onClick={() => handleToggleLock(tpl)}
+                                                            title={tpl.is_locked ? 'Unlock Template' : 'Lock Template'}
+                                                            aria-label={tpl.is_locked ? 'Unlock Template' : 'Lock Template'}
+                                                            className="p-2 rounded-lg hover:bg-[#132240] text-[#9FB3C8]"
+                                                        >
+                                                            {tpl.is_locked ? <Lock className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Unlock className="w-3.5 h-3.5" />}
+                                                        </SatinButton>
+                                                        <SatinButton variant="secondary"
+                                                            onClick={() => openPrintableStructureSheet(tpl, { venueName: venue?.name || 'Club Commander' })}
+                                                            title="Print Structure Sheet"
+                                                            aria-label="Print Structure Sheet"
+                                                            className="p-2 rounded-lg hover:bg-[#132240] text-[#F2F7FF]"
+                                                        >
+                                                            <Printer className="w-3.5 h-3.5" />
+                                                        </SatinButton>
                                                         <SatinButton variant="secondary"
                                                             onClick={() => openEditTemplate(tpl)}
                                                             title="Edit Template"
@@ -841,6 +919,7 @@ export default function TournamentSettingsPage() {
                                                         readOnly={true}
                                                         startingChips={Number(tpl.starting_chips) || 0}
                                                         lateRegLevels={Number(tpl.late_registration_levels) || 0}
+                                                        gameVariant={tpl.game_variant || tpl.variant || 'nlh'}
                                                     />
                                                 </div>
                                             )}
@@ -1045,6 +1124,14 @@ export default function TournamentSettingsPage() {
                                                     <Bookmark className="w-3.5 h-3.5" /> Customize
                                                 </SatinButton>
                                                 <SatinButton variant="secondary"
+                                                    onClick={() => openPrintableStructureSheet(template, { venueName: venue?.name || 'Club Commander' })}
+                                                    title="Print Official Structure Sheet"
+                                                    aria-label="Print Structure Sheet"
+                                                    className="h-10 px-2.5 hover:bg-[#132240] rounded-lg transition-colors flex items-center gap-1 text-sm text-[#A9BDD1]"
+                                                >
+                                                    <Printer className="w-3.5 h-3.5" />
+                                                </SatinButton>
+                                                <SatinButton variant="secondary"
                                                     onClick={() => setViewingStructure(isExpanded ? null : template.id)}
                                                     className="h-10 px-3 hover:bg-[#132240] rounded-lg transition-colors flex items-center gap-1.5 text-sm text-[#A9BDD1]"
                                                 >
@@ -1061,6 +1148,7 @@ export default function TournamentSettingsPage() {
                                                     readOnly={true}
                                                     startingChips={Number(template.starting_chips) || 0}
                                                     lateRegLevels={Number(template.late_registration_levels) || 0}
+                                                    gameVariant={template.game_variant || template.variant || 'nlh'}
                                                 />
                                             </div>
                                         )}
@@ -1312,7 +1400,8 @@ export default function TournamentSettingsPage() {
                                 <summary className="cursor-pointer font-semibold">Edit Blind Structure</summary>
                                 <BlindStructureEditor structure={launchForm.blind_structure}
                                     onChange={rows => setLaunchForm(f => ({ ...f, blind_structure: rows }))}
-                                    startingChips={Number(launchForm.starting_chips) || Number(launchTemplate.starting_chips) || 0} lateRegLevels={Number(launchForm.late_registration_levels)} />
+                                    startingChips={Number(launchForm.starting_chips) || Number(launchTemplate.starting_chips) || 0} lateRegLevels={Number(launchForm.late_registration_levels)}
+                                    gameVariant={launchForm.game_variant || launchTemplate.game_variant || 'nlh'} />
                             </details>
                             <label className="block text-sm">Close Registration After Level (0 Closes At Start)
                                 <input id="event-cutoff" className="block w-full p-2 bg-[#132A42] rounded" type="number" min="0"
@@ -1643,6 +1732,7 @@ export default function TournamentSettingsPage() {
                                     onChange={(next) => setTplForm(f => ({ ...f, blind_structure: next }))}
                                     startingChips={Number(tplForm.starting_chips) || 0}
                                     lateRegLevels={Number(tplForm.late_registration_levels) || 0}
+                                    gameVariant={tplForm.game_variant || 'nlh'}
                                 />
                             </div>
                         </div>

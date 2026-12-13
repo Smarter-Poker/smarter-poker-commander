@@ -36,6 +36,11 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
+import {
+  getActiveMixedGame,
+  getMilestoneAnnouncement
+} from '../../../../src/lib/commander/tournamentAnalytics';
+import { summarizeMysteryBountyPool } from '../../../../src/lib/commander/mysteryBounty';
 import { sanitizePauseReason } from '../../../../src/lib/commander/announcementVoices';
 
 /**
@@ -195,10 +200,9 @@ const CLOCK_TOURNAMENT_COLUMNS = [
   'players_remaining', 'average_stack', 'total_chips_in_play', 'blind_structure',
   'settings', 'updated_at', 'buyin_amount', 'rebuy_amount', 'addon_amount',
   'guaranteed_pool', 'actual_prizepool', 'payout_structure', 'paying_places',
-  // tournament_type + bounty_amount drive the satellite seat schedule and the
-  // bounty slice that is held out of the prize pool. Without them the public
-  // payouts tab quoted a different pool from the TD screen.
   'final_payouts', 'tournament_type', 'bounty_amount',
+  'variant', 'is_multi_day', 'total_days', 'current_day', 'flight_label',
+  'resume_time', 'late_registration_levels', 'starting_chips',
   'poker_venues(id,name,logo_url)'
 ].join(', ');
 
@@ -738,8 +742,14 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           smallBlind: currentBlind.small_blind,
           bigBlind: currentBlind.big_blind,
           ante: currentBlind.ante || 0,
+          smallBet: currentBlind.small_bet || null,
+          bigBet: currentBlind.big_bet || null,
+          bringIn: currentBlind.bring_in || null,
           duration: (currentBlind.duration ?? currentBlind.duration_minutes ?? 0),
           isBreak: currentBlind.is_break || false,
+          isDinnerBreak: Boolean(currentBlind.is_dinner_break) || /dinner/i.test(String(currentBlind.label || '')),
+          isDayBreak: Boolean(currentBlind.is_day_break) || /bag\s*&\s*tag|end\s+of\s+day/i.test(String(currentBlind.label || '')),
+          colorUp: currentBlind.color_up || null,
           label: currentBlind.label || null
         } : null,
         nextBlind: nextBlind ? {
@@ -747,8 +757,14 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           smallBlind: nextBlind.small_blind,
           bigBlind: nextBlind.big_blind,
           ante: nextBlind.ante || 0,
+          smallBet: nextBlind.small_bet || null,
+          bigBet: nextBlind.big_bet || null,
+          bringIn: nextBlind.bring_in || null,
           duration: (nextBlind.duration ?? nextBlind.duration_minutes ?? 0),
           isBreak: nextBlind.is_break || false,
+          isDinnerBreak: Boolean(nextBlind.is_dinner_break) || /dinner/i.test(String(nextBlind.label || '')),
+          isDayBreak: Boolean(nextBlind.is_day_break) || /bag\s*&\s*tag|end\s+of\s+day/i.test(String(nextBlind.label || '')),
+          colorUp: nextBlind.color_up || null,
           label: nextBlind.label || null
         } : null,
         blindStructure: blindStructure.map((b, i) => ({
@@ -756,11 +772,52 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           smallBlind: b.small_blind,
           bigBlind: b.big_blind,
           ante: b.ante || 0,
+          smallBet: b.small_bet || null,
+          bigBet: b.big_bet || null,
+          bringIn: b.bring_in || null,
           duration: (b.duration ?? b.duration_minutes ?? 0),
           isBreak: b.is_break || false,
+          isDinnerBreak: Boolean(b.is_dinner_break) || /dinner/i.test(String(b.label || '')),
+          isDayBreak: Boolean(b.is_day_break) || /bag\s*&\s*tag|end\s+of\s+day/i.test(String(b.label || '')),
+          colorUp: b.color_up || null,
           label: b.label || null,
           isCurrent: i === currentLevel
         })),
+        // Template & format runtime metadata for TV displays, kiosks, and dealer tablets
+        meta: {
+          game_variant: settings.game_variant || tournament.variant || 'nlh',
+          flight_label: tournament.flight_label || settings.flight_label || null,
+          is_multi_day: Boolean(tournament.is_multi_day || settings.is_multi_day),
+          total_days: tournament.total_days || settings.total_days || 1,
+          current_day: tournament.current_day || 1,
+          table_max: settings.table_max || 9,
+          redraw_levels: Array.isArray(settings.redraw_levels) ? settings.redraw_levels : [27, 18, 9],
+          currency: settings.currency || 'USD',
+          shot_clock: settings.shot_clock || null,
+          mixed_game: getActiveMixedGame(
+            settings.game_variant || tournament.variant || 'nlh',
+            Math.max(0, (displayLevelNumber(blindStructure, currentLevel) || 1) - 1)
+          ),
+          mystery_bounty_summary: (settings.mystery_bounty?.tiers?.length || settings.mystery_bounty_envelopes?.length)
+            ? summarizeMysteryBountyPool(
+              settings.mystery_bounty?.tiers?.length
+                ? settings.mystery_bounty
+                : { tiers: settings.mystery_bounty_envelopes, draws: settings.mystery_bounty_draws || [] }
+            )
+            : null,
+          milestone_cue: getMilestoneAnnouncement({
+            currentRow: currentBlind,
+            nextRow: nextBlind,
+            secondsRemaining: timeRemaining,
+            currentPlayLevel: displayLevelNumber(blindStructure, currentLevel) || 1,
+            lateRegLevels: Number(tournament.late_registration_levels) || 0,
+            flightLabel: tournament.flight_label || '',
+          }),
+          bag_and_tag_alert: Boolean(
+            (currentBlind?.is_day_break)
+            || (Number(settings.bag_and_tag_level) > 0 && displayLevelNumber(blindStructure, currentLevel) >= Number(settings.bag_and_tag_level))
+          ),
+        },
         // Present only when requested via ?include=
         chips: publicChips,
         payouts: publicPayouts

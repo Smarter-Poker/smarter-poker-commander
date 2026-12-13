@@ -32,6 +32,7 @@ export function CloseDayLockAndAdjustments({ ctx }) {
     adjCloseDate,
     setAdjCloseDate,
     printZReport,
+    printThermalZTape,
     setReopenPin,
     setReopenError,
     setShowReopenModal,
@@ -83,6 +84,14 @@ export function CloseDayLockAndAdjustments({ ctx }) {
                 className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
               >
                 <FileText className="w-3.5 h-3.5" /> Record Adjusting Entry
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={() => printThermalZTape?.(todayClose)}
+                className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Printer className="w-3.5 h-3.5" /> Print Cage Z-Tape
               </SatinButton>
               <SatinButton
                 variant="secondary"
