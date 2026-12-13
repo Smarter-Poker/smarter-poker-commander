@@ -1001,7 +1001,7 @@ export default function DailyPresetsPage() {
                   </div>
                   <div className="flex items-center gap-3">
                     <p className="text-sm text-[#BDD0E2]">Custom:</p>
-                    <div className="flex items-center bg-[#132A42] border border-[#5A7590] rounded-xl overflow-hidden">
+                    <div data-search-shell="" className="flex items-center bg-[#071420] border border-[#5A7590] rounded-xl overflow-hidden">
                       <span className="pl-3 text-sm text-[#BDD0E2]">$</span>
                       <input
                         type="number"
