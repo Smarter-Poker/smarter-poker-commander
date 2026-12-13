@@ -64,6 +64,7 @@
  *
  * Auth: STAFF, venue-scoped.
  */
+import { getTournamentInvestment } from '../../../../../../src/lib/commander/tournamentInvestment.server';
 import { readLiveTournamentPayouts } from '../../../../../../src/lib/commander/tournamentPayoutReceipt.server';
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../../../src/lib/commander/auth';
@@ -195,7 +196,7 @@ export default async function handler(req, res) {
 async function loadContext(tournamentId, entryId, staff) {
   const { data: tournament, error: tErr } = await getSupabase()
     .from('commander_tournaments')
-    .select('id, venue_id, name, status')
+    .select('id, venue_id, name, status, parent_tournament_id, settings')
     .eq('id', tournamentId)
     .maybeSingle();
 
@@ -219,7 +220,7 @@ async function loadContext(tournamentId, entryId, staff) {
   // bounty_winnings arrived in a later migration; fall back so a deploy that
   // lands before it still pays people.
   const columns = `id, tournament_id, player_id, player_name, status, finish_position,
-    payout_amount, payout_position, payout_status, paid_at, paid_by, metadata,
+    payout_amount, payout_position, payout_status, paid_at, paid_by, total_invested, metadata,
     profiles (id, display_name)`;
 
   let { data: entry, error: eErr } = await getSupabase()
@@ -332,6 +333,11 @@ async function readPaidReceipt(res, { tournament, entry }) {
     });
   }
   const payment = payments[0];
+  const hasSnapshot = entry.metadata?.payout_transaction_id === payment.id &&
+    Object.hasOwn(entry.metadata, 'payout_total_invested');
+  const totalInvested = hasSnapshot
+    ? entry.metadata.payout_total_invested
+    : await getTournamentInvestment(getSupabase(), tournament, entry);
   return res.status(200).json({
     success: true,
     data: {
@@ -341,6 +347,7 @@ async function readPaidReceipt(res, { tournament, entry }) {
       amount: money(payment.amount),
       payment_method: payment.payment_method || null,
       transaction_id: payment.id,
+      total_invested: totalInvested,
       paid_at: payment.created_at,
     },
   });
@@ -552,6 +559,11 @@ async function payEntry(req, res, { tournament, entry }, staff) {
   // safe direction: reconciliation reports an unexplained cash_out (loud) rather
   // than a paid entry with no money leaving the drawer (silent).
   const paidAt = transaction?.created_at || new Date().toISOString();
+  const hasSnapshot = transaction?.id && entry.metadata?.payout_transaction_id === transaction.id &&
+    Object.hasOwn(entry.metadata, 'payout_total_invested');
+  const totalInvested = hasSnapshot
+    ? entry.metadata.payout_total_invested
+    : await getTournamentInvestment(getSupabase(), tournament, entry);
   const metadata = {
     ...(entry.metadata && typeof entry.metadata === 'object' ? entry.metadata : {}),
     // Deliberately NOT written to entry.payment_method, which holds the BUY-IN
@@ -560,6 +572,7 @@ async function payEntry(req, res, { tournament, entry }, staff) {
     payout_transaction_id: transaction?.id || null,
     payout_paid_amount: amount,
     payout_attempt: attempt,
+    payout_total_invested: totalInvested,
     ...(staffNote ? { payout_note: staffNote } : {})
   };
 
@@ -630,6 +643,7 @@ async function payEntry(req, res, { tournament, entry }, staff) {
       payout_status: PAYOUT_STATUS_PAID,
       paid_at: paidAt,
       transaction_id: transaction?.id || null,
+      total_invested: totalInvested,
       attempt,
       replayed,
       voided_prior: voidedPrior,
@@ -714,6 +728,7 @@ async function voidPayment(req, res, { tournament, entry }, staff) {
     payout_voided_transaction_id: voidedTransaction?.id || existing?.id || null
   };
   delete metadata.payout_transaction_id;
+  delete metadata.payout_total_invested;
   delete metadata.payout_paid_amount;
   delete metadata.payout_payment_method;
 

@@ -7,6 +7,7 @@
  * IRS W-2G: Required for poker tournament winnings > $5,000 (net of buy-in) and reportable jackpots.
  * Backup Federal Withholding: 24% when winner does not furnish a TIN.
  */
+import { getTournamentInvestment } from '../../../src/lib/commander/tournamentInvestment.server';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -122,6 +123,7 @@ export default async function handler(req, res) {
       if (req.body?.action === 'create_event') return createManualTaxEvent(req, res, staff);
       if (req.body?.action === 'save_payer') return savePayerDetails(req, res, staff);
       if (req.body?.action === 'record_delivery') return recordW2gDelivery(req, res, staff);
+      if (req.body?.action === 'read_print_worksheet') return generateW2G(req, res, staff, { reprint: true });
       return generateW2G(req, res, staff);
     }
     if (req.method === 'PATCH') return updateTaxEvent(req, res, staff);
@@ -476,7 +478,7 @@ async function createManualTaxEvent(req, res, staff) {
   }
 }
 
-async function generateW2G(req, res, staff) {
+async function generateW2G(req, res, staff, { reprint = false } = {}) {
   const { tax_event_id, payer_name, payer_ein, payer_address, save_payer_info } = req.body || {};
 
   if (!tax_event_id) {
@@ -498,6 +500,13 @@ async function generateW2G(req, res, staff) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tax Event Not Found' } });
     }
     if (denyCrossVenue(res, staff, event, 'Tax Event')) return;
+
+    if (reprint && !event.w2g_generated) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'W2G_NOT_GENERATED', message: 'Generate This Tax Worksheet Before Reprinting' },
+      });
+    }
 
     // A W-2G needs the winner's TIN, or backup withholding when it was refused.
     // Until the window records which, the form is not generated (2026-12-11).
@@ -529,7 +538,7 @@ async function generateW2G(req, res, staff) {
         .maybeSingle(),
       getSupabase()
         .from('commander_venue_settings')
-        .select('desk_customization')
+        .select('desk_customization, club_logo_url')
         .eq('venue_id', event.venue_id)
         .maybeSingle(),
     ]);
@@ -543,7 +552,7 @@ async function generateW2G(req, res, staff) {
     const resolvedPayerAddress = String(payer_address || savedTaxConfig.payer_address || venueAddress).trim();
 
     // Persist payer EIN / legal business name into venue settings JSONB if requested
-    if (save_payer_info && (resolvedPayerEin || resolvedPayerName || resolvedPayerAddress)) {
+    if (!reprint && save_payer_info && (resolvedPayerEin || resolvedPayerName || resolvedPayerAddress)) {
       // 2026-12-10 (lane CMD-RPC): only tax_payer is set, under the row lock
       // (fn_commander_desk_patch); the rest of desk_customization is not
       // rewritten from the copy read above.
@@ -577,6 +586,25 @@ async function generateW2G(req, res, staff) {
       ? backupWithholdingAmount(event.event_type || 'tournament_win', grossAmount, netWinnings)
       : 0;
 
+    let tournamentName = null;
+    let totalInvested = null;
+    if (event.tournament_id) {
+      const { data: tournament, error: tournamentError } = await getSupabase()
+        .from('commander_tournaments').select('id, venue_id, name, settings, parent_tournament_id')
+        .eq('id', event.tournament_id).eq('venue_id', event.venue_id).maybeSingle();
+      if (tournamentError) throw tournamentError;
+      tournamentName = tournament?.name || null;
+      if (tournament && event.entry_id) {
+        const { data: entry, error: entryError } = await getSupabase()
+          .from('commander_tournament_entries').select('id, tournament_id, player_id, status, total_invested, metadata')
+          .eq('id', event.entry_id).eq('tournament_id', tournament.id).maybeSingle();
+        if (entryError) throw entryError;
+        if (entry && (!event.player_id || event.player_id === entry.player_id)) {
+          totalInvested = await getTournamentInvestment(getSupabase(), tournament, entry);
+        }
+      }
+    }
+
     const wagerLabel = wagerTypeLabel(event.event_type);
 
     const w2gData = {
@@ -585,20 +613,31 @@ async function generateW2G(req, res, staff) {
       box2_date_won: event.event_date,
       box3_wager_type: wagerLabel,
       box4_federal_withheld: withholdingAmount,
-      box5_transaction: `${wagerLabel} - Proceeds: $${grossAmount.toFixed(2)}, Wager: $${buyIn.toFixed(2)}`,
+      box5_transaction: tournamentName
+        ? `${tournamentName} / ${resolvedPayerName}`
+        : `${wagerLabel} - Proceeds: $${grossAmount.toFixed(2)}, Wager: $${buyIn.toFixed(2)}`,
       box6_race: '',
       box7_identical_winnings: 0,
       box8_cashier: '',
       gross_proceeds: grossAmount,
       wager: buyIn,
+      ...(event.event_type === 'tournament_win' ? { total_invested: totalInvested } : {}),
       withholding_required: withholdingRequired,
       payer_name: resolvedPayerName,
       payer_ein: resolvedPayerEin,
       payer_address: resolvedPayerAddress,
       winner_name: playerName,
+      tin_status: event.tin_status,
+      club_name: venue?.name || resolvedPayerName,
+      club_logo_url: settingsRes.data?.club_logo_url || null,
       tax_year: yearOfKey(event.event_date),
       generated_at: new Date().toISOString(),
     };
+
+    if (reprint) {
+      const response = { success: true, data: { w2g: w2gData } };
+      return res.status(200).json(response);
+    }
 
     const { data: updated, error: updateErr } = await getSupabase()
       .from('commander_tax_events')
