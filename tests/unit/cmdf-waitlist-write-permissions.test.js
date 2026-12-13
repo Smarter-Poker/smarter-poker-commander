@@ -70,8 +70,8 @@ beforeEach(() => {
     poker_venues: [{ id: 12, name: 'Room Twelve', commander_enabled: true, auto_text_enabled: true }],
     commander_venue_settings: [{ venue_id: 12, desk_customization: {} }],
     commander_waitlist: [
-      { id: 'w-1', venue_id: 12, game_type: 'nlh', stakes: '1/3', status: 'waiting', position: 1, player_name: 'Ada Lovelace', player_phone: '+15550001111', player_id: null, call_count: 0, created_at: '2026-12-10T10:00:00Z', poker_venues: { id: 12, name: 'Room Twelve', auto_text_enabled: true } },
-      { id: 'w-2', venue_id: 12, game_type: 'nlh', stakes: '1/3', status: 'waiting', position: 2, player_name: 'Bo Diddley', player_phone: null, player_id: null, call_count: 0, created_at: '2026-12-10T10:05:00Z', poker_venues: { id: 12, name: 'Room Twelve', auto_text_enabled: true } },
+      { id: 'a0000000-0000-0000-0000-000000000001', venue_id: 12, game_type: 'nlh', stakes: '1/3', status: 'waiting', position: 1, player_name: 'Ada Lovelace', player_phone: '+15550001111', player_id: null, call_count: 0, created_at: '2026-12-10T10:00:00Z', poker_venues: { id: 12, name: 'Room Twelve', auto_text_enabled: true } },
+      { id: 'a0000000-0000-0000-0000-000000000002', venue_id: 12, game_type: 'nlh', stakes: '1/3', status: 'waiting', position: 2, player_name: 'Bo Diddley', player_phone: null, player_id: null, call_count: 0, created_at: '2026-12-10T10:05:00Z', poker_venues: { id: 12, name: 'Room Twelve', auto_text_enabled: true } },
     ],
     commander_tables: [{ id: 'tb-1', venue_id: 12, table_number: 1, max_seats: 9, status: 'in_use', current_game_id: 'g-1' }],
     commander_games: [{ id: 'g-1', venue_id: 12, table_id: 'tb-1', table_number: 1, game_type: 'nlh', stakes: '1/3', status: 'running', max_players: 9, current_players: 0 }],
@@ -80,6 +80,7 @@ beforeEach(() => {
     commander_notifications: [],
     commander_waitlist_history: [],
   });
+  harness.db.rpcHandlers.commander_waitlist_reorder = ({ p_entry }) => ({ data: { entry_id: p_entry, reordered: true }, error: null });
   harness.db.rpcHandlers.commander_seat_waitlist_atomic = ({ p_entry }) => {
     const entry = harness.db.tables.commander_waitlist.find(row => row.id === p_entry);
     const seated_at = new Date().toISOString();
@@ -90,12 +91,14 @@ beforeEach(() => {
 
 const send = {
   add: (row) => async () => call(routes.add, { method: 'POST', headers: await staffHeader(row), body: { venue_id: 12, game_type: 'nlh', stakes: '2/5', player_name: 'Walk In', signup_method: 'walk_in' } }),
-  callBody: (row) => async () => call(routes.callBody, { method: 'POST', headers: await staffHeader(row), body: { waitlist_id: 'w-1' } }),
-  seatBody: (row) => async () => call(routes.seatBody, { method: 'POST', headers: await staffHeader(row), body: { waitlist_id: 'w-1', table_id: 'tb-1', seat_number: 3 } }),
-  callId: (row, body = { notify_sms: true, notify_push: true }) => async () => call(routes.callId, { method: 'POST', query: { id: 'w-1' }, headers: await staffHeader(row), body }),
-  seatId: (row) => async () => call(routes.seatId, { method: 'POST', query: { id: 'w-1' }, headers: await staffHeader(row), body: { game_id: 'g-1', seat_number: 3 } }),
-  passId: (row) => async () => call(routes.passId, { method: 'POST', query: { id: 'w-1' }, headers: await staffHeader(row), body: {} }),
-  reorder: (row) => async () => call(routes.reorder, { method: 'POST', headers: await staffHeader(row), body: { entry_id: 'w-2', direction: 'up' } }),
+  callBody: (row) => async () => call(routes.callBody, { method: 'POST', headers: await staffHeader(row), body: { waitlist_id: 'a0000000-0000-0000-0000-000000000001' } }),
+  seatBody: (row) => async () => call(routes.seatBody, { method: 'POST', headers: await staffHeader(row), body: { waitlist_id: 'a0000000-0000-0000-0000-000000000001', table_id: 'tb-1', seat_number: 3 } }),
+  callId: (row, body = { notify_sms: true, notify_push: true }) => async () => call(routes.callId, { method: 'POST', query: { id: 'a0000000-0000-0000-0000-000000000001' }, headers: await staffHeader(row), body }),
+  seatId: (row) => async () => call(routes.seatId, { method: 'POST', query: { id: 'a0000000-0000-0000-0000-000000000001' }, headers: await staffHeader(row), body: { game_id: 'g-1', seat_number: 3 } }),
+  passId: (row) => async () => call(routes.passId, { method: 'POST', query: { id: 'a0000000-0000-0000-0000-000000000001' }, headers: await staffHeader(row), body: {} }),
+  reorder: (row) => async () => call(routes.reorder, { method: 'POST', headers: await staffHeader(row), body: { entry_id: 'a0000000-0000-0000-0000-000000000002', direction: 'up',
+    expected_ids: ['a0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002'], reason: 'Correct Queue Position', game_type: 'nlh', stakes: '1/3',
+    request_id: 'a0000000-0000-0000-0000-000000000033' } }),
   tableChanges: (row) => async () => call(routes.tableChanges, { method: 'POST', headers: await staffHeader(row), body: { venue_id: 12, action: 'add', player_name: 'Cy Young', from_table: 1, from_seat: 4, to_table: 2 } }),
 };
 
@@ -201,8 +204,8 @@ describe('POST /api/waitlist/[id]/call: free text needs Send Notifications', () 
     const { logAction } = await import('../../src/lib/commander/audit');
     logAction.mockClear();
     const res = await call(routes[route], {
-      method: 'POST', query: { id: 'w-1' }, headers: await staffHeader(S.floor),
-      body: { waitlist_id: 'w-1', table_number: 4 },
+      method: 'POST', query: { id: 'a0000000-0000-0000-0000-000000000001' }, headers: await staffHeader(S.floor),
+      body: { waitlist_id: 'a0000000-0000-0000-0000-000000000001', table_number: 4 },
     });
     expect(res.statusCode).toBe(200);
     const row = harness.db.tables.commander_waitlist[0];
@@ -267,7 +270,7 @@ describe('explicit other list choices and competing seat assignments', () => {
   it('refuses a malformed selection before claiming the seat', async () => {
     const before = waitlistSnapshot();
     const result = await call(routes.seatBody, { method:'POST', headers:await staffHeader(S.floor),
-      body:{waitlist_id:'w-1',table_id:'tb-1',seat_number:3,remove_other_ids:'w-2'} });
+      body:{waitlist_id:'a0000000-0000-0000-0000-000000000001',table_id:'tb-1',seat_number:3,remove_other_ids:'a0000000-0000-0000-0000-000000000002'} });
     expect(result.statusCode).toBe(400);
     expect(waitlistSnapshot()).toBe(before);
   });
@@ -276,7 +279,7 @@ describe('explicit other list choices and competing seat assignments', () => {
     const before = waitlistSnapshot();
     harness.db.rpcHandlers.commander_seat_waitlist_atomic = () => ({data:null,error:{message:'SEAT_TAKEN'}});
     const result = await call(routes.seatBody, {method:'POST', headers:await staffHeader(S.floor),
-      body:{waitlist_id:'w-1',table_id:'tb-1',seat_number:3,remove_other_ids:['w-2']} });
+      body:{waitlist_id:'a0000000-0000-0000-0000-000000000001',table_id:'tb-1',seat_number:3,remove_other_ids:['a0000000-0000-0000-0000-000000000002']} });
     expect(result.statusCode).toBe(409);
     expect(result.body.error).toEqual({code:'SEAT_TAKEN',table_number:1,seat_number:3,message:'Table 1 Seat 3 Is Already Occupied'});
     expect(waitlistSnapshot()).toBe(before);
@@ -373,4 +376,12 @@ describe('table change queue persistence and terminal decisions', () => {
     expect((await change({ action: 'complete', id: '1', seated_table: 5 })).statusCode).toBe(409);
     expect(requests()[0]).toEqual(first.body.data.request);
   });
+});
+
+it('rejects a stale queue move without writing to the new queue', async () => {
+  const before = waitlistSnapshot();
+  harness.db.rpcHandlers.commander_waitlist_reorder = () => ({ data: null, error: { code: 'P0409', details: 'QUEUE_CHANGED' } });
+  const res = await send.reorder(S.brush)();
+  expect(res.statusCode).toBe(409);
+  expect(waitlistSnapshot()).toEqual(before);
 });

@@ -620,6 +620,7 @@ describe('5. Wave 4 UI Components - SSR rendering, keypad math & contracts', () 
     expect(tablet).toContain('matchesFleetPowerPayload');
     expect(tablet).toContain('commander_seat_timers_');
     expect(tablet).toContain('printTabletSeatSlip(receiptConfig)');
+    expect(tablet).toContain("type: result.printed ? 'success' : 'error'");
     const slip = buildCashierReceiptHtml({
       title: 'TABLE SEAT SLIP',
       lines: [{ label: 'Player', value: '<img src=x onerror=alert(1)>' }],

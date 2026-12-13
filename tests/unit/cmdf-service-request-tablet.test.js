@@ -64,6 +64,26 @@ describe('POST /api/services/request from a table tablet', () => {
     expect(rows()).toHaveLength(1);
   });
 
+  it('limits dealer dispatch to the paired table, distinct supported intents and stable receipts', async () => {
+    const { default: floorCall } = await import('../../pages/api/floor-call');
+    const send = (dealer_request, key, table_number = 3) => call(floorCall, {
+      method: 'POST', headers: { ...paired(), 'x-idempotency-key': key },
+      body: { table_number, venue_id: 12, dealer_request, called_by: 'spoof', priority: 'urgent' },
+    });
+    expect((await send('brush', 'brush-test', '3e0')).statusCode).toBe(400);
+    expect((await send('brush', 'brush-test', 4)).statusCode).toBe(403);
+    expect((await send('constructor', 'bad-type')).statusCode).toBe(400);
+    const brush = await send('brush', 'brush-test');
+    expect(brush.body.data).toMatchObject({ reason: 'brush', status: 'pending' });
+    expect((await send('brush', 'brush-test')).body.data.id).toBe(brush.body.data.id);
+    expect((await send('brush', 'brush-next')).body.data.already_active).toBe(true);
+    expect((await send('time_collection', 'brush-test')).statusCode).toBe(409);
+    expect((await send('time_collection', 'clock-test')).body.data.reason).toBe('time_collection');
+    expect(harness.db.tables.commander_floor_calls).toHaveLength(2);
+    expect(harness.db.tables.commander_activity_log).toHaveLength(2);
+    expect(harness.db.tables.commander_floor_calls[0]).toMatchObject({ called_by: 'Dealer Tablet', priority: 'normal' });
+  });
+
   it('pairs a device call with a single staff claim, resolution and timeout receipt', async () => {
     const { default: floorCall } = await import('../../pages/api/floor-call');
     const { default: floorCalls } = await import('../../pages/api/floor-calls');

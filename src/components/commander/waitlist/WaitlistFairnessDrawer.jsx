@@ -13,6 +13,7 @@ export default function WaitlistFairnessDrawer({ isOpen, onClose }) {
   const [error, setError] = useState(null);
 
   const loadAudit = useCallback(async () => {
+    setData(null);
     setLoading(true);
     setError(null);
     try {
@@ -84,6 +85,7 @@ export default function WaitlistFairnessDrawer({ isOpen, onClose }) {
             </div>
           )}
 
+          {data && !error && !loading && <>
           <div className="grid grid-cols-3 gap-2.5">
             <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
               <div className="flex items-center gap-1 text-xs text-[#9FB3C8]">
@@ -141,6 +143,7 @@ export default function WaitlistFairnessDrawer({ isOpen, onClose }) {
                     <p className="text-xs text-[#9FB3C8] mt-0.5">
                       By {item.actor_name}
                     </p>
+                    {item.reason && <p className="text-xs text-[#BDD0E2]">{item.reason} · #{item.from_rank} → #{item.to_rank}</p>}
                   </div>
                   <span className="text-xs text-[#9FB3C8] shrink-0">
                     {item.created_at ? new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
@@ -149,6 +152,7 @@ export default function WaitlistFairnessDrawer({ isOpen, onClose }) {
               ))
             )}
           </div>
+          </>}
         </div>
       </div>
     </div>
