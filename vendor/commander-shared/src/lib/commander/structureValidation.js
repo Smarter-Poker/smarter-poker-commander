@@ -102,6 +102,9 @@ export function normalizeLevel(row) {
     ...(bb !== undefined ? { big_blind: Number(bb) } : {}),
     ...(sb !== undefined ? { small_blind: Number(sb) } : {}),
     ...(d != null && row.duration === undefined ? { duration: d } : {}),
+    ...(row.small_bet !== undefined && row.small_bet !== '' ? { small_bet: Number(row.small_bet) } : {}),
+    ...(row.big_bet !== undefined && row.big_bet !== '' ? { big_bet: Number(row.big_bet) } : {}),
+    ...(row.bring_in !== undefined && row.bring_in !== '' ? { bring_in: Number(row.bring_in) } : {}),
   };
 }
 
@@ -231,6 +234,17 @@ export function validateBlindStructure(structure) {
     // An ante bigger than the big blind is a typo in every real structure.
     if (ante > 0 && bb > 0 && ante > bb) {
       push(index, 'ANTE_EXCEEDS_BIG_BLIND', `${label}: Ante ${ante.toLocaleString()} Is Larger Than The Big Blind ${bb.toLocaleString()}.`, 'error');
+    }
+
+    // Optional Limit / Stud bet limits (for LHE & H.O.R.S.E. events)
+    const smallBet = num(row.small_bet);
+    const bigBet = num(row.big_bet);
+    const bringIn = num(row.bring_in);
+    if (smallBet > 0 && bigBet > 0 && smallBet > bigBet) {
+      push(index, 'SMALL_BET_EXCEEDS_BIG', `${label}: Small Bet ${smallBet.toLocaleString()} Is Larger Than Big Bet ${bigBet.toLocaleString()}.`, 'error');
+    }
+    if (bringIn > 0 && smallBet > 0 && bringIn > smallBet) {
+      push(index, 'BRING_IN_EXCEEDS_SMALL_BET', `${label}: Bring-In ${bringIn.toLocaleString()} Is Larger Than Small Bet ${smallBet.toLocaleString()}.`, 'error');
     }
 
     if (previousPlaying) {

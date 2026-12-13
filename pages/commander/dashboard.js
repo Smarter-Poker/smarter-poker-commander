@@ -155,7 +155,6 @@ export const CARDS = [
       { label: 'Tournament Templates', href: '/commander/tournament-settings', art: 'tournament-settings' },
       { label: 'Tournament Clocks', href: '/commander/displays?filter=clock', art: 'displays-filter-clock' },
       { label: 'Leagues', href: '/commander/leagues', art: 'leagues' },
-      { label: 'Clock Setup', href: '/commander/clock-setup', art: 'clock-setup' },
       { label: 'Free Rolls', href: '/commander/leagues?tab=freerolls', art: 'leagues-tab-freerolls' },
       { label: 'Tournament Calendar', href: '/commander/tournament-maintenance', art: 'tournament-maintenance' },
       { label: 'Tournament Director', href: '/commander/tournament-controls', art: 'tournament-controls' },

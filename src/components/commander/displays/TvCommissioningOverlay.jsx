@@ -10,7 +10,7 @@
  *     a fresh `deviceConfig.config.proof_requested_at` timestamp, posting a
  *     bounded (<1.4 KB) PII-free DOM snapshot to POST /api/commander/displays/proof.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTvRealtime, matchesIdentifyTarget } from '../../../lib/commander/tvRealtime';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
@@ -55,7 +55,7 @@ export default function TvCommissioningOverlay({
     return () => clearTimeout(t);
   }, [showGrid, gridUntilMs, nowTick]);
 
-  const submitProofSnapshot = async () => {
+  const submitProofSnapshot = useCallback(async () => {
     if (isPreview || !resolvedDeviceId || !venueId || proofBusyRef.current) return;
     const credHeaders = tvCredentialHeaders(resolvedDeviceId, venueId);
     const hasDeviceCred = Boolean(credHeaders[DEVICE_CREDENTIAL_HEADER]);
@@ -68,7 +68,7 @@ export default function TvCommissioningOverlay({
         sha: deviceConfig?.config?.telemetry?.build_sha || '',
       });
       if (!proof) return;
-      const sendReq = hasDeviceCred && !hasStaff ? fetch : commanderFetch;
+      const sendReq = hasDeviceCred ? fetch : commanderFetch;
       await sendReq('/api/commander/displays/proof', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...credHeaders },
@@ -82,7 +82,10 @@ export default function TvCommissioningOverlay({
     } finally {
       proofBusyRef.current = false;
     }
-  };
+  }, [isPreview, resolvedDeviceId, venueId, screenName, deviceConfig]);
+
+  const submitProofRef = useRef(submitProofSnapshot);
+  submitProofRef.current = submitProofSnapshot;
 
   // Trigger Live Proof upload when config.proof_requested_at advances
   const cfgProofReqAt = typeof deviceConfig?.config?.proof_requested_at === 'string'
@@ -95,13 +98,13 @@ export default function TvCommissioningOverlay({
       const ageMs = getSyncedServerNowMs() - Date.parse(cfgProofReqAt);
       lastProofReqRef.current = cfgProofReqAt;
       if (Number.isFinite(ageMs) && ageMs >= -5000 && ageMs <= 20000) {
-        submitProofSnapshot();
+        submitProofRef.current?.();
       }
       return undefined;
     }
     if (cfgProofReqAt !== lastProofReqRef.current) {
       lastProofReqRef.current = cfgProofReqAt;
-      submitProofSnapshot();
+      submitProofRef.current?.();
     }
     return undefined;
   }, [cfgProofReqAt, resolvedDeviceId, venueId]);
@@ -117,11 +120,11 @@ export default function TvCommissioningOverlay({
           setGridUntilMs(0);
         } else {
           const duration = Math.min(DEFAULT_GRID_MS, Math.max(5000, Number(payload.duration_ms) || DEFAULT_GRID_MS));
-          setGridUntilMs(Date.now() + duration);
+          setGridUntilMs(getSyncedServerNowMs() + duration);
         }
       }
       if (events.includes('capture_proof')) {
-        submitProofSnapshot();
+        submitProofRef.current?.();
       }
     },
     {
@@ -138,7 +141,10 @@ export default function TvCommissioningOverlay({
       const detail = evt?.detail || {};
       if (!matchesIdentifyTarget(detail, resolvedDeviceId)) return;
       if (detail.show === false) setGridUntilMs(0);
-      else setGridUntilMs(Date.now() + Math.min(DEFAULT_GRID_MS, Number(detail.duration_ms) || DEFAULT_GRID_MS));
+      else {
+        const duration = Math.min(DEFAULT_GRID_MS, Math.max(250, Number(detail.duration_ms) || DEFAULT_GRID_MS));
+        setGridUntilMs(getSyncedServerNowMs() + duration);
+      }
     };
     window.addEventListener('commander-tv-commissioning-grid', onGrid);
     return () => window.removeEventListener('commander-tv-commissioning-grid', onGrid);

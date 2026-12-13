@@ -190,6 +190,11 @@ export function buildHendonMobCSV(tournament, entries = []) {
   lines.push(`Prize Pool,${prizePool}`);
   lines.push(`Game Type,${escapeCSV(String(tournament.tournament_type || 'freezeout').toUpperCase())}`);
   lines.push(`Tournament Type,${escapeCSV(tournament.tournament_type || 'freezeout')}`);
+  lines.push(`Game Variant,${escapeCSV(String(tournament.settings?.game_variant || tournament.variant || 'nlh').toUpperCase())}`);
+  lines.push(`Currency,${escapeCSV(String(tournament.settings?.currency || 'USD').toUpperCase())}`);
+  if (tournament.flight_label) {
+    lines.push(`Flight,${escapeCSV(tournament.flight_label)}`);
+  }
   lines.push('');
 
   lines.push('[RESULTS]');
@@ -273,6 +278,10 @@ export function buildHendonMobJSON(tournament, entries = []) {
       prize_pool: prizePool,
       game_type: (tournament.tournament_type || 'freezeout').toUpperCase(),
       tournament_type: tournament.tournament_type || 'freezeout',
+      game_variant: String(tournament.settings?.game_variant || tournament.variant || 'nlh').toUpperCase(),
+      currency: String(tournament.settings?.currency || 'USD').toUpperCase(),
+      flight_label: tournament.flight_label || null,
+      table_max: tournament.settings?.table_max || 9,
     },
     results: sortedEntries
       .filter(e => e.finish_position)

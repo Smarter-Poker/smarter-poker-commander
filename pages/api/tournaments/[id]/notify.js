@@ -37,6 +37,11 @@ const NOTIFICATION_TYPES = [
     'level_up',
     'break',
     'break_ending',
+    'late_reg_closing',
+    'dinner_break',
+    'dinner_break_ending',
+    'bag_and_tag',
+    'day2_seat_draw',
     'final_table',
     'elimination',
     'itm',
@@ -369,6 +374,38 @@ function buildNotification(type, ctx) {
             return {
                 title: 'Break Ending',
                 body: `Break Is Ending Soon. Please Return To Your Seat For ${tournamentName}.`
+            };
+
+        case 'late_reg_closing':
+            return {
+                title: 'Late Registration Closing Soon',
+                body: customMessage || `Late Registration And Re-Entry For ${tournamentName} Close In 15 Minutes.`
+            };
+
+        case 'dinner_break':
+            return {
+                title: 'Dinner Break',
+                body: customMessage || `${tournamentName} Is Now On Dinner Break. Check The Clock For Resume Time.`
+            };
+
+        case 'dinner_break_ending':
+            return {
+                title: 'Dinner Break Ending Soon',
+                body: customMessage || `Dinner Break Ends In 10 Minutes. Please Return To Your Seat For ${tournamentName}.`
+            };
+
+        case 'bag_and_tag':
+            return {
+                title: 'Bag & Tag Concluded',
+                body: customMessage || `${tournamentName}${tournament?.flight_label ? ` (${tournament.flight_label})` : ''} Has Concluded Play. Check Your Chip Bag And Day 2 Resume Time.`
+            };
+
+        case 'day2_seat_draw':
+            return {
+                title: 'Day 2 Seat Draw Posted',
+                body: customMessage || (table_number
+                    ? `Your Day 2 Seat For ${tournamentName}: Table ${table_number}${seat_number ? `, Seat ${seat_number}` : ''}.`
+                    : `Day 2 Seat Assignments Are Now Posted For ${tournamentName}.`)
             };
 
         case 'final_table':
