@@ -56,11 +56,12 @@ describe('quiet reload after a release', () => {
 describe('every room TV uses the shared TV behaviour', () => {
   const pages = ['waitlist', 'promotions', 'leaderboard', 'combined', 'dealers', 'announcements', 'tables'];
   for (const page of pages) {
-    it(`${page} keeps its board, notes staleness, reloads quietly and dims`, () => {
+    it(`${page} keeps its board, reloads quietly and dims with its approved freshness UI`, () => {
       const src = readFileSync(join(process.cwd(), `pages/commander/displays/${page}.js`), 'utf8');
       expect(src).toMatch(/useTvScreen\(\)/);
       expect(src).toMatch(/markGood\(\)/);
-      expect(src).toMatch(/<TvStaleNote label=/);
+      if (page === 'waitlist') expect(src).not.toContain('TvStaleNote');
+      else expect(src).toMatch(/<TvStaleNote label=/);
       expect(src).toMatch(/<TvDimOverlay config=\{deviceConfig\}(?:\s+venueName=[^/]+)?\s*\/>/);
     });
   }

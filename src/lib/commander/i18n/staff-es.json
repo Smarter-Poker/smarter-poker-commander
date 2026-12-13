@@ -14309,5 +14309,6 @@
   "{{1}}{{2}} Active": "{{1}}{{2}} Activos",
   "{{1}}{{2}} Days In This Period Have Not Been Rolled Up And Are Not In The Figures Below": "{{1}}{{2}} Días En Este Período Aún No Se Han Consolidado Y No Figuran En Las Cifras De Abajo",
   "~{{1}} Min": "~{{1}} Min.",
-  "← Back To Dashboard": "← Volver Al Panel"
+  "← Back To Dashboard": "← Volver Al Panel",
+  "The Waiting List Keeps Its Last Good Board Without A Freshness Popup. Other TV Boards Show Updated N Min Ago After About 90 Seconds Without Fresh Data, Then Clear The Note On Recovery. Access Errors Remain Visible.": "La Lista De Espera Mantiene Su Última Información Sin Un Aviso De Antigüedad. Otras Pantallas Muestran Actualizado Hace N Min Tras Unos 90 Segundos Sin Datos Nuevos Y Quitan El Aviso Al Reconectarse. Los Errores De Acceso Siguen Visibles."
 }

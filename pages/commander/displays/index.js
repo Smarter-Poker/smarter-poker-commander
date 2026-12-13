@@ -123,7 +123,7 @@ const DISPLAY_STEPS = [
   },
   {
     title: 'If The Internet Drops',
-    body: 'A TV Keeps Its Last Good Board On Screen. After About 90 Seconds Without A Fresh Update It Shows Updated N Min Ago In The Corner, And The Note Clears As Soon As The Connection Is Back.',
+    body: 'The Waiting List Keeps Its Last Good Board Without A Freshness Popup. Other TV Boards Show Updated N Min Ago After About 90 Seconds Without Fresh Data, Then Clear The Note On Recovery. Access Errors Remain Visible.',
   },
   {
     title: 'Room TV Extras',

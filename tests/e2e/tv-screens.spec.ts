@@ -34,7 +34,7 @@ test('the waitlist TV shows dealer rotations and table breaks at room size and h
   await expect(strip.getByText(/Table Break/)).toHaveCount(0);
 });
 
-test('a TV keeps its last good board through an outage, says how old it is, and clears the note on recovery', async ({ page, context, baseURL }) => {
+test('the waitlist keeps its last good board through an outage without a freshness popup and recovers', async ({ page, context, baseURL }) => {
   const state = await installTvRoom(context, baseURL);
   await page.clock.install();
   await page.goto(screenUrl('/commander/displays/waitlist'), { timeout: 90_000 });
@@ -48,10 +48,10 @@ test('a TV keeps its last good board through an outage, says how old it is, and 
   await page.clock.fastForward(60_000);
   await expect(note).toHaveCount(0);
   await page.clock.fastForward(45_000);
-  await expect(note).toHaveText('Updated 1 Min Ago');
+  await expect(note).toHaveCount(0);
   await page.clock.fastForward(120_000);
-  await expect(note).toHaveText('Updated 3 Min Ago');
-  expect(parseFloat(await note.evaluate(el => getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(18);
+  await expect(note).toHaveCount(0);
+  await expect(page.getByText(/^Updated \d+ (Min|Hours?) Ago$/)).toHaveCount(0);
   // The board, the high hand and the floor strip stay; no error goes over them.
   await expect(player).toBeVisible();
   await expect(page.getByText('Quad Nines · $300')).toBeVisible();

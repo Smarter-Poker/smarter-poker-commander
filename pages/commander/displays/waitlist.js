@@ -30,7 +30,6 @@ import { lighten, darken } from '../../../src/lib/commander/colorUtils';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../src/lib/commander/sdPalette';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import FloorStatusStrip from '../../../src/components/commander/displays/FloorStatusStrip';
-import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
@@ -147,7 +146,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const [now] = useClientNow({ intervalMs: 30000 });
   useWakeLock();
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'waitlist' });
-  const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
+  const { loaded: boardLoaded, markGood } = useTvScreen();
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
   const isPortrait = orientation === 'portrait';
   const lastHighHandIdRef = useRef(undefined);
@@ -595,7 +594,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
             {isPreview && <button onClick={e => { e.stopPropagation(); goFullscreen(); }} aria-label="Fullscreen"><Maximize2 size={17} /></button>}
           </div>
         </section>
-        {/* After the first good board a failed refresh keeps the board and shows the freshness note instead. */}
+        {/* Keep the last good queue during a refresh failure; access errors stay visible. */}
         {fetchError && (!boardLoaded || fetchError === ACCESS_LOST) && <div role="alert" className={styles.error}><AlertTriangle size={18} />
           {fetchError} {lastSuccessAt && <span>Last Updated <time dateTime={lastSuccessAt.toISOString()}>{lastSuccessAt.toLocaleTimeString()}</time></span>}
           {router.query.device_id && !isPreview && <span>· Reconnecting Automatically</span>}
@@ -656,7 +655,6 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         </footer>
       </main>
       </TvOrientationFrame>
-      <TvStaleNote label={fetchError === ACCESS_LOST ? '' : staleLabel} />
       <TvDimOverlay config={deviceConfig} venueName={publicProfile?.name || staffRoomName || ''} />
       <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
       <TvEmergencyOverlay venueId={venueId} venueName={publicProfile?.name || staffRoomName || ''} />
