@@ -52,13 +52,23 @@ export async function readPreviousCreditDealer(db, venueId, tableNumber, now = n
     .lte('ended_at', now.toISOString())
     .order('ended_at', { ascending: false })
     .order('started_at', { ascending: false })
-    .limit(2);
+    .limit(1);
   if (error) throw error;
-  const [previous, second] = data || [];
+  const previous = data?.[0];
   const displayName = previous?.dealer_name?.trim();
-  if (!previous?.id || !previous.dealer_id || !previous.ended_at || !displayName ||
-      (second?.ended_at === previous.ended_at && second?.started_at === previous.started_at &&
-        second?.dealer_id !== previous.dealer_id)) return null;
+  const startedAt = Date.parse(previous?.started_at);
+  const endedAt = Date.parse(previous?.ended_at);
+  if (!previous?.id || !previous.dealer_id || !displayName || !(startedAt <= endedAt)) return null;
+  const { data: conflicts, error: conflictError } = await db.from('commander_dealer_rotations')
+    .select('id')
+    .eq('venue_id', venueId)
+    .eq('table_number', tableNumber)
+    .neq('dealer_id', previous.dealer_id)
+    .gt('ended_at', previous.started_at)
+    .lte('ended_at', now.toISOString())
+    .limit(1);
+  if (conflictError) throw conflictError;
+  if (conflicts?.length) return null;
   return { rotation_id: previous.id, dealer_id: previous.dealer_id, dealer_name: displayName };
 }
 

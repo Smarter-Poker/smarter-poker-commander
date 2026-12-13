@@ -80,6 +80,7 @@ import {
 import { isSameVenue } from '../../../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../../../src/lib/commander/roleGuard';
+import { readCashierStaffAttribution } from '../../../../../../src/lib/commander/cashierReceiptDetails.server';
 import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../../../../src/lib/commander/dualCustody';
 
 let _supabase = null;
@@ -338,6 +339,7 @@ async function readPaidReceipt(res, { tournament, entry }) {
   const totalInvested = hasSnapshot
     ? entry.metadata.payout_total_invested
     : await getTournamentInvestment(getSupabase(), tournament, entry);
+  const { staff_name: paidBy } = await readCashierStaffAttribution(getSupabase(), { ...payment, venue_id: tournament.venue_id });
   return res.status(200).json({
     success: true,
     data: {
@@ -347,6 +349,7 @@ async function readPaidReceipt(res, { tournament, entry }) {
       amount: money(payment.amount),
       payment_method: payment.payment_method || null,
       transaction_id: payment.id,
+      staff_name: paidBy,
       total_invested: totalInvested,
       paid_at: payment.created_at,
     },
@@ -644,6 +647,7 @@ async function payEntry(req, res, { tournament, entry }, staff) {
       paid_at: paidAt,
       transaction_id: transaction?.id || null,
       total_invested: totalInvested,
+      staff_name: staff.display_name || (staff.id ? `Staff ID ${staff.id}` : ''),
       attempt,
       replayed,
       voided_prior: voidedPrior,
@@ -783,6 +787,10 @@ async function voidPayment(req, res, { tournament, entry }, staff) {
       player_name: entryName(entry),
       payout_status: PAYOUT_STATUS_VOIDED,
       voided_transaction: voidedTransaction,
+      tournament_name: tournament.name || 'Tournament',
+      voided_by_name: voidActor?.display_name || (voidActor?.id ? `Staff ID ${voidActor.id}` : ''),
+      staff_name: staff.display_name || (staff.id ? `Staff ID ${staff.id}` : ''),
+      voided_at: metadata.payout_voided_at,
       reason,
       message: voidedTransaction
         ? `Payment Of ${voidedTransaction.amount.toLocaleString()} To ${entryName(entry)} Voided. The Entry Is Owed That Money Again.`

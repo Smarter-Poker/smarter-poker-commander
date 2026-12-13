@@ -153,7 +153,7 @@ describe('POST /api/cashier chip fill and table credit above the threshold', () 
       rotation('Current Dealer', null),
       rotation('Different Room', '2026-12-10T12:00:00Z', { venue_id: 99 }),
       rotation('Different Table', '2026-12-10T12:00:00Z', { table_number: 5 }),
-      rotation('Previous Dealer', '2026-12-10T11:00:00Z'),
+      rotation('Previous Dealer', '2026-12-10T11:00:00Z', { started_at: '2026-12-10T10:00:00Z' }),
       rotation('Earlier Dealer', '2026-12-10T10:00:00Z'),
     ];
     const authorization = await override(MANAGER_A);
@@ -175,6 +175,19 @@ describe('POST /api/cashier chip fill and table credit above the threshold', () 
   });
 
   it('rejects a table credit when no completed dealer rotation is recorded', async () => {
+    const res = await chipOp(CASHIER_A, 'table_credit', 50000, await override(MANAGER_A));
+    expect(res.statusCode).toBe(409);
+    expect(res.body.code).toBe('PREVIOUS_DEALER_UNCONFIRMED');
+    expect(chipRows()).toHaveLength(0);
+  });
+
+  it('rejects a table credit when two different dealers have overlapping completed rotations', async () => {
+    harness.db.tables.commander_dealer_rotations = [
+      { id: 'rotation-a', dealer_id: 'dealer-a', dealer_name: 'Dealer A', venue_id: 12, table_number: 4,
+        started_at: '2026-12-10T09:00:00Z', ended_at: '2026-12-10T10:30:00Z' },
+      { id: 'rotation-b', dealer_id: 'dealer-b', dealer_name: 'Dealer B', venue_id: 12, table_number: 4,
+        started_at: '2026-12-10T10:00:00Z', ended_at: '2026-12-10T11:00:00Z' },
+    ];
     const res = await chipOp(CASHIER_A, 'table_credit', 50000, await override(MANAGER_A));
     expect(res.statusCode).toBe(409);
     expect(res.body.code).toBe('PREVIOUS_DEALER_UNCONFIRMED');

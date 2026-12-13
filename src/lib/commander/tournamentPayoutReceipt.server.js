@@ -80,7 +80,7 @@ export async function canPrintRecordedBustPayout(supabase, job) {
 export async function readLiveTournamentPayouts(supabase, { venue_id: venueId, tournament_id: tournamentId }, entryId) {
   const prefix = `tournament-payout:${entryId}`;
   const { data, error } = await supabase.from('commander_cash_transactions')
-    .select('id, type, amount, payment_method, player_name, idempotency_key, created_at, voided_at')
+    .select('id, type, amount, payment_method, player_name, idempotency_key, created_at, voided_at, processed_by')
     .eq('venue_id', venueId).eq('tournament_id', tournamentId)
     .eq('type', 'cash_out').is('voided_at', null)
     .like('idempotency_key', `${prefix}%`).limit(10);

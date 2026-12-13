@@ -33,8 +33,9 @@ export function buildTournamentPayoutDueReceipt({
 
 export function buildTournamentPaidReceipt({
   venueName, venueLogoUrl, payment, fallbackTournamentName, fallbackPlayerName,
-  fallbackPosition, reprint, staffName, receiptNote,
+  fallbackPosition, reprint, receiptNote,
 }) {
+  const staffName = payment.staff_name;
   return {
     venue_name: venueName,
     venue_logo_url: venueLogoUrl,

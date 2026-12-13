@@ -224,6 +224,7 @@ export async function payAllRemaining(rows, { tournamentId, paymentMethod, notes
         payment_method: result.data?.payment_method,
         transaction_id: result.data?.transaction_id || null,
         total_invested: result.data?.total_invested ?? null,
+        staff_name: result.data?.staff_name || '',
       });
       paidTotal += payoutMoney(result.data?.amount ?? row.amount);
     } else {

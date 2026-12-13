@@ -790,7 +790,7 @@ async function respondPrepaid(req,res,{data,error},actor,action,fallbackMemberId
     }
   }
   const receipt = { ...saved, ...await readCashierStaffAttribution(getSupabase(), saved, actor) };
-  if (action === 'cashier_void') receipt.void_transaction_id = await readCashierVoidReference(getSupabase(), saved);
+  if (action === 'cashier_void') receipt.void_transaction_id = await readSettledVoidReference(saved);
   return res.status(action === 'cashier_time_purchase' && !data.replayed ? 201 : 200).json({
     success:true,data:receipt,prepaid_settled:true,prepaid_balance:data.balance,
     prepaid_member_id:prepaidMemberId,replayed:data.replayed,
@@ -814,12 +814,21 @@ async function respondMembership(req, res, { data, error }, actor, action) {
     targetName: saved.player_name, metadata: { amount: saved.amount, method: saved.payment_method, memberId: data.member_id }, req,
   });
   const receipt = { ...saved, ...await readCashierStaffAttribution(getSupabase(), saved, actor) };
-  if (action === 'cashier_void') receipt.void_transaction_id = await readCashierVoidReference(getSupabase(), saved);
+  if (action === 'cashier_void') receipt.void_transaction_id = await readSettledVoidReference(saved);
   return res.status(action === 'cashier_membership' && !data.replayed ? 201 : 200).json({
     success: true, data: receipt, membership_settled: true, membership_member_id: data.member_id,
     membership: data.membership, membership_plan_name: data.plan_name, membership_expires_at: data.expires_at,
     replayed: data.replayed,
   });
+}
+
+async function readSettledVoidReference(saved) {
+  try {
+    return await readCashierVoidReference(getSupabase(), saved);
+  } catch (error) {
+    console.warn('[cashier] settled void reference lookup failed:', error?.code || 'unknown');
+    return null;
+  }
 }
 
 export async function handlePatch(req, res, staff, operation) {
