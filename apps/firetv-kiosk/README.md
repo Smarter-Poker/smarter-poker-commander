@@ -42,7 +42,7 @@ Fullscreen, native TV sizing and Fire TV rendering defaults are automatic. Room 
 
 ## Download And Setup In Commander
 
-Open [Displays](https://commander.smarter.poker/commander/displays), expand **Fire TV Stick Pro Setup, Kiosk APK & Never-Sleep Guide**, then use **Download APK**, **Copy APK URL** or the printable quick-start guide. The native receiver is [Commander TV Setup](https://commander.smarter.poker/tv). The current published package is version **1.1.0**, version code **110**.
+Open [Displays](https://commander.smarter.poker/commander/displays), expand **Fire TV Stick Pro Setup, Kiosk APK & Never-Sleep Guide**, then use **Download APK**, **Copy APK URL** or the printable quick-start guide. The native receiver is [Commander TV Setup](https://commander.smarter.poker/tv). Use the current published APK at the official download URL; installing that artifact does not require rebuilding native source.
 
 ## Building A New Native Release
 

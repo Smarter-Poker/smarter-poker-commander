@@ -36,6 +36,7 @@ import FloorStatusStrip from '../../../src/components/commander/displays/FloorSt
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../src/lib/commander/tvOfflineCache';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import {
   DEVICE_CREDENTIAL_HEADER,
@@ -488,6 +489,13 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       }
 
       if (!tablesOk || !waitlistOk) {
+        const cached = loadTvBoardSnapshot('waitlist', venueId);
+        if (cached?.payload && !boardLoaded) {
+          if (Array.isArray(cached.payload.tables)) setTables(cached.payload.tables);
+          if (Array.isArray(cached.payload.waitlists)) setWaitlists(cached.payload.waitlists);
+          if (cached.payload.highHand) setHighHand(cached.payload.highHand);
+          if (cached.payload.badBeatJackpot) setBadBeatJackpot(cached.payload.badBeatJackpot);
+        }
         setFetchError('Reconnecting To The Live Waitlist');
       } else {
         setLastSuccessAt(new Date());
@@ -503,6 +511,18 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       if (isCurrent()) setLoading(false);
     }
   }, [venueId, markGood, pairedRead, getPairedHeaders, notifyWaitlistSeatCalls]);
+
+  useEffect(() => {
+    if (!venueId || !boardLoaded) return;
+    saveTvBoardSnapshot('waitlist', venueId, {
+      tables,
+      waitlists,
+      highHand,
+      badBeatJackpot,
+      announcements,
+      promotions,
+    });
+  }, [venueId, boardLoaded, tables, waitlists, highHand, badBeatJackpot, announcements, promotions]);
 
   useEffect(() => {
     if (!venueId) return;

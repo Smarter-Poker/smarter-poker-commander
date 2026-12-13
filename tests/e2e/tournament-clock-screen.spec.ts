@@ -370,13 +370,16 @@ for (const width of [960, 1920]) {
       return {rim:getComputedStyle(frame).borderImageSource,well:getComputedStyle(stat).backgroundImage,
         shadow:getComputedStyle(stat).boxShadow,badge:getComputedStyle(heading).clipPath,
         timerFont:parseFloat(getComputedStyle(timer.querySelector('[role="timer"]')!).fontSize),
+        targetTimerFont:parseFloat(getComputedStyle(timer.querySelector('[role="timer"]')!.parentElement!).fontSize),
+        timerAvailableHeight:parseFloat(getComputedStyle(timer.querySelector('[role="timer"]')!.parentElement!).height),
         width:frame.clientWidth,bg:getComputedStyle(frame).getPropertyValue('--clock-bg').trim()};
     });
     expect(material.rim).toContain('gradient');
     expect(material.well).toContain('gradient');
     expect(material.shadow.match(/inset/g)?.length).toBeGreaterThanOrEqual(2);
     expect(material.badge).toContain('polygon');
-    expect(material.timerFont/material.width).toBeGreaterThan(.18);
+    expect(material.targetTimerFont/material.width).toBeGreaterThan(.18);
+    expect(material.timerFont, 'Countdown retains the approved width target and caps only to its actual available height').toBeCloseTo(Math.min(material.targetTimerFont, material.timerAvailableHeight), 0);
     expect(material.bg).toBe('#10264A'); // Explicit saved palette remains authoritative.
     const clipped=await board.evaluate(el=>Array.from(el.querySelectorAll('aside > div > strong, [role="timer"], [data-clock-section="blinds"] > strong')).filter(child=>{
       const a=child.getBoundingClientRect(),b=child.parentElement!.getBoundingClientRect();
