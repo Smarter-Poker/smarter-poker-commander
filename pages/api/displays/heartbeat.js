@@ -175,13 +175,15 @@ export default async function handler(req, res) {
           let prevTele = {};
           let prevHeartbeatIso = null;
           try {
-              const { data: prevRow } = await getSupabase()
+              const { data: prevRow, error: prevErr } = await getSupabase()
                   .from('commander_table_displays')
                   .select('config, last_heartbeat')
                   .eq('device_id', deviceId)
                   .eq('venue_id', venue_id)
                   .maybeSingle();
-              if (prevRow) {
+              if (prevErr) {
+                  console.warn('[displays/heartbeat] previous telemetry read warning:', prevErr.message || prevErr);
+              } else if (prevRow) {
                   prevTele = prevRow.config?.telemetry && typeof prevRow.config.telemetry === 'object'
                       ? prevRow.config.telemetry
                       : {};

@@ -3337,5 +3337,5 @@
       "sourceMigration": "20261213110100_commander_waitlist_reorder.sql"
     }
   },
-  "rpcCount": 88
+  "rpcCount": 89
 }

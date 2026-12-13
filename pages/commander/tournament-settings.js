@@ -3,12 +3,13 @@
  * Full CRUD wired to /api/commander/tournaments/templates + custom Date/Time & Multi-Flight launch
  * UI: Dark industrial sci-fi gaming theme, no emojis, Inter font
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
     Trophy, Zap, Crown, Target, RefreshCw, Rocket, Crosshair, ChevronRight,
-    Settings, Clock, Loader2, Eye, Copy, Timer, Plus, Edit2, Trash2, Bookmark, X, Play, Layers
+    Settings, Clock, Loader2, Eye, Copy, Timer, Plus, Edit2, Trash2, Bookmark, X, Play, Layers,
+    Gift, Flame, Award, Search, Shield, Users, Shuffle, Utensils
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -18,7 +19,16 @@ import TemplateComparison, { TemplateFacts } from '../../src/components/commande
 import TournamentSetupReview from '../../src/components/commander/tournaments/TournamentSetupReview';
 import { isBountyFormat } from '../../src/lib/commander/tournamentFormat';
 import BlindStructureEditor from '../../src/components/commander/tournaments/BlindStructureEditor';
-import { TOURNAMENT_TEMPLATES, TOURNAMENT_TYPES, formatChips } from '../../src/components/commander/tournaments/tournamentTemplates';
+import {
+    TOURNAMENT_TEMPLATES,
+    TEMPLATE_TOURS,
+    TEMPLATE_CATEGORIES,
+    GAME_VARIANTS,
+    TOURNAMENT_TYPES,
+    filterTournamentTemplates,
+    getGameVariantLabel,
+    formatChips,
+} from '../../src/components/commander/tournaments/tournamentTemplates';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
@@ -28,10 +38,11 @@ import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { addDaysToKey, businessDateKey, zonedTimeToDate, zonedParts } from '../../src/lib/commander/businessDate';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 
 const ICON_MAP = {
-    Trophy, Zap, Crown, Target, RefreshCw, Rocket, Crosshair
+    Trophy, Zap, Crown, Target, RefreshCw, Rocket, Crosshair,
+    Gift, Flame, Layers, Award, Shield, Users, Shuffle,
 };
 
 const DEFAULT_CUSTOM_BLINDS = [
@@ -105,13 +116,42 @@ export default function TournamentSettingsPage() {
     const [shotClockSeconds, setShotClockSeconds] = useState(30);
     const [parentEvents, setParentEvents] = useState([]);
 
+    // Template Library Filters (50 Pre-Built Industry Standards)
+    const [librarySearch, setLibrarySearch] = useState('');
+    const [libraryTour, setLibraryTour] = useState('all');
+    const [libraryCategory, setLibraryCategory] = useState('all');
+    const [libraryGameVariant, setLibraryGameVariant] = useState('all');
+    const [libraryMultiDayOnly, setLibraryMultiDayOnly] = useState(false);
+
+    const filteredStarterTemplates = useMemo(
+        () => filterTournamentTemplates(TOURNAMENT_TEMPLATES, {
+            query: librarySearch,
+            tour: libraryTour,
+            category: libraryCategory,
+            gameVariant: libraryGameVariant,
+            multiDayOnly: libraryMultiDayOnly,
+        }),
+        [librarySearch, libraryTour, libraryCategory, libraryGameVariant, libraryMultiDayOnly]
+    );
+
+    const tourCounts = useMemo(() => {
+        const counts = { all: TOURNAMENT_TEMPLATES.length };
+        for (const tpl of TOURNAMENT_TEMPLATES) {
+            const key = tpl.tour || 'club';
+            counts[key] = (counts[key] || 0) + 1;
+        }
+        return counts;
+    }, []);
+
     // Configurable Launch Modal (P1-04)
     const [launchTemplate, setLaunchTemplate] = useState(null);
     const [launchForm, setLaunchForm] = useState({
         name: '',
+        variant: 'nlh',
         scheduled_start: '',
         buyin_amount: '0',
         buyin_fee: '0',
+        starting_chips: '20000',
         bounty_amount: '',
         is_multi_day: false,
         total_days: '2',
@@ -128,6 +168,7 @@ export default function TournamentSettingsPage() {
     const [tplForm, setTplForm] = useState({
         name: '',
         tournament_type: 'freezeout',
+        game_variant: 'nlh',
         buyin_amount: '100',
         buyin_fee: '20',
         bounty_amount: '',
@@ -141,6 +182,11 @@ export default function TournamentSettingsPage() {
         allows_addon: false,
         addon_amount: '',
         addon_chips: '',
+        is_multi_day: false,
+        total_days: '2',
+        flight_label: 'Day 1A',
+        bag_and_tag_level: '',
+        structure_notes: '',
         blind_structure: DEFAULT_CUSTOM_BLINDS.map(l => ({ ...l })),
     });
 
@@ -298,16 +344,18 @@ export default function TournamentSettingsPage() {
             clock_preset_id: template.settings?.clock_preset_id ?? selectedPreset,
             device_id: '',
             name: (template.name || 'Tournament').replace(/\s+Template$/i, ''),
+            variant: template.game_variant || template.variant || 'nlh',
             scheduled_start: addDaysToKey(businessDateKey(new Date(), timeZone), 1) + 'T19:00',
             buyin_amount: String(template.buyin_amount ?? 0),
             buyin_fee: String(template.buyin_fee ?? 0),
+            starting_chips: String(template.starting_chips ?? roomDefaults.starting_chips),
             bounty_amount: template.bounty_amount != null ? String(template.bounty_amount) : '',
-            is_multi_day: false,
-            total_days: '2',
+            is_multi_day: Boolean(template.is_multi_day),
+            total_days: String(template.total_days || 2),
             day_number: '1',
-            flight_label: '',
+            flight_label: template.flight_label || (template.is_multi_day ? 'Day 1A' : ''),
             parent_tournament_id: '',
-            bag_and_tag_level: '',
+            bag_and_tag_level: template.bag_and_tag_level ? String(template.bag_and_tag_level) : '',
         });
     };
 
@@ -329,8 +377,13 @@ export default function TournamentSettingsPage() {
         }
         const buyinNum = Number(launchForm.buyin_amount);
         const feeNum = Number(launchForm.buyin_fee);
+        const chipsNum = Number(launchForm.starting_chips || launchTemplate.starting_chips || 15000);
         if (!Number.isFinite(buyinNum) || buyinNum < 0 || !Number.isFinite(feeNum) || feeNum < 0) {
             setLaunchError('Buy-In And House Fee Must Be Zero Or Greater.');
+            return;
+        }
+        if (!Number.isFinite(chipsNum) || chipsNum <= 0) {
+            setLaunchError('Starting Chips Must Be Greater Than Zero.');
             return;
         }
 
@@ -359,9 +412,10 @@ export default function TournamentSettingsPage() {
                 venue_id: venue.id,
                 name: launchForm.name.trim(),
                 tournament_type: launchTemplate.tournament_type || 'freezeout',
+                variant: launchForm.variant || launchTemplate.game_variant || launchTemplate.variant || 'nlh',
                 buyin_amount: buyinNum,
                 buyin_fee: feeNum,
-                starting_chips: launchTemplate.starting_chips || 15000,
+                starting_chips: chipsNum,
                 scheduled_start: startDate.toISOString(),
                 blind_structure: launchForm.blind_structure,
                 break_schedule: launchTemplate.break_schedule || [],
@@ -389,8 +443,15 @@ export default function TournamentSettingsPage() {
                 broadcast_to_smarter: launchForm.broadcast_to_smarter,
                 settings: {
                     ...((launchTemplate.settings && typeof launchTemplate.settings === 'object') ? launchTemplate.settings : {}),
+                    template_id: launchTemplate.id || null,
+                    tour: launchTemplate.tour || null,
+                    game_variant: launchForm.variant || launchTemplate.game_variant || launchTemplate.variant || 'nlh',
+                    reentry_policy: launchTemplate.reentry_policy || null,
+                    structure_notes: launchTemplate.structure_notes || null,
                     clock_preset_id: launchForm.clock_preset_id || null,
-                    ...(shotClockEnabled ? { shot_clock_enabled: true, shot_clock_seconds: shotClockSeconds } : {})
+                    ...((shotClockEnabled || launchTemplate.shot_clock?.enabled)
+                        ? { shot_clock_enabled: true, shot_clock_seconds: shotClockEnabled ? shotClockSeconds : (launchTemplate.shot_clock?.seconds || 30) }
+                        : {})
                 }
             };
 
@@ -458,6 +519,7 @@ export default function TournamentSettingsPage() {
         setTplForm({
             name: seed ? `${seed.name} Custom` : '',
             tournament_type: seed?.tournament_type || 'freezeout',
+            game_variant: seed?.game_variant || seed?.variant || 'nlh',
             buyin_amount: String(seed?.buyin_amount ?? 100),
             buyin_fee: String(seed?.buyin_fee ?? 20),
             bounty_amount: seed?.bounty_amount != null ? String(seed.bounty_amount) : '',
@@ -471,6 +533,11 @@ export default function TournamentSettingsPage() {
             allows_addon: Boolean(seed?.allows_addon),
             addon_amount: seed?.addon_amount != null ? String(seed.addon_amount) : '',
             addon_chips: seed?.addon_chips != null ? String(seed.addon_chips) : '',
+            is_multi_day: Boolean(seed?.is_multi_day),
+            total_days: String(seed?.total_days || 2),
+            flight_label: seed?.flight_label || 'Day 1A',
+            bag_and_tag_level: seed?.bag_and_tag_level ? String(seed.bag_and_tag_level) : '',
+            structure_notes: seed?.structure_notes || '',
             blind_structure: Array.isArray(seed?.blind_structure) && seed.blind_structure.length > 0
                 ? seed.blind_structure.map(l => ({ ...l }))
                 : DEFAULT_CUSTOM_BLINDS.map(l => ({ ...l })),
@@ -483,6 +550,7 @@ export default function TournamentSettingsPage() {
         setTplForm({
             name: tpl.name || '',
             tournament_type: tpl.tournament_type || 'freezeout',
+            game_variant: tpl.game_variant || tpl.variant || tpl.settings?.game_variant || 'nlh',
             buyin_amount: String(tpl.buyin_amount ?? 0),
             buyin_fee: String(tpl.buyin_fee ?? 0),
             bounty_amount: tpl.bounty_amount != null ? String(tpl.bounty_amount) : '',
@@ -496,6 +564,13 @@ export default function TournamentSettingsPage() {
             allows_addon: Boolean(tpl.allows_addon),
             addon_amount: tpl.addon_amount != null ? String(tpl.addon_amount) : '',
             addon_chips: tpl.addon_chips != null ? String(tpl.addon_chips) : '',
+            is_multi_day: Boolean(tpl.is_multi_day || tpl.settings?.is_multi_day),
+            total_days: String(tpl.total_days || tpl.settings?.total_days || 2),
+            flight_label: tpl.flight_label || tpl.settings?.flight_label || 'Day 1A',
+            bag_and_tag_level: (tpl.bag_and_tag_level || tpl.settings?.bag_and_tag_level)
+                ? String(tpl.bag_and_tag_level || tpl.settings?.bag_and_tag_level)
+                : '',
+            structure_notes: tpl.structure_notes || tpl.settings?.structure_notes || '',
             blind_structure: Array.isArray(tpl.blind_structure) && tpl.blind_structure.length > 0
                 ? tpl.blind_structure.map(l => ({ ...l }))
                 : DEFAULT_CUSTOM_BLINDS.map(l => ({ ...l })),
@@ -534,6 +609,8 @@ export default function TournamentSettingsPage() {
                 venue_id: venue.id,
                 name: tplForm.name.trim(),
                 tournament_type: tplForm.tournament_type,
+                game_variant: tplForm.game_variant || 'nlh',
+                variant: tplForm.game_variant || 'nlh',
                 buyin_amount: buyinNum,
                 buyin_fee: feeNum,
                 bounty_amount: tplForm.bounty_amount !== '' ? Number(tplForm.bounty_amount) : null,
@@ -547,6 +624,11 @@ export default function TournamentSettingsPage() {
                 allows_addon: tplForm.allows_addon,
                 addon_amount: tplForm.allows_addon && tplForm.addon_amount !== '' ? Number(tplForm.addon_amount) : null,
                 addon_chips: tplForm.allows_addon && tplForm.addon_chips !== '' ? Number(tplForm.addon_chips) : null,
+                is_multi_day: Boolean(tplForm.is_multi_day),
+                total_days: tplForm.is_multi_day ? (Number(tplForm.total_days) || 2) : 1,
+                flight_label: tplForm.is_multi_day && tplForm.flight_label?.trim() ? tplForm.flight_label.trim() : null,
+                bag_and_tag_level: tplForm.is_multi_day && tplForm.bag_and_tag_level ? Number(tplForm.bag_and_tag_level) : null,
+                structure_notes: tplForm.structure_notes?.trim() || null,
                 blind_structure: tplForm.blind_structure,
             };
 
@@ -769,11 +851,105 @@ export default function TournamentSettingsPage() {
                         )}
                     </div>
 
-                    {/* Built-In Starter Templates Grid */}
-                    <div className="space-y-3">
-                        <h2 className="text-lg font-semibold text-white">Starter Structures</h2>
+                    {/* Built-In Industry Template Library (50 Pre-Built Editable Structures) */}
+                    <div className="space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h2 className="text-lg font-semibold text-white">
+                                    Industry Template Library ({filteredStarterTemplates.length} Of {TOURNAMENT_TEMPLATES.length})
+                                </h2>
+                                <p className="text-xs text-[#9FB3C8]">
+                                    Authentic WSOP, WSOP Circuit, WPT, WPT Prime, MSPT, RunGood, And Club Structures. Every Field And Level Is Fully Editable.
+                                </p>
+                            </div>
+                            {(librarySearch || libraryTour !== 'all' || libraryCategory !== 'all' || libraryGameVariant !== 'all' || libraryMultiDayOnly) && (
+                                <SatinButton
+                                    variant="secondary"
+                                    onClick={() => {
+                                        setLibrarySearch('');
+                                        setLibraryTour('all');
+                                        setLibraryCategory('all');
+                                        setLibraryGameVariant('all');
+                                        setLibraryMultiDayOnly(false);
+                                    }}
+                                    className="px-3 py-1.5 rounded-lg text-xs text-[#F2F7FF]"
+                                >
+                                    Reset Filters
+                                </SatinButton>
+                            )}
+                        </div>
+
+                        {/* Search & Multi-Axis Filters */}
+                        <div className="cmd-panel p-4 space-y-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <div className="relative sm:col-span-2">
+                                    <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2" />
+                                    <input
+                                        type="text"
+                                        value={librarySearch}
+                                        onChange={e => setLibrarySearch(e.target.value)}
+                                        placeholder="Search WSOP, WPT, MSPT, RunGood, Mystery Bounty, PLO, H.O.R.S.E., Satellite..."
+                                        aria-label="Search Template Library"
+                                        className="w-full pl-9 pr-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
+                                    />
+                                </div>
+                                <select
+                                    value={libraryGameVariant}
+                                    onChange={e => setLibraryGameVariant(e.target.value)}
+                                    aria-label="Filter By Game Variant"
+                                    className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
+                                >
+                                    <option value="all">All Poker Games ({GAME_VARIANTS.length})</option>
+                                    {GAME_VARIANTS.map(g => (
+                                        <option key={g.value} value={g.value}>{g.label}</option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            {/* Tour Filter Tabs */}
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                                {TEMPLATE_TOURS.map(t => (
+                                    <SatinChip
+                                        key={t.id}
+                                        selected={libraryTour === t.id}
+                                        onClick={() => setLibraryTour(t.id)}
+                                        className="px-3 py-1.5 text-xs font-semibold"
+                                    >
+                                        {t.label} ({tourCounts[t.id] || 0})
+                                    </SatinChip>
+                                ))}
+                                <SatinChip
+                                    selected={libraryMultiDayOnly}
+                                    onClick={() => setLibraryMultiDayOnly(v => !v)}
+                                    className="px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5"
+                                >
+                                    <Layers className="w-3.5 h-3.5" /> Multi-Day / Multi-Flight Only
+                                </SatinChip>
+                            </div>
+
+                            {/* Format Category Pills */}
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                                {TEMPLATE_CATEGORIES.map(cat => (
+                                    <SatinChip
+                                        key={cat.id}
+                                        selected={libraryCategory === cat.id}
+                                        onClick={() => setLibraryCategory(cat.id)}
+                                        className="px-2.5 py-1 text-xs font-medium"
+                                    >
+                                        {cat.label}
+                                    </SatinChip>
+                                ))}
+                            </div>
+                        </div>
+
+                        {filteredStarterTemplates.length === 0 ? (
+                            <div className="cmd-panel p-6 text-center space-y-2">
+                                <p className="text-sm text-white font-semibold">No Pre-Built Structures Match Your Filters</p>
+                                <p className="text-xs text-[#9FB3C8]">Try Clearing A Tour Or Game Filter, Or Create A Custom Venue Template.</p>
+                            </div>
+                        ) : (
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4" data-tour="tt-templates">
-                            {TOURNAMENT_TEMPLATES.map((template) => {
+                            {filteredStarterTemplates.map((template) => {
                                 const IconComponent = ICON_MAP[template.icon] || Trophy;
                                 const isExpanded = viewingStructure === template.id;
 
@@ -788,31 +964,69 @@ export default function TournamentSettingsPage() {
                                                     <IconComponent className="w-5 h-5" style={{ color: template.color }} />
                                                 </div>
                                                 <div className="flex-1 min-w-0">
-                                                    <h3 className="text-base font-semibold text-white">{template.name}</h3>
+                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                        {template.tour_label && (
+                                                            <span className="px-1.5 py-0.5 bg-[#0C55C0]/30 border border-[#1054AE]/50 rounded text-[10px] font-bold uppercase tracking-wide text-[#F2F7FF]">
+                                                                {template.tour_label}
+                                                            </span>
+                                                        )}
+                                                        <span className="px-1.5 py-0.5 bg-[#132240] rounded text-[10px] font-semibold text-[#BDD0E2]">
+                                                            {template.game_label || getGameVariantLabel(template.game_variant)}
+                                                        </span>
+                                                    </div>
+                                                    <h3 className="text-base font-semibold text-white mt-1">{template.name}</h3>
                                                     <p className="text-xs text-[#9FB3C8] mt-0.5 line-clamp-2">{template.description}</p>
                                                 </div>
                                             </div>
 
                                             <TemplateFacts template={template} />
 
-                                            {(template.bounty_amount > 0 || template.allows_rebuys) && (
-                                                <div className="mt-2 flex gap-2 flex-wrap">
-                                                    {template.bounty_amount > 0 && (
-                                                        <span className="px-2 py-0.5 bg-[#EF4444]/10 rounded text-xs text-[#EF4444]">
-                                                            ${template.bounty_amount} Bounty
-                                                        </span>
-                                                    )}
-                                                    {template.allows_rebuys && (
-                                                        <span className="px-2 py-0.5 bg-[#1054AE]/10 rounded text-xs text-[#F2F7FF]">
-                                                            Rebuys L1-{template.rebuy_end_level}
-                                                        </span>
-                                                    )}
-                                                    {template.allows_addon && (
-                                                        <span className="px-2 py-0.5 bg-[#1054AE]/10 rounded text-xs text-[#F2F7FF]">
-                                                            Add-On: {formatChips(template.addon_chips)} Chips
-                                                        </span>
-                                                    )}
-                                                </div>
+                                            <div className="mt-2.5 flex gap-1.5 flex-wrap">
+                                                {template.bounty_amount > 0 && (
+                                                    <span className="px-2 py-0.5 bg-[#EF4444]/15 rounded text-xs text-[#EF4444] font-medium">
+                                                        ${template.bounty_amount} {template.tournament_type === 'pko' ? 'PKO' : template.tournament_type === 'mystery_bounty' ? 'Mystery Bounty' : 'Bounty'}
+                                                    </span>
+                                                )}
+                                                {template.is_multi_day && (
+                                                    <span className="px-2 py-0.5 bg-[#1054AE]/20 rounded text-xs text-[#F2F7FF] font-medium">
+                                                        {Array.isArray(template.flights) && template.flights.length > 1
+                                                            ? `${template.flights.join(' / ')} To Day 2`
+                                                            : `Multi-Day (${template.total_days || 2}d)`}
+                                                    </span>
+                                                )}
+                                                {template.dinner_break && (
+                                                    <span className="px-2 py-0.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-xs text-[#BDD0E2] flex items-center gap-1">
+                                                        <Utensils className="w-3 h-3" /> {template.dinner_break.label}
+                                                    </span>
+                                                )}
+                                                {template.shot_clock?.enabled && (
+                                                    <span className="px-2 py-0.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-xs text-[#BDD0E2] flex items-center gap-1">
+                                                        <Timer className="w-3 h-3" /> {template.shot_clock.seconds}s Shot Clock
+                                                    </span>
+                                                )}
+                                                {template.satellite_config?.seat_ratio && (
+                                                    <span className="px-2 py-0.5 bg-[#1054AE]/15 rounded text-xs text-[#F2F7FF]">
+                                                        {template.satellite_config.milestone_chips
+                                                            ? `Milestone ${formatChips(template.satellite_config.milestone_chips)}`
+                                                            : `Pays ${template.satellite_config.seat_ratio}`}
+                                                    </span>
+                                                )}
+                                                {template.allows_rebuys && (
+                                                    <span className="px-2 py-0.5 bg-[#1054AE]/10 rounded text-xs text-[#F2F7FF]">
+                                                        Rebuys L1-{template.rebuy_end_level}
+                                                    </span>
+                                                )}
+                                                {template.allows_addon && (
+                                                    <span className="px-2 py-0.5 bg-[#1054AE]/10 rounded text-xs text-[#F2F7FF]">
+                                                        Add-On: {formatChips(template.addon_chips)} Chips
+                                                    </span>
+                                                )}
+                                            </div>
+
+                                            {template.structure_notes && (
+                                                <p className="text-[11px] text-[#9FB3C8] mt-2 leading-relaxed">
+                                                    {template.structure_notes}
+                                                </p>
                                             )}
 
                                             <div className="flex gap-2 mt-3">
@@ -825,10 +1039,10 @@ export default function TournamentSettingsPage() {
                                                 </button>
                                                 <SatinButton variant="secondary"
                                                     onClick={() => openCreateTemplate(template)}
-                                                    title="Customize And Save As Venue Template"
+                                                    title="Customize And Save As Editable Venue Template"
                                                     className="h-10 px-3 hover:bg-[#1B3753] rounded-lg transition-colors flex items-center gap-1.5 text-sm text-[#F2F7FF]"
                                                 >
-                                                    <Bookmark className="w-3.5 h-3.5" /> Save
+                                                    <Bookmark className="w-3.5 h-3.5" /> Customize
                                                 </SatinButton>
                                                 <SatinButton variant="secondary"
                                                     onClick={() => setViewingStructure(isExpanded ? null : template.id)}
@@ -854,6 +1068,7 @@ export default function TournamentSettingsPage() {
                                 );
                             })}
                         </div>
+                        )}
                     </div>
 
                     {/* Quick Actions */}
@@ -1026,6 +1241,33 @@ export default function TournamentSettingsPage() {
                                     className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
                                 />
                             </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <div>
+                                    <label className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1" htmlFor="event-variant">Game Variant</label>
+                                    <select
+                                        id="event-variant"
+                                        value={launchForm.variant}
+                                        onChange={e => setLaunchForm(f => ({ ...f, variant: e.target.value }))}
+                                        className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
+                                    >
+                                        {GAME_VARIANTS.map(g => (
+                                            <option key={g.value} value={g.value}>{g.label}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1" htmlFor="event-chips">Starting Chips</label>
+                                    <input
+                                        type="number"
+                                        min="100"
+                                        step="1000"
+                                        id="event-chips"
+                                        value={launchForm.starting_chips}
+                                        onChange={e => setLaunchForm(f => ({ ...f, starting_chips: e.target.value }))}
+                                        className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
+                                    />
+                                </div>
+                            </div>
                             <div className="grid grid-cols-3 gap-2">
                                 <div>
                                     <label className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1">Buy-In ($)</label>
@@ -1033,7 +1275,7 @@ export default function TournamentSettingsPage() {
                                         type="number"
                                         min="0"
                                         id="event-buyin"
-                                    value={launchForm.buyin_amount}
+                                        value={launchForm.buyin_amount}
                                         onChange={e => setLaunchForm(f => ({ ...f, buyin_amount: e.target.value }))}
                                         className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
                                     />
@@ -1070,7 +1312,7 @@ export default function TournamentSettingsPage() {
                                 <summary className="cursor-pointer font-semibold">Edit Blind Structure</summary>
                                 <BlindStructureEditor structure={launchForm.blind_structure}
                                     onChange={rows => setLaunchForm(f => ({ ...f, blind_structure: rows }))}
-                                    startingChips={launchTemplate.starting_chips} lateRegLevels={Number(launchForm.late_registration_levels)} />
+                                    startingChips={Number(launchForm.starting_chips) || Number(launchTemplate.starting_chips) || 0} lateRegLevels={Number(launchForm.late_registration_levels)} />
                             </details>
                             <label className="block text-sm">Close Registration After Level (0 Closes At Start)
                                 <input id="event-cutoff" className="block w-full p-2 bg-[#132A42] rounded" type="number" min="0"
@@ -1105,7 +1347,27 @@ export default function TournamentSettingsPage() {
                                     <Layers className="w-4 h-4 text-[#F2F7FF]" /> Multi-Day / Multi-Flight Series
                                 </label>
                                 {launchForm.is_multi_day && (
-                                    <div className="space-y-2 pt-2">
+                                    <div id="event-multiday" className="space-y-2 pt-2">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                            <span className="text-[11px] text-[#9FB3C8]">Quick Flight:</span>
+                                            {(Array.isArray(launchTemplate?.flights) && launchTemplate.flights.length > 0
+                                                ? [...launchTemplate.flights, 'Day 2']
+                                                : ['Day 1A', 'Day 1B', 'Day 1C', 'Day 1D', 'Day 2']
+                                            ).map(fl => (
+                                                <SatinChip
+                                                    key={fl}
+                                                    selected={launchForm.flight_label === fl}
+                                                    onClick={() => setLaunchForm(f => ({
+                                                        ...f,
+                                                        flight_label: fl,
+                                                        day_number: /^Day\s*2/i.test(fl) ? '2' : '1',
+                                                    }))}
+                                                    className="px-2 py-1 text-[11px] font-semibold"
+                                                >
+                                                    {fl}
+                                                </SatinChip>
+                                            ))}
+                                        </div>
                                         <div className="grid grid-cols-3 gap-2">
                                             <div>
                                                 <label className="block text-xs text-[#9FB3C8] mb-1">Flight Label</label>
@@ -1200,7 +1462,7 @@ export default function TournamentSettingsPage() {
                             </SatinButton>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             <div>
                                 <label className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1">Template Name *</label>
                                 <input
@@ -1220,6 +1482,18 @@ export default function TournamentSettingsPage() {
                                 >
                                     {TOURNAMENT_TYPES.map(t => (
                                         <option key={t.value} value={t.value}>{t.label}</option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div>
+                                <label className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1">Game Variant</label>
+                                <select
+                                    value={tplForm.game_variant}
+                                    onChange={e => setTplForm(f => ({ ...f, game_variant: e.target.value }))}
+                                    className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
+                                >
+                                    {GAME_VARIANTS.map(g => (
+                                        <option key={g.value} value={g.value}>{g.label}</option>
                                     ))}
                                 </select>
                             </div>
@@ -1329,6 +1603,35 @@ export default function TournamentSettingsPage() {
                                         <input type="number" min="0" placeholder="Chips" value={tplForm.addon_chips} onChange={e => setTplForm(f => ({ ...f, addon_chips: e.target.value }))} className="px-2 py-1.5 bg-[#040D18] border border-[#2A4560] rounded text-white text-xs" />
                                     </div>
                                 )}
+                            </div>
+                        </div>
+
+                        <div className="p-3 bg-[#0D192E] rounded-lg border border-[#1E3A5F] space-y-2">
+                            <label className="flex items-center gap-2 text-sm text-white font-medium cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={tplForm.is_multi_day}
+                                    onChange={e => setTplForm(f => ({ ...f, is_multi_day: e.target.checked }))}
+                                    className="w-4 h-4 accent-[#1054AE]"
+                                />
+                                Multi-Day / Multi-Flight Structure
+                            </label>
+                            {tplForm.is_multi_day && (
+                                <div className="grid grid-cols-3 gap-2 pt-1">
+                                    <input type="number" min="2" placeholder="Total Days" value={tplForm.total_days} onChange={e => setTplForm(f => ({ ...f, total_days: e.target.value }))} className="px-2 py-1.5 bg-[#040D18] border border-[#2A4560] rounded text-white text-xs" />
+                                    <input type="text" placeholder="Default Flight (Day 1A)" value={tplForm.flight_label} onChange={e => setTplForm(f => ({ ...f, flight_label: e.target.value }))} className="px-2 py-1.5 bg-[#040D18] border border-[#2A4560] rounded text-white text-xs" />
+                                    <input type="number" min="1" placeholder="Bag Level" value={tplForm.bag_and_tag_level} onChange={e => setTplForm(f => ({ ...f, bag_and_tag_level: e.target.value }))} className="px-2 py-1.5 bg-[#040D18] border border-[#2A4560] rounded text-white text-xs" />
+                                </div>
+                            )}
+                            <div>
+                                <label className="block text-[11px] text-[#9FB3C8] mb-1">Director Structure Notes</label>
+                                <input
+                                    type="text"
+                                    value={tplForm.structure_notes}
+                                    onChange={e => setTplForm(f => ({ ...f, structure_notes: e.target.value }))}
+                                    placeholder="Color-Up Schedule, Re-Entry Cap, Dinner Break, Bag & Tag Rule..."
+                                    className="w-full px-2.5 py-1.5 bg-[#040D18] border border-[#2A4560] rounded text-white text-xs"
+                                />
                             </div>
                         </div>
 

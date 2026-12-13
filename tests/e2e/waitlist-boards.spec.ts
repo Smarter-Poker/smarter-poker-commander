@@ -1657,12 +1657,14 @@ for (const rotation of [0, 90]) {
       const list = card.querySelector('ol')!;
       let headerHeight = 0;
       for (let header = list.previousElementSibling; header; header = header.previousElementSibling) {
-        headerHeight += (header as HTMLElement).offsetHeight;
+        // Sum actual layout fractions, rather than adding three independently
+        // rounded offsetHeights to independently rounded scroll/client heights.
+        headerHeight += parseFloat(getComputedStyle(header).height);
       }
       return headerHeight + list.scrollHeight - card.clientHeight;
     })).toBeLessThanOrEqual(1);
     const header = await wrapped.locator('h2').evaluate(heading => ({
-      height: (heading.parentElement as HTMLElement).offsetHeight,
+      height: (heading as HTMLElement).offsetHeight,
       lineHeight: parseFloat(getComputedStyle(heading).lineHeight),
     }));
     expect(header.height, 'fixture has a genuinely wrapped game header').toBeGreaterThan(header.lineHeight + 20);
@@ -1823,6 +1825,58 @@ test('a late seat-preference read cannot restore a completed request', async ({ 
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await expect(drawer.getByRole('button', { name: 'Refresh Table Change Board' })).toBeEnabled();
   await expect(drawer).not.toContainText('Riley North');
+});
+
+test.describe('approved waiting-list reference geometry', () => {
+  test.use({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 2 });
+  test('four cash queues retain the approved forty-name layout without a Welcome row', async ({ page, context, baseURL }) => {
+    await context.addInitScript(() => { (window as any).__COMMANDER_NATIVE_TV_KIOSK__ = true; });
+    const labels = ['NLH 1/2', 'NLH 2/5', 'PLO 1/2', 'NLH 200/400(400)'];
+    const names = [
+      ['Sophia Z.','Ethan B.','Isabella F.','Oliver M.','Charlotte R.','James W.','Amelia K.','Lucas D.','Mia S.','Henry T.'],
+      ['Liam O.','Emma C.','Noah G.','Ava L.','Mason H.','Evelyn J.','Logan P.','Harper N.','Jack F.','Ella B.'],
+      ['Ava S.','Noah P.','Leo A.','Grace D.','Owen R.','Lily M.','Wyatt C.','Nora H.','Luke E.','Chloe V.'],
+      ['Daniel K.','Zoe T.','Isaac B.','Hannah S.','Caleb W.','Aria F.','Nathan L.','Layla G.','Eli M.','Stella R.'],
+    ];
+    const entries = labels.flatMap((label, group) => names[group].map((name, index) => ({
+      ...entry(`reference-${group}-${index}`, name, label, index + 1), live_wait_minutes: [45,15,30,0][group],
+    })));
+    await room(page, context, baseURL, entries);
+    await page.route('**/api/commander/settings*', route => route.fulfill({json:{success:true,data:{
+      venue_profile:{id:venueId,name:'Club JAQK',logo_url:'/reference-club-logo.png',public_waitlist_available:true},
+      show_player_names_on_display:true,desk_customization:{gameTypes:[...labels,'BIG-O 2/5','MIXED 5/10','NLH 5/10'],
+        bgColor:'#040D18',cardBgColor:'#0A1829',textColor:'#F2F7FF',borderColor:'#445E77',headerColor:'#1054AE',accentColor:'#BDD0E2'}
+    }}}));
+    const tableGroups=[[1,14],[2,6,7,15],[3,10,11],[4,5]];
+    await page.route('**/api/commander/tables?*', route => route.fulfill({json:{success:true,data:{tables:labels.flatMap((label, group)=>tableGroups[group].map(number=>({
+      id:`reference-table-${number}`,table_number:number,mode:'cash',table_purpose:'cash',tournament_id:null,status:'in_use',
+      game_type:label.split(' ')[0],stakes:label.split(' ')[1],current_game_id:null,seats:[]
+    })))}}}));
+    await page.route('**/displays/room-board?*', route => route.fulfill({json:{success:true,data:{dealer_rotation_tables:[1,2,3,4,5],table_breaks:[]}}}));
+    await page.route('**/reference-club-logo.png', route => route.fulfill(process.env.CLOCK_MATERIAL_LOGO ? {path:process.env.CLOCK_MATERIAL_LOGO,contentType:'image/png'} : {body:'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><path d="M20 2L4 22Q0 34 16 32L12 39H28L24 32Q40 34 36 22Z" fill="silver"/></svg>',contentType:'image/svg+xml'}));
+    await page.goto('/commander/displays/waitlist?venue_id='+venueId);
+    const cards=page.getByRole('region',{name:'Game Queues'}).getByRole('article');
+    await expect(cards).toHaveCount(4);
+    for(let index=0;index<4;index++) await expect(cards.nth(index).locator('li')).toHaveCount(10);
+    await expect(page.getByText('Welcome To Club JAQK',{exact:true})).toHaveCount(0);
+    await expect(page.locator('[data-qr-grid-ready]')).toHaveAttribute('data-qr-grid-ready','true');
+    const geometry=await cards.first().evaluate(card=>({
+      heading:card.firstElementChild!.getBoundingClientRect().height/innerHeight,
+      metadata:(card.children[1].getBoundingClientRect().height+card.children[2].getBoundingClientRect().height)/innerHeight,
+      row:card.querySelector('li')!.getBoundingClientRect().height/innerHeight,
+      blankPaint:getComputedStyle(card.querySelector('ol')!).backgroundImage,
+      footer:document.querySelector('[aria-label="Player Display Footer"]')!.getBoundingClientRect().height/innerHeight,
+    }));
+    expect(geometry.heading).toBeGreaterThan(.085); expect(geometry.heading).toBeLessThan(.105);
+    expect(geometry.metadata).toBeGreaterThan(.07); expect(geometry.metadata).toBeLessThan(.095);
+    expect(geometry.row).toBeGreaterThan(.047); expect(geometry.row).toBeLessThan(.053);
+    expect(geometry.footer).toBeLessThan(.105);
+    expect(geometry.blankPaint).toBe('none');
+    const powered=await bounds(page.locator('[data-tv-powered-by]')), join=await bounds(page.getByRole('link',{name:'Scan To Join',exact:true}));
+    expect(powered.x+powered.width).toBeLessThanOrEqual(join.x);
+    await expect(cards.first().locator('li').nth(1)).toHaveCSS('background-color','rgb(1, 19, 39)');
+    await page.screenshot({path:(process.env.CLOCK_MATERIAL_SHOTS||'test-results')+'/waiting-reference-4x10.png'});
+  });
 });
 
 test('desk centers the waiting count and the mean estimated wait at three quarters of the title size', async ({ page, context, baseURL }) => {
