@@ -417,9 +417,10 @@ describe('/api/responsible-gaming/exclusion (RG-P0-3 & P1 Registry)', () => {
     await handler(req, res);
 
     expect(res.statusCode).toBe(201);
-    // commander_members has no user_id column: a member's row is keyed by the
-    // member id and tied to the member (QA wave 2 E, O-1).
-    expect(insertedPayload.player_id).toBe('m-55');
+    // Linked members key player_id to their canonical platform user_id while
+    // always linking member_id to commander_members.id (unlinked members fall
+    // back to player_id = member.id).
+    expect(insertedPayload.player_id).toBe('u-55');
     expect(insertedPayload.member_id).toBe('m-55');
     expect(insertedPayload.venue_id).toBe(42);
     expect(insertedPayload.duration_days).toBe(30);

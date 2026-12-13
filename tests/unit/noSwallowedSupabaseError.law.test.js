@@ -17,14 +17,17 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { scanSwallowedSupabaseErrors } from '../../scripts/scan-swallowed-supabase-errors.mjs';
+import {
+  scanSwallowedSupabaseErrors,
+  scanSwallowedSupabaseErrorsInSource,
+} from '../../scripts/scan-swallowed-supabase-errors.mjs';
 
 const ROOT = join(__dirname, '..', '..');
 const RATCHET = JSON.parse(
   readFileSync(join(ROOT, 'scripts/ci/swallowed-supabase-error-ratchet.json'), 'utf8')
 );
 
-describe('no new swallowed Supabase errors in pages/api/**', () => {
+describe('no new swallowed Supabase errors in pages/api/** and src/lib/**', () => {
   const { total, byFile } = scanSwallowedSupabaseErrors(ROOT);
 
   it('zero-tolerance auth, settings, system-info, and probe routes never swallow Supabase errors', () => {
@@ -38,7 +41,7 @@ describe('no new swallowed Supabase errors in pages/api/**', () => {
     expect(violations, `Swallowed Supabase errors in zero-tolerance routes:\n${violations.join('\n')}`).toEqual([]);
   });
 
-  it('no API route increases swallowed Supabase errors above the baseline ratchet', () => {
+  it('no API route or src/lib module increases swallowed Supabase errors above the baseline ratchet', () => {
     const regressions = [];
     for (const [file, hits] of Object.entries(byFile)) {
       const allowed = RATCHET.baselineByFile[file] || 0;
@@ -55,5 +58,27 @@ describe('no new swallowed Supabase errors in pages/api/**', () => {
     expect(total, `Total swallowed Supabase errors (${total}) exceeded ratchet (${RATCHET.totalMax})`).toBeLessThanOrEqual(
       RATCHET.totalMax
     );
+  });
+
+  it('detects pre-built query variable awaits (up to 6 lines after .from()) without destructuring error', () => {
+    const badSnippet = `
+      const q = supabase
+        .from('commander_members')
+        .select('id, previous_qr_codes')
+        .eq('venue_id', venueId);
+      const { data: retired } = await q.overlaps('previous_qr_codes', variants).limit(1);
+    `;
+    const hits = scanSwallowedSupabaseErrorsInSource(badSnippet);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].kind).toBe('single');
+
+    const goodSnippet = `
+      const q = supabase
+        .from('commander_members')
+        .select('id, previous_qr_codes')
+        .eq('venue_id', venueId);
+      const { data: retired, error: retiredErr } = await q.overlaps('previous_qr_codes', variants).limit(1);
+    `;
+    expect(scanSwallowedSupabaseErrorsInSource(goodSnippet)).toEqual([]);
   });
 });
