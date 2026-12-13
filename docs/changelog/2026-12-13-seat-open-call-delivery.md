@@ -1,6 +1,6 @@
 # Request-owned cash seat-open calls
 
-Dealer Remove Player and End Session now release the physical/game seat mirrors and claim the next eligible waitlist call in the original operation. Before this change there was no automatic cash-seat-open SMS producer; the existing Call Player flow was the only notification trigger. Cross-device invalidation now awaits the existing venue-push transport with the guarded venue, including callers without a request venue hint.
+Dealer Remove Player and End Session now release the physical/game seat mirrors and claim the next eligible waitlist call in the original operation. Before this change there was no automatic cash-seat-open SMS producer; the existing Call Player flow was the only notification trigger. Cross-device invalidation now awaits the existing venue-push transport with the guarded venue, including callers without a request venue hint. The committed chair/queue event is sent before refund/comp work and before waiting on SMS; only notification history is announced after dispatch.
 
 The migration adds occupancy generations and a service-role-only receipt. A delayed request must match the original member, name and seating timestamp. Both mirrors change together; session end uses the existing one-winner RPC in the same transaction, before the existing refund/comp calculations. The call respects FIFO, deadlines, existing called capacity, matching must-move/table-change priority, and together-only groups. A player without a phone retains queue priority.
 

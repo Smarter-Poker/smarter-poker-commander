@@ -3,7 +3,7 @@ const mocks=vi.hoisted(()=>({ deliver:vi.fn(),push:vi.fn() }));
 vi.mock('../../pages/api/waitlist/[id]/call',()=>({deliverClaimedSeatCall:mocks.deliver}));
 vi.mock('../../src/lib/commander/waitlistCallDelivery',()=>({withCallDelivery:async(_db,_venue,rows)=>rows.map(row=>({...row,call_delivery:{sms_status:'unknown'}}))}));
 vi.mock('../../src/lib/commander/venuePush',()=>({sendVenuePush:mocks.push}));
-import { notifySeatOpened,seatVacancyKey,recoverSeatOpenCall } from '../../src/lib/commander/seatOpenCall';
+import { notifySeatOpened,seatVacancyKey,recoverSeatOpenCall,releaseSeatAndNotify,endSessionWithSeat } from '../../src/lib/commander/seatOpenCall';
 import { planSeatCallNotifications } from '../../src/lib/commander/seatCallNotify';
 const args={venueId:7,tableNumber:1,seatNumber:2,vacancyKey:'session-a',staff:{id:'staff-7'},req:{}};
 const row={id:'w1',venue_id:7,status:'called',last_called_at:'2026-12-13T04:00:00Z',call_count:1,poker_venues:{name:'Fixture'}};
@@ -22,16 +22,16 @@ describe('request-owned seat-open call delivery',()=>{
   expect(mocks.deliver).toHaveBeenCalledTimes(1);
   expect(mocks.deliver.mock.calls[0][0]).toMatchObject({entry:{status:'waiting',call_count:0,last_called_at:null},updatedEntry:row,staff:{id:'staff-7',venue_id:7},resolvedTableNumber:1});
   expect(result.sms_status).toBe('unknown');
-  expect(mocks.push).toHaveBeenCalledWith(7,['tables','games','waitlist']);
+  expect(mocks.push).toHaveBeenCalledWith(7,['waitlist']);
  });
- it.each(['replayed','must_move_priority','capacity_reserved','no_waiting_player'])('never sends for %s and still publishes authoritative floor state',async reason=>{
+ it.each(['replayed','must_move_priority','capacity_reserved','no_waiting_player'])('never sends or publishes for unchanged %s',async reason=>{
   await notifySeatOpened(db({claimed:false,reason}),args);
-  expect(mocks.deliver).not.toHaveBeenCalled();expect(mocks.push).toHaveBeenCalledWith(7,['tables','games']);
+  expect(mocks.deliver).not.toHaveBeenCalled();expect(mocks.push).not.toHaveBeenCalled();
  });
  it('does not send a superseded call and waits for cross-device broadcast acknowledgment',async()=>{
-  const client=db({claimed:true,reason:'called',entry:{},updated_entry:row},null);
+  const client=db({released:true,seat_call_claim:{claimed:true,reason:'called',entry:{},updated_entry:row}},null);
   let release; mocks.push.mockImplementation(()=>new Promise(resolve=>{release=resolve;}));
-  let finished=false;const pending=notifySeatOpened(client,args).then(()=>{finished=true;});
+  let finished=false;const pending=releaseSeatAndNotify(client,{...args,expected:{}}).then(()=>{finished=true;});
   await vi.waitFor(()=>expect(mocks.push).toHaveBeenCalled());
   expect(finished).toBe(false);expect(mocks.deliver).not.toHaveBeenCalled();release(true);await pending;expect(finished).toBe(true);
  });
@@ -39,7 +39,19 @@ describe('request-owned seat-open call delivery',()=>{
   const client=db(null);client.rpc.mockResolvedValue({error:{message:'DB unavailable'}});
   const log=vi.spyOn(console,'error').mockImplementation(()=>{});
   expect((await notifySeatOpened(client,args)).reason).toBe('notification_unconfirmed');
-  expect(log).toHaveBeenCalled();expect(mocks.push).toHaveBeenCalledWith(7,['tables','games']);log.mockRestore();
+  expect(log).toHaveBeenCalled();expect(mocks.push).not.toHaveBeenCalled();log.mockRestore();
+ });
+ it.each([{data:null,error:{message:'transaction failed'}},{data:{ended_session:null},error:null}])('does not publish a failed or unchanged timed transaction',async result=>{
+  const client={rpc:vi.fn(async()=>result)};
+  expect(await endSessionWithSeat(client,{id:'s',venue_id:7},null,null)).toEqual(result);
+  expect(mocks.push).not.toHaveBeenCalled();
+ });
+ it('does not publish an unchanged untimed chair or a release transaction failure',async()=>{
+  await releaseSeatAndNotify(db({released:false}),{...args,expected:{}});
+  expect(mocks.push).not.toHaveBeenCalled();
+  const client=db(null);client.rpc.mockResolvedValue({error:{message:'transaction failed'}});
+  await expect(releaseSeatAndNotify(client,{...args,expected:{}})).rejects.toMatchObject({message:'transaction failed'});
+  expect(mocks.push).not.toHaveBeenCalled();
  });
  it('gives a fresh vacancy identity even for reused legacy chairs without timestamps',()=>{
   expect(seatVacancyKey()).toMatch(/^[a-f0-9-]{36}$/);
