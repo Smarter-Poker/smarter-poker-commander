@@ -571,18 +571,18 @@
     border-color: var(--sd-border);
     color: var(--sd-text);
   }
-  html[data-sd-theme="light"] .cmd-sd .cmd-device-key:not([data-tone="primary"]):not([data-tone="danger"]):not([aria-pressed="true"]),
-  html[data-sd-theme="light"] .cmd-sd .cmd-device-close {
+  html[data-sd-theme="light"] .cmd-sd .cmd-device-key:not(:where([data-tone="primary"], [data-tone="danger"], [aria-pressed="true"], [data-player-kiosk] *, [data-dark-surface] *)),
+  html[data-sd-theme="light"] .cmd-sd .cmd-device-close:not(:where([data-player-kiosk] *, [data-dark-surface] *)) {
     background: var(--sd-control);
     border-color: var(--sd-line);
     color: var(--sd-text);
   }
-  html[data-sd-theme="light"] .cmd-sd .cmd-device-key:is([data-tone="primary"], [aria-pressed="true"]) {
+  html[data-sd-theme="light"] .cmd-sd .cmd-device-key:is([data-tone="primary"], [aria-pressed="true"]):not(:where([data-player-kiosk] *, [data-dark-surface] *)) {
     background: var(--sd-cobalt);
     border-color: #1054ae;
     color: #ffffff;
   }
-  html[data-sd-theme="light"] .cmd-sd .cmd-device-key[data-tone="danger"] {
+  html[data-sd-theme="light"] .cmd-sd .cmd-device-key[data-tone="danger"]:not(:where([data-player-kiosk] *, [data-dark-surface] *)) {
     background: var(--sd-danger-key);
     border-color: #991b2b;
     color: #ffffff;

@@ -421,7 +421,7 @@ describe('Wiring, zero-FOUC boot, print isolation, and dual-drawer parity', () =
 
     // 6. Light Mode CSS regression guards for all 6 contrast classes uncovered in 93-route sweep
     const lightCss = read('styles/commander-light-mode.css');
-    expect(lightCss).toContain('.cmd-device-key:not([data-tone="primary"]):not([data-tone="danger"]):not([aria-pressed="true"])');
+    expect(lightCss).toContain('.cmd-device-key:not(:where([data-tone="primary"], [data-tone="danger"], [aria-pressed="true"], [data-player-kiosk] *, [data-dark-surface] *))');
     expect(lightCss).toContain('background: var(--sd-danger-key);');
     expect(lightCss).toContain('.ca-seat-box, .ca-seat-box *');
     expect(lightCss).toContain('[class*="text-white/"]');
