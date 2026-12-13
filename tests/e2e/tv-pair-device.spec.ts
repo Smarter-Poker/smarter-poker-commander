@@ -23,6 +23,7 @@ function createPairBackend() {
   const invites = new Map<string, { device_id: string; venue_id: number; device_name: string }>();
   const devices: Array<Record<string, unknown>> = [];
   const heartbeats: Array<{ headers: Record<string, string>; body: Record<string, unknown> }> = [];
+  const announces: Array<Record<string, unknown>> = [];
 
   async function installOn(context: BrowserContext, origin: string) {
     await context.route('**/*', async (route) => {
@@ -46,6 +47,13 @@ function createPairBackend() {
 
       if (path === '/displays/pair') {
         if (method === 'GET') {
+          if (url.searchParams.has('code') || url.searchParams.has('device_id')) {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ success: true, data: { paired: false } }),
+            });
+          }
           const discovered = Array.from(pending.values())
             .filter((p) => !p.claimed)
             .map((p) => ({
@@ -66,11 +74,14 @@ function createPairBackend() {
         }
         if (method === 'POST') {
           if (body.action === 'announce') {
-            const code = 'K7M4P2';
+            announces.push(body);
+            const code = typeof body.preferred_code === 'string' && body.preferred_code.trim()
+              ? body.preferred_code.trim().toUpperCase()
+              : 'K7M4P2';
             const pollSecret = 'e2e-poll-secret-0123456789abcdef';
             const entry = {
               code,
-              formatted_code: 'K7M-4P2',
+              formatted_code: `${code.slice(0, 3)}-${code.slice(3)}`,
               poll_secret: pollSecret,
               tv_brand: body.tv_label || 'Smart TV Browser',
               screen_resolution: body.screen_resolution || '1920x1080',
@@ -211,7 +222,7 @@ function createPairBackend() {
     });
   }
 
-  return { installOn, heartbeats };
+  return { installOn, heartbeats, devices, announces };
 }
 
 test('Pair TV Device discovers a live waiting TV, pairs it, and auto-launches with x-device-credential (zero staff login on TV)', async ({ browser, baseURL }) => {
@@ -360,6 +371,87 @@ test('revoked TV credential clears itself and returns the wall TV to /commander/
 
   const cleared = await tvPage.evaluate(() => JSON.parse(localStorage.getItem('commander_tv_credential_v1') || '{}'));
   expect(cleared?.byId?.['tv-101-revoked']).toBeUndefined();
+
+  await tvContext.close();
+});
+
+test('Connect / Cast QR on an existing TV survives parent fetchData refreshes without being wiped', async ({ browser, baseURL }) => {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
+  const backend = createPairBackend();
+  backend.devices.push({
+    device_id: 'tv-101-existing',
+    device_name: 'Lobby Main TV',
+    device_type: 'tv',
+    display_mode: 'waitlist',
+    rotation_screens: ['waitlist'],
+    rotation_interval: 30,
+    is_online: false,
+    last_heartbeat: null,
+    venue_id: VENUE.id,
+    config: {},
+  });
+
+  const staffContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await staffContext.addInitScript((venue) => {
+    localStorage.setItem('commander_staff', JSON.stringify({
+      id: 'owner-e2e',
+      role: 'owner',
+      venue_id: venue.id,
+      venue_name: venue.name,
+      auth_type: 'pin',
+      pin_verified: true,
+      sig: 'synthetic',
+      session_ts: Date.now(),
+      expires_at: new Date(Date.now() + 864e5).toISOString(),
+    }));
+    localStorage.setItem('commander_venue', JSON.stringify(venue));
+    localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: venue.id, status: 'active', tier: 'enterprise' }));
+  }, VENUE);
+  await backend.installOn(staffContext, origin);
+
+  const page = await staffContext.newPage();
+  await page.goto(`${origin}/commander/displays`);
+  await expect(page.getByText('Lobby Main TV', { exact: true })).toBeVisible({ timeout: 30000 });
+
+  // Open Connect / Cast panel for the existing TV and generate a 1-time QR (triggers parent fetchData!)
+  await page.getByRole('button', { name: /Connect Or Cast Lobby Main TV/i }).click();
+  await expect(page.getByTestId('tv-pair-panel')).toContainText('Connect Or Cast: Lobby Main TV');
+  await page.getByTestId('tv-generate-qr-btn').click();
+  await expect(page.getByTestId('tv-invite-qr-card')).toBeVisible({ timeout: 15000 });
+
+  // Explicitly trigger another parent refresh and prove the QR card stays visible (regression guard)
+  await page.getByRole('button', { name: /Refresh Devices/i }).click();
+  await page.waitForTimeout(400);
+  await expect(page.getByTestId('tv-invite-qr-card')).toBeVisible();
+
+  await staffContext.close();
+});
+
+test('/commander/displays/pair renders with zero hydration errors and /tv announces itself for Search For TVs discovery', async ({ browser, baseURL }) => {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
+  const backend = createPairBackend();
+
+  const tvContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  await backend.installOn(tvContext, origin);
+  const tvPage = await tvContext.newPage();
+  const hydrationErrors: string[] = [];
+  tvPage.on('console', (msg) => {
+    if (msg.type() === 'error' && /hydrat/i.test(msg.text())) {
+      hydrationErrors.push(msg.text());
+    }
+  });
+  tvPage.on('pageerror', (err) => {
+    if (/hydrat/i.test(err.message)) hydrationErrors.push(err.message);
+  });
+
+  await tvPage.goto(`${origin}/commander/displays/pair?venue=${VENUE.id}`);
+  await expect(tvPage.getByTestId('tv-pair-code')).toHaveText('K7M-4P2', { timeout: 30000 });
+  expect(hydrationErrors).toEqual([]);
+
+  // Opening /tv announces its code with source: 'tv_short' so Search For TVs discovers Fire TV Sticks
+  await tvPage.goto(`${origin}/tv`);
+  await expect(tvPage.locator('[data-tv-pairing-screen="1"]')).toBeVisible({ timeout: 20000 });
+  await expect.poll(() => backend.announces.some((a) => a.source === 'tv_short'), { timeout: 10000 }).toBe(true);
 
   await tvContext.close();
 });

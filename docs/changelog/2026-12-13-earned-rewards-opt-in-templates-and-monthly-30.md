@@ -1,0 +1,7 @@
+# Opt-In Earned Venue Rewards With 5 Customizable Templates And $30 Monthly Default
+
+Earned Venue Rewards is now strictly opt-in and hidden on `/commander/membership-plans` until a room owner sets up and enables a rewards program.
+
+- **Hidden Until Configured**: `commander_venue_reward_rules.enabled` now defaults to `false`, `commander_member_play_rewards` returns `configured: false, enabled: false` when a room has no rules row, `GET /api/commander/memberships/rewards` returns `configured: false` without inserting state, and `/commander/membership-plans` hides the Earned Venue Rewards panel and summary wording until configured and enabled.
+- **Account Setup Opt-In + 5 Pre-Made Templates**: `/commander/register` now asks owners during setup whether they want an Earned Venue Rewards program (defaulting to hidden) and offers 5 pre-made templates (`Classic Poker Room`, `Fast-Track Casual`, `High-Volume Grinders`, `High-Stakes Elite`, and `Social & Home Game`). Owners can modify any template field freely (program name, points per hour, longest sitting hours, and every tier's name, point threshold, and perk description) during registration or later in `/commander/settings#billing` (`Time Billing & Comps`).
+- **Default Monthly Plan Raised To $30**: `pages/api/membership-plans.js` now seeds the default Monthly Membership plan at `$30` per month, and migration `20261213064600_commander_monthly_plan_default_30.sql` updates untouched default `$25` monthly rows (`updated_at = created_at`) to `$30` while preserving rooms that customized their monthly pricing.

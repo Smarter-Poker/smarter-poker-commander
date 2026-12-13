@@ -1,3 +1,4 @@
+import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBrand';
 /**
  * Tournament Clock API
  * Reference: IMPLEMENTATION_PHASES.md - Phase 3
@@ -194,7 +195,7 @@ const CLOCK_TOURNAMENT_COLUMNS = [
   // bounty slice that is held out of the prize pool. Without them the public
   // payouts tab quoted a different pool from the TD screen.
   'final_payouts', 'tournament_type', 'bounty_amount',
-  'poker_venues(name)'
+  'poker_venues(id,name,logo_url)'
 ].join(', ');
 
 // See floor-view.js: the same clock_state backfill used to fire from this
@@ -690,7 +691,8 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         tournament: {
           id: tournament.id,
           venue_id: tournament.venue_id,
-          venue_name: tournament.poker_venues?.name || '',
+          venue_name: venueDisplayBrand(tournament.poker_venues, tournament.venue_id).name,
+            venue_logo_url: venueDisplayBrand(tournament.poker_venues, tournament.venue_id).logo_url,
           name: tournament.name,
           status: tournament.status,
           current_level: currentLevel,

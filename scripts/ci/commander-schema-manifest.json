@@ -1883,12 +1883,22 @@
     },
     "commander_venue_reward_rules": {
       "enabled": "boolean",
+      "gold_label": "string",
+      "gold_perk": "string",
       "gold_points": "number",
       "max_session_hours": "number",
+      "platinum_label": "string",
+      "platinum_perk": "string",
       "platinum_points": "number",
       "points_per_hour": "number",
+      "program_name": "string",
       "revision": "string",
+      "standard_label": "string",
+      "standard_perk": "string",
+      "template_key": "string | null",
       "venue_id": "number",
+      "vip_label": "string",
+      "vip_perk": "string",
       "vip_points": "number"
     },
     "commander_venue_settings": {

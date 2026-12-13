@@ -21,7 +21,9 @@ import {
   Award, CheckSquare, Square, PlayCircle, RotateCcw, Moon, Sun,
 } from 'lucide-react';
 import {
+  THEME_CHANGE_EVENT,
   normalizeThemeChoice,
+  readStoredThemeMode,
   writeStoredThemeMode,
   syncCurrentDocumentTheme,
 } from '@smarter-poker/commander-shared/lib/commander/themeMode';
@@ -95,6 +97,20 @@ export default function VenueOnboardingPage() {
     promoCode: '',
     preferredTheme: 'dark',
   });
+
+  // Hydrate preferredTheme from active appearance mode (including Auto) and stay synced with menu toggles.
+  useEffect(() => {
+    const syncTheme = () => {
+      const saved = readStoredThemeMode();
+      const resolved = saved === 'light' || saved === 'dark'
+        ? saved
+        : (typeof document !== 'undefined' && document.documentElement.dataset.sdTheme === 'light' ? 'light' : 'dark');
+      setFormData((prev) => (prev.preferredTheme === resolved ? prev : { ...prev, preferredTheme: resolved }));
+    };
+    syncTheme();
+    window.addEventListener(THEME_CHANGE_EVENT, syncTheme);
+    return () => window.removeEventListener(THEME_CHANGE_EVENT, syncTheme);
+  }, []);
 
   // Hydrate saved staff certification drill progress from sessionStorage
   useEffect(() => {

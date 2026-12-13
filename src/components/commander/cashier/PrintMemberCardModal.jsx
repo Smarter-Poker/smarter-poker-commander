@@ -9,7 +9,7 @@
  * - "Set Once" persistent format & printer setup (80mm Thermal / CR80 Card / Star TSP100III)
  * - Zero tiny popups: dispatches through `autoPrintMemberCard` (direct Star TSP100III -> hidden iframe)
  */
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Printer, Search, Loader2, Users, AlertTriangle, CheckCircle2, Smartphone, ScanLine } from 'lucide-react';
 import useDebounce from '../../../hooks/useDebounce';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -21,6 +21,9 @@ import {
   autoPrintMemberCard,
   getMemberCardPrintPrefs,
   setMemberCardPrintPrefs,
+  getCardCr80PhotoPref,
+  setCardCr80PhotoPref,
+  resolvePrintableCardPhotoUrl,
 } from './cashierUtils';
 
 function splitClubLines(venueName) {
@@ -44,12 +47,14 @@ export default function PrintMemberCardModal({
   const [hydrating, setHydrating] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [printPrefs, setPrintPrefs] = useState(() => getMemberCardPrintPrefs());
+  const [includeCr80Photo, setIncludeCr80Photo] = useState(() => getCardCr80PhotoPref());
   const [printerConnected, setPrinterConnected] = useState(false);
   const [printerName, setPrinterName] = useState('');
   const [verifyScanOpen, setVerifyScanOpen] = useState(false);
   const [verifyScanInput, setVerifyScanInput] = useState('');
   const [verifyScanStatus, setVerifyScanStatus] = useState(null); // null | 'ok' | 'mismatch'
   const [copyingPass, setCopyingPass] = useState(false);
+  const hydratedIdsRef = useRef(new Set());
   const debouncedQuery = useDebounce(searchQuery, 300);
 
   // Check once-paired direct thermal printer & hydrate venue's saved card sticker theme on mount
@@ -96,11 +101,15 @@ export default function PrintMemberCardModal({
     return () => { active = false; };
   }, []);
 
-  // Hydrate qr_code & member_number from authoritative member detail endpoint when missing
+  // Hydrate qr_code, member_number, and photo fields from authoritative member detail endpoint when missing
   useEffect(() => {
     if (!selectedMember?.id || !venueId) return;
     if (String(selectedMember.id).startsWith('wl-')) return;
-    if (selectedMember.qr_code) return;
+    const needsQr = !selectedMember.qr_code;
+    const needsPhoto = selectedMember.effective_photo_url === undefined && selectedMember.photo_url === undefined;
+    if (!needsQr && !needsPhoto) return;
+    if (hydratedIdsRef.current.has(selectedMember.id) && !needsQr) return;
+    hydratedIdsRef.current.add(selectedMember.id);
 
     let cancelled = false;
     (async () => {
@@ -115,7 +124,7 @@ export default function PrintMemberCardModal({
         if (!cancelled && json?.success) {
           const payload = apiData(json);
           const full = payload.member || payload;
-          if (full && (full.qr_code || full.member_number)) {
+          if (full && (full.qr_code || full.member_number || full.effective_photo_url || full.photo_url)) {
             setSelectedMember(prev => prev && prev.id === selectedMember.id
               ? {
                   ...prev,
@@ -123,6 +132,9 @@ export default function PrintMemberCardModal({
                   member_number: full.member_number || prev.member_number || null,
                   membership_tier: full.membership_tier || prev.membership_tier || null,
                   phone: full.phone || prev.phone || null,
+                  photo_url: full.photo_url ?? prev.photo_url ?? null,
+                  effective_photo_url: full.effective_photo_url ?? prev.effective_photo_url ?? null,
+                  ...(payload.linked_profile ? { linked_profile: payload.linked_profile } : {}),
                   created_at: full.created_at || prev.created_at || null,
                 }
               : prev
@@ -135,7 +147,7 @@ export default function PrintMemberCardModal({
       }
     })();
     return () => { cancelled = true; };
-  }, [selectedMember?.id, selectedMember?.qr_code, venueId]);
+  }, [selectedMember?.id, selectedMember?.qr_code, selectedMember?.effective_photo_url, selectedMember?.photo_url, venueId]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -187,6 +199,16 @@ export default function PrintMemberCardModal({
     setPrintPrefs(setMemberCardPrintPrefs({ copies }));
   };
 
+  const toggleCr80Photo = () => {
+    const next = setCardCr80PhotoPref(!includeCr80Photo);
+    setIncludeCr80Photo(next);
+  };
+
+  const portraitPreviewUrl = useMemo(() => {
+    if (!selectedMember || printPrefs.format !== 'cr80' || !includeCr80Photo) return null;
+    return resolvePrintableCardPhotoUrl(selectedMember);
+  }, [selectedMember, printPrefs.format, includeCr80Photo]);
+
   const handleCopyDigitalPass = async () => {
     if (!selectedMember?.id || copyingPass) return;
     setCopyingPass(true);
@@ -225,7 +247,6 @@ export default function PrintMemberCardModal({
     }
     setVerifyScanInput('');
   };
-
   const handleConnectThermal = async () => {
     try {
       const mod = await import('../../../lib/commander/escposPrinter');
@@ -257,6 +278,7 @@ export default function PrintMemberCardModal({
         theme: printPrefs.theme,
         density: printPrefs.density,
         copies: printPrefs.copies,
+        includePhoto: includeCr80Photo,
         queueFn: venueId ? async (receipt) => {
           const qRes = await commanderFetch('/api/commander/print-jobs', {
             method: 'POST',
@@ -406,6 +428,20 @@ export default function PrintMemberCardModal({
             >
               CR80 Card
             </button>
+            <button
+              type="button"
+              onClick={toggleCr80Photo}
+              aria-pressed={includeCr80Photo}
+              data-testid="cr80-photo-toggle"
+              title="Include Member Photo When Printing CR80 Card"
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                includeCr80Photo
+                  ? 'bg-[#0C55C0] text-white'
+                  : 'bg-[#132A42] text-[#BDD0E2]'
+              }`}
+            >
+              Include Member Photo
+            </button>
           </div>
           {printerConnected ? (
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F2F7FF]">
@@ -514,7 +550,13 @@ export default function PrintMemberCardModal({
                   </div>
                   <div className="flex-1 min-h-0 w-full grid grid-cols-[1fr_auto_1fr] items-center justify-items-center gap-2 py-1.5">
                     <div className="w-full flex flex-col items-center justify-center text-center">
-                      {clubLines.map((word, idx) => (
+                      {portraitPreviewUrl ? (
+                        <img
+                          src={portraitPreviewUrl}
+                          alt=""
+                          className="w-[68px] h-[86px] object-cover rounded border border-[#445E77] bg-white shrink-0"
+                        />
+                      ) : clubLines.map((word, idx) => (
                         <div key={`${word}-${idx}`} className="text-[16px] font-black uppercase leading-tight tracking-tight">
                           {word}
                         </div>
@@ -531,7 +573,16 @@ export default function PrintMemberCardModal({
                         style={{ imageRendering: 'pixelated' }}
                       />
                     </div>
-                    <div className="w-full flex items-center justify-center">
+                    <div className="w-full flex flex-col items-center justify-center gap-1">
+                      {portraitPreviewUrl && (
+                        <div className="w-full flex flex-col items-center justify-center text-center">
+                          {clubLines.map((word, idx) => (
+                            <div key={`r-${word}-${idx}`} className="text-[10px] font-black uppercase leading-tight">
+                              {word}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                       <div
                         className="w-full text-[11px] font-black uppercase tracking-wide py-1.5 px-1 rounded text-center truncate"
                         style={{ border: `2px solid ${stickerFg}`, color: stickerFg }}

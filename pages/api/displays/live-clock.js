@@ -1,3 +1,4 @@
+import { venueDisplayBrand, venueLogoUrl } from '../../../src/lib/commander/venueDisplayBrand';
 /**
  * Auto-Following Live Tournament Clock Resolver API
  *
@@ -67,7 +68,13 @@ export default async function handler(req, res) {
 
     let venueId = req.query.venue_id || req.query.venue || '';
     if (!venueId) {
-      const caller = await resolveFloorCaller(req, getSupabase());
+      const caller = await resolveFloorCaller(req, getSupabase);
+      if (caller.kind === 'error') {
+        return res.status(caller.error.status).json({
+          success: false,
+          error: caller.error,
+        });
+      }
       if (caller.kind === 'staff' || caller.kind === 'device') {
         venueId = caller.venue_id;
       }
@@ -80,7 +87,7 @@ export default async function handler(req, res) {
       });
     }
 
-    const [{ data: tournaments, error: tErr }, { data: venue, error: venueErr }] = await Promise.all([
+    const [{ data: tournaments, error: tErr }, { data: venue, error: venueErr }, { data: roomSettings, error: settingsErr }] = await Promise.all([
       getSupabase()
         .from('commander_tournaments')
         .select('id, venue_id, name, status, tournament_type, buyin_amount, buyin_fee, starting_chips, guaranteed_pool, scheduled_start, current_level')
@@ -90,13 +97,15 @@ export default async function handler(req, res) {
         .limit(20),
       getSupabase()
         .from('poker_venues')
-        .select('id, name')
+        .select('id, name, logo_url')
         .eq('id', venueId)
         .maybeSingle(),
+      getSupabase().from('commander_venue_settings').select('desk_customization').eq('venue_id', venueId).maybeSingle(),
     ]);
 
     if (tErr) throw tErr;
     if (venueErr) console.warn('[displays/live-clock] Venue lookup warning:', venueErr.message || venueErr);
+    if (settingsErr) console.warn('[displays/live-clock] Venue branding fallback read warning:', settingsErr.message || settingsErr);
 
     const list = Array.isArray(tournaments) ? tournaments : [];
     const activeTournament = pickActiveLiveTournament(list);
@@ -108,7 +117,9 @@ export default async function handler(req, res) {
       success: true,
       data: {
         venue_id: venueId,
-        venue_name: venue?.name || '',
+        venue_name: venueDisplayBrand(venue, venueId).name,
+        venue_logo_url: venueDisplayBrand(venue, venueId).logo_url,
+        venue_custom_logo_url: venueLogoUrl(roomSettings?.desk_customization?.logoUrl),
         active_tournament: activeTournament,
         upcoming_tournaments: upcomingTournaments,
         server_now_ms: Date.now(),

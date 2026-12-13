@@ -10,6 +10,8 @@ import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
  * Also: expires overdue remote arrival holds (src/lib/commander/remoteHold) on each call.
  */
 import { expireSeatCalls } from '../../../src/lib/commander/waitlistTimeout';
+import { cashWaitlistProjection } from '../../../src/lib/commander/cashWaitlist';
+import { readCashWaitlistContext, cashGameAdmission } from '../../../src/lib/commander/cashWaitlistAdmission';
 import { hasPublicWaitlist, mobileGameKey, mobileWaitlistAccess } from '../../../src/lib/commander/publicWaitlistAccess';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { captureException } from '../../../src/lib/commander/errorMonitoring';
@@ -207,9 +209,9 @@ export default async function handler(req, res) {
           await expireSeatCalls(getSupabase(), venue_id, { playerId: user.id });
 
           // Fetch existing active waitlist rows for this player at this venue once
-          const { data: existingRows, error: existingErr } = await getSupabase()
+          const { data: existingRaw, error: existingErr } = await getSupabase()
               .from('commander_waitlist')
-              .select('id, game_type, stakes')
+              .select('id, game_id, game_type, stakes')
               .eq('venue_id', venue_id)
               .eq('player_id', user.id)
               .in('status', ['waiting', 'called']);
@@ -221,6 +223,9 @@ export default async function handler(req, res) {
                   error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Waitlist Status' }
               });
           }
+
+          const cashContext = await readCashWaitlistContext(getSupabase(),venue_id);
+          const existingRows = cashWaitlistProjection({...cashContext,waitlist:existingRaw || []}).waitlist;
 
           // The room's "Max Waitlist Size" setting (wave-2 QA D-8).
           const alreadyListed = new Set((existingRows || []).map(mobileGameKey));
@@ -272,16 +277,9 @@ export default async function handler(req, res) {
                   await venueMinutesPerPosition(getSupabase(), venue_id, { gameType: game_type })
               );
 
-              const { data: venueGames, error: gamesErr } = await getSupabase()
-                  .from('commander_games')
-                  .select('id, stakes')
-                  .eq('venue_id', venue_id)
-                  .ilike('game_type', game_type)
-                  .in('status', ['waiting', 'running'])
-                  .order('created_at', { ascending: true });
-              if (gamesErr) console.warn('Public waitlist active game lookup warning:', gamesErr?.message || gamesErr);
-
-              const activeGame = (venueGames || []).find(g => normalizeStakes(g.stakes) === normTargetStakes) || null;
+              const admission = cashGameAdmission(cashContext,game_type,stakes);
+              if(!admission.allowed) { failedGames.push({game_type,stakes,error:'Cash Game Is No Longer Available'});continue; }
+              const activeGame = admission.activeGame;
 
               const { data: insertedEntry, error: insertError } = await getSupabase()
                   .from('commander_waitlist')

@@ -212,6 +212,46 @@ function profileBirthSubtitle(profile) {
   return 'Birthdate Not On File';
 }
 
+function accountLinkSummaryText(accountLink) {
+  if (!accountLink) return 'Invite Created';
+  if (accountLink.status === 'linked_existing') {
+    if (accountLink.email_sent && accountLink.sms_sent) return 'Existing Account Linked & Notified (Email & SMS)';
+    if (accountLink.sms_sent && !accountLink.email_sent) return 'Existing Account Linked & Texted';
+    return 'Existing Account Linked & Club Added';
+  }
+  if (accountLink.email_sent && accountLink.sms_sent) return 'Signup & Profile Photo Link Sent (Email & SMS)';
+  if (accountLink.email_sent) return 'Signup & Profile Photo Link Emailed';
+  if (accountLink.sms_sent) return 'Signup & Profile Photo Link Texted';
+  if (accountLink.status === 'invite_failed') return 'Invite Could Not Be Created';
+  return 'Invite Created (Pending Delivery)';
+}
+
+function accountLinkSmsNote(accountLink) {
+  if (!accountLink || accountLink.sms_sent) return null;
+  if (accountLink.sms_suppressed || accountLink.sms_reason === 'sms_suppressed') {
+    return 'SMS Skipped: Carrier Refused This Number';
+  }
+  if (accountLink.sms_reason === 'sms_opted_out') {
+    return 'SMS Skipped: Number Opted Out';
+  }
+  if (accountLink.sms_reason === 'sms_rate_limited') {
+    return 'SMS Skipped: Rate Limit Reached';
+  }
+  if (accountLink.sms_reason === 'destination_blocked' || accountLink.sms_reason === 'invalid_phone') {
+    return 'SMS Skipped: Unsupported Phone Number';
+  }
+  if (accountLink.sms_reason === 'sms_unconfigured') {
+    return 'SMS Unavailable On This Server';
+  }
+  if (accountLink.sms_reason === 'skipped_by_staff') {
+    return 'SMS Invite Disabled By Staff';
+  }
+  if (accountLink.sms_reason === 'sms_send_failed' || accountLink.sms_reason === 'sms_network_error') {
+    return 'SMS Delivery Failed';
+  }
+  return null;
+}
+
 const EMPTY_FORM = {
   first_name: '',
   last_name: '',
@@ -310,7 +350,10 @@ export default function AddMemberModal({
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [amountCollected, setAmountCollected] = useState('');
   const [staffPin, setStaffPin] = useState('');
+  const [sendSmsInvite, setSendSmsInvite] = useState(true);
   const [enrollmentComplete, setEnrollmentComplete] = useState(null);
+  const [resendingInvite, setResendingInvite] = useState(false);
+  const [resendNotice, setResendNotice] = useState(null);
   const [reprinting, setReprinting] = useState('');
   const [printError, setPrintError] = useState('');
   const [retryingIdUpload, setRetryingIdUpload] = useState(false);
@@ -1009,7 +1052,10 @@ export default function AddMemberModal({
     setPaymentMethod('cash');
     setAmountCollected('');
     setStaffPin('');
+    setSendSmsInvite(true);
     setEnrollmentComplete(null);
+    setResendingInvite(false);
+    setResendNotice(null);
     setReprinting('');
     setPrintError('');
     setRetryingIdUpload(false);
@@ -1111,6 +1157,7 @@ export default function AddMemberModal({
     setError('');
     setPrintError('');
     setIdUploadRetrySuccess(false);
+    setResendNotice(null);
 
     try {
       const fingerprint = [
@@ -1156,6 +1203,7 @@ export default function AddMemberModal({
           amount_collected: parsedCollected,
           staff_pin: cleanPin,
           operation_id: requestId.current,
+          send_sms: sendSmsInvite,
         }),
       });
 
@@ -1356,6 +1404,72 @@ export default function AddMemberModal({
     }
   };
 
+  const handleResendInvite = async () => {
+    if (!enrollmentComplete?.member?.id || resendingInvite) return;
+    setResendingInvite(true);
+    setResendNotice(null);
+    try {
+      const res = await commanderFetch(
+        `/api/commander/members/${encodeURIComponent(enrollmentComplete.member.id)}/resend-invite`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ send_sms: sendSmsInvite }),
+        },
+      );
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setResendNotice({
+          tone: 'error',
+          text: extractError(json, 'Could Not Resend Smarter.Poker Invite'),
+        });
+        return;
+      }
+      const data = apiData(json);
+      const nextStatus = data.mode === 'linked_existing'
+        ? 'linked_existing'
+        : ((data.email_sent || data.sms_sent) ? 'invite_sent' : 'invite_created');
+      const nextAccountLink = {
+        ...(enrollmentComplete.accountLink || {}),
+        status: nextStatus,
+        email_sent: Boolean(data.email_sent),
+        reason: data.email_reason || null,
+        sms_sent: Boolean(data.sms_sent),
+        sms_reason: data.sms_reason || null,
+        sms_suppressed: Boolean(data.sms_suppressed),
+        ...(data.invite_expires_at ? { invite_expires_at: data.invite_expires_at } : {}),
+        ...(data.club_connected !== undefined ? { club_connected: Boolean(data.club_connected) } : {}),
+      };
+      const updatedMember = data.member
+        ? { ...enrollmentComplete.member, ...data.member }
+        : enrollmentComplete.member;
+      setEnrollmentComplete((prev) => (prev ? {
+        ...prev,
+        member: updatedMember,
+        accountLink: nextAccountLink,
+      } : prev));
+      if (data.member) {
+        onMemberSynced?.(updatedMember);
+        broadcastChange('members');
+      }
+      setResendNotice({
+        tone: (data.email_sent || data.sms_sent || data.mode === 'linked_existing') ? 'ok' : 'error',
+        text: data.mode === 'linked_existing'
+          ? 'Existing Account Linked & Club Added'
+          : (data.email_sent || data.sms_sent)
+            ? accountLinkSummaryText(nextAccountLink)
+            : 'Invite Token Refreshed, Delivery Unavailable Right Now.',
+      });
+    } catch {
+      setResendNotice({
+        tone: 'error',
+        text: 'Network Error While Resending Smarter.Poker Invite',
+      });
+    } finally {
+      setResendingInvite(false);
+    }
+  };
+
   const idImagesStatus = idImagesAttached.front && idImagesAttached.back
     ? 'Front & Back'
     : idImagesAttached.front
@@ -1486,18 +1600,44 @@ export default function AddMemberModal({
                     {enrollmentComplete.printOutcome?.qrStickerPrinted ? 'Auto-Printed' : 'Ready To Print'}
                   </span>
                 </div>
-                <div className="flex items-center justify-between text-[#F2F7FF] pt-1 border-t border-[#445E77]/50">
-                  <span className="flex items-center gap-1.5 font-semibold">
-                    <Link2 className="w-4 h-4 text-[#F2F7FF]" />
-                    Smarter.Poker Account
-                  </span>
-                  <span className="text-[#BDD0E2] text-right">
-                    {enrollmentComplete.accountLink?.status === 'linked_existing'
-                      ? 'Existing Account Linked & Club Added'
-                      : enrollmentComplete.accountLink?.email_sent
-                        ? 'Signup & Profile Photo Link Emailed'
-                        : 'Invite Created'}
-                  </span>
+                <div className="space-y-1.5 pt-1 border-t border-[#445E77]/50">
+                  <div className="flex items-center justify-between gap-2 text-[#F2F7FF]">
+                    <span className="flex items-center gap-1.5 font-semibold">
+                      <Link2 className="w-4 h-4 text-[#F2F7FF]" />
+                      Smarter.Poker Account
+                    </span>
+                    <span className="text-[#BDD0E2] text-right">
+                      {accountLinkSummaryText(enrollmentComplete.accountLink)}
+                    </span>
+                  </div>
+                  {accountLinkSmsNote(enrollmentComplete.accountLink) && (
+                    <p className="text-[11px] text-[#9FB3C8] text-right">
+                      {accountLinkSmsNote(enrollmentComplete.accountLink)}
+                    </p>
+                  )}
+                  {(enrollmentComplete.accountLink?.status === 'invite_created' || enrollmentComplete.accountLink?.status === 'invite_failed') && (
+                    <div className="pt-1">
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
+                        disabled={resendingInvite}
+                        onClick={handleResendInvite}
+                        data-testid="resend-invite-button"
+                        className="w-full min-h-[38px] justify-center text-xs"
+                      >
+                        {resendingInvite ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                        {resendingInvite ? 'Sending Invite...' : 'Resend Smarter.Poker Invite'}
+                      </SatinButton>
+                    </div>
+                  )}
+                  {resendNotice && (
+                    <p
+                      role={resendNotice.tone === 'error' ? 'alert' : 'status'}
+                      className={`text-[11px] text-right ${resendNotice.tone === 'error' ? 'text-[#FCA5A5]' : 'text-[#BDD0E2]'}`}
+                    >
+                      {resendNotice.text}
+                    </p>
+                  )}
                 </div>
               </SatinPanel>
 
@@ -2137,6 +2277,16 @@ export default function AddMemberModal({
                           : 'Complete Phone Number Is Required To Continue.'}
                       </p>
                     )}
+                    <label className="mt-2 inline-flex items-center gap-2 text-xs text-[#BDD0E2] cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={sendSmsInvite}
+                        onChange={(e) => setSendSmsInvite(e.target.checked)}
+                        data-testid="add-member-send-sms-toggle"
+                        className="w-4 h-4 rounded border-[#5A7590] bg-[#132A42] accent-[#1054AE]"
+                      />
+                      <span>Text Smarter.Poker Link To This Phone</span>
+                    </label>
                   </div>
 
                   <p className="text-sm text-[#BDD0E2] font-medium mt-4 flex items-center gap-1">
