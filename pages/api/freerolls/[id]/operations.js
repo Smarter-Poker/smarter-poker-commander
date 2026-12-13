@@ -19,9 +19,11 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import {
+  checkPlayerSelfExclusion,
   getExcludedPlayerIdsForVenue,
   EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
 } from '../../../../src/lib/commander/selfExclusionGuard';
+import { verifyVenueOwnedFreerollRefs } from '../../../../src/lib/commander/freerollSecurity';
 import { logAction } from '../../../../src/lib/commander/audit';
 import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { businessDateKey, isDateKey } from '../../../../src/lib/commander/businessDate';
@@ -38,6 +40,7 @@ import {
 } from '../../../../src/lib/commander/freerollOperations';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const W2G_WRITE_ROLES = ['owner', 'manager', 'admin', 'gm'];
 
 const REDEEM_ERRORS = {
   not_found: [404, 'NOT_FOUND', 'Qualification Not Found'],
@@ -95,26 +98,13 @@ async function loadAllQualificationsWithAttendance(supabase, freerollId) {
   return rows;
 }
 
-async function insertNotificationsWithFallback(supabase, notifications) {
+async function insertNotifications(supabase, notifications) {
   if (!notifications.length) return 0;
   const chunkSize = 200;
   let inserted = 0;
   for (let i = 0; i < notifications.length; i += chunkSize) {
     const chunk = notifications.slice(i, i + chunkSize);
-    let { error } = await supabase.from('commander_notifications').insert(chunk);
-    if (error && String(error.code || '') === '23514') {
-      // Live commander_notifications_notification_type_check accepts 'promotion' / 'custom';
-      // preserve requested_type in metadata if DB check constraint rejects specific subtypes.
-      const fallbackChunk = chunk.map((n) => ({
-        ...n,
-        notification_type: 'promotion',
-        metadata: {
-          ...(n.metadata || {}),
-          requested_type: n.notification_type,
-        },
-      }));
-      ({ error } = await supabase.from('commander_notifications').insert(fallbackChunk));
-    }
+    const { error } = await supabase.from('commander_notifications').insert(chunk);
     if (error) throw error;
     inserted += chunk.length;
   }
@@ -304,7 +294,7 @@ async function handleSendRsvpBlast(req, res, supabase, freeroll, guard) {
     notifications.push({
       venue_id: freeroll.venue_id,
       player_id: q.player_id,
-      notification_type: 'freeroll_rsvp',
+      notification_type: 'promotion',
       channel: 'in_app',
       title: `RSVP Required: ${freeroll.name}`,
       message:
@@ -314,6 +304,7 @@ async function handleSendRsvpBlast(req, res, supabase, freeroll, guard) {
       sent_at: nowIso,
       metadata: {
         kind: 'freeroll_rsvp',
+        requested_type: 'freeroll_rsvp',
         freeroll_id: freeroll.id,
         qualification_id: q.id,
         freeroll_name: freeroll.name,
@@ -321,7 +312,7 @@ async function handleSendRsvpBlast(req, res, supabase, freeroll, guard) {
     });
   }
 
-  const sentCount = await insertNotificationsWithFallback(supabase, notifications);
+  const sentCount = await insertNotifications(supabase, notifications);
 
   const { error: updErr } = await supabase
     .from('commander_freerolls')
@@ -408,7 +399,7 @@ async function handleSendBubbleNudges(req, res, supabase, freeroll, guard) {
     notifications.push({
       venue_id: freeroll.venue_id,
       player_id: q.player_id,
-      notification_type: 'freeroll_bubble_nudge',
+      notification_type: 'promotion',
       channel: 'in_app',
       title: `Almost Qualified: ${freeroll.name}`,
       message: `You Are Only ${remainingText} Away From Qualifying For ${freeroll.name}!`,
@@ -416,6 +407,7 @@ async function handleSendBubbleNudges(req, res, supabase, freeroll, guard) {
       sent_at: nowIso,
       metadata: {
         kind: 'freeroll_bubble_nudge',
+        requested_type: 'freeroll_bubble_nudge',
         freeroll_id: freeroll.id,
         qualification_id: q.id,
         remaining: remainingText,
@@ -423,7 +415,7 @@ async function handleSendBubbleNudges(req, res, supabase, freeroll, guard) {
     });
   }
 
-  const sentCount = await insertNotificationsWithFallback(supabase, notifications);
+  const sentCount = await insertNotifications(supabase, notifications);
 
   await safeAudit('freeroll_bubble_nudges', {
     venueId: freeroll.venue_id,
@@ -494,7 +486,7 @@ async function handleReleaseUnclaimed(req, res, supabase, freeroll, guard) {
       promoteNotifs.push({
         venue_id: freeroll.venue_id,
         player_id: alt.player_id,
-        notification_type: 'freeroll_alternate_promoted',
+        notification_type: 'promotion',
         channel: 'in_app',
         title: `Seat Promoted: ${freeroll.name}`,
         message: `An Unclaimed Seat Opened Up In ${freeroll.name} - You Have Been Promoted From Alternate To Active Seat!`,
@@ -502,6 +494,7 @@ async function handleReleaseUnclaimed(req, res, supabase, freeroll, guard) {
         sent_at: nowIso,
         metadata: {
           kind: 'freeroll_alternate_promoted',
+          requested_type: 'freeroll_alternate_promoted',
           freeroll_id: freeroll.id,
           qualification_id: alt.id,
         },
@@ -510,7 +503,7 @@ async function handleReleaseUnclaimed(req, res, supabase, freeroll, guard) {
   }
 
   if (promoteNotifs.length > 0) {
-    await insertNotificationsWithFallback(supabase, promoteNotifs);
+    await insertNotifications(supabase, promoteNotifs);
   }
 
   await safeAudit('freeroll_release_unclaimed', {
@@ -550,8 +543,41 @@ async function handleRedeemOrRefund(req, res, supabase, freeroll, guard, action)
         ? Number(settings.points_redemption_cost) || 0
         : 0;
 
-  if (!Number.isInteger(rawCost) || rawCost < 0 || rawCost > 10000000) {
-    return sendError(res, 400, 'INVALID_COST', 'Point Cost Must Be An Integer Between 0 And 10,000,000');
+  const minCost = mode === 'redeem' ? 1 : 0;
+  if (!Number.isInteger(rawCost) || rawCost < minCost || rawCost > 10000000) {
+    return sendError(
+      res,
+      400,
+      'INVALID_COST',
+      mode === 'redeem'
+        ? 'Point Cost Must Be A Positive Integer Between 1 And 10,000,000'
+        : 'Point Cost Must Be An Integer Between 0 And 10,000,000'
+    );
+  }
+
+  if (mode === 'redeem') {
+    const { data: qualLookup, error: lookupErr } = await supabase
+      .from('commander_freeroll_qualifications')
+      .select('id, player_id')
+      .eq('id', qualification_id)
+      .eq('freeroll_id', freeroll.id)
+      .maybeSingle();
+    if (lookupErr) throw lookupErr;
+    if (!qualLookup) {
+      return sendError(res, 404, 'NOT_FOUND', 'Qualification Not Found');
+    }
+    if (qualLookup.player_id) {
+      const verdict = await checkPlayerSelfExclusion(supabase, {
+        playerId: qualLookup.player_id,
+        venueId: freeroll.venue_id,
+      });
+      if (verdict?.unavailable) {
+        return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', EXCLUSION_CHECK_UNAVAILABLE_MESSAGE);
+      }
+      if (verdict?.excluded) {
+        return sendError(res, 403, 'SELF_EXCLUDED', 'Player Is Self-Excluded Or Banned From This Venue');
+      }
+    }
   }
 
   const { data: rpcStatus, error: rpcErr } = await supabase.rpc('commander_freeroll_redeem_points', {
@@ -628,12 +654,26 @@ async function handleRolloverNext(req, res, supabase, freeroll, guard) {
   if (createErr) throw createErr;
 
   let rolloverSeededCount = 0;
+  let excludedBlockedCount = 0;
   if (created?.id && settings.hour_rollover?.enabled) {
+    let excludedSet;
+    try {
+      const excludedIds = await getExcludedPlayerIdsForVenue(supabase, freeroll.venue_id);
+      excludedSet = new Set(excludedIds.map((id) => String(id)));
+    } catch (exErr) {
+      console.warn('[freerolls/operations] rollover self-exclusion lookup unavailable:', exErr?.message || exErr);
+      return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', EXCLUSION_CHECK_UNAVAILABLE_MESSAGE);
+    }
+
     const sourceQuals = await loadAllQualificationsWithAttendance(supabase, freeroll.id);
     const nowIso = new Date().toISOString();
     const rolloverRows = [];
 
     for (const q of sourceQuals) {
+      if (q.player_id && excludedSet.has(String(q.player_id))) {
+        excludedBlockedCount += 1;
+        continue;
+      }
       const rolledHours = computeRolloverHours(
         q.hours_logged,
         freeroll.qualification_threshold,
@@ -681,6 +721,7 @@ async function handleRolloverNext(req, res, supabase, freeroll, guard) {
       source_freeroll_id: freeroll.id,
       new_freeroll_id: created?.id || null,
       rollover_seeded_count: rolloverSeededCount,
+      excluded_blocked_count: excludedBlockedCount,
     },
     req,
   });
@@ -690,11 +731,14 @@ async function handleRolloverNext(req, res, supabase, freeroll, guard) {
     data: {
       freeroll: created ? { ...created, settings: normalizeFreerollSettings(created.settings) } : null,
       rollover_seeded_count: rolloverSeededCount,
+      excluded_blocked_count: excludedBlockedCount,
     },
   });
 }
 
 async function handleRecordTaxEvent(req, res, supabase, freeroll, guard) {
+  if (denyUnlessRole(res, guard, W2G_WRITE_ROLES, 'Recording Promotional Tax Events')) return;
+
   const { player_id, gross_amount, event_date, notes } = req.body || {};
   const gross = Number(gross_amount);
   if (!Number.isFinite(gross) || gross <= 0 || gross > 10000000) {
@@ -709,13 +753,22 @@ async function handleRecordTaxEvent(req, res, supabase, freeroll, guard) {
     return sendError(res, 400, 'VALIDATION_ERROR', 'Notes Must Be 500 Characters Or Fewer');
   }
 
+  const settings = normalizeFreerollSettings(freeroll.settings);
+  if (settings.linked_tournament_id) {
+    const refError = await verifyVenueOwnedFreerollRefs(supabase, freeroll.venue_id, {
+      linkedTournamentId: settings.linked_tournament_id,
+    });
+    if (refError) {
+      return sendError(res, refError.status, refError.code, refError.message);
+    }
+  }
+
   const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, freeroll.venue_id);
   const safeDate =
     event_date && isDateKey(String(event_date))
       ? String(event_date)
       : businessDateKey(new Date(), timeZone, rolloverHour);
 
-  const settings = normalizeFreerollSettings(freeroll.settings);
   const roundedGross = Math.round((gross + Number.EPSILON) * 100) / 100;
   const withholdingRequired = roundedGross >= 5000;
   const safeNotes = notes

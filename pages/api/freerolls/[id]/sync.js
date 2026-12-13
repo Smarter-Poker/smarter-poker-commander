@@ -34,6 +34,7 @@ import {
   detectAntiStallingFlag,
   computeConsolationTickets,
 } from '../../../../src/lib/commander/freerollOperations';
+import { verifySameOperatorSisterVenues } from '../../../../src/lib/commander/freerollSecurity';
 import { PLAYER_STATS_COLUMNS } from '../../../../src/lib/commander/rewardPointsRetirement';
 
 let _supabase = null;
@@ -51,19 +52,6 @@ function sendError(res, status, code, message) {
     success: false,
     error: { code, message },
   });
-}
-
-function resolveTargetVenueIds(primaryVenueId, settings) {
-  const baseId = parseInt(primaryVenueId, 10);
-  const ids = new Set(Number.isInteger(baseId) && baseId > 0 ? [baseId] : []);
-  if (settings.sister_venues?.enabled && Array.isArray(settings.sister_venues.venue_ids)) {
-    for (const raw of settings.sister_venues.venue_ids) {
-      const n = parseInt(raw, 10);
-      if (Number.isInteger(n) && n > 0) ids.add(n);
-      if (ids.size >= 20) break;
-    }
-  }
-  return Array.from(ids);
 }
 
 function sessionDurationMinutes(session) {
@@ -133,26 +121,46 @@ export default async function handler(req, res) {
 
     const settings = normalizeFreerollSettings(freeroll.settings);
     const venueId = freeroll.venue_id;
-    const targetVenueIds = resolveTargetVenueIds(venueId, settings);
+    const rawSisterIds =
+      settings.sister_venues?.enabled && Array.isArray(settings.sister_venues.venue_ids)
+        ? settings.sister_venues.venue_ids
+        : [];
+    let targetVenueIds = [parseInt(venueId, 10)];
+    if (rawSisterIds.length > 0) {
+      try {
+        const { authorized } = await verifySameOperatorSisterVenues(supabase, venueId, rawSisterIds);
+        targetVenueIds = Array.from(new Set([parseInt(venueId, 10), ...authorized]));
+      } catch (sisErr) {
+        console.warn('[freerolls/sync] sister venue ownership check unavailable:', sisErr?.message || sisErr);
+        return sendError(
+          res,
+          503,
+          'OPERATOR_CHECK_UNAVAILABLE',
+          'Sister Venue Ownership Verification Temporarily Unavailable'
+        );
+      }
+    }
     const qType = freeroll.qualification_type || 'cash_hours';
 
-    // Fail-closed self-exclusion lookup before syncing any player into the freeroll.
+    // Fail-closed self-exclusion lookup across primary + verified sister venues before syncing.
     let excludedSet;
     try {
-      const excludedIds = await getExcludedPlayerIdsForVenue(supabase, venueId);
-      excludedSet = new Set(excludedIds.map((id) => String(id)));
+      const excludedLists = await Promise.all(
+        targetVenueIds.map((vid) => getExcludedPlayerIdsForVenue(supabase, vid))
+      );
+      excludedSet = new Set(excludedLists.flat().map((id) => String(id)));
     } catch (exErr) {
       console.warn('[freerolls/sync] self-exclusion lookup unavailable:', exErr?.message || exErr);
       return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', EXCLUSION_CHECK_UNAVAILABLE_MESSAGE);
     }
 
-    // Load existing qualifications so manually approved staff entries are never lost.
+    // Load existing qualifications so manual entries, paid/awarded bonus chips, and active point redemptions are preserved.
     const existingByPlayer = new Map();
     const existingPageSize = 500;
     for (let from = 0; ; from += existingPageSize) {
       const { data: existingRows, error: exErr } = await supabase
         .from('commander_freeroll_qualifications')
-        .select('id, player_id, manually_added, is_qualified')
+        .select('id, player_id, manually_added, is_qualified, qualified_at, bonus_chips, dealer_addon_paid, early_bird_awarded, points_redeemed, points_refunded')
         .eq('freeroll_id', freerollId)
         .range(from, from + existingPageSize - 1);
       if (exErr) throw exErr;
@@ -520,8 +528,19 @@ export default async function handler(req, res) {
         is_qualified: preserveManual ? existing.is_qualified : c.is_qualified,
       });
 
+      const hasActiveRedemption =
+        Boolean(existing) &&
+        Number(existing.points_redeemed) > 0 &&
+        !existing.points_refunded;
+      const effectiveQualified = Boolean(evalResult.isQualified || hasActiveRedemption);
+      const existingBonusChips = Math.max(0, Number(existing?.bonus_chips) || 0);
+      const preservedBonusChips = Math.max(existingBonusChips, Number(evalResult.bonusChips) || 0);
+      const netPointsEarned = hasActiveRedemption
+        ? Math.max(0, (Number(c.points_earned) || 0) - Number(existing.points_redeemed))
+        : Number(c.points_earned) || 0;
+
       let isAlternate = false;
-      if (evalResult.isQualified) {
+      if (effectiveQualified) {
         if (qualifiedSlots >= maxSeats) {
           isAlternate = Boolean(settings.registration_rules?.alternates_allowed);
         }
@@ -529,7 +548,7 @@ export default async function handler(req, res) {
       }
 
       const raffleTickets =
-        !evalResult.isQualified && settings.consolation_drawing?.enabled
+        !effectiveQualified && settings.consolation_drawing?.enabled
           ? computeConsolationTickets(c.hours_logged, freeroll.qualification_threshold, settings.consolation_drawing)
           : 0;
 
@@ -538,15 +557,15 @@ export default async function handler(req, res) {
         player_id: c.player_id,
         player_name: c.player_name,
         hours_logged: c.hours_logged || 0,
-        points_earned: c.points_earned || 0,
+        points_earned: netPointsEarned,
         custom_value: c.custom_value || null,
         tier_label: evalResult.tierLabel || null,
         starting_chips: evalResult.startingChips || 0,
-        bonus_chips: evalResult.bonusChips || 0,
+        bonus_chips: preservedBonusChips,
         is_alternate: isAlternate,
         seat_priority: rank,
-        is_qualified: evalResult.isQualified,
-        qualified_at: evalResult.isQualified ? nowIso : null,
+        is_qualified: effectiveQualified,
+        qualified_at: effectiveQualified ? (existing?.qualified_at || nowIso) : null,
         manually_added: preserveManual,
         raffle_tickets: raffleTickets,
         audit_flag: c.audit_flag || null,

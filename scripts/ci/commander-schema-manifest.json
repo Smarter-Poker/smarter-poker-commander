@@ -2868,6 +2868,17 @@
       ],
       "sourceMigration": "20261212160626_commander_floor_wave3_atomic_rpcs.sql"
     },
+    "commander_freeroll_award_bonus": {
+      "params": [
+        "p_amount",
+        "p_chips",
+        "p_freeroll_id",
+        "p_kind",
+        "p_qualification_id",
+        "p_venue_id"
+      ],
+      "sourceMigration": "20261213220000_commander_freerolls_phase2_atomic_rpcs.sql"
+    },
     "commander_freeroll_mark_attendance": {
       "params": [
         "p_action",
@@ -2885,7 +2896,17 @@
         "p_qualification_id",
         "p_venue_id"
       ],
-      "sourceMigration": "20261213210000_commander_freerolls_phase2_suite.sql"
+      "sourceMigration": "20261213220000_commander_freerolls_phase2_atomic_rpcs.sql"
+    },
+    "commander_freeroll_seed_entry": {
+      "params": [
+        "p_default_chips",
+        "p_freeroll_id",
+        "p_qualification_id",
+        "p_tournament_id",
+        "p_venue_id"
+      ],
+      "sourceMigration": "20261213220000_commander_freerolls_phase2_atomic_rpcs.sql"
     },
     "commander_member_cashier_history": {
       "params": [
@@ -3423,5 +3444,5 @@
       ]
     }
   },
-  "rpcCount": 90
+  "rpcCount": 92
 }

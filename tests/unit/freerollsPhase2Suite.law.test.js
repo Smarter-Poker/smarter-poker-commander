@@ -244,20 +244,44 @@ describe('Commander Free Rolls Phase 2 — Security & Wiring Contracts', () => {
     }
   });
 
-  it('wires atomic CAS checks, idempotent seeding, and atomic point redemption RPC', () => {
+  it('wires atomic FOR UPDATE RPCs, sister-venue ownership verification, role guards, and safe logo URL checks', () => {
     const qualSrc = read('pages/api/freerolls/[id]/qualifications.js');
-    expect(qualSrc).toContain(".eq('dealer_addon_paid', false)");
-    expect(qualSrc).toContain(".eq('early_bird_awarded', false)");
+    expect(qualSrc).toContain("rpc('commander_freeroll_award_bonus'");
+    expect(qualSrc).toContain('getUser(req, res)');
 
     const seedSrc = read('pages/api/freerolls/[id]/seed-tournament.js');
-    expect(seedSrc).toContain('seeded_entry_id');
-    expect(seedSrc).toContain('existingSeededQualIds');
+    expect(seedSrc).toContain("rpc('commander_freeroll_seed_entry'");
+    expect(seedSrc).not.toContain("registration_method: 'freeroll_qualifier'");
+
+    const syncSrc = read('pages/api/freerolls/[id]/sync.js');
+    expect(syncSrc).toContain('verifySameOperatorSisterVenues');
+    expect(syncSrc).toContain('points_redeemed');
+    expect(syncSrc).toContain('preservedBonusChips');
 
     const opsSrc = read('pages/api/freerolls/[id]/operations.js');
     expect(opsSrc).toContain("rpc('commander_freeroll_redeem_points'");
+    expect(opsSrc).toContain('W2G_WRITE_ROLES');
+    expect(opsSrc).toContain('verifyVenueOwnedFreerollRefs');
+    expect(opsSrc).toContain('checkPlayerSelfExclusion');
+    expect(opsSrc).toContain("notification_type: 'promotion'");
     expect(opsSrc).toContain('commander_tax_events');
     expect(opsSrc).toContain('businessDateKey');
     expect(opsSrc).not.toContain('.toISOString().slice(');
+
+    const mySrc = read('pages/api/freerolls/my.js');
+    expect(mySrc).toContain('KIOSK_FREEROLL_WRITE_ROLES');
+    expect(mySrc).toContain("rpc('commander_freeroll_award_bonus'");
+
+    const pubSrc = read('pages/api/freerolls/public.js');
+    expect(pubSrc).toContain('canReadPrivateForVenue');
+    expect(pubSrc).toContain('sanitizeSafeLogoUrl');
+
+    const rpcSql = read('supabase/migrations/20261213220000_commander_freerolls_phase2_atomic_rpcs.sql');
+    expect(rpcSql.startsWith('-- @live-proof:')).toBe(true);
+    expect(rpcSql).toContain('commander_freeroll_award_bonus');
+    expect(rpcSql).toContain('commander_freeroll_seed_entry');
+    expect(rpcSql).toContain('commander_freeroll_redeem_points');
+    expect(rpcSql).toContain('FOR UPDATE');
   });
 
   it('masks player names on public/TV wallboard and exposes zero PII', () => {

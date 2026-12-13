@@ -479,7 +479,6 @@ describe('Wave J.4 — Repo-Wide API Security, Rate-Limit, Cache-Control & Dead-
     'pages/api/ai/wait-time/[venueId].js',
     'pages/api/desktop-release.js',
     'pages/api/download.js',
-    'pages/api/freerolls/public.js',
     'pages/api/games/live.js',
     'pages/api/leaderboards/active.js',
     'pages/api/leads.js',

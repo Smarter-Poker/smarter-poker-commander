@@ -7,6 +7,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { verifyStaffSession, getUser } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -19,9 +20,11 @@ import {
   normalizeFreerollSettings,
   evaluateQualification,
 } from '../../../src/lib/commander/freerollTemplates';
+import { sanitizeSafeLogoUrl } from '../../../src/lib/commander/freerollSecurity';
 import { QUALIFICATION_COLUMNS } from '../../../src/lib/commander/rewardPointsRetirement';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const KIOSK_FREEROLL_WRITE_ROLES = [...SUPERVISOR_ROLES, 'gm', 'brush', 'desk'];
 
 const ATTENDANCE_ERRORS = {
   not_found: [404, 'NOT_FOUND', 'Qualification Not Found'],
@@ -269,7 +272,7 @@ async function handleGetMyFreerolls(req, res, supabase, { playerId, staff }) {
       ? {
           enabled: true,
           name: settings.sponsor.name,
-          logo_url: settings.sponsor.logo_url || '',
+          logo_url: sanitizeSafeLogoUrl(settings.sponsor.logo_url),
           tagline: settings.sponsor.tagline || '',
         }
       : null;
@@ -334,6 +337,10 @@ async function handleGetMyFreerolls(req, res, supabase, { playerId, staff }) {
 }
 
 async function handlePostMyAction(req, res, supabase, { playerId, staff }) {
+  if (staff) {
+    if (denyUnlessRole(res, staff, KIOSK_FREEROLL_WRITE_ROLES, 'Updating Player Freeroll Check-In Or RSVP')) return;
+  }
+
   const { action, freeroll_id, rsvp_status } = req.body || {};
 
   if (action !== 'rsvp' && action !== 'kiosk_check_in') {
@@ -436,25 +443,33 @@ async function handlePostMyAction(req, res, supabase, { playerId, staff }) {
   let awardedEarlyBird = false;
 
   if (!qual.early_bird_awarded && earlyBirdChips > 0 && isWithinEarlyBirdWindow(freeroll, settings)) {
-    const { data: ebUpdated, error: ebErr } = await supabase
-      .from('commander_freeroll_qualifications')
-      .update({
-        early_bird_awarded: true,
-        bonus_chips: (Number(qual.bonus_chips) || 0) + earlyBirdChips,
-        updated_at: nowIso,
-      })
-      .eq('id', qual.id)
-      .eq('freeroll_id', freeroll.id)
-      .eq('early_bird_awarded', false)
-      .select('id')
-      .maybeSingle();
+    const { data: ebStatus, error: ebErr } = await supabase.rpc('commander_freeroll_award_bonus', {
+      p_venue_id: freeroll.venue_id,
+      p_freeroll_id: freeroll.id,
+      p_qualification_id: qual.id,
+      p_kind: 'early_bird',
+      p_chips: earlyBirdChips,
+      p_amount: 0,
+    });
     if (ebErr) throw ebErr;
-    if (ebUpdated) awardedEarlyBird = true;
+    if (ebStatus === 'ok') awardedEarlyBird = true;
   }
 
-  const finalBonusChips = awardedEarlyBird
-    ? (Number(qual.bonus_chips) || 0) + earlyBirdChips
-    : Number(qual.bonus_chips) || 0;
+  let finalBonusChips = Number(qual.bonus_chips) || 0;
+  if (awardedEarlyBird) {
+    const { data: freshQual, error: freshErr } = await supabase
+      .from('commander_freeroll_qualifications')
+      .select('bonus_chips')
+      .eq('id', qual.id)
+      .eq('freeroll_id', freeroll.id)
+      .maybeSingle();
+    if (freshErr) throw freshErr;
+    if (freshQual && Number.isFinite(Number(freshQual.bonus_chips))) {
+      finalBonusChips = Number(freshQual.bonus_chips);
+    } else {
+      finalBonusChips += earlyBirdChips;
+    }
+  }
 
   return res.status(200).json({
     success: true,

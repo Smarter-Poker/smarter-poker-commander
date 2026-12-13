@@ -97,6 +97,21 @@ export default async function handler(req, res) {
       return sendError(res, 400, 'MISSING_ID', 'Freeroll ID Required');
     }
 
+    // Authenticate BEFORE loading commander_freerolls so GET never leaks a 404 vs 401 existence oracle.
+    let getCaller = null;
+    if (req.method === 'GET') {
+      const sessionResult = await verifyStaffSession(req);
+      if (sessionResult.staff) {
+        getCaller = { staff: sessionResult.staff, playerScope: null };
+      } else {
+        const player = await getUser(req, res);
+        if (!player) {
+          return sendError(res, 401, 'AUTH_REQUIRED', 'Authentication Required');
+        }
+        getCaller = { staff: null, playerScope: player.id };
+      }
+    }
+
     const { data: freerollRow, error: frErr } = await getSupabase()
       .from('commander_freerolls')
       .select('id, venue_id, qualification_type, qualification_threshold, settings, status')
@@ -112,7 +127,7 @@ export default async function handler(req, res) {
       if (denyCrossVenue(res, guard, freerollRow, 'Freeroll')) return;
     }
 
-    if (req.method === 'GET') return listQualifications(req, res, freerollId, freerollRow);
+    if (req.method === 'GET') return listQualifications(req, res, freerollId, freerollRow, getCaller);
     if (req.method === 'PATCH') return handlePatch(req, res, freerollId, freerollRow, guard);
     if (req.method === 'POST') return upsertQualification(req, res, freerollId, freerollRow, guard);
     if (req.method === 'DELETE') return removeQualification(req, res, freerollId, freerollRow, guard);
@@ -240,18 +255,16 @@ async function handleBulkEarlyBird(req, res, freerollId, freerollRow, guard) {
 
   let awardedCount = 0;
   for (const row of eligible) {
-    const { error: updErr } = await getSupabase()
-      .from('commander_freeroll_qualifications')
-      .update({
-        early_bird_awarded: true,
-        bonus_chips: (Number(row.bonus_chips) || 0) + earlyBirdChips,
-        updated_at: nowIso,
-      })
-      .eq('id', row.id)
-      .eq('freeroll_id', freerollId)
-      .eq('early_bird_awarded', false);
-    if (updErr) throw updErr;
-    awardedCount += 1;
+    const { data: rpcStatus, error: rpcErr } = await getSupabase().rpc('commander_freeroll_award_bonus', {
+      p_venue_id: freerollRow.venue_id,
+      p_freeroll_id: freerollId,
+      p_qualification_id: row.id,
+      p_kind: 'early_bird',
+      p_chips: earlyBirdChips,
+      p_amount: 0,
+    });
+    if (rpcErr) throw rpcErr;
+    if (rpcStatus === 'ok') awardedCount += 1;
   }
 
   await safeAudit('freeroll_bulk_early_bird', {
@@ -481,29 +494,39 @@ async function handlePatch(req, res, freerollId, freerollRow, guard) {
       return sendError(res, 400, 'VALIDATION_ERROR', 'Dealer Add-On Amount Is Out Of Range');
     }
     const addonChips = Math.max(0, Number(settings.bonus_chips?.dealer_addon_chips) || 0);
-    const nextBonus = (Number(existingQual.bonus_chips) || 0) + addonChips;
+    const roundedAmt = Math.round(rawAmt * 100) / 100;
 
-    const { data: updated, error: updErr } = await getSupabase()
-      .from('commander_freeroll_qualifications')
-      .update({
-        dealer_addon_paid: true,
-        dealer_addon_amount: Math.round(rawAmt * 100) / 100,
-        bonus_chips: nextBonus,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', qualification_id)
-      .eq('freeroll_id', freerollId)
-      .eq('dealer_addon_paid', false)
-      .select(QUALIFICATION_COLUMNS)
-      .maybeSingle();
-    if (updErr) throw updErr;
-    if (!updated) {
+    const { data: rpcStatus, error: rpcErr } = await getSupabase().rpc('commander_freeroll_award_bonus', {
+      p_venue_id: freerollRow.venue_id,
+      p_freeroll_id: freerollId,
+      p_qualification_id: qualification_id,
+      p_kind: 'dealer_addon',
+      p_chips: addonChips,
+      p_amount: roundedAmt,
+    });
+    if (rpcErr) throw rpcErr;
+
+    if (rpcStatus === 'already_awarded') {
       return res.status(200).json({
         success: true,
         already_paid: true,
         data: { qualification: existingQual, chips_added: 0 },
       });
     }
+    if (rpcStatus === 'unavailable') {
+      return sendError(res, 409, 'UNAVAILABLE', 'Freeroll Is Closed Or Cancelled');
+    }
+    if (rpcStatus !== 'ok') {
+      return sendError(res, 404, 'NOT_FOUND', 'Qualification Not Found');
+    }
+
+    const { data: updated, error: rereadErr } = await getSupabase()
+      .from('commander_freeroll_qualifications')
+      .select(QUALIFICATION_COLUMNS)
+      .eq('id', qualification_id)
+      .eq('freeroll_id', freerollId)
+      .maybeSingle();
+    if (rereadErr) throw rereadErr;
 
     await safeAudit('freeroll_dealer_addon', {
       venueId: freerollRow.venue_id,
@@ -513,7 +536,7 @@ async function handlePatch(req, res, freerollId, freerollRow, guard) {
       targetName: existingQual.player_name || existingQual.player_id || 'Qualifier',
       metadata: {
         freeroll_id: freerollId,
-        dealer_addon_amount: Math.round(rawAmt * 100) / 100,
+        dealer_addon_amount: roundedAmt,
         chips_added: addonChips,
       },
       req,
@@ -521,7 +544,7 @@ async function handlePatch(req, res, freerollId, freerollRow, guard) {
 
     return res.status(200).json({
       success: true,
-      data: { qualification: updated, chips_added: addonChips },
+      data: { qualification: updated || existingQual, chips_added: addonChips },
     });
   }
 
@@ -568,26 +591,37 @@ async function handlePatch(req, res, freerollId, freerollRow, guard) {
     }
 
     const earlyBirdChips = Math.max(0, Number(settings.bonus_chips?.early_bird_chips) || 0);
-    const { data: updated, error: updErr } = await getSupabase()
-      .from('commander_freeroll_qualifications')
-      .update({
-        early_bird_awarded: true,
-        bonus_chips: (Number(existingQual.bonus_chips) || 0) + earlyBirdChips,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', qualification_id)
-      .eq('freeroll_id', freerollId)
-      .eq('early_bird_awarded', false)
-      .select(QUALIFICATION_COLUMNS)
-      .maybeSingle();
-    if (updErr) throw updErr;
-    if (!updated) {
+    const { data: rpcStatus, error: rpcErr } = await getSupabase().rpc('commander_freeroll_award_bonus', {
+      p_venue_id: freerollRow.venue_id,
+      p_freeroll_id: freerollId,
+      p_qualification_id: qualification_id,
+      p_kind: 'early_bird',
+      p_chips: earlyBirdChips,
+      p_amount: 0,
+    });
+    if (rpcErr) throw rpcErr;
+
+    if (rpcStatus === 'already_awarded') {
       return res.status(200).json({
         success: true,
         already_awarded: true,
         data: { qualification: existingQual, chips_added: 0 },
       });
     }
+    if (rpcStatus === 'unavailable') {
+      return sendError(res, 409, 'UNAVAILABLE', 'Freeroll Is Closed Or Cancelled');
+    }
+    if (rpcStatus !== 'ok') {
+      return sendError(res, 404, 'NOT_FOUND', 'Qualification Not Found');
+    }
+
+    const { data: updated, error: rereadErr } = await getSupabase()
+      .from('commander_freeroll_qualifications')
+      .select(QUALIFICATION_COLUMNS)
+      .eq('id', qualification_id)
+      .eq('freeroll_id', freerollId)
+      .maybeSingle();
+    if (rereadErr) throw rereadErr;
 
     await safeAudit('freeroll_award_early_bird', {
       venueId: freerollRow.venue_id,
@@ -601,25 +635,20 @@ async function handlePatch(req, res, freerollId, freerollRow, guard) {
 
     return res.status(200).json({
       success: true,
-      data: { qualification: updated, chips_added: earlyBirdChips },
+      data: { qualification: updated || existingQual, chips_added: earlyBirdChips },
     });
   }
 
   return sendError(res, 400, 'INVALID_ACTION', 'Invalid Attendance Action');
 }
 
-async function listQualifications(req, res, freerollId, freerollRow) {
+async function listQualifications(req, res, freerollId, freerollRow, caller) {
   try {
-    let playerScope = null;
-    const sessionResult = await verifyStaffSession(req);
-    if (sessionResult.staff) {
-      if (denyCrossVenue(res, sessionResult.staff, freerollRow, 'Freeroll')) return;
-    } else {
-      const player = await getUser(req);
-      if (!player) {
-        return sendError(res, 401, 'AUTH_REQUIRED', 'Authentication Required');
-      }
-      playerScope = player.id;
+    let playerScope = caller?.playerScope || null;
+    if (caller?.staff) {
+      if (denyCrossVenue(res, caller.staff, freerollRow, 'Freeroll')) return;
+    } else if (!playerScope) {
+      return sendError(res, 401, 'AUTH_REQUIRED', 'Authentication Required');
     }
 
     const { qualified_only } = req.query;

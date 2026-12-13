@@ -8,6 +8,7 @@
  */
 // Auth: PUBLIC (read-only privacy-masked Room TV / public leaderboard feed; zero PII)
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { verifyStaffSession } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -16,6 +17,7 @@ import {
   normalizeFreerollSettings,
   evaluateQualification,
 } from '../../../src/lib/commander/freerollTemplates';
+import { sanitizeSafeLogoUrl } from '../../../src/lib/commander/freerollSecurity';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -100,6 +102,15 @@ export default async function handler(req, res) {
       freerollId = rawFreerollId;
     }
 
+    // Only verified staff/display sessions scoped to the requested venue may view private (is_public=false) freerolls.
+    let canReadPrivateForVenue = false;
+    if (venueId !== null && req.headers?.['x-staff-session']) {
+      const staffRes = await verifyStaffSession(req);
+      if (staffRes?.staff && parseInt(staffRes.staff.venue_id, 10) === venueId) {
+        canReadPrivateForVenue = true;
+      }
+    }
+
     const supabase = getSupabase();
     let query = supabase
       .from('commander_freerolls')
@@ -113,6 +124,9 @@ export default async function handler(req, res) {
     }
     if (venueId !== null) {
       query = query.eq('venue_id', venueId);
+      if (!canReadPrivateForVenue) {
+        query = query.eq('is_public', true);
+      }
     } else {
       query = query.eq('is_public', true);
     }
@@ -206,7 +220,7 @@ export default async function handler(req, res) {
         ? {
             enabled: true,
             name: settings.sponsor.name || '',
-            logo_url: settings.sponsor.logo_url || '',
+            logo_url: sanitizeSafeLogoUrl(settings.sponsor.logo_url),
             tagline: settings.sponsor.tagline || '',
           }
         : null;

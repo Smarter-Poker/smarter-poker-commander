@@ -127,26 +127,9 @@ export default async function handler(req, res) {
       if (list.length < pageSize) break;
     }
 
-    const existingSeededQualIds = new Set();
-    for (let from = 0; ; from += pageSize) {
-      const { data: existingPage, error: existingErr } = await supabase
-        .from('commander_tournament_entries')
-        .select('id, metadata')
-        .eq('tournament_id', tournamentId)
-        .range(from, from + pageSize - 1);
-      if (existingErr) throw existingErr;
-      const list = existingPage || [];
-      for (const ent of list) {
-        const qid = ent?.metadata?.qualification_id;
-        if (qid) existingSeededQualIds.add(String(qid));
-      }
-      if (list.length < pageSize) break;
-    }
-
     let seededCount = 0;
     let skippedAlreadySeeded = 0;
     let excludedBlockedCount = 0;
-    const nowIso = new Date().toISOString();
     const defaultBaseChips = Math.max(0, Number(settings.stack_config?.base_chips) || 15000);
 
     for (const row of rows) {
@@ -158,7 +141,7 @@ export default async function handler(req, res) {
 
       if (!isEligible) continue;
 
-      if (row.seeded_entry_id || existingSeededQualIds.has(String(row.id))) {
+      if (row.seeded_entry_id) {
         skippedAlreadySeeded += 1;
         continue;
       }
@@ -168,64 +151,20 @@ export default async function handler(req, res) {
         continue;
       }
 
-      const startingChips = Math.max(0, Number(row.starting_chips) || defaultBaseChips);
-      const bonusChips = Math.max(0, Number(row.bonus_chips) || 0);
-      const totalChips = startingChips + bonusChips;
+      // Atomic FOR UPDATE SQL RPC prevents concurrent duplicate tournament entries.
+      const { data: seedStatus, error: seedErr } = await supabase.rpc('commander_freeroll_seed_entry', {
+        p_venue_id: freeroll.venue_id,
+        p_freeroll_id: freerollId,
+        p_qualification_id: row.id,
+        p_tournament_id: tournamentId,
+        p_default_chips: defaultBaseChips,
+      });
+      if (seedErr) throw seedErr;
 
-      const entryPayload = {
-        tournament_id: tournamentId,
-        player_id: row.player_id || null,
-        player_name: row.player_name || 'Freeroll Qualifier',
-        current_chips: totalChips,
-        status: 'seated',
-        registration_method: 'freeroll_qualifier',
-        registered_at: nowIso,
-        addon_taken: Boolean(row.dealer_addon_paid),
-        total_invested: 0,
-        table_number: row.seat_draw_table || null,
-        seat_number: row.seat_draw_seat || null,
-        metadata: {
-          freeroll_id: freerollId,
-          qualification_id: row.id,
-          tier_label: row.tier_label || null,
-          starting_chips: startingChips,
-          bonus_chips: bonusChips,
-        },
-      };
-
-      let { data: insertedEntry, error: insErr } = await supabase
-        .from('commander_tournament_entries')
-        .insert(entryPayload)
-        .select('id')
-        .maybeSingle();
-
-      if (insErr && String(insErr.code || '') === '23514') {
-        ({ data: insertedEntry, error: insErr } = await supabase
-          .from('commander_tournament_entries')
-          .insert({
-            ...entryPayload,
-            registration_method: 'app',
-            metadata: {
-              ...entryPayload.metadata,
-              registration_source: 'freeroll_qualifier',
-            },
-          })
-          .select('id')
-          .maybeSingle());
-      }
-      if (insErr) throw insErr;
-
-      if (insertedEntry?.id) {
-        const { error: linkErr } = await supabase
-          .from('commander_freeroll_qualifications')
-          .update({
-            seeded_entry_id: insertedEntry.id,
-            updated_at: nowIso,
-          })
-          .eq('id', row.id)
-          .eq('freeroll_id', freerollId);
-        if (linkErr) throw linkErr;
+      if (seedStatus === 'ok') {
         seededCount += 1;
+      } else if (seedStatus === 'already_seeded') {
+        skippedAlreadySeeded += 1;
       }
     }
 

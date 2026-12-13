@@ -550,7 +550,10 @@ export default function FreerollsDisplay() {
           {/* Optional Sponsor Banner */}
           {activeEvent?.sponsor && (
             <div className="shrink-0 bg-[#132A42] border-b border-[#445E77] px-5 py-1.5 flex flex-wrap items-center justify-center gap-3 text-sm">
-              {activeEvent.sponsor.logo_url && (
+              {activeEvent.sponsor.logo_url &&
+                (activeEvent.sponsor.logo_url.startsWith('https://') ||
+                  (activeEvent.sponsor.logo_url.startsWith('/') &&
+                    !activeEvent.sponsor.logo_url.startsWith('//'))) && (
                 <img
                   src={activeEvent.sponsor.logo_url}
                   alt={activeEvent.sponsor.name}

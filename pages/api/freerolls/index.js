@@ -9,6 +9,11 @@ import {
   FREEROLL_STATUS_VALUES,
   normalizeFreerollSettings,
 } from '../../../src/lib/commander/freerollTemplates';
+import {
+  isSafeLogoUrl,
+  verifySameOperatorSisterVenues,
+  verifyVenueOwnedFreerollRefs,
+} from '../../../src/lib/commander/freerollSecurity';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -229,7 +234,43 @@ async function createFreeroll(req, res, guard) {
   const normalizedSettings = normalizeFreerollSettings(settings);
 
   try {
-    const { data: freeroll, error } = await getSupabase()
+    const supabase = getSupabase();
+
+    if (normalizedSettings.sister_venues?.enabled && Array.isArray(normalizedSettings.sister_venues.venue_ids) && normalizedSettings.sister_venues.venue_ids.length > 0) {
+      let sisterCheck;
+      try {
+        sisterCheck = await verifySameOperatorSisterVenues(
+          supabase,
+          venueId,
+          normalizedSettings.sister_venues.venue_ids
+        );
+      } catch (sisErr) {
+        console.warn('[freerolls/create] sister venue verification unavailable:', sisErr?.message || sisErr);
+        return res.status(503).json({
+          success: false,
+          error: { code: 'OPERATOR_CHECK_UNAVAILABLE', message: 'Sister Venue Ownership Verification Temporarily Unavailable' },
+        });
+      }
+      if (sisterCheck.unauthorized.length > 0) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'Sister Venue Pooling Requires Shared Venue Ownership' },
+        });
+      }
+    }
+
+    const refError = await verifyVenueOwnedFreerollRefs(supabase, venueId, {
+      linkedTournamentId: normalizedSettings.linked_tournament_id,
+      parentSeriesId: parent_series_id,
+    });
+    if (refError) {
+      return res.status(refError.status).json({
+        success: false,
+        error: { code: refError.code, message: refError.message },
+      });
+    }
+
+    const { data: freeroll, error } = await supabase
       .from('commander_freerolls')
       .insert({
         venue_id: venueId,
@@ -301,6 +342,9 @@ export function freerollFieldError(b) {
     if (!Array.isArray(g) || g.length > 30 || g.some((x) => typeof x !== 'string' || x.length > 40)) {
       return 'Game Types Must Be A Short List';
     }
+  }
+  if (b.settings?.sponsor?.logo_url !== undefined && !isSafeLogoUrl(b.settings.sponsor.logo_url)) {
+    return 'Sponsor Logo URL Must Use HTTPS Or A Relative Path';
   }
   if (b.settings !== undefined && b.settings !== null) {
     if (typeof b.settings !== 'object' || Array.isArray(b.settings)) {

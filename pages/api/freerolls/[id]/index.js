@@ -19,6 +19,10 @@ import {
   normalizeFreerollSettings,
   deepMergeSettings,
 } from '../../../../src/lib/commander/freerollTemplates';
+import {
+  verifySameOperatorSisterVenues,
+  verifyVenueOwnedFreerollRefs,
+} from '../../../../src/lib/commander/freerollSecurity';
 import { QUALIFICATION_COLUMNS } from '../../../../src/lib/commander/rewardPointsRetirement';
 import { freerollFieldError } from '../index';
 
@@ -170,6 +174,47 @@ async function updateFreeroll(req, res, existing, guard) {
       ? deepMergeSettings(normalizeFreerollSettings(existing.settings), body.settings)
       : normalizeFreerollSettings(body.settings);
     patch.settings = merged;
+  }
+
+  const effectiveSettingsForValidation = patch.settings || normalizeFreerollSettings(existing.settings);
+  if (
+    body.settings !== undefined &&
+    effectiveSettingsForValidation.sister_venues?.enabled &&
+    Array.isArray(effectiveSettingsForValidation.sister_venues.venue_ids) &&
+    effectiveSettingsForValidation.sister_venues.venue_ids.length > 0
+  ) {
+    let sisterCheck;
+    try {
+      sisterCheck = await verifySameOperatorSisterVenues(
+        getSupabase(),
+        existing.venue_id,
+        effectiveSettingsForValidation.sister_venues.venue_ids
+      );
+    } catch (sisErr) {
+      console.warn('[freerolls/update] sister venue verification unavailable:', sisErr?.message || sisErr);
+      return res.status(503).json({
+        success: false,
+        error: { code: 'OPERATOR_CHECK_UNAVAILABLE', message: 'Sister Venue Ownership Verification Temporarily Unavailable' },
+      });
+    }
+    if (sisterCheck.unauthorized.length > 0) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Sister Venue Pooling Requires Shared Venue Ownership' },
+      });
+    }
+  }
+
+  const refError = await verifyVenueOwnedFreerollRefs(getSupabase(), existing.venue_id, {
+    linkedTournamentId:
+      body.settings !== undefined ? effectiveSettingsForValidation.linked_tournament_id : null,
+    parentSeriesId: body.parent_series_id !== undefined ? patch.parent_series_id : null,
+  });
+  if (refError) {
+    return res.status(refError.status).json({
+      success: false,
+      error: { code: refError.code, message: refError.message },
+    });
   }
 
   // When transitioning to 'closed' without an existing freeze timestamp,
