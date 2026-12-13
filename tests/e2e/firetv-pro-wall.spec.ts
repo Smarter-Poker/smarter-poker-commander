@@ -75,6 +75,7 @@ test.describe('Fire TV Pro Wall System', () => {
     const context = await browser.newContext({
       viewport: { width: 960, height: 540 },
       userAgent: FIRE_TV_UA,
+      serviceWorkers: 'block',
     });
     const page = await context.newPage();
 
