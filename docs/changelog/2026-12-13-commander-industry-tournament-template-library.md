@@ -15,7 +15,7 @@
 - Expanded `commander_tournaments_tournament_type_check` in Postgres to accept all 16 supported tournament types.
 
 ## First Load JS Budget Note
-- Adding 19 Spanish translation entries to the shared `src/lib/commander/i18n/staff-es.json` dictionary pushed untouched `/commander/tablet/[tableNumber]` to `198.08 kB` (`+0.16 kB` over its `197.93 kB` limit) and left untouched `/commander/settings` at `225.34 kB` (`0.31 kB` headroom). Raised `/commander/tablet/[tableNumber]` (`188.5 -> 190.0`) and `/commander/settings` (`214.9 -> 216.0`) in `scripts/ci/first-load-budget.json`.
+- Adding 19 Spanish translation entries to the shared `src/lib/commander/i18n/staff-es.json` dictionary pushed untouched `/commander/tablet/[tableNumber]` to `198.08 kB` (`+0.16 kB` over its `197.93 kB` limit). Raised `/commander/tablet/[tableNumber]` (`188.5 -> 190.0`) in `scripts/ci/first-load-budget.json`.
 
 ## Verification
 - `node scripts/check-vendor-upstream-sync.mjs`
