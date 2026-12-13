@@ -115,10 +115,13 @@ export default async function handler(req, res) {
               }
           }
           const enriched = rows.map(({ row: d, hb }) => {
-              const telemetry = d.config && typeof d.config === 'object' ? d.config.telemetry : null;
+              const { config: rawCfg, ...rest } = d;
+              const telemetry = rawCfg && typeof rawCfg === 'object' ? rawCfg.telemetry : null;
               const appVersion = telemetry?.build_sha || telemetry?.app_version || null;
+              const cfgTableNum = rawCfg && typeof rawCfg === 'object' && rawCfg.table_number != null ? rawCfg.table_number : undefined;
               return {
-                  ...d,
+                  ...rest,
+                  ...(cfgTableNum !== undefined && rest.table_number == null ? { table_number: cfgTableNum } : {}),
                   app_version: appVersion ? String(appVersion).slice(0, 64) : null,
                   ...(tabletsOnly && hb ? { pairing_label: hb.pairing_id.slice(-8).toUpperCase() } : {}),
                   is_online: Boolean(d.is_online && d.last_heartbeat && (now - new Date(d.last_heartbeat).getTime()) < TWO_MINUTES),
