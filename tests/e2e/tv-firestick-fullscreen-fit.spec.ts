@@ -350,7 +350,10 @@ test('Dealer Rotation stays in a locked bottom frame and Waiting List joins sit 
         const frameBottom = frameRect.bottom - (parseFloat(frameStyle.borderBottomWidth || '0') + parseFloat(frameStyle.paddingBottom || '0')) * scale;
         const qr = frame.querySelector('header [aria-label="Mobile Waiting List"] a')?.getBoundingClientRect();
         const d = document.querySelector('[data-tv-bottom-bar="1"] aside')!.getBoundingClientRect();
-        const p = document.querySelector('[data-tv-powered-by="1"]')!.getBoundingClientRect();
+        const powered = document.createRange();
+        powered.selectNodeContents(document.querySelector('[data-tv-powered-by="1"]')!);
+        const p = powered.getBoundingClientRect();
+        const clockQr = frame.querySelector('[data-clock-qr-panel]')?.getBoundingClientRect();
         const nothingBelow = Array.from(document.querySelectorAll('main > *, [data-tv-stage-canvas] > *'))
           .filter((el) => !el.contains(document.querySelector('[data-tv-bottom-bar="1"]')))
           .every((el) => el.getBoundingClientRect().top < b.bottom - 1);
@@ -368,6 +371,8 @@ test('Dealer Rotation stays in a locked bottom frame and Waiting List joins sit 
           barTop: b.top,
           poweredTop: p.top,
           poweredBottom: p.bottom,
+          clockQrCenterX: clockQr ? (clockQr.left + clockQr.right) / 2 : null,
+          clockQrBottom: clockQr?.bottom,
           nothingBelow,
         };
       });
@@ -387,7 +392,9 @@ test('Dealer Rotation stays in a locked bottom frame and Waiting List joins sit 
         expect(geom.poweredBottom).toBeLessThanOrEqual(geom.barBottom + 1);
         expect(geom.poweredLeft).toBeGreaterThanOrEqual(geom.dealerRight - 1);
         expect(Math.abs(geom.dealerCenterY - geom.poweredCenterY), `${name} @ ${vw}x${vh}: same row as Dealer Rotation`).toBeLessThanOrEqual(8);
-        expect(geom.barRight - geom.poweredRight, 'Clock attribution stays on the right').toBeLessThanOrEqual(30);
+        expect(geom.clockQrCenterX, 'The clock has a Live Updates panel').not.toBeNull();
+        expect(geom.poweredTop).toBeGreaterThanOrEqual(geom.clockQrBottom!);
+        expect(Math.abs((geom.poweredLeft + geom.poweredRight) / 2 - geom.clockQrCenterX!)).toBeLessThan(2);
       }
 
       if (process.env.FIRETV_SHOTS && vw === 960) {

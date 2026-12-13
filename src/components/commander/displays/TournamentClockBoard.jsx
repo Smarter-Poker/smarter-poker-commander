@@ -97,14 +97,14 @@ export default function TournamentClockBoard({ countdown, level, status, statusD
       </aside>
     </div>
     <div className={styles.bottom}>
-      <section className={styles.leaders} aria-label="Top 10 Chip Leaders"><h2>{tr('Chip Leaders')} <small>· Top 10</small></h2>
+      <section className={styles.leaders} aria-label="Top 10 Chip Leaders"><h2><small>Top 10</small><span>{tr('Chip Leaders')}</span></h2>
         <ContinuousClockTicker axis="x" count={top10.length} viewportClass={styles.leaderViewport} label="Chip Leader List">
           {top10.length ? top10.map((p, i) => <span className={styles.leader} key={i}>
             <span>{i + 1}</span><strong>{p.name || 'Player'}</strong><b>{chips(p.chips)}</b>
           </span>) : <span className={styles.pending}>Awaiting Chip Counts</span>}
         </ContinuousClockTicker>
       </section>
-      {qr && <div className={styles.qr}>{qr}</div>}
+      {qr && <div className={styles.qr} data-clock-qr-panel>{qr}</div>}
     </div>
   </>;
 }
