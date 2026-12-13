@@ -803,12 +803,12 @@ async function handleClockAction(req, res, tournamentId, staff) {
       pausedDuration: 0
     };
 
-    // Active play states. 'final_table' is a live running tournament just like
-    // 'running', so every clock action (pause, resume, next/prev level,
-    // set_level, set_time, add/subtract time, break, 0:00 auto-advance) must
-    // allow it and preserve 'final_table' across pauses/breaks.
-    const RUNNING_STATES = ['running', 'final_table'];
-    const ACTIVE_STATES = ['running', 'paused', 'final_table'];
+    // Active play states. 'final_table' and 'hand_for_hand' are live running
+    // tournaments just like 'running', so every clock action (pause, resume,
+    // next/prev level, set_level, set_time, add/subtract time, break, 0:00
+    // auto-advance) must allow them and preserve pre_break_status across pauses/breaks.
+    const RUNNING_STATES = ['running', 'final_table', 'hand_for_hand'];
+    const ACTIVE_STATES = ['running', 'paused', 'final_table', 'hand_for_hand'];
     const isCurrentlyRunning = RUNNING_STATES.includes(tournament.status);
 
     let updates = {};
@@ -857,23 +857,25 @@ async function handleClockAction(req, res, tournamentId, staff) {
 
         break;
 
-      case 'pause':
+      case 'pause': {
         if (!isCurrentlyRunning) {
           return res.status(400).json({
             success: false,
             error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Running' }
           });
         }
+        const pauseNow = new Date().toISOString();
         updates = { status: 'paused' };
         clockState = {
           isRunning: false,
-          levelStartedAt: clockState.levelStartedAt,
-          pausedAt: new Date().toISOString(),
+          levelStartedAt: clockState.levelStartedAt || pauseNow,
+          pausedAt: pauseNow,
           pausedDuration: clockState.pausedDuration || 0,
-          // Remember 'final_table' vs 'running' so resume never demotes a final table.
+          // Remember 'final_table' / 'hand_for_hand' vs 'running' so resume never demotes state.
           pre_break_status: tournament.status
         };
         break;
+      }
 
       case 'resume': {
         if (tournament.status !== 'paused') {
