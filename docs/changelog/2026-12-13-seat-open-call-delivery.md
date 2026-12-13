@@ -1,0 +1,11 @@
+# Request-owned cash seat-open calls
+
+Dealer Remove Player and End Session now release the physical/game seat mirrors and claim the next eligible waitlist call in the original operation. Before this change there was no automatic cash-seat-open SMS producer; the existing Call Player flow was the only notification trigger. Cross-device invalidation now awaits the existing venue-push transport with the guarded venue, including callers without a request venue hint.
+
+The migration adds occupancy generations and a service-role-only receipt. A delayed request must match the original member, name and seating timestamp. Both mirrors change together; session end uses the existing one-winner RPC in the same transaction, before the existing refund/comp calculations. The call respects FIFO, deadlines, existing called capacity, matching must-move/table-change priority, and together-only groups. A player without a phone retains queue priority.
+
+SMS dispatch reuses the maintained templates, venue enable flags, cooldown, suppression and carrier receipts. The call receipt commits with the release. An explicit retry reads that same call generation without replaying billing or advancing the queue. Dispatch ownership and the canonical SMS notice commit together before the provider call. A failed notice insert leaves ownership unclaimed. Its durable initial outcome is pending: interrupted or externally unacknowledged attempts are not blindly resent. API responses expose release and notification outcomes; sent means accepted by the existing sender, not proven handset arrival.
+
+Verification uses the real dealer handlers, existing billing/SMS regressions and disposable PostgreSQL 17 with independent concurrent connections. It includes reused-chair preservation, duplicate and independent vacancies, transaction rollback, call/dispatch uniqueness, tenant isolation, priority and permission boundaries. The PostgreSQL proof runs in the existing required CI job. No production player data or synthetic SMS is used.
+
+Scope is the requested dealer removal/end-session flows. Moving a player between seats is a separate producer and is not included in this change. Browser polling remains the existing disconnected transport fallback. This source change requires its migration, protected publication and live verification before it can be called deployed.
