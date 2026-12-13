@@ -10,6 +10,7 @@
  * - Tabs: Overview, Sessions (member_id filtered), Transactions (Cashier), Comps, Tournaments, Notes
  * NO EMOJIS (per /no-emoji-commander)
  */
+import { membershipPlanStatus } from '../../../src/lib/commander/memberDefaults';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import '../../../src/lib/idscan/registerPdf417Fallback';
 import '../../../src/lib/idscan/registerFaceReader';
@@ -1270,7 +1271,8 @@ function MemberProfileView({ id, staffSession }) {
   const m = member;
   const memberName = m ? `${m.first_name || ''} ${m.last_name || ''}`.trim() : '';
   const tierColor = m ? (TIER_COLORS[m.membership_tier] || '#BDD0E2') : '#BDD0E2';
-  const statusColor = m ? (STATUS_COLORS[m.membership_status] || '#BDD0E2') : '#BDD0E2';
+  const planStatus = membershipPlanStatus(m);
+  const statusColor = m ? (STATUS_COLORS[planStatus] || '#BDD0E2') : '#BDD0E2';
   const timeHours = m ? Math.floor((m.time_balance_minutes || 0) / 60) : 0;
   const timeMin = m ? (m.time_balance_minutes || 0) % 60 : 0;
   const isBanned = m?.membership_status === 'banned';
@@ -1353,9 +1355,11 @@ function MemberProfileView({ id, staffSession }) {
                 <span className="text-xs font-bold px-2.5 py-1 rounded" style={{ backgroundColor: `${tierColor}20`, color: tierColor }}>
                   {formatTier(m.membership_tier)}
                 </span>
-                <span className="text-xs font-bold px-2.5 py-1 rounded" style={{ backgroundColor: `${statusColor}20`, color: statusColor }}>
-                  {formatStatus(m.membership_status)}
-                </span>
+                {planStatus && (
+                  <span className="text-xs font-bold px-2.5 py-1 rounded" style={{ backgroundColor: `${statusColor}20`, color: statusColor }}>
+                    {formatStatus(planStatus)}
+                  </span>
+                )}
                 {isExcluded && (
                   <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded bg-[#EF4444]/20 text-[#EF4444]">
                     <ShieldAlert className="w-3.5 h-3.5" /> Self-Excluded
