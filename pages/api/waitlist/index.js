@@ -131,6 +131,19 @@ export default async function handler(req, res) {
           const { player_phone: _pp, phone: _ph, email: _em, notes: _nt, ...safeRow } = row;
           return { ...safeRow, player_name: shortDisplayName(row.player_name) };
         });
+        let closedGameKeys;
+        if (fetchAllActive && !_authResult.isTvDevice && req.query.include_closed_games === '1') {
+          // The venue catalog outlives a closed list. Read all keys in stable order.
+          closedGameKeys = [];
+          const pageSize = 200;
+          for (let offset = 0; ; offset += pageSize) {
+            const closed = await getSupabase().from('commander_waitlist_closed_games')
+              .select('game_key').eq('venue_id', venue_id).order('game_key').range(offset, offset + pageSize - 1);
+            if (closed.error) throw closed.error;
+            closedGameKeys.push(...closed.data.map(row => row.game_key));
+            if (closed.data.length < pageSize) break;
+          }
+        }
         let deskGameTypes;
         if (fetchAllActive && !_authResult.isTvDevice) {
           const settings = await getSupabase().from('commander_venue_settings')
@@ -139,7 +152,7 @@ export default async function handler(req, res) {
           deskGameTypes = Array.isArray(settings.data?.game_types) ? settings.data.game_types : [];
         }
         return res.status(200).json({ success: true, data: payloadRows, hold_minutes: holdMinutes,
-          cash_games: cashContext.games, game_types: deskGameTypes });
+          cash_games: cashContext.games, game_types: deskGameTypes, closed_game_keys: closedGameKeys });
       } catch (error) {
         captureException(error, { action: 'waitlist_get', endpoint: '/api/commander/waitlist' });
         return res.status(500).json({

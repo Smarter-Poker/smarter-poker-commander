@@ -602,7 +602,7 @@ export default function SystemDiagnosticsPanels({
                 {reloadingFleet ? 'Sending Reload...' : 'Remote Reload All Displays'}
               </SatinButton>
             </div>
-            <div className="space-y-1.5">
+            <div className="max-h-80 overflow-y-auto space-y-1.5">
               {info.displays.devices
                 .filter((dev) => !dev.online)
                 .map((dev) => (
@@ -633,7 +633,7 @@ export default function SystemDiagnosticsPanels({
             <p className="text-xs text-[#BDD0E2] mt-1">Displays Offline</p>
           </div>
           <div className="bg-[#0A1829] p-4 text-center">
-            <p className="text-2xl font-bold text-[#F2F7FF]">{info.print_queue.pending}</p>
+            <p className="text-2xl font-bold text-[#F2F7FF]">{info.print_queue.pending ?? 'Unavailable'}</p>
             <p className="text-xs text-[#BDD0E2] mt-1">Pending Prints</p>
           </div>
           <div className="bg-[#0A1829] p-4 text-center">
@@ -644,7 +644,7 @@ export default function SystemDiagnosticsPanels({
           </div>
         </div>
         {info.displays.devices.length > 0 && (
-          <div className="divide-y divide-[#445E77] border-t border-[#445E77]">
+          <div className="max-h-96 overflow-y-auto divide-y divide-[#445E77] border-t border-[#445E77]">
             {info.displays.devices.map((dev) => (
               <div key={dev.id} className="px-4 py-2.5 flex items-center justify-between text-xs">
                 <span className="text-white font-medium">

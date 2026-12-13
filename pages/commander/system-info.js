@@ -63,7 +63,7 @@ function normaliseInfo(json) {
       devices: asArray(displaysObj.devices),
     },
     print_queue: {
-      pending: Number(printObj.pending) || 0,
+      pending: printObj.pending == null ? null : Number(printObj.pending) || 0,
       failed: Number(printObj.failed) || 0,
       last_printed_at: printObj.last_printed_at || null,
     },

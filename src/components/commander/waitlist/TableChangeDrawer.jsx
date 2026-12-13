@@ -1,3 +1,4 @@
+import { waitlistGameKey } from '../../../lib/commander/waitlistGameChoices';
 /**
  * TableChangeDrawer - Lazy-loaded Table Change / Seat Transfer Queue Panel
  * Prioritizes seated players requesting table changes in FIFO order, matching Table Captain.
@@ -40,6 +41,13 @@ export default function TableChangeDrawer({
   onRemove,
   onReorder
 }) {
+  const edges = new Map();
+  for (const row of entries) {
+    if (row.status !== 'waiting') continue;
+    const key = waitlistGameKey(row.game_type, row.stakes);
+    if (!edges.has(key)) edges.set(key, { first: row.id });
+    edges.get(key).last = row.id;
+  }
   const accent = custom.accentColor || '#1054AE';
   const border = custom.borderColor || '#2A4560';
   const text = custom.textColor || '#F2F7FF';
@@ -130,6 +138,9 @@ export default function TableChangeDrawer({
             const { origin, cleanNote } = parseTransferOrigin(entry.notes);
             const isCalled = entry.status === 'called';
             const locked = actionLock === entry.id;
+            const edge = edges.get(waitlistGameKey(entry.game_type, entry.stakes));
+            const upBlocked = locked || isCalled || edge?.first === entry.id;
+            const downBlocked = locked || isCalled || edge?.last === entry.id;
             return (
               <div
                 key={entry.id}
@@ -143,8 +154,8 @@ export default function TableChangeDrawer({
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
                     <span style={{
                       width: '24px', height: '24px', borderRadius: '6px', flexShrink: 0,
-                      background: idx === 0 ? '#1054AE' : '#132A42',
-                      color: idx === 0 ? '#040D18' : '#BDD0E2',
+                      background: upBlocked ? '#1054AE' : '#132A42',
+                      color: upBlocked ? '#040D18' : '#BDD0E2',
                       display: 'flex', alignItems: 'center', justifyContent: 'center',
                       fontSize: '12px', fontWeight: 800
                     }}>
@@ -202,28 +213,28 @@ export default function TableChangeDrawer({
                     <>
                       <button
                         type="button"
-                        disabled={locked || idx === 0}
+                        disabled={upBlocked}
                         onClick={() => onReorder(entry, 'up')}
                         aria-label="Move Up"
                         style={{
                           width: '34px', height: '34px', borderRadius: '6px',
                           background: '#132A42', border: `1px solid ${border}`, color: '#BDD0E2',
                           display: 'flex', alignItems: 'center', justifyContent: 'center',
-                          cursor: idx === 0 ? 'not-allowed' : 'pointer', opacity: idx === 0 ? 0.4 : 1
+                          cursor: upBlocked ? 'not-allowed' : 'pointer', opacity: upBlocked ? 0.4 : 1
                         }}
                       >
                         <ArrowUp size={13} />
                       </button>
                       <button
                         type="button"
-                        disabled={locked || idx === entries.length - 1}
+                        disabled={downBlocked}
                         onClick={() => onReorder(entry, 'down')}
                         aria-label="Move Down"
                         style={{
                           width: '34px', height: '34px', borderRadius: '6px',
                           background: '#132A42', border: `1px solid ${border}`, color: '#BDD0E2',
                           display: 'flex', alignItems: 'center', justifyContent: 'center',
-                          cursor: idx === entries.length - 1 ? 'not-allowed' : 'pointer', opacity: idx === entries.length - 1 ? 0.4 : 1
+                          cursor: downBlocked ? 'not-allowed' : 'pointer', opacity: downBlocked ? 0.4 : 1
                         }}
                       >
                         <ArrowDown size={13} />
