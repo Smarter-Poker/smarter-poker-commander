@@ -1358,6 +1358,19 @@ export function buildCashierReceiptHtml(receipts, options = {}) {
   return htmlDoc(title, CASHIER_RECEIPT_CSS, list.map(cashierReceiptFragment).join('\n'));
 }
 
+/** Open the existing printer pairing prompt only for an explicit tablet print. */
+export async function printTabletSeatSlip(receipt) {
+  const printer = await import('./escposPrinter');
+  if (!printer.isThermalPrinterConnected()) await printer.tryReconnectThermalPrinter();
+  if (!printer.isThermalPrinterConnected()) await printer.connectThermalPrinter();
+  return autoPrintReceipt({
+    html: buildCashierReceiptHtml(receipt),
+    thermalReceipts: [receipt],
+    title: receipt.title,
+    forceDirect: true,
+  });
+}
+
 export function buildCompVoucherHtml(receipts, options = {}) {
   const list = Array.isArray(receipts) ? receipts : [receipts].filter(Boolean);
   const body = list.map((r) => `
