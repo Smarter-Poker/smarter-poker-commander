@@ -47,20 +47,10 @@ import TvSponsorManagerPanel from '../../../src/components/commander/displays/Tv
 import TvDistanceSimulatorModal from '../../../src/components/commander/displays/TvDistanceSimulatorModal';
 import TvWallTemplatesModal from '../../../src/components/commander/displays/TvWallTemplatesModal';
 import TvCommissioningWizard from '../../../src/components/commander/displays/TvCommissioningWizard';
+import TvAudioProfileEditor from '../../../src/components/commander/displays/TvAudioProfileEditor';
+import TvWallGridOverview from '../../../src/components/commander/displays/TvWallGridOverview';
+import TvCardPhaseBControls from '../../../src/components/commander/displays/TvCardPhaseBControls';
 import { degradedReasonLabel } from '../../../src/lib/commander/tvLiveProof';
-
-const TvAudioProfileEditor = dynamic(
-  () => import('../../../src/components/commander/displays/TvAudioProfileEditor'),
-  { ssr: false }
-);
-const TvWallGridOverview = dynamic(
-  () => import('../../../src/components/commander/displays/TvWallGridOverview'),
-  { ssr: false }
-);
-const TvCardPhaseBControls = dynamic(
-  () => import('../../../src/components/commander/displays/TvCardPhaseBControls'),
-  { ssr: false }
-);
 
 const AutomationPauseBanner = dynamic(
   () => import('../../../src/components/commander/shared/AutomationPauseBanner'),
