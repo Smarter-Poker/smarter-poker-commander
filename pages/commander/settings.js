@@ -67,9 +67,9 @@ const DEFAULT_THEME_CONFIG = {
   auto_schedule: { enabled: false, light_start: '07:00', dark_start: '18:00' },
 };
 
-function cacheVenueThemeAsync(cfg) {
+function cacheVenueThemeAsync(cfg, timeZone = null) {
   import('@smarter-poker/commander-shared/lib/commander/themeMode')
-    .then((m) => m.writeCachedVenueTheme(cfg))
+    .then((m) => m.writeCachedVenueTheme(cfg, timeZone))
     .catch(() => {});
 }
 
@@ -513,7 +513,6 @@ export default function CommanderSettingsPage() {
         : DEFAULT_THEME_CONFIG,
       member_card_theme: d.member_card_theme === 'dark' ? 'dark' : 'light',
     };
-    cacheVenueThemeAsync(nextSettings.theme_config);
     import('../../src/lib/commander/memberCardPrint')
       .then((mod) => mod.setMemberCardPrintPrefs({ theme: nextSettings.member_card_theme }))
       .catch(() => {});
@@ -533,6 +532,7 @@ export default function CommanderSettingsPage() {
         ? rawHours
         : (rawHours ? JSON.stringify(rawHours) : ''),
     };
+    cacheVenueThemeAsync(nextSettings.theme_config, nextProfile.timezone);
 
     setSettings(nextSettings);
     setVenueProfile(nextProfile);
@@ -802,7 +802,7 @@ export default function CommanderSettingsPage() {
       broadcastChange('settings');
       busEmit.celebration('confetti');
       safeWriteSecurityGate(settings.security_gate_enabled);
-      cacheVenueThemeAsync(settings.theme_config);
+      cacheVenueThemeAsync(settings.theme_config, venueProfile.timezone);
       import('../../src/lib/commander/memberCardPrint')
         .then((mod) => mod.setMemberCardPrintPrefs({ theme: settings.member_card_theme === 'dark' ? 'dark' : 'light' }))
         .catch(() => {});
