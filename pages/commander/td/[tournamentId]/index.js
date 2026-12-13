@@ -8,6 +8,7 @@
  */
 import CommanderMetricCard from '../../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -32,6 +33,7 @@ import { apiData, apiError, apiFailed, asArray, asObject, isPlainObject, readJso
 import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
 import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
+const TdQrActionBar = dynamic(() => import('../../../../src/components/commander/td/TdQrActionBar'), { ssr: false });
 
 function computeLateRegRemainingMinutes(structure, currentIndex, remainingSeconds, lateRegLevels) {
   if (!Array.isArray(structure) || structure.length === 0) return 0;
@@ -2029,6 +2031,13 @@ export default function TDControlCenter() {
         </nav>
       </div>
     
+      <TdQrActionBar
+        tournamentId={tournamentId}
+        tournament={floor?.tournament || null}
+        venueId={floor?.tournament?.venue_id || null}
+        onRefresh={fetchFloor}
+      />
+
       {/* TOAST */}
       {toast && (
         <div style={{
