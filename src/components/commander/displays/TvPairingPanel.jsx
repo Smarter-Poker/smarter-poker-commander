@@ -122,6 +122,8 @@ export default function TvPairingPanel({
 
   const castSupport = useMemo(() => detectBrowserCastSupport(), []);
   const scanInFlightRef = useRef(false);
+  const prevTargetDeviceIdRef = useRef(targetDevice?.device_id || '');
+  const defaultTournamentId = activeTournaments[0]?.id || '';
 
   useEffect(() => {
     if (initialCode) {
@@ -130,24 +132,34 @@ export default function TvPairingPanel({
     }
   }, [initialCode]);
 
+  // Only reset panel draft & generated QR/invite state when switching to a
+  // DIFFERENT targetDevice.device_id — never on parent refreshes (e.g. fetchData
+  // after requestInvite or toast re-renders) which recreate activeTournaments.
+  const targetDeviceId = targetDevice?.device_id || '';
   useEffect(() => {
-    if (targetDevice?.device_id) {
-      setDraft({
-        device_name: targetDevice.device_name || '',
-        device_id: targetDevice.device_id,
-        device_type: targetDevice.device_type || 'tv',
-        display_mode: targetDevice.display_mode || 'rotation',
-        rotation_screens: asArray(targetDevice.rotation_screens).length > 0
-          ? asArray(targetDevice.rotation_screens)
-          : ['waitlist', 'high_hand', 'promotions'],
-        rotation_interval: Number(targetDevice.rotation_interval) || 30,
-        clock_tournament_id: targetDevice.clock_tournament_id || (activeTournaments[0]?.id || ''),
-      });
-      setActiveTab('cast');
-      setInviteData(null);
-      setConnectedResult(null);
+    if (!targetDeviceId || targetDeviceId === prevTargetDeviceIdRef.current) return;
+    prevTargetDeviceIdRef.current = targetDeviceId;
+    setDraft({
+      device_name: targetDevice.device_name || '',
+      device_id: targetDeviceId,
+      device_type: targetDevice.device_type || 'tv',
+      display_mode: targetDevice.display_mode || 'rotation',
+      rotation_screens: asArray(targetDevice.rotation_screens).length > 0
+        ? asArray(targetDevice.rotation_screens)
+        : ['waitlist', 'high_hand', 'promotions'],
+      rotation_interval: Number(targetDevice.rotation_interval) || 30,
+      clock_tournament_id: targetDevice.clock_tournament_id || defaultTournamentId,
+    });
+    setActiveTab('cast');
+    setInviteData(null);
+    setConnectedResult(null);
+  }, [targetDeviceId, targetDevice, defaultTournamentId]);
+
+  useEffect(() => {
+    if (!targetDeviceId) {
+      prevTargetDeviceIdRef.current = '';
     }
-  }, [targetDevice, activeTournaments]);
+  }, [targetDeviceId]);
 
   const scanForTvs = useCallback(async ({ quiet = false } = {}) => {
     if (!venueId || scanInFlightRef.current) return;
@@ -356,6 +368,9 @@ export default function TvPairingPanel({
           display_mode: draft.display_mode || 'rotation',
           rotation_screens: draft.rotation_screens.length > 0 ? draft.rotation_screens : ['waitlist', 'high_hand', 'promotions'],
           rotation_interval: Number(draft.rotation_interval) || 30,
+          ...(draft.display_mode === 'clock' && draft.clock_tournament_id
+            ? { clock_tournament_id: draft.clock_tournament_id }
+            : {}),
         }),
       });
       const json = await res.json().catch(() => null);

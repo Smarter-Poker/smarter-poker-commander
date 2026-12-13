@@ -14,6 +14,8 @@ import { useRouter } from 'next/router';
 import { Trophy, Clock, Calendar } from 'lucide-react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
+import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { getTvCredential } from '../../../src/lib/commander/deviceCredentialClient';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import useWakeLock from '../../../src/hooks/useWakeLock';
 import useClientNow from '../../../src/hooks/useClientNow';
@@ -74,6 +76,11 @@ export default function LiveTournamentClockDisplay() {
         setVenueId(String(staff.venue_id));
         return;
       }
+      const tvCred = getTvCredential(null);
+      if (tvCred?.venue_id) {
+        setVenueId(String(tvCred.venue_id));
+        return;
+      }
       const paired = JSON.parse(localStorage.getItem('commander_paired_tv_v1') || 'null');
       if (paired?.venue_id) {
         setVenueId(String(paired.venue_id));
@@ -94,7 +101,7 @@ export default function LiveTournamentClockDisplay() {
   const fetchLiveClock = useCallback(async (signal) => {
     if (!venueId) return;
     try {
-      const res = await fetch(
+      const res = await commanderFetch(
         `/api/commander/displays/live-clock?venue_id=${encodeURIComponent(venueId)}`,
         { cache: 'no-store', signal }
       );
