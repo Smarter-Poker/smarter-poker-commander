@@ -31,10 +31,10 @@ const ROOT = join(__dirname, '..');
 
 const ROUTE_EXT_RE = /\.(js|jsx|ts|tsx)$/;
 
-// Guards in src/lib/commander/auth.js and src/lib/commander/adminAuth.js that
+// Guards in src/lib/commander/auth.js, adminAuth.js and tableTabletAuth.js that
 // unconditionally call `res.setHeader('Cache-Control', 'private, no-store')`.
 const IMPLICIT_CACHE_CONTROL_GUARDS_RE =
-  /\b(guardStaff|guardManager|guardOwnerStaff|guardUser|requireAuth|requireStaff|requireManager|requireFloor|resolveAdminScope)\s*\(/;
+  /\b(guardStaff|guardManager|guardOwnerStaff|guardUser|requireAuth|requireStaff|requireManager|requireFloor|resolveAdminScope|resolveTableTabletCaller)\s*\(/;
 
 // All server-side authentication / authorization / cryptographic verification patterns.
 const AUTH_GUARD_PATTERNS = [
@@ -43,6 +43,7 @@ const AUTH_GUARD_PATTERNS = [
   { name: 'guardWriteStaff', re: /\bguardWriteStaff\s*\(/ },
   { name: 'guardOwnerStaff', re: /\bguardOwnerStaff\s*\(/ },
   { name: 'guardUser', re: /\bguardUser\s*\(/ },
+  { name: 'resolveTableTabletCaller', re: /\bresolveTableTabletCaller\s*\(/ },
   { name: 'requireAuth', re: /\brequireAuth\s*\(/ },
   { name: 'requireStaff', re: /\brequireStaff\s*\(/ },
   { name: 'requireManager', re: /\brequireManager\s*\(/ },

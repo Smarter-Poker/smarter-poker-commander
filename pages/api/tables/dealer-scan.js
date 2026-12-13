@@ -4,8 +4,6 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
-import { guardStaff } from '../../../src/lib/commander/auth';
-import { resolveFloorCaller, DEVICE_CREDENTIAL_HEADER } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -14,6 +12,11 @@ import {
   assertCardMatchesVenue,
   escapeIlikeExact,
 } from '../../../src/lib/commander/memberQrLookup';
+import {
+  resolveTableTabletCaller,
+  denyWrongDeviceTable,
+  broadcastTableSync,
+} from '../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -38,28 +41,15 @@ export default async function handler(req, res) {
           return res.status(405).json({ success: false, error: 'Method Not Allowed' });
       }
 
-      // 2026-12-08 (security wave F3.8): the room used to come from the
-      // request body and was never compared to the caller. It now comes from
-      // the caller: a staff session, or a device credential paired with the
-      // room (a table tablet may assign the dealer at its own table only).
-      let caller;
-      if (req.headers[DEVICE_CREDENTIAL_HEADER] && !req.headers['x-staff-session']) {
-          caller = await resolveFloorCaller(req, getSupabase());
-          if (caller.kind !== 'device') {
-              const refusal = caller.error
-                  || { status: 401, code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' };
-              return res.status(refusal.status || 401).json({ success: false, error: refusal });
-          }
-      } else {
-          const staff = await guardStaff(req, res);
-          if (!staff) return;
-          caller = { kind: 'staff', staff, venue_id: staff.venue_id };
-      }
+      // Accept signed staff session OR table-locked paired device credential
+      // (falling back cleanly to valid device credential even when a stale x-staff-session header is present).
+      const caller = await resolveTableTabletCaller(req, res, getSupabase());
+      if (!caller.ok) return;
 
       try {
           const { venue_id: bodyVenueId, qr_code, game_id } = req.body || {};
           let { table_number } = req.body || {};
-          const venue_id = caller.venue_id;
+          const venue_id = caller.venueId;
           // A request that names another room is refused, not silently re-pointed.
           if (bodyVenueId !== undefined && bodyVenueId !== null && bodyVenueId !== ''
               && denyCrossVenue(res, { venue_id }, { venue_id: bodyVenueId }, 'Table')) return;
@@ -75,15 +65,17 @@ export default async function handler(req, res) {
               return res.status(403).json({ success: false, code: otherClub.code, error: otherClub.error });
           }
           const exactPattern = escapeIlikeExact(lookupCode);
-          if (caller.kind === 'device' && caller.device.kind === 'tablet') {
-              if (game_id || (table_number !== undefined && table_number !== null && table_number !== ''
-                  && Number(table_number) !== caller.device.table_number)) {
+          if (caller.access === 'device') {
+              if (game_id) {
                   return res.status(403).json({
                       success: false,
-                      error: { code: 'WRONG_TABLE', message: 'This Tablet Is Paired With A Different Table' }
+                      error: { code: 'TABLE_MISMATCH', message: 'This Tablet Is Paired With A Different Table' }
                   });
               }
-              table_number = caller.device.table_number;
+              if (table_number !== undefined && table_number !== null && table_number !== '') {
+                  if (denyWrongDeviceTable(res, caller, Number(table_number))) return;
+              }
+              table_number = caller.tableNumber;
           }
 
           // Look up dealer by QR code (exact index hit first, then case-insensitive fallback, strictly scoped to venue_id)
@@ -159,7 +151,7 @@ export default async function handler(req, res) {
               return res.status(404).json({ success: false, error: 'Staff Member Not Found For This QR Code' });
           }
 
-          if (!['dealer', 'floor', 'manager', 'owner'].includes(staff.role)) {
+          if (!['dealer', 'dualrate', 'floor', 'manager', 'owner', 'admin'].includes(staff.role)) {
               return res.status(400).json({ success: false, error: `${staff.display_name} Is A ${staff.role}, Not A Dealer` });
           }
 
@@ -179,7 +171,7 @@ export default async function handler(req, res) {
                   .from('commander_tables')
                   .select('id')
                   .eq('venue_id', venue_id)
-                  .eq('table_number', parseInt(table_number))
+                  .eq('table_number', parseInt(table_number, 10))
                   .maybeSingle();
               if (tableRowErr) throw tableRowErr;
               if (!tableRow) {
@@ -207,7 +199,7 @@ export default async function handler(req, res) {
           if (updateError) throw updateError;
 
           // Resolve table number for the response from the game's table_id
-          let resolvedTableNumber = table_number ? parseInt(table_number) : null;
+          let resolvedTableNumber = table_number ? parseInt(table_number, 10) : null;
           if (resolvedTableNumber == null && game.table_id) {
               const { data: gameTable, error: gameTableErr } = await getSupabase()
                   .from('commander_tables')
@@ -217,6 +209,12 @@ export default async function handler(req, res) {
               if (gameTableErr) console.error('[tables/dealer-scan] table number lookup failed:', gameTableErr.message || gameTableErr);
               resolvedTableNumber = gameTable?.table_number ?? null;
           }
+
+          broadcastTableSync({
+              venueId: venue_id,
+              tableNumber: resolvedTableNumber,
+              reason: 'dealer_scan_in',
+          });
 
           return res.status(200).json({
               success: true,
