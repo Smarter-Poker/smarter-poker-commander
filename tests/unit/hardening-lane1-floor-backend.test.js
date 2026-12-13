@@ -1190,6 +1190,7 @@ describe('Lane 1.7: resolveAuditActor, broadcastTableSync parity & push-string T
   });
 
   it('Security Audit LOW-1, LOW-2, LOW-3 & INFO-5: reassign contradicts device table -> 400, own-property revoked lookup, settings allowlists tablet_ops keys, and rotations GET strips employee_id for TVs', async () => {
+    const db = seedBase();
     // LOW-1: contradictory from_table vs device_id embedded table rejected with 400
     const badReassignSame = await call(deviceTokenHandler, {
       method: 'PATCH',
@@ -1256,21 +1257,21 @@ describe('Lane 1.7: resolveAuditActor, broadcastTableSync parity & push-string T
     db.tables.commander_dealer_rotations = [{
       id: 'rot-tv-1',
       venue_id: VENUE_A,
-      table_id: TABLE_1_UUID,
+      table_id: UUID_TBL_1,
       table_number: 1,
-      dealer_id: DEALER_1_UUID,
+      dealer_id: UUID_DEALER_1,
       dealer_name: 'Alice Dealer',
       started_at: new Date().toISOString(),
       ended_at: null,
       commander_dealers: {
-        id: DEALER_1_UUID,
+        id: UUID_DEALER_1,
         name: 'Alice Dealer',
         employee_id: 'EMP-SECRET-99',
         certified_games: ['NLH'],
         current_status: 'dealing',
       },
     }];
-    const tvRots = await call(rotationsHandler, {
+    const tvRots = await call(dealerRotationsHandler, {
       method: 'GET',
       query: { venue_id: String(VENUE_A) },
       headers: { 'x-device-credential': mintTv(VENUE_A, 'tv.rotation:2', 2) },
