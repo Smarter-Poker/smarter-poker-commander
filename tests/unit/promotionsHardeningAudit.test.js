@@ -416,12 +416,14 @@ describe('4. Self-exclusion and ban gate hardening', () => {
     expect(ineligible.has('m:clean-mem')).toBe(false);
   });
 
-  it('filters banned and self-excluded members out of drawing add_qualifying so total_tickets is not inflated', async () => {
-    const now = Date.now();
+  it.each(['2026-01-13T06:05:00Z', '2026-01-13T18:05:00Z'])('filters banned and self-excluded members out of drawing add_qualifying so total_tickets is not inflated (%s)', async (asOf) => {
+    const now = Date.parse(asOf);
     const start = new Date(now - 3 * 3600000).toISOString();
     const end = new Date(now - 60000).toISOString();
-    const startKey = businessDateKey(new Date(now - 24 * 3600000), 'America/Chicago', 0);
-    const todayKey = businessDateKey(new Date(now), 'America/Chicago', 0);
+    // Cover the seeded seat-time window even when the three-hour session
+    // crosses Chicago midnight; this test verifies eligibility, not wall time.
+    const fromKey = businessDateKey(new Date(start), 'America/Chicago', 0);
+    const toKey = businessDateKey(new Date(end), 'America/Chicago', 0);
 
     seed({
       commander_promotions: [{
@@ -432,8 +434,8 @@ describe('4. Self-exclusion and ban gate hardening', () => {
         prize_type: 'cash',
         prize_value: 500,
         status: 'active',
-        start_date: startKey,
-        end_date: todayKey,
+        start_date: fromKey,
+        end_date: toKey,
         settings: { drawing: { hours_per_ticket: 1, exclude_previous_winners: true, entries: [], draws: [] } },
         updated_at: new Date(now - 60000).toISOString(),
       }],

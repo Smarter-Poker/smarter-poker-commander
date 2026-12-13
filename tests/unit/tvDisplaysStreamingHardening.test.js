@@ -650,7 +650,7 @@ describe('Fix 13: Heartbeat stream_overlay push, Displays hub links, OLED burn-i
       targetUrl: targetUpdated,
     })).toBe(false);
 
-    // Clearing clock_tournament_id back to null switches clock-display back to combined?layout=clock
+    // Clearing clock_tournament_id resumes the premium room live clock
     const clearedClockTarget = buildScreenUrl('clock', 'tv-1', '12', null);
     expect(shouldNavigateToTargetScreen({
       mode: 'clock',
@@ -660,7 +660,7 @@ describe('Fix 13: Heartbeat stream_overlay push, Displays hub links, OLED burn-i
     })).toBe(true);
     expect(shouldNavigateToTargetScreen({
       mode: 'clock',
-      currentScreen: 'combined',
+      currentScreen: 'live_clock',
       currentUrl: clearedClockTarget,
       targetUrl: clearedClockTarget,
     })).toBe(false);

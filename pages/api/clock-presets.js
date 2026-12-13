@@ -13,6 +13,7 @@ import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColors, normalizeClockDisplayOptions, CLOCK_THEME_KEYS } from '../../src/lib/commander/sdPalette';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../src/lib/commander/clockDisplayDefaults';
 
 let _supabase = null;
 function getSupabase() {
@@ -106,8 +107,8 @@ export default async function handler(req, res) {
                   .insert({
                       venue_id: venueId,
                       name: String(name).trim(),
-                      theme: normalizeSdColors(theme || {}, CLOCK_THEME_KEYS),
-                      display_options: normalizeClockDisplayOptions(display_options || {}),
+                      theme: { ...DEFAULT_CLOCK_THEME, ...normalizeSdColors(theme || {}, CLOCK_THEME_KEYS) },
+                      display_options: { ...DEFAULT_CLOCK_DISPLAY_OPTIONS, ...normalizeClockDisplayOptions(display_options || {}) },
                       is_default: Boolean(is_default),
                   })
                   .select()
