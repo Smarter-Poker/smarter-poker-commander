@@ -316,7 +316,7 @@ export default function TvPairingPage() {
                 </li>
                 <li style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                   <span style={{ width: 38, height: 38, borderRadius: 999, background: '#1054AE', color: '#FFFFFF', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>3</span>
-                  <span>This TV Launches Automatically, Stays Awake 24/7, And Remembers Its Pairing On Reboot.</span>
+                  <span>This TV Stays Awake And Remembers Its Pairing. Open Commander TV After Restarting The Fire Stick.</span>
                 </li>
               </ol>
 

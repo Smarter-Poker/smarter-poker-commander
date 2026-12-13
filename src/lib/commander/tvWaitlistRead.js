@@ -10,6 +10,8 @@ import { venueTimeZone } from './businessDate';
 
 const DESK_DISPLAY_KEYS = ['headerColor', 'accentColor', 'bgColor', 'cardBgColor', 'textColor', 'borderColor', 'logoUrl', 'tickerMessage', 'gameTypes', 'playerFontSize', 'waitlistTheme'];
 const QUEUE_DISPLAY_KEYS = ['id', 'game_type', 'stakes', 'position', 'status', 'signup_method', 'created_at', 'called_at', 'last_called_at', 'call_count', 'call_expires_at', 'checked_in_at', 'hold_expires_at', 'called_table_number', 'place_in_line', 'live_wait_minutes'];
+const TABLE_DISPLAY_KEYS = ['id', 'table_number', 'game_type', 'stakes', 'status', 'current_game_id'];
+const GAME_DISPLAY_KEYS = ['game_type', 'stakes', 'status'];
 const pick = (row, keys) => Object.fromEntries(keys.filter(key => row?.[key] !== undefined).map(key => [key, row[key]]));
 
 /** Read-only projection for a verified, same-room TV. Never returns staff settings or player contacts. */
@@ -37,7 +39,9 @@ export async function readTvWaitlistSettings(db, venueId) {
 export async function readTvWaitlistBoard(db, venueId) {
   const [{ settings, holdMinutes, timeZone }, tables, list, promotions, announcements] = await Promise.all([
     readTvWaitlistSettings(db, venueId),
-    db.from('commander_tables').select('id, table_number, game_type, stakes, status, current_game_id').eq('venue_id', venueId).order('table_number'),
+    // Match the staff board's game-label fallback and maintenance-table filter,
+    // while keeping seats, game settings and staff-only fields off the TV.
+    db.from('commander_tables').select('id, table_number, game_type, stakes, status, current_game_id, commander_games!commander_games_table_id_fkey(game_type, stakes, status)').eq('venue_id', venueId).order('table_number'),
     activeDeskWaitlist(db, venueId),
     db.from('commander_promotions').select('*').eq('venue_id', venueId).eq('status', 'active').limit(100),
     db.from('commander_club_announcements').select('id, title, message, starts_at, expires_at, target_all').eq('venue_id', venueId).order('created_at', { ascending: false }).limit(100),
@@ -48,7 +52,11 @@ export async function readTvWaitlistBoard(db, venueId) {
   const rows = withHoldExpiry(await withCalledTables(db, venueId, await withLiveWaits(db, venueId, active)), holdMinutes);
   return {
     settings,
-    tables: tables.data || [],
+    tables: (tables.data || []).map(table => ({
+      ...pick(table, TABLE_DISPLAY_KEYS),
+      commander_games: (Array.isArray(table.commander_games) ? table.commander_games : [])
+        .map(game => pick(game, GAME_DISPLAY_KEYS)),
+    })),
     waitlist: rows.map(row => ({ ...pick(row, QUEUE_DISPLAY_KEYS), signup_method: entrySource(row), player_name: settings.show_player_names_on_display ? row.player_name : shortDisplayName(row.player_name) })),
     promotions: onlyRunningWindowed(annotateRunningNow(promotions.data || [], new Date(now), timeZone))
       .filter(row => row.is_active !== false && !['ended', 'not_started'].includes(row.window?.reason))
