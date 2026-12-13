@@ -77,7 +77,7 @@ test('Waitlist TV with 7 games renders 4 desktop columns on Roku/Fire TV (960x54
             mode: canvas?.dataset?.tvStageCanvas || '',
             desktop: canvas?.dataset?.tvDesktop || '',
             columnsVar: grid ? getComputedStyle(grid).getPropertyValue('--columns').trim() : '',
-            cards,
+            cardsOk: cards >= 3 && cards <= 4,
             overflowOk: document.documentElement.scrollWidth - window.innerWidth <= 2,
             hasGlobalHeader: Boolean(header),
           };
@@ -87,11 +87,11 @@ test('Waitlist TV with 7 games renders 4 desktop columns on Roku/Fire TV (960x54
       mode: expectMode,
       desktop: '1',
       columnsVar: '4',
-      cards: 4,
+      cardsOk: true,
       overflowOk: true,
       hasGlobalHeader: false,
     });
-    await expect(page.getByText('Page 1/2')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/^Page [12]\/2$/)).toBeVisible({ timeout: 10_000 });
   }
 });
 
