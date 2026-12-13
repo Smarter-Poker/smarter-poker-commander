@@ -59,7 +59,7 @@ it('publishes only rendering fields for the assigned room preset on the public c
 });
 
 it('names the venue on both public and staff clocks without exposing the joined venue record', async () => {
-  harness.db.tables.commander_tournaments[0].poker_venues = { name: 'Club JAQK', private_note: 'omit' };
+  harness.db.tables.commander_tournaments[0].poker_venues = { id:12, name: 'Club JAQK', logo_url:'https://example.com/jaqk.png', private_note: 'omit' };
   const reads = [
     await call(clock, { query: { id: local, include: 'preset' } }),
     await call(floorView, { headers: await headers(), query: { id: local, include: 'clock,preset' } }),
@@ -67,8 +67,21 @@ it('names the venue on both public and staff clocks without exposing the joined 
   for (const res of reads) {
     expect(res.statusCode).toBe(200);
     expect(res.body.data.tournament.venue_name).toBe('Club JAQK');
+    expect(res.body.data.tournament.venue_logo_url).toBe('https://example.com/jaqk.png');
     expect(res.body.data.tournament).not.toHaveProperty('poker_venues');
     expect(res.body.data.tournament).not.toHaveProperty('private_note');
+  }
+});
+
+it('does not inherit a mismatched or unsafe venue logo in either clock feed', async () => {
+  for (const venue of [{id:34,name:'Other Room',logo_url:'https://example.com/other.png'}, {id:12,name:'Club JAQK',logo_url:'javascript:alert(1)'}]) {
+    harness.db.tables.commander_tournaments[0].poker_venues=venue;
+    const reads=[await call(clock,{query:{id:local}}),await call(floorView,{headers:await headers(),query:{id:local,include:'clock'}})];
+    for(const res of reads) {
+      expect(res.statusCode).toBe(200);
+      expect(res.body.data.tournament.venue_logo_url).toBe('');
+      expect(JSON.stringify(res.body)).not.toContain('Other Room');
+    }
   }
 });
 

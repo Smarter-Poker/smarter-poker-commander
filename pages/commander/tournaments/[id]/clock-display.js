@@ -1,3 +1,6 @@
+import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBrand';
+import useVenueDisplayBrand from '../../../../src/hooks/useVenueDisplayBrand';
+import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../../../src/lib/commander/clockDisplayDefaults';
 import TournamentClockBoard, { ClockDisplayHeader, clockThemeStyle } from '../../../../src/components/commander/displays/TournamentClockBoard';
 import clockStyles from '../../../../styles/TournamentClockBoard.module.css';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
@@ -242,13 +245,7 @@ export function computeServerDrift(serverNowMs, reqStartMs, reqEndMs) {
   return { offsetMs, oneWaySec, serverNowMs: srv };
 }
 
-const DEFAULT_THEME = {
-  background: '#0D192E',
-  text: '#FFFFFF',
-  accent: '#1054AE',
-  blinds: '#FFFFFF',
-  headerBg: 'rgba(0,0,0,0.35)',
-};
+const DEFAULT_THEME = DEFAULT_CLOCK_THEME;
 
 const SCREENS = {
   CLOCK: 'clock',
@@ -311,6 +308,7 @@ export default function ClockDisplay() {
   const [actionError, setActionError] = useState(null);
 
   const resolvedVenueId = venueId || router.query.venue_id || router.query.venue || null;
+  const roomBrand = useVenueDisplayBrand(resolvedVenueId);
   const { deviceConfig } = useDisplayHeartbeat({
     venueId: resolvedVenueId,
     currentScreen: 'clock',
@@ -844,7 +842,7 @@ export default function ClockDisplay() {
     const onRemoteNav = (event) => {
       const dir = event?.detail?.direction;
       if (dir !== 'next' && dir !== 'prev') return;
-      const list = rotationScreens.length > 0 ? rotationScreens : [SCREENS.CLOCK];
+      const list = rotationEnabled && rotationScreens.length > 0 ? rotationScreens : [SCREENS.CLOCK];
       if (list.length > 1) {
         setActiveScreen((curr) => {
           const idx = list.indexOf(curr);
@@ -861,7 +859,7 @@ export default function ClockDisplay() {
     };
     window.addEventListener('commander-tv-remote-nav', onRemoteNav);
     return () => window.removeEventListener('commander-tv-remote-nav', onRemoteNav);
-  }, [rotationScreens, payoutPageCount]);
+  }, [rotationEnabled, rotationScreens, payoutPageCount]);
 
   // Auto-follow return: when launched from /commander/displays/live-clock (?auto_follow=1),
   // hand back cleanly to live-clock once this tournament completes, is cancelled,
@@ -1068,6 +1066,7 @@ export default function ClockDisplay() {
   }
 
   const t = asObject(data.tournament);
+  const venueBrand = venueDisplayBrand({ id:t.venue_id, name:t.venue_name, logo_url:t.venue_logo_url }, resolvedVenueId);
   const clock = asObject(data.clock);
   const stats = asObject(data.stats);
   const alerts = asObject(data.alerts);
@@ -1090,14 +1089,7 @@ export default function ClockDisplay() {
   };
 
   const displayOpts = {
-    show_prize_pool: true,
-    show_payouts: true,
-    show_icm: false,
-    show_chip_chop: false,
-    show_chip_colors: false,
-    show_next_round: true,
-    show_schedule_preview: false,
-    show_seating: false,
+    ...DEFAULT_CLOCK_DISPLAY_OPTIONS,
     ...(preset?.display_options || {}),
   };
 
@@ -1393,9 +1385,10 @@ export default function ClockDisplay() {
         )}
 
         <ClockDisplayHeader
-          venueName={data.venue?.name || t.venue_name || (String(getStaffData()?.venue_id) === String(resolvedVenueId) ? getStaffData()?.venue_name : '')}
+          venueName={venueBrand.name || roomBrand.name || (String(getStaffData()?.venue_id) === String(resolvedVenueId) ? getStaffData()?.venue_name : '')}
           title={(t.name || 'Tournament') + (rehearsalScene ? ' · Preview' : '')}
-          logo={displayOpts.logo_url}
+          logo={venueBrand.logo_url || roomBrand.logo_url}
+          fallbackLogo={roomBrand.custom_logo_url}
         />
 
         {/* ===== FULL-WIDTH CUSTOM ANNOUNCEMENT TICKER ===== */}

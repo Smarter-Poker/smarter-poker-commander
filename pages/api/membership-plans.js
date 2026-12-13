@@ -233,7 +233,7 @@ export default async function handler(req, res) {
           {
             tier: 'monthly', name: 'Monthly Membership', description: '30-Day Access Pass',
             color: '#F2F7FF', sort_order: 2,
-            price_daily: null, price_weekly: null, price_monthly: 25, price_yearly: null,
+            price_daily: null, price_weekly: null, price_monthly: 30, price_yearly: null,
             comp_multiplier: 1.0, seat_fee_discount_pct: 0, tournament_discount_pct: 0,
             priority_waitlist: false, reserved_seating: false,
             free_food_drinks: false, free_parking: false,
