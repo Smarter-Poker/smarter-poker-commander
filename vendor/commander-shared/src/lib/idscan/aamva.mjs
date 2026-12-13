@@ -410,6 +410,159 @@ export function parseAamvaMagstripe(raw) {
     return { ok: true, fields, meta, raw: { track1: Boolean(t1Match), track2: Boolean(t2Match) } };
 }
 
+const DOD_CAC_EPOCH_MS = Date.UTC(1000, 0, 1);
+const MS_PER_DAY = 86400000;
+
+function normalizeDodCacPayload(raw) {
+    if (typeof raw !== 'string') return null;
+    const clean = stripSerialControlChars(raw).replace(/^[\r\n]+|[\r\n]+$/g, '');
+    if (clean.length !== 88 && clean.length !== 89) return null;
+    if (/[\r\n]/.test(clean) || clean.includes('ANSI ') || clean.includes('AAMVA') || clean.includes('<<')) {
+        return null;
+    }
+    if (!/^[\x20-\x7E]+$/.test(clean)) return null;
+    const ver = clean[0];
+    if (ver === '1') return clean.length === 88 ? clean : null;
+    if (ver === 'N') return clean.length === 89 ? clean : `${clean} `;
+    return null;
+}
+
+function decodeDodCacDate(token, preferredRadix = null) {
+    const raw = String(token || '').trim().toUpperCase();
+    if (!raw || raw === '0000') return { iso: null, empty: true, radix: null };
+    if (!/^[0-9A-Z]{4}$/.test(raw)) return { iso: null, empty: false, radix: null };
+
+    const radices = preferredRadix === 36 ? [36, 32] : [32, 36];
+    for (const radix of radices) {
+        if (radix === 32 && /[^0-9A-V]/.test(raw)) continue;
+        const days = parseInt(raw, radix);
+        if (!Number.isFinite(days) || days <= 0) continue;
+        const dt = new Date(DOD_CAC_EPOCH_MS + days * MS_PER_DAY);
+        if (Number.isNaN(dt.getTime())) continue;
+        const y = dt.getUTCFullYear();
+        if (y >= 1900 && y <= 2100) {
+            const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+            const d = String(dt.getUTCDate()).padStart(2, '0');
+            return { iso: `${y}-${m}-${d}`, empty: false, radix };
+        }
+    }
+    return { iso: null, empty: false, radix: null };
+}
+
+function decodeDodCacEdipi(token, preferredRadix = 32) {
+    const raw = String(token || '').trim().toUpperCase();
+    if (!/^[0-9A-Z]{1,7}$/.test(raw)) return null;
+    const radix = /[^0-9A-V]/.test(raw) ? 36 : (preferredRadix === 36 ? 36 : 32);
+    const num = parseInt(raw, radix);
+    if (!Number.isFinite(num) || num <= 0 || num > 9999999999) return null;
+    return String(num).padStart(10, '0');
+}
+
+/**
+ * Parse a DoD Common Access Card (CAC) PDF417 compact fixed-width barcode
+ * (Version 1 = 88 chars, Version N = 89 chars with middle initial).
+ *
+ * Decodes Base32/Base36 EDIPI (10-digit DoD ID), cardholder name, DOB, and
+ * Issue/Expiry days since 1000-01-01 into the same field shape as parseAamva.
+ */
+export function parseDodCac(raw) {
+    const empty = { ok: false, fields: {}, meta: {}, raw: {} };
+    const payload = normalizeDodCacPayload(raw);
+    if (!payload) return { ...empty, reason: 'not-dod-cac' };
+
+    const version = payload[0];
+    const pdiType = payload[7];
+    if (!/^[A-Z0-9 ]$/.test(pdiType)) return { ...empty, reason: 'not-dod-cac' };
+
+    const edipiRaw = payload.slice(8, 15);
+    const firstRaw = payload.slice(15, 35).trim();
+    const lastRaw = payload.slice(35, 61).trim();
+    const dobRaw = payload.slice(61, 65);
+    const category = payload.slice(65, 66).trim();
+    const branch = payload.slice(66, 67).trim();
+    const entitlement = payload.slice(67, 69).trim();
+    const rank = payload.slice(69, 75).trim();
+    const payPlan = payload.slice(75, 77).trim();
+    const payGrade = payload.slice(77, 79).trim();
+    const issueRaw = payload.slice(79, 83);
+    const expiryRaw = payload.slice(83, 87);
+    const cardInstance = payload.slice(87, 88).trim();
+    const middleRaw = version === 'N' ? payload.slice(88, 89).trim() : '';
+
+    if (!lastRaw || !/^[A-Za-z][A-Za-z' -]*$/.test(lastRaw)) {
+        return { ...empty, reason: 'not-dod-cac' };
+    }
+    if (firstRaw && !/^[A-Za-z][A-Za-z' -]*$/.test(firstRaw)) {
+        return { ...empty, reason: 'not-dod-cac' };
+    }
+    if (middleRaw && !/^[A-Za-z]$/.test(middleRaw)) {
+        return { ...empty, reason: 'not-dod-cac' };
+    }
+
+    const dobRes = decodeDodCacDate(dobRaw);
+    if (!dobRes.iso) return { ...empty, reason: 'not-dod-cac' };
+
+    const issueRes = decodeDodCacDate(issueRaw, dobRes.radix);
+    if (!issueRes.empty && !issueRes.iso) return { ...empty, reason: 'not-dod-cac' };
+
+    const expiryRes = decodeDodCacDate(expiryRaw, dobRes.radix);
+    if (!expiryRes.empty && !expiryRes.iso) return { ...empty, reason: 'not-dod-cac' };
+
+    const idNumber = decodeDodCacEdipi(edipiRaw, dobRes.radix);
+    if (!idNumber) return { ...empty, reason: 'not-dod-cac' };
+
+    const fields = {
+        id_type: 'military_id',
+        id_number: idNumber,
+        first_name: titleCaseName(firstRaw),
+        last_name: titleCaseName(lastRaw),
+        middle_name: middleRaw ? middleRaw.toUpperCase() : '',
+        date_of_birth: dobRes.iso,
+        id_expiry: expiryRes.iso,
+        id_state: 'US',
+    };
+
+    for (const key of Object.keys(fields)) {
+        if (fields[key] === '' || fields[key] === null || fields[key] === undefined) delete fields[key];
+    }
+
+    const meta = {
+        source: 'dod_cac',
+        format: 'CAC',
+        version,
+        encoding: dobRes.radix === 36 ? 'base36' : 'base32',
+        issueDate: issueRes.iso,
+        personnelCategory: category || null,
+        branchCode: branch || null,
+        entitlementType: entitlement || null,
+        rank: rank || null,
+        payPlan: payPlan || null,
+        payGrade: payGrade || null,
+        cardInstance: cardInstance || null,
+    };
+
+    return {
+        ok: true,
+        fields,
+        meta,
+        raw: {
+            version,
+            edipi: idNumber,
+            firstName: firstRaw,
+            lastName: lastRaw,
+            middleInitial: middleRaw,
+            dobRaw,
+            issueRaw,
+            expiryRaw,
+        },
+    };
+}
+
+/** True when the raw payload is a valid DoD CAC Version 1 (88-char) or Version N (89-char) PDF417 record. */
+export function looksLikeDodCac(raw) {
+    return parseDodCac(raw).ok;
+}
+
 /**
  * Parse a raw barcode or magnetic-stripe payload into the shape the member form consumes.
  *
@@ -431,6 +584,9 @@ export function parseAamva(raw) {
     if (!hasAnyName && !el.DAQ) {
         if (looksLikeAamvaMagstripe(raw)) {
             return parseAamvaMagstripe(raw);
+        }
+        if (looksLikeDodCac(raw)) {
+            return parseDodCac(raw);
         }
         return { ...empty, reason: 'not-aamva' };
     }
@@ -505,7 +661,8 @@ export function looksLikeAamva(value) {
     const el = parseElements(clean);
     const known = ['DAQ', 'DCS', 'DAC', 'DBB', 'DBA', 'DAJ', 'DAG', 'DAI'];
     if (known.filter((k) => k in el).length >= 2) return true;
-    return looksLikeAamvaMagstripe(clean);
+    if (looksLikeAamvaMagstripe(clean)) return true;
+    return looksLikeDodCac(clean);
 }
 
 /**
