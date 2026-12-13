@@ -214,16 +214,7 @@ export { default as TabletStatusStrip } from './TabletStatusStrip';
 export * as tabletOfflineQueue from '../../../lib/commander/tabletOfflineQueue';
 export * as tabletTelemetry from '../../../lib/commander/tabletTelemetry';
 
-function escapeSlipHtml(value) {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-export async function printTabletSeatSlip({
+export function buildTabletSeatReceiptConfig({
   seatObj = null,
   tableNum,
   gameType,
@@ -235,6 +226,7 @@ export async function printTabletSeatSlip({
   seatTimers = {},
   activeRulesList = [],
   venueName,
+  venueLogoUrl,
 }) {
   const targetPlayer = seatObj?.player || null;
   const lines = [
@@ -258,39 +250,11 @@ export async function printTabletSeatSlip({
   }
   lines.push({ label: 'Printed', value: new Date().toLocaleString() });
 
-  const receiptConfig = {
+  return {
     venueName: venueName || 'Club Commander',
+    venueLogoUrl,
     title: seatObj ? 'TABLE SEAT SLIP' : 'TABLE ROSTER SLIP',
     lines,
     footer: ['Club Commander Table Display'],
   };
-
-  const {
-    buildEscPosReceipt,
-    printEscPosReceipt,
-    tryReconnectThermalPrinter,
-    connectThermalPrinter,
-    isThermalPrinterConnected,
-  } = await import('../../../lib/commander/escposPrinter');
-
-  const bytes = buildEscPosReceipt(receiptConfig);
-  if (!isThermalPrinterConnected()) await tryReconnectThermalPrinter();
-  if (!isThermalPrinterConnected()) await connectThermalPrinter();
-  const printRes = await printEscPosReceipt(bytes);
-  if (printRes.printed) {
-    return seatObj ? `Seat ${seatObj.number} Slip Printed` : `Table ${tableNum} Seat Slip Printed`;
-  }
-  const { openPrintReport } = await import('../../../lib/commander/reportExport');
-  const safeVenue = escapeSlipHtml(receiptConfig.venueName);
-  const safeTitle = escapeSlipHtml(receiptConfig.title);
-  const rowsHtml = lines
-    .map((l) => `<tr><td style="padding:4px 8px;color:#555;">${escapeSlipHtml(l.label)}</td><td style="padding:4px 8px;font-weight:700;text-align:right;">${escapeSlipHtml(l.value)}</td></tr>`)
-    .join('');
-  openPrintReport({
-    title: `${receiptConfig.venueName} - ${receiptConfig.title}`,
-    venueName: receiptConfig.venueName,
-    sections: [{ title: receiptConfig.title, headers: ['Field', 'Detail'], rows: lines.map((l) => [l.label, l.value]) }],
-    html: `<div style="max-width:340px;margin:0 auto;font-family:monospace;"><h2 style="text-align:center;margin:0 0 8px;">${safeVenue}</h2><p style="text-align:center;font-weight:700;margin:0 0 12px;">${safeTitle}</p><table style="width:100%;border-collapse:collapse;font-size:13px;">${rowsHtml}</table></div>`,
-  });
-  return 'Seat Slip Print Preview Opened';
 }
