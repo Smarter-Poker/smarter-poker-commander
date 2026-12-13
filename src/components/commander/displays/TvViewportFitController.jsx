@@ -241,11 +241,16 @@ export default function TvViewportFitController({ query = {} }) {
       scheduleFit();
     };
 
-    window.addEventListener('resize', scheduleFit);
+    const applyImmediatelyAndSchedule = () => {
+      applyViewportFit();
+      scheduleFit();
+    };
+
+    window.addEventListener('resize', applyImmediatelyAndSchedule);
     window.addEventListener('orientationchange', scheduleFit);
     window.addEventListener('beforeprint', onBeforePrint);
     window.addEventListener('afterprint', onAfterPrint);
-    window.visualViewport?.addEventListener?.('resize', scheduleFit);
+    window.visualViewport?.addEventListener?.('resize', applyImmediatelyAndSchedule);
     document.addEventListener('fullscreenchange', scheduleFit);
     document.addEventListener('webkitfullscreenchange', scheduleFit);
 
@@ -253,11 +258,11 @@ export default function TvViewportFitController({ query = {} }) {
       if (rafId) cancelAnimationFrame(rafId);
       ro?.disconnect();
       mo?.disconnect();
-      window.removeEventListener('resize', scheduleFit);
+      window.removeEventListener('resize', applyImmediatelyAndSchedule);
       window.removeEventListener('orientationchange', scheduleFit);
       window.removeEventListener('beforeprint', onBeforePrint);
       window.removeEventListener('afterprint', onAfterPrint);
-      window.visualViewport?.removeEventListener?.('resize', scheduleFit);
+      window.visualViewport?.removeEventListener?.('resize', applyImmediatelyAndSchedule);
       document.removeEventListener('fullscreenchange', scheduleFit);
       document.removeEventListener('webkitfullscreenchange', scheduleFit);
       delete html.dataset.tvDisplayActive;

@@ -10,7 +10,7 @@
  * Both routes strictly enforce club/venue isolation (403 CARD_OTHER_VENUE) and
  * fail-closed ban/suspension/self-exclusion compliance checks.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import {
   X, QrCode, Loader2, Armchair, Trophy, CheckCircle2, AlertTriangle, ExternalLink,
@@ -18,6 +18,7 @@ import {
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 import { getMemberCardQrPayload } from '../../../lib/commander/memberCardQr';
+import { classifyHardwareScan } from '../../../lib/commander/hardwareWedge';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 import { SatinButton, SatinChip, SatinDialog } from '../shared/Satin';
@@ -44,6 +45,8 @@ export default function CashierSeatAndTournamentModal({
   // Inline QR scan input fallback if no player is selected yet
   const [scanInput, setScanInput] = useState('');
   const [scanningCode, setScanningCode] = useState(false);
+  const scanInputRef = useRef(null);
+  const lastAutoScanRef = useRef('');
 
   // Cash seating state
   const [tables, setTables] = useState([]);
@@ -97,9 +100,8 @@ export default function CashierSeatAndTournamentModal({
     loadData();
   }, [loadData]);
 
-  const handleManualCodeScan = async (e) => {
-    e.preventDefault();
-    const trimmed = scanInput.trim();
+  const lookupByCode = useCallback(async (rawCode) => {
+    const trimmed = String(rawCode || '').trim();
     if (!trimmed || !venueId || scanningCode) return;
     setScanningCode(true);
     setErrorMsg('');
@@ -124,7 +126,40 @@ export default function CashierSeatAndTournamentModal({
     } finally {
       setScanningCode(false);
     }
+  }, [venueId, scanningCode, onSelectPlayer]);
+
+  const handleManualCodeScan = async (e) => {
+    e.preventDefault();
+    const liveVal = scanInputRef.current?.value ?? scanInput;
+    await lookupByCode(liveVal);
   };
+
+  // Auto-focus scan input when no player is selected yet
+  useEffect(() => {
+    if (selectedPlayer) return undefined;
+    const t = setTimeout(() => {
+      try { scanInputRef.current?.focus(); } catch { /* ignore */ }
+    }, 40);
+    return () => clearTimeout(t);
+  }, [selectedPlayer]);
+
+  // Auto-lookup structured QR codes typed without Enter suffix
+  useEffect(() => {
+    if (selectedPlayer || scanningCode) return undefined;
+    const trimmed = scanInput.trim();
+    if (!trimmed) {
+      lastAutoScanRef.current = '';
+      return undefined;
+    }
+    if (trimmed === lastAutoScanRef.current) return undefined;
+    const parsed = classifyHardwareScan(trimmed);
+    if (parsed.kind !== 'member_card' || !parsed.code) return undefined;
+    const t = setTimeout(() => {
+      lastAutoScanRef.current = trimmed;
+      lookupByCode(parsed.code);
+    }, 260);
+    return () => clearTimeout(t);
+  }, [selectedPlayer, scanningCode, scanInput, lookupByCode]);
 
   const handleSeatInCashGame = async () => {
     if (!selectedPlayer || !qrPayload) {
@@ -171,7 +206,7 @@ export default function CashierSeatAndTournamentModal({
   };
 
   const handleQuickRegisterTournament = async (tournament) => {
-    if (!selectedPlayer || !qrPayload) {
+    if (!selectedPlayer || (!qrPayload && !selectedPlayer.id && !playerDisplayName)) {
       setErrorMsg('Scan Or Select A Member Card First');
       return;
     }
@@ -183,8 +218,10 @@ export default function CashierSeatAndTournamentModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          qr_code: qrPayload,
-          member_id: selectedPlayer.id,
+          ...(qrPayload ? { qr_code: qrPayload } : {}),
+          ...(selectedPlayer.user_id || selectedPlayer.id ? { player_id: selectedPlayer.user_id || selectedPlayer.id } : {}),
+          player_name: playerDisplayName,
+          ...(selectedPlayer.phone ? { player_phone: selectedPlayer.phone } : {}),
           payment_method: payMethod,
         }),
       });
@@ -240,7 +277,7 @@ export default function CashierSeatAndTournamentModal({
         {typeof onChangeMode === 'function' && (
           <div className="grid grid-cols-2 gap-2 mb-4" role="tablist" aria-label="Cashier QR Action Mode">
             <SatinButton
-              tone={mode === 'register_tournament' ? 'primary' : 'secondary'}
+              variant={mode === 'register_tournament' ? 'primary' : 'secondary'}
               size="sm"
               onClick={() => onChangeMode('register_tournament')}
               className="inline-flex items-center justify-center gap-1.5 text-xs"
@@ -248,7 +285,7 @@ export default function CashierSeatAndTournamentModal({
               <Trophy className="w-3.5 h-3.5" aria-hidden="true" /> Tournament Registration
             </SatinButton>
             <SatinButton
-              tone={mode === 'seat_cash' ? 'primary' : 'secondary'}
+              variant={mode === 'seat_cash' ? 'primary' : 'secondary'}
               size="sm"
               onClick={() => onChangeMode('seat_cash')}
               className="inline-flex items-center justify-center gap-1.5 text-xs"
@@ -275,7 +312,7 @@ export default function CashierSeatAndTournamentModal({
                 </p>
               </div>
               <SatinButton
-                tone="secondary"
+                variant="secondary"
                 size="sm"
                 onClick={() => onRequestScan?.()}
                 className="inline-flex items-center gap-1.5 shrink-0 text-xs"
@@ -290,18 +327,19 @@ export default function CashierSeatAndTournamentModal({
               </p>
               <form onSubmit={handleManualCodeScan} className="flex gap-2">
                 <input
+                  ref={scanInputRef}
                   type="text"
                   value={scanInput}
                   onChange={(e) => setScanInput(e.target.value)}
                   placeholder="Scan QR Code Or Card Number..."
                   className="flex-1 bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
                 />
-                <SatinButton tone="primary" size="sm" type="submit" disabled={scanningCode || !scanInput.trim()}>
+                <SatinButton variant="primary" size="sm" type="submit" disabled={scanningCode || !scanInput.trim()}>
                   {scanningCode ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Lookup'}
                 </SatinButton>
               </form>
               <SatinButton
-                tone="secondary"
+                variant="secondary"
                 size="sm"
                 onClick={() => onRequestScan?.()}
                 className="w-full inline-flex items-center justify-center gap-1.5 text-xs"
@@ -346,7 +384,7 @@ export default function CashierSeatAndTournamentModal({
                       return (
                         <SatinChip
                           key={t.id || t.table_number}
-                          active={active}
+                          selected={active}
                           onClick={() => {
                             setSelectedTableNum(String(t.table_number));
                             setSelectedSeatNum('');
@@ -366,13 +404,13 @@ export default function CashierSeatAndTournamentModal({
                     Seat Number (Optional - Leave Auto For First Open Seat)
                   </label>
                   <div className="flex flex-wrap gap-1.5">
-                    <SatinChip active={selectedSeatNum === ''} onClick={() => setSelectedSeatNum('')}>
+                    <SatinChip selected={selectedSeatNum === ''} onClick={() => setSelectedSeatNum('')}>
                       Auto Seat
                     </SatinChip>
                     {Array.from({ length: maxSeats }, (_, idx) => String(idx + 1)).map((seat) => (
                       <SatinChip
                         key={seat}
-                        active={selectedSeatNum === seat}
+                        selected={selectedSeatNum === seat}
                         onClick={() => setSelectedSeatNum(seat)}
                       >
                         Seat {seat}
@@ -382,7 +420,7 @@ export default function CashierSeatAndTournamentModal({
                 </div>
 
                 <SatinButton
-                  tone="primary"
+                  variant="primary"
                   onClick={handleSeatInCashGame}
                   disabled={submitting || !selectedPlayer || !qrPayload || !selectedTableNum}
                   className="w-full py-3 flex items-center justify-center gap-2 font-bold"
@@ -401,7 +439,7 @@ export default function CashierSeatAndTournamentModal({
                 {CASH_TX_PAYMENT_METHOD_OPTIONS.map((pm) => (
                   <SatinChip
                     key={pm.value}
-                    active={payMethod === pm.value}
+                    selected={payMethod === pm.value}
                     onClick={() => setPayMethod(pm.value)}
                   >
                     {pm.label}
@@ -414,7 +452,7 @@ export default function CashierSeatAndTournamentModal({
               <div className="text-center py-6 space-y-3">
                 <p className="text-sm text-[#BDD0E2]">No Open Tournaments Available For Registration.</p>
                 <SatinButton
-                  tone="secondary"
+                  variant="secondary"
                   onClick={() => {
                     onClose?.();
                     router.push('/commander/tournament-controls');
@@ -445,17 +483,17 @@ export default function CashierSeatAndTournamentModal({
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <SatinButton
-                          tone="primary"
+                          variant="primary"
                           size="sm"
-                          disabled={submitting || !selectedPlayer || !qrPayload}
+                          disabled={submitting || !selectedPlayer}
                           onClick={() => handleQuickRegisterTournament(t)}
                           className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs"
                         >
                           {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trophy className="w-3.5 h-3.5" />}
-                          Register By QR
+                          {qrPayload ? 'Register By QR' : 'Register Player'}
                         </SatinButton>
                         <SatinButton
-                          tone="secondary"
+                          variant="secondary"
                           size="sm"
                           onClick={() => {
                             onClose?.();
@@ -471,7 +509,7 @@ export default function CashierSeatAndTournamentModal({
                 })}
                 <div className="pt-2 border-t border-[#445E77]/60 flex justify-end">
                   <SatinButton
-                    tone="secondary"
+                    variant="secondary"
                     size="sm"
                     onClick={() => {
                       onClose?.();
