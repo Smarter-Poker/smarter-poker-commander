@@ -154,6 +154,9 @@ export default async function handler(req, res) {
               text_scale: body.text_scale,
               is_fire_tv: body.is_fire_tv,
               audio_unlocked: body.audio_unlocked,
+              voice_pa_enabled: body.voice_pa_enabled,
+              announcer_voice: body.announcer_voice,
+              last_announcement_at: body.last_announcement_at,
               fullscreen_recovery_required: body.fullscreen_recovery_required,
               data_age_sec: body.data_age_sec,
               last_error_code: body.last_error_code,
@@ -166,6 +169,9 @@ export default async function handler(req, res) {
               lan_ip: body.lan_ip,
               wifi_rssi: body.wifi_rssi,
               native_app_version: body.native_app_version,
+              hdmi_connected: body.hdmi_connected,
+              render_crashes: body.render_crashes,
+              clock_drift_ms: body.clock_drift_ms,
           }, now);
           const impressionDelta = sanitizeSlideImpressions(body.slide_impressions);
 

@@ -9,6 +9,7 @@
  */
 import { playSeatCall } from './soundEngine.js';
 import {
+  DEFAULT_CHIME_PREROLL_MS,
   getSelectedAnnouncerVoice,
   matchAnnouncementClip,
   playAnnouncementClip,
@@ -92,9 +93,15 @@ function speakText(text, options = {}) {
     if (synth && typeof synth.cancel === 'function') {
       try { synth.cancel(); } catch { /* ignore */ }
     }
+    const chimeDelayMs = shouldChime
+      ? (typeof options?.chimeDelayMs === 'number' ? options.chimeDelayMs : DEFAULT_CHIME_PREROLL_MS)
+      : 0;
     const played = playAnnouncementClip(clipKey, {
       voiceId: options?.voiceId || getSelectedAnnouncerVoice(),
       volume: typeof options?.volume === 'number' ? options.volume : 1.0,
+      delayMs: chimeDelayMs,
+      dedupeKey: options?.dedupeKey,
+      dedupeMs: options?.dedupeMs,
       onError: cleanText ? () => speakWithSynthesis(cleanText, options) : undefined,
     });
     if (played) return true;

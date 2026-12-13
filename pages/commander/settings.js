@@ -77,6 +77,10 @@ const IdSecuritySettingsPanel = dynamic(
   () => import('../../src/components/commander/settings/IdSecuritySettingsPanel'),
   { ssr: false }
 );
+const AnnouncerClockSettingsPanel = dynamic(
+  () => import('../../src/components/commander/settings/AnnouncerClockSettingsPanel'),
+  { ssr: false }
+);
 
 const DEFAULT_THEME_CONFIG = {
   default_theme: 'dark',
@@ -1871,6 +1875,12 @@ export default function CommanderSettingsPage() {
                     setSuccess(msg);
                     setTimeout(() => setSuccess(null), 3500);
                   }}
+                  onError={setError}
+                />
+                <AnnouncerClockSettingsPanel
+                  settings={settings}
+                  controlsDisabled={controlsDisabled}
+                  onChange={handleChange}
                   onError={setError}
                 />
               </div>

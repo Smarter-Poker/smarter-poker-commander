@@ -121,6 +121,7 @@ export const SATIN_DIALOG_IDS = {
   'promo-felt-photo-lightbox': 'src/components/commander/promotions/FeltPhotoLightboxModal.jsx',
   'promo-compliance-settings': 'src/components/commander/promotions/PromotionComplianceSettingsModal.jsx',
   'promo-record-high-hand': 'src/components/commander/promotions/RecordHighHandModal.jsx',
+  'tv-diagnostics-drawer': 'src/components/commander/displays/TvDiagnosticsDrawer.jsx',
   'promo-jackpot-payout': 'src/components/commander/promotions/JackpotPayoutModal.jsx',
   'promo-awards-modal': 'src/components/commander/promotions/PromotionAwardsModal.jsx',
   'promo-splash-pot': 'src/components/commander/promotions/PromoQuickModals.jsx',

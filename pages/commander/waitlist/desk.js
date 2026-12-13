@@ -31,6 +31,7 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { cashWaitlistProjection } from '../../../src/lib/commander/cashWaitlist';
+import { cleanDisplayNotes } from '../../../src/lib/commander/waitlistDisplayNotes';
 import { parseGameLabel, deskGameAvailability, gameLabelFromParts, choiceKey, waitlistGameKey } from '../../../src/lib/commander/waitlistGameChoices';
 import { usePublicWaitlistDetails } from '../../../src/hooks/usePublicWaitlistAccess';
 import { apiData, readJson } from '../../../src/lib/commander/apiShape';
@@ -148,18 +149,6 @@ function getSourceBadgeMeta(source) {
     default:
       return { label: 'Walk-In', bg: 'rgba(68,94,119,0.25)', border: '#445E77', color: '#BDD0E2' };
   }
-}
-
-function cleanDisplayNotes(notes) {
-  if (!notes || typeof notes !== 'string') return '';
-  // Machine tags ([SOURCE:..], [TC:..], arrival-hold and self-action markers)
-  // drive badges; the operator sees only the human part of the note.
-  return notes
-    .replace(/\[(SOURCE|TC):[^\]]+\]/gi, '')
-    .replace(/\[Table Break\]\s*/gi, 'Table Break: ')
-    .replace(/\[(Arrival Hold Expired|Player Self-Pass|On My Way[^\]]*)\]/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim();
 }
 
 function formatCountdownMMSS(remainingMs) {
@@ -1270,7 +1259,7 @@ export default function WaitlistDesk() {
       const nameMatch = String(w.player_name || '').toLowerCase().includes(searchLower);
       const phone = String(w.player_phone || '');
       const phoneMatch = phone.includes(searchLower) || (searchDigits && phone.replace(/\D/g, '').includes(searchDigits));
-      const noteMatch = String(w.notes || '').toLowerCase().includes(searchLower);
+      const noteMatch = cleanDisplayNotes(w.notes).toLowerCase().includes(searchLower);
       if (!nameMatch && !phoneMatch && !noteMatch) return false;
     }
     return true;

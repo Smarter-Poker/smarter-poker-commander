@@ -284,12 +284,12 @@ for (const [width, height] of [[1920, 1080], [768, 1024], [390, 844]]) {
     await expect(firstCard).toContainText('Morgan C.');
     await expect(page.getByText(/Cassidy|Johnson/)).toHaveCount(0);
     const footer = page.getByLabel('Player display footer');
-    const qr = footer.getByRole('link', { name: 'Scan To Join', exact: true });
-    const message = footer.getByLabel('Room announcement');
+    const qr = page.getByRole('group', { name: 'Mobile Waiting List' }).getByRole('link', { name: 'Scan To Join', exact: true });
+    const message = footer.getByLabel('Room Announcement', { exact: true });
     await expect(message).toContainText(notice);
     const q = await bounds(qr);
     const m = await bounds(message);
-    expect(m.x + m.width <= q.x + 1 || m.y + m.height <= q.y + 1, 'Announcement and QR have disjoint layout boxes').toBe(true);
+    expect(m.y, 'Announcements stay beneath the header QR').toBeGreaterThanOrEqual(q.y + q.height - 1);
     expect(q.x + q.width).toBeLessThanOrEqual(width + 1);
     expect(q.y + q.height).toBeLessThanOrEqual(height + 1);
     const board = await bounds(page.getByRole('main'));
@@ -302,7 +302,7 @@ for (const [width, height] of [[1920, 1080], [768, 1024], [390, 844]]) {
     expect(scan.map(result => result.text)).toEqual([joinURL]);
     for (const card of await page.getByRole('article').all()) {
       const box = await bounds(card);
-      expect(box.y + box.height).toBeLessThanOrEqual(q.y + 1);
+      expect(box.y).toBeGreaterThanOrEqual(q.y + q.height - 1);
     }
     await page.getByRole('button', { name: /^Next (waitlist )?page$/i }).click();
     await expect(firstCard).toBeHidden();
@@ -312,6 +312,43 @@ for (const [width, height] of [[1920, 1080], [768, 1024], [390, 844]]) {
     expect(state.errors).toEqual([]);
   });
 }
+
+test('the announcements enter from the right and travel left without moving dealer rotation', async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await room(page, context, baseURL, [entry('waiting', 'Morgan Cassidy', games[0], 1)], notice);
+  await page.route('**/displays/room-board?*', route => route.fulfill({ json: { success: true, data: {
+    dealer_rotation_tables: [1, 2, 3], table_breaks: [],
+    must_move_chains: [{ feeder_table_number: 2, main_table_number: 1, game_type: 'NLH', stakes: '1/2' }],
+  } } }));
+  await page.goto('/commander/displays/waitlist?venue_id=' + venueId);
+  const footer = page.getByLabel('Player Display Footer');
+  const rotation = footer.getByLabel('Dealer Rotation And Table Breaks');
+  const ticker = footer.getByLabel('Room Announcements', { exact: true });
+  await expect(rotation).toContainText('Dealer Rotation · T1, T2, T3');
+  await expect(ticker.getByText('MUST-MOVE:', { exact: false })).toBeAttached();
+  const rotationBefore = await bounds(rotation);
+  await expect.poll(() => ticker.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(1);
+  const positions = await ticker.evaluate(el => {
+    const animation = el.getAnimations({ subtree: true })[0];
+    const duration = Number(animation.effect!.getTiming().duration);
+    const message = el.querySelector('[aria-label="Room Announcement"]')!;
+    animation.pause();
+    animation.currentTime = 0;
+    const start = message.getBoundingClientRect();
+    animation.currentTime = duration * .5;
+    const middle = message.getBoundingClientRect();
+    animation.currentTime = duration * .999;
+    const end = message.getBoundingClientRect();
+    return { startX: start.left, middleX: middle.left, endX: end.right, lane: el.getBoundingClientRect().toJSON() };
+  });
+  expect(positions.startX).toBeGreaterThanOrEqual(positions.lane.right - 1);
+  expect(positions.middleX).toBeLessThan(positions.startX - 20);
+  expect(positions.endX).toBeLessThan(positions.lane.left + 2);
+  expect(await bounds(rotation)).toEqual(rotationBefore);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect.poll(() => ticker.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
+  await expect(ticker.getByLabel('Room Announcement', { exact: true })).toContainText(notice);
+});
 
 test('a public room without an open mobile option has a first-party room-view QR', async ({ page, context, baseURL }) => {
   const state = await room(page, context, baseURL, [], '', true, 'view');
@@ -351,12 +388,12 @@ test('an open display removes its QR when the eligibility refresh fails', async 
   await room(page, context, baseURL);
   await page.clock.install();
   await page.goto('/commander/displays/waitlist?venue_id=' + venueId);
-  const footer = page.getByLabel('Player Display Footer');
-  const qr = footer.getByRole('link', { name: 'Scan To Join', exact: true });
+  const mobile = page.getByRole('group', { name: 'Mobile Waiting List' });
+  const qr = mobile.getByRole('link', { name: 'Scan To Join', exact: true });
   await expect(qr).toBeVisible();
   await context.route('**/api/commander/settings*', route => route.fulfill({ status: 503, json: { success: false } }));
   await page.clock.fastForward(30001);
-  await expect(footer.getByText('Join At The Desk', { exact: true })).toBeVisible();
+  await expect(mobile.getByText('Join At The Desk', { exact: true })).toBeVisible();
   await expect(qr).toHaveCount(0);
 });
 
@@ -368,9 +405,9 @@ for (const scenario of [
     const state = await room(page, context, baseURL, [], '', scenario.eligible);
     await page.goto('/commander/displays/waitlist?venue_id=' + scenario.requestedVenue);
     await expect(page.getByRole('article', { name: games[0], exact: true })).toBeVisible();
-    const footer = page.getByLabel('Player Display Footer');
-    await expect(footer.getByText('Join At The Desk', { exact: true })).toBeVisible();
-    await expect(footer.getByRole('link')).toHaveCount(0);
+    const mobile = page.getByRole('group', { name: 'Mobile Waiting List' });
+    await expect(mobile.getByText('Join At The Desk', { exact: true })).toBeVisible();
+    await expect(mobile.getByRole('link')).toHaveCount(0);
     expect(state.qrRequests).toEqual([]);
     expect(state.errors).toEqual([]);
   });
@@ -403,11 +440,11 @@ test('a long queue reaches its final player and missing settings keep player nam
     await expect(page.getByText(/Surname/)).toHaveCount(0);
   }
   expect(found.size).toBe(entries.length);
-  const footer = page.getByLabel('Player Display Footer');
-  await expect(footer.getByText('Join At The Desk', { exact: true })).toBeVisible();
-  await expect(footer.getByRole('link')).toHaveCount(0);
+  const mobile = page.getByRole('group', { name: 'Mobile Waiting List' });
+  await expect(mobile.getByText('Join At The Desk', { exact: true })).toBeVisible();
+  await expect(mobile.getByRole('link')).toHaveCount(0);
   expect(state.qrRequests).toEqual([]);
-  await expect(page.getByLabel('Room announcement')).toHaveCount(0);
+  await expect(page.getByLabel('Room Announcement', { exact: true })).toHaveCount(0);
   expect(state.writes).toEqual([]);
   expect(state.errors).toEqual([]);
 });
@@ -1509,7 +1546,7 @@ for (const width of [390, 1440]) {
 }
 
 for (const size of [{width:1920,height:1080},{width:1280,height:720}]) {
-  test('premium waiting list keeps ten names and one QR floor footer at '+size.width,async ({page,context,baseURL})=>{
+  test('premium waiting list keeps ten names, a top join QR and one floor footer at '+size.width,async ({page,context,baseURL})=>{
     await page.setViewportSize(size);
     const entries=games.slice(0,4).flatMap((game,g)=>Array.from({length:10},(_,i)=>entry('dense-'+g+'-'+i,'Guest'+(i+1)+' Surname',game,i+1)));
     await room(page,context,baseURL,entries);
@@ -1523,11 +1560,11 @@ for (const size of [{width:1920,height:1080},{width:1280,height:720}]) {
     await expect(page.locator('[data-tv-bottom-bar]')).toHaveCount(1);
     const qr=await bounds(page.getByRole('link',{name:'Scan To Join',exact:true}));
     expect(qr.x+qr.width).toBeGreaterThan(size.width-30);
-    expect(qr.y+qr.height).toBeLessThanOrEqual(size.height);
+    expect(qr.y+qr.height).toBeLessThanOrEqual((await bounds(card)).y);
     const club=await bounds(page.locator('header').getByText('Fixture Poker Room',{exact:true}));
     const title=await bounds(page.getByRole('heading',{name:'Waiting List',exact:true}));
     expect(title.x-club.x-club.width).toBeLessThan(100);
-    await expect(page.getByLabel('Room Announcement')).toHaveCount(0);
+    await expect(page.getByLabel('Room Announcement', { exact: true })).toHaveCount(0);
     await page.screenshot({path:'test-results/premium-waitlist-'+size.width+'.png'});
   });
 }
@@ -1576,7 +1613,7 @@ test('ten waiting names use the approved readable type and keep hold and call me
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 for (const palette of ['saved-black','standard-navy']) {
-test('three cash queues retain four equal tracks and one QR footer band '+palette,async ({page,context,baseURL})=>{
+test('three cash queues retain four equal tracks and a top QR '+palette,async ({page,context,baseURL})=>{
   await page.setViewportSize({width:960,height:540});
   const labels=['NLH 1/2','NLH 2/5','PLO 1/2'];
   const names=[['Sophia Z.','Ethan B.','Isabella F.'],['Liam O.'],['Ava S.','Noah P.']];
@@ -1592,7 +1629,7 @@ test('three cash queues retain four equal tracks and one QR footer band '+palett
   await page.goto('/commander/displays/waitlist?venue_id='+venueId);
   const grid=page.getByRole('region',{name:'Game Queues'}),cards=grid.getByRole('article');
   await expect(cards).toHaveCount(3);
-  await expect(page.getByLabel('Room Announcement')).toContainText('Live Waitlist - Test Message');
+  await expect(page.getByLabel('Room Announcement', { exact: true })).toContainText('Live Waitlist - Test Message');
   for(let g=0;g<3;g++)await expect(cards.nth(g).locator('li')).toHaveCount(names[g].length);
   await page.keyboard.press('Enter');
   const vacant = grid.locator(':scope > [aria-hidden="true"]');
@@ -1609,8 +1646,11 @@ test('three cash queues retain four equal tracks and one QR footer band '+palett
   expect(count.y).toBeGreaterThanOrEqual(heading.y+heading.height-1);
   expect(Math.abs((heading.x+heading.width/2)-(first.x+first.width/2))).toBeLessThan(5);
   const bar=page.locator('[data-tv-bottom-bar]');
-  expect((await bar.evaluate(el=>getComputedStyle(el).gridTemplateRows)).split(' ').length).toBe(1);
-  const powered=await bounds(page.locator('[data-tv-powered-by]')),join=await bounds(page.getByRole('link',{name:'Scan To Join',exact:true}));
+  await expect(bar.getByText('Dealer Rotation · T1, T2, T3, T4, T5')).toBeVisible();
+  await expect(bar.locator('[data-tv-powered-by]')).toHaveCount(0);
+  const powered=await bounds(page.getByRole('group',{name:'Mobile Waiting List'}).locator('[data-tv-powered-by]'));
+  const join=await bounds(page.getByRole('link',{name:'Scan To Join',exact:true}));
+  expect(join.y+join.height).toBeLessThan(area.y);
   expect(powered.x+powered.width).toBeLessThanOrEqual(join.x);
   expect(join.x-powered.x-powered.width).toBeLessThan(24);
   const qr=page.getByRole('link',{name:'Scan To Join',exact:true}).locator('svg');
@@ -1878,11 +1918,16 @@ test.describe('approved waiting-list reference geometry', () => {
     expect(geometry.heading).toBeGreaterThan(.085); expect(geometry.heading).toBeLessThan(.105);
     expect(geometry.metadata).toBeGreaterThan(.07); expect(geometry.metadata).toBeLessThan(.095);
     expect(geometry.row).toBeGreaterThan(.047); expect(geometry.row).toBeLessThan(.053);
-    expect(geometry.footer).toBeLessThan(.105);
+    expect(geometry.footer).toBeLessThan(.065);
     expect(geometry.blankPaint).toBe('none');
     const powered=await bounds(page.locator('[data-tv-powered-by]')), join=await bounds(page.getByRole('link',{name:'Scan To Join',exact:true}));
     expect(powered.x+powered.width).toBeLessThanOrEqual(join.x);
-    await expect(cards.first().locator('li').nth(1)).toHaveCSS('background-color','rgb(1, 19, 39)');
+    await expect(cards.first().getByRole('heading').locator('..'))
+      .toHaveCSS('background-image',/rgb\(1, 64, 181\).*rgb\(2, 33, 96\)/);
+    await expect(cards.first().locator('li').first()).toHaveCSS('background-color','rgb(15, 55, 133)');
+    await expect(cards.first().locator('li').nth(1)).toHaveCSS('background-color','rgb(4, 18, 40)');
+    const rail = await cards.first().evaluate(card => getComputedStyle(card,'::after').backgroundImage);
+    expect(rail).toMatch(/rgb\(240, 242, 244\).*rgb\(123, 133, 145\)/);
     await page.screenshot({path:(process.env.CLOCK_MATERIAL_SHOTS||'test-results')+'/waiting-reference-4x10.png'});
   });
 });
@@ -2028,4 +2073,26 @@ test('a queue move requires a reason and confirms the reviewed order', async ({ 
   expect(writes).toEqual([{ entry_id: 'two', direction: 'up', reason: 'Correct Queue Position', expected_ids: ['one', 'two'],
     game_type: 'NLH', stakes: '1/2', request_id: expect.any(String) }]);
   await expect(game.getByRole('button', { name: /More Actions For/ }).first()).toHaveAccessibleName('More Actions For Jamie West');
+});
+
+test('desk excludes batch markers from player notes, hover text and search', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL, [
+    { ...entry('first', 'Fixture One', games[0], 1), notes: 'commander-test-week-20261210' },
+    { ...entry('second', 'Fixture Two', games[0], 2), notes: '[SOURCE:walk_in] COMMANDER-TEST-WEEK-20310101 Ask for Alex' },
+  ]);
+  await page.goto('/commander/waitlist/desk');
+  const board = page.locator('.wl-games');
+  await expect(board).toContainText('Fixture One');
+  await expect(board).toContainText('Fixture Two');
+  await expect(board).not.toContainText(/commander-test-week/i);
+  await expect(board.locator('[title*="commander-test-week" i]')).toHaveCount(0);
+  await expect(board.getByTitle('Ask for Alex', { exact: true })).toBeVisible();
+  await board.locator('.wl-card').first().screenshot({ path: test.info().outputPath('notes.png') });
+  const search = page.getByPlaceholder('Search All Games By Name Or Phone');
+  await search.fill('Alex');
+  await expect(board).toContainText('Fixture Two');
+  await expect(page.getByText(/Fixture One/)).toHaveCount(0);
+  await search.fill('commander-test-week');
+  await expect(page.getByText(/Fixture Two/)).toHaveCount(0);
+  await expect(page.getByText(/Fixture One/)).toHaveCount(0);
 });
