@@ -350,18 +350,11 @@ export async function fetchWithTvCredential(url, opts, send) {
     const body = await response.clone().json().catch(() => null);
     if (isDeviceCredentialRefusal(response.status, body)) {
       const current = attachedDeviceId ? getTvCredential(attachedDeviceId) : null;
-      if (current && current.token === attachedToken) {
-        clearAllTvCredentials(attachedDeviceId, current.venue_id || null);
+      const venueId = current?.venue_id || attachedRoomVenueId;
+      if (clearTvCredentialIfCurrent(attachedDeviceId, venueId, attachedToken)) {
         try {
           window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_REVOKED_EVENT, {
-            detail: { device_id: attachedDeviceId, source: 'tv_pair', code: body?.error?.code || 'DEVICE_CREDENTIAL_REVOKED' },
-          }));
-        } catch { /* CustomEvent unavailable */ }
-      } else if (attachedRoomVenueId && getDeviceCredential(attachedRoomVenueId, null) === attachedToken) {
-        clearAllTvCredentials(attachedDeviceId || null, attachedRoomVenueId);
-        try {
-          window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_REVOKED_EVENT, {
-            detail: { device_id: attachedDeviceId, venue_id: attachedRoomVenueId, source: 'tv_short', code: body?.error?.code || 'DEVICE_CREDENTIAL_REVOKED' },
+            detail: { device_id: attachedDeviceId, venue_id: venueId, source: current ? 'tv_pair' : 'tv_short', code: body?.error?.code || 'DEVICE_CREDENTIAL_REVOKED' },
           }));
         } catch { /* CustomEvent unavailable */ }
       }

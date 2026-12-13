@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
-import { acceptTvCredentialRenewal, clearTvCredentialIfCurrent, getTvCredential, setTvCredential, storeDeviceCredential, tvCredentialHeaders } from '../../src/lib/commander/deviceCredentialClient';
+import { acceptTvCredentialRenewal, clearTvCredentialIfCurrent, getTvCredential, setTvCredential, storeDeviceCredential, tvCredentialHeaders, fetchWithTvCredential, TV_CREDENTIAL_REVOKED_EVENT } from '../../src/lib/commander/deviceCredentialClient';
 import * as React from 'react';
 import * as jsxRuntime from 'react/jsx-runtime';
 import ts from 'typescript';
@@ -97,4 +97,26 @@ it.each([401, 404])('real /tv resume follows a fresh assignment after delayed %s
   expect(fetcher.mock.calls.some(([url]) => String(url).includes('/displays/pair'))).toBe(false);
   expect(getTvCredential('tv-fresh').token).toBe('fresh');
   expect(tvCredentialHeaders('tv-fresh', '12')['x-device-credential']).toBe('fresh');
+});
+
+it('the maintained TV fetch wrapper never emits a stale refusal after a new active device pairing', async () => {
+  window.history.replaceState({}, '', '/commander/displays/waitlist?device_id=tv-lobby&venue_id=12');
+  pair('old');
+  const revoked = vi.fn();
+  window.addEventListener(TV_CREDENTIAL_REVOKED_EVENT, revoked);
+  try {
+    const response = await fetchWithTvCredential('/api/commander/displays/room-board', {}, async (_url, init) => {
+      expect(init.headers['x-device-credential']).toBe('old');
+      setTvCredential({ ...renewal('fresh'), device_id: 'tv-fresh' });
+      storeDeviceCredential('12', 'fresh');
+      return Response.json({ error: { code: 'DEVICE_CREDENTIAL_REVOKED' } }, { status: 401 });
+    });
+    expect(response.status).toBe(401);
+    expect(revoked).not.toHaveBeenCalled();
+    expect(getTvCredential(null).device_id).toBe('tv-fresh');
+    expect(credentialClient.getDeviceCredential('12', null)).toBe('fresh');
+  } finally {
+    window.removeEventListener(TV_CREDENTIAL_REVOKED_EVENT, revoked);
+    window.history.replaceState({}, '', '/');
+  }
 });
