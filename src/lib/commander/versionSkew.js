@@ -26,14 +26,14 @@ import {
  */
 function shouldDeferBrowserFullscreenReload(doc, win) {
   if (!doc || !win) return false;
-  const ua = win.navigator?.userAgent || '';
+  const ua = win.navigator?.userAgent;
   if (win.__COMMANDER_NATIVE_TV_KIOSK__ === true || /CommanderTvKiosk\//i.test(ua)) return false;
-  const browserFullscreen = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement || doc.mozFullScreenElement || doc.msFullscreenElement);
+  const browserFullscreen = doc.fullscreenElement || doc.webkitFullscreenElement || doc.mozFullScreenElement || doc.msFullscreenElement;
   try {
     const installedMode = '(display-mode: standalone)' + (browserFullscreen ? '' : ', (display-mode: fullscreen)');
     if (win.navigator?.standalone || win.matchMedia?.(installedMode)?.matches) return false;
   } catch { /* Restricted display-mode API: retain browser checks. */ }
-  return browserFullscreen || Boolean(doc.querySelector?.('[data-tv-stage-viewport]') && /Silk\/|\bAFT[A-Z0-9]+\b|Fire ?TV/i.test(ua));
+  return Boolean(browserFullscreen || doc.querySelector?.('[data-tv-stage-viewport]') && /Silk\/|\bAFT[A-Z0-9]+\b|Fire ?TV/i.test(ua));
 }
 
 export { shouldDeferBrowserFullscreenReload as shouldPreserveTvDocument };
