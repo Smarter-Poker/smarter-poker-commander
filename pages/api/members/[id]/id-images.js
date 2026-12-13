@@ -322,6 +322,12 @@ async function handlePost(req, res, sb, staff, member, body) {
     return res.status(400).json({ success: false, error: 'At Least One Member ID Image Side Is Required' });
   }
 
+  // H2: Cashiers may upload an initial signed waiver on enrollment, but ONLY
+  // Owners & Supervisors may replace or overwrite an already-signed legal waiver.
+  if (rawSides.waiver !== undefined && member.waiver_signature_storage_path) {
+    if (denyUnlessRole(res, staff, ID_DOCUMENT_VIEW_ROLES, 'Replacing An Existing Signed Member Waiver')) return;
+  }
+
   const validated = {};
   for (const side of requestedSides) {
     const parsed = normalizeIdImageInput(rawSides[side]);
@@ -513,20 +519,21 @@ async function handleDelete(req, res, sb, staff, member) {
     }
   }
 
-  const nextFront = removeFront ? null : (member.id_front_storage_path || null);
-  const nextBack = removeBack ? null : (member.id_back_storage_path || null);
-  const nextWaiver = removeWaiver ? null : (member.waiver_signature_storage_path || null);
-  const nextCapturedAt = !nextFront && !nextBack ? null : (member.id_images_captured_at || null);
+  // M4: Only clear the exact column(s) being deleted so concurrent uploads of
+  // untouched sibling sides (e.g. uploading back or waiver during DELETE ?side=front)
+  // are never clobbered back to null.
+  const nowIso = new Date().toISOString();
+  const deleteUpdates = { updated_at: nowIso };
+  if (removeFront) deleteUpdates.id_front_storage_path = null;
+  if (removeBack) deleteUpdates.id_back_storage_path = null;
+  if (removeWaiver) deleteUpdates.waiver_signature_storage_path = null;
+  if (removeFront && removeBack) {
+    deleteUpdates.id_images_captured_at = null;
+  }
 
   const { data: updated, error: updateErr } = await sb
     .from('commander_members')
-    .update({
-      id_front_storage_path: nextFront,
-      id_back_storage_path: nextBack,
-      waiver_signature_storage_path: nextWaiver,
-      id_images_captured_at: nextCapturedAt,
-      updated_at: new Date().toISOString(),
-    })
+    .update(deleteUpdates)
     .eq('id', member.id)
     .eq('venue_id', member.venue_id)
     .select('id, id_front_storage_path, id_back_storage_path, waiver_signature_storage_path, id_images_captured_at')
@@ -537,10 +544,26 @@ async function handleDelete(req, res, sb, staff, member) {
     return res.status(500).json({ success: false, error: 'Failed To Clear Member ID Image Record' });
   }
 
+  let capturedAt = updated.id_images_captured_at || null;
+  if ((removeFront || removeBack) && !updated.id_front_storage_path && !updated.id_back_storage_path && capturedAt) {
+    // Conditionally clear captured_at only if BOTH front and back remain null in DB.
+    const { data: clearedRow } = await sb
+      .from('commander_members')
+      .update({ id_images_captured_at: null, updated_at: nowIso })
+      .eq('id', member.id)
+      .eq('venue_id', member.venue_id)
+      .is('id_front_storage_path', null)
+      .is('id_back_storage_path', null)
+      .select('id_images_captured_at')
+      .maybeSingle();
+    if (clearedRow) {
+      capturedAt = clearedRow.id_images_captured_at || null;
+    }
+  }
+
   const frontPath = updated.id_front_storage_path || null;
   const backPath = updated.id_back_storage_path || null;
   const waiverPath = updated.waiver_signature_storage_path || null;
-  const capturedAt = updated.id_images_captured_at || null;
   const hasFront = Boolean(frontPath);
   const hasBack = Boolean(backPath);
   const hasWaiver = Boolean(waiverPath);

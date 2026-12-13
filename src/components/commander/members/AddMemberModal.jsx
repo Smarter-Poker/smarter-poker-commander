@@ -230,6 +230,7 @@ const ID_TYPES = [
   { value: 'drivers_license', label: "Driver's License" },
   { value: 'state_id', label: 'State ID' },
   { value: 'passport', label: 'Passport' },
+  { value: 'id_card', label: 'Passport Card / Travel ID' },
   { value: 'military_id', label: 'Military ID' },
   { value: 'tribal_id', label: 'Tribal ID' },
 ];
@@ -473,6 +474,8 @@ export default function AddMemberModal({
   const saving = useRef(false);
   const requestId = useRef(null);
   const requestFingerprint = useRef(null);
+  const waiverCanvasDirtyRef = useRef(false);
+  const [preCheckRetryNonce, setPreCheckRetryNonce] = useState(0);
 
   const selectedPlan = plans.find((p) => String(p.planId) === String(selectedPlanId)) || null;
   const parsedCollected = Number(amountCollected);
@@ -493,6 +496,8 @@ export default function AddMemberModal({
   // Step 1 hard compliance gates: age gate, expired-ID override, RG block, Front+Back ID capture
   const isPassport = form.id_type === 'passport';
   const minAgeYears = Number(idSecurity.minimum_age) === 18 ? 18 : 21;
+  const minAgeYearsRef = useRef(minAgeYears);
+  minAgeYearsRef.current = minAgeYears;
   const computedAgeYears = form.date_of_birth ? computeAgeYears(form.date_of_birth) : null;
   const isUnderMinimumAge = computedAgeYears !== null && computedAgeYears < minAgeYears;
   const isIdExpired = Boolean(form.id_expiry && isIsoDateInPast(form.id_expiry));
@@ -514,6 +519,7 @@ export default function AddMemberModal({
     form.last_name.trim() &&
     idCaptureSatisfied &&
     !preCheckState.excluded &&
+    !preCheckState.error &&
     !isUnderMinimumAge &&
     expiredOverrideValid
   );
@@ -546,6 +552,7 @@ export default function AddMemberModal({
   const clearWaiverSignature = useCallback(() => {
     pendingWaiverSigRef.current = null;
     waiverDrawingRef.current = false;
+    waiverCanvasDirtyRef.current = false;
     setWaiverHasInk(false);
     setWaiverCapturedInMemory(false);
     const canvas = waiverCanvasRef.current;
@@ -556,6 +563,16 @@ export default function AddMemberModal({
       } catch { /* ignore detached canvas */ }
     }
   }, []);
+
+  // M6: Whenever Step 3 mounts its fresh blank canvas, reset local canvas-ink flag
+  // so "Signature Ready In Memory (Clear To Re-Sign)" displays accurately while
+  // allowing new strokes on the canvas to overwrite the previous buffered signature.
+  useEffect(() => {
+    if (step === 3) {
+      waiverCanvasDirtyRef.current = false;
+      setWaiverHasInk(false);
+    }
+  }, [step]);
 
   const clearPendingIdImages = useCallback(() => {
     pendingIdImagesRef.current = null;
@@ -736,7 +753,7 @@ export default function AddMemberModal({
       active = false;
       controller.abort();
     };
-  }, [isOpen, venueId, step, debouncedPreCheckKey]);
+  }, [isOpen, venueId, step, debouncedPreCheckKey, preCheckRetryNonce]);
 
   // Keep amountCollected synced to the selected plan price whenever plan changes
   // or when switching away from cash so non-cash never carries leftover cash tender.
@@ -971,7 +988,7 @@ export default function AddMemberModal({
     const expired = isExpired(fields.id_expiry);
     const flags = [];
     if (expired) flags.push(`This ID Expired On ${fields.id_expiry}`);
-    if (age != null && age < 21) flags.push(`Member Is ${age} Years Old`);
+    if (age != null && age < minAgeYearsRef.current) flags.push(`Member Is ${age} Years Old`);
     if (meta && meta.truncatedNames && meta.truncatedNames.length) {
       flags.push(`The Card Truncates The ${meta.truncatedNames.join(' And ')} Name`);
     }
@@ -1093,6 +1110,10 @@ export default function AddMemberModal({
     if (!isOpen) {
       appliedInitialIdRef.current = null;
       clearPendingIdImages();
+      clearWaiverSignature();
+      setStaffPin('');
+      setIdExceptionPin('');
+      setExpiredIdOverridePin('');
       return;
     }
     if (!wasOpen) {
@@ -1114,7 +1135,7 @@ export default function AddMemberModal({
         },
       );
     }
-  }, [isOpen, initialIdData, initialOpenScanner, applyIdFields, clearPendingIdImages, resetModalFields]);
+  }, [isOpen, initialIdData, initialOpenScanner, applyIdFields, clearPendingIdImages, clearWaiverSignature, resetModalFields]);
 
   useEffect(() => {
     const supported = isWebSerialSupported();
@@ -1452,6 +1473,7 @@ export default function AddMemberModal({
     ctx.lineTo(pt.x + 0.1, pt.y + 0.1);
     ctx.stroke();
     waiverDrawingRef.current = true;
+    waiverCanvasDirtyRef.current = true;
     setWaiverHasInk(true);
     setError('');
   };
@@ -1481,6 +1503,10 @@ export default function AddMemberModal({
       }
       if (preCheckState.excluded) {
         setError('Player Is Banned Or Self-Excluded - Cannot Enroll');
+        return false;
+      }
+      if (preCheckState.error) {
+        setError('Member Pre-Check Could Not Be Completed. Retry Before Continuing.');
         return false;
       }
       if (isUnderMinimumAge) {
@@ -1525,16 +1551,20 @@ export default function AddMemberModal({
           setError('Member Must Agree To Club Rules & Membership Terms Before Continuing');
           return false;
         }
-        if (!pendingWaiverSigRef.current) {
+        if (waiverCanvasDirtyRef.current || !pendingWaiverSigRef.current) {
           const encoded = waiverCanvasRef.current
             ? encodeWaiverSignatureCanvas(waiverCanvasRef.current)
             : null;
           if (!encoded) {
-            setError('Member Signature Is Required Before Continuing');
-            return false;
+            if (!pendingWaiverSigRef.current) {
+              setError('Member Signature Is Required Before Continuing');
+              return false;
+            }
+          } else {
+            pendingWaiverSigRef.current = encoded;
+            waiverCanvasDirtyRef.current = false;
+            setWaiverCapturedInMemory(true);
           }
-          pendingWaiverSigRef.current = encoded;
-          setWaiverCapturedInMemory(true);
         }
       }
     }
@@ -1549,6 +1579,14 @@ export default function AddMemberModal({
   };
 
   const prevStep = () => {
+    if (step === 3 && waiverCanvasDirtyRef.current && waiverCanvasRef.current) {
+      const encoded = encodeWaiverSignatureCanvas(waiverCanvasRef.current);
+      if (encoded) {
+        pendingWaiverSigRef.current = encoded;
+        waiverCanvasDirtyRef.current = false;
+        setWaiverCapturedInMemory(true);
+      }
+    }
     setStep((prev) => Math.max(prev - 1, 1));
     setError('');
   };
@@ -1633,8 +1671,21 @@ export default function AddMemberModal({
           if (metaSource.id_images_captured_at !== undefined) {
             mergedMeta.id_images_captured_at = metaSource.id_images_captured_at;
           }
+          if (metaSource.has_front !== undefined) {
+            mergedMeta.has_id_front = Boolean(metaSource.has_front);
+          }
+          if (metaSource.has_back !== undefined) {
+            mergedMeta.has_id_back = Boolean(metaSource.has_back);
+          }
+          if (metaSource.has_waiver !== undefined) {
+            mergedMeta.has_waiver_signature = Boolean(metaSource.has_waiver);
+          }
+          if (metaSource.has_front || metaSource.has_back) {
+            mergedMeta.has_id_on_file = true;
+          }
           pendingIdImagesRef.current = null;
           pendingWaiverSigRef.current = null;
+          waiverCanvasDirtyRef.current = false;
           setIdImagesAttached({ front: false, back: false });
           setWaiverCapturedInMemory(false);
           setWaiverHasInk(false);
@@ -2929,6 +2980,30 @@ export default function AddMemberModal({
                             <p className="text-[11px] text-[#F2F7FF]">{preCheckState.exclusionReason}</p>
                           )}
                         </div>
+                      </div>
+                    )}
+
+                    {/* Instant Pre-Check: Verification Error Banner (Fail-Closed) */}
+                    {preCheckState.error && !preCheckState.excluded && (
+                      <div
+                        role="alert"
+                        data-testid="precheck-error-banner"
+                        className="p-3 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/60 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-start gap-2 min-w-0">
+                          <AlertTriangle className="w-4 h-4 text-[#EF4444] flex-shrink-0 mt-0.5" />
+                          <p className="text-xs text-[#FCA5A5]">{preCheckState.error}</p>
+                        </div>
+                        <SatinButton
+                          variant="secondary"
+                          size="sm"
+                          type="button"
+                          data-testid="retry-precheck-button"
+                          onClick={() => setPreCheckRetryNonce((n) => n + 1)}
+                          className="px-2.5 py-1 text-[11px] flex-shrink-0"
+                        >
+                          <RefreshCw className="w-3 h-3" /> Retry Pre-Check
+                        </SatinButton>
                       </div>
                     )}
 

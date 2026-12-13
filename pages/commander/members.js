@@ -1196,12 +1196,20 @@ export default function MembersPage() {
   }, [prefillShareUrl]);
 
   const handlePrintCounterPrefillSign = useCallback(() => {
-    if (!prefillShareUrl || !prefillQrDataUrl || typeof document === 'undefined') return;
+    if (
+      !prefillShareUrl
+      || !prefillQrDataUrl
+      || !/^data:image\/(png|svg\+xml|jpeg|webp);base64,/i.test(prefillQrDataUrl)
+      || typeof document === 'undefined'
+    ) {
+      return;
+    }
     const esc = (s) => String(s || '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
     const html = `<!doctype html><html><head><title>New Member Fast Sign-Up</title><style>
       body{font-family:Arial,Helvetica,sans-serif;background:#fff;color:#040D18;text-align:center;padding:48px 28px;margin:0;}
       .card{max-width:520px;margin:0 auto;border:3px solid #040D18;border-radius:20px;padding:36px 28px;}
@@ -1280,8 +1288,8 @@ export default function MembersPage() {
         return;
       }
 
-      // Record compliance audit log for roster export
-      commanderFetch('/api/commander/members/export-audit', {
+      // M8: Await compliance audit log BEFORE downloading CSV; abort export if audit fails.
+      const auditRes = await commanderFetch('/api/commander/members/export-audit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1297,7 +1305,15 @@ export default function MembersPage() {
             has_search: Boolean(searchInput.trim()),
           },
         }),
-      }).catch(() => {});
+      });
+      const auditJson = await readJson(auditRes);
+      if (!auditRes.ok || auditJson?.success === false) {
+        setToast({
+          type: 'error',
+          text: extractErrText(auditJson, 'Could Not Record Compliance Export Audit. Export Cancelled.'),
+        });
+        return;
+      }
 
       const headers = [
         'Member Number', 'First Name', 'Last Name', 'Phone', 'Email',

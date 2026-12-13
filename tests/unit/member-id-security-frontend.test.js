@@ -237,3 +237,40 @@ describe('6. Spanish Dictionary Coverage Across All Touched Staff Files', () => 
     expect(missing.map((m) => `${m.file}:${m.line} ${m.text}`)).toEqual([]);
   });
 });
+
+describe('7. Security Review Frontend Hardening Contracts (H7, M2, M3, M5, M6, M8, L4, L5)', () => {
+  const modalSrc = readRepo('src/components/commander/members/AddMemberModal.jsx');
+  const membersSrc = readRepo('pages/commander/members.js');
+  const detailSrc = readRepo('pages/commander/members/[id].js');
+  const panelSrc = readRepo('vendor/commander-shared/src/components/commander/members/MemberDetailPanel.jsx');
+
+  it('H7 + L4 + M3 + M6: AddMemberModal supports id_card, uses venue minAgeYearsRef, wipes waiver/PINs on close, re-encodes dirty canvas, and gates/renders preCheckState.error', () => {
+    expect(modalSrc).toContain("{ value: 'id_card', label: 'Passport Card / Travel ID' }");
+    expect(modalSrc).toContain('age < minAgeYearsRef.current');
+    expect(modalSrc).not.toContain('age < 21');
+    expect(modalSrc).toContain('clearWaiverSignature();');
+    expect(modalSrc).toContain('waiverCanvasDirtyRef.current = true;');
+    expect(modalSrc).toContain('!preCheckState.error');
+    expect(modalSrc).toContain('data-testid="precheck-error-banner"');
+    expect(modalSrc).toContain('data-testid="retry-precheck-button"');
+    expect(modalSrc).toContain('mergedMeta.has_id_front = Boolean(metaSource.has_front);');
+  });
+
+  it('M2 + M3 + M5: members/[id].js and MemberDetailPanel guard cross-member auth, wipe token on tab change, use deadline countdown outside setState, and sync cashier has_id_front/back', () => {
+    expect(detailSrc).toContain('activeMemberIdRef.current !== targetMemberId');
+    expect(detailSrc).toContain("(!canViewClubIdImages || tab !== 'overview')");
+    expect(detailSrc).toContain('const deadlineMs = Date.now() + initialSeconds * 1000;');
+    expect(detailSrc).toContain('m?.id_front_storage_path || m?.has_id_front');
+    expect(detailSrc).toContain('next.has_id_front = Boolean(metaSource.has_front);');
+    expect(panelSrc).toContain('!sanitizeOptionalText(current.id_number_masked)');
+    expect(panelSrc).toContain('const deadlineMs = Date.now() + initialSeconds * 1000;');
+    expect(panelSrc).toContain('merged.has_id_front = Boolean(metaSource.has_front);');
+  });
+
+  it('M8 + L5: members.js awaits export-audit before downloading CSV and hardens Print Counter Sign escaping + data:image validation', () => {
+    expect(membersSrc).toContain("const auditRes = await commanderFetch('/api/commander/members/export-audit'");
+    expect(membersSrc).toContain('Could Not Record Compliance Export Audit. Export Cancelled.');
+    expect(membersSrc).toContain(".replace(/'/g, '&#39;')");
+    expect(membersSrc).toContain('/^data:image\\/(png|svg\\+xml|jpeg|webp);base64,/i.test(prefillQrDataUrl)');
+  });
+});

@@ -21,7 +21,10 @@ import { coerceDateField } from './index';
 import {
   normalizeIdSecurityConfig,
   computeAgeYears,
+  buildNormalizedIdNumberPattern,
 } from '../../../src/lib/commander/idSecurityConfig';
+import { businessDateKey } from '../../../src/lib/commander/businessDate';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import {
   evaluateMemberExclusionRecord,
   exclusionAppliesToVenue,
@@ -115,18 +118,25 @@ export default async function handler(req, res) {
 
     const idSecurity = normalizeIdSecurityConfig(settingsRow?.desk_customization?.id_security);
     const houseRules = typeof settingsRow?.house_rules === 'string' ? settingsRow.house_rules : '';
+    const { timeZone: venueTz } = await fetchVenueBusinessContext(sb, venueId);
+    const venueTodayDateKey = businessDateKey(new Date(), venueTz, 0);
 
     // 2. Check same-venue duplicate existing member
     let matchedMember = null;
     let matchReason = null;
 
     if (trimmedIdNumber.length >= 4) {
-      const { data: idMatches, error: idErr } = await sb
+      const idPattern = buildNormalizedIdNumberPattern(trimmedIdNumber);
+      let idQuery = sb
         .from('commander_members')
         .select(PRE_CHECK_MEMBER_SELECT)
-        .eq('venue_id', venueId)
-        .ilike('id_number', escapeIlike(trimmedIdNumber))
-        .limit(5);
+        .eq('venue_id', venueId);
+      if (idPattern && typeof idQuery.filter === 'function') {
+        idQuery = idQuery.filter('id_number', 'imatch', idPattern);
+      } else {
+        idQuery = idQuery.ilike('id_number', escapeIlike(trimmedIdNumber));
+      }
+      const { data: idMatches, error: idErr } = await idQuery.limit(5);
 
       if (idErr) {
         console.warn('[members/pre-check] id_number lookup error:', idErr.message || idErr);
@@ -236,7 +246,7 @@ export default async function handler(req, res) {
         }
       : null;
 
-    const ageYears = dobResult.value ? computeAgeYears(dobResult.value) : null;
+    const ageYears = dobResult.value ? computeAgeYears(dobResult.value, venueTodayDateKey) : null;
     const underMinimumAge = ageYears !== null && ageYears < idSecurity.minimum_age;
 
     return res.status(200).json({

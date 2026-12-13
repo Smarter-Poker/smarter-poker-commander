@@ -47,42 +47,74 @@ function getSupabase() {
   return _supabase;
 }
 
-function isMemberEligibleForRetentionPurge(member, cutoffIso, nowIso) {
+function parseTimestampMs(raw) {
+  if (!raw) return NaN;
+  return Date.parse(String(raw));
+}
+
+function isMemberEligibleForRetentionPurge(member, cutoffMs, nowMs) {
   if (!member || typeof member !== 'object') return false;
   const hasStoredId = Boolean(member.id_front_storage_path || member.id_back_storage_path);
   if (!hasStoredId) return false;
 
-  const capturedAt = member.id_images_captured_at ? String(member.id_images_captured_at) : '';
-  if (!capturedAt || capturedAt >= cutoffIso) return false;
+  const capturedMs = parseTimestampMs(member.id_images_captured_at);
+  if (!Number.isFinite(capturedMs) || capturedMs >= cutoffMs) return false;
 
   const status = String(member.membership_status || '').trim().toLowerCase();
-  const expiresAt = member.membership_expires ? String(member.membership_expires) : '';
+  const expiresMs = parseTimestampMs(member.membership_expires);
 
-  const isExpiredByDate = Boolean(expiresAt && expiresAt < nowIso);
+  const isExpiredByDate = Number.isFinite(expiresMs) && expiresMs < nowMs;
   const isInactive = member.membership_active === false || status !== 'active' || isExpiredByDate;
   if (!isInactive) return false;
 
-  if (expiresAt && expiresAt >= cutoffIso) {
+  if (Number.isFinite(expiresMs) && expiresMs >= cutoffMs) {
     return false;
   }
   return true;
 }
 
-async function fetchEligibleMembers(sb, venueId, cutoffIso, nowIso) {
-  const { data: candidates, error } = await sb
-    .from('commander_members')
-    .select('id, venue_id, first_name, last_name, membership_status, membership_active, membership_expires, id_front_storage_path, id_back_storage_path, id_images_captured_at')
-    .eq('venue_id', venueId)
-    .lt('id_images_captured_at', cutoffIso)
-    .order('id_images_captured_at', { ascending: true })
-    .limit(500);
+const RETENTION_SCAN_PAGE_SIZE = 500;
+const RETENTION_MAX_SCAN_PAGES = 40;
 
-  if (error) {
-    return { eligible: [], error };
+async function fetchEligibleMembers(sb, venueId, cutoffIso, cutoffMs, nowMs) {
+  const eligible = [];
+
+  for (let page = 0; page < RETENTION_MAX_SCAN_PAGES; page += 1) {
+    const offset = page * RETENTION_SCAN_PAGE_SIZE;
+    let query = sb
+      .from('commander_members')
+      .select('id, venue_id, first_name, last_name, membership_status, membership_active, membership_expires, id_front_storage_path, id_back_storage_path, id_images_captured_at')
+      .eq('venue_id', venueId)
+      .lt('id_images_captured_at', cutoffIso);
+
+    if (typeof query.or === 'function') {
+      query = query.or('id_front_storage_path.not.is.null,id_back_storage_path.not.is.null');
+    }
+
+    query = query.order('id_images_captured_at', { ascending: true });
+    if (typeof query.range === 'function') {
+      query = query.range(offset, offset + RETENTION_SCAN_PAGE_SIZE - 1);
+    } else {
+      query = query.limit(RETENTION_SCAN_PAGE_SIZE);
+    }
+
+    const { data: candidates, error } = await query;
+    if (error) {
+      return { eligible: [], error };
+    }
+
+    const rows = Array.isArray(candidates) ? candidates : [];
+    for (const m of rows) {
+      if (isMemberEligibleForRetentionPurge(m, cutoffMs, nowMs)) {
+        eligible.push(m);
+      }
+    }
+
+    if (rows.length < RETENTION_SCAN_PAGE_SIZE || typeof query.range !== 'function') {
+      break;
+    }
   }
-  const eligible = (Array.isArray(candidates) ? candidates : []).filter((m) =>
-    isMemberEligibleForRetentionPurge(m, cutoffIso, nowIso)
-  );
+
   return { eligible, error: null };
 }
 
@@ -218,12 +250,13 @@ export default async function handler(req, res) {
     const retentionDays = idSecurity.id_retention_days;
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
-    const cutoffIso = retentionDays !== null ? new Date(nowMs - retentionDays * 86400000).toISOString() : null;
+    const cutoffMs = retentionDays !== null ? nowMs - retentionDays * 86400000 : null;
+    const cutoffIso = cutoffMs !== null ? new Date(cutoffMs).toISOString() : null;
 
     if (req.method === 'GET') {
       let eligibleCount = 0;
-      if (cutoffIso) {
-        const { eligible, error: eligErr } = await fetchEligibleMembers(sb, venueId, cutoffIso, nowIso);
+      if (cutoffIso && cutoffMs !== null) {
+        const { eligible, error: eligErr } = await fetchEligibleMembers(sb, venueId, cutoffIso, cutoffMs, nowMs);
         if (eligErr) {
           console.warn('[compliance/id-retention-purge] eligible count error:', eligErr.message || eligErr);
           return res.status(500).json({ success: false, error: 'Could Not Evaluate Retention Eligibility' });
@@ -289,7 +322,7 @@ export default async function handler(req, res) {
       });
     }
 
-    const { eligible, error: eligErr } = await fetchEligibleMembers(sb, venueId, cutoffIso, nowIso);
+    const { eligible, error: eligErr } = await fetchEligibleMembers(sb, venueId, cutoffIso, cutoffMs, nowMs);
     if (eligErr) {
       console.warn('[compliance/id-retention-purge] eligible query error:', eligErr.message || eligErr);
       return res.status(500).json({ success: false, error: 'Could Not Load Eligible Members For Purge' });
@@ -313,7 +346,10 @@ export default async function handler(req, res) {
         }
       }
 
-      const { error: updateErr } = await sb
+      // H3: Optimistic concurrency guard — only clear DB pointers if the row still holds
+      // the exact snapshotted captured_at and front/back storage paths (so a concurrent
+      // member renewal + fresh ID re-scan is NEVER wiped out by a racing retention purge).
+      let clearQuery = sb
         .from('commander_members')
         .update({
           id_front_storage_path: null,
@@ -322,11 +358,27 @@ export default async function handler(req, res) {
           updated_at: nowIso,
         })
         .eq('id', member.id)
-        .eq('venue_id', venueId);
+        .eq('venue_id', venueId)
+        .eq('id_images_captured_at', member.id_images_captured_at);
+
+      clearQuery = member.id_front_storage_path
+        ? clearQuery.eq('id_front_storage_path', member.id_front_storage_path)
+        : clearQuery.is('id_front_storage_path', null);
+      clearQuery = member.id_back_storage_path
+        ? clearQuery.eq('id_back_storage_path', member.id_back_storage_path)
+        : clearQuery.is('id_back_storage_path', null);
+
+      const { data: clearedRow, error: updateErr } = await clearQuery
+        .select('id')
+        .maybeSingle();
 
       if (updateErr) {
         console.warn('[compliance/id-retention-purge] db clear failed for member:', member.id, updateErr.message || updateErr);
         failedCount += 1;
+        continue;
+      }
+      if (!clearedRow) {
+        // Row was concurrently updated (e.g. returning member renewed and re-scanned ID); preserve new images.
         continue;
       }
       purgedCount += 1;

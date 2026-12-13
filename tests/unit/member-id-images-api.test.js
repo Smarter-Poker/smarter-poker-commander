@@ -266,9 +266,29 @@ describe('memberIdStorage.js', () => {
     expect(storageMod.verifyIdViewToken(signed.token, { venueId: 99, staffId: 'floor-12', memberId: MEMBER_UUID }).ok).toBe(false);
     expect(storageMod.verifyIdViewToken(`${signed.token.slice(0, -2)}XX`, { venueId: 12, staffId: 'floor-12', memberId: MEMBER_UUID }).ok).toBe(false);
 
-    // Fail-closed when both COMMANDER_INTERNAL_SECRET and SUPABASE_JWT_SECRET are absent
+    // Works via deriveSessionSubkey(COMMANDER_STAFF_SESSION_SECRET) when legacy env vars are unset (H4)
+    vi.stubEnv('COMMANDER_ID_VIEW_SECRET', '');
     vi.stubEnv('COMMANDER_INTERNAL_SECRET', '');
     vi.stubEnv('SUPABASE_JWT_SECRET', '');
+    vi.stubEnv('COMMANDER_STAFF_SESSION_SECRET', 'prod-staff-session-secret-only');
+    const derivedSigned = storageMod.signIdViewToken({
+      venueId: 12,
+      staffId: 'floor-12',
+      verifierId: 'owner-12',
+      verifierName: 'Olivia Owner',
+      memberId: MEMBER_UUID,
+      ttlSeconds: 60,
+    });
+    expect(derivedSigned.ok).toBe(true);
+    expect(storageMod.verifyIdViewToken(derivedSigned.token, {
+      venueId: 12,
+      staffId: 'floor-12',
+      memberId: MEMBER_UUID,
+    })).toMatchObject({ ok: true, venueId: 12, verifierName: 'Olivia Owner' });
+
+    // Fail-closed when ALL signing secrets (dedicated, staff session, JWT, and service-role fallback) are absent
+    vi.stubEnv('COMMANDER_STAFF_SESSION_SECRET', '');
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', '');
     expect(storageMod.signIdViewToken({ venueId: 12, staffId: 'floor-12', verifierId: 'owner-12', memberId: MEMBER_UUID })).toMatchObject({
       ok: false,
       code: 'SIGNING_UNCONFIGURED',

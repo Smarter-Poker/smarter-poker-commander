@@ -474,6 +474,8 @@ function formatMemberIdSummary(activeMember, canViewIdImages = false) {
     const rawId = sanitizeOptionalText(activeMember.id_number);
     const hasIdEvidence = Boolean(
         activeMember.has_id_on_file
+        || activeMember.has_id_front
+        || activeMember.has_id_back
         || rawId
         || activeMember.id_front_storage_path
         || activeMember.id_back_storage_path
@@ -497,6 +499,8 @@ function formatMemberIdSummary(activeMember, canViewIdImages = false) {
         || activeMember.id_expiry
         || activeMember.id_front_storage_path
         || activeMember.id_back_storage_path
+        || activeMember.has_id_front
+        || activeMember.has_id_back
     ) {
         return `${idTypeLabel}${stateSuffix} - ID Number Not Recorded`;
     }
@@ -797,6 +801,8 @@ export default function MemberDetailPanel({
     const activeMemberId = (fullMember || member)?.id || null;
     const activeFrontPath = (fullMember || member)?.id_front_storage_path || null;
     const activeBackPath = (fullMember || member)?.id_back_storage_path || null;
+    const activeHasFront = Boolean(activeFrontPath || (fullMember || member)?.has_id_front);
+    const activeHasBack = Boolean(activeBackPath || (fullMember || member)?.has_id_back);
     const activeCapturedAt = (fullMember || member)?.id_images_captured_at || null;
 
     // Immediately wipe any open ID viewer if permission is revoked.
@@ -810,17 +816,17 @@ export default function MemberDetailPanel({
     useEffect(() => {
         if (!showIdImages) return undefined;
         const initialSeconds = idViewTtlRef.current || ID_VIEW_AUTO_HIDE_SECONDS;
+        const deadlineMs = Date.now() + initialSeconds * 1000;
         setIdViewSecondsLeft(initialSeconds);
 
         const interval = setInterval(() => {
-            setIdViewSecondsLeft((prev) => {
-                if (prev <= 1) {
-                    clearInterval(interval);
-                    clearIdImageViewer();
-                    return 0;
-                }
-                return prev - 1;
-            });
+            const remaining = Math.ceil((deadlineMs - Date.now()) / 1000);
+            if (remaining <= 0) {
+                clearInterval(interval);
+                clearIdImageViewer();
+                return;
+            }
+            setIdViewSecondsLeft(remaining);
         }, 1000);
 
         const handleVisibilityChange = () => {
@@ -988,12 +994,12 @@ export default function MemberDetailPanel({
         setIdViewPinError('');
         setIdImagesError('');
         setIdImagesNotice('');
-        if (activeFrontPath || activeBackPath || activeCapturedAt) {
+        if (activeHasFront || activeHasBack || activeCapturedAt) {
             setShowRescanConfirm(true);
             return;
         }
         handleOpenIdCapture();
-    }, [canCaptureIdImages, activeFrontPath, activeBackPath, activeCapturedAt, handleOpenIdCapture]);
+    }, [canCaptureIdImages, activeHasFront, activeHasBack, activeCapturedAt, handleOpenIdCapture]);
 
     const handleAuthorizeIdView = useCallback(async () => {
         if (!canViewIdImages || !activeMemberId || idViewPinLoading) return;
@@ -1048,9 +1054,14 @@ export default function MemberDetailPanel({
             ? portraitPhotoUrl.trim()
             : '';
 
-        // Populate only missing member identity fields; never overwrite existing non-empty values.
+        // Populate only missing member identity fields; never overwrite existing non-empty values
+        // (cashiers receive id_number_masked / has_id_on_file instead of raw id_number).
         const missingPatch = {};
-        if (!sanitizeOptionalText(current.id_number)) {
+        if (
+            !sanitizeOptionalText(current.id_number)
+            && !sanitizeOptionalText(current.id_number_masked)
+            && !current.has_id_on_file
+        ) {
             const nextIdNumber = sanitizeOptionalText(decodedFields.id_number);
             if (nextIdNumber) missingPatch.id_number = nextIdNumber;
         }
@@ -1108,6 +1119,18 @@ export default function MemberDetailPanel({
                 }
                 if (metaSource.id_images_captured_at !== undefined) {
                     merged.id_images_captured_at = metaSource.id_images_captured_at;
+                }
+                if (metaSource.has_front !== undefined) {
+                    merged.has_id_front = Boolean(metaSource.has_front);
+                }
+                if (metaSource.has_back !== undefined) {
+                    merged.has_id_back = Boolean(metaSource.has_back);
+                }
+                if (metaSource.has_waiver !== undefined) {
+                    merged.has_waiver_signature = Boolean(metaSource.has_waiver);
+                }
+                if (metaSource.has_front || metaSource.has_back) {
+                    merged.has_id_on_file = true;
                 }
                 savedImages = true;
             }
@@ -1171,6 +1194,8 @@ export default function MemberDetailPanel({
     const hasClubIdImages = Boolean(
         activeMember.id_front_storage_path
         || activeMember.id_back_storage_path
+        || activeMember.has_id_front
+        || activeMember.has_id_back
         || activeMember.id_images_captured_at,
     );
     const canManageIdImages = Boolean(
@@ -1532,7 +1557,10 @@ export default function MemberDetailPanel({
                                             <option value="drivers_license">Driver's License</option>
                                             <option value="state_id">State ID</option>
                                             <option value="passport">Passport</option>
+                                            <option value="id_card">Passport Card / Travel ID</option>
                                             <option value="military_id">Military ID</option>
+                                            <option value="tribal_id">Tribal ID</option>
+                                            <option value="other">Other</option>
                                         </select>
                                     </Field>
                                     <Field label="ID Number">

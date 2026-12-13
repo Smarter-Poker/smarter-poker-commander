@@ -168,30 +168,67 @@ export async function checkPlayerSelfExclusion(
       }
     }
 
-    // 2. Check `commander_members` by memberId, phone, or email within venue
+    // 2. Check `commander_members` by memberId, normalized phone, AND case-insensitive email within venue
+    //    (all provided identifiers are checked so supplying a phone never masks an excluded email, and
+    //    punctuation variants like "(555) 123-4567" vs "555-123-4567" still match).
     if (venueId && (memberId || playerPhone || playerEmail)) {
-      let mQuery = supabase
-        .from('commander_members')
-        .select('id, venue_id, first_name, last_name, phone, email, membership_status, membership_active, notes')
-        .eq('venue_id', venueId)
-        .limit(5);
+      const memberLookups = [];
+      const selectCols = 'id, venue_id, first_name, last_name, phone, email, membership_status, membership_active, notes';
 
       if (memberId) {
-        mQuery = mQuery.eq('id', memberId);
-      } else if (playerPhone) {
-        mQuery = mQuery.eq('phone', String(playerPhone).trim());
-      } else if (playerEmail) {
-        mQuery = mQuery.eq('email', String(playerEmail).trim());
+        memberLookups.push(
+          supabase
+            .from('commander_members')
+            .select(selectCols)
+            .eq('venue_id', venueId)
+            .eq('id', memberId)
+            .limit(5)
+        );
       }
 
-      const { data: memberRows, error: memberErr } = await mQuery;
-      if (memberErr) {
-        console.warn('[selfExclusionGuard] Member lookup warning:', memberErr.message || memberErr);
-        unavailable = true;
-      } else if (Array.isArray(memberRows)) {
-        for (const member of memberRows) {
-          const verdict = evaluateMemberExclusionRecord({ member, nowMs });
-          if (verdict.excluded) return verdict;
+      const trimmedPhone = playerPhone ? String(playerPhone).trim() : '';
+      if (trimmedPhone) {
+        const digits = trimmedPhone.replace(/\D/g, '');
+        const coreDigits = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
+        const basePhoneQuery = supabase
+          .from('commander_members')
+          .select(selectCols)
+          .eq('venue_id', venueId)
+          .limit(5);
+        if (coreDigits.length >= 7 && typeof basePhoneQuery.filter === 'function') {
+          const nonDigit = '[^0-9]*';
+          const phonePattern = `^${nonDigit}(?:1${nonDigit})?${Array.from(coreDigits).join(nonDigit)}${nonDigit}$`;
+          memberLookups.push(basePhoneQuery.filter('phone', 'imatch', phonePattern));
+        } else {
+          memberLookups.push(basePhoneQuery.eq('phone', trimmedPhone));
+        }
+      }
+
+      const trimmedEmail = playerEmail ? String(playerEmail).trim() : '';
+      if (trimmedEmail) {
+        const baseEmailQuery = supabase
+          .from('commander_members')
+          .select(selectCols)
+          .eq('venue_id', venueId)
+          .limit(5);
+        if (typeof baseEmailQuery.ilike === 'function') {
+          const escapedEmail = trimmedEmail.replace(/[\\%_]/g, '\\$&');
+          memberLookups.push(baseEmailQuery.ilike('email', escapedEmail));
+        } else {
+          memberLookups.push(baseEmailQuery.eq('email', trimmedEmail));
+        }
+      }
+
+      for (const lookup of memberLookups) {
+        const { data: memberRows, error: memberErr } = await lookup;
+        if (memberErr) {
+          console.warn('[selfExclusionGuard] Member lookup warning:', memberErr.message || memberErr);
+          unavailable = true;
+        } else if (Array.isArray(memberRows)) {
+          for (const member of memberRows) {
+            const verdict = evaluateMemberExclusionRecord({ member, nowMs });
+            if (verdict.excluded) return verdict;
+          }
         }
       }
     }

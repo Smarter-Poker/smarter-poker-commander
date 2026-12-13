@@ -534,33 +534,38 @@ function MemberProfileView({ id, staffSession }) {
   const canCaptureClubIdImages = hasRole(staffSession, CASHIER_VIEW_ROLES);
   const canQueuePrintStation = hasRole(staffSession, PRINT_QUEUE_ROLES);
   const activeMemberId = member?.id || null;
+  const activeMemberIdRef = useRef(activeMemberId);
+  activeMemberIdRef.current = activeMemberId;
   const activeFrontIdPath = member?.id_front_storage_path || null;
   const activeBackIdPath = member?.id_back_storage_path || null;
+  const activeHasFrontId = Boolean(activeFrontIdPath || member?.has_id_front);
+  const activeHasBackId = Boolean(activeBackIdPath || member?.has_id_back);
   const activeIdCapturedAt = member?.id_images_captured_at || null;
   const viewerDisplayName = staffSession?.display_name || staffSession?.name || 'Authorized Supervisor';
 
-  // Immediately clear open ID viewer if permissions drop.
+  // Immediately clear open ID viewer if permissions drop or user leaves overview tab.
   useEffect(() => {
-    if (!canViewClubIdImages && (showIdImages || showIdViewPin || idViewTokenRef.current)) {
+    if ((!canViewClubIdImages || tab !== 'overview') && (showIdImages || showIdViewPin || idViewTokenRef.current)) {
       clearIdImageViewer();
     }
-  }, [canViewClubIdImages, showIdImages, showIdViewPin, clearIdImageViewer]);
+  }, [canViewClubIdImages, tab, showIdImages, showIdViewPin, clearIdImageViewer]);
 
   // 60-second auto-hide countdown + instant tab-switch / window-blur canvas wipe.
+  // Computes remaining seconds from wall-clock deadline outside React state updaters (M5).
   useEffect(() => {
     if (!showIdImages) return undefined;
     const initialSeconds = idViewTtlRef.current || ID_VIEW_AUTO_HIDE_SECONDS;
+    const deadlineMs = Date.now() + initialSeconds * 1000;
     setIdViewSecondsLeft(initialSeconds);
 
     const interval = setInterval(() => {
-      setIdViewSecondsLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          clearIdImageViewer();
-          return 0;
-        }
-        return prev - 1;
-      });
+      const remaining = Math.ceil((deadlineMs - Date.now()) / 1000);
+      if (remaining <= 0) {
+        clearInterval(interval);
+        clearIdImageViewer();
+        return;
+      }
+      setIdViewSecondsLeft(remaining);
     }, 1000);
 
     const handleVisibilityChange = () => {
@@ -591,7 +596,8 @@ function MemberProfileView({ id, staffSession }) {
   }, [showIdImages, clearIdImageViewer]);
 
   const handleAuthorizeIdView = useCallback(async () => {
-    if (!canViewClubIdImages || !activeMemberId || idViewPinLoading) return;
+    const targetMemberId = activeMemberId;
+    if (!canViewClubIdImages || !targetMemberId || idViewPinLoading) return;
     if (!idViewPin || idViewPin.length < 4) {
       setIdViewPinError('Enter Owner / Supervisor PIN');
       return;
@@ -601,7 +607,7 @@ function MemberProfileView({ id, staffSession }) {
     setIdImagesError('');
     try {
       const res = await commanderFetch(
-        `/api/commander/members/${encodeURIComponent(activeMemberId)}/id-images`,
+        `/api/commander/members/${encodeURIComponent(targetMemberId)}/id-images`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -609,7 +615,7 @@ function MemberProfileView({ id, staffSession }) {
         },
       );
       const authJson = await readJson(res);
-      if (!mounted.current) return;
+      if (!mounted.current || activeMemberIdRef.current !== targetMemberId) return;
       if (!res.ok || !authJson?.success) {
         if (res.status < 500 && res.status !== 429) setIdViewPin('');
         setIdViewPinError(extractErrText(authJson, 'Owner Or Supervisor PIN Required To View ID Images.'));
@@ -639,7 +645,7 @@ function MemberProfileView({ id, staffSession }) {
       setIdViewSecondsLeft(ttl);
       setShowIdImages(true);
     } catch (err) {
-      if (mounted.current) {
+      if (mounted.current && activeMemberIdRef.current === targetMemberId) {
         setIdViewPinError(err?.message || 'Server Error Checking PIN. Try Again.');
       }
     } finally {
@@ -653,12 +659,12 @@ function MemberProfileView({ id, staffSession }) {
     setIdViewPin('');
     setIdViewPinError('');
     setIdImagesError('');
-    if (activeFrontIdPath || activeBackIdPath || activeIdCapturedAt) {
+    if (activeHasFrontId || activeHasBackId || activeIdCapturedAt) {
       setShowRescanConfirm(true);
       return;
     }
     setShowIdCapture(true);
-  }, [canCaptureClubIdImages, activeFrontIdPath, activeBackIdPath, activeIdCapturedAt]);
+  }, [canCaptureClubIdImages, activeHasFrontId, activeHasBackId, activeIdCapturedAt]);
 
   // Fetch and render private Club ID Images onto ephemeral watermarked canvases via createImageBitmap
   // (zero object URLs, zero download links) and collapse canvases on hide/unmount/tab change.
@@ -813,6 +819,18 @@ function MemberProfileView({ id, staffSession }) {
         }
         if (metaSource.id_images_captured_at !== undefined) {
           next.id_images_captured_at = metaSource.id_images_captured_at;
+        }
+        if (metaSource.has_front !== undefined) {
+          next.has_id_front = Boolean(metaSource.has_front);
+        }
+        if (metaSource.has_back !== undefined) {
+          next.has_id_back = Boolean(metaSource.has_back);
+        }
+        if (metaSource.has_waiver !== undefined) {
+          next.has_waiver_signature = Boolean(metaSource.has_waiver);
+        }
+        if (metaSource.has_front || metaSource.has_back) {
+          next.has_id_on_file = true;
         }
         return next;
       });
@@ -1485,8 +1503,8 @@ function MemberProfileView({ id, staffSession }) {
   const exclusionExpiry = rgStatus?.exclusion?.expires_at
     ? new Date(rgStatus.exclusion.expires_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
     : 'Permanent';
-  const hasFrontIdImage = Boolean(m?.id_front_storage_path);
-  const hasBackIdImage = Boolean(m?.id_back_storage_path);
+  const hasFrontIdImage = Boolean(m?.id_front_storage_path || m?.has_id_front);
+  const hasBackIdImage = Boolean(m?.id_back_storage_path || m?.has_id_back);
   const hasAnyIdImages = Boolean(hasFrontIdImage || hasBackIdImage || m?.id_images_captured_at);
   const isMemberIdExpired = Boolean(m?.id_expiry && isIsoDateInPast(String(m.id_expiry).slice(0, 10)));
   const isPassportMember = String(m?.id_type || '').toLowerCase() === 'passport';

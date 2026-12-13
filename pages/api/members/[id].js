@@ -396,14 +396,13 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
           attemptedBlankExistingIdNumber = true;
           continue;
         }
-        if (incomingIdNum !== existingIdNumber) {
-          return res.status(403).json({
-            success: false,
-            code: 'FORBIDDEN',
-            error: 'Only Owners And Supervisors May Overwrite Or Clear An Existing ID Number',
-          });
-        }
-        continue;
+        // M2: Always refuse any non-empty incoming id_number when one is already
+        // stored (never branch on exact equality, eliminating any guessing oracle).
+        return res.status(403).json({
+          success: false,
+          code: 'FORBIDDEN',
+          error: 'Only Owners And Supervisors May Overwrite Or Clear An Existing ID Number',
+        });
       }
       if (incomingIdNum === '') {
         continue;

@@ -6,7 +6,7 @@
  * and `/api/compliance/id-retention-purge`.
  */
 
-import { businessDateKey, browserTimeZone } from './businessDate';
+import { businessDateKey, browserTimeZone, isDateKey } from './businessDate';
 
 export const DEFAULT_ID_SECURITY = Object.freeze({
   minimum_age: 21,
@@ -111,12 +111,16 @@ function defaultTodayDateKey() {
 /**
  * Compute exact integer age in years from a `YYYY-MM-DD` date of birth
  * compared against `todayDateKey` (`YYYY-MM-DD`, defaults to local/venue today).
- * Returns null if `dobStr` is missing or not a valid calendar date.
+ * Validates real calendar dates via `isDateKey` (rejects e.g. `2005-02-31`).
+ * Returns null if `dobStr` or `todayDateKey` is missing or not a valid calendar date.
  */
 export function computeAgeYears(dobStr, todayDateKey = defaultTodayDateKey()) {
   if (typeof dobStr !== 'string') return null;
-  const dm = ISO_DATE_RE.exec(dobStr.trim());
-  const tm = ISO_DATE_RE.exec(String(todayDateKey || '').trim());
+  const cleanDob = dobStr.trim();
+  const cleanToday = String(todayDateKey || '').trim();
+  if (!isDateKey(cleanDob) || !isDateKey(cleanToday)) return null;
+  const dm = ISO_DATE_RE.exec(cleanDob);
+  const tm = ISO_DATE_RE.exec(cleanToday);
   if (!dm || !tm) return null;
 
   const bY = Number(dm[1]);
@@ -126,7 +130,6 @@ export function computeAgeYears(dobStr, todayDateKey = defaultTodayDateKey()) {
   const tM = Number(tm[2]);
   const tD = Number(tm[3]);
 
-  if (bM < 1 || bM > 12 || bD < 1 || bD > 31) return null;
   let age = tY - bY;
   if (tM < bM || (tM === bM && tD < bD)) {
     age -= 1;
@@ -134,11 +137,29 @@ export function computeAgeYears(dobStr, todayDateKey = defaultTodayDateKey()) {
   return age;
 }
 
-/** True strictly when a `YYYY-MM-DD` date is before `todayDateKey`. */
+/** True strictly when a valid `YYYY-MM-DD` calendar date is before `todayDateKey`. */
 export function isIsoDateInPast(dateStr, todayDateKey = defaultTodayDateKey()) {
   if (typeof dateStr !== 'string') return false;
   const clean = dateStr.trim();
   const today = String(todayDateKey || '').trim();
-  if (!ISO_DATE_RE.test(clean) || !ISO_DATE_RE.test(today)) return false;
+  if (!isDateKey(clean) || !isDateKey(today)) return false;
   return clean < today;
+}
+
+/** Normalize an ID number for punctuation/whitespace-insensitive matching. */
+export function normalizeIdNumberToken(raw) {
+  if (raw === null || raw === undefined) return '';
+  return String(raw).replace(/[\s-]+/g, '').toUpperCase();
+}
+
+/**
+ * Build an anchored PostgreSQL case-insensitive regex matching an ID number
+ * regardless of spaces or dashes (matching `pages/api/members/identify.js`).
+ */
+export function buildNormalizedIdNumberPattern(raw) {
+  const token = normalizeIdNumberToken(raw);
+  if (!token) return null;
+  const ignored = '[[:space:]-]*';
+  const chars = Array.from(token, (ch) => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return '^' + ignored + chars.join(ignored) + ignored + '$';
 }

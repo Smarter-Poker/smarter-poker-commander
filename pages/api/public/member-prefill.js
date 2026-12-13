@@ -18,6 +18,80 @@ const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]+/g;
 // 32 unambiguous uppercase characters (omits I, O, 0, 1) -> unbiased byte & 31 selection.
 const PREFILL_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const PREFILL_TTL_MS = 15 * 60 * 1000;
+const CONSUMED_RETENTION_MS = 60 * 60 * 1000;
+
+export const PREFILL_VENUE_IP_LIMIT = Object.freeze({
+  endpoint: 'public:member-prefill:venue-ip',
+  max: 15,
+  windowMinutes: 15,
+  lockoutMinutes: 15,
+});
+export const PREFILL_GLOBAL_IP_LIMIT = Object.freeze({
+  endpoint: 'public:member-prefill:ip',
+  max: 30,
+  windowMinutes: 15,
+  lockoutMinutes: 15,
+});
+
+function extractClientIp(req) {
+  const fwd = req?.headers?.['x-forwarded-for'];
+  const raw = Array.isArray(fwd) ? fwd[0] : (typeof fwd === 'string' ? fwd.split(',')[0] : '');
+  const ip = String(raw || req?.socket?.remoteAddress || 'unknown').trim().slice(0, 64);
+  return ip || 'unknown';
+}
+
+async function checkDurablePrefillRateLimit(sb, ip, venueId) {
+  if (typeof sb?.rpc !== 'function') return { unavailable: true };
+  try {
+    const checks = [
+      sb.rpc('fn_rate_limit_hit', {
+        p_identifier: `ip:${ip}:v:${venueId}`,
+        p_endpoint: PREFILL_VENUE_IP_LIMIT.endpoint,
+        p_max_requests: PREFILL_VENUE_IP_LIMIT.max,
+        p_window_minutes: PREFILL_VENUE_IP_LIMIT.windowMinutes,
+        p_lockout_minutes: PREFILL_VENUE_IP_LIMIT.lockoutMinutes,
+      }),
+      sb.rpc('fn_rate_limit_hit', {
+        p_identifier: `ip:${ip}`,
+        p_endpoint: PREFILL_GLOBAL_IP_LIMIT.endpoint,
+        p_max_requests: PREFILL_GLOBAL_IP_LIMIT.max,
+        p_window_minutes: PREFILL_GLOBAL_IP_LIMIT.windowMinutes,
+        p_lockout_minutes: PREFILL_GLOBAL_IP_LIMIT.lockoutMinutes,
+      }),
+    ];
+    const results = await Promise.all(checks);
+    for (const { data, error } of results) {
+      if (error || !data || typeof data.allowed !== 'boolean') {
+        return { unavailable: true };
+      }
+      if (data.allowed === false) {
+        return { ok: false, retryAfter: Math.max(1, Number(data.retry_after) || 900) };
+      }
+    }
+    return { ok: true };
+  } catch {
+    return { unavailable: true };
+  }
+}
+
+async function purgeStalePrefills(sb, venueId, nowMs) {
+  try {
+    const nowIso = new Date(nowMs).toISOString();
+    const consumedCutoffIso = new Date(nowMs - CONSUMED_RETENTION_MS).toISOString();
+    await sb
+      .from('commander_member_prefills')
+      .delete()
+      .eq('venue_id', venueId)
+      .lt('expires_at', nowIso);
+    await sb
+      .from('commander_member_prefills')
+      .delete()
+      .eq('venue_id', venueId)
+      .lt('consumed_at', consumedCutoffIso);
+  } catch (err) {
+    console.warn('[public/member-prefill] stale purge warning:', err?.message || err);
+  }
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -102,6 +176,25 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'Valid Venue ID Is Required' });
       }
 
+      const sb = getSupabase();
+      const clientIp = extractClientIp(req);
+      const durableLimit = await checkDurablePrefillRateLimit(sb, clientIp, venueId);
+      if (durableLimit.unavailable) {
+        return res.status(503).json({
+          success: false,
+          code: 'RATE_LIMIT_UNAVAILABLE',
+          error: 'Registration Rate Limiter Is Temporarily Unavailable. Please Try Again Shortly.',
+        });
+      }
+      if (!durableLimit.ok) {
+        res.setHeader('Retry-After', String(durableLimit.retryAfter));
+        return res.status(429).json({
+          success: false,
+          code: 'RATE_LIMITED',
+          error: 'Too Many Pre-Fill Requests. Please Wait A Few Minutes And Try Again.',
+        });
+      }
+
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
       if (!email || email.length > 254 || !EMAIL_RE.test(email)) {
         return res.status(400).json({ success: false, error: 'A Valid Email Address Is Required' });
@@ -119,7 +212,6 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'Names Must Be 80 Characters Or Fewer' });
       }
 
-      const sb = getSupabase();
       const { data: venue, error: venueErr } = await sb
         .from('poker_venues')
         .select('id, name, commander_enabled')
@@ -135,7 +227,10 @@ export default async function handler(req, res) {
         return res.status(404).json({ success: false, error: 'Club Not Found Or Not Enabled' });
       }
 
-      const expiresAt = new Date(Date.now() + PREFILL_TTL_MS).toISOString();
+      const nowMs = Date.now();
+      await purgeStalePrefills(sb, venueId, nowMs);
+
+      const expiresAt = new Date(nowMs + PREFILL_TTL_MS).toISOString();
       let created = null;
       let lastError = null;
 

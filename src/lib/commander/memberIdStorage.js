@@ -14,6 +14,7 @@
  * `Content-Disposition: inline`, and `X-Content-Type-Options: nosniff`.
  */
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { deriveSessionSubkey } from './auth';
 
 export const MEMBER_ID_BUCKET = 'commander-member-ids';
 export const MAX_ID_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -47,22 +48,30 @@ export function isSafeMemberId(memberId) {
 }
 
 function resolveIdViewSigningSecret() {
+  const dedicated = typeof process.env.COMMANDER_ID_VIEW_SECRET === 'string'
+    ? process.env.COMMANDER_ID_VIEW_SECRET.trim()
+    : '';
+  if (dedicated) return dedicated;
   const internal = typeof process.env.COMMANDER_INTERNAL_SECRET === 'string'
     ? process.env.COMMANDER_INTERNAL_SECRET.trim()
     : '';
   if (internal) return internal;
-  const jwtSecret = typeof process.env.SUPABASE_JWT_SECRET === 'string'
-    ? process.env.SUPABASE_JWT_SECRET.trim()
-    : '';
-  if (jwtSecret) return jwtSecret;
+  try {
+    const subkey = deriveSessionSubkey('commander-id-view-token-v1');
+    if (subkey && subkey.length > 0) return subkey;
+  } catch {
+    // Fall through to fail closed when session signing secret is unconfigured
+  }
   return null;
 }
 
 /**
  * Mint a short-lived HMAC-SHA256 view token bound strictly to
  * `(venueId, staffId, memberId)` plus verifier attribution.
- * Fails closed (`SIGNING_UNCONFIGURED`) if neither COMMANDER_INTERNAL_SECRET
- * nor SUPABASE_JWT_SECRET is configured.
+ * Uses `deriveSessionSubkey('commander-id-view-token-v1')` (powered by
+ * `COMMANDER_STAFF_SESSION_SECRET`, matching `memberPassToken.js` and
+ * `deviceCredential.js`) with optional dedicated secret override, and fails
+ * closed (`SIGNING_UNCONFIGURED`) when unconfigured.
  */
 export function signIdViewToken({
   venueId,

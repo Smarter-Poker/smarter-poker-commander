@@ -109,6 +109,23 @@ export default async function handler(req, res) {
       });
     }
 
+    // M1: Best-effort cleanup of expired/old consumed pre-fill rows for this venue
+    // (and delete the just-consumed row once copied out so transient PII does not accumulate).
+    try {
+      await sb
+        .from('commander_member_prefills')
+        .delete()
+        .eq('venue_id', venueId)
+        .eq('id', consumed.id);
+      await sb
+        .from('commander_member_prefills')
+        .delete()
+        .eq('venue_id', venueId)
+        .lt('expires_at', nowIso);
+    } catch (cleanupErr) {
+      console.warn('[members/prefill] consumed row cleanup warning:', cleanupErr?.message || cleanupErr);
+    }
+
     return res.status(200).json({
       success: true,
       data: {
