@@ -341,6 +341,15 @@ test('Dealer Rotation stays in a locked bottom frame and Waiting List joins sit 
       );
       if (name === 'clock-display') {
         await expect(page.locator('[data-clock-qr-panel] svg')).toHaveAttribute('data-qr-grid-ready', 'true');
+        await expect.poll(() => page.evaluate(() => {
+          const panel = document.querySelector('[data-clock-qr-panel]');
+          const bar = document.querySelector('[data-tv-bottom-bar="1"]');
+          const frame = (bar?.closest('main') || bar?.parentElement) as HTMLElement | null;
+          if (!panel || !frame) return false;
+          const synced = parseFloat(frame.style.getPropertyValue('--clock-qr-width') || '0');
+          const actual = parseFloat(getComputedStyle(panel).width || '0');
+          return actual > 0 && Math.abs(synced - actual) < 1;
+        })).toBe(true);
       }
 
       const geom = await page.evaluate(() => {
