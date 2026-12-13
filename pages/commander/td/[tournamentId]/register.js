@@ -484,7 +484,17 @@ export default function TDRegisterPlayer() {
         await executeSearch(trimmed);
     };
 
-    const buildBuyinReceiptList = ({ playerName, playerId, tableNumber, seatNumber, entryId }) => {
+    const buildBuyinReceiptList = ({
+        playerName,
+        playerId,
+        memberNumber,
+        tableNumber,
+        seatNumber,
+        entryId,
+        isAlternate = false,
+        alternateNumber = '',
+        buyinMethod = '',
+    }) => {
         const cfg = tournament?.settings?.receipts || { player: true, dealer: true, cage: true };
         const copies = [];
         if (cfg.player !== false) copies.push('PLAYER COPY');
@@ -503,17 +513,25 @@ export default function TDRegisterPlayer() {
         return copies.map(copyLabel => ({
             copyLabel,
             venue_name: staff.venue_name || venue.name || '',
+            venue_logo_url: venue.logo_url || staff.venue_logo_url || '',
             venue_city: staff.venue_city || venue.city || '',
             venue_state: staff.venue_state || venue.state || '',
             tournament_name: tournament?.name || 'Tournament',
+            flight_name: tournament?.flight_label || tournament?.flight_name || '',
             scheduled_start: tournament?.scheduled_start || null,
             player_name: playerName,
-            player_id: playerId || '',
+            player_id: memberNumber || playerId || '',
+            member_number: memberNumber || '',
             buyin_amount: tournament?.buyin_amount || 0,
             buyin_fee: tournament?.buyin_fee || 0,
+            dealer_addon: tournament?.dealer_addon || tournament?.staff_bonus || 0,
+            buyin_method: String(buyinMethod || paymentMethod || '').toUpperCase(),
             starting_chips: tournament?.starting_chips,
             table_number: tableNumber || '',
             seat_number: seatNumber || '',
+            is_alternate: Boolean(isAlternate),
+            alternate_number: alternateNumber || '',
+            entry_number: receiptNum,
             staff_name: staff.name || staff.display_name || '',
             receipt_num: receiptNum,
             timestamp
@@ -574,6 +592,10 @@ export default function TDRegisterPlayer() {
             html,
             thermalReceipts,
             title: `Buy-In Receipt, ${result.playerName || 'Player'}`,
+            role: 'tournament',
+            receiptKind: 'buyin',
+            playerName: result.playerName || '',
+            dedupeKey: result.entryId ? `buyin:${result.entryId}` : '',
         });
         if (!res.printed && fallbackToQueue) {
             const queued = await queueBuyinReceipt(result);
@@ -634,8 +656,11 @@ export default function TDRegisterPlayer() {
 
             const isPendingVerify = Boolean(tableNumber && seatNumber && entry.status !== 'active' && !entry.metadata?.verified_at);
 
+            const alternateNumber = entry.queue_position ?? resData.alternate_number ?? '';
+            const memberNumber = selectedPlayer.member_number || '';
             setLastResult({
-                playerName, playerId, isAlternate, tableNumber, seatNumber, entryId: entry.id,
+                playerName, playerId, memberNumber, isAlternate, alternateNumber, tableNumber, seatNumber, entryId: entry.id,
+                buyinMethod: paymentMethod,
                 reentry: !!reentryOf,
                 pendingVerification: isPendingVerify,
                 printed: false
@@ -651,7 +676,17 @@ export default function TDRegisterPlayer() {
 
             if (autoPrintTicket) {
                 const printRes = await printBuyinReceiptsHere(
-                    { playerName, playerId, tableNumber, seatNumber, entryId: entry.id },
+                    {
+                        playerName,
+                        playerId,
+                        memberNumber,
+                        isAlternate,
+                        alternateNumber,
+                        tableNumber,
+                        seatNumber,
+                        entryId: entry.id,
+                        buyinMethod: paymentMethod,
+                    },
                     { fallbackToQueue: true }
                 );
                 setLastResult(prev => (prev ? { ...prev, printed: !!printRes?.printed, printMethod: printRes?.method || 'none' } : prev));

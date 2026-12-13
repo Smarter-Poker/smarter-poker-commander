@@ -379,47 +379,54 @@ describe('Item #12 - Staff Anomaly Radar Promo, High-Hand & Jackpot Detectors', 
   });
 
   it('GET /api/reports/anomaly-radar surfaces all 4 new promo/jackpot fraud signals end-to-end', async () => {
-    const t = Date.now();
-    const recent = (ms) => new Date(t - ms).toISOString();
-    harness.reset({
-      commander_staff: [MANAGER],
-      commander_venue_settings: [{ venue_id: VENUE, desk_customization: {} }],
-      commander_cash_transactions: [],
-      commander_audit_logs: [],
-      commander_table_sessions: [],
-      commander_day_closes: [],
-      commander_time_clock: [],
-      commander_promotion_awards: [
-        { id: 'pa-1', venue_id: VENUE, player_id: 'p1', player_name: 'Split Pete', prize_value: 350, status: 'paid', paid_at: recent(3 * HOUR), created_at: recent(3 * HOUR) },
-        { id: 'pa-2', venue_id: VENUE, player_id: 'p1', player_name: 'Split Pete', prize_value: 350, status: 'paid', paid_at: recent(1 * HOUR), created_at: recent(1 * HOUR) },
-      ],
-      commander_high_hands: [
-        { id: 'hh-r1', venue_id: VENUE, player_id: 'p2', player_name: 'Hot Hand Hal', table_number: 3, prize_amount: 150, status: 'paid', updated_at: recent(4 * HOUR), created_at: recent(4 * HOUR) },
-        { id: 'hh-r2', venue_id: VENUE, player_id: 'p2', player_name: 'Hot Hand Hal', table_number: 3, prize_amount: 150, status: 'paid', updated_at: recent(2 * HOUR), created_at: recent(2 * HOUR) },
-        { id: 'hh-r3', venue_id: VENUE, player_id: 'p2', player_name: 'Hot Hand Hal', table_number: 3, prize_amount: 150, status: 'paid', updated_at: recent(20 * MIN), created_at: recent(20 * MIN) },
-      ],
-      commander_jackpot_ledger: [
-        { id: 'jl-adj1', venue_id: VENUE, pool_key: 'primary_bbj', entry_type: 'adjustment', amount_cents: -15000, balance_after_cents: 85000, created_by: 'Mgr', created_at: recent(1 * HOUR) },
-      ],
-      commander_member_comp_log: [
-        { id: 'cl-1', venue_id: VENUE, member_id: 'm1', type: 'redeem', amount: -35, processed_by: 'Cashier Ray', created_at: recent(3 * HOUR) },
-        { id: 'cl-1v', venue_id: VENUE, member_id: 'm1', type: 'void', amount: 35, processed_by: 'Cashier Ray', notes: 'VOID-REF:cl-1 | Retry', created_at: recent(3 * HOUR - 4 * MIN) },
-        { id: 'cl-2', venue_id: VENUE, member_id: 'm2', type: 'redeem', amount: -25, processed_by: 'Cashier Ray', created_at: recent(1 * HOUR) },
-        { id: 'cl-2v', venue_id: VENUE, member_id: 'm2', type: 'void', amount: 25, processed_by: 'Cashier Ray', notes: 'VOID-REF:cl-2 | Retry', created_at: recent(1 * HOUR - 5 * MIN) },
-      ],
-    });
+    // Pin wall-clock Date to midday UTC/CST so recent(3h) and recent(1h) never straddle the 06:00 business-day rollover.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-13T18:00:00.000Z'));
+    try {
+      const t = Date.now();
+      const recent = (ms) => new Date(t - ms).toISOString();
+      harness.reset({
+        commander_staff: [MANAGER],
+        commander_venue_settings: [{ venue_id: VENUE, desk_customization: {} }],
+        commander_cash_transactions: [],
+        commander_audit_logs: [],
+        commander_table_sessions: [],
+        commander_day_closes: [],
+        commander_time_clock: [],
+        commander_promotion_awards: [
+          { id: 'pa-1', venue_id: VENUE, player_id: 'p1', player_name: 'Split Pete', prize_value: 350, status: 'paid', paid_at: recent(3 * HOUR), created_at: recent(3 * HOUR) },
+          { id: 'pa-2', venue_id: VENUE, player_id: 'p1', player_name: 'Split Pete', prize_value: 350, status: 'paid', paid_at: recent(1 * HOUR), created_at: recent(1 * HOUR) },
+        ],
+        commander_high_hands: [
+          { id: 'hh-r1', venue_id: VENUE, player_id: 'p2', player_name: 'Hot Hand Hal', table_number: 3, prize_amount: 150, status: 'paid', updated_at: recent(4 * HOUR), created_at: recent(4 * HOUR) },
+          { id: 'hh-r2', venue_id: VENUE, player_id: 'p2', player_name: 'Hot Hand Hal', table_number: 3, prize_amount: 150, status: 'paid', updated_at: recent(2 * HOUR), created_at: recent(2 * HOUR) },
+          { id: 'hh-r3', venue_id: VENUE, player_id: 'p2', player_name: 'Hot Hand Hal', table_number: 3, prize_amount: 150, status: 'paid', updated_at: recent(20 * MIN), created_at: recent(20 * MIN) },
+        ],
+        commander_jackpot_ledger: [
+          { id: 'jl-adj1', venue_id: VENUE, pool_key: 'primary_bbj', entry_type: 'adjustment', amount_cents: -15000, balance_after_cents: 85000, created_by: 'Mgr', created_at: recent(1 * HOUR) },
+        ],
+        commander_member_comp_log: [
+          { id: 'cl-1', venue_id: VENUE, member_id: 'm1', type: 'redeem', amount: -35, processed_by: 'Cashier Ray', created_at: recent(3 * HOUR) },
+          { id: 'cl-1v', venue_id: VENUE, member_id: 'm1', type: 'void', amount: 35, processed_by: 'Cashier Ray', notes: 'VOID-REF:cl-1 | Retry', created_at: recent(3 * HOUR - 4 * MIN) },
+          { id: 'cl-2', venue_id: VENUE, member_id: 'm2', type: 'redeem', amount: -25, processed_by: 'Cashier Ray', created_at: recent(1 * HOUR) },
+          { id: 'cl-2v', venue_id: VENUE, member_id: 'm2', type: 'void', amount: 25, processed_by: 'Cashier Ray', notes: 'VOID-REF:cl-2 | Retry', created_at: recent(1 * HOUR - 5 * MIN) },
+        ],
+      });
 
-    const res = await call(anomalyRadarHandler, {
-      method: 'GET',
-      query: { venue_id: String(VENUE), range: 'week' },
-      headers: await staffHeader(MANAGER),
-    });
-    expect(res.statusCode).toBe(200);
-    const keys = res.body.data.anomalies.map((a) => a.category);
-    for (const sig of PROMO_FRAUD_ANOMALY_SIGNALS) {
-      expect(keys, `missing ${sig}`).toContain(sig);
+      const res = await call(anomalyRadarHandler, {
+        method: 'GET',
+        query: { venue_id: String(VENUE), range: 'week' },
+        headers: await staffHeader(MANAGER),
+      });
+      expect(res.statusCode).toBe(200);
+      const keys = res.body.data.anomalies.map((a) => a.category);
+      for (const sig of PROMO_FRAUD_ANOMALY_SIGNALS) {
+        expect(keys, `missing ${sig}`).toContain(sig);
+      }
+      expect(res.body.data.sources_unavailable).toEqual([]);
+    } finally {
+      vi.useRealTimers();
     }
-    expect(res.body.data.sources_unavailable).toEqual([]);
   });
 });
 

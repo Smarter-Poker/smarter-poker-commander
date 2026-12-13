@@ -570,16 +570,34 @@ export default function TDPlayers() {
         const d = apiData(json);
         const seat = d.seat_assignment;
         const entry = d.entry || {};
+        let staffMeta = {};
+        let venueMeta = {};
+        try { staffMeta = JSON.parse(localStorage.getItem('commander_staff') || '{}') || {}; } catch { /* ignore */ }
+        try { venueMeta = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; } catch { /* ignore */ }
+        const recNum = ticketNumber(entry.id);
         const reentryReceipt = {
           copyLabel: 'PLAYER COPY',
+          venue_name: staffMeta.venue_name || venueMeta.name || '',
+          venue_logo_url: venueMeta.logo_url || staffMeta.venue_logo_url || '',
+          venue_city: staffMeta.venue_city || venueMeta.city || '',
+          venue_state: staffMeta.venue_state || venueMeta.state || '',
           tournament_name: floor?.tournament?.name || 'Tournament',
+          flight_name: floor?.tournament?.flight_label || floor?.tournament?.flight_name || '',
+          scheduled_start: floor?.tournament?.scheduled_start || null,
+          starting_chips: floor?.tournament?.starting_chips || 0,
           player_name: player.player_name || 'Player',
-          player_id: player.user_id || '',
+          player_id: player.member_number || player.user_id || '',
           buyin_amount: floor?.tournament?.buyin_amount || 0,
           buyin_fee: floor?.tournament?.buyin_fee || 0,
+          dealer_addon: floor?.tournament?.dealer_addon || floor?.tournament?.staff_bonus || 0,
+          buyin_method: 'CASH',
           table_number: seat?.table_number ?? entry.table_number ?? '',
           seat_number: seat?.seat_number ?? entry.seat_number ?? '',
-          receipt_num: ticketNumber(entry.id),
+          is_alternate: Boolean(d.is_alternate),
+          alternate_number: entry.queue_position ?? d.alternate_number ?? '',
+          entry_number: recNum,
+          staff_name: staffMeta.name || staffMeta.display_name || '',
+          receipt_num: recNum,
           timestamp: new Date().toISOString()
         };
         const cfg = floor?.tournament?.settings?.receipts || { player: true, dealer: true, cage: true };
@@ -597,7 +615,11 @@ export default function TDPlayers() {
           autoPrintReceipt({
             html,
             thermalReceipts,
-            title: `Re-Entry Receipt, ${player.player_name}`
+            title: `Re-Entry Receipt, ${player.player_name}`,
+            role: 'tournament',
+            receiptKind: 'buyin',
+            playerName: player.player_name || '',
+            dedupeKey: entry.id ? `reentry:${entry.id}` : '',
           }).catch(() => {});
         }
         setToast({

@@ -616,3 +616,115 @@ test('Regular web browser Print Station connects to localhost Companion Print Br
   expect(bridgeRawCalls[0].host).toBe('192.168.0.88');
   expect(bridgeRawCalls[0].port).toBe(9100);
 });
+
+test('Print Station lets staff pick among 3 casino tournament receipt templates, checks Star ASB health, kicks cash drawer, logs audit reprints, and Downloads shows live Print Bridge Connected badge', async ({ page, context, baseURL }) => {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
+  await installStaffSession(context, { withMockStarPrinter: false, withMockLanStarPrinter: false });
+
+  const bridgeCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
+  await context.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+
+    if (url.origin === 'http://127.0.0.1:18100') {
+      const body = route.request().method() === 'POST' ? (route.request().postDataJSON() || {}) : {};
+      bridgeCalls.push({ path: url.pathname, body });
+      if (url.pathname === '/health') {
+        return route.fulfill({
+          headers,
+          json: {
+            ok: true,
+            service: 'club-commander-print-bridge',
+            version: '1.1.6',
+            capabilities: { lanDiscovery: true, rawTcp9100: true, silentOsPrint: true, starStatus: true, cashDrawerKick: true },
+          },
+        });
+      }
+      if (url.pathname === '/discover') {
+        return route.fulfill({
+          headers,
+          json: {
+            ok: true,
+            printers: [
+              { host: '192.168.0.80', port: 9100, name: 'Star TSP100III (TSP143IIIW)', manufacturer: 'Star Micronics', model: 'TSP143IIIW', protocol: 'star-graphic', isStarTsp100: true, isThermalReceiptPrinter: true },
+            ],
+            scannedSubnets: ['192.168.0.0/24'],
+          },
+        });
+      }
+      if (url.pathname === '/status') {
+        return route.fulfill({
+          headers,
+          json: { ok: true, online: true, statusSupported: true, coverOpen: false, paperOut: false, paperLow: false, cutterError: false, host: '192.168.0.80', port: 9100 },
+        });
+      }
+      if (url.pathname === '/kick-drawer') {
+        return route.fulfill({ headers, json: { ok: true, kicked: true, host: '192.168.0.80', port: 9100 } });
+      }
+      if (url.pathname === '/print-raw') {
+        return route.fulfill({ headers, json: { ok: true, printed: true, bytesWritten: 4096, host: body.host, port: body.port } });
+      }
+      if (url.pathname === '/system-printers') {
+        return route.fulfill({ headers, json: { ok: true, printers: [] } });
+      }
+      return route.fulfill({ status: 404, headers, json: { ok: false } });
+    }
+
+    if (url.pathname.startsWith('/api/')) {
+      const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+      if (path === '/print-jobs') return route.fulfill({ headers, json: { success: true, data: { jobs: [] } } });
+      if (path === '/desktop-release') {
+        return route.fulfill({
+          headers,
+          json: {
+            available: true,
+            release: { version: '1.1.6', publishedAt: '2026-12-13T00:00:00Z', platforms: { mac: [], windows: [], linux: [] } },
+          },
+        });
+      }
+      return route.fulfill({ headers, json: { success: true, data: {} } });
+    }
+    if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
+    if (url.origin !== origin) return route.abort('blockedbyclient');
+    return route.continue();
+  });
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/commander/print-station');
+
+  // All 3 casino tournament receipt templates render cleanly
+  await expect(page.getByTestId('tournament-template-picker')).toBeVisible();
+  await expect(page.getByTestId('template-card-classic-casino')).toBeVisible();
+  await expect(page.getByTestId('template-card-championship-mspt')).toBeVisible();
+  await expect(page.getByTestId('template-card-modern-high-contrast')).toBeVisible();
+
+  // Select Championship MSPT as standard and verify persistence across reload
+  await page.getByTestId('select-template-championship-mspt').click();
+  await expect(page.getByTestId('standard-badge-championship-mspt')).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId('standard-badge-championship-mspt')).toBeVisible();
+
+  // Live Star ASB diagnostic health check
+  await page.getByTestId('check-star-health-btn').click();
+  await expect(page.getByTestId('star-health-status-pill')).toContainText('Online And Ready');
+
+  // Print sample receipt -> sends Star Graphic Mode bytes -> logs to Recent Print Audit Log -> 1-click Reprint works
+  await page.getByTestId('print-sample-template-modern-high-contrast').click();
+  await expect.poll(() => bridgeCalls.filter((c) => c.path === '/print-raw').length).toBe(1);
+  await expect(page.getByTestId('print-audit-row').first()).toBeVisible();
+  await page.getByTestId('reprint-audit-btn').first().click();
+  await expect.poll(() => bridgeCalls.filter((c) => c.path === '/print-raw').length).toBe(2);
+
+  // Cash Drawer DK Kick test fires POST /kick-drawer
+  await page.getByTestId('test-cash-drawer-kick-btn').click();
+  await expect.poll(() => bridgeCalls.filter((c) => c.path === '/kick-drawer').length).toBe(1);
+
+  // First-time Star TSP100IIIW Wi-Fi setup guide expands cleanly
+  await page.getByTestId('toggle-star-setup-guide-btn').click();
+  await expect(page.getByText(/http:\/\/192\.168\.10\.1/i)).toBeVisible();
+
+  // Downloads page shows live Print Bridge Connected (v1.1.6) status badge
+  await page.goto('/commander/downloads');
+  await expect(page.getByTestId('downloads-print-bridge-badge')).toContainText('Print Bridge Connected (v1.1.6)');
+});
