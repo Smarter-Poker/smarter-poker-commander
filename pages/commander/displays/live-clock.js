@@ -75,8 +75,12 @@ export default function LiveTournamentClockDisplay() {
         return;
       }
       const paired = JSON.parse(localStorage.getItem('commander_paired_tv_v1') || 'null');
-      if (paired?.venue_id) setVenueId(String(paired.venue_id));
+      if (paired?.venue_id) {
+        setVenueId(String(paired.venue_id));
+        return;
+      }
     } catch { /* ignore */ }
+    setLoading(false);
   }, [router.isReady, router.query.venue_id, router.query.venue]);
 
   const { deviceId, deviceConfig } = useDisplayHeartbeat({
@@ -257,10 +261,16 @@ export default function LiveTournamentClockDisplay() {
               <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
                 <Trophy size={72} color="#1054AE" aria-hidden="true" />
                 <div style={{ fontSize: 42, fontWeight: 900, color: '#FFFFFF' }}>
-                  {loading ? 'Checking Tournament Schedule...' : 'Standing By For Next Tournament'}
+                  {loading
+                    ? 'Checking Tournament Schedule...'
+                    : !venueId
+                      ? 'Pair This Wall TV To Begin'
+                      : 'Standing By For Next Tournament'}
                 </div>
                 <div style={{ fontSize: 22, color: '#BDD0E2', maxWidth: 760 }}>
-                  This Display Automatically Switches To The Live Tournament Clock As Soon As Registration Opens Or Cards Are In The Air.
+                  {!venueId
+                    ? 'Open commander.smarter.poker/tv On This Screen Or Launch From Displays Hub To Connect Your Room.'
+                    : 'This Display Automatically Switches To The Live Tournament Clock As Soon As Registration Opens Or Cards Are In The Air.'}
                 </div>
               </div>
             )}
@@ -269,7 +279,7 @@ export default function LiveTournamentClockDisplay() {
           <FloorStatusStrip venueId={venueId || null} deviceConfig={deviceConfig} showPoweredBy={true} />
         </div>
       </TvOrientationFrame>
-      <TvDimOverlay config={deviceConfig} />
+      <TvDimOverlay config={deviceConfig} venueName={venueName} />
       <TvTakeoverOverlay venueId={venueId || null} deviceConfig={deviceConfig} />
       <TvEmergencyOverlay venueId={venueId || null} venueName={venueName} />
     </>

@@ -808,7 +808,7 @@ export default function LeaderboardDisplay() {
       </div>
       </TvOrientationFrame>
       <TvStaleNote label={staleLabel} />
-      <TvDimOverlay config={deviceConfig} />
+      <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
       <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
       <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />
     </>

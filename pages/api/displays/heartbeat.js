@@ -84,12 +84,21 @@ export default async function handler(req, res) {
           deviceId = `tablet-${venue_id}-table-${tableNum}`;
       }
 
-      // A table tablet's credential is bound to one table: it reports itself only.
+      // A table tablet or paired wall TV credential is bound to itself only.
       if (caller.kind === 'device' && caller.device.kind === 'tablet'
           && deviceId !== `tablet-${venue_id}-table-${caller.device.table_number}`) {
           return res.status(403).json({
               success: false,
               error: { code: 'WRONG_DEVICE', message: 'This Device Can Only Report Itself' }
+          });
+      }
+      if (caller.kind === 'device' && caller.device.kind === 'kiosk'
+          && typeof caller.device.pairing_id === 'string'
+          && caller.device.pairing_id.startsWith('tv-')
+          && deviceId !== caller.device.pairing_id) {
+          return res.status(403).json({
+              success: false,
+              error: { code: 'WRONG_DEVICE', message: 'This Wall TV Can Only Report Itself' }
           });
       }
 

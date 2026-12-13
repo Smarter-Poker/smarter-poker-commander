@@ -256,7 +256,7 @@ export default function CommanderApp({ Component, pageProps }) {
                   <Component {...pageProps} />
                 </div>
               </div>
-              <TvViewportFitController query={router.query} />
+              <TvViewportFitController query={router.query} pathname={router.pathname} />
             </>
           ) : (
             <Component {...pageProps} />

@@ -469,7 +469,7 @@ export default function CombinedDisplay() {
       </div>
       </TvOrientationFrame>
       <TvStaleNote label={staleLabel} />
-      <TvDimOverlay config={deviceConfig} />
+      <TvDimOverlay config={deviceConfig} venueName={clubName || ''} />
       <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
       <TvEmergencyOverlay venueId={venueId} venueName={clubName || ''} />
     </>

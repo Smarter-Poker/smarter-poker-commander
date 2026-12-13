@@ -5,6 +5,8 @@ import android.app.Activity;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -43,6 +45,8 @@ import android.widget.FrameLayout;
 public class KioskActivity extends Activity {
 
     private static final String DEFAULT_START_URL = "https://commander.smarter.poker/tv";
+    private static final long INITIAL_RETRY_DELAY_MS = 5000L;
+    private static final long MAX_RETRY_DELAY_MS = 30000L;
     private static final String NATIVE_KIOSK_JS =
             "try{window.__COMMANDER_NATIVE_TV_KIOSK__=true;"
                     + "document.documentElement.dataset.tvFullscreenState='fullscreen';"
@@ -59,8 +63,12 @@ public class KioskActivity extends Activity {
 
     private WebView webView;
     private PowerManager.WakeLock wakeLock;
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback networkCallback;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private String lastTargetUrl = DEFAULT_START_URL;
+    private long retryDelayMs = INITIAL_RETRY_DELAY_MS;
+    private boolean showingOfflineRecovery = false;
     private int backTapCount = 0;
     private long lastBackTapMs = 0L;
 
@@ -143,7 +151,11 @@ public class KioskActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                mainHandler.removeCallbacks(retryLoadRunnable);
+                if (url != null && url.startsWith("https://")) {
+                    showingOfflineRecovery = false;
+                    retryDelayMs = INITIAL_RETRY_DELAY_MS;
+                    mainHandler.removeCallbacks(retryLoadRunnable);
+                }
                 injectKioskFlag(view);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                     CookieManager.getInstance().flush();
@@ -160,7 +172,14 @@ public class KioskActivity extends Activity {
             @SuppressWarnings("deprecation")
             @Override
             public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
-                showOfflineRecoveryAndRetry();
+                // On API 22 (Fire OS 5), the 4-arg callback fires for subresources too;
+                // only enter offline recovery when the main page URL itself failed.
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+                    String currentUrl = view != null ? view.getUrl() : null;
+                    if (failingUrl != null && (failingUrl.equals(currentUrl) || failingUrl.equals(lastTargetUrl))) {
+                        showOfflineRecoveryAndRetry();
+                    }
+                }
             }
         });
 
@@ -169,7 +188,9 @@ public class KioskActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT
         ));
         setContentView(root);
+        installImmersiveRelockListeners();
         applyImmersiveMode();
+        registerNetworkRecoveryCallback();
 
         String launchUrl = getIntent() != null ? getIntent().getStringExtra("commander_url") : null;
         if (launchUrl != null && isAllowedHost(Uri.parse(launchUrl))) {
@@ -200,6 +221,7 @@ public class KioskActivity extends Activity {
 
     private void showOfflineRecoveryAndRetry() {
         if (webView == null || isFinishing()) return;
+        showingOfflineRecovery = true;
         webView.loadDataWithBaseURL(
                 "https://commander.smarter.poker/",
                 OFFLINE_RECOVERY_HTML,
@@ -208,7 +230,84 @@ public class KioskActivity extends Activity {
                 null
         );
         mainHandler.removeCallbacks(retryLoadRunnable);
-        mainHandler.postDelayed(retryLoadRunnable, 5000L);
+        long delay = retryDelayMs;
+        retryDelayMs = Math.min(MAX_RETRY_DELAY_MS, retryDelayMs * 2L);
+        mainHandler.postDelayed(retryLoadRunnable, delay);
+    }
+
+    private void registerNetworkRecoveryCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
+        try {
+            connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (connectivityManager == null) return;
+            networkCallback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) {
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (showingOfflineRecovery && webView != null && !isFinishing()) {
+                                retryDelayMs = INITIAL_RETRY_DELAY_MS;
+                                mainHandler.removeCallbacks(retryLoadRunnable);
+                                webView.loadUrl(lastTargetUrl);
+                            }
+                        }
+                    });
+                }
+            };
+            connectivityManager.registerDefaultNetworkCallback(networkCallback);
+        } catch (Throwable ignored) {
+            // Exponential backoff retry timer still recovers cleanly.
+        }
+    }
+
+    private void unregisterNetworkRecoveryCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
+        if (connectivityManager != null && networkCallback != null) {
+            try {
+                connectivityManager.unregisterNetworkCallback(networkCallback);
+            } catch (Throwable ignored) {
+                // ignore
+            }
+        }
+        networkCallback = null;
+    }
+
+    @SuppressWarnings("deprecation")
+    private void installImmersiveRelockListeners() {
+        final View decor = getWindow().getDecorView();
+        if (decor == null) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            decor.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+                @Override
+                public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                    if (insets != null && (insets.isVisible(WindowInsets.Type.statusBars())
+                            || insets.isVisible(WindowInsets.Type.navigationBars()))) {
+                        mainHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                applyImmersiveMode();
+                            }
+                        });
+                    }
+                    return v.onApplyWindowInsets(insets);
+                }
+            });
+        } else {
+            decor.setOnSystemUiVisibilityChangeListener(new View.OnSystemUiVisibilityChangeListener() {
+                @Override
+                public void onSystemUiVisibilityChange(int visibility) {
+                    if ((visibility & View.SYSTEM_UI_FLAG_FULLSCREEN) == 0) {
+                        mainHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                applyImmersiveMode();
+                            }
+                        });
+                    }
+                }
+            });
+        }
     }
 
     private void applyImmersiveMode() {
@@ -278,6 +377,7 @@ public class KioskActivity extends Activity {
     @Override
     protected void onDestroy() {
         mainHandler.removeCallbacksAndMessages(null);
+        unregisterNetworkRecoveryCallback();
         releaseWakeLock();
         if (webView != null) {
             webView.stopLoading();
@@ -295,16 +395,35 @@ public class KioskActivity extends Activity {
         }
     }
 
+    private void dispatchJsKey(String keyName) {
+        if (webView == null) return;
+        String js = "document.dispatchEvent(new KeyboardEvent('keydown',{key:'" + keyName + "',bubbles:true}));";
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+            webView.evaluateJavascript(js, null);
+        } else {
+            webView.loadUrl("javascript:" + js);
+        }
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
             int code = event.getKeyCode();
-            // Forward Fire TV Remote Menu button directly to Commander's Diagnostic HUD.
-            if (code == KeyEvent.KEYCODE_MENU && webView != null) {
-                webView.evaluateJavascript(
-                        "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Menu',bubbles:true}));",
-                        null
-                );
+            // Forward Fire TV Remote Menu, Info, and Media FF/RW keys directly to Commander.
+            if (code == KeyEvent.KEYCODE_MENU) {
+                dispatchJsKey("Menu");
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_INFO) {
+                dispatchJsKey("Info");
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
+                dispatchJsKey("MediaFastForward");
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_MEDIA_REWIND) {
+                dispatchJsKey("MediaRewind");
                 return true;
             }
             // Protect wall TVs against accidental single Back clicks; 5 rapid Back taps exits for admin.

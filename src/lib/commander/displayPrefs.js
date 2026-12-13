@@ -78,13 +78,19 @@ export function normalizeTvOrientation(value) {
 /**
  * Resolve active TV orientation:
  *   1. Explicit URL query ?orientation=portrait|landscape (preview or forced)
- *   2. Paired TV deviceConfig.config.orientation
- *   3. Default 'landscape'
+ *   2. Software rotation (?rotation=90|270 or deviceConfig.config.rotation_deg === 90|270) -> portrait
+ *   3. Paired TV deviceConfig.config.orientation
+ *   4. Default 'landscape'
  */
-export function resolveTvOrientation(queryOrientation, deviceConfig) {
+export function resolveTvOrientation(queryOrientation, deviceConfig, queryRotation = null) {
   const q = Array.isArray(queryOrientation) ? queryOrientation[0] : queryOrientation;
   const cleanQ = String(q || '').trim().toLowerCase();
   if (cleanQ === 'portrait' || cleanQ === 'landscape') return cleanQ;
+  const rawRot = queryRotation !== null && queryRotation !== undefined && queryRotation !== ''
+    ? (Array.isArray(queryRotation) ? queryRotation[0] : queryRotation)
+    : (deviceConfig?.config?.rotation_deg ?? deviceConfig?.rotation_deg);
+  const rotNum = Number(rawRot);
+  if (rotNum === 90 || rotNum === 270 || rotNum === -90) return 'portrait';
   const cfgOrient = String(deviceConfig?.config?.orientation || deviceConfig?.orientation || '').trim().toLowerCase();
   if (cfgOrient === 'portrait' || cfgOrient === 'landscape') return cfgOrient;
   return 'landscape';
