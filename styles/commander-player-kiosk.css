@@ -478,7 +478,7 @@
  [data-player-kiosk] .kiosk-stage:has(.kiosk-camera-denied) .kiosk-flow {width:94%}
 }
 @media (forced-colors:none) {
- [data-player-kiosk][lang="en"] .kiosk-stage .companion-face {position:relative;isolation:isolate}
+ [data-player-kiosk][lang="en"] .kiosk-stage .companion-face {position:relative;isolation:isolate;border:0!important;border-image:none!important;background:transparent!important;box-shadow:none!important}
  [data-player-kiosk][lang="en"] .kiosk-stage .companion-face::after {display:block!important;content:"";position:absolute;inset:0;pointer-events:none;background-image:url('/images/commander/kiosk/player-kiosk-companion.png');background-size:var(--face-size);background-position:var(--face-position);border-radius:inherit}
 }
 .face-retry {--face-size:731.31313% 2585.71429%;--face-position:40.96000% 20.30651%}
