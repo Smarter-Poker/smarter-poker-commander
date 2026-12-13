@@ -39,7 +39,11 @@ export const harness = {
             Object.assign(hit, payload);
             db.writes.push({ table: name, op: 'upsert', payload });
             const done = { data: [{ ...hit }], error: null };
-            const settled = { select: () => settled, maybeSingle: async () => ({ data: { ...hit }, error: null }), then: (ok, bad) => Promise.resolve(done).then(ok, bad) };
+            const settled = {
+              select: () => settled,
+              maybeSingle: () => ({ then: (ok, bad) => Promise.resolve({ data: { ...hit }, error: null }).then(ok, bad) }),
+              then: (ok, bad) => Promise.resolve(done).then(ok, bad),
+            };
             return settled;
           }
         }

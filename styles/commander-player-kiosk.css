@@ -518,3 +518,25 @@
  [data-player-kiosk][data-kiosk-mode="join_name"] .kiosk-flow>div:not(:has(textarea))>div:has(>label) {display:grid;grid-template-columns:34% minmax(0,1fr);align-items:center;gap:5px}
  [data-player-kiosk][data-kiosk-mode="join_name"] .kiosk-flow>div:not(:has(textarea))>div:has(>label) input {min-width:0}
 }
+[data-player-kiosk] .kiosk-telephone-keypad .kiosk-phone-key {min-height:44px;aspect-ratio:47/36}
+[data-player-kiosk] .kiosk-denial-actions .companion-face {min-height:52px}
+@media (min-width:701px) and (forced-colors:none) {
+ [data-player-kiosk][lang="en"] .kiosk-camera-denied .kiosk-denial-message {box-sizing:border-box;width:95%;aspect-ratio:405/117;min-height:0;padding:0;border:0;background: url('/images/commander/kiosk/player-kiosk-companion.png') 50.14382% 8.66873% / 357.53086% 928.20513% no-repeat}
+ [data-player-kiosk][lang="en"] .kiosk-denial-message > * {position:absolute;clip-path:inset(50%)}
+ [data-player-kiosk][lang="en"] .kiosk-denial-message::before {display:none}
+ [data-player-kiosk][lang="en"] .kiosk-denial-actions .companion-face {aspect-ratio:4.7;min-height:0}
+ [data-player-kiosk][data-kiosk-mode="checkin_phone"] .kiosk-flow .kiosk-telephone-keypad {grid-row:2/5;grid-column:2}
+ [data-player-kiosk][data-kiosk-mode="checkin_phone"] .kiosk-flow>div>input {align-self:end}
+ [data-player-kiosk][data-kiosk-mode="checkin_phone"] .kiosk-flow>div>.face-check-phone {aspect-ratio:230/49;align-self:start}
+}
+.phone-key-1 {--face-size:3080.85106% 3016.66667%;--face-position:21.48465% 33.61905%}
+.phone-key-2 {--face-size:3080.85106% 3016.66667%;--face-position:25.19629% 33.61905%}
+.phone-key-3 {--face-size:3016.66667% 3016.66667%;--face-position:28.92857% 33.61905%}
+.phone-key-4 {--face-size:3080.85106% 3016.66667%;--face-position:21.48465% 37.42857%}
+.phone-key-5 {--face-size:3080.85106% 3016.66667%;--face-position:25.19629% 37.42857%}
+.phone-key-6 {--face-size:3016.66667% 3016.66667%;--face-position:28.92857% 37.42857%}
+.phone-key-7 {--face-size:3080.85106% 2935.13514%;--face-position:21.48465% 41.18208%}
+.phone-key-8 {--face-size:3080.85106% 2935.13514%;--face-position:25.19629% 41.18208%}
+.phone-key-9 {--face-size:3016.66667% 2935.13514%;--face-position:28.92857% 41.18208%}
+.phone-key-backspace {--face-size:3080.85106% 3016.66667%;--face-position:21.48465% 44.95238%}
+.phone-key-0 {--face-size:3080.85106% 3016.66667%;--face-position:25.19629% 44.95238%}

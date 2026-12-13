@@ -108,6 +108,7 @@ for (const width of [390, 768, 1440]) {
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await page.getByText('Enter Player Details', { exact: true }).click();
     await page.getByRole('button', { name: 'Search By Phone', exact: true }).click();
+    await expect(page.locator('.kiosk-telephone-keypad button')).toHaveCount(11);
     await verifySurface(page, `${width}-checkin-phone`);
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await page.getByRole('button', { name: 'Scan Player Card', exact: true }).click();
@@ -168,6 +169,9 @@ for (const width of [390, 768, 1440]) {
     await verifySurface(page, `${width}-signup-confirmation`);
     await page.getByRole('button', { name: 'Done', exact: true }).click();
     await page.getByRole('button', { name: /^Redeem Points/ }).click();
+    await expect(page.getByLabel('Select Available Reward')).toBeVisible();
+    await expect(page.getByLabel('Select Available Reward')).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Redeem Reward', exact: true })).toBeDisabled();
     await verifySurface(page, `${width}-redeem-points`);
     expect(errors).toEqual([]);
   });

@@ -33,6 +33,7 @@
  */
 import crypto from 'node:crypto';
 import { verifyPin } from './auth';
+import { assertCardMatchesVenue, escapeIlikeExact, parseScanPayload } from './memberQrLookup';
 import { openPinGate, sendPinRefusal } from './pinGuessBudget';
 import { canDo } from './promotionRoles';
 import { evaluateMemberExclusionRecord, exclusionAppliesToVenue, getExcludedPlayerIdsForVenue } from './selfExclusionGuard';
@@ -58,6 +59,12 @@ import { progressivePoolKey, staffActor } from './progressiveJackpotLedger';
 import { DESK_VERSION_COLUMNS, patchDeskKeyIfUnchanged } from './deskCustomizationWrite';
 import { computePromoFundSolvency } from './promotionsLedger';
 import { readAllPages } from './pagedRead';
+import { isAutomationPaused } from './automationPause';
+import {
+  loadEffectivePlayerNotificationPrefs,
+  isBigWinNotificationOptedIn,
+  isPushNotificationAllowed,
+} from './playerNotificationPrefs';
 
 export { computePromoFundSolvency };
 
@@ -624,9 +631,11 @@ export async function enforcePromoDualCustody(supabase, req, res, {
   }
 
   const rawPin = req?.body?.approver_pin
+    ?? req?.body?.approver_qr
     ?? req?.body?.second_staff_pin
     ?? req?.body?.dual_custody_pin
     ?? req?.headers?.['x-approver-pin']
+    ?? req?.headers?.['x-approver-qr']
     ?? '';
   const pin = String(rawPin || '').trim();
 
@@ -647,7 +656,22 @@ export async function enforcePromoDualCustody(supabase, req, res, {
     return { ok: false, responded: true };
   }
 
-  const approver = await verifyPinFn(venueId, pin);
+  let approver = null;
+  const parsedBadge = parseScanPayload(pin);
+  if (/^STAFF-[A-Za-z0-9-]{2,}$/i.test(parsedBadge)) {
+    if (!assertCardMatchesVenue(parsedBadge, venueId) && supabase && typeof supabase.from === 'function') {
+      const { data: badgeStaff, error: badgeErr } = await supabase
+        .from('commander_staff')
+        .select('id, venue_id, role, is_active, display_name')
+        .eq('venue_id', venueId)
+        .ilike('qr_code', escapeIlikeExact(parsedBadge))
+        .eq('is_active', true)
+        .maybeSingle();
+      if (!badgeErr && badgeStaff) approver = badgeStaff;
+    }
+  } else {
+    approver = await verifyPinFn(venueId, pin);
+  }
   if (!approver || approver.is_active === false) {
     const locked = await pinGate.fail();
     if (locked) {
@@ -971,6 +995,9 @@ export function buildPromoPayoutSlipPayload({
   dualCustodyApprover = null,
   w2gRequired = false,
   referenceId = '',
+  verificationToken = '',
+  verificationUrl = '',
+  verificationQrDataUrl = '',
 } = {}) {
   const amt = roundMoney(Math.max(0, Number(amount) || 0));
   if (!(amt > 0)) return null;
@@ -1008,6 +1035,9 @@ export function buildPromoPayoutSlipPayload({
     dual_custody_approver: dualCustodyApprover?.display_name || null,
     w2g_required: Boolean(w2gRequired),
     reference_id: referenceId || null,
+    ...(verificationToken ? { verification_token: String(verificationToken) } : {}),
+    ...(verificationUrl ? { verification_url: String(verificationUrl) } : {}),
+    ...(verificationQrDataUrl ? { verification_qr_data_url: String(verificationQrDataUrl) } : {}),
     lines,
   };
 
@@ -1043,6 +1073,9 @@ export async function enqueuePromoPayoutSlip(supabase, {
   dualCustodyApprover = null,
   w2gRequired = false,
   referenceId = '',
+  verificationToken = '',
+  verificationUrl = '',
+  verificationQrDataUrl = '',
 } = {}) {
   try {
     if (!supabase || !venueId) return null;
@@ -1058,6 +1091,9 @@ export async function enqueuePromoPayoutSlip(supabase, {
       dualCustodyApprover,
       w2gRequired,
       referenceId,
+      verificationToken,
+      verificationUrl,
+      verificationQrDataUrl,
     });
     if (!built) return null;
 
@@ -1152,7 +1188,7 @@ export async function sendWinnerDigitalReceipt(supabase, {
         payload: {
           title,
           body: message,
-          url: '/commander/promotions',
+          url: '/commander/my-promos',
           tag: `promo-receipt-${referenceId || Date.now()}`,
         },
       });
@@ -1185,6 +1221,14 @@ export async function sendOptedInBigWinRoomAlerts(supabase, {
       return { sent: 0, skipped: 'invalid_input' };
     }
 
+    if (await isAutomationPaused(supabase, venueId)) {
+      return {
+        sent: 0,
+        push_sent: 0,
+        skipped: 'automation_paused',
+      };
+    }
+
     const { data: settingsRow, error: settingsErr } = await supabase
       .from('commander_venue_settings')
       .select('desk_customization')
@@ -1202,10 +1246,11 @@ export async function sendOptedInBigWinRoomAlerts(supabase, {
       return { sent: 0, skipped: 'disabled' };
     }
 
+    const venueIdInt = toVenueIdInt(venueId);
     const { data: prefRows, error: prefErr } = await supabase
       .from('commander_player_preferences')
-      .select('player_id, notification_preferences')
-      .eq('venue_id', toVenueIdInt(venueId))
+      .select('player_id, venue_id, notification_preferences')
+      .eq('venue_id', venueIdInt)
       .not('player_id', 'is', null)
       .limit(200);
     if (prefErr) {
@@ -1215,26 +1260,53 @@ export async function sendOptedInBigWinRoomAlerts(supabase, {
       return { sent: 0, skipped: 'preferences_error' };
     }
 
+    // Also include linked venue members who may have global (venue_id IS NULL) preferences
+    const candidatePlayerIds = new Set();
+    for (const row of prefRows || []) {
+      if (row?.player_id) candidatePlayerIds.add(String(row.player_id));
+    }
+    try {
+      const { data: linkedMembers, error: memErr } = await supabase
+        .from('commander_members')
+        .select('user_id')
+        .eq('venue_id', venueIdInt)
+        .not('user_id', 'is', null)
+        .limit(200);
+      if (!memErr) {
+        for (const m of linkedMembers || []) {
+          if (m?.user_id) candidatePlayerIds.add(String(m.user_id));
+        }
+      }
+    } catch {
+      // Non-fatal in minimal test stubs where commander_members is not queried
+    }
+
+    const effectivePrefsMap = await loadEffectivePlayerNotificationPrefs(
+      supabase,
+      venueIdInt,
+      Array.from(candidatePlayerIds),
+      { venueRows: prefRows || [] }
+    );
+
     const excludedIds = new Set((await getExcludedPlayerIdsForVenue(supabase, venueId)).map(String));
     const recipients = [];
+    const pushRecipients = [];
     const seen = new Set();
-    for (const row of prefRows || []) {
-      const pid = row?.player_id ? String(row.player_id) : null;
+    for (const [pid, prefs] of effectivePrefsMap.entries()) {
       if (!pid || seen.has(pid)) continue;
       if (winnerUserId && pid === String(winnerUserId)) continue;
       if (excludedIds.has(pid)) continue;
-      const prefs = row.notification_preferences && typeof row.notification_preferences === 'object'
-        ? row.notification_preferences
-        : {};
-      const optedIn = prefs.promotions !== false && (prefs.big_wins === true || prefs.promotions === true);
-      if (!optedIn) continue;
+      if (!isBigWinNotificationOptedIn(prefs)) continue;
       seen.add(pid);
       recipients.push(pid);
+      if (isPushNotificationAllowed(prefs)) {
+        pushRecipients.push(pid);
+      }
       if (recipients.length >= MAX_BIG_WIN_ALERT_RECIPIENTS) break;
     }
 
     if (recipients.length === 0) {
-      return { sent: 0, skipped: 'no_opted_in_players' };
+      return { sent: 0, push_sent: 0, skipped: 'no_opted_in_players' };
     }
 
     const formatted = `$${amt.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
@@ -1245,7 +1317,7 @@ export async function sendOptedInBigWinRoomAlerts(supabase, {
     const nowIso = new Date().toISOString();
 
     const notifRows = recipients.map((pid) => ({
-      venue_id: toVenueIdInt(venueId),
+      venue_id: venueIdInt,
       player_id: pid,
       notification_type: 'promotion',
       channel: 'in_app',
@@ -1269,13 +1341,13 @@ export async function sendOptedInBigWinRoomAlerts(supabase, {
     }
 
     const pushResults = await Promise.allSettled(
-      recipients.map((pid) => sendWebPushToPlayer(supabase, {
-        venueId: toVenueIdInt(venueId),
+      pushRecipients.map((pid) => sendWebPushToPlayer(supabase, {
+        venueId: venueIdInt,
         playerId: pid,
         payload: {
           title,
           body: message,
-          url: '/commander/promotions',
+          url: '/commander/my-promos',
           tag: `big-win-${referenceId || Date.now()}`,
         },
       }))

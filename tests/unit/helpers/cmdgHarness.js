@@ -71,10 +71,11 @@ export function resetCmdg(seed = {}) {
     const baseThen = b.then;
     b.then = (ok, bad) => baseThen.call(b, (res) => ok(res && Array.isArray(res.data) ? { ...res, data: res.data.map(pick) } : res), bad);
     const baseMaybe = b.maybeSingle;
-    b.maybeSingle = async () => {
-      const res = await baseMaybe.call(b);
-      return res && res.data ? { ...res, data: pick(res.data) } : res;
-    };
+    b.maybeSingle = () => ({
+      then(ok, bad) {
+        return Promise.resolve(baseMaybe.call(b)).then((res) => (res && res.data ? { ...res, data: pick(res.data) } : res)).then(ok, bad);
+      },
+    });
     return b;
   };
   return db;

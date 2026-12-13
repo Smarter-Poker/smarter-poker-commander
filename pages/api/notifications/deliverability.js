@@ -17,6 +17,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { normalizePhoneNumber } from '../../../src/lib/commander/notifications';
+import { loadEffectivePlayerNotificationPrefs } from '../../../src/lib/commander/playerNotificationPrefs';
 
 const WINDOW_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -249,10 +250,41 @@ export default async function handler(req, res) {
       ? settingsRes.data.desk_customization.tc_config.push_subscriptions
       : [];
 
+    const candidatePlayerIds = new Set();
+    for (const m of membersRes.rows || []) {
+      if (m?.user_id) candidatePlayerIds.add(String(m.user_id));
+    }
+    for (const p of prefsRes.rows || []) {
+      if (p?.player_id) candidatePlayerIds.add(String(p.player_id));
+    }
+    for (const n of notifsRes.rows || []) {
+      if (n?.player_id) candidatePlayerIds.add(String(n.player_id));
+    }
+
+    const effectivePrefsMap = await loadEffectivePlayerNotificationPrefs(
+      supabase,
+      venueId,
+      Array.from(candidatePlayerIds),
+      { venueRows: prefsRes.rows || [] }
+    );
+    const mergedPreferences = [];
+    for (const [playerId, notification_preferences] of effectivePrefsMap.entries()) {
+      mergedPreferences.push({
+        id: `eff:${playerId}`,
+        player_id: playerId,
+        notification_preferences,
+      });
+    }
+    for (const p of prefsRes.rows || []) {
+      if (!p?.player_id && p?.notification_preferences) {
+        mergedPreferences.push(p);
+      }
+    }
+
     const health = aggregateDeliverabilityHealth({
       notifications: notifsRes.rows,
       members: membersRes.rows,
-      preferences: prefsRes.rows,
+      preferences: mergedPreferences,
       pushSubscriptions: pushSubsRes.rows,
       settingsPushSubscriptions: settingsSubs,
       truncated: Boolean(

@@ -166,7 +166,12 @@ export default function RecordHighHandModal({ isOpen, onClose, onSubmit, onError
               onChange={(e) => setFormData((prev) => ({
                 ...prev,
                 table_number: e.target.value,
+                ...(prev.selected_seat_number !== null
+                  ? { player_name: '', member_id: null, player_id: null }
+                  : {}),
                 selected_seat_number: null,
+                selected_excluded: false,
+                selected_unlinked: false,
               }))}
               placeholder="E.g., 5"
               className="cmd-input w-full min-h-[44px]"
