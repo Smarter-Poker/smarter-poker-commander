@@ -39,7 +39,8 @@ export const FACE_READER_TIMEOUT_MS = 15000;
  * digit in a date of birth, which is the field it is least acceptable to be
  * wrong about.
  */
-const LICENCE_CHARSET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz/-.,'# ";
+const LICENCE_CHARSET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz:/-.,'# ";
+const ALLOWED_PSM = new Set(['3', '4', '6', '11']);
 
 let registered = false;
 let worker = null;
@@ -117,11 +118,23 @@ async function createFaceReaderWorker() {
     }
 
     worker = created;
+    let activePsm = '3';
 
-    return async (source) => {
+    return async (source, options = null) => {
         const activeWorker = worker;
         if (!activeWorker) throw new Error('Face Reader Is Not Ready');
+        const requestedPsm = options && typeof options.psm === 'string' && ALLOWED_PSM.has(options.psm)
+            ? options.psm
+            : '3';
         try {
+            if (requestedPsm !== activePsm) {
+                await withTimeout(
+                    activeWorker.setParameters({ tessedit_pageseg_mode: requestedPsm }),
+                    FACE_READER_TIMEOUT_MS,
+                    'Face Reader Configuration Timed Out',
+                );
+                activePsm = requestedPsm;
+            }
             const { data } = await withTimeout(
                 activeWorker.recognize(source),
                 FACE_READER_TIMEOUT_MS,
