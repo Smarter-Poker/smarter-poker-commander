@@ -9,7 +9,7 @@
  * - 80mm Thermal Print Test Receipt diagnostic & Web Audio new-job chime
  * - Quick Print Suite: Cash Game Seat Slip, Member Club Card w/ QR, IRS Form W-2G Receipt
  */
-import { buildMemberCardPrintHtml, autoPrintMemberCard } from '../../src/lib/commander/memberCardPrint';
+import { buildMemberCardPrintHtml, autoPrintMemberCard, getMemberCardPrintPrefs } from '../../src/lib/commander/memberCardPrint';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import Head from 'next/head';
 import Link from 'next/link';
@@ -167,7 +167,8 @@ function safeImageUrl(url) {
 
 export function buildMemberCardReceiptHtml(data = {}) {
   const venueName = data.venue_name || data.venueName || data.venue?.name || 'Poker Room';
-  const html = buildMemberCardPrintHtml(data, { venueName, format: '80mm' });
+  const theme = data.card_theme || data.cardTheme || getMemberCardPrintPrefs().theme || 'light';
+  const html = buildMemberCardPrintHtml(data, { venueName, format: '80mm', theme });
   if (html) return html;
 
   // Legacy fallback only when an explicit safe data/https qrCodeUrl was provided without qr_code/member_number
