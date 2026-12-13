@@ -28,6 +28,12 @@ import TvDisplayShell from '../../../src/components/commander/displays/TvDisplay
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
+import { getCachedVenueMeta, setCachedVenueMeta } from '../../../src/lib/commander/tvSessionCache';
+import {
+  saveTvBoardSnapshot,
+  loadTvBoardSnapshot,
+  formatSnapshotAgeLabel,
+} from '../../../src/lib/commander/tvOfflineSnapshot';
 
 const sp = seatScale(1100);
 const TABLES_PER_PAGE = 20;
@@ -229,6 +235,7 @@ export default function TablesDisplay() {
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [clubLogoUrl, setClubLogoUrl] = useState('');
+  const [offlineSnapshotAt, setOfflineSnapshotAt] = useState(null);
   const [hasStaffSession, setHasStaffSession] = useState(false);
   const [publicOverlayStream, setPublicOverlayStream] = useState(null);
   const isPublicOverlay = isOverlay && !hasStaffSession;
@@ -249,7 +256,24 @@ export default function TablesDisplay() {
       const staff = getStaffData();
       setHasStaffSession(Boolean(staff));
       const resolvedVid = router.query.venue_id || router.query.venue || staff?.venue_id || getVenueId() || null;
-      if (resolvedVid) setVenueId(resolvedVid);
+      if (resolvedVid) {
+        setVenueId(resolvedVid);
+        const cachedMeta = getCachedVenueMeta(resolvedVid);
+        if (cachedMeta?.venueName) setVenueName(cachedMeta.venueName);
+        if (cachedMeta?.clubLogoUrl) setClubLogoUrl(cachedMeta.clubLogoUrl);
+        if (!isOverlay) {
+          const snap = loadTvBoardSnapshot(resolvedVid, 'tables');
+          if (snap?.data) {
+            if (Array.isArray(snap.data.tables) && snap.data.tables.length > 0) setTables(snap.data.tables);
+            if (Array.isArray(snap.data.waitlists)) setWaitlists(snap.data.waitlists);
+            if (snap.data.dealerMap && typeof snap.data.dealerMap === 'object') setDealerMap(snap.data.dealerMap);
+            if (snap.data.venueName) setVenueName(snap.data.venueName);
+            if (snap.data.clubLogoUrl) setClubLogoUrl(snap.data.clubLogoUrl);
+            setOfflineSnapshotAt(snap.savedAt);
+            setLoading(false);
+          }
+        }
+      }
       if (staff?.venue_name) setVenueName(staff.venue_name);
     } catch {
       setHasStaffSession(false);
@@ -284,9 +308,11 @@ export default function TablesDisplay() {
         }
         if (sd.club_logo_url) {
           setClubLogoUrl(sd.club_logo_url);
+          setCachedVenueMeta(venueId, { clubLogoUrl: sd.club_logo_url });
         }
         if (sd.venue_name && !venueName) {
           setVenueName(sd.venue_name);
+          setCachedVenueMeta(venueId, { venueName: sd.venue_name });
         }
       }
       if (hrj?.success) {
@@ -523,7 +549,28 @@ export default function TablesDisplay() {
         }
 
         setTables(tablesArr);
+        setOfflineSnapshotAt(null);
         lastFetchAt.current = Date.now();
+        if (!isOverlay) {
+          const filteredWl = wlJson?.success
+            ? (() => {
+                const wd = apiData(wlJson);
+                const wList = asArray(wd.waitlist).length > 0
+                  ? asArray(wd.waitlist)
+                  : asArray(wd.entries).length > 0
+                    ? asArray(wd.entries)
+                    : asArray(wlJson.data);
+                return wList.filter(w => w.status === 'waiting' || w.status === 'called');
+              })()
+            : waitlists;
+          saveTvBoardSnapshot(venueId, 'tables', {
+            tables: tablesArr,
+            waitlists: filteredWl,
+            dealerMap,
+            venueName,
+            clubLogoUrl,
+          });
+        }
         if (wlJson?.success) markGood();
       }
     } catch (err) {
@@ -1147,7 +1194,7 @@ export default function TablesDisplay() {
           deviceId={deviceId}
           deviceConfig={deviceConfig}
           queryOrientation={router.query.orientation}
-          staleLabel={staleLabel}
+          staleLabel={staleLabel || (offlineSnapshotAt ? formatSnapshotAgeLabel(offlineSnapshotAt) : '')}
           isPreview={isPreview}
         >
         <div style={{
@@ -1570,7 +1617,7 @@ export default function TablesDisplay() {
         deviceId={deviceId}
         deviceConfig={deviceConfig}
         queryOrientation={router.query.orientation}
-        staleLabel={staleLabel}
+        staleLabel={staleLabel || (offlineSnapshotAt ? formatSnapshotAgeLabel(offlineSnapshotAt) : '')}
         isPreview={isPreview}
       >
       <div

@@ -48,6 +48,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/waitlist/status/[id]': 'Public Player Waitlist Status On The Player Phone',
   '/commander/kiosk': 'Lobby Kiosk Device With Its Own Device Materials',
   '/commander/lobby': 'Full-Screen Lobby TV Display',
+  '/commander/tv': 'Zero-Touch TV Pairing Screen Alias (Re-Exports /tv)',
   '/commander/dealer/[tableNumber]': 'Dealer Table Tablet Device',
   '/commander/player/[tableNumber]': 'Player-Facing Table Tablet Display',
   '/commander/tablet/[tableNumber]': 'Table Tablet Device',

@@ -27,6 +27,7 @@ export const TV_REMOTE_FONT_SCALES = Object.freeze([1, 1.12, 1.25]);
 
 export const TV_VIEWPORT_ROUTES = Object.freeze([
   '/tv',
+  '/commander/tv',
   '/commander/displays/waitlist',
   '/commander/displays/combined',
   '/commander/displays/promotions',

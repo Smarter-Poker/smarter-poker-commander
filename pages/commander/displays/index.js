@@ -175,6 +175,7 @@ export default function DisplayManagement() {
   const [savingBilingual, setSavingBilingual] = useState(false);
   const [serverVersion, setServerVersion] = useState('');
   const [reloadingOutdated, setReloadingOutdated] = useState(false);
+  const [showLiveWallPreviews, setShowLiveWallPreviews] = useState(false);
   const [customAlert, setCustomAlert] = useState({
     headline: '',
     amount: '',
@@ -1340,6 +1341,19 @@ export default function DisplayManagement() {
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {tvList.length > 0 && (
+                <SatinButton
+                  variant={showLiveWallPreviews ? 'primary' : 'secondary'}
+                  size="sm"
+                  data-testid="toggle-live-wall-previews"
+                  aria-pressed={showLiveWallPreviews}
+                  onClick={() => setShowLiveWallPreviews((v) => !v)}
+                  className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                  {showLiveWallPreviews ? 'Hide Live Wall Previews' : 'Show Live Wall Previews'}
+                </SatinButton>
+              )}
               <SatinButton
                 variant="secondary"
                 size="sm"
@@ -1375,6 +1389,64 @@ export default function DisplayManagement() {
             onToast={setToast}
             onCopy={copyUrl}
           />
+
+          {showLiveWallPreviews && tvList.length > 0 && (
+            <div
+              data-testid="live-wall-preview-grid"
+              className="mb-4 rounded-xl border border-[#445E77] bg-[#040D18] p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#BDD0E2]">
+                  Live Wall Previews · Muted Read-Only
+                </p>
+                <span className="text-xs text-[#9FB3C8]">
+                  Showing {tvList.length} {tvList.length === 1 ? 'Paired TV' : 'Paired TVs'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {tvList.map((dev) => {
+                  const devScreens = asArray(dev.rotation_screens);
+                  const devMode = dev.display_mode || 'rotation';
+                  const activeSlug = dev.reported_screen && dev.reported_screen !== 'rotation'
+                    ? dev.reported_screen
+                    : (devMode === 'rotation' ? (devScreens[0] || 'waitlist') : devMode);
+                  const basePreviewPath = buildScreenUrl(
+                    activeSlug,
+                    null,
+                    venueId,
+                    dev.clock_tournament_id,
+                    dev.config?.stream_overlay || null
+                  ) || `/commander/displays/waitlist${venueId ? `?venue_id=${encodeURIComponent(venueId)}` : ''}`;
+                  const previewSrc = `${basePreviewPath}${basePreviewPath.includes('?') ? '&' : '?'}preview=1&muted=1`;
+                  return (
+                    <div
+                      key={`preview-${dev.device_id}`}
+                      data-testid="live-wall-preview-card"
+                      className="rounded-xl border border-[#445E77] bg-[#0A1829] overflow-hidden"
+                    >
+                      <div className="px-3 py-2 border-b border-[#445E77]/60 flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-white truncate">
+                          {dev.device_name || dev.device_id}
+                        </span>
+                        <span className="text-[11px] font-semibold text-[#BDD0E2] shrink-0">
+                          {modeLabel(activeSlug)}
+                        </span>
+                      </div>
+                      <div className="relative w-full aspect-video bg-[#040D18] overflow-hidden">
+                        <iframe
+                          src={previewSrc}
+                          title={`Live Preview: ${dev.device_name || dev.device_id}`}
+                          loading="lazy"
+                          sandbox="allow-same-origin allow-scripts"
+                          className="w-full h-full border-0 pointer-events-none"
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {showPairForm && (
             <form onSubmit={handlePairDevice} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 mb-3 space-y-3">
@@ -1506,6 +1578,8 @@ export default function DisplayManagement() {
                 const tvOrient = String(dev.config?.orientation || telemetry?.orientation || 'landscape').toLowerCase() === 'portrait' ? 'portrait' : 'landscape';
                 const audioChimesOn = dev.config?.audio_chimes === true;
                 const voiceCalloutsOn = dev.config?.voice_callouts === true;
+                const primaryAudioOn = dev.config?.primary_audio === true;
+                const secondaryAudioMuted = dev.config?.primary_audio_only === true && !primaryAudioOn;
                 return (
                   <div key={dev.device_id} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1553,6 +1627,22 @@ export default function DisplayManagement() {
                             {isTv && telemetry?.wake_lock && telemetry.wake_lock !== 'none' && (
                               <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#040D18] border border-[#354D66] text-[#BDD0E2]">
                                 Awake: {telemetry.wake_lock}
+                              </span>
+                            )}
+                            {isTv && primaryAudioOn && (
+                              <span
+                                data-testid="tv-primary-audio-badge"
+                                className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#1054AE]/20 border border-[#1054AE] text-[#F2F7FF]"
+                              >
+                                Primary Audio
+                              </span>
+                            )}
+                            {isTv && secondaryAudioMuted && (
+                              <span
+                                data-testid="tv-secondary-muted-badge"
+                                className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#040D18] border border-[#445E77] text-[#9FB3C8]"
+                              >
+                                Secondary Audio Muted
                               </span>
                             )}
                           </div>
@@ -1728,6 +1818,22 @@ export default function DisplayManagement() {
                           >
                             {voiceCalloutsOn ? <Volume2 className="w-3.5 h-3.5" aria-hidden="true" /> : <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />}
                             Voice Callouts
+                          </SatinChip>
+                          <SatinChip
+                            selected={primaryAudioOn}
+                            disabled={isBusy}
+                            onClick={() => handleUpdateDeviceConfig(
+                              dev.device_id,
+                              { primary_audio: !primaryAudioOn },
+                              !primaryAudioOn
+                                ? `${dev.device_name || 'TV'} Set As Primary Audio TV`
+                                : `${dev.device_name || 'TV'} Primary Audio Lock Cleared`
+                            )}
+                            aria-label={`Toggle Primary Audio TV For ${dev.device_name || dev.device_id}`}
+                            className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                          >
+                            {primaryAudioOn ? <Volume2 className="w-3.5 h-3.5" aria-hidden="true" /> : <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />}
+                            Primary Audio TV
                           </SatinChip>
                         </div>
                       </div>

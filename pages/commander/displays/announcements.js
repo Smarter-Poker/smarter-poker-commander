@@ -35,6 +35,12 @@ import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { announcementScheduleError, blankAnnouncementForm, rerunAnnouncementForm, announcementPhase, announcementCountLabel } from '../../../src/lib/commander/announcementForm';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
+import {
+  saveTvBoardSnapshot,
+  loadTvBoardSnapshot,
+  formatSnapshotAgeLabel,
+} from '../../../src/lib/commander/tvOfflineSnapshot';
+import { getCachedVenueMeta, setCachedVenueMeta } from '../../../src/lib/commander/tvSessionCache';
 
 const PRIORITY_RANK = {
   urgent: 0,
@@ -147,6 +153,9 @@ export default function AnnouncementsDisplay() {
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
   const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
   const tr = bilingual.tr;
+  const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
+  const boardLoadedRef = useRef(false);
+  boardLoadedRef.current = boardLoaded;
   const deviceConfigRef = useRef(deviceConfig);
   deviceConfigRef.current = deviceConfig;
 
@@ -182,7 +191,9 @@ export default function AnnouncementsDisplay() {
         const sorted = sortAnnouncementsByPriority(raw);
         setAnnouncements(sorted);
         setFeedState('ready');
+        setOfflineSnapLabel('');
         markGood();
+        saveTvBoardSnapshot(venueId, 'announcements', { announcements: sorted });
 
         // Trigger urgent audio alert for genuinely new urgent announcements
         const urgentIds = sorted.filter(a => a.priority === 'urgent' && a.id).map(a => a.id);
@@ -205,18 +216,40 @@ export default function AnnouncementsDisplay() {
             }
           }
         }
-      } else if (!signal?.aborted) setFeedState('error');
+      } else if (!signal?.aborted) {
+        if (!boardLoadedRef.current) {
+          const snap = loadTvBoardSnapshot(venueId, 'announcements');
+          if (snap?.data && Array.isArray(snap.data.announcements)) {
+            setAnnouncements(snap.data.announcements);
+            setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+          }
+        }
+        setFeedState('error');
+      }
     } catch (err) {
-      if (err?.name !== 'AbortError' && !signal?.aborted) setFeedState('error');
+      if (err?.name !== 'AbortError' && !signal?.aborted) {
+        if (!boardLoadedRef.current) {
+          const snap = loadTvBoardSnapshot(venueId, 'announcements');
+          if (snap?.data && Array.isArray(snap.data.announcements)) {
+            setAnnouncements(snap.data.announcements);
+            setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+          }
+        }
+        setFeedState('error');
+      }
     }
 
     try {
+      const cached = getCachedVenueMeta(venueId);
+      if (cached && cached.roomOpen !== undefined) setRoomOpen((prev) => (prev === null ? cached.roomOpen : prev));
       const settingsRes = await commanderFetch(`/api/commander/settings?venue_id=${venueId}`, opts);
       if (settingsRes.ok) {
         const sj = await settingsRes.json().catch(() => null);
         if (sj?.success) {
           const sd = apiData(sj);
-          setRoomOpen(sd.room_open ?? null);
+          const nextOpen = sd.room_open ?? null;
+          setRoomOpen(nextOpen);
+          if (nextOpen !== null) setCachedVenueMeta(venueId, { roomOpen: nextOpen });
         }
       }
     } catch { /* non-fatal */ }
@@ -493,7 +526,7 @@ export default function AnnouncementsDisplay() {
         deviceId={deviceId}
         deviceConfig={deviceConfig}
         queryOrientation={router.query.orientation}
-        staleLabel={tr(staleLabel)}
+        staleLabel={tr(staleLabel) || offlineSnapLabel}
         isPreview={showPreviewControls}
         disabled={isManageQuery}
       >

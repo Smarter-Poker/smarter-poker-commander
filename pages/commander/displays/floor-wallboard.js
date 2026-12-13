@@ -31,6 +31,11 @@ import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import { URGENT_ALERT_RING_CSS, useUrgentAlertCue } from '../../../src/lib/commander/floorUrgentAlertCue';
+import {
+  saveTvBoardSnapshot,
+  loadTvBoardSnapshot,
+  formatSnapshotAgeLabel,
+} from '../../../src/lib/commander/tvOfflineSnapshot';
 
 const DOWN_DURATION_MIN = 30;
 const WARN_DOWN_MIN = 25;
@@ -298,6 +303,9 @@ export default function FloorWallboardDisplay() {
   const isPreview = router.query.preview === '1';
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'floor-wallboard' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
+  const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
+  const boardLoadedRef = useRef(false);
+  boardLoadedRef.current = boardLoaded;
 
   useEffect(() => {
     try {
@@ -365,27 +373,61 @@ export default function FloorWallboardDisplay() {
       );
       if (signal?.aborted) return;
 
+      let nextTables = null;
+      let nextRotations = null;
+      let nextWaitlist = null;
       if (attnJson?.success) setAttention(attnJson);
       if (tablesJson?.success) {
         const d = apiData(tablesJson);
-        setTables(asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tablesJson.data));
+        nextTables = asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tablesJson.data);
+        setTables(nextTables);
       }
       if (rotationJson?.success) setRotationData(apiData(rotationJson));
       if (rotsJson?.success) {
         const d = apiData(rotsJson);
-        setRotations(asArray(d.rotations).length > 0 ? asArray(d.rotations) : asArray(rotsJson.data));
+        nextRotations = asArray(d.rotations).length > 0 ? asArray(d.rotations) : asArray(rotsJson.data);
+        setRotations(nextRotations);
       }
       if (waitlistJson?.success) {
         const d = apiData(waitlistJson);
-        setWaitlist(Array.isArray(waitlistJson.data) ? waitlistJson.data : asArray(d.entries || d.waitlist));
+        nextWaitlist = Array.isArray(waitlistJson.data) ? waitlistJson.data : asArray(d.entries || d.waitlist);
+        setWaitlist(nextWaitlist);
       }
 
       const healthy = Boolean(tablesJson?.success && waitlistJson?.success);
       setFetchError(healthy ? '' : 'Some Wallboard Feeds Are Unavailable. Reconnecting.');
-      if (healthy) markGood();
+      if (healthy) {
+        markGood();
+        setOfflineSnapLabel('');
+        saveTvBoardSnapshot(venueId, 'floor-wallboard', {
+          tables: nextTables || [],
+          rotations: nextRotations || [],
+          waitlist: nextWaitlist || [],
+          ...(attnJson?.success ? { attention: attnJson } : {}),
+        });
+      } else if (!boardLoadedRef.current && !tablesJson?.success && !waitlistJson?.success) {
+        const snap = loadTvBoardSnapshot(venueId, 'floor-wallboard');
+        if (snap?.data) {
+          if (Array.isArray(snap.data.tables)) setTables(snap.data.tables);
+          if (Array.isArray(snap.data.rotations)) setRotations(snap.data.rotations);
+          if (Array.isArray(snap.data.waitlist)) setWaitlist(snap.data.waitlist);
+          if (snap.data.attention) setAttention(snap.data.attention);
+          setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+        }
+      }
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[displays/floor-wallboard]', err);
+        if (!boardLoadedRef.current) {
+          const snap = loadTvBoardSnapshot(venueId, 'floor-wallboard');
+          if (snap?.data) {
+            if (Array.isArray(snap.data.tables)) setTables(snap.data.tables);
+            if (Array.isArray(snap.data.rotations)) setRotations(snap.data.rotations);
+            if (Array.isArray(snap.data.waitlist)) setWaitlist(snap.data.waitlist);
+            if (snap.data.attention) setAttention(snap.data.attention);
+            setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+          }
+        }
         setFetchError('Connection Interrupted - Retrying');
       }
     } finally {
@@ -565,7 +607,7 @@ export default function FloorWallboardDisplay() {
         deviceId={deviceId}
         deviceConfig={deviceConfig}
         queryOrientation={router.query.orientation}
-        staleLabel={staleLabel}
+        staleLabel={staleLabel || offlineSnapLabel}
         isPreview={isPreview}
       >
       <div

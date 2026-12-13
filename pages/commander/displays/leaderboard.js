@@ -27,6 +27,12 @@ import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { SatinChip, SatinButton } from '../../../src/components/commander/shared/Satin';
+import {
+  saveTvBoardSnapshot,
+  loadTvBoardSnapshot,
+  formatSnapshotAgeLabel,
+} from '../../../src/lib/commander/tvOfflineSnapshot';
+import { getCachedVenueMeta, setCachedVenueMeta } from '../../../src/lib/commander/tvSessionCache';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 
 // Medal inks are the light end of the room palette so they hold 4.5:1 on the TV rows.
@@ -124,17 +130,27 @@ export default function LeaderboardDisplay() {
   const [totalMembers, setTotalMembers] = useState(0);
   useWakeLock();
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'leaderboard' });
-  const { staleLabel, markGood } = useTvScreen();
+  const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
   const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
   const tr = bilingual.tr;
+  const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
+  const boardLoadedRef = useRef(false);
+  boardLoadedRef.current = boardLoaded;
   const lastGoodSectionsRef = useRef({ custom: [], leagues: [], hours: [], roster: [] });
 
   useEffect(() => {
     try {
       const s = getStaffData();
       const resolvedVid = router.query.venue_id || router.query.venue || s?.venue_id || getVenueId() || null;
-      if (resolvedVid) setVenueId(resolvedVid);
-      if (s?.venue_name) setVenueName(s.venue_name);
+      if (resolvedVid) {
+        setVenueId(resolvedVid);
+        const cached = getCachedVenueMeta(resolvedVid);
+        if (cached?.venueName && !s?.venue_name) setVenueName(cached.venueName);
+      }
+      if (s?.venue_name) {
+        setVenueName(s.venue_name);
+        if (resolvedVid) setCachedVenueMeta(resolvedVid, { venueName: s.venue_name });
+      }
     } catch { /* ignore */ }
     if (router.query.period && ['all', 'month', 'week'].includes(String(router.query.period))) {
       setPeriod(String(router.query.period));
@@ -495,11 +511,24 @@ export default function LeaderboardDisplay() {
 
       if (fetchOpts.signal?.aborted) return;
       if (!anySectionOk) {
+        if (!boardLoadedRef.current) {
+          const snap = loadTvBoardSnapshot(venueId, 'leaderboard');
+          if (snap?.data && Array.isArray(snap.data.boards) && snap.data.boards.length > 0) {
+            setBoards(snap.data.boards);
+            if (Number.isFinite(snap.data.totalMembers)) setTotalMembers(snap.data.totalMembers);
+            setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+            return;
+          }
+        }
         setBoards(previous => (previous.length > 0 ? previous : built));
         return;
       }
       setBoards(built);
-      if (allSectionsOk) markGood();
+      setOfflineSnapLabel('');
+      if (allSectionsOk) {
+        markGood();
+        saveTvBoardSnapshot(venueId, 'leaderboard', { boards: built, totalMembers: total || members.length });
+      }
     } catch (err) {
       if (err?.name !== 'AbortError') console.warn('[LeaderboardDisplay]', err);
     } finally {
@@ -560,7 +589,7 @@ export default function LeaderboardDisplay() {
         deviceId={deviceId}
         deviceConfig={deviceConfig}
         queryOrientation={router.query.orientation}
-        staleLabel={tr(staleLabel)}
+        staleLabel={tr(staleLabel) || offlineSnapLabel}
         isPreview={isPreview}
       >
       <div

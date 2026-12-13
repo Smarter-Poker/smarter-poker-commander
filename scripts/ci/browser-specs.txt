@@ -46,3 +46,4 @@ tests/e2e/commander-visual-contract.spec.ts
 tests/e2e/tv-firestick-fullscreen-fit.spec.ts
 tests/e2e/firetv-pro-wall.spec.ts
 tests/e2e/tv-always-desktop-and-shell.spec.ts
+tests/e2e/tv-fleet-cache-audio-previews.spec.ts

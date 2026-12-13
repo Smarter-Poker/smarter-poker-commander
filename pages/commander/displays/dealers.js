@@ -27,6 +27,11 @@ import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportF
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
+import {
+  saveTvBoardSnapshot,
+  loadTvBoardSnapshot,
+  formatSnapshotAgeLabel,
+} from '../../../src/lib/commander/tvOfflineSnapshot';
 
 const DOWN_DURATION_MIN = 30;
 const WARN_DOWN_MIN = 25;
@@ -102,6 +107,9 @@ export default function DealerRotationDisplay() {
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
   const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
   const tr = bilingual.tr;
+  const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
+  const boardLoadedRef = useRef(false);
+  boardLoadedRef.current = boardLoaded;
   const lastPushDueRef = useRef(null);
 
   useEffect(() => {
@@ -130,31 +138,69 @@ export default function DealerRotationDisplay() {
         [dealerRes, rotRes, pushRes].map(res => res?.ok ? res.json().catch(() => null) : null)
       );
       if (signal?.aborted) return;
+      let nextDealers = null;
+      let nextRotations = null;
+      let nextPushString = null;
+      let nextTables = null;
       if (dealerJson?.success) {
         const d = apiData(dealerJson);
-        setDealers(Array.isArray(d.dealers) ? d.dealers : asArray(dealerJson.data));
+        nextDealers = Array.isArray(d.dealers) ? d.dealers : asArray(dealerJson.data);
+        setDealers(nextDealers);
       }
       if (rotJson?.success) {
         const d = apiData(rotJson);
-        setRotations(Array.isArray(d.rotations) ? d.rotations : asArray(rotJson.data));
+        nextRotations = Array.isArray(d.rotations) ? d.rotations : asArray(rotJson.data);
+        setRotations(nextRotations);
       }
       // A failed read keeps the last good push string on the TV.
-      if (pushJson?.success) setPushString(apiData(pushJson));
+      if (pushJson?.success) {
+        nextPushString = apiData(pushJson);
+        setPushString(nextPushString);
+      }
 
       if (tableRes?.ok) {
         const tableJson = await tableRes.json().catch(() => null);
         if (tableJson?.success) {
           const d = apiData(tableJson);
-          setTables(asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tableJson.data));
+          nextTables = asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tableJson.data);
+          setTables(nextTables);
         }
       }
 
       const complete = dealerJson?.success && rotJson?.success && pushJson?.success;
       setFetchError(complete ? '' : 'Some Dealer Rotation Data Is Unavailable. Reconnecting.');
-      if (complete) markGood();
+      if (complete) {
+        markGood();
+        setOfflineSnapLabel('');
+        saveTvBoardSnapshot(venueId, 'dealers', {
+          dealers: nextDealers || [],
+          rotations: nextRotations || [],
+          pushString: nextPushString,
+          ...(nextTables ? { tables: nextTables } : {}),
+        });
+      } else if (!boardLoadedRef.current && !dealerJson?.success && !rotJson?.success) {
+        const snap = loadTvBoardSnapshot(venueId, 'dealers');
+        if (snap?.data) {
+          if (Array.isArray(snap.data.dealers)) setDealers(snap.data.dealers);
+          if (Array.isArray(snap.data.rotations)) setRotations(snap.data.rotations);
+          if (snap.data.pushString !== undefined) setPushString(snap.data.pushString);
+          if (Array.isArray(snap.data.tables)) setTables(snap.data.tables);
+          setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+        }
+      }
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[displays/dealers]', err);
+        if (!boardLoadedRef.current) {
+          const snap = loadTvBoardSnapshot(venueId, 'dealers');
+          if (snap?.data) {
+            if (Array.isArray(snap.data.dealers)) setDealers(snap.data.dealers);
+            if (Array.isArray(snap.data.rotations)) setRotations(snap.data.rotations);
+            if (snap.data.pushString !== undefined) setPushString(snap.data.pushString);
+            if (Array.isArray(snap.data.tables)) setTables(snap.data.tables);
+            setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+          }
+        }
         setFetchError('Connection Interrupted - Retrying');
       }
     } finally {
@@ -253,7 +299,7 @@ export default function DealerRotationDisplay() {
         deviceId={deviceId}
         deviceConfig={deviceConfig}
         queryOrientation={router.query.orientation}
-        staleLabel={tr(staleLabel)}
+        staleLabel={tr(staleLabel) || offlineSnapLabel}
         isPreview={isPreview}
       >
       <div

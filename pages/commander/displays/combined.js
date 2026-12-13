@@ -39,6 +39,11 @@ import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportF
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
+import {
+  saveTvBoardSnapshot,
+  loadTvBoardSnapshot,
+  formatSnapshotAgeLabel,
+} from '../../../src/lib/commander/tvOfflineSnapshot';
 
 function formatClockTime(seconds) {
   if (seconds == null || seconds <= 0) return '0:00';
@@ -125,6 +130,9 @@ export default function CombinedDisplay() {
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
   const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
   const tr = bilingual.tr;
+  const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
+  const boardLoadedRef = useRef(false);
+  boardLoadedRef.current = boardLoaded;
   const customSlides = useVenueDisplaySlides(venueId, deviceConfig);
   const lastHighHandIdRef = useRef(undefined);
   const deviceConfigRef = useRef(deviceConfig);
@@ -205,6 +213,12 @@ export default function CombinedDisplay() {
         );
       }
 
+      let nextWaitlists = null;
+      let nextTables = null;
+      let nextPromos = null;
+      let nextHighHand = undefined;
+      let nextRecentHh = null;
+
       if (panels.includes('waitlist') && vid) {
         tasks.push(
           commanderFetch(`/api/commander/waitlist?venue_id=${vid}`, opts)
@@ -218,7 +232,8 @@ export default function CombinedDisplay() {
                   : asArray(d.entries).length > 0
                     ? asArray(d.entries)
                     : asArray(json.data);
-                setWaitlists(list.filter(w => ['waiting', 'called'].includes(w.status)));
+                nextWaitlists = list.filter(w => ['waiting', 'called'].includes(w.status));
+                setWaitlists(nextWaitlists);
               }
             })
             .catch(() => { anyError = true; })
@@ -233,7 +248,8 @@ export default function CombinedDisplay() {
               const json = await res.json().catch(() => null);
               if (json?.success) {
                 const d = apiData(json);
-                setTables(asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(json.data));
+                nextTables = asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(json.data);
+                setTables(nextTables);
               }
             })
             .catch(() => { anyError = true; })
@@ -246,7 +262,8 @@ export default function CombinedDisplay() {
             .then(async (res) => {
               if (!res.ok) { anyError = true; return; }
               const json = await res.json().catch(() => null);
-              setPromotions(normalizeActivePromotions(json));
+              nextPromos = normalizeActivePromotions(json);
+              setPromotions(nextPromos);
             })
             .catch(() => { anyError = true; })
         );
@@ -262,6 +279,8 @@ export default function CombinedDisplay() {
               const handFeed = readDisplayHighHand(json);
               if (!handFeed) { anyError = true; return; }
               const nextHh = handFeed.current ?? null;
+              nextHighHand = nextHh;
+              nextRecentHh = handFeed.recent ?? [];
               const nextHhId = nextHh?.id ? String(nextHh.id) : null;
               if (lastHighHandIdRef.current === undefined) {
                 lastHighHandIdRef.current = nextHhId;
@@ -274,7 +293,7 @@ export default function CombinedDisplay() {
                 }, deviceConfigRef.current);
               }
               setHighHand(nextHh);
-              setRecentHighHands(handFeed.recent ?? []);
+              setRecentHighHands(nextRecentHh);
             })
             .catch(() => { anyError = true; })
         );
@@ -283,7 +302,29 @@ export default function CombinedDisplay() {
       await Promise.allSettled(tasks);
       if (opts.signal?.aborted) return;
       setFetchError(anyError && tasks.length > 0 ? 'Some Display Panels Are Reconnecting...' : '');
-      if (!anyError) markGood();
+      if (!anyError) {
+        markGood();
+        setOfflineSnapLabel('');
+        if (vid) {
+          saveTvBoardSnapshot(vid, 'combined', {
+            ...(nextWaitlists ? { waitlists: nextWaitlists } : {}),
+            ...(nextTables ? { tables: nextTables } : {}),
+            ...(nextPromos ? { promotions: nextPromos } : {}),
+            ...(nextHighHand !== undefined ? { highHand: nextHighHand } : {}),
+            ...(nextRecentHh ? { recentHighHands: nextRecentHh } : {}),
+          });
+        }
+      } else if (!boardLoadedRef.current && vid) {
+        const snap = loadTvBoardSnapshot(vid, 'combined');
+        if (snap?.data) {
+          if (Array.isArray(snap.data.waitlists)) setWaitlists(snap.data.waitlists);
+          if (Array.isArray(snap.data.tables)) setTables(snap.data.tables);
+          if (Array.isArray(snap.data.promotions)) setPromotions(snap.data.promotions);
+          if (snap.data.highHand !== undefined) setHighHand(snap.data.highHand);
+          if (Array.isArray(snap.data.recentHighHands)) setRecentHighHands(snap.data.recentHighHands);
+          setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+        }
+      }
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[displays/combined]', err);
@@ -393,7 +434,7 @@ export default function CombinedDisplay() {
         deviceId={deviceId}
         deviceConfig={deviceConfig}
         queryOrientation={router.query.orientation}
-        staleLabel={tr(staleLabel)}
+        staleLabel={tr(staleLabel) || offlineSnapLabel}
         isPreview={isPreview}
       >
       <div

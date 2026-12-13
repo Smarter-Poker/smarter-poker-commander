@@ -14045,5 +14045,16 @@
   "Overscan Inset": "Margen De Sobreescaneo",
   "Overscan Safe Area For {{1}}": "Área Segura De Sobreescaneo Para {{1}}",
   "{{1}} Overscan Set To {{2}}%": "Sobreescaneo De {{1}} Configurado En {{2}}%",
-  "0% Default": "0% Predeterminado"
+  "0% Default": "0% Predeterminado",
+  "Hide Live Wall Previews": "Ocultar Vistas Previas En Vivo",
+  "Show Live Wall Previews": "Mostrar Vistas Previas En Vivo",
+  "Live Wall Previews · Muted Read-Only": "Vistas Previas En Vivo · Silenciadas Solo Lectura",
+  "Paired TVs": "Televisores Vinculados",
+  "Live Preview: {{1}}": "Vista Previa En Vivo: {{1}}",
+  "Primary Audio": "Audio Principal",
+  "Secondary Audio Muted": "Audio Secundario Silenciado",
+  "Primary Audio TV": "TV De Audio Principal",
+  "{{1}} Set As Primary Audio TV": "{{1}} Configurado Como TV De Audio Principal",
+  "{{1}} Primary Audio Lock Cleared": "Bloqueo De Audio Principal De {{1}} Eliminado",
+  "Toggle Primary Audio TV For {{1}}": "Alternar TV De Audio Principal Para {{1}}"
 }

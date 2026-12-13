@@ -45,6 +45,13 @@ import { stripPaidTag } from '../../../src/lib/commander/handScore';
 import { entrySource } from '../../../src/lib/commander/remoteHold';
 import { displayPlayerName, displayRefreshMs } from '../../../src/lib/commander/displayPrivacy';
 import { groupWaitMinutes, normalizeWaitStakes } from '../../../src/lib/commander/waitEstimate';
+import {
+  saveTvBoardSnapshot,
+  loadTvBoardSnapshot,
+  clearTvBoardSnapshot,
+  formatSnapshotAgeLabel,
+} from '../../../src/lib/commander/tvOfflineSnapshot';
+import { setCachedVenueMeta, clearTvSessionCache } from '../../../src/lib/commander/tvSessionCache';
 import { resolveWaitlistThemeColors, resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
@@ -163,6 +170,9 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
 
   const [showNames, setShowNames] = useState(false);
   const [refreshMs, setRefreshMs] = useState(30000);
+  const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
+  const boardLoadedRef = useRef(false);
+  boardLoadedRef.current = boardLoaded;
 
   // Fetch customization settings
   const fetchSettings = useCallback(async (signal) => {
@@ -231,16 +241,25 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         setWaitlists([]);
         setTables([]);
         setLastSuccessAt(null);
+        setOfflineSnapLabel('');
+        clearTvBoardSnapshot(vid, 'waitlist');
+        clearTvSessionCache(vid);
         setFetchError(ACCESS_LOST);
         return;
       }
       let tablesOk = false;
       let waitlistOk = false;
+      let nextTables = null;
+      let nextWaitlists = null;
+      let nextHighHand = undefined;
+      let nextPromos = null;
+      let nextAnnouncements = null;
 
       if (tabRes?.ok) {
         if (tabJson?.success) {
           const d = apiData(tabJson);
-          setTables(asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tabJson.data));
+          nextTables = asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tabJson.data);
+          setTables(nextTables);
           tablesOk = true;
         }
       }
@@ -248,12 +267,12 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       if (wlRes?.ok) {
         if (wlJson?.success) {
           const d = apiData(wlJson);
-          const entries = asArray(d.waitlist).length > 0
+          nextWaitlists = asArray(d.waitlist).length > 0
             ? asArray(d.waitlist)
             : asArray(d.entries).length > 0
               ? asArray(d.entries)
               : asArray(wlJson.data);
-          setWaitlists(entries);
+          setWaitlists(nextWaitlists);
           waitlistOk = true;
         }
       }
@@ -263,6 +282,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         const handFeed = readDisplayHighHand(hhJson);
         if (handFeed) {
           const nextHh = handFeed.current ?? null;
+          nextHighHand = nextHh;
           const nextHhId = nextHh?.id ? String(nextHh.id) : null;
           if (lastHighHandIdRef.current === undefined) {
             lastHighHandIdRef.current = nextHhId;
@@ -294,26 +314,63 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
 
       if (promoRes?.ok) {
         const d = apiData(promoJson);
-        const promos = asArray(d.promotions).length > 0 ? asArray(d.promotions) : asArray(promoJson?.data);
-        setPromotions(promos);
-        resolvedBbj ??= promos.find(p => p.promotion_type === 'bad_beat' && p.status === 'active') || null;
+        nextPromos = asArray(d.promotions).length > 0 ? asArray(d.promotions) : asArray(promoJson?.data);
+        setPromotions(nextPromos);
+        resolvedBbj ??= nextPromos.find(p => p.promotion_type === 'bad_beat' && p.status === 'active') || null;
       }
 
       if (bbjRes?.ok || promoRes?.ok) setBadBeatJackpot(resolvedBbj);
       if (announcementRes?.ok) {
-        if (announcementJson?.success) setAnnouncements(asArray(announcementJson.data));
+        if (announcementJson?.success) {
+          nextAnnouncements = asArray(announcementJson.data);
+          setAnnouncements(nextAnnouncements);
+        }
       }
 
       if (!tablesOk || !waitlistOk) {
+        if (!boardLoadedRef.current) {
+          const snap = loadTvBoardSnapshot(vid, 'waitlist');
+          if (snap?.data) {
+            if (Array.isArray(snap.data.tables)) setTables(snap.data.tables);
+            if (Array.isArray(snap.data.waitlists)) setWaitlists(snap.data.waitlists);
+            if (snap.data.highHand !== undefined) setHighHand(snap.data.highHand);
+            if (Array.isArray(snap.data.promotions)) setPromotions(snap.data.promotions);
+            if (snap.data.badBeatJackpot !== undefined) setBadBeatJackpot(snap.data.badBeatJackpot);
+            if (Array.isArray(snap.data.announcements)) setAnnouncements(snap.data.announcements);
+            setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+          }
+        }
         setFetchError('Reconnecting To The Live Waitlist');
       } else {
         setLastSuccessAt(new Date());
         setFetchError('');
+        setOfflineSnapLabel('');
         markGood();
+        saveTvBoardSnapshot(vid, 'waitlist', {
+          tables: nextTables || [],
+          waitlists: nextWaitlists || [],
+          ...(nextHighHand !== undefined ? { highHand: nextHighHand } : {}),
+          ...(nextPromos ? { promotions: nextPromos } : {}),
+          ...(bbjRes?.ok || promoRes?.ok ? { badBeatJackpot: resolvedBbj } : {}),
+          ...(nextAnnouncements ? { announcements: nextAnnouncements } : {}),
+        });
+        setCachedVenueMeta(vid, { screen: 'waitlist' });
       }
     } catch (err) {
       if (isCurrent() && err?.name !== 'AbortError') {
         console.warn('[displays/waitlist]', err);
+        if (!boardLoadedRef.current) {
+          const snap = loadTvBoardSnapshot(vid, 'waitlist');
+          if (snap?.data) {
+            if (Array.isArray(snap.data.tables)) setTables(snap.data.tables);
+            if (Array.isArray(snap.data.waitlists)) setWaitlists(snap.data.waitlists);
+            if (snap.data.highHand !== undefined) setHighHand(snap.data.highHand);
+            if (Array.isArray(snap.data.promotions)) setPromotions(snap.data.promotions);
+            if (snap.data.badBeatJackpot !== undefined) setBadBeatJackpot(snap.data.badBeatJackpot);
+            if (Array.isArray(snap.data.announcements)) setAnnouncements(snap.data.announcements);
+            setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+          }
+        }
         setFetchError('Reconnecting To The Live Waitlist');
       }
     } finally {
@@ -516,7 +573,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         deviceId={deviceId}
         deviceConfig={deviceConfig}
         queryOrientation={router.query.orientation}
-        staleLabel={fetchError === ACCESS_LOST ? '' : staleLabel}
+        staleLabel={fetchError === ACCESS_LOST ? '' : (staleLabel || offlineSnapLabel)}
         isPreview={isPreview}
       >
       <main

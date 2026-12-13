@@ -24,6 +24,10 @@ import {
   extractVerifiedHealthVersion,
 } from '../lib/commander/versionSkew';
 import { useTvRealtime } from '../lib/commander/tvRealtime';
+import {
+  getCachedDeviceConfig,
+  setCachedDeviceConfig,
+} from '../lib/commander/tvSessionCache';
 
 const HEARTBEAT_INTERVAL_MS = 45000;
 const FORCE_RELOAD_RETRY_MS = 5000;
@@ -216,7 +220,15 @@ export default function useDisplayHeartbeat({
   onConfig = null,
 } = {}) {
   const router = useRouter();
-  const [deviceConfig, setDeviceConfig] = useState(null);
+  const rawQueryDeviceId = router?.query?.device_id;
+  const deviceId = typeof rawQueryDeviceId === 'string' && rawQueryDeviceId.trim()
+    ? rawQueryDeviceId.trim()
+    : '';
+  const isPreview = router?.query?.preview === '1';
+
+  const [deviceConfig, setDeviceConfig] = useState(() => (
+    !disabled && !isPreview && deviceId ? getCachedDeviceConfig(deviceId) : null
+  ));
   const onConfigRef = useRef(onConfig);
   onConfigRef.current = onConfig;
   const deviceConfigRef = useRef(null);
@@ -226,11 +238,11 @@ export default function useDisplayHeartbeat({
   const forceReloadRetryRef = useRef(null);
   const syncNowRef = useRef(null);
 
-  const rawQueryDeviceId = router?.query?.device_id;
-  const deviceId = typeof rawQueryDeviceId === 'string' && rawQueryDeviceId.trim()
-    ? rawQueryDeviceId.trim()
-    : '';
-  const isPreview = router?.query?.preview === '1';
+  useEffect(() => {
+    if (disabled || isPreview || !deviceId || deviceConfigRef.current) return;
+    const cached = getCachedDeviceConfig(deviceId);
+    if (cached) setDeviceConfig(cached);
+  }, [disabled, isPreview, deviceId]);
 
   const scheduleForceReload = useCallback((id, nonce) => {
     if (typeof window === 'undefined') return;
@@ -341,6 +353,7 @@ export default function useDisplayHeartbeat({
         const display = apiData(json).display || null;
         if (!display) return;
         setDeviceConfig(display);
+        setCachedDeviceConfig(deviceId, display);
         if (typeof window !== 'undefined') {
           try {
             window.dispatchEvent(new CustomEvent('commander-tv-config', { detail: display }));

@@ -307,6 +307,15 @@ async function handlePatch(req, res, deviceId, staff) {
     if (body.voice_callouts !== undefined) {
       nextConfig = { ...(nextConfig || baseConfig), voice_callouts: Boolean(body.voice_callouts) };
     }
+    const primaryAudioRequested = body.primary_audio !== undefined;
+    const primaryAudioValue = Boolean(body.primary_audio);
+    if (primaryAudioRequested) {
+      nextConfig = {
+        ...(nextConfig || baseConfig),
+        primary_audio: primaryAudioValue,
+        ...(primaryAudioValue ? { primary_audio_only: false } : {}),
+      };
+    }
     if (body.audio_profile !== undefined) {
       if (body.audio_profile === null) {
         nextConfig = { ...(nextConfig || baseConfig) };
@@ -400,6 +409,85 @@ async function handlePatch(req, res, deviceId, staff) {
         success: false,
         error: { code: 'NOT_FOUND', message: 'Display Not Found' }
       });
+    }
+
+    // Synchronize sibling room TVs when designating or clearing the Primary Audio TV
+    // so only the designated TV plays chimes/voice alerts (zero echo across a TV wall).
+    if (primaryAudioRequested) {
+      const { data: siblings, error: sibErr } = await getSupabase()
+        .from('commander_table_displays')
+        .select('device_id, device_type, config')
+        .eq('venue_id', existing.venue_id)
+        .neq('device_id', deviceId);
+
+      if (sibErr) {
+        console.warn('Load sibling displays for primary_audio sync error:', sibErr.message || sibErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SERVER_ERROR', message: 'Failed To Synchronize Room TV Audio' }
+        });
+      }
+
+      const tvSiblings = (Array.isArray(siblings) ? siblings : []).filter((s) =>
+        ['tv', 'monitor', 'projector'].includes(String(s.device_type || '').toLowerCase())
+      );
+
+      if (primaryAudioValue) {
+        for (const sib of tvSiblings) {
+          const sibCfg = sib.config && typeof sib.config === 'object' && !Array.isArray(sib.config) ? sib.config : {};
+          const updatedSibCfg = { ...sibCfg, primary_audio: false, primary_audio_only: true };
+          const { error: sibUpdErr } = await getSupabase()
+            .from('commander_table_displays')
+            .update({ config: updatedSibCfg })
+            .eq('device_id', sib.device_id)
+            .eq('venue_id', existing.venue_id);
+          if (sibUpdErr) {
+            console.warn('Update sibling primary_audio error:', sibUpdErr.message || sibUpdErr);
+            return res.status(500).json({
+              success: false,
+              error: { code: 'SERVER_ERROR', message: 'Failed To Synchronize Room TV Audio' }
+            });
+          }
+        }
+      } else {
+        const anotherPrimaryExists = tvSiblings.some((s) => s.config?.primary_audio === true);
+        if (!anotherPrimaryExists) {
+          for (const sib of tvSiblings) {
+            if (sib.config?.primary_audio_only) {
+              const sibCfg = sib.config && typeof sib.config === 'object' && !Array.isArray(sib.config) ? sib.config : {};
+              const updatedSibCfg = { ...sibCfg, primary_audio_only: false };
+              const { error: sibClearErr } = await getSupabase()
+                .from('commander_table_displays')
+                .update({ config: updatedSibCfg })
+                .eq('device_id', sib.device_id)
+                .eq('venue_id', existing.venue_id);
+              if (sibClearErr) {
+                console.warn('Clear sibling primary_audio_only error:', sibClearErr.message || sibClearErr);
+                return res.status(500).json({
+                  success: false,
+                  error: { code: 'SERVER_ERROR', message: 'Failed To Synchronize Room TV Audio' }
+                });
+              }
+            }
+          }
+          if (display.config?.primary_audio_only) {
+            const selfCfg = { ...(display.config || {}), primary_audio: false, primary_audio_only: false };
+            const { error: selfClearErr } = await getSupabase()
+              .from('commander_table_displays')
+              .update({ config: selfCfg })
+              .eq('device_id', deviceId)
+              .eq('venue_id', existing.venue_id);
+            if (selfClearErr) {
+              console.warn('Clear self primary_audio_only error:', selfClearErr.message || selfClearErr);
+              return res.status(500).json({
+                success: false,
+                error: { code: 'SERVER_ERROR', message: 'Failed To Synchronize Room TV Audio' }
+              });
+            }
+            display.config = selfCfg;
+          }
+        }
+      }
     }
 
     return res.status(200).json({

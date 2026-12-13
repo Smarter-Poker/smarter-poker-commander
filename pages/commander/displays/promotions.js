@@ -34,6 +34,12 @@ import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
+import {
+  saveTvBoardSnapshot,
+  loadTvBoardSnapshot,
+  formatSnapshotAgeLabel,
+} from '../../../src/lib/commander/tvOfflineSnapshot';
+import { getCachedVenueMeta, setCachedVenueMeta } from '../../../src/lib/commander/tvSessionCache';
 
 const PROMO_TYPE_STYLES = {
   high_hand: { bg: 'from-blue-900/40 to-blue-800/20', accent: '#F2F7FF', label: 'HIGH HAND' },
@@ -71,6 +77,9 @@ export default function PromotionsDisplay() {
   const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
   const tr = bilingual.tr;
   const [publicProfile, setPublicProfile] = useState(null);
+  const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
+  const boardLoadedRef = useRef(false);
+  boardLoadedRef.current = boardLoaded;
   const customSlides = useVenueDisplaySlides(venueId, deviceConfig);
   const lastHighHandIdRef = useRef(undefined);
   const deviceConfigRef = useRef(deviceConfig);
@@ -101,16 +110,18 @@ export default function PromotionsDisplay() {
 
       let promotionsReady = false;
       let jackpotsReady = false;
+      let nextPromos = null;
+      let nextJackpots = null;
 
       if (promoRes?.ok) {
         const json = await promoRes.json().catch(() => null);
         if (json?.success) {
           const d = apiData(json);
           const promos = asArray(d.promotions).length > 0 ? asArray(d.promotions) : asArray(json.data);
-          const active = promos
+          nextPromos = promos
             .filter(p => p.status === 'active')
             .sort((a, b) => ((a.settings?.display_order ?? 999) - (b.settings?.display_order ?? 999)));
-          setPromotions(active);
+          setPromotions(nextPromos);
           promotionsReady = true;
         }
       }
@@ -120,7 +131,8 @@ export default function PromotionsDisplay() {
         if (bbjJson?.success) {
           const bd = apiData(bbjJson);
           const list = asArray(bd.jackpots).length > 0 ? asArray(bd.jackpots) : asArray(bbjJson?.jackpots);
-          setJackpots(list.filter(j => j && (j.status === 'active' || !j.status)));
+          nextJackpots = list.filter(j => j && (j.status === 'active' || !j.status));
+          setJackpots(nextJackpots);
           jackpotsReady = true;
         }
       }
@@ -143,8 +155,27 @@ export default function PromotionsDisplay() {
         setHighHand(nextHh);
         setRecentHighHands(handFeed.recent ?? []);
       }
-      if (promotionsReady && jackpotsReady && handFeed) markGood();
+      if (promotionsReady && jackpotsReady && handFeed) {
+        markGood();
+        setOfflineSnapLabel('');
+        saveTvBoardSnapshot(venueId, 'promotions', {
+          promotions: nextPromos || [],
+          jackpots: nextJackpots || [],
+          highHand: handFeed.current ?? null,
+          recentHighHands: handFeed.recent ?? [],
+        });
+      }
       if (!promotionsReady && !jackpotsReady && !handFeed) {
+        if (!boardLoadedRef.current) {
+          const snap = loadTvBoardSnapshot(venueId, 'promotions');
+          if (snap?.data) {
+            if (Array.isArray(snap.data.promotions)) setPromotions(snap.data.promotions);
+            if (Array.isArray(snap.data.jackpots)) setJackpots(snap.data.jackpots);
+            if (snap.data.highHand !== undefined) setHighHand(snap.data.highHand);
+            if (Array.isArray(snap.data.recentHighHands)) setRecentHighHands(snap.data.recentHighHands);
+            setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+          }
+        }
         setFetchError('Live Promotions Feed Unavailable. Reconnecting.');
       } else if (!handFeed) {
         setFetchError('Live High Hand Unavailable. Reconnecting.');
@@ -156,6 +187,16 @@ export default function PromotionsDisplay() {
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[displays/promotions]', err);
+        if (!boardLoadedRef.current) {
+          const snap = loadTvBoardSnapshot(venueId, 'promotions');
+          if (snap?.data) {
+            if (Array.isArray(snap.data.promotions)) setPromotions(snap.data.promotions);
+            if (Array.isArray(snap.data.jackpots)) setJackpots(snap.data.jackpots);
+            if (snap.data.highHand !== undefined) setHighHand(snap.data.highHand);
+            if (Array.isArray(snap.data.recentHighHands)) setRecentHighHands(snap.data.recentHighHands);
+            setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+          }
+        }
         setFetchError('Connection Interrupted - Retrying Automatically');
       }
     } finally {
@@ -167,7 +208,8 @@ export default function PromotionsDisplay() {
   // The "Scan For Promotions" QR follows the waitlist TV's rule: only a venue
   // whose public profile is this room gets a QR to its smarter.poker page.
   useEffect(() => {
-    setPublicProfile(null);
+    const cached = venueId ? getCachedVenueMeta(venueId) : null;
+    setPublicProfile(cached?.publicProfile || null);
     if (!venueId) return undefined;
     const controller = new AbortController();
     const load = async () => {
@@ -176,7 +218,9 @@ export default function PromotionsDisplay() {
         const json = res.ok ? await res.json().catch(() => null) : null;
         if (controller.signal.aborted || !json) return;
         const profile = apiData(json)?.venue_profile;
-        setPublicProfile(json.success && profile?.id != null && String(profile.id) === String(venueId) ? profile : null);
+        const matched = json.success && profile?.id != null && String(profile.id) === String(venueId) ? profile : null;
+        setPublicProfile(matched);
+        if (matched) setCachedVenueMeta(venueId, { publicProfile: matched });
       } catch { /* keep the last answer until the next read */ }
     };
     load();
@@ -360,7 +404,7 @@ export default function PromotionsDisplay() {
         deviceId={deviceId}
         deviceConfig={deviceConfig}
         queryOrientation={router.query.orientation}
-        staleLabel={tr(staleLabel)}
+        staleLabel={tr(staleLabel) || offlineSnapLabel}
         isPreview={isPreview}
       >
       <div
